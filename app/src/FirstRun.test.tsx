@@ -12,14 +12,14 @@ vi.mock("./ReadyCheck", () => ({
   ),
 }));
 vi.mock("./NewTeam", () => ({
-  default: ({ clis, draft, onBack, onClose, onStarted }: { clis: { codex: boolean } | null; draft?: { task: string } | null; onBack?: () => void; onClose: () => void; onStarted?: () => void }) => (
+  default: ({ clis, draft, onBack, onClose, onStarted }: { clis: { codex: boolean } | null; draft?: { task: string } | null; onBack?: () => void; onClose: () => void; onStarted?: (t: string) => void }) => (
     <div>
       <h2>New team screen</h2>
       {draft && <span>{`draft: ${draft.task}`}</span>}
       <span>{clis?.codex ? "codex on" : "codex off"}</span>
       <button type="button" onClick={onBack}>back to ready check</button>
       <button type="button" onClick={onClose}>cancel new team</button>
-      <button type="button" onClick={() => { onStarted?.(); onClose(); }}>start the team</button>
+      <button type="button" onClick={() => { onStarted?.("delta"); onClose(); }}>start the team</button>
     </div>
   ),
 }));
@@ -79,6 +79,30 @@ test("one snapshot call at a time", async () => {
   await flush();
   await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
   expect(b.snapshot).toHaveBeenCalledTimes(1);
+});
+
+test("a team just started is asked for at once, not at the next poll", async () => {
+  b.snapshot.mockResolvedValue(SNAP);
+  const { rerender } = render(<FirstRun pollMs={5000} shown={false} justStarted={null} />);
+  await flush();
+  expect(b.snapshot).toHaveBeenCalledTimes(1);
+  rerender(<FirstRun pollMs={5000} shown={false} justStarted="delta" />);
+  await flush();
+  expect(b.snapshot).toHaveBeenCalledTimes(2);
+  rerender(<FirstRun pollMs={5000} shown={false} justStarted={null} />); // the shell shows it: no third call
+  await flush();
+  expect(b.snapshot).toHaveBeenCalledTimes(2);
+});
+
+test("the first team, started from setup, is named to the shell, which has it asked for at once", async () => {
+  b.snapshot.mockResolvedValue(SNAP);
+  const open = vi.fn();
+  render(<FirstRun pollMs={5000} onOpenTeam={open} />);
+  await flush();
+  fireEvent.click(button("Moving from another tool?"));
+  fireEvent.click(button("pick a herdr team"));
+  fireEvent.click(screen.getByText("start the team"));
+  expect(open).toHaveBeenCalledWith("delta");
 });
 
 test("the service coming back replaces the stopped screen with Welcome", async () => {

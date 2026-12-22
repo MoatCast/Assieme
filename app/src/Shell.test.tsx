@@ -7,22 +7,22 @@ const snap = vi.hoisted(() => ({ current: null as Snapshot | null, report: null 
 vi.mock("./FirstRun", async () => {
   const { useEffect } = await import("react");
   return {
-    default: ({ onSnapshot, onOpenTeam }: { onSnapshot?: (s: Snapshot) => void; onOpenTeam?: () => void }) => {
+    default: ({ onSnapshot, onOpenTeam, justStarted }: { onSnapshot?: (s: Snapshot) => void; onOpenTeam?: (t: string) => void; justStarted?: string | null }) => {
       useEffect(() => {
         snap.report = onSnapshot ?? null;
         if (snap.current) onSnapshot?.(snap.current);
       }, [onSnapshot]);
-      return <div><span>first run screen</span><button type="button" onClick={onOpenTeam}>Open my team</button></div>;
+      return <div><span>first run screen</span>{justStarted && <span>asks for {justStarted}</span>}<button type="button" onClick={() => onOpenTeam?.("alpha")}>Open my team</button></div>;
     },
   };
 });
 vi.mock("./Window", () => ({
-  default: ({ team, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onMerged, onDiscarded }: {
-    team: string | null; cutOff: { team: string }[]; onCutOffStarted: (t: string) => void; open: { role: string | null; view: string | null } | null; boardKey: number;
+  default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onMerged, onDiscarded }: {
+    team: string | null; opening: string | null; cutOff: { team: string }[]; onCutOffStarted: (t: string) => void; open: { role: string | null; view: string | null } | null; boardKey: number;
     onNewTeam: () => void; onNewTask: () => void; onMerged: (m: object) => void; onDiscarded: (t: string, r?: object) => void;
   }) => (
     <div>
-      <span>window for {team ?? "none"}</span><span>read {boardKey}</span>{open?.role && <span>selected {open.role}</span>}
+      <span>window for {team ?? "none"}</span>{opening && <span>opening {opening}</span>}<span>read {boardKey}</span>{open?.role && <span>selected {open.role}</span>}
       {cutOff.map((t) => <button type="button" key={t.team} onClick={() => onCutOffStarted(t.team)}>offer for {t.team}</button>)}
       <span data-testid="open-view">{open?.view ?? ""}</span>
       <button type="button" onClick={onNewTeam}>empty new team</button>
@@ -380,8 +380,22 @@ test("a team started in New team is shown once it is live, not before", async ()
   act(() => newTeamAsked());
   fireEvent.click(screen.getByText("start delta"));
   expect(screen.getByText("window for alpha")).toBeInTheDocument(); // not live yet: the window stays put
+  expect(screen.getByText("asks for delta")).toBeInTheDocument(); // the poll in FirstRun runs now, not in up to 5 s
   act(() => snap.report!(SNAP([row("alpha", "a", "blocked"), row("delta", "builder")])));
   expect(screen.getByText("window for delta")).toBeInTheDocument();
+});
+
+test("the only team is opening until the service answers, never \"No team running\"", async () => {
+  snap.current = SNAP([]);
+  render(<Shell />);
+  await flush();
+  act(() => newTeamAsked());
+  fireEvent.click(screen.getByText("start delta"));
+  expect(screen.getByText("opening delta")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^Team: delta/ })).toBeInTheDocument();
+  act(() => snap.report!(SNAP([]))); // the start is gone by then (it failed at once): no endless Opening
+  expect(screen.queryByText("opening delta")).toBeNull();
+  expect(screen.getByRole("button", { name: /^No team running/ })).toBeInTheDocument();
 });
 
 test("a started team shows as soon as its start is recorded, before its terminals exist", async () => {

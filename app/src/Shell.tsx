@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { activityUndo, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, teamBringBack, teamLeaveStopped, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type CutOffTeam, type MergeResult, type FolderEntry, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
 import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, trimName, type Ref, type Row, type TeamRow } from "./folders";
@@ -122,6 +122,8 @@ export default function Shell() {
   const [open, setOpen] = useState<OpenLink | null>(null);
   // A team just started in New team: shown as soon as it is live (until then the picked team would snap back).
   const [justStarted, setJustStarted] = useState<string | null>(null);
+  const [awaiting, setAwaiting] = useState(false); // from a start until the next snapshot: "Opening …", not "No team is running"
+  const onSnapshot = useCallback((s: Snapshot) => { setSnap(s); setAwaiting(false); }, []);
   const [merged, setMerged] = useState<MergeResult | null>(null);
   const [undone, setUndone] = useState<{ role: string; nonce: number } | null>(null);
   const [discarded, setDiscarded] = useState<{ text: string; role: string; undo: string } | null>(null);
@@ -175,7 +177,7 @@ export default function Shell() {
     asked.current = true;
     void notificationsAsk().then((ok) => setNotifyOff(!ok), () => {});
   };
-  const startedTeam = (t: string) => { setJustStarted(t); askNotifications(); };
+  const startedTeam = (t: string) => { setJustStarted(t); setAwaiting(true); askNotifications(); };
   const { names, neediest } = liveTeams(snap);
   // A pick sticks while the service still lists the team's terminals: after a merge or a stop its finished agents
   // show "The team has stopped" there, instead of the window jumping to another team. It goes when the team does.
@@ -183,6 +185,7 @@ export default function Shell() {
   const startingTeams = (snap?.starting ?? []).filter((s) => !s.done).map((s) => s.team);
   const keep = !!picked && (names.includes(picked) || startingTeams.includes(picked) || (snap?.teams ?? []).some((t) => t.team === picked));
   const team = keep ? picked : neediest;
+  const opening = !team && awaiting ? justStarted : null;
   const started = (snap?.teams ?? []).some((t) => t.team === team && t.state === "live");
   const row = (snap?.teams ?? []).find((t) => t.team === team); // a team on another machine says which (step 15)
   const away = row?.reachable === false;
@@ -218,9 +221,9 @@ export default function Shell() {
     setJustStarted(null);
   }, [justStarted, names, startingTeams.join("\n")]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const openTeam = () => {
+  const openTeam = (t: string) => {
     setTab("window");
-    askNotifications();
+    startedTeam(t);
     void setSetting("first_run_done", true).catch(() => {}); // only a convenience: it asks again next time
   };
 
@@ -410,9 +413,9 @@ export default function Shell() {
       {shown !== "first-run" && (
         <div className="shell-bar" data-tauri-drag-region inert={covered}>
           {/* Paper "agent selected (A)" top bar: the team switcher opens the This Mac menu. */}
-          <MenuButton className="team-switch" width={360} onOpen={() => { setNaming(null); setRenaming(null); void readFolders(); }} ariaLabel={team ? `Team: ${team}, ${row?.machine ?? HERE}` : `No team running, ${HERE}`} label={<>
+          <MenuButton className="team-switch" width={360} onOpen={() => { setNaming(null); setRenaming(null); void readFolders(); }} ariaLabel={team ?? opening ? `Team: ${team ?? opening}, ${row?.machine ?? HERE}` : `No team running, ${HERE}`} label={<>
             <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" />
-            <span className="team-name">{team ?? "No team running"}</span>
+            <span className="team-name">{team ?? opening ?? "No team running"}</span>
             <span className="where">{row?.machine ?? HERE}</span>{CHEVRON}
           </>}>
             {thisMac}
@@ -440,12 +443,12 @@ export default function Shell() {
       {shown === "first-run" && !firstRunCovered && <div className="window-strip" data-tauri-drag-region inert={covered}>{settingsButton}</div>}
       {/* First run stays mounted so its snapshot poll keeps the team list fresh. */}
       <div className="shell-page" hidden={shown !== "first-run"} inert={covered}>
-        <FirstRun pollMs={5000} onSnapshot={setSnap} onOpenTeam={openTeam} onLeave={() => setTab("window")} shown={shown === "first-run"} onCovering={setFirstRunCovered}
+        <FirstRun pollMs={5000} justStarted={justStarted} onSnapshot={onSnapshot} onOpenTeam={openTeam} onLeave={() => setTab("window")} shown={shown === "first-run"} onCovering={setFirstRunCovered}
           onDailyLimit={openDailyLimit} settingsOpen={settings} />
       </div>
       {shown === "window" && (
         <div className="shell-page" inert={covered}>
-          <Window team={team} cutOff={team ? cutOff.filter((t) => t.live) : cutOff} onCutOffStarted={startedTeam} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
+          <Window team={team} opening={opening} cutOff={team ? cutOff.filter((t) => t.live) : cutOff} onCutOffStarted={startedTeam} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
             onNewTeam={() => setCreating(true)} onNewTask={() => setTasking(true)}
             onMerged={(m) => { setNotice(""); setMerged(m); void tickStep("review"); }} onDiscarded={(text, r) => { setNotice(""); setDiscarded(r?.undo ? { text, role: r.role, undo: r.undo } : null); if (!r?.undo) setNotice(text); }} undone={undone}
             onOpenFixes={() => { setSettingsAt("fixes"); setSettings(true); }}

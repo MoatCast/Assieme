@@ -433,6 +433,18 @@ test("another team runs: the offer is a strip above its panel, also while its ma
   expect(screen.getByRole("button", { name: "Bring the team back" })).toBeInTheDocument();
 });
 
+test("without a team, one just started is opening, not an empty window", async () => {
+  const { props, rerender } = await show(ASKING, null);
+  expect(screen.getByText("No team is running")).toBeInTheDocument();
+  rerender(<Window {...props} opening="shop" cutOff={[CUT]} />);
+  expect(screen.getByText("Opening shop…")).toBeInTheDocument();
+  expect(screen.queryByText("No team is running")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Bring the team back" })).toBeNull(); // it is the one coming back
+  rerender(<Window {...props} team="shop" />);
+  await flush();
+  expect(screen.queryByText("Opening shop…")).toBeNull();
+});
+
 test("Recent teams: Clear history asks first; Keep the list keeps it, Clear history empties it", async () => {
   b.recentTeams.mockResolvedValue({ teams: [{ name: "shop", project: "/p", task: null, stopped_at: "12:40", minutes: 5, tasks_done: 1 },
     { name: "docs", project: "/d", task: null, stopped_at: "09:10 on 28 Nov", minutes: 5, tasks_done: 0 }] });

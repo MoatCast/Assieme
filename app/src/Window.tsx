@@ -78,9 +78,11 @@ function useWindowSize() {
   return size;
 }
 
-export default function Window({ team, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded, undone,
+export default function Window({ team, opening = null, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded, undone,
   onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam, onTeamBrief, onFolders, cutOff = [], onCutOffStarted = () => {} }: {
   team: string | null;
+  /** Without a team: the one just started, until the service says what runs. */
+  opening?: string | null;
   /** Teams that were cut off, each offered back; `onCutOffStarted` when one starts. */
   cutOff?: CutOffTeam[];
   onCutOffStarted?: (team: string) => void;
@@ -226,7 +228,7 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
   const offer = <CutOff teams={cutOff} full={!team} onStarted={triedAgain} />;
   // Keyed, and in every state: VoiceOver speaks only a line that was there before its words.
   const spoken = <div key="said" role="status" aria-live="polite" className="sr-only">{said}</div>;
-  if (!team) {
+  if (!team && !opening) {
     const empty: ListModel = { verdict: "No team is running", counts: "", assieme: null, note: "", starting: false, stopped: true, needs: [], working: [], done: [], stale: false, toReview: 0, order: [], failed: null, notStarted: [] };
     // Keyed so it's read again when an offer goes: Leave it stopped moves the team there.
     const recent = <RecentTeams key={cutOff.map((t) => t.team).join("\n")} />;
@@ -257,9 +259,9 @@ export default function Window({ team, starting, open, pollMs = 5000, boardKey =
     );
   }
   // until the first map answers (after a restart the service takes a few seconds): say so, not a blank window
-  if (!map || !model) return (
-    <div className="window" data-narrow={narrow}><div className="window-panel">{offer}{offline ? <Offline team />
-      : <p className="panel-loading" role="status"><Spinner label={null} />Opening {team}…</p>}</div>{spoken}</div>
+  if (!team || !map || !model) return (
+    <div className="window" data-narrow={narrow}><div className="window-panel">{!opening && offer}{offline ? <Offline team />
+      : <p className="panel-loading" role="status"><Spinner label={null} />Opening {team ?? opening}…</p>}</div>{spoken}</div>
   );
   const live = map.panes.filter((p) => p.state !== "exited" && p.reachable !== false).length; // terminals All terminals can show
   const fixed = map.fixes_today?.fixed ?? 0;
