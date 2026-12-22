@@ -222,7 +222,8 @@ impl Review {
         let head = git(project, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
         let head = head.ok().then(|| head.out.trim().strip_prefix("origin/").map(String::from)).flatten();
         let current = git(project, &["branch", "--show-current"]).out.trim().to_string();
-        let names = head.into_iter().chain(["main".into(), "master".into(), current]);
+        // no commit on the person's own branch yet: the version Assieme saved for the team
+        let names = head.into_iter().chain(["main".into(), "master".into(), current, worktree::START.into()]);
         names
             .into_iter()
             .find(|n| !n.is_empty() && has_branch(project, n))
@@ -358,12 +359,13 @@ impl Review {
         let mut tests = self.tests_check(team, &project, &path, &tip, &changed, retest, run_tests);
         tests["id"] = json!("tests");
         let mut checks = vec![tests];
+        let own = own_branch(&project, &base);
         let conflicts = match conflicts(&project, &base, &branch) {
             None => ("none", "Couldn't check for conflicts".to_string()),
-            Some(f) if f.is_empty() => ("ok", format!("No conflicts with {base}")),
+            Some(f) if f.is_empty() => ("ok", format!("No conflicts with {own}")),
             Some(f) => {
                 let more = if f.len() > 3 { format!(" and {} more", f.len() - 3) } else { String::new() };
-                ("bad", format!("Conflicts with {base} in {}{more}", f[..f.len().min(3)].join(", ")))
+                ("bad", format!("Conflicts with {own} in {}{more}", f[..f.len().min(3)].join(", ")))
             }
         };
         checks.push(json!({"id": "conflicts", "state": conflicts.0, "text": conflicts.1, "detail": ""}));
@@ -379,7 +381,7 @@ impl Review {
         }
         let uncommitted = self.base_edits(&project, &base, &tip).unwrap_or_default();
         Ok(
-            json!({"team": team, "role": role, "project": util::file_name(&project), "base": base, "branch": branch, "tip": tip,
+            json!({"team": team, "role": role, "project": util::file_name(&project), "base": own, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &branch), "files": files, "diff": if too_big { "" } else { &diff },
                   "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch), "uncommitted": uncommitted,
                   "claim_check": self.claim_check(team, role),

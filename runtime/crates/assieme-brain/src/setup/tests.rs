@@ -38,6 +38,7 @@ fn saving_a_folder_as_a_project() {
     assert!(git(&root, &["ls-files"]).is_empty(), "nothing staged on the person's branch");
     assert_eq!(crate::worktree::base(&p), "assieme/start");
     assert!(crate::worktree::check_repo(&p).is_ok());
+    assert_eq!(uncommitted(&p).unwrap(), 0, "the saved files don't ask to be saved again");
 
     // a saved version and unsaved edits: assieme/start is that version plus the edits; main, the index and the files stay
     git(&root, &["add", "a.txt"]);
@@ -53,6 +54,20 @@ fn saving_a_folder_as_a_project() {
     assert_eq!((git(&root, &["rev-parse", "HEAD"]), git(&root, &["status", "--porcelain"])), (head, status));
     assert_eq!(git(&root, &["show", "assieme/start:a.txt"]), "changed");
     assert_eq!(crate::worktree::base(&p), "assieme/start");
+    assert_eq!(uncommitted(&p).unwrap(), 0);
+    // edited, new and removed since the save: each one counts again
+    std::fs::write(root.join("a.txt"), "again\n").unwrap();
+    put(&root, &["later.txt"]);
+    std::fs::remove_file(root.join("new.txt")).unwrap();
+    assert_eq!(uncommitted(&p).unwrap(), 3);
+    folder_save(&p).unwrap();
+    assert_eq!(uncommitted(&p).unwrap(), 0);
+    // every edit undone: the older save still holds them, so a save puts the current version in its place
+    git(&root, &["stash", "-q", "-u"]); // a.txt, later.txt and sub/b.txt
+    assert_eq!(uncommitted(&p).unwrap(), 3);
+    folder_save(&p).unwrap();
+    assert_eq!((uncommitted(&p).unwrap(), git(&root, &["diff", "HEAD", "assieme/start"])), (0, String::new()));
+    git(&root, &["stash", "pop", "-q", "--index"]);
     // the person commits on: the older save no longer holds the current version
     git(&root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "more"]);
     assert_eq!(crate::worktree::base(&p), "HEAD");

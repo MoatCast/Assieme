@@ -45,7 +45,9 @@ export function useFolderSetup(project: string, machine?: string, load = true): 
 
 export type FolderNoteProps = {
   name: string; check: ProjectCheck | null; error: string; setup: FolderSetupState;
-  onChoose: () => void; onInstallTools: () => void; onSaved: () => void; onContinueWithout: () => void;
+  onChoose: () => void; onInstallTools: () => void;
+  /** goOn: the person clicked "Save and continue". */
+  onSaved: (goOn: boolean) => void; onContinueWithout: () => void;
   /** Opens Add agent for the team already running in this project. */
   onAddAgent?: (team: string) => void;
 };
@@ -79,7 +81,8 @@ function Note({ warm, lead, rest, action, detail }: { warm?: boolean; lead: stri
 export default function FolderNote({ name, check, error, setup, onChoose, onInstallTools, onSaved, onContinueWithout, onAddAgent }: FolderNoteProps) {
   const [all, setAll] = useState(false);
   const state = folderState(check, setup, error);
-  const saveThen = () => void setup.save().then((ok) => ok && onSaved());
+  const saveThen = (goOn: boolean) => void setup.save().then((ok) => ok && onSaved(goOn));
+  const saveHere = () => saveThen(false);
   const small = (label: string, act: () => void) => <Key kind="primary" size="sm" disabled={setup.busy} onClick={act}>{label}</Key>;
   switch (state) {
     case null: return null;
@@ -88,11 +91,11 @@ export default function FolderNote({ name, check, error, setup, onChoose, onInst
     case "large": return <Note warm lead="This folder is too large to copy for each agent." rest=" Choose the project folder inside it."
       action={small("Choose another folder", onChoose)} />;
     case "empty": return <Note lead="This folder is empty." rest=" Assieme starts a project in it, so agents have somewhere to work."
-      action={small("Start project", saveThen)} />;
+      action={small("Start project", saveHere)} />;
     case "tools": return <Note lead="Apple’s developer tools are needed for this folder." rest=" Assieme checks the folder again once they’re installed."
       action={small("Install developer tools", onInstallTools)} />;
     case "failed": return <Note warm lead="Setting up the folder didn’t work." rest=" Your files stay as they are." detail={setup.error}
-      action={small("Try again", setup.preview || check?.uncommitted ? saveThen : setup.retry)} />;
+      action={small("Try again", setup.preview || check?.uncommitted ? saveHere : setup.retry)} />;
     case "other": return <Note warm lead={check!.reason ?? "This folder can’t be used."} action={small("Choose another folder", onChoose)} />;
     case "running": {
       const t = check!.running_team!;
@@ -107,7 +110,7 @@ export default function FolderNote({ name, check, error, setup, onChoose, onInst
           <span>Agents start from the last saved version. To include these files, Assieme saves them on a separate branch, <code>assieme/start</code>, and the agents copy from there. Your main branch stays as it is.</span>
         </div>
         <div className="folder-note-side">
-          <Key kind="primary" size="sm" disabled={setup.busy} onClick={saveThen}>{`Save ${files(check!.uncommitted!)}`}</Key>
+          <Key kind="primary" size="sm" disabled={setup.busy} onClick={saveHere}>{`Save ${files(check!.uncommitted!)}`}</Key>
           <TextAction className="soft" onClick={onContinueWithout}>Continue without them</TextAction>
         </div>
       </div>
@@ -122,7 +125,7 @@ export default function FolderNote({ name, check, error, setup, onChoose, onInst
               <strong className="folder-note-title"><code>{name}</code> has no saved version yet</strong>
               <span>Agents start from a saved version of your project, so Assieme saves one on a separate branch, <code>assieme/start</code>. Your files stay as they are.</span>
             </div>
-            <Key kind="primary" disabled={setup.busy} onClick={saveThen}>Save and continue</Key>
+            <Key kind="primary" disabled={setup.busy} onClick={() => saveThen(true)}>Save and continue</Key>
           </div>
           <div className="folder-note-files">
             <span>{`${files(p.files)}.`}{out.length > 0 && <> Left out: {out.slice(0, NAMES).map((n, i) => <span key={n}>{i ? ", " : ""}<code>{n}</code></span>)}

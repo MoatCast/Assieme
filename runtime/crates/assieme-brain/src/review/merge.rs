@@ -288,6 +288,7 @@ impl Review {
         if dirty(&path) {
             return Err(err(format!("{role} has uncommitted changes. Ask it to commit them first.")));
         }
+        let base = start_own_branch(&project, &base).map_err(err)?;
         if let Some(found) = conflicts(&project, &base, expected).filter(|f| !f.is_empty()) {
             return Err(err(format!(
                 "This conflicts with {base} in {}. Ask {role} to fix that first.",

@@ -41,7 +41,7 @@ test("no saved version yet: the count, two left-out names, and Save and continue
   fireEvent.click(screen.getByRole("button", { name: "Save and continue" }));
   await flush();
   expect(b.folderSave).toHaveBeenCalledWith("/Users/me/shop");
-  expect(calls.saved).toHaveBeenCalled();
+  expect(calls.saved).toHaveBeenCalledWith(true);
 });
 
 test("an empty folder offers Start project; a failed save keeps git's words and Try again saves again", async () => {
@@ -65,7 +65,7 @@ test("unsaved files: Save N files or Continue without them", async () => {
   expect(calls.without).toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Save 3 files" }));
   await flush();
-  expect(calls.saved).toHaveBeenCalled();
+  expect(calls.saved).toHaveBeenCalledWith(false);
 });
 
 test("too large, developer tools and a check error each have their one action", async () => {

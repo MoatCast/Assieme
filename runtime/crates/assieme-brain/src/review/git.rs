@@ -65,6 +65,29 @@ pub(super) fn numstat(text: &str) -> Vec<Value> {
     files
 }
 
+/// The person's branch `base` stands for: the open one while it has no commit and work is compared with assieme/start.
+pub(super) fn own_branch(project: &str, base: &str) -> String {
+    let open = if base == worktree::START { git(project, &["branch", "--show-current"]).out } else { String::new() };
+    if open.trim().is_empty() { base.to_string() } else { open.trim().to_string() }
+}
+
+/// Start the person's branch from the version saved on assieme/start, so a merge can go into it. No file changes, and
+/// what they staged stays staged.
+pub(super) fn start_own_branch(project: &str, base: &str) -> Result<String, String> {
+    let own = own_branch(project, base);
+    if own == base {
+        return Ok(own);
+    }
+    let made = git(project, &["update-ref", &format!("refs/heads/{own}"), base, ""]); // "": only while it has no commit
+    if !made.ok() {
+        return Err(format!("Couldn't start {own} from the saved version: {}", made.err.trim()));
+    }
+    if git(project, &["ls-files"]).out.is_empty() {
+        git(project, &["reset", "-q"]);
+    }
+    Ok(own)
+}
+
 pub(super) fn has_branch(project: &str, branch: &str) -> bool {
     git(project, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).ok()
 }

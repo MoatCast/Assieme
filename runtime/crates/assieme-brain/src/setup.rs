@@ -457,9 +457,20 @@ pub fn folder_preview(project: &str) -> Result<Value, SetupError> {
     )
 }
 
-/// How many files Save them first would commit.
+/// How many files differ from what new copies start from (`worktree::base`): what Save them first is offered for.
 pub fn uncommitted(project: &str) -> Result<usize, SetupError> {
-    Ok(plan(project)?.files.len())
+    let plan = plan(project)?;
+    if crate::worktree::base(project) != crate::worktree::START {
+        return Ok(plan.files.len());
+    }
+    // the save as an index of its own, outside the folder, compared with the files as they are now
+    let scratch = tempfile::tempdir().map_err(|e| SetupError::failed(e.to_string()))?;
+    let index = scratch.path().join("index").to_string_lossy().into_owned();
+    let env = [("GIT_INDEX_FILE", index.as_str())];
+    git_with(project, &["read-tree", crate::worktree::START], LIST_TIMEOUT, None, &env)?;
+    let mut args = vec!["ls-files", "-m", "-o", "--exclude-standard", "-x", ".assieme/", "-z"];
+    args.extend(EXCLUDE.iter().flat_map(|p| ["-x", p]));
+    Ok(names(&git_with(project, &args, LIST_TIMEOUT, None, &env)?.0).into_iter().collect::<BTreeSet<_>>().len())
 }
 
 fn add_exclusions(project: &str) -> Result<(), SetupError> {
@@ -515,8 +526,8 @@ fn configured(project: &str, key: &str) -> bool {
 pub fn folder_save(project: &str) -> Result<Value, SetupError> {
     let project = expanduser(project);
     let plan = plan(&project)?; // refuses a too-broad folder even if the app already checked
-    if !plan.first && plan.files.is_empty() {
-        return Ok(json!({"ok": true})); // nothing a save would commit
+    if !plan.first && plan.files.is_empty() && crate::worktree::base(&project) != crate::worktree::START {
+        return Ok(json!({"ok": true})); // nothing a save would commit, and no earlier save to replace
     }
     if !is_repo(&project)? {
         read(&project, &["init", "-q"])?;
@@ -546,6 +557,8 @@ pub fn folder_save(project: &str) -> Result<Value, SetupError> {
         args.extend(["commit-tree", &tree]);
         if head {
             args.extend(["-p", "HEAD"]);
+        } else if crate::worktree::base(&project) == crate::worktree::START {
+            args.extend(["-p", crate::worktree::START]); // an earlier save's agents keep their shared history
         }
         args.extend(["-m", if plan.first { FIRST_MESSAGE } else { BEFORE_TEAM_MESSAGE }]);
         Ok(String::from_utf8_lossy(&write(&project, &lock, &args, None, &[])?).trim().to_string())

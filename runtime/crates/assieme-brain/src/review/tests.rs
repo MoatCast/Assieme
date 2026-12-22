@@ -584,6 +584,40 @@ fn a_refusal_names_the_edits_the_team_started_from() {
     assert!(e.message.starts_with("This merge changes README, which has uncommitted edits"), "{}", e.message);
 }
 
+/// A folder with no commit of its own: the work shows against the first version Assieme saved, also after a second
+/// save, and the merge puts that version on the person's branch first. An edit made since still keeps it back.
+#[test]
+fn work_in_a_folder_without_commits_is_shown_and_merged() {
+    let w = world("mine", false);
+    let project = w.project.to_str().unwrap();
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n").unwrap();
+    sh(&w.project, &["update-ref", "-d", "HEAD"]);
+    sh(&w.project, &["rm", "-r", "-q", "--cached", "--ignore-unmatch", "."]);
+    std::fs::write(w.project.join("README"), "mine\n").unwrap();
+    crate::setup::folder_save(project).unwrap();
+    sh(&w.dev, &["reset", "-q", "--hard", "assieme/start"]); // as worktree::ensure starts the agent's copy
+    commit(&w.dev, "a.py", "dev\n");
+    std::fs::write(w.project.join("later.txt"), "saved for a second team\n").unwrap();
+    crate::setup::folder_save(project).unwrap();
+
+    let waiting = w.review.waiting();
+    assert_eq!((waiting.len(), &waiting[0]["ahead"], &waiting[0]["files"]), (1, &json!(1), &json!(["a.py"])));
+    assert_eq!(w.review.get(&w.team, "dev", false, false).unwrap()["base"], "main");
+
+    std::fs::write(w.project.join("a.py"), "mine as well\n").unwrap();
+    let e = w.merge().unwrap_err();
+    assert!(e.message.starts_with("This merge changes a.py, which has uncommitted edits"), "{}", e.message);
+    assert_eq!(std::fs::read_to_string(w.project.join("a.py")).unwrap(), "mine as well\n");
+    std::fs::remove_file(w.project.join("a.py")).unwrap();
+
+    let done = w.merge().unwrap();
+    assert_eq!((&done["base"], &done["problem"]), (&json!("main"), &Value::Null), "{done}");
+    let read = |f: &str| std::fs::read_to_string(w.project.join(f)).unwrap();
+    assert_eq!((read("README"), read("a.py")), ("mine\n".into(), "dev\n".into()));
+    assert_eq!(read("later.txt"), "saved for a second team\n");
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
+}
+
 /// Review focus 2: with the person's own edits in the project folder a merge is refused, forced or not, names the
 /// files, and leaves the folder byte for byte as it was; nothing is stashed. Once the edits are gone it goes through.
 #[test]

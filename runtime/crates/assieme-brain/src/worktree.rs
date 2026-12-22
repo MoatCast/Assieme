@@ -494,7 +494,7 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
         return clone(&team.project, &path, &branch, read_only, &role.name);
     }
     let args: Vec<&str> = if read_only {
-        vec!["worktree", "add", "--detach", &path, "HEAD"]
+        vec!["worktree", "add", "--detach", &path, base(&team.project)]
     } else {
         if exists(&branch) {
             return Err(WorktreeError::new(
@@ -563,13 +563,16 @@ fn fill_submodules(project: &str, path: &str) {
 fn clone(project: &str, path: &str, branch: &str, read_only: bool, name: &str) -> Result<String, WorktreeError> {
     // A branch already there (its work brought back by an undo) is where the copy starts.
     let has = run(project, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).ok;
+    let start = base(project);
     if !read_only && !has {
-        let args = ["branch", branch, "HEAD"];
+        let args = ["branch", branch, start];
         let r = run(project, &args);
         if !r.ok {
             return Err(failed(name, &args, &r));
         }
-        note_start(project, branch);
+        if start == "HEAD" {
+            note_start(project, branch);
+        }
     }
     // No hard links: the container must not be able to change the project's own object files.
     let mut args = vec!["clone", "--quiet", "--no-hardlinks"];
@@ -585,6 +588,8 @@ fn clone(project: &str, path: &str, branch: &str, read_only: bool, name: &str) -
     }
     if !read_only {
         args.extend(["--branch", branch]);
+    } else if start != "HEAD" {
+        args.extend(["--branch", start]);
     }
     args.extend([project, path]);
     let r = run(project, &args);

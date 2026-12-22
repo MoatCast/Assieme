@@ -146,6 +146,25 @@ fn a_read_only_role_is_detached_and_has_no_branch() {
 }
 
 #[test]
+fn every_kind_of_copy_starts_from_the_saved_first_version() {
+    let (_d, p) = repo();
+    assert!(run(&p, &["branch", START]).ok);
+    assert!(run(&p, &["update-ref", "-d", "HEAD"]).ok); // only the saved version is left, as after a first save
+    for (name, checkout, container) in [
+        ("builder", "worktree", false),
+        ("reviewer", "read-only", false),
+        ("boxed", "worktree", true),
+        ("boxed-reviewer", "read-only", true),
+    ] {
+        let r = Role { checkout: checkout.into(), container, ..role(name) };
+        let path = ensure(&team(&p), &r).unwrap_or_else(|e| panic!("{name}: {e}: {}", e.detail));
+        assert_eq!(std::fs::read_to_string(format!("{path}/a.txt")).unwrap(), "one\n", "{name}");
+        let on = run(&path, &["branch", "--show-current"]).out;
+        assert_eq!(on.is_empty(), checkout == "read-only", "{name} is on {on:?}");
+    }
+}
+
+#[test]
 fn a_copy_with_unsaved_changes_is_never_reset() {
     let (_d, p) = repo();
     let (tm, r) = (team(&p), role("builder"));

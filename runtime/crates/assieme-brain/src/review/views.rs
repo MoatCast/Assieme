@@ -156,7 +156,7 @@ impl Review {
         args.extend(files.iter().map(String::as_str));
         let diff =
             if files.is_empty() || tree_id.is_empty() { String::new() } else { Self::plain_diff(&project, &args) };
-        Ok(json!({"title": format!("Conflicts with {base}"), "files": files, "diff": diff}))
+        Ok(json!({"title": format!("Conflicts with {}", own_branch(&project, &base)), "files": files, "diff": diff}))
     }
 
     /// Compare with another agent: the files both changed, from its branch to this one.
