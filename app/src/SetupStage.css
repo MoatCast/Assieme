@@ -1,4 +1,5 @@
-/* The setup stage: full-window art, right-aligned and top-aligned, behind the page's text column. */
+/* The setup stage: full-window art, right-aligned and top-aligned, behind the page's text column. A window shorter than
+   the art (800 px) shows its lower part, so the feet and the podium stay above the footer. */
 .setup-stage {
   position: absolute;
   inset: 0;
@@ -9,7 +10,7 @@
 }
 .setup-stage-art {
   position: absolute;
-  top: 0;
+  top: min(0px, 100% - 800px);
   right: 0;
 }
 .setup-backdrop,
@@ -49,6 +50,20 @@
 /* The window is behind others: walk-ins, dips and blinks wait where they are. */
 .setup-stage.paused * {
   animation-play-state: paused;
+}
+
+/* The narrow window (as New team): the text column reaches past the art's own veil (service.veil) into the lit curtain, so
+   the veil goes on under it; the page's first lines run furthest right, so it also comes down from the top. */
+@media (max-width: 1023px) {
+  .setup-stage::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1000;
+    background:
+      linear-gradient(to bottom, color-mix(in srgb, var(--color-ground) 85%, transparent) 180px, transparent 300px),
+      linear-gradient(to right, color-mix(in srgb, var(--color-ground) 85%, transparent) 520px, transparent);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

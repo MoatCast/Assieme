@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { box, lightAt, seatSpots } from "./setupScene";
+import { box, framesOf, lightAt, PACE, seatSpots, stageFor, walkIn } from "./setupScene";
 
 // The widest seated player (the pianist), at the band's scale 2 on the setup stage.
 const WIDE = (() => { const [, , l, , r] = box("band/pianist")!; return (r - l) * 2; })();
@@ -22,8 +22,38 @@ test("New team seats: two sit side by side; no two in one row overlap up to seve
 test("figures dim with the scene they stand in: the dark backstage, and the veil behind the text column", () => {
   expect(lightAt({ backdrop: "backstage-lit", lights: "backstage" }, 348, 318)).toBe(1);
   expect(lightAt({ backdrop: "backstage-dark", lights: "backstage" }, 348, 318)).toBe(0.7);
-  // a Team seat at x 336-358 stands where 40-42 % of the backdrop shows (service.veil), clear of it from x 407
-  for (const x of [336, 358]) expect(lightAt({ backdrop: "stage-full-team", lights: "full" }, x, 312)).toBeCloseTo(0.41, 1);
+  // a Team seat at x 336-358 stands in the text column's veil, clear of it from x 407; it stays lighter than a blocked
+  // chair in full light (0.6), so a healthy agent never looks switched off
+  for (const x of [336, 358]) expect(lightAt({ backdrop: "stage-full-team", lights: "full" }, x, 312)).toBeCloseTo(0.8, 1);
   expect(lightAt({ backdrop: "stage-full-team", lights: "full" }, 446, 312)).toBe(1);
   expect(lightAt({ backdrop: "stage-work-task", lights: "work" }, 448, 344)).toBe(0.75);
+});
+
+test("the conductor faces the band at his left on every Team page", () => {
+  const seats = [{ role: "a", instrument: "violin" }];
+  for (const scene of [{ at: "team", seats }, { at: "team", seats, reading: true }, { at: "team", seats, imported: true }] as const)
+    expect(stageFor(scene).layers.find((l) => l.key === "conductor")?.flip).toBe(true);  // the art faces right
+});
+
+test("a tool's player walks in from past the window's edge, in whole walk cycles so the feet end together", () => {
+  const kinds = ["claude", "codex", "gemini", "opencode", "cursor", "antigravity"] as const;
+  const { layers } = stageFor({ at: "ready", tools: kinds.map((kind) => ({ kind, state: "ready" })) }, { arriving: [...kinds] });
+  const walks = layers.filter((l) => l.arrive);
+  expect(walks).toHaveLength(6);
+  walks.forEach((l, i) => {
+    const [, , left, , right] = box(l.frames[0])!;
+    expect(l.arrive).toBe(walkIn(i));
+    expect(l.x + l.arrive! - ((right - left) / 2) * l.scale, l.key).toBeGreaterThanOrEqual(576); // the art's right edge
+    expect(l.arrive! % (l.frames.length * PACE), l.key).toBe(0);
+  });
+  expect(framesOf("claude-code/walk")).toHaveLength(8);
+});
+
+test("a blocked seat's case lies on the chair's seat, drawn over the chair", () => {
+  const { layers } = stageFor({ at: "team", seats: [{ role: "a", instrument: "violin", blocked: true }] });
+  const chair = layers.find((l) => l.key === "seat:a")!, held = layers.find((l) => l.key === "case:a")!;
+  expect(held.over).toBe(chair.y);
+  const [, , , top, , bottom] = box("props/chair")!;
+  expect(held.y).toBeGreaterThan(chair.y - (bottom - top) * chair.scale); // under the chair's back
+  expect(held.y).toBeLessThan(chair.y - 20);                              // well off the floor
 });

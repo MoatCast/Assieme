@@ -48,6 +48,17 @@ test("hovering a tag dims the agents it has no exchange with and shows its partn
   expect(container.querySelector(".stage-tag-slot.dim")).toBeNull(); // Paper: tags stay readable, only the players dim
 });
 
+test("with an agent in focus, one that needs you stays lit; the focused tag shows its whole name; notes fly over the tags", () => {
+  const { container } = render(<Stage nodes={SIX} edges={[edge("reviewer", "builder-1", 4)]} selected="reviewer" />);
+  const dimmed = [...container.querySelectorAll(".stage-player.dim [aria-label]")].map((m) => m.getAttribute("aria-label")!.split(",")[0]);
+  expect(dimmed).toContain("tester");
+  expect(dimmed).not.toContain("planner"); // asking
+  expect(container.querySelector<HTMLElement>(".stage-tag-slot.focus .stage-tag")!.style.maxWidth).toBe("");
+  const tags = [...container.querySelectorAll(".stage-tag-slot")];
+  const after = tags[tags.length - 1].compareDocumentPosition(container.querySelector(".stage-notes")!);
+  expect(after & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 test("partners counts both directions", () => {
   const p = partners("planner", [edge("planner", "a", 2, 1), edge("a", "planner", 3)]);
   expect(p.get("a")).toEqual({ sent: 3, received: 2, empty: 1 });
@@ -144,8 +155,10 @@ test("the stage keeps 2x in a narrower box by cutting its sides, and drops to 1x
 
 test("a raised hand's tag sits above its \"!\" bubble, never off the stage, and no tag opens a title tooltip", () => {
   const front = { role: "a", instrument: "cello" as const, x: 100, floor: 95, group: null };
-  expect(tagBottom(front, 2, false)).toBe((95 - 52 + 4) * 2);
+  expect(tagBottom({ ...front, instrument: "violin" }, 2, false)).toBe((95 - 52 + 4) * 2);
+  expect(tagBottom(front, 2, false)).toBe((95 - 52 + 1) * 2); // clear of the cello's scroll
   expect(tagBottom(front, 2, true)).toBe((95 - 52 - 12) * 2); // the cello's bubble rises 11 px above its sprite
+  expect(tagBottom({ ...front, floor: 72 }, 1, false)).toBe(26);
   expect(tagBottom({ ...front, floor: 72 }, 1, true)).toBe(26); // a back-row tag stops at the stage's top edge
   // a lifted front-row tag can now meet a back-row neighbour: the room shrinks for it
   const seats = [front, { ...front, role: "b", x: 130, floor: 72 }];

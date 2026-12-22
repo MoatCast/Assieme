@@ -85,6 +85,22 @@
 .welcome-demo .fix code { font-family: var(--font-code); }
 .welcome-demo .fix em { font-style: normal; color: var(--color-assieme); }
 
+/* A window too narrow for the text beside the picture: the text, then the picture across the page, with the footer in place. */
+@media (max-width: 1199px) {
+  .welcome-main { flex-direction: column; align-items: stretch; gap: var(--spacing-6); overflow-y: auto; padding: var(--spacing-6) var(--spacing-10); }
+  .welcome-text { flex: none; }
+  .welcome-demo { width: auto; max-width: 784px; background-position: 50% 0; }
+}
+/* Narrower than the picture and its margins: it runs to the window's edges, so no player is cut in half. */
+@media (max-width: 863px) {
+  .welcome-main { overflow-x: hidden; }
+  .welcome-demo { align-self: center; width: min(784px, 100vw); }
+}
+/* The narrow window (as New team): the stage stops at the footer, so its words stay readable. */
+@media (max-width: 1023px) {
+  .setup .setup-foot { background: var(--color-ground); }
+}
+
 /* Ready check (2): one row for each finding, its mark and two lines at the left, its action at the right. */
 .ready-list { display: flex; flex-direction: column; width: 600px; max-width: 100%; border-top: 1px solid var(--color-border); }
 .ready-row { display: flex; align-items: center; gap: var(--spacing-4); min-height: 52px; box-sizing: border-box; padding-block: var(--spacing-3); border-bottom: 1px solid var(--color-border); }
