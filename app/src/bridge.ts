@@ -949,7 +949,7 @@ export type TeamDefaults = { agent: AgentKind | null; model: string | null; leve
 export const setTeamDefaults = (d: TeamDefaults) => setSetting("defaults", d);
 /** The pause rules' shadow evidence: counts only. `ready` once a rule has `target` checks with at most 1 in 10 wrong. */
 export type LadderStatus = { bound: number; after_blocked: number; target: number;
-  rules: Record<"high_tokens" | "keeps_acting", { scored: number; ready: boolean }> };
+  rules: Record<"high_tokens" | "keeps_acting", { scored: number; ready: boolean; live: boolean }> };
 export const ladderStatus = () => call<LadderStatus>("ladder.status");
 /** `team`: the pair's own team; null when no team Assieme knows works there. */
 export type QuietPair = { from_cwd: string; to_cwd: string; label: string; saved: number | null; team?: string | null };

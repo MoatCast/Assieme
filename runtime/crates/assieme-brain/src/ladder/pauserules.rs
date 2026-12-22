@@ -287,17 +287,32 @@ pub fn report(dir: &Path, settings: &Value) -> Value {
 }
 
 /// `ladder.status`, for Settings › Fixes: each pause rule's shadow evidence as counts only, and the bounds the rules
-/// use. `ready` once the rule has met its shadow target.
+/// use. `ready` once the rule has met its shadow target, `live` while it may act.
 pub fn status(dir: &Path) -> Value {
     let r = report(dir, &json!({}));
     let rules: Map<String, Value> = RULES
         .iter()
         .map(|k| {
             let x = &r["rules"][k];
-            (k.to_string(), json!({"scored": x["scored"], "ready": x["target_met"]}))
+            (
+                k.to_string(),
+                json!({"scored": x["scored"], "ready": x["target_met"], "live": x["stage"] == json!(Stage::Live)}),
+            )
         })
         .collect();
     json!({"bound": r["bound"], "after_blocked": r["after_blocked"], "target": TARGET_N, "rules": rules})
+}
+
+/// The rule's switch in Settings › Fixes, turned on: it may act from now on, once it is ready.
+pub fn turn_on(dir: &Path, rule: &str) -> Result<(), String> {
+    let r = &status(dir)["rules"][rule];
+    if r["ready"] != true {
+        return Err(format!(
+            "This rule is still learning: {} of {TARGET_N} earlier runs seen. You can turn it on once it is ready.",
+            r["scored"].as_u64().unwrap_or(0)
+        ));
+    }
+    set_stage(dir, rule, Stage::Live).map(drop)
 }
 
 /// `ladder-pause stage`: live only once the rule's shadow target is met.
@@ -597,6 +612,25 @@ mod tests {
         assert!(set_stage(&dir, "keeps_acting", Stage::Live).is_err());
     }
 
+    /// The switch in Settings › Fixes: a rule that is ready acts once it is turned on; one still learning says so.
+    #[test]
+    fn the_switch_turns_on_a_ready_rule_only() {
+        let dir = scratch("switch");
+        let e = turn_on(&dir, "high_tokens").unwrap_err();
+        assert!(e.contains("still learning") && !e.contains("shadow"), "{e}");
+        for i in 0..22 {
+            let id = format!("p{i}");
+            super::super::shadow::append(&log_path(&dir), &json!({"id": id, "rule": "high_tokens"}));
+            super::super::shadow::append(&log_path(&dir), &json!({"id": id, "outcome": "stuck"}));
+        }
+        assert_eq!(status(&dir)["rules"]["high_tokens"]["live"], false);
+        turn_on(&dir, "high_tokens").unwrap();
+        assert_eq!(status(&dir)["rules"]["high_tokens"]["live"], true);
+        let outbox = Outbox::default();
+        Pauses::default().fire(&fired(Some("shop")), &nudge::load_stages(&dir), &on(), Some(&outbox), t(0), &dir);
+        assert_eq!(outbox.take().len(), 1, "it pauses the agent");
+    }
+
     #[test]
     fn ladder_status_reports_counts_only() {
         let dir = scratch("status");
@@ -611,7 +645,7 @@ mod tests {
             let r = &s["rules"][rule];
             let mut keys: Vec<_> = r.as_object().unwrap().keys().collect();
             keys.sort();
-            assert_eq!(keys, ["ready", "scored"], "{s}");
+            assert_eq!(keys, ["live", "ready", "scored"], "{s}");
             assert_eq!((&r["scored"], &r["ready"]), (&json!(0), &json!(false)));
         }
         assert!(!s.to_string().contains("agent.jsonl"), "no paths or names: {s}");

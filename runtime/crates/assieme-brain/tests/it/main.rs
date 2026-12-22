@@ -6,6 +6,7 @@ mod board;
 mod bridge_and_sampler;
 mod budget;
 mod budget_empty_panes;
+mod budget_midnight;
 mod budget_restart;
 mod budget_resume_fail;
 mod comeback;

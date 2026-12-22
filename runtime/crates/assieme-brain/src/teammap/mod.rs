@@ -309,6 +309,7 @@ impl Brain {
         let mut built = self.built(team_name, status::now_utc()).0;
         for p in built["panes"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
             p.remove("refused");
+            p.remove("off");
             p.remove("turn_at");
             p.remove("turn_from_agent");
             p.remove("session_id");
@@ -853,6 +854,13 @@ impl Brain {
                 settings::check(key, value)?;
                 activity::change_practice(sub, value == true, &self.rt, None, None)?;
             }
+            Some(("pause_rules", rule)) => {
+                settings::check(key, value)?;
+                if value == true {
+                    crate::ladder::pauserules::turn_on(&quiet::state_dir(), rule).map_err(BrainError::new)?;
+                }
+                settings::set_value(key, value, None)?;
+            }
             _ => drop(settings::set_value(key, value, None)?),
         }
         Ok(settings::load(None))
@@ -993,7 +1001,8 @@ impl Brain {
         let st = settings::load(None);
         self.act_on_nudges(&st, now);
         let (limited, paused) = (budget::teams(), fixes::paused_teams()); // a pause ends by itself even once every fix asks first
-        let auto = st["fixes"].as_object().is_some_and(|f| f.values().any(|v| v == "auto"));
+        // a fix set to Off lists its problem, so those teams are looked at too
+        let auto = st["fixes"].as_object().is_some_and(|f| f.values().any(|v| v == "auto" || v == "off"));
         let listed = status::now_utc().as_millisecond(); // before the list: what is done after it, it doesn't show
         let Ok(rows) = self.rt.list(&BTreeMap::new(), true) else { return vec![] }; // no answer decides nothing
         let names: BTreeSet<String> = rows
@@ -1021,6 +1030,10 @@ impl Brain {
             if auto { run_automatic(&views, &st, &self.rt, now, &self.problem_tokens(&views, now)) } else { vec![] };
         if st["fixes"]["quiet"] == "auto" {
             done.extend(hold_automatically(&views, now));
+        }
+        done.extend(list_off(&views, now));
+        if st["fixes"]["quiet"] == "off" {
+            done.extend(list_off_pairs(&views, now));
         }
         let all: Vec<Value> = views.into_values().collect();
         done.extend(fixes::check_outcomes(&all, &self.rt, None, Some(now)));

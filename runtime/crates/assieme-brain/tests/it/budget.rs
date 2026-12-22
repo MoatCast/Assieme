@@ -39,7 +39,7 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
     assert_eq!(row["title"], "Paused t at today’s limit");
     assert_eq!(
         row["reason"],
-        "It used 1K of its 1K tokens today. Terminals stay open, and it carries on when you say so."
+        "It used 1K of its 1K tokens today. Terminals stay open, and it carries on at midnight, or when you say so."
     );
     assert!(budget::check("t", &built, &rt, now, None, Some(&log)).is_empty(), "a pause is made once");
     assert!(budget::hold("t", "dev", "qa", "hello").unwrap() && !budget::hold("t", "nobody", "qa", "hello").unwrap());
@@ -128,6 +128,25 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
     assert_eq!(budget::view("w", &BTreeMap::new(), 0, now)["allowed"], 1500);
     let tomorrow = now + jiff::SignedDuration::from_hours(36);
     assert_eq!(budget::view("w", &BTreeMap::new(), 0, tomorrow)["allowed"], 1000);
+
+    // Tell me at 80 % covers the plans the team's agents use, with or without a daily limit
+    budget::set_warn_at("p", Some(80)).unwrap();
+    assert!(budget::teams().contains("p"), "the tick looks at it");
+    let plan = |used: serde_json::Value| {
+        json!({"budget": {"used": 5, "agents": []}, "limits": {"codex": {"used": used, "reached": false}, "claude": {"used": 95.0}},
+               "panes": [{"role": "dev", "agent": "codex", "state": "working", "address": "a1"}]})
+    };
+    let look = |used| budget::check("p", &plan(used), &rt, now, None, Some(&log));
+    assert!(look(json!(79.0)).is_empty() && look(json!(null)).is_empty());
+    let told = look(json!(82.4));
+    assert_eq!(
+        (told.len(), &told[0]["title"]),
+        (1, &json!("The Codex plan is at 82 %")),
+        "no agent here uses Claude's"
+    );
+    assert!(look(json!(90.0)).is_empty(), "once a day");
+    budget::set_warn_at("p", Some(100)).unwrap();
+    assert_eq!(look(json!(100.0)).len(), 1, "the sheet takes 1 to 100");
 }
 
 #[test]

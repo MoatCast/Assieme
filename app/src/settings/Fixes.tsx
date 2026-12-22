@@ -57,7 +57,7 @@ function PauseRules({ values, set }: { values: Values; set: (k: string, v: unkno
   const [status, setStatus] = useState<LadderStatus | null>(null);
   const switched = values.ladder?.nudges === "today" || values.ladder?.attention === "today";
   const [open, setOpen] = useState(switched);
-  useEffect(() => { void ladderStatus().then(setStatus).catch(() => {}); }, []);
+  useEffect(() => { void ladderStatus().then(setStatus).catch(() => {}); }, [values.pause_rules]);
   const bound = status?.bound ?? 3;
   const rules = [
     ["high_tokens", "High token use", `Pause an agent whose last 20 steps used ${bound} times this repository’s usual tokens.`],
@@ -77,12 +77,13 @@ function PauseRules({ values, set }: { values: Values; set: (k: string, v: unkno
       <div className="set-list">
         {rules.map(([id, title, sub]) => {
           const r = status?.rules[id];
+          const on = (values.pause_rules?.[id] ?? false) && !!r?.live; // a rule moved back to learning no longer acts
           const state = r && (r.ready ? `Ready to turn on: tested on ${status.target} earlier runs, it paused an agent that was fine at most 1 time in 10.`
             : id === "high_tokens" ? `Learning this repository’s usual token use: ${r.scored} of ${status.target} runs seen`
               : `Learning from earlier runs: ${r.scored} of ${status.target} seen`);
           return (
             <Row key={id} title={title} sub={<>{sub}{state && <div className={r.ready ? "rule-state ready" : "rule-state"}>{state}</div>}</>}>
-              <Toggle label={title} checked={values.pause_rules?.[id] ?? false} onChange={(on) => set(`pause_rules.${id}`, on)} />
+              <Toggle label={title} checked={on} disabled={!on && !r?.ready} onChange={(to) => set(`pause_rules.${id}`, to)} />
             </Row>
           );
         })}

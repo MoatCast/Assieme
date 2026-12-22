@@ -88,7 +88,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("reviewer.sources", "Lists the models that can check an agent's work before review.", &[], false),
     ("reviewer.status", "Shows which model checks reviews, and whether it answers.", &[], false),
     ("reviewer.choose", "Chooses the model that checks reviews. A computer on the network is paired in Settings first.", &[("source", "one from reviewer.sources, or {\"kind\": \"none\"}")], true),
-    ("budget.warn_at", "Tells you when a team reaches a share of its daily limit.", &[("team", "team name"), ("percent", "1 to 99, or null for off")], true),
+    ("budget.warn_at", "Tells you when a team reaches a share of its daily limit or of a plan its agents use.", &[("team", "team name"), ("percent", "1 to 100, or null for off")], true),
     ("budget.allow_more", "Allows more tokens for today only; a pause at that limit carries on.", &[("team", "team name"), ("scope", "* for the team or an agent name"), ("tokens", "how many more")], true),
     ("brief.get", "Shows a team’s shared brief: goal, decisions and rules.", &[("team", "team name")], false),
     ("brief.save", "Changes a team’s shared brief.", &[("team", "team name"), ("goal", "optional new goal"), ("rules", "optional list of rules")], true),

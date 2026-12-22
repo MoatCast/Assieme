@@ -220,6 +220,80 @@ pub(super) fn run_automatic(
     out
 }
 
+/// A row in Activity for a problem whose fix is Off (Settings › Fixes), unless it was listed since `after`.
+fn left_alone(
+    team_name: &str,
+    agent: &str,
+    fix: &str,
+    title: String,
+    problem: &str,
+    after: Timestamp,
+    now: Timestamp,
+) -> Option<Value> {
+    let listed = live::recent_actions(None, 500).iter().any(|e| {
+        e["action"] == "off"
+            && e["team"] == team_name
+            && e["agent"] == agent
+            && e["fix"] == fix
+            && status::parse_ts(&e["at"]).is_some_and(|t| t >= after)
+    });
+    (!listed).then(|| {
+        live::record(live::Record {
+            action: "off",
+            agent,
+            reason: &format!("{problem}. This fix is Off in Settings › Fixes."),
+            team: Some(team_name),
+            by: "auto",
+            now: Some(now),
+            extra: Map::from_iter([("title".into(), json!(title)), ("fix".into(), json!(fix))]),
+            ..Default::default()
+        })
+    })
+}
+
+/// Lists each problem whose fix is Off: once while it lasts, and at most once an hour for each agent and fix.
+pub(super) fn list_off(views: &BTreeMap<String, Value>, now: Timestamp) -> Vec<Value> {
+    let mut out = vec![];
+    for (name, built) in views {
+        for p in objects(built, "panes") {
+            let started = now - jiff::SignedDuration::from_secs(p["since_s"].as_i64().unwrap_or(0) + 60); // it jitters
+            let after = started.min(now - jiff::SignedDuration::from_hours(1));
+            for x in objects(&p, "off") {
+                let (fix, role) = (text(&x, "action"), text(&p, "role"));
+                if fix == "compact" && p["memory_full"] != true {
+                    continue; // as for the automatic fix
+                }
+                let what = match fix {
+                    "compact" => "memory full",
+                    "tell" => "a refused command",
+                    _ => "no progress",
+                };
+                let title = format!("Left {role} as it was: {what}");
+                out.extend(left_alone(name, role, fix, title, text(&x, "text"), after, now));
+            }
+        }
+    }
+    out
+}
+
+/// Lists each pair whose messages `hold_automatically` would hold, once a day, while that fix is Off.
+pub(super) fn list_off_pairs(views: &BTreeMap<String, Value>, now: Timestamp) -> Vec<Value> {
+    let mut out = vec![];
+    for (name, built) in views.iter().filter(|(_, v)| v["found"] != true) {
+        for t in objects(built, "tips") {
+            let (from, to) = (text(&t, "from"), text(&t, "to"));
+            if quiet::is_quiet(text(&t, "from_cwd"), text(&t, "to_cwd")) {
+                continue;
+            }
+            let title = format!("Left {from}’s messages to {to} as they were: no new work");
+            let problem = format!("{from} keeps waking {to}, which then has no work to do");
+            let day = now - jiff::SignedDuration::from_hours(24);
+            out.extend(left_alone(name, &format!("{from} to {to}"), "quiet", title, &problem, day, now));
+        }
+    }
+    out
+}
+
 impl Brain {
     /// Each tick: tells the ladder which terminals are Assieme agents, then acts on what it decided. Every act names
     /// a session; it is resolved to the terminal whose gate hook ran with that session, never to a folder's guess. An
@@ -359,5 +433,53 @@ mod tests {
         core.answer("terminal.send", json!({}));
         assert_eq!(tick().len(), 1, "the next tick tries again");
         assert_eq!(core.calls("terminal.send").len(), 2);
+    }
+
+    /// Settings › Fixes › Off: "Assieme does not act; it lists the problem in Activity".
+    #[test]
+    fn a_problem_whose_fix_is_off_is_listed_once() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let now = status::now_utc();
+        let pane = |since: i64, full: bool| {
+            json!({"role": "dev", "address": "t7", "since_s": since, "fix": null, "memory_full": full, "off": [
+                {"action": "nudge", "text": "dev is stuck: silent 25 min"}, {"action": "compact", "text": "dev holds 160K tokens"}]})
+        };
+        let look = |since: i64, full: bool, min: i64| {
+            let views = BTreeMap::from([("shop".to_string(), json!({"panes": [pane(since, full)]}))]);
+            list_off(&views, now + jiff::SignedDuration::from_mins(min))
+        };
+        let rows = look(1500, false, 0);
+        assert_eq!(rows.len(), 1, "memory isn't full yet");
+        assert_eq!(
+            (&rows[0]["action"], &rows[0]["by"], &rows[0]["agent"]),
+            (&json!("off"), &json!("auto"), &json!("dev"))
+        );
+        assert_eq!(rows[0]["title"], "Left dev as it was: no progress");
+        assert_eq!(rows[0]["reason"], "dev is stuck: silent 25 min. This fix is Off in Settings › Fixes.");
+        assert_eq!(look(1500, true, 1).len(), 1, "memory is another problem");
+        assert!(look(1500 + 90 * 60, true, 90).is_empty(), "the same problems, still there");
+        assert!(look(60, true, 30).is_empty(), "a new one within the hour adds no row");
+        assert_eq!(look(60, true, 120).len(), 2, "a new problem later");
+        let shown = crate::activity::list_rows(Some("shop"), "auto", None, Some(now));
+        assert_eq!(shown["rows"].as_array().unwrap().len(), 4, "{shown}");
+        assert!(shown["rows"][0]["undo"].is_null());
+    }
+
+    #[test]
+    fn a_held_pair_whose_fix_is_off_is_listed_once_a_day() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let tip = json!({"id": "a>b", "from": "a", "to": "b", "share": 0.2, "from_cwd": "/w/a", "to_cwd": "/w/b"});
+        let views = BTreeMap::from([("shop".to_string(), json!({"panes": [], "tips": [tip]}))]);
+        let now = status::now_utc();
+        let rows = list_off_pairs(&views, now);
+        assert_eq!((rows.len(), &rows[0]["title"]), (1, &json!("Left a’s messages to b as they were: no new work")));
+        assert!(list_off_pairs(&views, now).is_empty());
+        assert!(!quiet::is_quiet("/w/a", "/w/b"), "nothing is held");
     }
 }

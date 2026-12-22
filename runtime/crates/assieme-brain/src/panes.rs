@@ -458,11 +458,11 @@ pub fn view(
         queue.iter().filter_map(|q| Some((q["agent"].as_str()?, q["blocks"].as_array()?.iter().collect()))).collect();
     let dismissed = read_dismissed(&dismissed_file());
     let modes = settings::load(None)["fixes"].clone(); // a fix set to Off is neither run nor offered
-    let suggestions: Vec<Value> = live::suggest(agents, &stalls, &addr, &queue, &[], Some(now), &[])
-        .into_iter()
-        .filter(|s| ACTIONS.contains(&s["action"].as_str().unwrap_or("")))
-        .filter(|s| modes[s["action"].as_str().unwrap_or("")] != "off")
-        .collect();
+    let (off, suggestions): (Vec<Value>, Vec<Value>) =
+        live::suggest(agents, &stalls, &addr, &queue, &[], Some(now), &[])
+            .into_iter()
+            .filter(|s| ACTIONS.contains(&s["action"].as_str().unwrap_or("")))
+            .partition(|s| modes[s["action"].as_str().unwrap_or("")] == "off");
     let (mut out, mut strip) = (vec![], vec![]);
     for r in &rows {
         let role = role_of(r);
@@ -663,6 +663,10 @@ pub fn view(
                 (Some(s), Some(a)) => s["text"].as_str().unwrap_or("").replace(&a.name, role), // the log's name for it is a long folder path
                 _ => String::new(),
             };
+            let mut left: Vec<Value> = (a.into_iter().filter(|_| state != EXITED))
+                .flat_map(|a| off.iter().filter(move |s| s["agent"] == a.name.as_str()).map(move |s| (a, s)))
+                .map(|(a, s)| json!({"action": s["action"], "text": s["text"].as_str().unwrap_or("").replace(&a.name, role)}))
+                .collect();
             let mut hung = None;
             let shell =
                 silent_shell.map(|(cmd, s)| format!("Its {} has been silent for {}", shell_what(cmd), status::ago(s)));
@@ -741,6 +745,13 @@ pub fn view(
                 let earlier = earlier_rerun(live::recent_actions(None, 500), team_name, role, now, since);
                 p["fix"] = rerun_fix(role, &program, earlier.as_ref(), &why, idle);
                 p["why"] = p["fix"]["why"].take();
+                if modes["nudge"] == "off" {
+                    p["fix"]["buttons"].as_array_mut().into_iter().for_each(|b| b.retain(|b| b["kind"] == "reply"));
+                    left.push(json!({"action": "nudge", "text": p["fix"]["text"]}));
+                }
+            }
+            if !left.is_empty() {
+                p["off"] = json!(left); // brain-only: the tick lists it in Activity
             }
             if note.is_none() && p["fix"].is_object() {
                 p["fix"]["ask"] = json!("assieme"); // Assieme's own card: no numbered keys
@@ -991,6 +1002,7 @@ mod run_tests {
 #[cfg(test)]
 mod trust_tests {
     use super::*;
+    use crate::testkit::{ENV, Temp};
 
     #[test]
     fn the_trust_prompt_gets_a_trust_key_not_allow_once() {
@@ -1223,6 +1235,44 @@ mod trust_tests {
         let p = pane(agent(720, "stuck", same), true, 7200);
         assert_eq!((&p["state"], &p["moving"]), (&json!("stuck"), &json!(false)), "{p}");
         assert_eq!(pane(agent(400, "stuck", "silent 12 min, last Bash"), true, 7200)["state"], "stuck", "silence");
+    }
+
+    /// A fix set to Off is not offered; the pane keeps what it was about, for its row in Activity.
+    #[test]
+    fn a_fix_that_is_off_leaves_its_problem_on_the_pane() {
+        let _env = crate::util::lock(&ENV);
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let now = status::now_utc();
+        let a = Agent {
+            state: "stuck".into(),
+            detail: "silent 25 min, last Bash: node".into(),
+            last: Some(ago(now, 1500)),
+            ..Agent::new("b", "claude", Path::new("/x.jsonl"))
+        };
+        assert!(one(now, 3600, a.clone())["off"].is_null(), "Automatic");
+        settings::set_value("fixes.nudge", &json!("off"), None).unwrap();
+        let p = one(now, 3600, a);
+        assert!(p["fix"].is_null(), "{p}");
+        assert_eq!(p["off"], json!([{"action": "nudge", "text": "builder is stuck: silent 25 min, last Bash: node"}]));
+        // a hung background command is the same setting's problem: its card takes a reply, without the rerun
+        let shell = BackgroundShell {
+            task_id: "bjg".into(),
+            at: ago(now, 3600),
+            command: "assieme-no-such-program test".into(),
+            output: String::new(),
+        };
+        let hung = Agent {
+            last: Some(ago(now, 3600)),
+            background: vec![shell],
+            ..Agent::new("b", "claude", Path::new("/x.jsonl"))
+        };
+        let p = one(now, 7200, hung);
+        assert_eq!(p["off"], json!([{"action": "nudge", "text": "Its `assieme-no-such-program` is hung"}]), "{p}");
+        let kinds: Vec<&str> =
+            p["fix"]["buttons"].as_array().unwrap().iter().filter_map(|b| b["kind"].as_str()).collect();
+        assert_eq!(kinds, ["reply"], "{p}");
     }
 
     #[test]

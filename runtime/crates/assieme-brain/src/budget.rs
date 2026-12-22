@@ -1,7 +1,7 @@
 //! Daily token limits for a team and for single agents. At a limit: pause and ask (the default), or only tell.
 //!
 //! A pause never ends an agent. It presses the agent's own stop key if it is working, and messages sent to it through
-//! Assieme wait until the person lets it carry on. Limits and pauses are kept in budgets.json in the state folder, so a
+//! Assieme wait until the person lets it carry on, or the day's count starts again at midnight. Limits and pauses are kept in budgets.json in the state folder, so a
 //! restarted brain still knows who is paused.
 use crate::fixes::obj;
 use crate::live::{self, Record};
@@ -14,6 +14,7 @@ use serde_json::json;
 
 pub const TEAM: &str = "*";
 const RESUME: &str = "assieme: you were paused because a daily spend limit was reached. The person has let you carry on. Continue from where you stopped.";
+const NEW_DAY: &str = "assieme: you were paused because a daily spend limit was reached. It is a new day and the count has started again. Continue from where you stopped.";
 const GONE: &str = "This has already carried on.";
 static LOCK: Mutex<()> = Mutex::new(()); // the brain serves each call on its own thread
 
@@ -56,6 +57,9 @@ struct Held {
     address: String,
     stopped: bool,
     notes: Vec<Note>,
+    /// The day its message to carry on failed: that day the person decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tried: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
@@ -84,9 +88,10 @@ fn save(team: &str, b: &Rec) -> std::io::Result<()> {
     quiet::write_json(&quiet::path(&["budgets.json"]), &json!(everything))
 }
 
-/// Teams the tick has to look at: one with a limit, or with someone paused.
+/// Teams the tick has to look at: one with a limit, with someone paused, or with "Tell me at" set.
 pub fn teams() -> BTreeSet<String> {
-    all().into_keys().filter(|t| !get(t).limits.is_empty() || !get(t).paused.is_empty()).collect()
+    let looked = |b: &Rec| !b.limits.is_empty() || !b.paused.is_empty() || b.warn_at.is_some();
+    all().into_keys().filter(|t| looked(&get(t))).collect()
 }
 
 /// Paused at a daily limit, its own or the team's.
@@ -173,7 +178,47 @@ pub fn view(team: &str, used: &BTreeMap<String, i64>, total: i64, now: Timestamp
            "asks": asks, "told": told})
 }
 
-/// The brain's tick: pause or tell at a limit, and stop paused agents that are still working. Returns what it logged.
+/// A pause made on an earlier day.
+fn of_earlier_day(p: &Pause, today: &str) -> bool {
+    parse_ts(&json!(p.at)).is_some_and(|at| day(at) != today)
+}
+
+/// Under the lock. After midnight: the agents of an earlier day's pause carry on once today's use is under the limit.
+/// One that has left, or asks the person a question, waits.
+fn new_day(
+    team: &str,
+    b: &mut Rec,
+    here: &BTreeMap<&str, &Value>,
+    under: &dyn Fn(&Rec, &str) -> bool,
+    rt: &Runtime,
+    now: Timestamp,
+    log: Option<&Path>,
+) {
+    let today = day(now);
+    let old: Vec<String> =
+        b.paused.iter().filter(|(s, p)| of_earlier_day(p, &today) && under(b, s)).map(|(s, _)| s.clone()).collect();
+    for scope in old {
+        let Some(Pause { at, roles }) = b.paused.remove(&scope) else { continue };
+        let (go, mut wait): (BTreeMap<_, _>, BTreeMap<_, _>) = roles.into_iter().partition(|(r, x)| {
+            here.get(r.as_str()).is_some_and(|p| p["state"] != crate::panes::ASKING)
+                && x.tried.as_deref() != Some(&today)
+        });
+        if !go.is_empty() {
+            b.paused.insert(scope.clone(), Pause { at: at.clone(), roles: go });
+            carry_on(team, b, &scope, 0, rt, now, "auto", "The day’s count started again.", log);
+            for (role, mut x) in b.paused.remove(&scope).unwrap_or_default().roles {
+                x.tried = Some(today.clone());
+                wait.insert(role, x);
+            }
+        }
+        if !wait.is_empty() {
+            b.paused.insert(scope, Pause { at, roles: wait });
+        }
+    }
+}
+
+/// The brain's tick: pause or tell at a limit, stop paused agents that are still working, and let them carry on after
+/// midnight. Returns what it logged.
 pub fn check(
     team: &str,
     built: &Value,
@@ -227,6 +272,23 @@ pub fn check(
             !e.roles.is_empty()
         });
     }
+    let under = |b: &Rec, s: &str| b.allowed(s, &today).is_none_or(|a| used_by(s, &used, total) < a);
+    new_day(team, &mut b, &here, &under, rt, now, log);
+    for (kind, lim) in built["limits"].as_object().into_iter().flatten() {
+        let (key, pct) = (format!("plan {kind}"), b.warn_at.unwrap_or(i64::MAX) as f64);
+        let Some(u) = lim["used"].as_f64().filter(|u| *u >= pct) else { continue };
+        if b.warned.get(&key) == Some(&today) || !here.values().any(|p| p["agent"] == kind.as_str()) {
+            continue;
+        }
+        b.warned.insert(key, today.clone());
+        let name = crate::teammap::KIND_NAMES.iter().find(|k| k.0 == kind).map_or(kind.as_str(), |k| k.1);
+        say(
+            "budget_warn",
+            team,
+            &format!("The {name} plan is at {} %", u.floor()),
+            &format!("Agents in {team} use this plan. They stop when it is used up, until it resets."),
+        );
+    }
     for (scope, _) in b.limits.clone() {
         let (u, who) = (used_by(&scope, &used, total), who(team, &scope).to_string());
         let allowed = b.allowed(&scope, &today).unwrap_or(i64::MAX);
@@ -247,7 +309,12 @@ pub fn check(
                 &format!("It used {} of its {} tokens today.", words(u), words(allowed)),
             );
         }
-        if u < allowed || b.paused.contains_key(&scope) || roles.is_empty() {
+        // an earlier day's pause is renewed only once someone carried on: until then the count may still be yesterday's
+        let paused = b
+            .paused
+            .get(&scope)
+            .is_some_and(|p| !of_earlier_day(p, &today) || roles.iter().all(|r| p.roles.contains_key(*r)));
+        if u < allowed || paused || roles.is_empty() {
             continue;
         }
         let spent = format!("It used {} of its {} tokens today.", words(u), words(allowed));
@@ -263,21 +330,19 @@ pub fn check(
             }
             continue;
         }
-        let roles = roles
-            .iter()
-            .map(|r| {
-                (
-                    r.to_string(),
-                    Held { address: here[r]["address"].as_str().unwrap_or("").into(), ..Default::default() },
-                )
-            })
-            .collect();
-        b.paused.insert(scope, Pause { at: stamp(now), roles });
+        let mut held = b.paused.remove(&scope).unwrap_or_default().roles; // who is left of an earlier day's pause
+        for r in roles {
+            held.entry(r.to_string()).or_insert_with(|| Held {
+                address: here[r]["address"].as_str().unwrap_or("").into(),
+                ..Default::default()
+            });
+        }
+        b.paused.insert(scope, Pause { at: stamp(now), roles: held });
         say(
             "budget_pause",
             &who,
             &format!("Paused {who} at today’s limit"),
-            &format!("{spent} Terminals stay open, and it carries on when you say so."),
+            &format!("{spent} Terminals stay open, and it carries on at midnight, or when you say so."),
         );
     }
     for entry in b.paused.values_mut() {
@@ -344,7 +409,7 @@ fn carry_on(
             other.notes.extend(x.notes); // its own limit, or the team's, still holds it: its messages wait there
             continue;
         }
-        let mut text = RESUME.to_string();
+        let mut text = if by == "auto" { NEW_DAY } else { RESUME }.to_string();
         if !x.notes.is_empty() {
             text += "\n\nMessages that arrived while you were paused:\n";
             text += &x
@@ -481,8 +546,8 @@ pub fn set_limits(
 
 /// "Tell me at 80 %": None turns the warning off.
 pub fn set_warn_at(team: &str, percent: Option<i64>) -> Result<(), BrainError> {
-    if percent.is_some_and(|p| !(1..=99).contains(&p)) {
-        return Err(BrainError::new("Choose a share between 1 and 99 %."));
+    if percent.is_some_and(|p| !(1..=100).contains(&p)) {
+        return Err(BrainError::new("Choose a share between 1 and 100 %."));
     }
     let _one = lock(&LOCK);
     let mut b = get(team);
