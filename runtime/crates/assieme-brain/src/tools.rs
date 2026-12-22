@@ -12,7 +12,7 @@ const SERVER_HOME: &str = "Cursor reads this server from your home folder, so ev
 const SERVER_SHARED: &str =
     "Cursor reads its servers from the project folder, so every Cursor agent working there gets the same ones.";
 const OPENCODE_SERVER: &str = "OpenCode can't turn one server off for a single agent without being given that server's whole settings, so every OpenCode agent gets the same ones.";
-const CLAUDE_SKILL: &str = "Claude Code can turn skills off only all together, with \"All skills\".";
+const CLAUDE_SKILL: &str = "Claude Code can turn skills off only all together, with “All skills”.";
 const ANTIGRAVITY: &str =
     "Antigravity can't be given its own set of skills and servers yet: it gets all installed skills and servers.";
 
