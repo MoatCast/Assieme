@@ -388,3 +388,33 @@ fn a_missing_project_folder_is_a_cause_and_choosing_it_starts_the_team() {
     assert!(starter.records().iter().all(|r| r["cause"].is_null()), "the failed start went");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The container recipe installs five of the six kinds. Antigravity's build could only fail, so it is refused up front.
+#[test]
+fn only_kinds_the_container_recipe_installs_can_run_in_one() {
+    for &agent in preset::AGENTS.iter() {
+        let roles = [json!({"name": "builder", "agent": agent, "brief": "Build it.", "container": true})];
+        match validate(&roles) {
+            Ok(()) => assert_ne!(agent, "antigravity"),
+            Err(e) => {
+                assert_eq!(agent, "antigravity", "{}", e.message);
+                assert_eq!(
+                    e.message,
+                    "Antigravity can't run in a container. Turn off the container, or choose another coding agent."
+                );
+            }
+        }
+    }
+    assert!(
+        validate(&[json!({"name": "builder", "agent": "antigravity", "brief": "Build it.", "container": false})])
+            .is_ok()
+    );
+}
+
+/// Docker may be missing, stopped or without the container: one line that is true for all three.
+#[test]
+fn an_agent_waiting_for_docker_waits_for_its_container() {
+    let (row, started) = waits_for(&json!({"kind": "docker"}));
+    assert_eq!(row, "Starts once Docker is running and its container is built");
+    assert_eq!(started, "Its container is ready now.");
+}

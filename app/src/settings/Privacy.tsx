@@ -29,6 +29,7 @@ export function Privacy({ values, set }: { values: Values; set: (k: string, v: u
   const keeps: [string, string, React.ReactNode?][] = [
     ["Activity: last 30 days", "Which agent, what was done and why, your answers to agents’ questions and the titles of their tasks. Not what your agents said or asked. Older entries are removed.",
       <Key key="clear" size="sm" onClick={() => setClearing(true)}>Clear activity…</Key>],
+    ["Agent logs", "What Claude Code and Codex agents report as they work: commands, errors and closing messages, used to spot a stuck agent. They stay on this Mac, in ~/.local/state/assieme. Clear activity doesn’t remove them."],
     ["Messages with no new work", "Held as written until delivered, then removed."],
     ["Suggested answers", "Assieme keeps them in memory for 1 day. Claude Code or Codex logs the question as it logs any session."],
     ["Agent reports and drafts", "What an agent reported when it was blocked, until it continues. A team drafted in another app (Claude, ChatGPT or a Claude Code session), until it opens in New team."],

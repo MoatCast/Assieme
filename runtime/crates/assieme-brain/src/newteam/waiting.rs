@@ -26,7 +26,9 @@ pub(super) fn save_waiting(folder: &Path, rows: &[Value]) -> Result<(), BrainErr
 /// What a waiting agent's row says, and the Activity line once it starts.
 pub fn waits_for(w: &Value) -> (String, String) {
     match w["kind"].as_str() {
-        Some("docker") => ("Starts once Docker Desktop is installed".into(), "Docker Desktop is ready now.".into()),
+        Some("docker") => {
+            ("Starts once Docker is running and its container is built".into(), "Its container is ready now.".into())
+        }
         _ => {
             let name = launch::name_of(w["agent"].as_str().unwrap_or(""));
             (format!("Starts once {name} is signed in"), format!("{name} is signed in now."))

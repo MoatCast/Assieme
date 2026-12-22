@@ -8,7 +8,7 @@ import { AgentPanelMenu } from "./AgentPanelMenu";
 
 
 const menu = (over: Partial<Parameters<typeof AgentPanelMenu>[0]> = {}) => {
-  const props = { team: "shop", role: "builder-3", full: false, onDetails: vi.fn(), onFullSize: vi.fn(), onChanged: vi.fn(), onNote: vi.fn(), ...over };
+  const props = { team: "shop", role: "builder-3", agent: "claude", full: false, onDetails: vi.fn(), onFullSize: vi.fn(), onChanged: vi.fn(), onNote: vi.fn(), ...over };
   render(<AgentPanelMenu {...props} />);
   fireEvent.click(screen.getByRole("button", { name: "More for builder-3" }));
   return props;
@@ -63,4 +63,9 @@ test("in the agent's own window, neither full size nor its own window is offered
   expect(screen.queryByRole("menuitem", { name: "Open in its own window" })).toBeNull();
   expect(screen.queryByRole("menuitem", { name: "Open terminal full size" })).toBeNull();
   expect(screen.getByRole("menuitem", { name: "Agent details" })).toBeInTheDocument();
+});
+
+test("Restart promises its memory only for the coding agents that can continue a conversation", () => {
+  menu({ agent: "gemini" });
+  expect(screen.getByRole("menuitem", { name: /^Restart builder-3/ }).textContent).toBe("Restart builder-3 Stops the current task, then starts a new conversation in the same copy");
 });

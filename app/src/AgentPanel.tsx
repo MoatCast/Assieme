@@ -381,7 +381,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" data-tauri-drag-region />
           <h2 data-tauri-drag-region>{role}</h2>
           <span className="panel-team" data-tauri-drag-region>{team}</span>
-          <AgentPanelMenu team={team} role={role} full={false} alone question={pane.state === "asking" ? pane.fix?.text : null}
+          <AgentPanelMenu team={team} role={role} agent={pane.agent} full={false} alone question={pane.state === "asking" ? pane.fix?.text : null}
             onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
         </div>
       ) : (
@@ -396,7 +396,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
             <span className="panel-flag-tip" aria-hidden="true">{mark.on ? "Remove the mark" : "Mark for follow-up"}<kbd>⌘⇧L</kbd></span>
           </span>
         )}
-        <AgentPanelMenu team={team} role={role} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
+        <AgentPanelMenu team={team} role={role} agent={pane.agent} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
           onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
       </div>
       )}

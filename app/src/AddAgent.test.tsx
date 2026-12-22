@@ -232,3 +232,17 @@ test("when one of several can't be added, the rest start, the sheet says which, 
   expect(added()).toEqual(["builder-6"]);
   expect(close).toHaveBeenCalled();
 });
+
+test("Antigravity can't run in a container: no switch, and switching to it turns the container off", async () => {
+  b.setupStatus.mockResolvedValue({ git: true, agents: { antigravity: { installed: true, signed_in: true, connected: true } } });
+  await open({ claude: true, antigravity: true });
+  fireEvent.click(screen.getByRole("switch", { name: "Run in a container" }));
+  fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /Antigravity/ }));
+  await act(async () => {});
+  expect(screen.queryByRole("switch", { name: "Run in a container" })).toBeNull();
+  expect(screen.getByText("Antigravity can’t run in a container. It works in its own copy and can read other files on this Mac.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+  await act(async () => {});
+  expect(b.addAgentWith).toHaveBeenCalledWith("shop", expect.objectContaining({ agent: "antigravity", container: false }), null, null);
+});

@@ -130,3 +130,15 @@ test("the panel's ••• shows only settings: no fix, memory, history or wake
   expect(screen.getByRole("dialog", { name: "builder-3" })).toBeInTheDocument();
   for (const gone of ["Memory", "Who wakes it", "What it’s been doing", "Asking you"]) expect(screen.queryByText(gone)).toBeNull();
 });
+
+test("changed tools of an agent that can't continue its conversation: the restart line says it starts a new one", async () => {
+  const items = [{ id: "server:a", type: "server" as const, name: "a", description: "", locked: false, why: "" }];
+  b.agentTools.mockResolvedValue({ items, notices: [], value: { tools_off: [], tools_new: true }, suggested: [], role_kind: null, agent: "gemini" });
+  b.agentSetTools.mockResolvedValue({ ok: true, id: "x" });
+  await open(D());
+  fireEvent.click(screen.getByText("Change…"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "a" }));
+  fireEvent.click(screen.getByText("Done"));
+  await act(async () => {});
+  expect(screen.getByText("This applies when builder-3 next starts. Restarting now stops what it is doing and starts a new conversation.")).toBeInTheDocument();
+});

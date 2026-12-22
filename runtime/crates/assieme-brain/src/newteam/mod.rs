@@ -411,6 +411,9 @@ pub fn validate(roles: &[Value]) -> Result<(), NewTeamError> {
             Some("Choose which agent runs this.".into())
         } else if !flag("container") || !flag("share_signin") {
             Some("Choose where this agent works.".into())
+        } else if r["container"] == true && !crate::container::supports(agent) {
+            let name = launch::name_of(agent);
+            Some(format!("{name} can't run in a container. Turn off the container, or choose another coding agent."))
         } else if !["branch", "read-only"].contains(&checkout) {
             Some(format!("Unknown checkout '{checkout}'."))
         } else if get("worktree").is_some_and(|w| !w.starts_with('/')) {

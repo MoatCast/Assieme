@@ -4,7 +4,7 @@ import { ContainerLine } from "./container";
 import Details, { splitDetail } from "./Details";
 import { addAgentWith, fieldOf, teamPresets, toolsFind, toolsSuggest, type AgentKind, type KindInfo, type Level, type ModelOptions,
   type PermissionTable, type ToolChoice, type ToolItem } from "./bridge";
-import { AGENT_KINDS, kindName } from "./kinds";
+import { AGENT_KINDS, canContain, canShareSignin, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
 import ToolPicker from "./ToolPicker";
 import { ROLES } from "./EditAgents";
@@ -24,8 +24,6 @@ const effortLabel = (e: string) => EFFORT[e] ?? e;
 const KINDS = [["builder", "Builder"], ["reviewer", "Reviewer"], ["tester", "Tester"], ["planner", "Planner"]] as const;
 type Kind = (typeof KINDS)[number][0];
 const LEVELS: { id: Level; title: string }[] = [{ id: "safe", title: "Safe" }, { id: "read-only", title: "Read-only" }, { id: "trusted", title: "Trusted" }];
-// Kinds whose sign-in is a file a container can read; Claude Code and Cursor keep theirs in the Mac's Keychain.
-const SHAREABLE: AgentKind[] = ["codex", "gemini", "opencode"];
 
 /** The next free name for this kind: builder-4 when builder-1 to 3 are taken. */
 export function nextName(kind: string, taken: string[]) {
@@ -143,6 +141,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   const switchCli = (a: AgentKind) => {
     setAgent(a);
     setShareSignin(false);
+    if (!canContain(a)) setInContainer(false);
     setModel(""); // each CLI has its own models and efforts
     setEffort("");
   };
@@ -271,12 +270,13 @@ export default function AddAgent({ team, roles, clis, onClose }: {
               <div className="sp-switch">
                 <div>
                   <span className="sp-text">Run in a container</span>
-                  <p className="sp-soft">Off: works in its own copy and can read other files on this Mac. On: can read only its copy, inside a Docker container.</p>
+                  <p className="sp-soft">{canContain(agent) ? "Off: works in its own copy and can read other files on this Mac. On: can read only its copy, inside a Docker container."
+                    : `${kindName(agent)} can’t run in a container. It works in its own copy and can read other files on this Mac.`}</p>
                 </div>
-                <Toggle label="Run in a container" checked={inContainer} onChange={setInContainer} />
+                {canContain(agent) && <Toggle label="Run in a container" checked={inContainer} onChange={setInContainer} />}
               </div>
               {inContainer && <ContainerLine key={agent} agent={agent} action={addLabel} onReady={setContainerReady} onTurnOff={() => setInContainer(false)} />}
-              {inContainer && SHAREABLE.includes(agent) && (
+              {inContainer && canShareSignin(agent) && (
                 <div className="sp-switch">
                   <div>
                     <span className="sp-text">Let it use my {cliName} sign-in</span>

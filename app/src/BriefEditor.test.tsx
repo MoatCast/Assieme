@@ -115,6 +115,15 @@ test("an item's note says what it covers for this agent, and anything else goes 
   expect(screen.getByText("codex note")).toBeInTheDocument();
 });
 
+test("a coding agent without an auto mode asks about anything else", () => {
+  for (const agent of ["gemini", "opencode", "cursor", "antigravity"] as const) {
+    perms({ ...builder, agent });
+    expect(screen.getByText("Anything else asks you first.")).toBeInTheDocument();
+    expect(screen.queryByText(/auto mode/)).toBeNull();
+    cleanup();
+  }
+});
+
 test("a rule in words is shown as the program rule before Add adds it", async () => {
   b.ruleDraft.mockResolvedValue({ decision: "block", program: ["build/cloud/run.sh"], words: "Don’t run the cloud launcher" });
   const onSave = perms();

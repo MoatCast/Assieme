@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { agentDetail, agentRestart, agentSetMusician, agentSetTools, agentTools, type AgentDetail as Detail, type AgentTools,
   type ToolChoice } from "./bridge";
-import { kindName } from "./kinds";
+import { isFullKind, kindName } from "./kinds";
 import ToolPicker, { toolLabel, toolSummary } from "./ToolPicker";
 import { forgetBand, useBand } from "./band";
 import Musician from "./Musician";
@@ -75,7 +75,7 @@ function ToolsSection({ team, role, onChanged }: { team: string; role: string; o
       <p className="fine">{toolsLine(t, t.value)}</p>
       {changed && (
         <div className="detail-tools-next">
-          <p>{`This applies when ${role} next starts. Restarting now stops what it is doing and picks up its conversation.`}</p>
+          <p>{`This applies when ${role} next starts. Restarting now stops what it is doing and ${isFullKind(t.agent) ? "picks up its" : "starts a new"} conversation.`}</p>
           <div>
             <Key kind="primary" disabled={busy} onClick={restart}>Restart with these</Key>
             <Key onClick={() => setChanged(false)}>Later</Key>

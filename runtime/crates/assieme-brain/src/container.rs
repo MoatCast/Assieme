@@ -37,6 +37,11 @@ fn image(kind: &str) -> String {
     format!("assieme-agent-{kind}:1")
 }
 
+/// Whether the recipe installs this kind: one it has no line for could only fail to build.
+pub fn supports(kind: &str) -> bool {
+    DOCKERFILE.contains(&format!("\n      {kind}) "))
+}
+
 fn docker() -> Option<PathBuf> {
     crate::setup::agent_path("docker")
 }

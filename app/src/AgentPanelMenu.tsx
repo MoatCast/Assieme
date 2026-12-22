@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { agentRemove, agentRestart, agentStop, agentWindow } from "./bridge";
 import { errorText } from "./format";
+import { isFullKind } from "./kinds";
 import { tickStep } from "./GettingStarted";
 import { Key, MenuButton, MenuDivider, MenuItem, Sheet } from "./ui";
 
@@ -11,9 +12,10 @@ const MORE = (
 
 /** The panel's ··· menu (Paper "the agent's ··· menu open"). Stop and Remove ask first in a sheet. alone: the menu of the
  *  agent's own window, which has no full size and is its own window already. */
-export function AgentPanelMenu({ team, role, full, alone = false, question, onDetails, onFullSize, onChanged, onNote }: {
+export function AgentPanelMenu({ team, role, agent, full, alone = false, question, onDetails, onFullSize, onChanged, onNote }: {
   team: string;
   role: string;
+  agent: string;
   full: boolean;
   alone?: boolean;
   /** Its question to the person, if any: the stop sheet says it closes. */
@@ -47,7 +49,7 @@ export function AgentPanelMenu({ team, role, full, alone = false, question, onDe
         {!alone && <MenuItem onSelect={() => onFullSize(!full)}>{full ? "Show the list" : "Open terminal full size"}</MenuItem>}
         {!alone && <MenuItem onSelect={() => void agentWindow(team, role).then(() => tickStep("agent_window"), fail)}>Open in its own window</MenuItem>}
         <MenuDivider />
-        <MenuItem detail="Stops the current task, then resumes with its memory" onSelect={() => void run(() => agentRestart(team, role), `${role} is restarting.`)}>
+        <MenuItem detail={isFullKind(agent) ? "Stops the current task, then resumes with its memory" : "Stops the current task, then starts a new conversation in the same copy"} onSelect={() => void run(() => agentRestart(team, role), `${role} is restarting.`)}>
           Restart {role}
         </MenuItem>
         <MenuItem detail="Its copy and changes stay, ready to review" onSelect={() => setAsking("stop")}>Stop {role}…</MenuItem>

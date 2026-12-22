@@ -10,6 +10,13 @@ export const AGENT_KINDS: { id: AgentKind; name: string; maker: string }[] = [
   { id: "cursor", name: "Cursor", maker: "Anysphere" },
 ];
 export const kindName = (k: AgentKind) => AGENT_KINDS.find((x) => x.id === k)?.name ?? k;
+/** Antigravity isn't in the container recipe (runtime/crates/assieme-brain/assets/container/Dockerfile). */
+export const canContain = (k: AgentKind) => k !== "antigravity";
+/** Kinds whose sign-in is a file a container can read; Claude Code and Cursor keep theirs in the Mac's Keychain. */
+export const canShareSignin = (k: AgentKind) => ["codex", "gemini", "opencode"].includes(k);
+/** Kinds that continue their conversation after a restart (`resumes` in launch.rs), and whose own auto mode decides
+ *  what no permission rule names. The others start a new conversation, and ask the person. */
+export const isFullKind = (k: string) => k === "claude" || k === "codex";
 /** Which kinds are installed, from a snapshot's clis (null until the service has said). */
 export const installedOf = (clis: Record<string, boolean> | null | undefined) =>
   clis ? Object.fromEntries(AGENT_KINDS.map((k) => [k.id, !!clis[k.id]])) as Record<AgentKind, boolean> : null;

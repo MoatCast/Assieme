@@ -622,3 +622,17 @@ test("Other teams names the last team's folder and when it ran (Paper 5e)", asyn
   fireEvent.click(button("Other teams"));
   screen.getByText("planner, 2 builders, reviewer: shop, yesterday");
 });
+
+test("switching an agent to Antigravity takes it out of its container, and no sign-in stays shared", async () => {
+  b.setupStatus.mockResolvedValue({ git: true, agents: { codex: { installed: true, signed_in: true }, antigravity: { installed: true, signed_in: true, connected: true } } });
+  b.teamPresets.mockResolvedValue({ presets: [{ id: "builder-reviewer", label: "B", roles: [r("builder", { kind: "builder", agent: "codex", container: true, share_signin: true })] }],
+    practices: PRACTICES, last: null, models: MODELS, kinds: KINDS, permissions: TABLE, recent: ["/Users/me/shop"] });
+  await open({ clis: { codex: true, antigravity: true } });
+  await toTeam();
+  fireEvent.click(screen.getByRole("button", { name: /^Coding agent for builder/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Antigravity/ }));
+  await flush();
+  fireEvent.click(button("Start 1 agent"));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].roles[0]).toMatchObject({ agent: "antigravity", container: false, share_signin: false });
+});

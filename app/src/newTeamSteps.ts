@@ -1,5 +1,6 @@
 import type { Preset, ProjectCheck, RoleDraft, Settings } from "./bridge";
 import { andList, upperFirst } from "./format";
+import { canContain } from "./kinds";
 
 /** Project moves on by itself only for a folder that needs no setup, no install and has no warning. */
 export const folderMovesOn = (c: ProjectCheck | null) =>
@@ -115,7 +116,7 @@ export function withDefaults(r: RoleDraft, d: Settings["defaults"] | undefined, 
     ...(agent !== r.agent ? { model: null, effort: null } : {}),
     ...(d.agent && agent === d.agent && d.model ? { model: d.model } : {}),
     ...(d.level && r.checkout === "branch" ? { level: d.level } : {}),
-    ...(d.container ? { container: true } : {}),
+    ...(d.container && canContain(agent) ? { container: true } : {}),
   };
 }
 

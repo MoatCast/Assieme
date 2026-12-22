@@ -15,7 +15,7 @@ import EditAgents, { agentLabel, GROUP_FROM, type Imported } from "./EditAgents"
 import { useFolderSetup } from "./FolderSetup";
 import HelpMeChoose from "./HelpMeChoose";
 import InstallSheet from "./InstallSheet";
-import { AGENT_KINDS, kindName } from "./kinds";
+import { AGENT_KINDS, canContain, kindName } from "./kinds";
 import { clearDraft, loadDraft, saveDraft, type Saved } from "./newTeamDraft";
 import { useContainers, useDraftEdit, useNewTeamOptions, useProjectCheck } from "./newTeamHooks";
 import { type Describe, type Later, type TeamChange, folderMovesOn, keptWhen, laterLine, sizeLine, teamSummary, teamTitle, withDefaults } from "./newTeamSteps";
@@ -299,7 +299,8 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     if (change.kind && change.name === undefined && named && named[1] !== change.kind) change = { ...change, name: freeName(change.kind, roles.filter((_, j) => j !== i)) };
     const renamed = change.name !== undefined && change.name !== old;
     // Model names belong to one coding agent: switching goes back to its defaults, and to its own tools.
-    if (change.agent && change.agent !== roles[i].agent) change = { ...change, model: null, effort: null, tools_off: undefined, tools_new: undefined };
+    if (change.agent && change.agent !== roles[i].agent) change = { ...change, model: null, effort: null, tools_off: undefined, tools_new: undefined,
+      share_signin: false, container: !!roles[i].container && canContain(change.agent) };
     setRoles(roles.map((r, j) => (j === i ? { ...r, ...change } : renamed && r.parent === old ? { ...r, parent: change.name! } : r)));
     setRoleErrors({});
     touched();

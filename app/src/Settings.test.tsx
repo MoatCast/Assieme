@@ -293,6 +293,8 @@ test("privacy: the switch, and plain words about what's kept", async () => {
   expect(screen.getByText(/has no server of its own/)).toBeInTheDocument();
   expect(screen.getByText(/your answers to agents’ questions and the titles of their tasks. Not what your agents said or asked/)).toBeInTheDocument();
   expect(screen.queryByText(/Everything stays/)).toBeNull();
+  // the logs behind stuck agents do hold what agents said, and Clear activity leaves them
+  expect(screen.getByText(/commands, errors and closing messages.*Clear activity doesn’t remove them/)).toBeInTheDocument();
 });
 
 test("a failed change shows, and the switch stays as it was", async () => {

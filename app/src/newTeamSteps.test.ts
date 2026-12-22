@@ -77,6 +77,9 @@ test("withDefaults applies Settings defaults, never to a read-only agent's level
   expect(withDefaults(role("builder"), d, () => true)).toMatchObject({ agent: "codex", model: "gpt-5", level: "trusted" });
   expect(withDefaults({ ...role("reviewer"), checkout: "read-only" }, d, () => true).level).toBeUndefined();
   expect(withDefaults(role("builder"), d, (k) => k === "claude").agent).toBe("claude");
+  const boxed = { ...d, container: true };
+  expect(withDefaults(role("builder"), boxed, () => true).container).toBe(true);
+  expect(withDefaults(role("builder"), { ...boxed, agent: "antigravity" }, () => true).container).toBeUndefined();
 });
 
 test("keptWhen", () => {

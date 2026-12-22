@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { improveBrief, openLink, type RoleDraft } from "./bridge";
 import { GET_DOCKER, useContainer } from "./container";
-import { kindName } from "./kinds";
+import { canContain, canShareSignin, kindName } from "./kinds";
 import Musician from "./Musician";
 import type { Instrument } from "./instruments";
 import { jobPhrase } from "./newTeamSteps";
@@ -54,8 +54,8 @@ export default function RoleMoreSheet({ role, roles, musician, project, onEdit, 
         <div><dt>Runs in</dt><dd className="more-runs">
           <div className="more-line top">
             <span className="tools-two"><span>Run in a container</span>
-              <small>{`${role.name} sees only its copy of ${name}. Needs Docker Desktop, about 1.5 GB.`}</small></span>
-            <Toggle label="Run in a container" checked={!!role.container} onChange={(on) => onEdit({ container: on, ...(on ? {} : { share_signin: false }) })} />
+              <small>{canContain(role.agent) ? `${role.name} sees only its copy of ${name}. Needs Docker Desktop, about 1.5 GB.` : `${kind} can’t run in a container.`}</small></span>
+            {(canContain(role.agent) || role.container) && <Toggle label="Run in a container" checked={!!role.container} onChange={(on) => onEdit({ container: on, ...(on ? {} : { share_signin: false }) })} />}
           </div>
           {role.container && docker && !docker.tool && (
             <span className="tools-two">
@@ -63,7 +63,7 @@ export default function RoleMoreSheet({ role, roles, musician, project, onEdit, 
               <small>{`${role.name} can start after Docker Desktop is installed.`}</small>
             </span>
           )}
-          {role.container && (
+          {role.container && canShareSignin(role.agent) && (
             <div className="more-line top">
               <span className="tools-two"><span>{`Let it use my ${kind} sign-in`}</span>
                 <small>{`The container gets your ${kind} sign-in, read only, so the agent doesn’t sign in again. Leave it off to keep your sign-in outside the container.`}</small></span>
