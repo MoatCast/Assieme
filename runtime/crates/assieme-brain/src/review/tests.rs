@@ -972,6 +972,33 @@ fn work_goes_back_to_the_branch_it_started_from() {
     assert_eq!(w.review.worktree(&w.team, "two").unwrap().1, "main", "its branch is gone");
 }
 
+/// A team started from uncommitted files saved on assieme/start goes back to the branch the person had open too.
+#[test]
+fn work_from_saved_files_goes_back_to_the_open_branch() {
+    let w = world("saved", false);
+    let project = w.project.to_string_lossy().into_owned();
+    sh(&w.project, &["checkout", "-q", "-b", "feature"]);
+    commit(&w.project, "mine", "not finished\n");
+    let main = w.main();
+    std::fs::write(w.project.join("mine"), "unsaved\n").unwrap();
+    crate::setup::folder_save(&project).unwrap();
+    assert_eq!(worktree::base(&project), worktree::START);
+    let tm = Team { name: w.team.clone(), project, ..Team::default() };
+    let mut two = String::new();
+    for (name, container) in [("box", true), ("two", false)] {
+        let role = Role { name: name.into(), checkout: "branch".into(), container, ..Role::default() };
+        two = worktree::ensure(&tm, &role).unwrap();
+        assert_eq!(w.review.worktree(&w.team, name).unwrap().1, "feature", "{name}");
+    }
+    commit(Path::new(&two), "b", "b\n");
+    commit(&w.project, "mine", "unsaved\n"); // a merge waits for the person's own edits
+    let tip = sh(&w.project, &["rev-parse", &format!("assieme/{}/two", w.team)]);
+    let done = w.review.merged(&w.team, "two", &tip, true).unwrap();
+    assert_eq!((&done["base"], &done["problem"]), (&json!("feature"), &Value::Null), "{done}");
+    assert_eq!(sh(&w.project, &["show", "feature:b"]), "b");
+    assert_eq!(w.main(), main, "main was left alone");
+}
+
 /// Row 89: a stopped team's work can go while another team's agent of the same name works in that folder.
 #[test]
 fn another_teams_copy_is_never_removed() {

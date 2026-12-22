@@ -365,7 +365,8 @@ pub fn set_started_from(project: &str, branch: &str, base: &str) {
     }
 }
 
-/// A new branch made from HEAD started from the branch the person has open; a detached HEAD has none.
+/// A new branch made from HEAD, or from the files saved on top of it (`START`), started from the branch the person has
+/// open; a detached HEAD has none.
 fn note_start(project: &str, branch: &str) {
     let open = run(project, &["branch", "--show-current"]).out;
     if !open.is_empty() {
@@ -510,7 +511,7 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
     if !r.ok {
         return Err(failed(&role.name, &args, &r));
     }
-    if !read_only && start == "HEAD" {
+    if !read_only && ["HEAD", START].contains(&start) {
         note_start(&team.project, &branch);
     }
     fill_submodules(&team.project, &path);
@@ -570,9 +571,7 @@ fn clone(project: &str, path: &str, branch: &str, read_only: bool, name: &str) -
         if !r.ok {
             return Err(failed(name, &args, &r));
         }
-        if start == "HEAD" {
-            note_start(project, branch);
-        }
+        note_start(project, branch);
     }
     // No hard links: the container must not be able to change the project's own object files.
     let mut args = vec!["clone", "--quiet", "--no-hardlinks"];

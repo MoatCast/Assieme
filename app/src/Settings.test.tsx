@@ -480,7 +480,7 @@ test("Fixes: the threshold fields save on blur and Return", async () => {
     ({ ...VALUES, thresholds: { quiet_minutes: 15, memory_full: 0.75, [k.split(".")[1]]: v } }));
   await open("Fixes");
   const quiet = screen.getByRole("textbox", { name: "Minutes of quiet" }) as HTMLInputElement;
-  expect(quiet.closest(".threshold-line")!.textContent).toBe("Ask the agent to try another way when it has no saved edit or passing test for  min.");
+  expect(quiet.closest(".threshold-line")!.textContent).toBe("Ask the agent to try another way when it repeats the same command or is silent for  min.");
   expect(quiet.value).toBe("15");
   fireEvent.change(quiet, { target: { value: "20" } });
   fireEvent.blur(quiet);
