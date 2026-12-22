@@ -392,7 +392,7 @@
  "conductor_motions": {
   "redraw (22 December 2026)": "one figure for the Team stage and Setup, 48 px tall, in profile. Head, jacket and legs are poses/conductor-standing.png in every standing frame",
   "Team stage loop, downbeat, baton-raised": "the arms and baton of the 40 px loop over the new body, by hand, no generations",
-  "open-score, turn-page, score-open, score-shut": "arm, hand and score drawn by hand after poses/conductor-score-*.png",
+  "open-score, turn-page, score-open, score-shut": "arm, hand and score drawn by hand; the open score is held by its cover, pages towards his face (owner, 22 December 2026: no floating book)",
   "pick-score": "pixminimax 25b7e537-e08e-4d6b-93e3-61a8af97d247 (down) and c0f9159e-f207-4a66-8da0-4d6bbc554917 (up), the ends pinned"
  },
  "balance_end": 310.9,
