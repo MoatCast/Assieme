@@ -377,7 +377,7 @@ impl Brain {
             return Ok(json!({"stopped": 0, "running": running}));
         }
         let extra = Map::from_iter([("title".into(), json!(format!("Stopped {team_name}")))]);
-        let reason = format!("You stopped its {n} agent(s).");
+        let reason = format!("You stopped its {n} agent{}.", if n == 1 { "" } else { "s" });
         live::record(live::Record {
             action: "stop_team",
             agent: team_name,

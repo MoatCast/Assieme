@@ -280,7 +280,12 @@ pub fn suggest(
             if r.state == status::IDLE && r.waits_on.is_empty() && !waiting.is_empty() {
                 let list = waiting.join(", ");
                 add(suggestion(
-                    format!("{} is idle while {} agent(s) wait on it ({list})", r.name, waiting.len()),
+                    format!(
+                        "{} is idle while {} wait{} on it ({list})",
+                        r.name,
+                        if waiting.len() == 1 { "1 agent".into() } else { format!("{} agents", waiting.len()) },
+                        if waiting.len() == 1 { "s" } else { "" }
+                    ),
                     &r.name,
                     addr.get(&r.name),
                     Some("nudge"),

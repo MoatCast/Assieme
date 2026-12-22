@@ -26,6 +26,6 @@
 .activity-tag.still_stuck { color: var(--color-needs-you-text); }
 .activity-tag.stopped { color: var(--color-text-mute); }
 /* The 28 px text action sits in the 20 px line, as Paper draws it. */
-.activity-actions { width: 96px; flex-shrink: 0; display: flex; justify-content: flex-end; margin-block: calc(var(--spacing-1) * -1); }
+.activity-actions { min-width: 96px; flex-shrink: 0; display: flex; justify-content: flex-end; margin-block: calc(var(--spacing-1) * -1); }
 .activity-actions > * + * { margin-left: var(--spacing-2); }
 .undo-ask { display: flex; flex-direction: column; align-items: flex-end; max-width: 240px; font: var(--text-xs)/var(--leading-xs) var(--font-ui); color: var(--color-text-soft); text-align: right; }

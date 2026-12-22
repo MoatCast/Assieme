@@ -120,8 +120,9 @@
 .sched-field .hours { width: 56px; flex: none; }
 .sched-field .mute { color: var(--color-text-mute); }
 .sched-field .hint { margin: 0; color: var(--color-text-mute); }
-.sched-field .folder-note { display: flex; align-items: center; gap: var(--spacing-3); }
-.sched-field .folder-note span { flex: 1; }
+/* New team shares this class at its own width; here it fills the field, the button below the text when both do not fit. */
+.sched-field .folder-note { flex-wrap: wrap; width: auto; gap: var(--spacing-3); }
+.sched-field .folder-note > span { flex: 1 1 200px; }
 .sched-field .team-agent { display: flex; align-items: center; gap: var(--spacing-2); }
 .sched-field .team-agent code { font-family: var(--font-code); color: var(--color-text); }
 .sched-field .team-settings { display: flex; flex-direction: column; gap: var(--spacing-1); }
@@ -146,7 +147,7 @@
 .assistant-apps .absent { font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-mute); }
 .assistant-phone { display: flex; align-items: center; gap: var(--spacing-2); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 .assistant-phone span { flex: 1; }
-.ready-rows { padding: 0 0 var(--spacing-3); display: flex; flex-direction: column; gap: var(--spacing-1_5); }
+.ready-rows { padding: var(--spacing-3) 0; display: flex; flex-direction: column; gap: var(--spacing-1_5); }
 
 .group-list { min-height: 0; overflow: auto; display: flex; flex-direction: column; border: 1px solid var(--color-border); border-radius: var(--radius-card); }
 .group-row { display: flex; align-items: center; gap: 12px; padding: 8px 14px; flex-shrink: 0; }

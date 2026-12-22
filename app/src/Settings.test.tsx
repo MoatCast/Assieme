@@ -273,7 +273,7 @@ test("Teams: Defaults for new teams, and Change… saves through setTeamDefaults
   b.setTeamDefaults.mockResolvedValue({ ...VALUES, defaults: { agent: "codex", model: "gpt-5", level: null, container: false } });
   await open("Teams");
   screen.getByText("Defaults for new teams");
-  screen.getByText("Claude Code, Opus, high effort; reviewers use Sonnet");
+  screen.getByText("Claude Code chooses the model");
   fireEvent.click(screen.getByRole("button", { name: "Change model…" }));
   screen.getByRole("button", { name: "Change permissions…" });
   screen.getByRole("button", { name: "Change tools…" });

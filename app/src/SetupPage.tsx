@@ -32,7 +32,7 @@ export default function SetupPage({ stage, position, onBack, onCancel, footer, c
     const kept = first.current && root.current?.contains(document.activeElement);
     first.current = false;
     if (inert || kept) return;
-    root.current?.querySelector<HTMLElement>(".ui-key-primary:not(:disabled)")?.focus();
+    root.current?.querySelector<HTMLElement>(".ui-key-primary:not(:disabled)")?.focus({ preventScroll: true }); // the page opens at its title, also when the key is further down
   }, [inert, refocus]);
   // Escape is Cancel, unless a menu or sheet has the keyboard.
   const onKeyDown = (e: React.KeyboardEvent) => {

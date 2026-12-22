@@ -141,4 +141,7 @@ body {
   font-synthesis: none;
 }
 
+/* A press on a button never starts a text selection. */
+button { -webkit-user-select: none; user-select: none; }
+
 :where(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }

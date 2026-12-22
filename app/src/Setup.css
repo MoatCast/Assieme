@@ -4,7 +4,7 @@
   font-family: var(--font-ui); overflow: auto; }
 /* Every setup page, Welcome to Team and start, is one full-window page: the bar, the stage behind, a body, a footer. */
 .setup.setup-page { position: fixed; inset: 0; z-index: 10; isolation: isolate; font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.setup > :not(.setup-stage-slot):not(.setup-stage) { position: relative; z-index: 1; }
+.setup > :not(:where(.setup-stage-slot, .setup-stage)) { position: relative; z-index: 1; }
 .setup-stage-slot { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
 /* The part with an open menu sits above the footer, which comes later and would cover the menu. */
 .setup.setup-page > :not(.setup-stage-slot):not(.setup-stage):has(.ui-menu) { z-index: 2; }

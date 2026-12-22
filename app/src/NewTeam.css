@@ -1,10 +1,10 @@
 /* Setup flow pages 3 to 8b (Paper "Setup flow"): full-window pages over the stage. Values from the frames; tokens only. */
 .setup-page { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; overflow: auto; isolation: isolate;
   background: var(--color-ground); color: var(--color-text); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.setup-page > :not(.setup-stage-slot):not(.setup-stage) { position: relative; z-index: 1; }
+.setup-page > :not(:where(.setup-stage-slot, .setup-stage)) { position: relative; z-index: 1; }
 /* The part with an open menu sits above the footer, which comes later and would cover the menu. */
 .setup-page > :not(.setup-stage-slot):not(.setup-stage):has(.ui-menu) { z-index: 2; }
-/* The page scrolls under its bar: Back, Cancel and the window's own buttons stay clear of the text. */
+/* The :where above keeps this rule the stronger one. The page scrolls under its bar: Back, Cancel and the window's own buttons stay clear of the text. */
 .setup-page > .setup-bar { position: sticky; top: 0; z-index: 3; }
 .setup-page > .setup-bar.over { background: var(--color-ground); border-bottom: 1px solid var(--color-border); }
 .setup-page code { font-family: var(--font-code); }
@@ -99,7 +99,7 @@
   background: var(--color-ground); color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-code); }
 
 /* 5 Team and start: the agents on the left, the rules line on the right. */
-.team-body { display: flex; gap: var(--spacing-10); flex: 1; min-height: 0; padding: var(--spacing-10) var(--spacing-10) var(--spacing-6); }
+.team-body { display: flex; gap: var(--spacing-10); flex: 1; padding: var(--spacing-10) var(--spacing-10) var(--spacing-6); }
 .team-main { display: flex; flex-direction: column; gap: var(--spacing-5); flex: 1; min-width: 0; }
 .team-main.changed { gap: var(--spacing-3_5); }
 /* "What Assieme does for this team" (5): a card beside the team, top aligned with it. */
@@ -257,3 +257,10 @@
 
 .menu-side-hint { display: block; max-width: 148px; white-space: normal; text-align: right; font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .newteam-root { display: contents; }
+
+/* The narrow window (as Settings): the team, then what Assieme does for it. */
+@media (max-width: 1023px) {
+  .team-body { flex-direction: column; }
+  .team-main { flex: none; }
+  .team-side { width: auto; align-self: stretch; }
+}

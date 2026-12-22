@@ -110,6 +110,18 @@ test("a folder with unsaved files blocks Continue until it is saved or skipped",
   screen.getByRole("heading", { name: "Builder and reviewer" });
 });
 
+test("Save and continue opens the team once the folder's first version is saved", async () => {
+  b.checkProject.mockResolvedValue({ ok: false, setup: true });
+  b.folderPreview.mockResolvedValue({ files: 2, sample: ["a", "b"], left_out: [], empty: false, first: true });
+  b.folderSave.mockResolvedValue({ ok: true });
+  await open();
+  fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
+  b.checkProject.mockResolvedValue({ ok: true });
+  fireEvent.click(button("Save and continue"));
+  await flush();
+  screen.getByRole("heading", { name: "Builder and reviewer" });
+});
+
 test("a copy left with unsaved changes says so plainly, keeps the path under Details, and can be saved before starting", async () => {
   const { onStarted } = await open();
   await toTeam();

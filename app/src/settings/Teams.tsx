@@ -22,7 +22,7 @@ function teamLine(t: TeamListing) {
 }
 
 const DEFAULT_ROWS = {
-  agent: (d?: TeamDefaults) => d?.agent || d?.model ? `${d?.agent ? KIND_NAMES[d.agent] : "Claude Code"}${d?.model ? `, ${d.model}` : ""}` : "Claude Code, Opus, high effort; reviewers use Sonnet",
+  agent: (d?: TeamDefaults) => d?.agent || d?.model ? `${d?.agent ? KIND_NAMES[d.agent] : "Claude Code"}${d?.model ? `, ${d.model}` : ""}` : "Claude Code chooses the model",
   level: (d?: TeamDefaults) => (d?.level ? LEVEL_WORDS[d.level] : "Safe for agents that edit; Read only for reviewers and planners"),
 };
 const KIND_NAMES: Partial<Record<AgentKind, string>> = { claude: "Claude Code", codex: "Codex" };

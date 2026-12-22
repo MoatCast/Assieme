@@ -275,7 +275,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
     else if (page !== "bring") cancel();
   };
   const startKey = useRef<HTMLSpanElement>(null); // Team and start's keys
-  useEffect(() => { if (page === "team" && !asking) startKey.current?.querySelector<HTMLElement>(".ui-key-primary")?.focus(); }, [page, asking]); // focus starts on the ivory key
+  useEffect(() => { if (page === "team" && !asking) startKey.current?.querySelector<HTMLElement>(".ui-key-primary")?.focus({ preventScroll: true }); }, [page, asking]); // focus starts on the ivory key
   const enter = useRef<(() => void) | null>(null); // Return presses the page's ivory key (gap 3 A5)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -460,7 +460,7 @@ export default function NewTeam({ clis, draft, onBack, retryMs = 3000, recheckMs
         onScript={() => void pickScript().then(async (p) => p && apply(await herdrImport(`script:${p}`)), (e) => setFolderNote(errorText(e)))} />}
       folder={project || folderNote || machineError ? { name, check, error: folderNote || machineError || checkError, setup: folder,
         onChoose: () => setFolderNote(""), onInstallTools: () => void installTools().catch((e) => setFolderNote(errorText(e))),
-        onSaved: () => void verify(project, true), onContinueWithout: () => { setWithout(true); setPage("team"); }, onAddAgent } : null}
+        onSaved: (goOn) => void verify(project, true).then((c) => goOn && task.trim() && folderMovesOn(c) && setPage("team")), onContinueWithout: () => { setWithout(true); setPage("team"); }, onAddAgent } : null}
       onContinue={() => setPage("team")} onSkip={() => { setTask(""); setPage("team"); touched(); }}
       onBack={onBack} onCancel={cancel} />
   );
