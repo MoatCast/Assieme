@@ -120,6 +120,22 @@ fn a_schedule_can_run_one_agent_of_its_own() {
     assert!(sched.save("Bad", project.to_str().unwrap(), "", "t", &every, None, &bad).is_err());
 }
 
+/// Each run is a new team: its findings, like its board, are not the last run's.
+#[test]
+fn a_run_starts_without_the_last_runs_findings() {
+    let _env = lock(&testkit::ENV);
+    let (tmp, _core, sched) = scheduler_on_a_silent_core("nightly", vec![]);
+    let copy = tmp.0.to_string_lossy().into_owned();
+    let found = json!({"title": "t", "priority": "low", "file": "a.py", "line": 1, "explanation": "e"});
+    crate::findings::report("nightly", "reviewer", &[&copy], &found, None).unwrap();
+    let mut s = load()[0].clone();
+    s["inline"] = json!({"role": "reviewer", "agent": "claude", "level": "read-only", "daily_limit": null});
+    s["preset"] = json!("");
+    sched.run(&s, Timestamp::now());
+    assert_eq!(load()[0]["last"]["result"], "started");
+    assert!(crate::findings::all("nightly").is_empty());
+}
+
 /// Every run follows its own words: a saved team's daily limits, or the one-agent team's, "No limit" included.
 #[test]
 fn a_run_gets_the_limits_its_schedule_shows() {

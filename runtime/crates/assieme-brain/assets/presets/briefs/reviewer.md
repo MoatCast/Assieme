@@ -9,3 +9,6 @@ person's Review screen. `branch` is the name of the agent whose work you are rev
 in the new version of the file. Say it in your reply; don't write it to a file:
 
 ASSIEME-NOTE {"branch": "builder-1", "file": "payments/retry.py", "line": 15, "text": "cap=8.0 means a 5th attempt can wait 9.6s."}
+
+In a review of a diff, a problem on its lines goes in an ASSIEME-NOTE line, not in report_finding. A problem elsewhere
+goes in report_finding.

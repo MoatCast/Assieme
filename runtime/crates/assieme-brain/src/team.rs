@@ -163,6 +163,15 @@ fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
              list_tasks shows the cards.",
             brief::READ_FIRST
         ),
+        // tried with real agents on 23 December 2026: with other words, some reported the same problem twice
+        "The person reads problems in Findings, not in your terminal. Report every problem you find, high and low, with \
+         report_finding: one call for each problem, before you finish. First look at list_findings: a problem that is \
+         already there is not reported again, use check_finding on it. If you find none, say in your last message what \
+         you checked and what you did not."
+            .into(),
+        "To check a teammate's finding, read it with list_findings, try it yourself, then call check_finding with its \
+         number. When a teammate asks you to check a fix, do the same and record fixed or not_fixed."
+            .into(),
     ];
     if !role.job.trim().is_empty() {
         parts.insert(1, format!("Your job in this team: {}", role.job.trim()));
@@ -1102,6 +1111,24 @@ mod tests {
         assert!(text.contains("Your job in this team: implements src/slugify.js"), "{text}");
         let none = Role { job: String::new(), ..role };
         assert!(!brief_text(&none, None, &tm).contains("Your job"));
+    }
+
+    #[test]
+    fn the_brief_explains_findings() {
+        let report = "The person reads problems in Findings, not in your terminal. Report every problem you find, high and low, with report_finding: one call for each problem, before you finish. First look at list_findings: a problem that is already there is not reported again, use check_finding on it. If you find none, say in your last message what you checked and what you did not.";
+        let check = "To check a teammate's finding, read it with list_findings, try it yourself, then call check_finding with its number. When a teammate asks you to check a fix, do the same and record fixed or not_fixed.";
+        let lead = Role::new("planner", "claude");
+        let roles = [
+            Role { parent: Some("planner".into()), ..Role::new("builder", "codex") },
+            Role { brief: crate::newteam::kind_brief("reviewer"), ..Role::new("reviewer", "claude") },
+            lead,
+        ];
+        let tm = Team { name: "no-such-team-findings".into(), roles: roles.to_vec(), ..Team::default() };
+        for role in &roles {
+            let text = brief_text(role, Some("Look for bugs."), &tm);
+            assert!(text.contains(&format!("\n\n{report}\n\n{check}\n\n")), "{}: {text}", role.name);
+        }
+        assert!(crate::newteam::kind_brief("reviewer").contains("not in report_finding"));
     }
 
     #[test]

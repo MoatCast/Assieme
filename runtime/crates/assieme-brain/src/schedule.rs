@@ -505,6 +505,7 @@ impl Scheduler {
             Err(why) => return self.failed(s, Some(iso(now)), &why),
         };
         crate::tasks::fresh(team, text(s, "task"));
+        crate::findings::fresh(team);
         let review =
             roles.iter().find(|r| r["checkout"].as_str().unwrap_or("branch") == "branch").map(|r| r["name"].clone());
         update(

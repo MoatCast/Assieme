@@ -376,6 +376,19 @@ mod tests {
     }
 
     #[test]
+    fn a_new_team_has_no_old_findings() {
+        let s = scratch("findings-fresh");
+        let c = copies(&s);
+        let p = found("auth/login.py", 42);
+        send(&c, &p).unwrap();
+        report("other", "reviewer", &[&c[0]], &p, None).unwrap();
+        fresh("crew");
+        assert!(all("crew").is_empty());
+        assert_eq!(all("other").len(), 1);
+        assert_eq!(send(&c, &p).unwrap()["id"], 1);
+    }
+
+    #[test]
     fn two_agents_report_at_once() {
         let s = scratch("findings-race");
         let c = copies(&s);

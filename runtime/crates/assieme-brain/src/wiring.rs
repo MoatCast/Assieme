@@ -143,6 +143,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
             let team_name = got["team"].as_str().unwrap_or("").to_string();
             crate::budget::apply_default(&team_name, &budget_rt);
             tasks::fresh(&team_name, &p.task); // a new team, a new board; restarting a saved team keeps its cards
+            crate::findings::fresh(&team_name); // and its findings
             if !p.task.trim().is_empty() {
                 // its task as the first card, for its lead to move (start added one; the fresh board dropped it)
                 let lead = roles
