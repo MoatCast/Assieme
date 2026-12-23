@@ -203,7 +203,8 @@ fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
         parts.push(format!(
             "These agents report to you and wait for you to send them work (with message_agent):\n{}\n\
              They do nothing until you do this. As soon as there is work for one of them, such as a commit to review, \
-             send it. You are not finished until you have.",
+             send it. When you have reported problems with report_finding yourself, send their numbers to one of them \
+             to check. You are not finished until you have.",
             kids.join("\n")
         ));
     }
@@ -464,6 +465,13 @@ fn pending(dir: &Path, edit: impl FnOnce(&mut BTreeMap<String, Pending>)) -> BTr
 /// its label is still to set. The window says a brief is coming only while one is.
 pub fn pending_brief(rt: &Runtime, t: &str) -> Option<bool> {
     pending(&briefs_dir(), |_| {}).get(&key(rt, t)).map(|p| p.sent)
+}
+
+/// Whether a terminal is so new that its start can still be under way: the start keeps no other record of a brief it is
+/// about to send.
+pub fn starting(created_ms: Option<i64>, now_ms: i64) -> bool {
+    // it waits up to WAIT for the agent, then up to WAIT for its prompt
+    created_ms.is_some_and(|at| now_ms - at < 2 * WAIT.as_millis() as i64)
 }
 
 /// Whether its brief waits for a person's unsent text.
@@ -1111,6 +1119,22 @@ mod tests {
         assert!(text.contains("Your job in this team: implements src/slugify.js"), "{text}");
         let none = Role { job: String::new(), ..role };
         assert!(!brief_text(&none, None, &tm).contains("Your job"));
+    }
+
+    #[test]
+    fn a_parent_is_told_to_have_findings_checked() {
+        let kid = Role { parent: Some("builder".into()), ..Role::new("reviewer", "claude") };
+        let lead = Role::new("builder", "claude");
+        let tm = Team { name: "no-such-team-checks".into(), roles: vec![lead.clone(), kid], ..Team::default() };
+        let text = brief_text(&lead, None, &tm);
+        // tried with real agents on 23 December 2026: without "you reported yourself", a reviewer sent its checker nothing
+        assert!(
+            text.contains(
+                "such as a commit to review, send it. When you have reported problems with report_finding yourself, send \
+                 their numbers to one of them to check. You are not finished until you have."
+            ),
+            "{text}"
+        );
     }
 
     #[test]

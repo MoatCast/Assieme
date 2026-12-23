@@ -309,7 +309,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
 
   const checking = fixes.find((r) => r.outcome === "checking");
   const p = pv.of(team, role);
-  const holding = waiters.length ? `holding up ${waiters.join(" and ")}` : work?.task ? `holding up ${work.task}` : "";
+  const holding = waiters.length ? `holding up ${waiters.join(" and ")}` : work?.doing && work.task ? `holding up ${work.task}` : "";
 
   const finished = () => {
     const n = review?.ahead ?? 0;

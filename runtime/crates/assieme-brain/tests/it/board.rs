@@ -213,3 +213,36 @@ fn edit_and_remove_can_be_undone_once() {
     assert!(!tasks::committed("row63", "builder-1", one["moved_ms"].as_i64().unwrap() - 5000, None));
     assert_eq!(card(&one["id"])["status"], "todo");
 }
+
+/// Without a commit there is no review to move it to: it stayed in To do for good.
+#[test]
+fn a_read_only_agents_task_is_done_once_its_team_has_finished() {
+    let t = testkit::Temp::new();
+    t.set_env();
+    let own = tasks::add_once("t", "Review the sign-in code", Some("reviewer")).unwrap();
+    let id = own["id"].as_str().unwrap();
+    let made = own["moved_ms"].as_i64().unwrap();
+    let pane =
+        |role: &str, state: &str, edits: bool| json!({"role": role, "state": state, "edits": edits, "since_s": 60});
+    let look = |panes: &[Value], after_s: i64| {
+        tasks::read_only_finished("t", panes, Timestamp::from_millisecond(made + after_s * 1000).unwrap());
+        card(id)["status"].as_str().unwrap().to_string()
+    };
+    let with = |mut p: Value, k: &str, v: Value| {
+        p[k] = v;
+        p
+    };
+    let idle = || pane("reviewer", "idle", false);
+    assert_eq!(look(&[idle(), pane("builder", "working", true)], 300), "todo", "a teammate still works");
+    assert_eq!(look(&[idle()], 30), "todo", "last active before it had the task");
+    let just = with(pane("builder", "idle", true), "since_s", json!(5));
+    assert_eq!(look(&[idle(), just], 300), "todo", "its result can still be on its way to a teammate");
+    assert_eq!(look(&[with(idle(), "briefed", json!(false))], 300), "todo", "not started on it");
+    assert_eq!(look(&[with(idle(), "paused_by_fix", json!(true))], 300), "todo");
+    assert_eq!(look(&[with(idle(), "waiting", json!({"notes": []}))], 300), "todo", "a message still waits for it");
+    assert_eq!(look(&[pane("reviewer", "exited", false)], 300), "todo", "stopped before it finished");
+    assert_eq!(look(&[pane("reviewer", "idle", true)], 300), "todo", "its commit finishes it");
+    assert_eq!(look(&[idle(), pane("builder", "idle", true)], 300), "done");
+    let c = card(id);
+    assert_eq!((&c["said"], &c["needs_you"]), (&json!("Finished. No changes to review."), &json!(false)));
+}

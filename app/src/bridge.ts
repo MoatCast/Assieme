@@ -563,7 +563,8 @@ export type AgentDetail = {
 };
 export const agentDetail = (team: string, role: string) => call<AgentDetail | null>("agent.detail", { team, role });
 /** What the agent works on (its board card and part) and, once finished, its own summary. */
-export type AgentWork = { task: string | null; part: string | null; summary: string | null; finished_at: string | null };
+/** `doing`: the task is in Doing, not one it finished that is still in Review. */
+export type AgentWork = { task: string | null; doing?: boolean; part: string | null; summary: string | null; finished_at: string | null };
 export const agentWork = (team: string, role: string) => call<AgentWork>("agent.work", { team, role });
 /** Give a paused agent a hint in the person's words and resume it. `at` is HH:MM. */
 export const agentHint = (team: string, role: string, text: string) => call<Done & { at: string }>("agent.hint", { team, role, text }, 40);

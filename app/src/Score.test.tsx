@@ -171,3 +171,8 @@ test.each([["Score.css", scoreCss], ["Flow.css", flowCss]])("%s: the narrow layo
   const own = rules.filter(([, selector]) => /\.narrow\s*$/.test(selector));
   expect(own.filter(([, , body]) => /(^|[\s;])(padding|margin|border|width)(-inline|-left|-right)?[\w-]*\s*:/.test(body)).map(([rule]) => rule.trim())).toEqual([]);
 });
+
+test("until the first answer it says that it reads the logs", async () => {
+  await show({ timeline: null });
+  expect(screen.getByText("Reading today’s logs…")).toBeInTheDocument();
+});

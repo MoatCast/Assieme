@@ -100,3 +100,14 @@ test("the findings line counts the open ones, and is absent without any", () => 
   one.rerender(<FindingsLine all={[finding({ state: "fixed" })]} onOpen={onOpen} />);
   expect(one.container.textContent).toBe("");
 });
+
+test("the last agent finished without a report: its own last activity is the finish", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 23, 14, 40)); // each agent was last active 2 minutes ago
+  try {
+    b.agentWork.mockImplementation(async (_: string, role: string) =>
+      ({ task: null, part: null, ...work[role], ...(role === "reviewer" && { summary: null, finished_at: null }) }));
+    await show({ findings: FOUR, files_changed: false });
+    expect(screen.getByText("Finished at 14:38")).toBeInTheDocument();
+  } finally { vi.useRealTimers(); }
+});

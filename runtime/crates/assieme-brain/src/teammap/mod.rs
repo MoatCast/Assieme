@@ -283,7 +283,12 @@ impl Brain {
         for p in built["panes"].as_array_mut().into_iter().flatten().filter(|p| p["briefed"] == false) {
             match team::pending_brief(&self.rt, text(p, "address")) {
                 Some(true) => p["briefed"] = json!(true), // typed; only its label is still to set
-                coming => p["brief_coming"] = json!(coming.is_some()), // else the person restarts it
+                coming => {
+                    let row = rows.iter().find(|r| r["address"] == p["address"]);
+                    let made = row.and_then(|r| r["created_ms"].as_i64());
+                    // else the person restarts it
+                    p["brief_coming"] = json!(coming.is_some() || team::starting(made, now.as_millisecond()));
+                }
             }
         }
         for p in built["panes"].as_array_mut().into_iter().flatten().filter(|p| p["live"] == true) {
@@ -401,15 +406,15 @@ impl Brain {
         let now = status::now_utc();
         let built = self.map(team_name)?;
         let rows = self.assieme_rows(Some(team_name));
-        let started = |p: &Value| rows.iter().find(|r| r["address"] == p["address"])?["created_ms"].as_f64();
+        let began = |p: &Value| turn_began(rows.iter().find(|r| r["address"] == p["address"])?);
         let busy_of = |sessions: &[Session], p: &Value| {
             let mine: Vec<&Session> = sessions.iter().filter(|x| x.agent == text(p, "role")).collect();
             busy_spans(&mine, midnight(now))
         };
         let (mut sessions, mut read_at, mut ready) = self.today.last();
         let mut mine = sessions_of(&rows, &sessions);
-        if objects(&built, "panes").iter().any(|p| unread_work(p, &busy_of(&mine, p), started(p), read_at, now)) {
-            self.today.refresh_after(now, 5.0); // a finished agent would show no bar for up to `REFRESH_S`
+        if objects(&built, "panes").iter().any(|p| unread_work(p, read_at, now)) {
+            self.today.refresh_after(now, 5.0); // a finished agent's bar would be missing or end early for up to `REFRESH_S`
             (sessions, read_at, ready) = self.today.last();
             mine = sessions_of(&rows, &sessions);
         }
@@ -425,7 +430,7 @@ impl Brain {
                 let mut busy = busy_of(&mine, p);
                 let open = p["state"] == panes::WORKING;
                 if open {
-                    busy.extend(unread_span(&busy, started(p), read_at, now));
+                    busy.extend(unread_span(&busy, began(p), read_at, now));
                 }
                 let mut spans: Vec<Value> = busy
                     .iter()
@@ -573,17 +578,20 @@ impl Brain {
         })
     }
 
-    /// What the agent works on (its card in Doing) and, once it reported done, its own summary.
+    /// What the agent works on (the card it last took up, else the last it finished that is still in Review; `doing` tells
+    /// them apart) and, once it reported done, its own summary.
     pub fn work(&self, team_name: &str, role: &str) -> Value {
         let board = tasks::board(team_name);
         let card = objects(&board, "cards")
             .into_iter()
-            .find(|c| (c["status"] == "doing" || c["status"] == "review") && c["role"] == role);
+            .filter(|c| (c["status"] == "doing" || c["status"] == "review") && c["role"] == role)
+            .max_by_key(|c| (c["status"] == "doing", c["moved_ms"].as_i64()));
         let finished = crate::reports::finished(team_name, role, self.live_row(team_name, role).as_ref());
         let at =
             finished.as_ref().and_then(|f| f["ms"].as_f64()).and_then(|ms| Timestamp::from_millisecond(ms as i64).ok());
         json!({
             "task": card.as_ref().map(|c| c["title"].clone()), "part": card.as_ref().map(|c| c["id"].clone()),
+            "doing": card.as_ref().is_some_and(|c| c["status"] == "doing"),
             "summary": finished.as_ref().map(|f| f["note"].clone()),
             "finished_at": at.map(|t| t.to_zoned_datetime(TimeZone::system()).strftime("%H:%M").to_string()),
         })
@@ -1247,6 +1255,9 @@ mod briefed_tests {
         let coming =
             objects(&built, "panes").into_iter().find(|p| p["role"] == "codex-1").unwrap()["brief_coming"].clone();
         assert_eq!(coming, json!(false), "no brief is on its way: the window says to restart it");
+        assert!(team::starting(Some(1_000), 60_000), "its start is still under way");
+        assert!(!team::starting(Some(1_000), 200_000));
+        assert!(!team::starting(None, 60_000));
     }
 
     /// A short terminal folds the menu's options: the prompt is read whole once, and again for a press.
@@ -1456,14 +1467,19 @@ mod timeline_tests {
             "its own work is read: that bar runs on"
         );
         assert_eq!(unread_span(&[], None, None, t("10:21")), None, "no start known: no bar is made up");
+        // a second turn after a pause is a bar of its own; one within the gap that joins two bars runs on
+        let began = |hm: &str| turn_began(&json!({"created_ms": ms("10:05"), "status_ms": ms(hm)}));
+        let first = [(ms("10:05"), ms("10:10"))];
+        let turn = |hm: &str| unread_span(&first, began(hm), Some(t("10:12")), t("10:21"));
+        assert_eq!(turn("10:20"), Some((ms("10:20"), ms("10:21"))));
+        assert_eq!(turn("10:11"), None);
+        assert_eq!(turn_began(&json!({"created_ms": 5, "status_ms": null})), Some(5.0), "it has reported no state yet");
         // one that finished since the read has the logs read again, once: a read after its last activity settles it
-        let unread = |state: &str, busy: &[(i64, i64)], read: &str| {
-            unread_work(&json!({"state": state, "since_s": 60}), busy, started, Some(t(read)), t("10:08"))
-        };
-        assert!(unread(panes::IDLE, &before, "10:04"), "last active 10:07, read 10:04");
-        assert!(!unread(panes::IDLE, &before, "10:08"), "read since");
-        assert!(!unread(panes::IDLE, &[(ms("10:05"), ms("10:06"))], "10:04"), "it has its bar");
-        assert!(!unread(panes::WORKING, &before, "10:04"), "at work: its bar runs on");
+        let unread =
+            |state: &str, read: &str| unread_work(&json!({"state": state, "since_s": 60}), Some(t(read)), t("10:08"));
+        assert!(unread(panes::IDLE, "10:04"), "last active 10:07, read 10:04: also with a bar, whose end is old");
+        assert!(!unread(panes::IDLE, "10:08"), "read since");
+        assert!(!unread(panes::WORKING, "10:04"), "at work: its bar runs on");
     }
 }
 
@@ -1612,6 +1628,24 @@ mod saved_team_tests {
         let said = |role: &str| brain.signin("crew", role).unwrap_err().message;
         assert_eq!(said("ghost"), "No agent named ghost in crew.");
         assert!(!said("builder").starts_with("No agent named"), "{}", said("builder"));
+    }
+
+    #[test]
+    fn an_agents_work_is_the_card_it_took_up_last() {
+        let _env = lock(&ENV);
+        let (brain, _core, _tmp) = saved(&[("builder", "live")]);
+        let at = |ms: i64| Some(Timestamp::from_millisecond(ms).unwrap());
+        let add = |title: &str, status: &str, ms: i64| {
+            let c = tasks::add("crew", title, Some("builder"), "you", at(ms)).unwrap();
+            tasks::r#move("crew", c["id"].as_str().unwrap(), status, None, false, at(ms)).unwrap();
+        };
+        let work = || brain.work("crew", "builder");
+        add("Old", "review", 1000);
+        add("Newer", "review", 2000);
+        assert_eq!((&work()["task"], &work()["doing"]), (&json!("Newer"), &json!(false)), "finished: its last one");
+        add("Now", "doing", 3000);
+        add("Later", "review", 4000);
+        assert_eq!((&work()["task"], &work()["doing"]), (&json!("Now"), &json!(true)));
     }
 
     #[test]

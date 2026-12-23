@@ -253,6 +253,17 @@ test("narrow: the list first; an open finding has its place in the list, and Bac
   expect(within(list()).getByRole("button", { name: /Sign-in accepts/ })).toHaveFocus();
 });
 
+test("narrow: an open finding's page acts on that finding, not on the ones ticked in the list", async () => {
+  await show(FOUR, { narrow: true });
+  fireEvent.click(within(list()).getAllByRole("checkbox")[1]);
+  expect(foot()?.textContent).toContain("1 finding chosen.");
+  fireEvent.click(within(list()).getByRole("button", { name: /Sign-in accepts/ }));
+  expect(button("Add task…")).toBeInTheDocument();
+  expect(foot()?.textContent).not.toContain("chosen");
+  fireEvent.click(button("‹ Findings"));
+  expect(foot()?.textContent).toContain("1 finding chosen."); // still ticked
+});
+
 test("Remove task removes the Board card and hands the Board's notice with Undo to the window", async () => {
   b.boardRemove.mockResolvedValue({ ok: true, told: "now" });
   b.boardUndo.mockResolvedValue({});

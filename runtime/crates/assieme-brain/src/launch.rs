@@ -199,8 +199,10 @@ fn claude(role: &Role, cwd: Option<&str>, exe: Option<&str>) -> Vec<String> {
     }
     let mut a = strings(&["claude", "--settings"]);
     a.push(settings.to_string());
+    let mut server = mcp(exe);
+    server["alwaysLoad"] = json!(true); // else Claude Code shows only the tools' names, and the agent guesses the fields
     a.push("--mcp-config".into());
-    a.push(json!({"mcpServers": {"assieme": mcp(exe)}}).to_string());
+    a.push(json!({"mcpServers": {"assieme": server}}).to_string());
     if let Some(m) = &role.model {
         a.extend(["--model".into(), m.clone()]);
     }
@@ -933,6 +935,16 @@ mod tests {
         assert_eq!(events.len(), 9);
         assert_eq!(settings["hooks"]["StopFailure"][0]["hooks"][0]["command"], "asm hook event");
         assert_eq!(settings["hooks"]["Stop"][0]["hooks"][0]["command"], "asm hook idle");
+    }
+
+    /// Loaded late, their first calls had guessed field names and were refused (real runs, 23 December 2026).
+    #[test]
+    fn claude_sees_the_team_tools_from_the_start() {
+        let a = claude(&Role::new("b", "claude"), None, Some("asm"));
+        let at = a.iter().position(|x| x == "--mcp-config").unwrap();
+        let config: Value = serde_json::from_str(&a[at + 1]).unwrap();
+        let want = json!({"mcpServers": {"assieme": {"command": "asm", "args": ["mcp"], "alwaysLoad": true}}});
+        assert_eq!(config, want);
     }
 
     #[test]

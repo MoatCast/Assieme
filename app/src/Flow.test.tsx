@@ -112,3 +112,8 @@ test("a map with lines in every direction is still drawn", async () => {
   for (const d of paths) expect(d).toMatch(/^M[\d.]+ [\d.]+/);
   expect(paths.join("")).not.toMatch(/NaN|undefined/);
 });
+
+test("until the first answer it says that it reads the logs", async () => {
+  await show({ timeline: null });
+  expect(screen.getByText("Reading today’s logs…")).toBeInTheDocument();
+});

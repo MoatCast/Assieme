@@ -200,34 +200,33 @@ pub(super) fn busy_spans(sessions: &[&Session], since: Timestamp) -> Vec<(i64, i
     out
 }
 
-/// The bar of an agent at work when the last read of the logs (every `REFRESH_S`) shows no work since it started: it
-/// had done nothing by then, so it has worked since that read, or since it started if that was later.
+/// The bar of an agent at work when the last read of the logs (every `REFRESH_S`) shows no work since its turn began: it
+/// had done nothing by then, so it has worked since that read, or since the turn began if that was later. A pause short
+/// enough to join two bars gives no new one.
 pub(super) fn unread_span(
     busy: &[(i64, i64)],
-    started_ms: Option<f64>,
+    began_ms: Option<f64>,
     read_at: Option<Timestamp>,
     now: Timestamp,
 ) -> Option<(i64, i64)> {
-    let started = started_ms? as i64;
-    if busy.last().is_some_and(|b| b.1 >= started) {
+    let began = began_ms? as i64;
+    if busy.last().is_some_and(|b| b.1 >= began - SPAN_GAP_S * 1000) {
         return None;
     }
     let now = now.as_millisecond();
-    Some((started.max(read_at.map_or(0, |t| t.as_millisecond())).min(now), now))
+    Some((began.max(read_at.map_or(0, |t| t.as_millisecond())).min(now), now))
 }
 
-/// Whether an agent has worked and finished since the last read of the logs, with no bar since it started.
-pub(super) fn unread_work(
-    p: &Value,
-    busy: &[(i64, i64)],
-    started_ms: Option<f64>,
-    read_at: Option<Timestamp>,
-    now: Timestamp,
-) -> bool {
-    let (Some(started), Some(read), Some(since)) = (started_ms, read_at, p["since_s"].as_i64()) else { return false };
-    p["state"] != panes::WORKING
-        && busy.last().is_none_or(|b| b.1 < started as i64)
-        && now.as_millisecond() - since * 1000 > read.as_millisecond()
+/// When an agent's turn began: when it last changed state, or its start while it has reported none.
+pub(super) fn turn_began(row: &Value) -> Option<f64> {
+    let at = |k: &str| row[k].as_f64();
+    at("status_ms").into_iter().chain(at("created_ms")).reduce(f64::max)
+}
+
+/// Whether an agent has worked and finished since the last read of the logs: its bars miss that work.
+pub(super) fn unread_work(p: &Value, read_at: Option<Timestamp>, now: Timestamp) -> bool {
+    let (Some(read), Some(since)) = (read_at, p["since_s"].as_i64()) else { return false };
+    p["state"] != panes::WORKING && now.as_millisecond() - since * 1000 > read.as_millisecond()
 }
 
 pub(super) fn edges_of(rep: &Value, roles: &BTreeSet<String>) -> Vec<Value> {

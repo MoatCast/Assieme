@@ -788,6 +788,11 @@ test("without open findings Team overview's count stays the fixes, and a running
   expect(viewCount("Board")).toBe("1 open task");
 });
 
+test("a team at work again after its task is done has no open tasks, not none yet", async () => {
+  await show(MAP({ ...FINISHED, open_tasks: 0, own_task_open: false, panes: [pane("builder"), pane("reviewer", { state: "idle" })] }));
+  expect(viewCount("Board")).toBe("No open tasks");
+});
+
 test("a stopped team's screen has the findings line, which opens Findings; Team overview goes back", async () => {
   b.findingsList.mockResolvedValue({ findings: FOUR, files_changed: false });
   b.findingStep.mockResolvedValue(null);
@@ -883,4 +888,14 @@ test("a finished agent's View findings opens Findings", async () => {
   fireEvent.click(screen.getByRole("button", { name: "View findings" }));
   await flush();
   expect(screen.getByRole("heading", { level: 2, name: "4 findings" })).toBeInTheDocument();
+});
+
+test("a team at work: Team overview's count is its open findings, unless Assieme fixed problems today", async () => {
+  b.findingsList.mockResolvedValue({ findings: FOUR, files_changed: false });
+  const panes = [pane("builder"), pane("reviewer", { state: "idle" })];
+  const { unmount } = await show(MAP({ panes }));
+  expect(viewCount("Team overview")).toBe("4 findings");
+  unmount();
+  await show(MAP({ panes, fixes_today: { fixed: 2, checking: 0 } }));
+  expect(viewCount("Team overview")).toBe("2 fixed today");
 });

@@ -25,6 +25,10 @@ static NO_DECISION: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+/// What was said or written elsewhere, told again: "a note saying it needs a decision" doesn't ask for one.
+static RETOLD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(saying|says|said)\b[^.!?;:]*?\bneeds? an? (decision|input|go-ahead|approval)\b").unwrap()
+});
 /// The team rule's own choice of words copied as a label, "done, blocked, or needs a decision: blocked": not a decision.
 static REPORT_LABEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bdone, blocked,? or needs a decision\b[*_]*\s*([:–—-]\s*)?").unwrap());
@@ -320,7 +324,7 @@ pub fn asked_in(text: &str) -> Option<String> {
         .or_else(|| {
             let i = paragraphs.iter().rposition(|p| {
                 let p = said(p);
-                DECIDE.is_match(&p) && !NO_DECISION.is_match(&p)
+                DECIDE.is_match(&RETOLD.replace_all(&p, "")) && !NO_DECISION.is_match(&p)
             })?;
             // the question it asked beats a line that only leaves the decision (bug 47): that paragraph's, else the one above
             let asked = [Some(i), i.checked_sub(1)].into_iter().flatten().find_map(|k| question_in(paragraphs[k]));
@@ -489,10 +493,14 @@ mod tests {
             "I don't need your approval for this.",
             "done, blocked, or needs a decision: **blocked**",
             "Done, blocked or needs a decision: done.",
+            "I recorded it with a note saying it needs a decision on the limit design, and asked no questions.",
+            "The reviewer said the limit needs a decision. I left it as it is.",
         ] {
             assert_eq!(asked_in(&format!("The tests pass.\n\n{none}")), None, "{none}");
         }
         assert!(asked_in("The tests pass.\n\nNeeds a decision: Redis or Postgres.").is_some());
+        assert!(asked_in("The tests pass.\n\nThe limit design needs a decision.").is_some());
+        assert!(asked_in("The reviewer said it needs a decision. The choice is your call.").is_some());
         let label = "The tests pass.\n\nDone, blocked, or needs a decision: needs a decision, Redis or Postgres.";
         assert_eq!(asked_in(label).as_deref(), Some("needs a decision, Redis or Postgres."));
     }

@@ -284,14 +284,14 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   const watchOnly = map.found && !map.run_by_assieme;
   const startingNow = model.starting;
   const finished = teamFinished(model);
-  const openFindings = finished ? findings?.findings.filter(isOpen).length ?? 0 : 0;
+  const openFindings = findings?.findings.filter(isOpen).length ?? 0;
   // a finished team's own task, its first card, is no longer open work
   const openTasks = (map.open_tasks ?? 0) - (finished && map.own_task_open ? 1 : 0);
   const views: Record<View, string> = {
     // "No problems yet" only while nobody needs you, or it contradicts the list beside it
-    overview: model.failed ? "Not started" : startingNow ? "Starting" : watchOnly ? "Watching only" : openFindings ? plural(openFindings, "finding") : fixed ? `${fixed} fixed today` : model.needs.length ? "" : "No problems yet",
+    overview: model.failed ? "Not started" : startingNow ? "Starting" : watchOnly ? "Watching only" : fixed && !(finished && openFindings) ? `${fixed} fixed today` : openFindings ? plural(openFindings, "finding") : model.needs.length ? "" : "No problems yet",
     terminals: model.failed ? "None running" : startingNow ? `${map.nodes.length} starting` : watchOnly ? "0 in Assieme" : live ? `${live} running` : "",
-    board: openTasks ? plural(openTasks, "open task") : finished ? "No open tasks" : "No tasks yet",
+    board: openTasks ? plural(openTasks, "open task") : startingNow ? "No tasks yet" : "No open tasks",
     activity: lastActivity(map.last_at, map.last_day),
   };
   const tokensToday = map.spend && (map.budget?.allowed ?? map.budget?.limit) ? { used: map.spend.tokens, limit: map.budget!.allowed ?? map.budget!.limit } : null;

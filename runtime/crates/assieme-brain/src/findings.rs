@@ -165,6 +165,10 @@ pub fn check(team: &str, by: &str, p: &Value, now: Option<Timestamp>) -> Result<
     let at = now.unwrap_or_else(Timestamp::now).as_millisecond();
     edit(team, |t| {
         let f = one(t, id)?;
+        // no fix yet, by a task or an earlier check of one: the problem is there, which confirms it
+        let untouched =
+            f["card"].is_null() && !f["checks"].as_array().into_iter().flatten().any(|c| tried(text(c, "result")));
+        let result = if result == "not_fixed" && untouched { "confirmed" } else { result };
         let tried_fix = tried(result);
         if f["by"] == by && !tried_fix {
             return Err(BrainError::new("You found it. Ask a teammate to check it."));
@@ -331,7 +335,8 @@ pub fn step(
     let Some(folder) = c["by"].as_str().and_then(cwd) else { return Ok(Value::Null) };
     let since = Timestamp::from_millisecond(f["at_ms"].as_i64().unwrap_or(0)).unwrap_or(Timestamp::UNIX_EPOCH);
     let is_it = |said: &Value| {
-        said["finding"] == id && said["result"] == c["result"] && text(said, "evidence").trim() == text(c, "evidence")
+        let same = said["result"] == c["result"] || (said["result"] == "not_fixed" && c["result"] == "confirmed"); // see `check`
+        said["finding"] == id && same && text(said, "evidence").trim() == text(c, "evidence")
     };
     let mut best: Option<(u64, Value)> = None; // agents that share a folder can use the same words: the nearest in time
     for s in turn::sessions(Path::new(&quiet::real(&folder)), since, claude_dir, codex_dir) {
@@ -850,6 +855,22 @@ mod tests {
         assert_eq!((&f["state"], &f["task"]["status"]), (&json!("fixed"), &json!("review")), "{f}");
     }
 
+    /// A checker said not_fixed of a problem nobody had tried to fix (a real run, 23 December 2026).
+    #[test]
+    fn not_fixed_before_any_fix_confirms_the_finding() {
+        let s = scratch("findings-unfixed");
+        let c = copies(&s);
+        report("crew", "builder", &[&c[1]], &found("auth/login.py", 42), None).unwrap();
+        let say = |by: &str, result: &str| {
+            let f = check("crew", by, &json!({"finding": 1, "result": result, "evidence": "I ran it."}), None)?;
+            Ok::<_, BrainError>(f["checks"].as_array().unwrap().last().unwrap()["result"].clone())
+        };
+        assert_eq!(say("builder", "not_fixed").unwrap_err().message, "You found it. Ask a teammate to check it.");
+        assert_eq!(say("reviewer", "not_fixed").unwrap(), "confirmed");
+        say("reviewer", "fixed").unwrap();
+        assert_eq!(say("reviewer", "not_fixed").unwrap(), "not_fixed");
+    }
+
     #[test]
     fn the_agent_with_the_task_cannot_check_its_fix() {
         let c = crew();
@@ -912,7 +933,8 @@ mod tests {
                 ("$ ", command) => ("Bash", json!({"command": command})),
                 _ => (
                     "mcp__assieme__check_finding",
-                    json!({"finding": 1, "result": "confirmed", "evidence": format!(" {s} ")}),
+                    json!({"finding": 1, "result": if s.starts_with("unfixed") { "not_fixed" } else { "confirmed" },
+                           "evidence": format!(" {s} ")}),
                 ),
             };
             let refused = s.starts_with("refused");
@@ -988,6 +1010,13 @@ mod tests {
     }
 
     /// Codex runs its calls from a script; the log names each command and Assieme call it made in a row of its own.
+    #[test]
+    fn a_not_fixed_kept_as_a_confirmation_has_its_step() {
+        let c = crew();
+        claude_log(&c.tmp.0.join("claude"), &c.copy("reviewer"), "a", STARTED, &["> go", "$ just try", "unfixed"]);
+        assert_eq!(steps(&c, &[("unfixed", STARTED + 2000)])[0]["command"], "just try");
+    }
+
     #[test]
     fn a_codex_step_is_the_command_before_the_check() {
         let c = crew();

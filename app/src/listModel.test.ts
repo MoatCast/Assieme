@@ -20,6 +20,8 @@ test("the line shows the question, not the sentences before it", () => {
 test("spoken name", () => {
   const m = model(MAP({ panes: [pane("planner", { state: "asking", since_s: 720, fix: Q("Flag or main?") })] }), [], [], {});
   expect(m.needs[0].spoken).toBe("planner, needs you, asking: flag or main?, 12 minutes");
+  const soon = model(MAP({ panes: [pane("planner", { state: "asking", since_s: 60 })] }), [], [], {});
+  expect(soon.needs[0].spoken).toMatch(/, 1 minute$/);
 });
 
 test("a stuck agent with a fix being checked is under Working, in Assieme's words", () => {

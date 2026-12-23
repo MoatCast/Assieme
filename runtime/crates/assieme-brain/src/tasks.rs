@@ -17,6 +17,7 @@ const MAX_TITLE: usize = 120;
 const MAX_NOTE: usize = 2000;
 const MAX_SAID: usize = 200;
 const MAX_CARDS: usize = 200;
+const SETTLED_S: i64 = 30; // a finished agent's result can still be on its way to a teammate
 const MAX_SUGGESTED: usize = 6; // the Task page shows a row of chips
 static WRITE: Mutex<()> = Mutex::new(()); // the brain serves each call on its own thread
 
@@ -420,6 +421,36 @@ pub fn committed(team: &str, role: &str, commit_ms: i64, now: Option<Timestamp>)
     .unwrap_or(false)
 }
 
+/// The whole team has finished: a read-only agent's only open card, which it worked on since the card was last moved, is
+/// done, as it has no commit to review. While a teammate works it can still get more to do.
+pub fn read_only_finished(team: &str, panes: &[Value], now: Timestamp) {
+    let settled = |p: &Value| {
+        [crate::panes::IDLE, crate::panes::EXITED].contains(&s_of(p, "state"))
+            && p["briefed"] != false
+            && p["paused_by_fix"] != true
+            && p["waiting"].is_null()
+            && p["since_s"].as_i64().is_none_or(|s| s >= SETTLED_S)
+    };
+    if !panes.iter().all(settled) {
+        return;
+    }
+    let open = |c: &Value| c["status"] == "todo" || c["status"] == "doing";
+    for p in panes.iter().filter(|p| p["edits"] == false && p["state"] == crate::panes::IDLE) {
+        let (role, Some(since)) = (s_of(p, "role"), p["since_s"].as_i64()) else { continue };
+        let last = now.as_millisecond() - since * 1000;
+        let ready = |c: &Value| open(c) && c["needs_you"] != true && c["moved_ms"].as_i64().unwrap_or(0) < last;
+        if only(team, role, open).is_none() || only(team, role, ready).is_none() {
+            continue;
+        }
+        fact(team, |c| {
+            if c["role"] == role && ready(c) {
+                (c["said"], c["needs_you"]) = (json!("Finished. No changes to review."), json!(false));
+                set_status(c, "done", Some(now));
+            }
+        });
+    }
+}
+
 pub fn discarded(team: &str, role: &str, now: Option<Timestamp>) {
     fact(team, |c| {
         if c["role"] == role && (c["status"] == "doing" || c["status"] == "review") {
@@ -565,7 +596,8 @@ impl Board {
                   "spend_ready": built.get("spend_ready").unwrap_or(&json!(true))}))
     }
 
-    /// Cards of agents that committed and finished go to Review, as their branch shows (row 63).
+    /// Cards of agents that committed and finished go to Review, as their branch shows (row 63); those of read-only
+    /// agents go to Done.
     pub(crate) fn finished_to_review(&self, team: &str, panes: &[Value]) {
         let cards = board(team)["cards"].as_array().cloned().unwrap_or_default();
         let open: BTreeSet<&str> = cards
@@ -586,6 +618,7 @@ impl Board {
                 }
             }
         }
+        read_only_finished(team, panes, Timestamp::now());
     }
 
     /// Send a running agent `text`: `card` when it tells the agent of that card. What happened.

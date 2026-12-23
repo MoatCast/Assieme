@@ -88,7 +88,7 @@ export default function Score({ team, map, timeline, findings, finished, now, se
   const firstFolded = useRef(0);
   useEffect(() => { if (open) list.current?.children[firstFolded.current]?.querySelector("button")?.focus(); }, [open]); // the key that opened them is gone
 
-  const reading = timeline?.ready === false;
+  const reading = !timeline || timeline.ready === false;
   const active = [...day.rows, ...day.folded].some((r) => r.bars.length) || day.helps.length > 0;
   const running = m.to === now;
   const height = narrow ? 40 : 32;

@@ -13,7 +13,7 @@ import "./ResultCard.css";
 
 const SHOWN = 2;
 
-export default function ResultCard({ team, model, data, waiting, onFindings, onReview, onTerminal }: {
+export default function ResultCard({ team, map, model, data, waiting, onFindings, onReview, onTerminal }: {
   team: string;
   map: TeamMap;
   model: ListModel;
@@ -32,10 +32,14 @@ export default function ResultCard({ team, model, data, waiting, onFindings, onR
     if (live()) setRead({ key, work });
   }, 5000, [key], roles.length > 0);
 
-  // latest finish first; a time later than now is yesterday's
+  // latest finish first; a time later than now is yesterday's. One that finished without a report: its last activity.
   const now = clock(new Date());
   const when = (at: string | null) => (at ? `${at > now ? 0 : 1} ${at}` : "");
-  const work = read?.key === key ? [...read.work].sort((a, b) => when(b.finished_at).localeCompare(when(a.finished_at))) : [];
+  const lastActive = (role: string) => {
+    const s = map.panes.find((p) => p.role === role)?.since_s ?? null;
+    return s === null ? null : clock(new Date(Date.now() - s * 1000));
+  };
+  const work = read?.key === key ? read.work.map((w) => ({ ...w, finished_at: w.finished_at ?? lastActive(w.role) })).sort((a, b) => when(b.finished_at).localeCompare(when(a.finished_at))) : [];
 
   const mine = waiting.filter((w) => w.team === team);
   const changes = mine.reduce((n, w) => n + w.ahead, 0);

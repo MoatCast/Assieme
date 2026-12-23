@@ -57,7 +57,7 @@ export default function Flow({ team, map, timeline, finished, now, selected = nu
     <li key={s.step}><span className={drawn ? "sr-only" : "step"}>Step {s.step}</span><ul>{s.agents.map((a, k) => agent(a, `${i}-${k}`))}</ul></li>
   ));
 
-  const reading = timeline?.ready === false;
+  const reading = !timeline || timeline.ready === false;
   const body = <>
     <ViewNote problem={problem} reading={reading} empty={timeline && !any ? "No work handed over today" : null} />
     {any && (drawn

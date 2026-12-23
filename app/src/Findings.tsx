@@ -225,7 +225,7 @@ export default function Findings({ team, data, waiting, open, narrow, onOpen, on
           onOpenFile={(address) => { setError(""); void terminalOpenFile(address, shown.file, shown.line).catch(failed); }} />}
       </div>
       {error && <p className="findings-error" role="alert">{error}</p>}
-      <Foot chosen={chosen} current={listOnly ? undefined : current} team={team} waiting={waiting}
+      <Foot chosen={narrow && shown ? [] : chosen} current={listOnly ? undefined : current} team={team} waiting={waiting}
         onAdd={(fs) => onAddTasks(fs.map(taskDraft))} onIgnore={(fs) => void ignore(fs.map((f) => f.id), true)}
         onClear={() => setTicked(new Set())} onOpenBoard={onOpenBoard} onReview={onReview} onRemove={(f, t) => void remove(f, t)} />
     </div>

@@ -87,9 +87,15 @@ test.each([
   ["the agents waiting", ["builder-1"], "builder-1"],
   ["the board card's title, never its id, when none waits", [], "Retry with backoff"],
 ])("holding up names %s", async (_, waiters, names) => {
-  b.agentWork.mockResolvedValue({ task: "Retry with backoff", part: "10", summary: null, finished_at: null });
+  b.agentWork.mockResolvedValue({ task: "Retry with backoff", doing: true, part: "10", summary: null, finished_at: null });
   await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }), { waiters });
   expect(within(screen.getByTestId("card")).getByText(`codex-4 is asking you · 12 min · holding up ${names}`)).toBeInTheDocument();
+});
+
+test("a question doesn't hold up a task that is already finished", async () => {
+  b.agentWork.mockResolvedValue({ task: "Retry with backoff", doing: false, part: "10", summary: null, finished_at: null });
+  await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }));
+  expect(within(screen.getByTestId("card")).getByText("codex-4 is asking you · 12 min")).toBeInTheDocument();
 });
 
 test("Write a reply puts the cursor in this panel's terminal", async () => {
