@@ -188,9 +188,12 @@ fn current_trust_keys(screen: &str) -> Option<Vec<&'static str>> {
 /// The panel's words for Claude Code's folder-trust prompt.
 const TRUST_QUESTION: &str = "Trust this folder so the agent can read, edit and run files in it?";
 
-/// `about` (the text above a menu) is part of the id: two menus with the same choices are different questions.
+/// `about` (the text above a menu) is part of the id: two menus with the same choices are different questions. Where its
+/// lines wrap is not: that changes with the terminal's width.
 pub fn button(role: &str, kind: &str, label: &str, send: Option<&str>, about: &str) -> Value {
-    json!({"id": id(&[role, kind, label, send.unwrap_or("\0"), about]), "label": label, "kind": kind, "send": send})
+    let words = about.lines().flat_map(|l| l.strip_prefix('│').unwrap_or(l).split_whitespace());
+    let about = words.collect::<Vec<_>>().join(" ");
+    json!({"id": id(&[role, kind, label, send.unwrap_or("\0"), &about]), "label": label, "kind": kind, "send": send})
 }
 
 /// A menu choice the agent marked "(Recommended)": its words without the mark, and true.
@@ -204,7 +207,9 @@ fn recommended(label: &str) -> (&str, bool) {
 /// `question`: the agent's plain-word question, when that is what it waits on (an answer goes in the team brief).
 pub fn fix(role: &str, buttons: Vec<Value>, text: &str, question: Option<&str>) -> Value {
     let ids: Vec<&str> = buttons.iter().filter_map(|b| b["id"].as_str()).collect();
-    json!({"id": id(&[role, text, &ids.join(",")]), "text": text, "buttons": buttons, "question": question})
+    // a menu's buttons already carry all it asks; `text` can be the last line of a wrapped question
+    let named = if buttons.iter().any(|b| b["kind"] == "menu") { "" } else { text };
+    json!({"id": id(&[role, named, &ids.join(",")]), "text": text, "buttons": buttons, "question": question})
 }
 
 /// The rows of the team's latest start: the core keeps finished terminals of earlier runs under the same name.
@@ -1214,6 +1219,54 @@ mod trust_tests {
         // without a question mark, its whole text
         let told = ask(format!("  │ Pick how far to go\n  │ with this change.\n{menu}"));
         assert_eq!(told["text"], "Pick how far to go with this change.");
+    }
+
+    /// Opening an agent in the app makes its terminal narrower, and its prompt is drawn again: the lines above a question
+    /// wrap, and Claude Code 2.1.354 sets a wrapped question behind a side bar (screens recorded 23 Dec at 120 and 62
+    /// columns). It is still the same question, so an answer to it must not be refused.
+    #[test]
+    fn a_question_is_the_same_one_in_a_narrower_terminal() {
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": "blocked"},
+            "labels": {team::TEAM: "shop", team::ROLE: "builder", team::KIND: "claude"}, "argv": ["claude"]});
+        let ask = |screen: String| {
+            let rows = std::slice::from_ref(&row);
+            let v = view("shop", rows, &[], status::now_utc(), &|_: &str| screen.clone(), &Answers::new(), false);
+            v["panes"][0]["fix"].clone()
+        };
+        let (wide, narrow) = ("─".repeat(120), "─".repeat(62));
+        let menu = "  ❯ 1. Keep both\n       Both stay\n    2. Replace\n       Old ones go\n    3. Type something else\n\n  \
+            ↑/↓ to navigate · enter to select · esc to cancel";
+        let said = "⏺ The brief doesn't cover the import question, so I'm asking it now.";
+        let said_narrow = "⏺ The brief doesn't cover the import question, so I'm asking\n  it now.";
+        for header in ["  Ask · Import", "  Ask  Import   Day   Submit"] {
+            let short = "  Keep the old records?";
+            let a = ask(format!("{said}\n\n{wide}\n{header}\n\n{short}\n{menu}"));
+            let b = ask(format!("{said_narrow}\n\n{narrow}\n{header}\n\n{short}\n{menu}"));
+            assert_eq!(a["text"], "Keep the old records?", "{header}");
+            assert_eq!(a["id"], b["id"], "{header}: the lines above it wrapped");
+            assert_eq!(a["buttons"], b["buttons"], "{header}");
+
+            let long = "  Should the nightly import keep the old customer records or replace them?";
+            let barred = "  │ Should the nightly import keep the old customer records\n  │ or replace them?";
+            let a = ask(format!("{said}\n\n{wide}\n{header}\n\n{long}\n{menu}"));
+            let b = ask(format!("{said_narrow}\n\n{narrow}\n{header}\n\n{barred}\n{menu}"));
+            assert_eq!(a["text"], long.trim(), "{header}");
+            assert_eq!(a["text"], b["text"], "{header}");
+            assert_eq!(a["id"], b["id"], "{header}: the question wrapped");
+            assert_eq!(a["buttons"], b["buttons"], "{header}");
+            let other = ask(format!("{said}\n\n{wide}\n{header}\n\n{}\n{menu}", long.replace("nightly", "weekly")));
+            assert_ne!(a["id"], other["id"], "another question with the same choices");
+        }
+
+        // a permission request wraps too; another command with the same choices is another request
+        let yes_no = "\n Do you want to create notes on the nightly import.md?\n ❯ 1. Yes\n   2. No\n";
+        let wrapped = yes_no.replace("on the nightly", "on the\n nightly");
+        let a = ask(format!("{wide}\n Bash command\n │ echo one two three\n{yes_no}"));
+        let b = ask(format!("{narrow}\n Bash command\n │ echo one two\n │ three\n{wrapped}"));
+        assert_eq!(a["id"], b["id"], "a wrapped request");
+        assert_eq!(a["buttons"], b["buttons"]);
+        let other = ask(format!("{wide}\n Bash command\n │ echo one two threefour\n{yes_no}"));
+        assert_ne!(a["id"], other["id"], "another command");
     }
 
     /// Bug 56: Codex's tool approval. Its question is the heading, not the line under it; each option is named

@@ -233,6 +233,15 @@ fn barred<'a>(about: &[&'a str]) -> Vec<&'a str> {
     out
 }
 
+/// How many lines a question takes that fits its terminal's width: Claude Code draws no side bar then, only its header
+/// ("Ask · Import") under a rule. None for other prompts.
+fn unbarred(above: &[&str]) -> Option<usize> {
+    let top = above.iter().rposition(|l| rule(l))?;
+    let mut own = above[top + 1..].iter().map(|l| strip(l)).filter(|l| !l.is_empty());
+    own.next().filter(|l| l.starts_with("Ask "))?;
+    Some(own.count()).filter(|n| *n > 0)
+}
+
 /// What a menu asks, from the text above it: the question behind a side bar (else all of that text), its last line
 /// that is a question, else its last line (Codex sets a detail such as "App: Assieme" under its question).
 pub fn menu_question(about: &str) -> String {
@@ -275,8 +284,11 @@ pub fn menu_context(screen: &str) -> String {
         .collect();
     // a question alone, without the lines above it: how many of those show changes with the terminal's height, and the
     // context is part of every button's id
-    let asked = barred(&above).len();
-    above[above.len().saturating_sub(if asked > 0 { asked } else { 8 })..].join("\n")
+    let asked = match barred(&above).len() {
+        0 => unbarred(&lines[..first]),
+        n => Some(n),
+    };
+    above[above.len().saturating_sub(asked.unwrap_or(8))..].join("\n")
 }
 
 /// The agent's last message, when its last paragraph is a question, as one line.
