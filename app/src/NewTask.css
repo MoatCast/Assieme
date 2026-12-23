@@ -1,0 +1,31 @@
+/* The New task panel (Paper "Board: new task", and "7", "12", "15" on "Findings (issue 3)") and the title and agent
+   fields it shares with the Board's "Edit…" and "Give it to…" sheets. */
+.board-field { display: flex; flex-direction: column; gap: var(--spacing-2); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.board-field > span { font-weight: 500; }
+.board-field em { color: var(--color-text-mute); font-style: normal; font-weight: 400; font-size: var(--text-xs); margin-left: var(--spacing-1_5); }
+.board-field input, .board-field textarea { box-sizing: border-box; width: 100%; padding: var(--spacing-3) var(--spacing-3); color: var(--color-text);
+  background: var(--color-ground); border: 0; border-radius: var(--radius-md); box-shadow: inset 0 0 0 1px var(--color-control-edge); outline: none;
+  font: 400 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.board-field .ui-dropdown { font-weight: 400; }
+.board-field textarea { resize: vertical; min-height: 84px; }
+.board-field input:focus, .board-field textarea:focus { box-shadow: inset 0 0 0 1.5px var(--color-focus); }
+.board-field small { color: var(--color-text-soft); font: 400 var(--text-sm)/var(--leading-body) var(--font-ui); }
+
+.new-task { display: flex; flex-direction: column; gap: var(--spacing-5); }
+.new-task code { font-family: var(--font-code); }
+.new-task .board-field > span, .new-task .board-field .board-field > span { font-weight: 600; }
+.new-task .board-field em { font-size: var(--text-sm); }
+.new-task .board-field input, .new-task .board-field textarea { padding-block: var(--spacing-2); }
+.new-task .board-field textarea { min-height: 56px; }
+.new-task-text, .new-task-says { margin: 0; color: var(--color-text-soft); font: 400 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.new-task-says code { color: var(--color-text); }
+.new-task-no-editor { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--spacing-2);
+  color: var(--color-text-soft); font-weight: 400; }
+.new-task .error { margin: 0; color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: var(--leading-body); }
+
+/* "Only reads" at the end of its row in the open list; the closed field shows the name alone. */
+.new-task-reads { display: flex; justify-content: space-between; gap: var(--spacing-3); }
+.new-task-reads > span { color: var(--color-text-mute); font-family: var(--font-ui); }
+.new-task .ui-dropdown-field .new-task-reads > span { display: none; }
+/* The focus ring of the shared text field, as frames 7 and 12 draw it. */
+.new-task .board-field :is(input, textarea):focus { box-shadow: inset 0 0 0 1px var(--color-control-edge); outline: 2px solid var(--color-focus); outline-offset: 2px; }

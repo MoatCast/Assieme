@@ -1,16 +1,17 @@
-import { forwardRef, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  isNotAvailableYet, boardAdd, boardAssign, boardEdit, boardGet, boardMoveTell, boardRemove, boardUndo, openLink,
+  boardAssign, boardEdit, boardGet, boardMoveTell, boardRemove, boardUndo, openLink,
   type BoardCard, type BoardData, type BoardStatus, type Pane, type Told,
 } from "./bridge";
 import { host, usePreviews, type Previews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
 import FixButtons from "./FixButtons";
+import { GiveTo, heldLine, TitleField, words } from "./NewTask";
 import Musician from "./Musician";
 import { guessSeat, useBand } from "./band";
-import { PLAIN_TEXT, Checkbox, Dropdown, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Notice, Sheet, SidePanel, Spinner, StatusMark, TextAction } from "./ui";
+import { PLAIN_TEXT, Checkbox, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Notice, Sheet, Spinner, StatusMark, TextAction } from "./ui";
 import "./Board.css";
-import { andList, errorText, NOT_YET, plural } from "./format";
+import { andList, plural } from "./format";
 import { useCardDrag } from "./useCardDrag";
 import { useQueuedPoll } from "./usePoll";
 
@@ -22,7 +23,6 @@ const DOING: Record<Pane["state"], string> = {
 const MERGED_GLOW_S = 120;
 /** The brain keeps a card's undo for 30 s, so the notice that offers it stays that long. */
 export const UNDO_MS = 30_000;
-const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : errorText(e));
 
 /** "40 s", "12 min", "3 hours": how long, as Paper writes it. */
 function since(s: number): string {
@@ -54,7 +54,7 @@ function Seat({ team, role, state }: { team: string; role: string; state: string
 
 /** What a change says after it is done, and the words of its Undo ("Move back", "Put it back"). */
 type Said = { text: ReactNode; undo?: string };
-type Run = (card: BoardCard, change: () => Promise<unknown>, done: (told: boolean) => Said) => Promise<void>;
+type Run = (card: BoardCard, change: () => Promise<unknown>, done: (told: Told) => Said) => Promise<void>;
 const LABEL = Object.fromEntries(COLUMNS) as Record<BoardStatus, string>;
 
 /** The ••• of Paper IconButton, as the label of a menu's button. */
@@ -92,12 +92,6 @@ function CardMenu({ card, onMove, onRemove, onGive, onEdit }: {
   );
 }
 
-/** Who gets the card: an agent, or not assigned yet. */
-const GiveTo = ({ roles, role, onChange }: { roles: string[]; role: string; onChange: (role: string) => void }) => (
-  <Dropdown label="Give it to" mono={!!role} value={role} onChange={onChange}
-    options={[{ value: "", label: "Not assigned yet" }, ...roles.map((r) => ({ value: r, label: <code>{r}</code> }))]} />
-);
-
 /** "Give it to…": hand a card to an agent, or take it back. */
 function GiveSheet({ card, roles, onClose, onGive }: { card: BoardCard; roles: string[]; onClose: () => void; onGive: (role: string | null) => void }) {
   const [role, setRole] = useState(card.role ?? "");
@@ -112,32 +106,6 @@ function GiveSheet({ card, roles, onClose, onGive }: { card: BoardCard; roles: s
   );
 }
 
-/** The brain keeps 120 characters of a card's title. */
-const MAX_TITLE = 120;
-
-/** "What needs doing": stops at the brain's limit and says how near it is. Words pasted past it go to the front of Notes, so nothing
- *  typed is lost without a word (bug 64). */
-const TitleField = forwardRef<HTMLInputElement, { title: string; setTitle: (t: string) => void; setNote: (f: (n: string) => string) => void }>(
-  function TitleField({ title, setTitle, setNote }, ref) {
-    const [moved, setMoved] = useState(false);
-    const change = (v: string) => {
-      if (v.length <= MAX_TITLE) return setTitle(v);
-      if (v.length - title.length <= 1) return; // typing at the limit: the counter says so
-      setTitle(v.slice(0, MAX_TITLE));
-      setNote((n) => v.slice(MAX_TITLE) + (n ? `\n\n${n}` : ""));
-      setMoved(true);
-    };
-    return (
-      <label className="board-field">
-        <span>What needs doing</span>
-        <input {...PLAIN_TEXT} ref={ref} value={title} aria-label="What needs doing" onChange={(e) => { setMoved(false); change(e.target.value); }} />
-        {(title.length >= MAX_TITLE - 20 || moved) && (
-          <small role="status">{moved ? "The rest went into Notes." : `${title.length} of ${MAX_TITLE} characters${title.length >= MAX_TITLE ? ". That is the most a task title takes." : ""}`}</small>
-        )}
-      </label>
-    );
-  });
-
 /** "Edit…": the card's words and its notes. */
 function EditSheet({ card, onClose, onSave }: { card: BoardCard; onClose: () => void; onSave: (change: { title: string; note: string }) => void }) {
   const [title, setTitle] = useState(card.title);
@@ -148,71 +116,6 @@ function EditSheet({ card, onClose, onSave }: { card: BoardCard; onClose: () => 
       <TitleField title={title} setTitle={setTitle} setNote={setNote} />
       <label className="board-field"><span>Notes</span><textarea {...PLAIN_TEXT} rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></label>
     </Sheet>
-  );
-}
-
-/** The New task panel. Paper "Board: new task". */
-export function NewTask({ team, roles, onClose }: {
-  team: string;
-  roles: string[];
-  /** `note`: what the person should know, such as an agent that could not be told. */
-  onClose: (added: boolean, note?: string) => void;
-}) {
-  const [title, setTitle] = useState("");
-  const [role, setRole] = useState("");
-  const [note, setNote] = useState("");
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const planner = roles.find((r) => /plan/i.test(r));
-  const adding = useRef(false); // a second Enter before React re-renders must not add a second card
-  const first = useRef<HTMLInputElement>(null);
-
-  // The panel starts on its primary key (disabled until there is a title): the title field is where typing begins.
-  useEffect(() => {
-    const t = setTimeout(() => first.current?.focus(), 0);
-    return () => clearTimeout(t);
-  }, []);
-
-  const add = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (adding.current || !title.trim()) return;
-    adding.current = true;
-    setPending(true);
-    setError("");
-    try {
-      const got = await boardAdd(team, title, role || null, note.trim() || undefined);
-      onClose(true, role && got.told !== "now" ? `${role} isn’t running, so it wasn’t told about the new task.` : undefined);
-    } catch (err) {
-      setError(words(err));
-    } finally {
-      adding.current = false;
-      setPending(false);
-    }
-  };
-
-  return (
-    <SidePanel title="New task" subtitle={<>A card on <code>{team}</code>’s board.</>} onClose={() => onClose(false)}
-      footer={<>
-        <TextAction onClick={() => onClose(false)}>Cancel</TextAction>
-        <Key kind="primary" type="submit" form="new-task" disabled={pending || !title.trim()}>{pending ? "Adding…" : "Add task"}</Key>
-      </>}>
-      <form id="new-task" className="new-task" onSubmit={add}>
-        <TitleField ref={first} title={title} setTitle={setTitle} setNote={setNote} />
-        <div className="board-field">
-          <span>Give it to</span>
-          <GiveTo roles={roles} role={role} onChange={setRole} />
-        </div>
-        <label className="board-field">
-          <span>Notes <em>Optional</em></span>
-          <textarea {...PLAIN_TEXT} rows={3} value={note} placeholder="Links, files to read, what done looks like" onChange={(e) => setNote(e.target.value)} />
-        </label>
-        {error && <p className="error" role="alert">{error}</p>}
-        <p className="new-task-says">{role
-          ? <>The card goes in To do. <code>{role}</code> gets it after its current task and moves the card as it works.</>
-          : planner ? <>The card goes in To do. <code>{planner}</code>, or you, can give it to an agent later.</>
-          : "The card goes in To do. You can give it to an agent later."}</p>
-      </form>
-    </SidePanel>
   );
 }
 
@@ -238,11 +141,11 @@ function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, onMove, onR
   const needs = !!agent && !!SAYS[agent.state];
   const done = card.status === "done";
   const line = agent ? (agent.state === "working" ? `Working for ${since(agent.since_s ?? 0)}` : [DOING[agent.state], since(agent.since_s ?? 0)].join(" · "))
-    : done ? [card.note, card.moved_s < 60 ? "just now" : `${since(card.moved_s)} ago`].filter(Boolean).join(" · ") : "";
+    : done ? [card.said, card.moved_s < 60 ? "just now" : `${since(card.moved_s)} ago`].filter(Boolean).join(" · ") : "";
   const shown = branch && branch.ahead > 0 && card.role ? card.role : null; // Paper "Preview: states"
   const pr = shown ? pv.of(team, shown) : undefined;
   const asker = card.role ?? (card.by !== "you" ? card.by : null); // who waits for the answer
-  const classes = ["task", needs && "needs", done && "finished", done && card.note.startsWith("merged into") && card.moved_s < MERGED_GLOW_S && "merged",
+  const classes = ["task", needs && "needs", done && "finished", done && card.said.startsWith("merged into") && card.moved_s < MERGED_GLOW_S && "merged",
     chosen && "chosen", dragging && "dragging"];
   // The card's own keys, as its menu shows them: ⌘1–⌘4 move it, ⌫ removes it.
   const keys = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -273,7 +176,7 @@ function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, onMove, onR
       </div>
       {card.needs_you && (
         <div className="task-line task-waits"><StatusMark state="needs" label="Needs you" />
-          <span>{card.note || "Waiting for your answer"}</span>
+          <span>{card.said || "Waiting for your answer"}</span>
         </div>
       )}
       {!card.role && !done && (
@@ -289,7 +192,7 @@ function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, onMove, onR
             : line && <span className={needs ? "says" : ""}>{line}</span>}
         </div>
       )}
-      {!done && !card.needs_you && card.note && <div>{card.note}</div>}
+      {!done && !card.needs_you && (card.said || card.note) && <div>{card.said || card.note}</div>}
       {agent?.state === "asking" && agent.fix && <div>“{agent.fix.text}”</div>}
       {branch && (branch.tests || branch.notes.length > 0 || pr) && (
         <div className="task-checks">
@@ -405,19 +308,26 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
   const run: Run = async (card, change, done) => {
     try {
       const got = await change();
-      setToast({ ...done((got as { told?: Told } | null)?.told === "now"), cards: [card.id], n: ++shown.current });
+      setToast({ ...done((got as { told?: Told } | null)?.told ?? "nobody"), cards: [card.id], n: ++shown.current });
     } catch (e) {
       setToast({ text: words(e), n: ++shown.current, failed: true });
     }
     refresh();
   };
+  /** When a held message reaches the card's agent, or null when it went in or none was sent. */
+  const later = (card: BoardCard, told: Told) => {
+    const line = card.role && heldLine(card.role, told);
+    return line ? <><code>{card.role}</code>{line.slice(card.role!.length)}</> : null;
+  };
   const move = (card: BoardCard, status: BoardStatus) => run(card, () => boardMoveTell(team, card.id, status), (told) =>
-    status === "done" && card.role && told
+    status === "done" && card.role && told === "now"
       ? { text: <>Moved to Done. <code>{card.role}</code> was told the task is done.</>, undo: "Move back" }
+      : status === "done" && later(card, told) ? { text: <>Moved to Done. {later(card, told)}</>, undo: "Move back" }
       : { text: `Moved to ${LABEL[status]}.` });
   const remove = (card: BoardCard) => run(card, () => boardRemove(team, card.id), (told) =>
-    card.role && told
+    card.role && told === "now"
       ? { text: <>Removed “{card.title}”. <code>{card.role}</code> stopped this task and stays stopped. Its edits stay in its copy.</>, undo: "Put it back" }
+      : later(card, told) ? { text: <>Removed “{card.title}”. {later(card, told)}</>, undo: "Put it back" }
       : { text: `Removed “${card.title}”.` });
   /** The chosen cards to one column, each told as one card would be; one Undo takes them all back. */
   const moveChosen = async (status: BoardStatus) => {
@@ -501,7 +411,9 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
           onGive={(role) => {
             const card = giving;
             setGiving(null);
-            void run(card, () => boardAssign(team, card.id, role), (told) => ({ text: role ? <>Given to <code>{role}</code>.{told ? "" : " It wasn’t told: it isn’t running."}</> : "Taken back: not assigned." }));
+            void run(card, () => boardAssign(team, card.id, role), (told) => ({ text: role
+              ? <>Given to <code>{role}</code>.{told === "not_running" ? " It wasn’t told: it isn’t running." : later({ ...card, role }, told) && <> {later({ ...card, role }, told)}</>}</>
+              : "Taken back: not assigned." }));
           }} />
       )}
       {editing && (

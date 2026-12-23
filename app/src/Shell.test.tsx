@@ -17,9 +17,9 @@ vi.mock("./FirstRun", async () => {
   };
 });
 vi.mock("./Window", () => ({
-  default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onMerged, onDiscarded }: {
+  default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onAddTasks, onMerged, onDiscarded }: {
     team: string | null; opening: string | null; cutOff: { team: string }[]; onCutOffStarted: (t: string) => void; open: { role: string | null; view: string | null } | null; boardKey: number;
-    onNewTeam: () => void; onNewTask: () => void; onMerged: (m: object) => void; onDiscarded: (t: string, r?: object) => void;
+    onNewTeam: () => void; onNewTask: () => void; onAddTasks: (d: object[]) => void; onMerged: (m: object) => void; onDiscarded: (t: string, r?: object) => void;
   }) => (
     <div>
       <span>window for {team ?? "none"}</span>{opening && <span>opening {opening}</span>}<span>read {boardKey}</span>{open?.role && <span>selected {open.role}</span>}
@@ -27,6 +27,7 @@ vi.mock("./Window", () => ({
       <span data-testid="open-view">{open?.view ?? ""}</span>
       <button type="button" onClick={onNewTeam}>empty new team</button>
       <button type="button" onClick={onNewTask}>board new task</button>
+      <button type="button" onClick={() => onAddTasks([{ finding: 1, title: "Fix: sign-in", notes: "", by: "b", confirmedBy: null }])}>add finding task</button>
       <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: null, undo: "u1", undo_until: new Date(new Date().setHours(38, 32, 0, 0)).toISOString() })}>merge</button>
       <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: "Couldn't clean up its copy: locked", undo: "u2" })}>merge, archive fails</button>
       <button type="button" onClick={() => onDiscarded("Discarded builder-1's work.")}>discard</button>
@@ -66,9 +67,11 @@ vi.mock("./Settings", () => ({ default: ({ onClose, section, onOpenTeam }: { onC
   <div><span>settings screen{section ? ` at ${section}` : ""}</span><button type="button" onClick={onClose}>close settings</button>
     <button type="button" onClick={() => onOpenTeam("gamma", "r")}>open nightly review</button></div>
 ) }));
-vi.mock("./Board", () => ({
-  NewTask: ({ team, roles, onClose }: { team: string; roles: string[]; onClose: (added: boolean, note?: string) => void }) => (
-    <div><span>new task for {team}: {roles.join(",")}</span><button type="button" onClick={() => onClose(true, "b wasn't told.")}>task added</button></div>
+vi.mock("./NewTask", () => ({
+  default: ({ team, drafts, onClose, onAddAgent }: { team: string; drafts?: { title: string }[]; onClose: (added: boolean, note?: string) => void; onAddAgent: () => void }) => (
+    <div><span>new task for {team}{drafts?.length ? `: ${drafts.map((d) => d.title).join(",")}` : ""}</span>
+      <button type="button" onClick={() => onClose(true, "b wasn't told.")}>task added</button>
+      <button type="button" onClick={onAddAgent}>add an agent for it</button></div>
   ),
 }));
 vi.mock("./AddAgent", () => ({ default: ({ team, roles }: { team: string; roles: string[] }) => <div>add agent to {team}: {roles.join(",")}</div> }));
@@ -142,11 +145,24 @@ test("no tabs: the window holds every view, and New task lives on the Board", as
   expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
   expect(screen.getByRole("button", { name: "+ Add agent" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "board new task" }));
-  expect(screen.getByText("new task for beta: b")).toBeInTheDocument();
+  expect(screen.getByText("new task for beta")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "task added" }));
-  expect(screen.queryByText("new task for beta: b")).toBeNull();
+  expect(screen.queryByText("new task for beta")).toBeNull();
   expect(screen.getByText("read 1")).toBeInTheDocument(); // the board reads again at once
   expect(screen.getByTestId("notice").textContent).toBe("b wasn't told.");
+});
+
+test("findings fill the New task panel; it closes if the window moves to another team, and + Add agent takes its place", async () => {
+  render(<Shell />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "add finding task" }));
+  expect(screen.getByText("new task for beta: Fix: sign-in")).toBeInTheDocument();
+  await act(async () => opened({ team: "alpha", role: "a", view: "terminals" }));
+  expect(screen.queryByText(/new task for/)).toBeNull(); // beta's finding is not alpha's
+  fireEvent.click(screen.getByRole("button", { name: "add finding task" }));
+  fireEvent.click(screen.getByRole("button", { name: "add an agent for it" }));
+  expect(screen.queryByText(/new task for/)).toBeNull();
+  expect(screen.getByText("add agent to alpha: a")).toBeInTheDocument();
 });
 
 test("the offer shows with and without a running team, and a team brought back is shown once it starts", async () => {
