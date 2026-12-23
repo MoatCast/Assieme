@@ -479,6 +479,10 @@ impl Scheduler {
             let mut d = crate::newteam::role_dict(r);
             d["name"] = format!("{team}-{}", r.name).into();
             d["parent"] = r.parent.as_ref().map_or(Value::Null, |p| format!("{team}-{p}").into());
+            // a brought-over agent's own folder and conversation stay the person's: each run works in Assieme's copies
+            for k in ["worktree", "branch", "resume"] {
+                d.as_object_mut().expect("role_dict makes an object").remove(k);
+            }
             d
         });
         let practices = if preset.starts_with("saved:") {

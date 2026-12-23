@@ -200,13 +200,26 @@ pub fn move_kind(teams: &Path, rt: &Runtime, team_name: &str, from: &str) -> Res
     if let Some(cli) = launch::missing_clis(std::slice::from_ref(&claude)).first() {
         return Err(BrainError::new(format!("not installed: {cli}. Install it, then move the work.")));
     }
+    // What can refuse the start is checked before any agent changes or stops, as in `restart`. The new agent goes on
+    // with the changes the old one was making.
+    for r in &moving {
+        if let Some(p) =
+            r.container.then(|| launch::d2::container_problem("claude")).flatten().filter(|p| !p.is_empty())
+        {
+            return Err(BrainError::new(format!("{} runs in a container. {p}", r.name)));
+        }
+        worktree::ensure(&tm, &Role { agent: "claude".into(), keep_changes: true, ..(*r).clone() })?;
+    }
     let names: Vec<String> = moving.iter().map(|r| r.name.clone()).collect();
     let change = json!({"agent": "claude", "model": null, "effort": null});
     for name in &names {
         newteam::rewrite_role(&folder, name, change.as_object().expect("an object"))?;
     }
     let mut tm = preset::load(&folder, true)?;
-    tm.roles.iter_mut().for_each(|r| r.cont = false);
+    for r in tm.roles.iter_mut() {
+        r.cont = false;
+        r.keep_changes = names.contains(&r.name);
+    }
     for name in &names {
         for row in live.iter().filter(|r| r["labels"][team::ROLE] == name.as_str()) {
             let _ = rt.kill(row["address"].as_str().unwrap_or(""));

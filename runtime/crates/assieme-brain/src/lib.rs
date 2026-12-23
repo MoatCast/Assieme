@@ -177,7 +177,7 @@ pub fn run(args: Vec<OsString>) -> i32 {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
     runtime.block_on(async move {
         let listener = tokio::net::UnixListener::from_std(listener).expect("socket");
-        server::serve(listener, methods).await;
+        server::serve(listener, methods, runtime::Runtime::new("assieme", None)).await;
     });
     drop(lock);
     0

@@ -37,8 +37,17 @@ pub(crate) const SECRET_PATHS: [&str; 9] = [
     "~/.local/state/assieme/reviewer-pair.json",
     "~/.local/state/assieme/brain.key",
 ];
-// The brain's own commands, which read its key.
-const ASM_BRAIN: [&[&str]; 2] = [&["asm", "call"], &["asm", "mcp"]];
+// The brain's own commands, which read its key, under each name the runtime has. An agent's tools reach the brain without
+// them; `server::in_agent_terminal` refuses the calls that get past these rules.
+const ASM_BRAIN: [&[&str]; 7] = [
+    &["asm", "call"],
+    &["asm", "mcp"],
+    &["asm", "cli"],
+    &["assieme-core", "call"],
+    &["assieme-core", "mcp"],
+    &["assieme-core", "cli"],
+    &["assieme"],
+];
 // Allowing one of these would allow everything run through it.
 const LAUNCHERS: [&str; 12] =
     ["bash", "sh", "zsh", "fish", "env", "sudo", "xargs", "eval", "exec", "nohup", "time", "command"];
@@ -129,10 +138,8 @@ fn programs(key: &str) -> Vec<Program> {
                 .map(|p| p.to_string_lossy().into_owned())
                 .collect();
             let asm = ASM_BRAIN.iter().map(|p| prog(p));
-            let asm_abs = asm_paths
-                .iter()
-                .flat_map(|a| ASM_BRAIN.iter().map(move |p| [&[a.as_str()], &p[1..]].concat()))
-                .map(|p| prog(&p));
+            let asm_abs =
+                asm_paths.iter().flat_map(|a| ["call", "mcp", "cli"].map(|sub| [a.as_str(), sub])).map(|p| prog(&p));
             GIT_PUSH.iter().map(|p| prog(p)).chain(git_push(&GIT_PATHS)).chain(asm).chain(asm_abs).collect()
         }
         "install" => progs(&[
@@ -742,6 +749,10 @@ mod tests {
             ("security", "DDD"),
             ("asm call", "DDD"),
             ("asm mcp", "DDD"),
+            ("asm cli", "DDD"),
+            ("assieme-core cli", "DDD"),
+            ("assieme-core mcp", "DDD"),
+            ("assieme", "DDD"),
             ("cargo test", "AAA"),
             ("rm", "DDD"),
             ("go.sh", "AAA"),

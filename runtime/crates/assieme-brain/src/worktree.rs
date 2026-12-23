@@ -505,6 +505,10 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
                 path,
             ));
         }
+        // shortcut: a container's read-only copy stays at its first version, upgrade by fetching into the clone safely
+        if role.checkout == "read-only" && !role.container && st.out.is_empty() {
+            bring_up_to_date(team, role, &path)?;
+        }
         fill_submodules(&team.project, &path); // a copy made before submodules were filled
         return Ok(path);
     }
@@ -536,6 +540,32 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
     Ok(path)
 }
 
+/// Moves a clean read-only copy to the version a new one would start from. One an agent runs in stays as it is, and an
+/// agent back in its conversation only moves forward, never off other work it was reading.
+fn bring_up_to_date(team: &Team, role: &Role, path: &str) -> Result<(), WorktreeError> {
+    let want = run(&team.project, &["rev-parse", "--verify", &format!("{}^{{commit}}", base(&team.project))]).out;
+    if want.is_empty() || run(path, &["rev-parse", "HEAD"]).out == want {
+        return Ok(());
+    }
+    if role.keep_changes && !run(path, &["merge-base", "--is-ancestor", "HEAD", &want]).ok {
+        return Ok(());
+    }
+    // when that can't be told, the copy counts as in use
+    let here = real(path);
+    if crate::status::running_cwds().is_none_or(|all| all.iter().any(|c| real(c).starts_with(&here))) {
+        return Ok(());
+    }
+    let r = run(path, &["checkout", "--quiet", "--detach", &want]);
+    if !r.ok {
+        return Err(WorktreeError::new(
+            format!("Assieme couldn't bring {}'s copy up to the project's current version.", role.name),
+            r.err,
+        ));
+    }
+    update_submodules(&team.project, path, true);
+    Ok(())
+}
+
 /// A new copy for an agent whose copy is gone, on its own branch when that is still there. Its path.
 pub fn check_out_again(team: &Team, role: &Role) -> Result<String, WorktreeError> {
     let (path, branch) = (folder(team, role), branch_of(team, role));
@@ -561,12 +591,17 @@ pub fn check_out_again(team: &Team, role: &Role) -> Result<String, WorktreeError
 /// Each submodule the project has checked out is filled from that copy, never downloaded: a new worktree has them
 /// empty, and a build that needs one fails. The project's own settings are left as they are.
 fn fill_submodules(project: &str, path: &str) {
+    update_submodules(project, path, false);
+}
+
+/// `moved`: the copy is at another version now, so the ones it already has are brought to that version too.
+fn update_submodules(project: &str, path: &str, moved: bool) {
     let listed = run(path, &["config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$"]);
     for line in listed.out.lines() {
         let Some((key, sub)) = line.split_once(' ') else { continue };
         let Some(name) = key.strip_prefix("submodule.").and_then(|k| k.strip_suffix(".path")) else { continue };
         let own = format!("{project}/{sub}");
-        if !Path::new(&own).join(".git").exists() || Path::new(path).join(sub).join(".git").exists() {
+        if !Path::new(&own).join(".git").exists() || (!moved && Path::new(path).join(sub).join(".git").exists()) {
             continue; // the project hasn't checked it out either, or this copy already has it
         }
         let url = format!("submodule.{name}.url={own}");

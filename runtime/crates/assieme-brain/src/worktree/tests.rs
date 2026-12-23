@@ -145,6 +145,59 @@ fn a_read_only_role_is_detached_and_has_no_branch() {
     assert!(!run(&p, &["rev-parse", "--verify", "--quiet", "refs/heads/assieme/t/reviewer"]).ok);
 }
 
+/// F161: a reviewer that starts again reads the project as it is now, not as it was at its first start.
+#[test]
+fn a_clean_read_only_copy_moves_to_the_current_version() {
+    let (_d, p) = repo();
+    let tm = team(&p);
+    let reviewer = Role { checkout: "read-only".into(), ..role("reviewer") };
+    let returning = Role { keep_changes: true, ..reviewer.clone() };
+    let path = ensure(&tm, &reviewer).unwrap();
+    let head = |of: &str| run(of, &["rev-parse", "HEAD"]).out;
+    let commit = |text: &str| {
+        std::fs::write(format!("{p}/a.txt"), text).unwrap();
+        assert!(run(&p, &["commit", "-qam", text]).ok);
+    };
+    commit("two");
+    ensure(&tm, &reviewer).unwrap();
+    assert_eq!((head(&path), std::fs::read_to_string(format!("{path}/a.txt")).unwrap()), (head(&p), "two".into()));
+    // back in its conversation: forward to the current version, but never off other work it was reading
+    commit("three");
+    ensure(&tm, &returning).unwrap();
+    assert_eq!(head(&path), head(&p));
+    assert!(run(&path, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "b"]).ok);
+    let other = head(&path);
+    ensure(&tm, &returning).unwrap();
+    assert_eq!(head(&path), other);
+    // another team's agent still runs in it
+    let mut agent = std::process::Command::new("bash");
+    let mut agent = agent.args(["-c", "exec -a claude sleep 30"]).current_dir(&path).spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let got = ensure(&tm, &reviewer);
+    let _ = agent.kill().and_then(|()| agent.wait());
+    assert_eq!((got.unwrap(), head(&path)), (path.clone(), other));
+    ensure(&tm, &reviewer).unwrap();
+    assert_eq!(head(&path), head(&p), "once it has stopped");
+}
+
+#[test]
+fn a_moved_read_only_copy_has_the_current_submodule() {
+    let (_d, p) = repo();
+    let (_s, lib) = repo();
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q", &lib, "lib"];
+    assert!(run(&p, &add).ok && run(&p, &["commit", "-qm", "lib"]).ok);
+    let reviewer = Role { checkout: "read-only".into(), ..role("reviewer") };
+    let path = ensure(&team(&p), &reviewer).unwrap();
+    let own = format!("{p}/lib");
+    std::fs::write(format!("{own}/a.txt"), "newer").unwrap();
+    assert!(run(&own, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "newer"]).ok);
+    assert!(run(&p, &["commit", "-qam", "newer lib"]).ok);
+    for _ in 0..2 {
+        ensure(&team(&p), &reviewer).unwrap(); // left clean, so the next start isn't refused
+        assert_eq!(std::fs::read_to_string(format!("{path}/lib/a.txt")).unwrap(), "newer");
+    }
+}
+
 #[test]
 fn every_kind_of_copy_starts_from_the_saved_first_version() {
     let (_d, p) = repo();

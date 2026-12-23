@@ -608,6 +608,32 @@ fn moving_codex_work_to_claude_code_restarts_only_the_codex_agents() {
     assert_eq!(agenttools::move_kind(&k.teams, &rt, "shop", "gemini").unwrap()["ok"], false, "none of that kind runs");
 }
 
+/// F83: the new agent carries on with unsaved changes, and one whose copy can't be used stops nobody.
+#[test]
+fn moving_work_keeps_unsaved_changes_and_refuses_before_stopping() {
+    let roles = "[[role]]\nname = \"builder\"\nagent = \"claude\"\njob = \"builds\"\n\n\
+                 [[role]]\nname = \"builder-2\"\nagent = \"codex\"\njob = \"builds\"\nparent = \"builder\"\n";
+    let k = kit(roles, &[("builder", "Build."), ("builder-2", "Build.")]);
+    dirty_copy(&k);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true), live("builder-2", "t-codex", true)], "");
+    let copy = worktree::folder(&load(&k.teams), &load(&k.teams).roles[1]);
+    let git = |args: &[&str]| assert!(worktree::run(&copy, args).ok, "{args:?}");
+    git(&["switch", "-qc", "elsewhere"]); // its copy is on other work: no start can use it
+    let err = agenttools::move_kind(&k.teams, &rt, "shop", "codex").unwrap_err();
+    assert!(err.message.contains("builder-2's copy is on elsewhere"), "{err:?}");
+    assert_eq!(core.calls("terminal.kill"), Vec::<Value>::new());
+    assert_eq!(load(&k.teams).roles[1].agent, "codex");
+    git(&["switch", "-q", "assieme/shop/builder-2"]);
+    // it is gone from the list once it has been stopped
+    core.answer_each("terminal.list", |n, _| {
+        let codex = (n == 1).then(|| live("builder-2", "t-codex", true));
+        json!({"terminals": codex.into_iter().chain([live("builder", "t-lead", true)]).collect::<Vec<_>>()})
+    });
+    assert_eq!(agenttools::move_kind(&k.teams, &rt, "shop", "codex").unwrap()["ok"], true);
+    testkit::wait_until("it starts as Claude Code", Duration::from_secs(5), || core.calls("terminal.run").len() == 1);
+    assert!(Path::new(&copy).join("half-done.txt").exists());
+}
+
 /// Row 80: an agent whose program was away for a moment (Claude Code replacing itself) is started once more; one that
 /// ends for another reason isn't.
 #[test]

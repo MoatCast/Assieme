@@ -52,7 +52,8 @@ fn tty_and_parent(pid: i32) -> Option<(Option<String>, i32)> {
     Some((tty, ppid))
 }
 
-fn find_tty(mut pid: i32) -> Option<String> {
+/// The terminal `pid` runs in: its own, else its nearest parent's.
+pub(crate) fn find_tty(mut pid: i32) -> Option<String> {
     while pid > 1 {
         let (tty, parent) = tty_and_parent(pid)?;
         if tty.is_some() {

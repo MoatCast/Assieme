@@ -120,6 +120,30 @@ fn a_schedule_can_run_one_agent_of_its_own() {
     assert!(sched.save("Bad", project.to_str().unwrap(), "", "t", &every, None, &bad).is_err());
 }
 
+/// F142: a team brought over from the person's own folder runs on schedule in copies of its own.
+#[test]
+fn a_scheduled_run_never_works_in_a_brought_over_folder() {
+    let _env = lock(&testkit::ENV);
+    let (tmp, _core, sched) = scheduler_on_a_silent_core("nightly-own", vec![]);
+    let folder = sched.teams.join("mine");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mine = tmp.0.to_string_lossy();
+    std::fs::write(
+        folder.join("team.toml"),
+        format!(
+            "name = \"mine\"\nproject = \"{mine}\"\n\n[[role]]\nname = \"dev\"\nagent = \"claude\"\njob = \"builds\"\n\
+             worktree = \"{mine}\"\nbranch = \"main\"\nresume = \"0b5c5c1e-0000-4000-8000-000000000000\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(folder.join("dev.md"), "Build.").unwrap();
+    let (roles, _) = sched.roles("saved:mine", "nightly-own", &Value::Null).unwrap();
+    assert_eq!(roles[0]["name"], "nightly-own-dev");
+    for k in ["worktree", "branch", "resume"] {
+        assert_eq!(roles[0][k], Value::Null, "{k}: {}", roles[0]);
+    }
+}
+
 /// Each run is a new team: its findings, like its board, are not the last run's.
 #[test]
 fn a_run_starts_without_the_last_runs_findings() {
