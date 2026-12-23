@@ -36,6 +36,12 @@ impl Layout {
         self.resources.join("asm-bin/asm")
     }
 
+    /// The core in this app, which `install_core` copies out.
+    fn core(&self) -> PathBuf {
+        self.resources
+            .join("asm/Assieme Core.app/Contents/MacOS/assieme-core")
+    }
+
     pub fn plist(&self) -> PathBuf {
         self.home
             .join(format!("Library/LaunchAgents/{LABEL}.plist"))
@@ -221,6 +227,21 @@ pub fn running(layout: &Layout) -> bool {
             || answers(&layout.state.join("brain.sock"), Duration::from_secs(1)))
 }
 
+/// Puts this app's core behind the `assieme-core` command in ~/.local/bin; safe to repeat.
+fn install_core(layout: &Layout, env: &[(String, String)]) -> Result<(), String> {
+    let core = layout.core();
+    let dest = layout.home.join(".local/bin/assieme-core");
+    run(
+        &core,
+        &[
+            "--asm-install-bundle".as_ref(),
+            core.as_os_str(),
+            dest.as_os_str(),
+        ],
+        env,
+    )
+}
+
 /// After an update in place (same Applications path, so `needs_install` is false) the running core is still the old
 /// build, and no new agent can start on it: restart it on the new binary; its terminals keep running. True when it did.
 pub fn restart_if_outdated(
@@ -240,6 +261,9 @@ pub fn restart_if_outdated(
     }
     let env = environment(layout, login_path, var);
     write_environment(layout, &env)?; // the new brain and the next login get today's PATH, not the install's
+    if let Err(e) = install_core(layout, &env) {
+        eprintln!("assieme: updating the assieme-core command failed: {e}"); // the service runs without it
+    }
     run(
         &layout.program(),
         &["server".as_ref(), "restart".as_ref()],
@@ -537,9 +561,7 @@ pub fn install(
             program.display()
         ));
     }
-    let core = layout
-        .resources
-        .join("asm/Assieme Core.app/Contents/MacOS/assieme-core");
+    let core = layout.core();
     if !core.exists() {
         return Err(format!(
             "Assieme's core is missing at {}; rebuild the app with app/scripts/bundle.sh",
@@ -548,16 +570,7 @@ pub fn install(
     }
     let env = environment(layout, login_path, var);
     // `asm` hands off to the installed `current` core, and an older one has no brain supervision: update it first.
-    let dest = layout.home.join(".local/bin/assieme-core");
-    run(
-        &core,
-        &[
-            "--asm-install-bundle".as_ref(),
-            core.as_os_str(),
-            dest.as_os_str(),
-        ],
-        &env,
-    )?;
+    install_core(layout, &env)?;
     let log = layout.state.join("service.log");
     if std::fs::metadata(&log).is_ok_and(|m| m.len() > LOG_LIMIT) {
         let _ = std::fs::rename(&log, layout.state.join("service.log.1"));
@@ -692,11 +705,6 @@ mod tests {
         }
     }
 
-    fn core(l: &Layout) -> PathBuf {
-        l.resources
-            .join("asm/Assieme Core.app/Contents/MacOS/assieme-core")
-    }
-
     /// A core that answers server.status with `brain` and records every method.
     fn fake_core(sock: &Path, brain: Value) -> Arc<Mutex<Vec<String>>> {
         fake_core_answers(sock, vec![json!({ "brain": brain })])
@@ -742,7 +750,7 @@ mod tests {
         std::fs::create_dir_all(&l.state).unwrap();
         let log = r.join("log");
         script(
-            &core(&l),
+            &l.core(),
             &format!(r#"echo "core $*" >> {}"#, log.display()),
         );
         script(
@@ -821,7 +829,8 @@ mod tests {
         }
     }
 
-    /// An update in place left the old core running: one that says it is outdated, or is too old to say, is restarted.
+    /// An update in place left the old core running: one that says it is outdated, or is too old to say, is restarted,
+    /// once the `assieme-core` command is on the new build too. A failed install of that command doesn't stop the restart.
     #[test]
     fn an_outdated_or_older_core_is_restarted_and_a_current_one_left_alone() {
         let cases = [
@@ -830,15 +839,24 @@ mod tests {
             ("older-core", json!({}), true),
         ];
         for (name, status, restarted) in cases {
-            let want: Vec<&str> = if restarted {
-                vec!["asm server restart"]
-            } else {
-                vec![]
-            };
             let r = root(name);
             let l = layout(&r, "Assieme.app");
+            let want = if restarted {
+                format!(
+                    "core --asm-install-bundle {} {}/home/.local/bin/assieme-core\nasm server restart\n",
+                    l.core().display(),
+                    r.display()
+                )
+            } else {
+                String::new()
+            };
             std::fs::create_dir_all(&l.state).unwrap();
             let log = r.join("log");
+            let exit = i32::from(name == "older-core");
+            script(
+                &l.core(),
+                &format!(r#"echo "core $*" >> {}; exit {exit}"#, log.display()),
+            );
             script(
                 &l.program(),
                 &format!(r#"echo "asm $*" >> {}"#, log.display()),
@@ -850,7 +868,7 @@ mod tests {
                 "{name}"
             );
             let got = std::fs::read_to_string(&log).unwrap_or_default();
-            assert_eq!(got.lines().collect::<Vec<_>>(), want, "{name}: {got}");
+            assert_eq!(got, want, "{name}");
             assert_eq!(*calls.lock().unwrap(), ["server.status"]);
             for file in [l.state.join("brain.json"), l.plist()] {
                 let text = std::fs::read_to_string(&file).unwrap_or_default();
@@ -871,7 +889,7 @@ mod tests {
         let l = layout(&r, "Assieme.app");
         std::fs::create_dir_all(&l.state).unwrap();
         let log = r.join("log");
-        script(&core(&l), "true");
+        script(&l.core(), "true");
         script(
             &l.program(),
             &format!(r#"echo "asm $*" >> {}"#, log.display()),
@@ -971,7 +989,7 @@ mod tests {
         std::fs::create_dir_all(&l.state).unwrap();
         let log = r.join("log");
         script(
-            &core(&l),
+            &l.core(),
             &format!(r#"echo "core $*" >> {}"#, log.display()),
         );
         script(
@@ -1187,7 +1205,7 @@ echo "Bye""#,
             &format!(r#"echo "server $*" >> {}"#, log.display()),
         );
         script(
-            &core(&l),
+            &l.core(),
             &format!(r#"echo "core $*" >> {}"#, log.display()),
         );
         let calls = fake_core(&l.core_socket(), Value::Null);
@@ -1195,7 +1213,7 @@ echo "Bye""#,
         let got = std::fs::read_to_string(&log).unwrap();
         let want = format!(
             "core --asm-install-bundle {0} {1}/home/.local/bin/assieme-core\nserver server start\n",
-            core(&l).display(),
+            l.core().display(),
             r.display()
         );
         assert_eq!(got, want);
