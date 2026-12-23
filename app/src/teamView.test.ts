@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Handover, Pane, Span, TeamMap, Timeline } from "./bridge";
 import { MAP, fixRow, pane } from "./test/fixtures/window";
-import { details, gaps, scoreModel, ticks, when, type Range } from "./teamView";
+import { details, flowLayout, flowModel, gaps, scoreModel, ticks, when, type Range } from "./teamView";
 
 const DAY = "2026-12-23";
 const t = (hm: string, day = DAY) => new Date(`${day}T${hm}:00`).getTime();
@@ -204,4 +204,115 @@ test("no activity and no agents give an empty view, not an error", () => {
   expect(m.from).toBeLessThan(m.to);
   expect(score({}, line({})).rows).toEqual([]);
   expect(score({ panes: [idle("a")] }, line({}), { finished: true }).to).toBe(t("14:32"));
+});
+
+// ---- Flow
+
+const steps = (o: Record<string, number>, handovers: Handover[]): Timeline =>
+  ({ roles: Object.entries(o).map(([role, step]) => ({ role, spans: [busy("08:00", null)], step })), handovers });
+const flow = (map: Partial<TeamMap>, timeline: Timeline, now = t("17:00")) => flowModel({ map: MAP(map), timeline, now });
+const works = (m: ReturnType<typeof flow>) => Object.fromEntries(m.steps.flatMap((s) => s.agents.map((a) => [a.role, a.work])));
+
+const FRAME6 = {
+  panes: [pane("planner", { state: "asking", since_s: 720 }), pane("builder-1"), idle("builder-2"), pane("builder-3", { state: "stuck", since_s: 1140 }), idle("builder-4"),
+    idle("builder-5"), idle("docs"), pane("tester-1"), idle("tester-2"), pane("reviewer")],
+  done: [fix("builder-3", "checking", "16:50")],
+  edges: [{ from: "reviewer", to: "planner", wakes: 9, empty: 8, noisy: { per_hour: 9 } }],
+};
+const FRAME6_LINE = steps({ planner: 1, "builder-1": 2, "builder-2": 2, "builder-3": 2, "builder-4": 2, "builder-5": 2, docs: 2, "tester-1": 3, "tester-2": 3, reviewer: 4 }, [
+  ...["builder-1", "builder-2", "builder-3", "builder-4", "builder-5", "docs"].map((r) => gave("planner", r, "08:20")),
+  gave("builder-1", "reviewer", "10:00"), gave("reviewer", "builder-1", "11:00"), gave("builder-1", "reviewer", "14:30"), gave("reviewer", "builder-1", "15:00"),
+  gave("builder-2", "tester-1", "13:20"), gave("builder-2", "reviewer", "15:40"), gave("builder-4", "tester-1", "16:10"), gave("builder-5", "tester-2", "12:45"),
+  gave("docs", "reviewer", "11:30"), gave("tester-2", "reviewer", "14:00"),
+]);
+
+test("Flow: each line of the frame from the handovers that lead to it", () => {
+  const m = flow(FRAME6, FRAME6_LINE);
+  expect(works(m)).toEqual({
+    planner: "Gave work to 6 agents, 08:20",
+    "builder-1": "Back and forth with reviewer, 4 times, last at 15:00",
+    "builder-2": "To tester-1, 13:20 · To reviewer, 15:40",
+    "builder-3": "Same test failed 4 times",
+    "builder-4": "To tester-1, 16:10",
+    "builder-5": "To tester-2, 12:45",
+    docs: "To reviewer, 11:30",
+    "tester-1": "Has work from builder-2 and builder-4",
+    "tester-2": "To reviewer, 14:00",
+    reviewer: "Has work from 4 agents · Routine messages held",
+  });
+  expect(m.steps.map((s) => [s.step, s.agents.length])).toEqual([[1, 1], [2, 6], [3, 2], [4, 1]]);
+  expect(m.steps[0].agents[0].state).toEqual({ mark: "needs", words: "Waiting for you, 12 min" });
+});
+
+test("four handovers between two agents are one line with a count, on the agent with the lower step", () => {
+  const m = flow(FRAME6, FRAME6_LINE);
+  expect(m.lines.filter((l) => l.b === "reviewer")).toContainEqual({ a: "builder-1", b: "reviewer", count: 4, at: t("15:00"), both: true });
+  expect(m.lines.filter((l) => l.a === "reviewer")).toEqual([]);
+  expect(m.lines).toContainEqual({ a: "builder-2", b: "tester-1", count: 1, at: t("13:20"), both: false });
+  // the same whichever of the two spoke first or stands first in the team
+  const two = flow({ panes: [pane("a"), pane("b")] }, steps({ b: 1, a: 2 }, [gave("a", "b", "09:10"), gave("b", "a", "09:00")]));
+  expect(two.lines).toEqual([{ a: "b", b: "a", count: 2, at: t("09:10"), both: true }]);
+  expect(works(two)).toEqual({ b: "Back and forth with a, 2 times, last at 09:10", a: "Has work from b" });
+});
+
+test("two agents in one step that hand work back and forth: the first of the team has the line", () => {
+  const m = flow({ panes: [pane("a"), pane("b")] }, steps({ a: 1, b: 1 }, [gave("b", "a", "09:00"), gave("a", "b", "09:10")]));
+  expect(works(m)).toEqual({ a: "Back and forth with b, 2 times, last at 09:10", b: "Has work from a" });
+});
+
+test("work given twice to one agent has its latest time; to three agents the first time", () => {
+  const m = flow({ panes: [pane("a"), pane("b")] }, steps({ a: 1, b: 2 }, [gave("a", "b", "10:00"), gave("a", "b", "09:00")]));
+  expect(works(m)).toEqual({ a: "To b, 10:00", b: "Has work from a" });
+  const three = flow({ panes: ["a", "b", "c", "d"].map((r) => pane(r)) }, steps({ a: 1, b: 2, c: 2, d: 2 }, [gave("a", "b", "12:00"), gave("a", "c", "09:00"), gave("a", "d", "10:00")]));
+  expect(works(three).a).toBe("Gave work to 3 agents, 09:00");
+});
+
+test("the cause of no progress without a fix under way is the pane's own reason", () => {
+  const m = flow({ panes: [pane("a", { state: "stuck", since_s: 700, why: "`cargo test` runs with no output since 14:20." }), pane("b", { state: "stuck", detail: "" })] }, steps({ a: 1, b: 1 }, []));
+  expect(works(m)).toEqual({ a: "`cargo test` runs with no output since 14:20.", b: "" });
+});
+
+test("Flow: an agent the timeline doesn't know is in step 1, one the team no longer has is left out", () => {
+  const m = flow({ panes: [pane("a"), pane("new")] }, steps({ a: 2, gone: 1 }, [gave("gone", "a", "09:00"), { from: "a", to: "new", at: "later" }]));
+  expect(m.steps.map((s) => [s.step, s.agents.map((a) => a.role)])).toEqual([[1, ["new"]], [2, ["a"]]]);
+  expect(m.lines).toEqual([]);
+});
+
+test("Flow: a screen reader hears each handover that a line shows", () => {
+  const all = flow(FRAME6, FRAME6_LINE).steps.flatMap((s) => s.agents);
+  expect(all[2].spoken).toBe("builder-2, finished at 17:00, handed work to tester-1 and reviewer");
+  expect(all[2].said).toBe("To tester-1, 13:20 · To reviewer, 15:40. Work received from planner at 08:20.");
+  expect(all[0].said).toBe("Gave work to 6 agents, 08:20.");
+});
+
+test("the map: a column for each step, straight lines where the way is free, and no line across a card", () => {
+  const m = flow({ panes: ["planner", "builder-1", "builder-2", "builder-3", "tester", "reviewer"].map((r) => pane(r)) },
+    steps({ planner: 1, "builder-1": 2, "builder-2": 2, "builder-3": 2, tester: 3, reviewer: 4 }, [
+      gave("planner", "builder-1", "11:39"), gave("planner", "builder-2", "11:39"), gave("planner", "builder-3", "11:39"), gave("builder-1", "reviewer", "12:02"),
+      gave("builder-2", "tester", "12:18"), gave("builder-2", "reviewer", "13:34"), gave("tester", "reviewer", "14:09")]));
+  const map = flowLayout(m, 892, t("17:00"))!;
+  const y = (r: string) => map.cards.find((c) => c.role === r)!.y;
+  expect([y("builder-1"), y("builder-2"), y("builder-3")]).toEqual([4, 84, 164]);
+  expect([y("planner"), y("tester"), y("reviewer")]).toEqual([84, 84, 84]);
+  for (const l of map.lines) for (let i = 1; i < l.points.length; i++) {
+    const [[x1, y1], [x2, y2]] = [l.points[i - 1], l.points[i]];
+    expect(x1 === x2 || y1 === y2).toBe(true); // only level and upright
+    const hit = map.cards.filter((c) => Math.max(x1, x2) > c.x + 1 && Math.min(x1, x2) < c.x + c.w - 1 && Math.max(y1, y2) > c.y + 1 && Math.min(y1, y2) < c.y + 51);
+    expect([l.a, l.b, hit.map((c) => c.role)]).toEqual([l.a, l.b, []]);
+  }
+  // the three lines from the planner say their one time once
+  expect(map.lines.filter((l) => l.a === "planner" && l.label).length).toBe(1);
+});
+
+test("the map: work given at two different times has both times", () => {
+  const m = flow({ panes: ["a", "b", "c"].map((r) => pane(r)) }, steps({ a: 1, b: 2, c: 2 }, [gave("a", "b", "09:00"), gave("a", "c", "09:10")]));
+  expect(flowLayout(m, 892, t("17:00"))!.lines.map((l) => l.label?.above)).toEqual(["09:00", "09:10"]);
+});
+
+test("the map needs room between its columns, or the view is a list", () => {
+  const m = flow(FRAME6, FRAME6_LINE);
+  expect(flowLayout(m, 1200, t("17:00"))).toBeNull(); // ten agents
+  const two = flow({ panes: [pane("a"), pane("b")] }, steps({ a: 1, b: 2 }, [gave("a", "b", "09:00")]));
+  expect(flowLayout(two, 600, t("17:00"))).not.toBeNull();
+  expect(flowLayout(two, 300, t("17:00"))).toBeNull();
 });

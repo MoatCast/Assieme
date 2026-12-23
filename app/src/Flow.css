@@ -1,0 +1,39 @@
+/* Paper "Findings (issue 3)", frame 4 (the map) and frame 6 (the list). The frame around both is in Score.css. */
+.flow-map { position: relative; isolation: isolate; }
+.flow ol, .flow ul { margin: 0; padding: 0; list-style: none; }
+.flow-lines { position: absolute; inset: 0; z-index: -1; overflow: visible; }
+.flow-line { fill: none; stroke: var(--color-text-mute); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.flow-time { position: absolute; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); white-space: nowrap; pointer-events: none; }
+.flow-time > span { position: absolute; left: 0; padding: 0 1px; background: var(--color-surface); transform: translateX(-50%); }
+.flow-time .above { bottom: var(--spacing-0_5); }
+.flow-time .below { top: var(--spacing-0_5); }
+
+.flow-card { position: absolute; display: flex; align-items: center; gap: var(--spacing-2); box-sizing: border-box; height: 52px; padding: 0 var(--spacing-2); border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-row); background: var(--color-surface); text-align: left; cursor: pointer; }
+.flow-card:hover, .flow-card[aria-current] { background: var(--color-raised); }
+.flow-card.needs { border-color: var(--color-needs-you); background: var(--color-needs-you-tint); }
+.flow-card.checking { border-color: var(--color-assieme-border); background: var(--color-assieme-tint); }
+.flow-card[aria-current] { box-shadow: inset 0 0 0 1px var(--color-text-mute); }
+.flow-card .text { display: block; flex: 1; min-width: 0; }
+.flow-card .name { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-1_5); }
+.flow .role { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-code); }
+.flow [aria-current] .role { font-weight: 600; }
+.flow-card .state { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.flow-card.needs .state { color: var(--color-needs-you-text); }
+.flow-card.checking .state { color: var(--color-assieme); }
+.flow-note { position: absolute; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--color-surface); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.flow-note.held { color: var(--color-assieme); }
+
+.flow-list > li { display: grid; grid-template-columns: 64px minmax(0, 1fr); }
+.flow-list > li + li { box-shadow: inset 0 1px var(--color-border-strong); }
+.flow-list .step { color: var(--color-text-mute); font: var(--text-sm)/var(--size-hit) var(--font-ui); }
+.flow-row { display: grid; grid-template-columns: var(--view-name) 212px minmax(0, 1fr); column-gap: var(--spacing-3); align-items: start; width: 100%; min-height: var(--size-hit); padding: var(--spacing-0_5) 0;
+  border: 0; border-radius: var(--radius-sm); background: none; text-align: left; cursor: pointer; }
+.flow-row:hover, .flow-row[aria-current] { background: var(--color-raised); }
+.flow-row:focus-visible { outline-offset: -2px; }
+.flow-row .work { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); overflow-wrap: anywhere; }
+/* Narrow: the state and the work under the agent's name. */
+.flow.narrow { padding-inline: var(--spacing-4); }
+.flow.narrow .flow-row { grid-template-columns: minmax(0, 1fr); padding-block: var(--spacing-1); }
+.flow.narrow .flow-row .work:empty { display: none; }
+.flow.narrow .flow-list .step { line-height: calc(var(--leading-body) + var(--spacing-2)); }
