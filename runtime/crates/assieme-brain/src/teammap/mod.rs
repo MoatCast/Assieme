@@ -395,7 +395,7 @@ impl Brain {
     }
 
     /// "Today, agent by agent": each agent's busy spans from its logs, and its current wait (asking, stuck,
-    /// waiting) as an open span. shortcut: only the current wait is known; earlier waits aren't recorded, so they
+    /// waiting) as an open span, with the work handed from one to another and each one's step in that order. shortcut: only the current wait is known; earlier waits aren't recorded, so they
     /// show as gaps. Record pane states over time if the timeline needs them.
     pub fn timeline(&self, team_name: &str) -> Result<Value, BrainError> {
         let now = status::now_utc();
@@ -414,6 +414,10 @@ impl Brain {
             mine = sessions_of(&rows, &sessions);
         }
         let iso = |ms: i64| Timestamp::from_millisecond(ms).map_or(Value::Null, |t| json!(t.to_string()));
+        let roles: Vec<String> = objects(&built, "panes").iter().map(|p| text(p, "role").to_string()).collect();
+        let mut handed = handovers(&mine, &roles.iter().cloned().collect());
+        handed.retain(|h| h.2 >= midnight(now)); // the logs last read may still be yesterday's
+        let steps = steps(&handed, &roles);
         let out: Vec<Value> = objects(&built, "panes")
             .iter()
             .map(|p| {
@@ -435,10 +439,12 @@ impl Brain {
                     let since = now.as_millisecond() - p["since_s"].as_i64().unwrap_or(0) * 1000;
                     spans.push(json!({"from": iso(since), "to": null, "state": "waiting"}));
                 }
-                json!({"role": role, "spans": spans})
+                json!({"role": role, "spans": spans, "step": steps.get(role)})
             })
             .collect();
-        Ok(json!({"roles": out, "ready": ready}))
+        let handed: Vec<Value> =
+            handed.iter().map(|(from, to, at)| json!({"from": from, "to": to, "at": at.to_string()})).collect();
+        Ok(json!({"roles": out, "handovers": handed, "ready": ready}))
     }
 
     /// Send now: sends what is held for an agent, with the person's unsent text set aside.
@@ -1372,6 +1378,67 @@ mod timeline_tests {
         assert_eq!(busy_spans(&[&x], t("10:30")), vec![(ms("11:00"), ms("11:00"))], "before `since` is left out");
     }
 
+    fn at(hm: &str) -> Timestamp {
+        format!("2026-11-28T{hm}:00Z").parse().unwrap()
+    }
+
+    #[test]
+    fn a_message_that_led_to_work_is_a_handover() {
+        let row = |address: &str, role: &str| json!({"address": address, "cwd": format!("/w/{role}"), "labels": {team::TEAM: "crew", team::ROLE: role}});
+        let rows = [row("t1", "planner"), row("t2", "builder"), row("t3", "reviewer")];
+        // each text as it is typed into the reviewer's terminal, and the calls its turn made
+        let got = |turns: &[(&str, &str, i64)]| {
+            let mut x = Session { cwd: Some("/w/reviewer".into()), ..Session::default() };
+            for (hm, text, calls) in turns {
+                let (sender, channel) = crate::adapters::wake_sender(text);
+                x.wake(&sender, &channel, text, false, Some(at(hm)), None);
+                (0..*calls).for_each(|_| x.call(1, 1, None));
+            }
+            let roles = ["planner", "builder", "reviewer"].map(String::from).into();
+            handovers(&sessions_of(&rows, &[x]), &roles)
+        };
+        let mine = "<asm from=\"t2 builder\">Ready to review</asm>";
+        let one = |from: &str, hm: &str| vec![(from.to_string(), "reviewer".to_string(), at(hm))];
+        assert_eq!(got(&[("10:00", mine, 2), ("10:05", mine, 3)]), one("builder", "10:05"));
+        assert_eq!(got(&[("10:00", "<asm from=\"t1\">Go</asm>", 3)]), one("planner", "10:00"), "by its address alone");
+        for (who, text) in [
+            ("the person", "Look at the log"),
+            ("the board", "New task, card 1 on the board: Look at the log"),
+            ("another team's builder", "<asm from=\"t9 builder\">Ready to review</asm>"),
+            ("another machine's builder", "<asm from=\"rohan/t2 builder\">Ready to review</asm>"),
+            ("itself", "<asm from=\"t3 reviewer\">Ready to review</asm>"),
+        ] {
+            assert_eq!(got(&[("10:00", text, 3)]), [], "{who}");
+        }
+        let both = got(&[("10:05", mine, 3), ("10:01", "<asm from=\"t1 planner\">Go</asm>", 3)]);
+        assert_eq!(both.iter().map(|h| h.0.as_str()).collect::<Vec<_>>(), ["planner", "builder"], "oldest first");
+    }
+
+    #[test]
+    fn steps_follow_the_first_handover() {
+        let roles = ["planner", "builder-1", "builder-2", "tester", "reviewer"].map(String::from);
+        let made = |pairs: &[(&str, &str)]| -> BTreeMap<String, usize> {
+            let at = |i: usize| at(&format!("10:{i:02}"));
+            let all: Vec<_> =
+                pairs.iter().enumerate().map(|(i, (a, b))| (a.to_string(), b.to_string(), at(i))).collect();
+            steps(&all, &roles)
+        };
+        let want = |n: [usize; 5]| -> BTreeMap<String, usize> { roles.iter().cloned().zip(n).collect() };
+        let work = [
+            ("planner", "builder-1"),
+            ("planner", "builder-2"),
+            ("builder-1", "reviewer"),
+            ("builder-2", "tester"),
+            ("tester", "reviewer"),
+            ("reviewer", "builder-1"),
+        ];
+        assert_eq!(made(&work), want([1, 2, 2, 3, 4]));
+        assert_eq!(made(&[]), want([1; 5]));
+        // a longer way round found later moves everyone after it on
+        let late = [("builder-1", "tester"), ("tester", "reviewer"), ("planner", "builder-1"), ("reviewer", "planner")];
+        assert_eq!(made(&late), want([1, 2, 1, 3, 4]));
+    }
+
     /// Row 82: an agent at work whose log hasn't been read yet still has a bar.
     #[test]
     fn a_working_agent_with_no_read_log_is_busy_since_the_later_of_its_start_and_the_last_read() {
@@ -1510,6 +1577,31 @@ mod saved_team_tests {
         assert_eq!(pane("builder")["edits"], true, "{built}");
         assert_eq!(pane("reviewer")["edits"], false, "{built}");
         assert_eq!(pane("planner")["kind"], "planner", "{built}");
+    }
+
+    #[test]
+    fn the_timeline_has_todays_handovers_and_each_agents_step() {
+        let _env = lock(&ENV);
+        let (brain, _core, tmp) = saved(&[("planner", "live"), ("builder", "live")]);
+        let now = status::now_utc();
+        let asked = midnight(now);
+        let logs = tmp.0.join("claude/-proj");
+        std::fs::create_dir_all(&logs).unwrap();
+        // the agents share a folder here, which is the planner's: the first row's
+        let text = "<asm from=\"crew-builder builder\">Ready</asm>";
+        let mut log = vec![json!({"type": "user", "timestamp": asked.to_string(), "cwd": tmp.0.join("proj"),
+                                  "message": {"content": text}})];
+        log.extend((0..3).map(|i| {
+            json!({"type": "assistant", "timestamp": asked.to_string(), "cwd": tmp.0.join("proj"), "requestId": i,
+                   "message": {"id": format!("m{i}"), "usage": {"input_tokens": 1, "output_tokens": 1}, "content": []}})
+        }));
+        let log: String = log.iter().map(|r| format!("{r}\n")).collect();
+        std::fs::write(logs.join("s.jsonl"), log).unwrap();
+        brain.today.refresh(now);
+        let got = brain.timeline("crew").unwrap();
+        assert_eq!(got["handovers"], json!([{"from": "builder", "to": "planner", "at": asked.to_string()}]), "{got}");
+        let step = |role: &str| objects(&got, "roles").iter().find(|r| r["role"] == role).unwrap()["step"].clone();
+        assert_eq!((step("builder"), step("planner")), (json!(1), json!(2)), "{got}");
     }
 
     #[test]

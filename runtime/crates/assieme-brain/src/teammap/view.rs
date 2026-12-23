@@ -110,6 +110,8 @@ pub fn team_report(rows: &[Value], today: &[Session], now: Timestamp) -> Value {
 /// Today's sessions of a team's agents, each named by its role.
 pub(super) fn sessions_of(rows: &[Value], today: &[Session]) -> Vec<Session> {
     let alias = aliases(rows);
+    let at: BTreeMap<&str, &str> =
+        rows.iter().map(|r| (text(r, "address"), r["labels"][team::ROLE].as_str().unwrap_or(""))).collect();
     let mut by_cwd: BTreeMap<String, &String> = BTreeMap::new();
     for r in rows {
         if let (Some(c), Some(role)) = (real(r["cwd"].as_str()), alias.get(text(r, "address"))) {
@@ -122,10 +124,56 @@ pub(super) fn sessions_of(rows: &[Value], today: &[Session]) -> Vec<Session> {
             let role = by_cwd.get(&real(x.cwd.as_deref())?)?;
             let mut x = x.clone();
             x.agent = role.to_string();
-            x.turns.iter_mut().for_each(|t| t.sender = alias.get(&t.sender).unwrap_or(&t.sender).clone());
+            for t in &mut x.turns {
+                t.sender = alias.get(&t.sender).unwrap_or(&t.sender).clone();
+                t.from = at.get(t.from.as_str()).copied().unwrap_or("").to_string(); // two teams can each have a "builder"
+            }
             Some(x)
         })
         .collect()
+}
+
+/// The messages between a team's agents (`sessions_of` its rows) that led to work, as (from, to, when the receiver
+/// began), oldest first.
+pub(super) fn handovers(sessions: &[Session], roles: &BTreeSet<String>) -> Vec<(String, String, Timestamp)> {
+    let mut out: Vec<(String, String, Timestamp)> = sessions
+        .iter()
+        .filter(|x| roles.contains(&x.agent))
+        .flat_map(|x| x.turns.iter().map(move |t| (x, t)))
+        .filter(|(x, t)| t.calls > report::EMPTY_CALLS && t.from != x.agent && roles.contains(&t.from))
+        .filter_map(|(x, t)| Some((t.from.clone(), x.agent.clone(), t.ts?)))
+        .collect();
+    out.sort_by_key(|h| h.2);
+    out
+}
+
+/// Each agent's place in the order work moved: 1 plus the highest step that handed work to it. The first handover of
+/// each pair counts, unless it would close a circle.
+pub(super) fn steps(handovers: &[(String, String, Timestamp)], roles: &[String]) -> BTreeMap<String, usize> {
+    let mut before: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new(); // who hands work to each, directly or not
+    let mut kept: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for (from, to, _) in handovers {
+        let mut earlier = before.get(from.as_str()).cloned().unwrap_or_default();
+        earlier.insert(from);
+        if earlier.contains(to.as_str()) {
+            continue;
+        }
+        kept.insert((from, to));
+        before.entry(to).or_default();
+        for (role, its) in &mut before {
+            if *role == to || its.contains(to.as_str()) {
+                its.extend(&earlier);
+            }
+        }
+    }
+    let mut out: BTreeMap<String, usize> = roles.iter().map(|r| (r.clone(), 1)).collect();
+    for _ in roles {
+        for (from, to) in &kept {
+            let step = out.get(*from).map_or(1, |s| s + 1);
+            out.entry(to.to_string()).and_modify(|s| *s = step.max(*s));
+        }
+    }
+    out
 }
 
 /// Busy spans of one agent today: each turn from its start to its last call before the next turn, joined when

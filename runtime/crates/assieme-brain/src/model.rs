@@ -41,6 +41,9 @@ impl<K: PartialEq> Counter<K> {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Turn {
     pub sender: String,
+    /// The address of the terminal an agent's message came from, which `sender` (its name) leaves out. Read for a
+    /// team, the role of that terminal, or empty when it isn't the team's.
+    pub from: String,
     pub channel: String,
     pub calls: i64,
     pub tokens: i64,
@@ -94,10 +97,13 @@ impl Session {
         ts: Option<Timestamp>,
         branch: Option<&str>,
     ) {
+        let marker = text.split_once("<asm from=\"").filter(|_| channel == "asm");
+        let from = marker.and_then(|(_, m)| m.split(['"', ' ']).next()).unwrap_or_default().to_string();
         let text = if show_text { util::words(text).join(" ").chars().take(80).collect() } else { String::new() };
         self.turns.push(Turn {
             sender: sender.into(),
             channel: channel.into(),
+            from,
             text,
             ts,
             branch: branch.map(Into::into),
