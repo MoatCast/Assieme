@@ -1,7 +1,8 @@
 //! A3 quiet send: routine notes between agents wait for the receiver's next turn instead of waking it. Messages that
-//! meet a person's unsent text (`why` "draft") wait here too, until the prompt is empty.
+//! meet a person's unsent text (`why` "draft") wait here too, until the prompt is empty, and so do the Board's tasks
+//! that meet a question (`why` "question"), until the person answers it. `cards`: the Board cards a message is about.
 use crate::prelude::*;
-use crate::util::lock;
+use crate::util::{lock, text};
 pub use assieme_core::brain::dir as state_dir;
 use serde_json::json;
 use std::process::{Command, Stdio};
@@ -93,16 +94,34 @@ fn hold(note: Value) -> std::io::Result<()> {
     edit(|all| all.push(note))
 }
 
-/// Whether the note waits for a person's text, not for the agent's next turn.
+/// Whether the note waits for the person (their text, or their answer), not for the agent's next turn.
 fn is_draft(n: &Value) -> bool {
-    n["why"] == "draft"
+    n["why"] == "draft" || is_question(n)
+}
+
+/// Whether the note waits for the person's answer to a question.
+pub fn is_question(n: &Value) -> bool {
+    n["why"] == "question"
+}
+
+/// The Board cards a note is about.
+pub(crate) fn cards_of(n: &Value) -> Vec<String> {
+    n["cards"].as_array().into_iter().flatten().filter_map(|c| c.as_str().map(String::from)).collect()
+}
+
+/// `note`, about these cards.
+pub(crate) fn about(mut note: Value, cards: &[String]) -> Value {
+    if !cards.is_empty() {
+        note["cards"] = json!(cards);
+    }
+    note
 }
 
 fn session(n: &Value) -> &str {
     n["session"].as_str().filter(|s| !s.is_empty()).unwrap_or("assieme")
 }
 
-/// The messages that wait for a person's text in this terminal, oldest first.
+/// The messages that wait for the person in this terminal, oldest first.
 pub fn draft_notes(of: &str, address: &str) -> Vec<Value> {
     notes().into_iter().filter(|n| is_draft(n) && session(n) == of && n["to"] == address).collect()
 }
@@ -115,7 +134,7 @@ pub fn same_terminal(n: &Value, info: &Value) -> bool {
 /// What became of a message.
 pub enum Went {
     Now(Value),
-    /// It waits for the person's text: the held note's id, which `take_back` takes it back by.
+    /// It waits for the person: the held note's id, which `take_back` takes it back by.
     Held(String),
 }
 
@@ -128,8 +147,13 @@ pub struct Sender<'a> {
 /// What the app says of a message that waits.
 pub const HELD_APP: &str = "Held: goes in once the prompt is empty.";
 
-/// What the sender of a message that waits is told.
+/// What the sender of a message that waits for `role` is told: what the newest one waits for.
 pub fn held_line(role: &str) -> String {
+    if notes().iter().rfind(|n| is_draft(n) && (n["role"] == role || n["to"] == role)).is_some_and(is_question) {
+        return format!(
+            "Held: `{role}` is showing a question. It goes in when the person answers it. Don't send it again."
+        );
+    }
     format!("Held: a person is typing to `{role}`. It goes in when they send or clear their text. Don't send it again.")
 }
 
@@ -144,24 +168,107 @@ fn typed(text: &str, from: &Sender) -> String {
 }
 
 /// Sends `text`, or holds it while a person's text is in the prompt, or the agent's brief or earlier messages wait for
-/// that text.
+/// the person.
 pub fn send_or_hold(rt: &Runtime, address: &str, text: &str, from: &Sender) -> Result<Went, RuntimeError> {
+    send_task(rt, address, text, from, "", &[])
+}
+
+/// [`send_or_hold`] for a message about these cards of `team`'s board: each is told once the message goes in.
+pub fn send_task(
+    rt: &Runtime,
+    address: &str,
+    text: &str,
+    from: &Sender,
+    team: &str,
+    cards: &[String],
+) -> Result<Went, RuntimeError> {
     let waiting = draft_notes(&rt.session, address);
-    let queue = crate::team::brief_waits(rt, address) || (!waiting.is_empty() && joins(&waiting, &rt.get(address)?));
+    let brief = crate::team::brief_waits(rt, address);
+    let queue = brief || (!waiting.is_empty() && joins(&waiting, &rt.get(address)?));
     if !queue {
         match rt.send(address, &typed(text, from), 30.0) {
-            Ok(sent) => return Ok(Went::Now(sent)),
+            Ok(sent) => {
+                crate::tasks::reached(team, cards, None);
+                return Ok(Went::Now(sent));
+            }
             Err(e) if e.kind == "draft" => {}
             Err(e) => return Err(e),
         }
     }
+    let why = if queue && !brief { why(&waiting) } else { "draft" };
+    keep(rt, address, text, from, why, cards).map(Went::Held)
+}
+
+/// What a message that joins those `waiting` waits for.
+fn why(waiting: &[Value]) -> &'static str {
+    if waiting.iter().all(is_question) { "question" } else { "draft" }
+}
+
+fn keep(
+    rt: &Runtime,
+    address: &str,
+    text: &str,
+    from: &Sender,
+    why: &str,
+    cards: &[String],
+) -> Result<String, RuntimeError> {
     let info = rt.get(address)?;
-    let id = hold_draft(address, &info, text, from, Some(&rt.session), Some(&rt.sock)).map_err(|e| RuntimeError {
-        kind: "not_held".into(),
-        message: format!("Not held: {e}"),
-        hint: String::new(),
-    })?;
-    Ok(Went::Held(id))
+    let held = hold_draft(address, &info, text, from, (Some(&rt.session), Some(&rt.sock)), why, cards);
+    held.map_err(|e| RuntimeError { kind: "not_held".into(), message: format!("Not held: {e}"), hint: String::new() })
+}
+
+/// Holds a message, about `card` if any, until the person answers the question on this terminal's screen. Returns the
+/// held note's id.
+pub fn hold_for_question(
+    rt: &Runtime,
+    address: &str,
+    text: &str,
+    from: &Sender,
+    card: Option<&str>,
+) -> Result<String, RuntimeError> {
+    let cards: Vec<String> = card.map(String::from).into_iter().collect();
+    keep(rt, address, text, from, "question", &cards)
+}
+
+/// The message on its way into a terminal or a pause right now: too late to take back or change.
+static TYPING: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+/// Takes back the message that waits to tell an agent of this card of the team's board, or of any (None). False when
+/// none waits. One that a resume joined with others still goes in, no longer as this card's.
+pub fn take_card(team: &str, card: Option<&str>) -> bool {
+    let typing = lock(&TYPING);
+    let mut found = false;
+    let _ = edit(|all| {
+        let before = all.len();
+        all.retain_mut(|n| {
+            if n["team"] != team || typing.as_ref() == Some(n) {
+                return true;
+            }
+            let mut cards = cards_of(n);
+            let had = cards.len();
+            cards.retain(|c| card.is_some_and(|card| card != c));
+            if cards.len() == had {
+                return true;
+            }
+            n["cards"] = json!(cards);
+            n["from"] == JOINED
+        });
+        found = all.len() < before;
+    });
+    found
+}
+
+/// Who a resume's text is from, with the messages that waited joined into it.
+pub(crate) const JOINED: &str = "Assieme";
+
+/// The message that waits to tell an agent of this card.
+pub fn of_card(team: &str, card: &str) -> Option<Value> {
+    notes().into_iter().find(|n| n["team"] == team && cards_of(n).iter().any(|c| c == card))
+}
+
+/// Whether the held note `id` waits for the person's answer.
+pub fn waits_for_answer(id: &str) -> bool {
+    notes().iter().any(|n| n["id"] == id && is_question(n))
 }
 
 /// Whether the held note `id` still waits.
@@ -192,17 +299,19 @@ fn hold_draft(
     info: &Value,
     text: &str,
     from: &Sender,
-    session: Option<&str>,
-    socket: Option<&Path>,
+    (session, socket): (Option<&str>, Option<&Path>),
+    why: &str,
+    cards: &[String],
 ) -> std::io::Result<String> {
     let id = uuid::Uuid::new_v4().simple().to_string();
     // no `from_cwd`: that counts what quiet pairs save
-    hold(
-        json!({"id": id, "at": epoch(None), "why": "draft", "from_cwd": "", "from": from.name, "caller": from.caller,
+    hold(about(
+        json!({"id": id, "at": epoch(None), "why": why, "from_cwd": "", "from": from.name, "caller": from.caller,
                 "to": address, "to_cwd": real(info["cwd"].as_str().unwrap_or("")), "created_ms": info["created_ms"],
                 "team": info["labels"]["assieme.team"], "role": info["labels"]["assieme.role"], "text": text,
                 "session": session, "socket": socket}),
-    )?;
+        cards,
+    ))?;
     Ok(id)
 }
 
@@ -397,7 +506,15 @@ pub(crate) fn batch_text(notes: &[Value]) -> String {
 /// Types a text to a terminal.
 pub type SendTo<'a> = dyn FnMut(&Runtime, &str, &str) -> Result<(), RuntimeError> + 'a;
 
-/// The messages that wait for a person's text: to each terminal (or `only` this session's) one by one with `send`,
+/// Sends nothing: refused as the core would, while the terminal shows a question the text could answer.
+fn no_question(rt: &Runtime, to: &str) -> Result<(), RuntimeError> {
+    if crate::prompts::prompt_on_screen(&rt.read(to, 0)?) {
+        return Err(RuntimeError::new("blocked", "A question is on its screen.", ""));
+    }
+    Ok(())
+}
+
+/// The messages that wait for the person: to each terminal (or `only` this session's) one by one with `send`,
 /// oldest first, until one can't go.
 fn deliver_drafts(
     now: f64,
@@ -445,34 +562,61 @@ fn deliver_drafts(
         }
         let mut went = vec![];
         for n in mine {
-            match in_pause(&n) {
+            {
+                let mut typing = lock(&TYPING);
+                if !self::notes().contains(&n) {
+                    break; // taken back or changed since this round began: the next one looks again
+                }
+                *typing = Some(n.clone());
+            }
+            let from = Sender { name: text(&n, "from"), caller: n["caller"].as_str() };
+            let got = match in_pause(&n) {
+                Ok(true) => Ok(false), // its pause keeps it
+                Ok(false) => send(&rt, &to, &typed(text(&n, "text"), &from)).map(|()| true),
+                Err(e) => Err(RuntimeError::new("not_held", e.to_string(), "")),
+            };
+            if got.is_ok() {
+                let _ = forget_delivered(std::slice::from_ref(&n));
+            }
+            *lock(&TYPING) = None;
+            match got {
                 Ok(true) => {
-                    let _ = forget_delivered(std::slice::from_ref(&n));
-                    continue;
+                    crate::tasks::reached(text(&n, "team"), &cards_of(&n), None);
+                    went.push(n);
                 }
                 Ok(false) => {}
-                Err(_) => break,
+                Err(e) => {
+                    if e.kind == "draft" && is_question(&n) {
+                        answered(&session, &to);
+                    }
+                    break;
+                }
             }
-            let from = Sender { name: n["from"].as_str().unwrap_or(""), caller: n["caller"].as_str() };
-            if send(&rt, &to, &typed(n["text"].as_str().unwrap_or(""), &from)).is_err() {
-                break;
-            }
-            let _ = forget_delivered(std::slice::from_ref(&n));
-            went.push(n);
         }
-        if !went.is_empty() {
-            sent.push(json!([to, went.len(), "draft"]));
-            on_batch.iter().for_each(|f| f(&went, "draft"));
+        for went in went.chunk_by(|a, b| a["why"] == b["why"]) {
+            let why = text(&went[0], "why");
+            sent.push(json!([to, went.len(), why]));
+            on_batch.iter().for_each(|f| f(went, why));
         }
     }
     sent
 }
 
+/// The question here is answered, and the person's text is in the prompt: the messages wait for that now.
+fn answered(of: &str, address: &str) {
+    let _ = edit(|all| {
+        all.iter_mut()
+            .filter(|n| is_question(n) && session(n) == of && n["to"] == address)
+            .for_each(|n| n["why"] = json!("draft"));
+    });
+}
+
 /// Keeps the note with its agent's pause, if it is paused: the note would start work that the person stopped.
 fn in_pause(n: &Value) -> std::io::Result<bool> {
     let (Some(team), Some(role)) = (n["team"].as_str(), n["role"].as_str()) else { return Ok(false) };
-    let (from, text) = (n["from"].as_str().unwrap_or(""), n["text"].as_str().unwrap_or(""));
-    Ok(crate::budget::hold(team, role, from, text)? || crate::fixes::hold(team, role, from, text)?)
+    let (from, text, cards) = (n["from"].as_str().unwrap_or(""), n["text"].as_str().unwrap_or(""), cards_of(n));
+    Ok(crate::budget::hold_task(team, role, from, text, &cards)?
+        || crate::fixes::hold_task(team, role, from, text, &cards)?)
 }
 
 /// Whether messages that came first wait for a person's text at this quiet note's receiver, which it may name.
@@ -512,7 +656,10 @@ pub fn deliver(
     let _ = std::fs::create_dir_all(state_dir());
     let _ = std::fs::write(path(&["deliverer.alive"]), now.to_string());
     let _ = edit(|_| {}); // what went while the file could not be written
-    let mut send = |rt: &Runtime, to: &str, text: &str| rt.send(to, text, 30.0).map(drop);
+    let mut send = |rt: &Runtime, to: &str, text: &str| {
+        no_question(rt, to)?;
+        rt.send(to, text, 30.0).map(drop)
+    };
     let mut sent = deliver_drafts(now, seen_ms, None, &mut send, on_batch, on_give_up);
     let drafts: Vec<Value> = notes().into_iter().filter(is_draft).collect();
     let by_cwd: BTreeMap<String, &Agent> =
@@ -702,13 +849,15 @@ fn go(asm: &Path, args: &[String], now: Option<Timestamp>) -> i32 {
     let (session, socket) = (std::env::var("ASM_SESSION").ok(), std::env::var("ASM_SOCKET").ok());
     let mut to = Value::Null;
     let address = |to: &Value| to["address"].as_str().unwrap_or(&p.terminal).to_string();
-    let mut said = vec![];
+    let (mut said, mut waits) = (vec![], "draft");
     let behind = alive && notes().iter().any(is_draft) && {
         to = info(asm, &p.terminal);
         let waiting = draft_notes(session.as_deref().unwrap_or("assieme"), &address(&to));
+        waits = why(&waiting);
         joins(&waiting, &to) && !(p.force && to["status"]["state"] == "blocked") // its answer to a dialog can't wait
     };
     if !behind {
+        waits = "draft";
         // stdout is the caller's own, so asm prints there as it would without us
         let Ok(got) = send.stderr(Stdio::piped()).spawn().and_then(|c| c.wait_with_output()) else { return 127 };
         if got.status.code() != Some(assieme_core::input::DRAFT_EXIT) {
@@ -734,7 +883,8 @@ fn go(asm: &Path, args: &[String], now: Option<Timestamp>) -> i32 {
     let role = me["labels"]["assieme.role"].as_str().filter(|r| !r.is_empty());
     let from = Sender { name: role.or(caller.as_deref()).unwrap_or("asm"), caller: role.and(caller.as_deref()) };
     let address = address(&to);
-    if let Err(e) = hold_draft(&address, &to, &p.text, &from, session.as_deref(), socket.as_deref().map(Path::new)) {
+    let core = (session.as_deref(), socket.as_deref().map(Path::new));
+    if let Err(e) = hold_draft(&address, &to, &p.text, &from, core, waits, &[]) {
         return refused(&e.to_string());
     }
     let who = to["labels"]["assieme.role"].as_str().filter(|r| !r.is_empty()).unwrap_or(&address);
@@ -822,7 +972,7 @@ pub fn send_now(rt: &Runtime, address: &str, to_cwd: &str, role: &str, limit: Du
         if stopped || clicked.elapsed() >= limit {
             return Err(RuntimeError::new("stopped", "", ""));
         }
-        match rt.send_aside(to, text) {
+        match no_question(rt, to).and_then(|()| rt.send_aside(to, text)) {
             Ok(got) => {
                 done.sent += 1;
                 done.text = got["text"].as_str().map(String::from).or(done.text.take());
@@ -840,7 +990,7 @@ pub fn send_now(rt: &Runtime, address: &str, to_cwd: &str, role: &str, limit: Du
     let held = || draft_notes(&rt.session, address).len();
     let (now, before) = (epoch(None), held());
     let went = deliver_drafts(now, (now * 1000.0) as i64, Some((&rt.session, address)), &mut aside, None, None);
-    let went = went.first().map_or(0, |w| w[1].as_u64().unwrap_or(0) as usize);
+    let went: usize = went.iter().map(|w| w[1].as_u64().unwrap_or(0) as usize).sum();
     let paused = before > held() + went;
     let first = crate::team::pending_brief(rt, address) == Some(false); // its brief is still to come
     let more = if paused || first { 0 } else { quiet_now(rt, address, to_cwd, &mut aside) };

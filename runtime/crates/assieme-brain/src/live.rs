@@ -456,6 +456,7 @@ pub fn record_delivery(notes: &[Value], why: &str, now: Option<Timestamp>) -> Op
     extra.insert("from".into(), Value::Object(senders));
     let reason = match why {
         "draft" => "It waited for your unsent text.".into(),
+        "question" => "It waited for your answer.".into(),
         _ => format!("{} note(s) held for its next turn.", notes.len()),
     };
     Some(record(Record {

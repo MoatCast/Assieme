@@ -162,7 +162,7 @@ fn a_board_task_is_held_behind_text() {
     let w = world();
     let reviews = Arc::new(review::Review::new(w.rt.clone(), w._t.0.join("teams")));
     let board = tasks::Board::new(w.brain, reviews, Box::new(|_| None));
-    assert_eq!(board.add("shop", "Retry backoff", Some("planner"), "").unwrap()["told"], true);
+    assert_eq!(board.add("shop", "Retry backoff", Some("planner"), "").unwrap()["told"], "unsent_text");
     let held = held();
     assert_eq!((held.len(), held[0].0.as_str()), (1, "the board"));
     assert!(held[0].1.contains("Retry backoff"), "{held:?}");

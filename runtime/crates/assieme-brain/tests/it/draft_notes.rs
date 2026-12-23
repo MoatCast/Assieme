@@ -216,6 +216,36 @@ fn the_round_stops_at_the_first_error() {
 }
 
 #[test]
+fn a_held_message_never_answers_a_question() {
+    let w = world();
+    w.hold(&["a"]);
+    prompt_empty(&w.core);
+    let question = " Which key should the tests use?\n\n ❯ 1. The old one\n   2. A new one\n\n \
+                    Enter to select · ↑/↓ to navigate · Esc to cancel";
+    w.core.answer("terminal.read", json!({"text": question}));
+    w.forget_calls();
+    assert!(round().is_empty());
+    assert_eq!((w.sent().len(), texts(&file())), (0, vec!["a"]));
+    let detail = "Answer `planner`'s question first.".to_string();
+    assert_eq!((deliver_now(&w.rt), w.sent().len()), ((0, None, detail), 0));
+    w.core.refuse("terminal.read", "unavailable", "no answer");
+    assert!(round().is_empty() && w.sent().is_empty(), "a screen that can't be read may show one");
+    w.core.answer("terminal.read", json!({"text": "> "}));
+    round();
+    assert_eq!(w.sent(), ["a"]);
+}
+
+/// Send now counts what waited for an answer and what waited for text.
+#[test]
+fn deliver_now_counts_both_kinds() {
+    let w = world();
+    w.hold(&["a"]);
+    quiet::hold_for_question(&w.rt, "t7", "b", &APP, None).unwrap();
+    prompt_empty(&w.core);
+    assert_eq!(deliver_now(&w.rt), (2, None, String::new()));
+}
+
+#[test]
 fn a_round_does_not_wait_for_the_agents_next_turn() {
     let w = world(); // the receiver is idle
     w.hold(&["a"]);
