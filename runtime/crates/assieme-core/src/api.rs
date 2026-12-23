@@ -24,6 +24,7 @@ pub const FEATURES: &[&str] = &[
     "automatic_input",
     "restart_environment",
     "put_chunks",
+    "notes_ack",
 ];
 pub const FINISHED_LINES: usize = 1000;
 /// Terminal identity variables replaced by the core's defaults unless explicitly overridden.
@@ -95,8 +96,8 @@ methods! { Ctx<'_>;
         "One terminal's facts, live or finished.",
         errors ["not_found", "machine_unknown"];
     "terminal.kill" => terminal_kill, TerminalParams => Public,
-        "End the program: hangup, then terminate, then kill. Returns the observed result.",
-        errors ["not_found", "machine_unknown"];
+        "End the program: hangup, then terminate, then kill. Returns the observed result, or an error while the program may still run.",
+        errors ["not_found", "machine_unknown", "unavailable"];
     "terminal.rm" => terminal_rm, TerminalParams => RemoveResult,
         "Remove a finished terminal.",
         errors ["not_found", "machine_unknown", "live"];
@@ -342,9 +343,26 @@ async fn terminal_get(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcErr
 
 async fn terminal_kill(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcError> {
     let id = resolve(core, &p.terminal)?;
-    if core.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
-        core.lock().killing.insert(id);
+    let live = |st: &crate::runtime::State| st.reg.terminals.get(&id).is_some_and(|t| t.is_live());
+    let ending = {
+        let mut st = core.lock();
+        let ending = live(&st);
+        if ending {
+            st.check_link(&st.reg.terminals[&id])?;
+            st.killing.insert(id);
+        }
+        ending
+    };
+    if ending {
         core.kill(&[id]).await;
+        if live(&core.lock()) {
+            let t = crate::terminals::address(id);
+            return Err(RpcError::new(
+                "unavailable",
+                format!("{t} has not stopped yet"),
+                format!("check asm read {t}, then retry"),
+            ));
+        }
     }
     core.saw(p.caller.as_deref(), id); // covers the exit it caused
     let result = record(core, id).map(Public);
@@ -552,7 +570,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
         core.flush_saved().await?;
         let (status, turn) = {
             let st = core.lock();
-            let t = &st.reg.terminals[&id];
+            let t = st.reg.terminals.get(&id).ok_or_else(|| removed(id))?;
             (t.status.as_ref().map(|s| s.state.clone()), t.turn)
         };
         return Ok(SendResult { status, turn, started: None, wait: None, queued: Some(queued), text: None });
@@ -585,13 +603,18 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
             .and_then(|c| st.reg.terminals.get(&c))
             .map(|t| t.address.clone());
         let from = from.or_else(|| p.caller.clone().filter(|c| c.contains('/'))); // a child on another machine
-        st.messages.insert(id, from);
+        if st.reg.terminals.get(&id).is_some_and(crate::status::mid_turn) {
+            st.messages.insert(id, from);
+        }
         drop(st);
         core.changed.notify_waiters();
     }
     core.saw(p.caller.as_deref(), id);
     if let Some(caller) = &p.caller {
-        core.lock().last_send.insert((caller.clone(), id), sent.turn);
+        let mut st = core.lock();
+        if st.reg.terminals.contains_key(&id) {
+            st.last_send.insert((caller.clone(), id), sent.turn);
+        }
     }
     let wait = if p.wait && sent.started == Some(false) {
         Ok(Some(core.wait_result(id, false, "not_started", None)))

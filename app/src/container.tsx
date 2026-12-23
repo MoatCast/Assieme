@@ -21,12 +21,15 @@ export function useContainer(on: boolean, agent: RoleDraft["agent"]) {
   return state;
 }
 
+/** The build terminal of each coding agent's container while it runs: the build goes on when its line closes. */
+const builds = new Map<AgentKind, string>();
+
 /** The state of containers under Add agent's switch, Paper "Add agent" › "Container line states". `action` names what is
  *  unavailable meanwhile. onReady: whether an agent can start in one now. onTurnOff: "Turn off the container" beside
  *  "How to get Docker", the way out when Docker is missing. */
 export function ContainerLine({ agent, onReady, onTurnOff, action, pollMs = 3000 }: { agent: AgentKind; onReady?: (ready: boolean) => void; onTurnOff?: () => void; action?: string; pollMs?: number }) {
   const [state, setState] = useState<ContainerState | null>(null);
-  const [build, setBuild] = useState<string | null>(null); // the build terminal while it runs
+  const [build, setBuild] = useState(() => builds.get(agent) ?? null); // the build terminal while it runs
   const [error, setError] = useState("");
   const [pollError, setPollError] = useState(""); // of the last check: gone once one succeeds
   const ready = !!state?.running && state.image_ready;
@@ -34,11 +37,14 @@ export function ContainerLine({ agent, onReady, onTurnOff, action, pollMs = 3000
 
   usePoll(async (live) => {
     try {
+      // the terminal first: once it has finished, a container that isn't there was not built
+      const finished = !!build && (await terminalState(build)) === "finished";
       const s = await containerStatus(agent);
       if (!live()) return;
       setState(s);
-      if (build && (s.image_ready || (await terminalState(build)) === "finished")) {
+      if (build && (s.image_ready || finished)) {
         if (!s.image_ready) setError("The build didn’t finish. Its terminal shows why; try again.");
+        builds.delete(agent);
         setBuild(null);
       }
       setPollError("");
@@ -50,6 +56,12 @@ export function ContainerLine({ agent, onReady, onTurnOff, action, pollMs = 3000
   const act = async (f: () => Promise<unknown>) => {
     setError("");
     try { await f(); } catch (e) { setError(errorText(e)); }
+  };
+
+  const startBuild = async () => {
+    const { address } = await containerBuild(agent);
+    builds.set(agent, address);
+    setBuild(address);
   };
 
   if (!state) return null;
@@ -78,7 +90,7 @@ export function ContainerLine({ agent, onReady, onTurnOff, action, pollMs = 3000
       ) : !state.image_ready ? (
         <>
           <span className="actions"><span>Uses {tool}. The first time, it downloads and builds the container, about 1.5 GB.</span>
-            <Key size="sm" onClick={() => void act(async () => setBuild((await containerBuild(agent)).address))}>Download and build</Key></span>
+            <Key size="sm" onClick={() => void act(startBuild)}>Download and build</Key></span>
           {unavailable("Not built yet")}
         </>
       ) : (

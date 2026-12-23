@@ -380,12 +380,19 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
   const undo = async () => {
     const ids = toast?.cards;
     if (!ids?.length) return;
-    try {
-      for (const id of ids) await boardUndo(team, id);
-      setToast({ text: "Undone.", n: ++shown.current });
-    } catch (e) {
-      setToast({ text: words(e), n: ++shown.current, failed: true });
+    const left: string[] = [];
+    let why = "";
+    for (const id of ids) { // one refused card never keeps the others from going back
+      try {
+        await boardUndo(team, id);
+      } catch (e) {
+        why ||= words(e);
+        left.push(id);
+      }
     }
+    const back = ids.length - left.length;
+    setToast(left.length ? { text: back ? `Undone for ${back} of ${plural(ids.length, "task")}. ${why}` : why,
+      cards: ids.length > 1 ? left : undefined, n: ++shown.current, failed: true } : { text: "Undone.", n: ++shown.current });
     refresh();
   };
 
@@ -445,7 +452,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
             const card = giving;
             setGiving(null);
             void run(card, () => boardAssign(team, card.id, role), (told) => ({ text: role
-              ? <>Given to <code>{role}</code>.{told === "not_running" ? " It wasn’t told: it isn’t running." : later({ ...card, role }, told) && <> {later({ ...card, role }, told)}</>}</>
+              ? <>Given to <code>{role}</code>.{told === "not_running" ? " It wasn’t told: it isn’t running."
+                : told === "no_brief" ? " It wasn’t told: it never got its brief. Restart it first." : later({ ...card, role }, told) && <> {later({ ...card, role }, told)}</>}</>
               : "Taken back: not assigned." }));
           }} />
       )}

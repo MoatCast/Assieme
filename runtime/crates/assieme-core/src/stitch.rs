@@ -69,6 +69,9 @@ pub fn similar(a: &[String], b: &[String]) -> bool {
 /// How far `next` scrolled up from `previous`, and a row that proves it: a
 /// matching row unique on both pages. Two plausible distances = ambiguous.
 fn alignment(previous: &[String], next: &[String]) -> Option<(usize, usize)> {
+    if previous.len() != next.len() {
+        return None; // the window changed size in between
+    }
     let count = |rows: &[String]| {
         let mut n: HashMap<String, usize> = HashMap::new();
         for r in rows {
@@ -158,6 +161,7 @@ fn busy(t: &crate::terminals::Terminal) -> bool {
 
 /// What a stitched read captured: the rows (history, then the screen), how
 /// many of them are the screen, and whether it reached the top.
+#[cfg_attr(test, derive(Default))]
 pub struct Capture {
     rows: Vec<String>,
     screen: usize,
@@ -214,7 +218,7 @@ impl Core {
         let result = self.scroll_and_read(id, lines).await;
         let mut st = self.lock();
         st.stitching.remove(&id);
-        let held = st.gates.entry(id).or_default().set_busy(false);
+        let held = st.gates.get_mut(&id).map(|gate| gate.set_busy(false)).unwrap_or_default();
         if let Some(link) = st.link(id) {
             link.input(id, &held);
         }
@@ -230,7 +234,8 @@ impl Core {
         }
         let capture = result?;
         let answer = capture.answer(lines);
-        if held.is_empty() {
+        // It may have ended, or been removed, meanwhile: then no later read asks for this.
+        if held.is_empty() && st.screens.contains_key(&id) {
             let seq = st.output_seq.get(&id).copied().unwrap_or(0);
             st.stitched.insert(id, (seq, capture));
         }
@@ -464,6 +469,13 @@ mod tests {
 
     fn page(lines: &[&str]) -> Vec<String> {
         lines.iter().map(|l| format!("{l:<W$}")).collect()
+    }
+
+    #[test]
+    fn a_page_from_before_a_resize_aligns_with_nothing() {
+        let (tall, short) = (page(&["a", "b", "c", "d"]), page(&["a", "b", "c"]));
+        assert_eq!(alignment(&tall, &short), None);
+        assert_eq!(alignment(&short, &tall), None);
     }
 
     fn ids(rows: &[String]) -> Vec<String> {

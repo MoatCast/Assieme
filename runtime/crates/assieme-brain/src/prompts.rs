@@ -120,7 +120,8 @@ fn block(screen: &str) -> (Vec<(u32, String)>, usize, Vec<&str>) {
     }
 }
 
-/// Codex's tool approval, whose last option can be below the fold.
+/// Codex's tool approval, all its options in order. It shows only the ones the server allows, always from "Allow" to
+/// "Cancel", and the last ones can be below the fold.
 const CODEX_TOOL_APPROVAL: [&str; 4] = ["Allow", "Allow for this session", "Always allow", "Cancel"];
 /// Codex's count under a list cut to fit: "option 1/4".
 static OF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*option \d+/(\d)\s*$").unwrap());
@@ -140,7 +141,8 @@ pub fn menu(screen: &str) -> Vec<(u32, String)> {
     if let Some(of) = of.filter(|of| *of > shown && shown > 0) {
         let codex = is_codex_approval(&items);
         for n in shown + 1..=of {
-            let known = CODEX_TOOL_APPROVAL.get(n as usize - 1).filter(|_| codex);
+            let known = if n == of { CODEX_TOOL_APPROVAL.last() } else { CODEX_TOOL_APPROVAL.get(n as usize - 1) };
+            let known = known.filter(|_| codex);
             items.push((n, known.map_or_else(|| format!("Option {n}"), |l| l.to_string())));
         }
     }
@@ -156,7 +158,8 @@ pub fn menu(screen: &str) -> Vec<(u32, String)> {
 
 /// Codex's own tool approval: its options as Codex names them.
 pub fn is_codex_approval(items: &[(u32, String)]) -> bool {
-    !items.is_empty() && items.iter().all(|(n, l)| CODEX_TOOL_APPROVAL.get(*n as usize - 1) == Some(&l.as_str()))
+    let mut known = CODEX_TOOL_APPROVAL.iter();
+    items.len() >= 2 && items[0].1 == CODEX_TOOL_APPROVAL[0] && items.iter().all(|(_, l)| known.any(|k| k == l))
 }
 
 /// The first line of a Codex permission prompt, at its own indent (Task 0 recorded each).
@@ -576,6 +579,22 @@ mod tests {
             asked_in(&format!("The tests pass. {q} Either works.\n\nThis one is your call.")).as_deref(),
             Some(q)
         );
+    }
+
+    /// Codex leaves out the choices a server does not let it remember; "Cancel" is always the last.
+    #[test]
+    fn codex_tool_approvals_are_known_with_fewer_choices() {
+        let screen = recorded().into_iter().find(|r| r["what"] == "an MCP tool approval").unwrap();
+        assert!(is_codex_approval(&menu(screen["screen"].as_str().unwrap())));
+        let of = |labels: &[&str]| -> bool {
+            is_codex_approval(&labels.iter().zip(1..).map(|(l, n)| (n, l.to_string())).collect::<Vec<_>>())
+        };
+        assert!(of(&["Allow", "Allow for this session", "Cancel"]) && of(&["Allow", "Always allow", "Cancel"]));
+        assert!(!of(&["Allow", "Deny it"]) && !of(&["Cancel", "Allow"]) && !of(&[]));
+        let folded =
+            "  Allow the probe MCP server to run tool \"asks\"?\n\n  › 1. Allow\n    2. Always allow\n  option 1/3\n";
+        assert_eq!(menu(folded)[2], (3, "Cancel".to_string()));
+        assert!(is_codex_approval(&menu(folded)));
     }
 
     /// An option below the fold of another Codex list is kept by its number.

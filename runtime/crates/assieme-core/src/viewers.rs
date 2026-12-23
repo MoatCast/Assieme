@@ -75,7 +75,7 @@ impl Core {
             return Err(RpcError::new("unavailable", "the viewer disconnected", ""));
         }
         if let Some(t) = st.reg.terminals.get(&id) {
-            t.check_program()?;
+            st.check_reach(t)?;
         }
         if !st.screens.contains_key(&id) {
             return Err(RpcError::new(
@@ -151,11 +151,10 @@ impl Core {
     /// Program output: through the relay to the screen and every viewer,
     /// then whatever status or title it reported.
     pub fn output(self: &Arc<Self>, st: &mut State, id: u32, bytes: &[u8]) {
+        let Some(t) = st.reg.terminals.get_mut(&id) else { return };
+        t.printed += bytes.iter().filter(|b| **b == b'\n').count() as u64;
         st.last_output.insert(id, Instant::now());
         *st.output_seq.entry(id).or_default() += 1;
-        if let Some(t) = st.reg.terminals.get_mut(&id) {
-            t.printed += bytes.iter().filter(|b| **b == b'\n').count() as u64;
-        }
         // While a read scrolls the app, its frames are ours alone: viewers get one repaint after.
         let scrolling = st.stitching.contains(&id);
         let instance = st.reg.terminals.get(&id).and_then(|t| t.holder.clone());
@@ -263,6 +262,9 @@ impl Core {
         });
         if first_task_finished {
             t.first_task_turn = None;
+        }
+        if !crate::status::mid_turn(t) {
+            st.messages.remove(&id);
         }
         let (status, records, turn, reported) = (t.status.clone(), t.records.clone(), t.turn, t.reported);
         if change.status {

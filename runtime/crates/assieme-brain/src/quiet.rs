@@ -301,9 +301,9 @@ pub fn waits_for_answer(id: &str) -> bool {
     notes().iter().any(|n| n["id"] == id && is_question(n))
 }
 
-/// Whether the held note `id` still waits.
+/// Whether the held note `id` still waits, here or in its agent's pause.
 pub fn is_held(id: &str) -> bool {
-    notes().iter().any(|n| n["id"] == id)
+    notes().iter().any(|n| n["id"] == id) || crate::budget::keeps_note(id) || crate::fixes::keeps_note(id)
 }
 
 /// Takes the held note `id` back before it is delivered (Undo of an answer). False once it goes in.
@@ -316,7 +316,8 @@ pub fn take_back(id: &str) -> bool {
             found = true;
         }
     });
-    found
+    drop(typing);
+    found || crate::budget::take_note(id) || crate::fixes::take_note(id)
 }
 
 /// Whether a message goes behind those `waiting` at its address: `info` is the live terminal they were held for.
@@ -649,8 +650,9 @@ fn answered(of: &str, address: &str) {
 fn in_pause(n: &Value) -> std::io::Result<bool> {
     let (Some(team), Some(role)) = (n["team"].as_str(), n["role"].as_str()) else { return Ok(false) };
     let (from, text, cards) = (n["from"].as_str().unwrap_or(""), n["text"].as_str().unwrap_or(""), cards_of(n));
-    Ok(crate::budget::hold_task(team, role, from, text, &cards)?
-        || crate::fixes::hold_task(team, role, from, text, &cards)?)
+    let id = n["id"].as_str().unwrap_or("");
+    Ok(crate::budget::hold_task(team, role, from, text, &cards, id)?
+        || crate::fixes::hold_task(team, role, from, text, &cards, id)?)
 }
 
 /// Keeps quiet notes with the pause of the agent at the terminal `info`, if it is paused. True when none may be sent now.
@@ -772,6 +774,13 @@ pub fn held() -> BTreeMap<String, Vec<Value>> {
     out
 }
 
+/// The same note from Assieme itself for each of these (terminal, its folder), as `hold_note`. An error: none is held.
+pub fn hold_for_all(to: &[(&str, &str)], text: &str, rt: &Runtime) -> std::io::Result<()> {
+    let (session, sock) = (Some(rt.session.as_str()), Some(rt.sock.as_path()));
+    let notes = to.iter().map(|(to, cwd)| note(to, cwd, text, session, sock, None, "assieme", ""));
+    if to.is_empty() { Ok(()) } else { edit(|all| all.extend(notes)) }
+}
+
 /// A note from Assieme itself or an agent's message tool, delivered with the agent's next turn. An error: it is not held.
 #[allow(clippy::too_many_arguments)]
 pub fn hold_note(
@@ -784,8 +793,22 @@ pub fn hold_note(
     sender: &str,
     from_cwd: &str,
 ) -> std::io::Result<()> {
-    hold(json!({"at": epoch(now), "from_cwd": from_cwd, "from": sender, "to": to, "to_cwd": real(to_cwd),
-                "text": text, "session": session, "socket": socket}))
+    hold(note(to, to_cwd, text, session, socket, now, sender, from_cwd))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn note(
+    to: &str,
+    to_cwd: &str,
+    text: &str,
+    session: Option<&str>,
+    socket: Option<&Path>,
+    now: Option<Timestamp>,
+    sender: &str,
+    from_cwd: &str,
+) -> Value {
+    json!({"at": epoch(now), "from_cwd": from_cwd, "from": sender, "to": to, "to_cwd": real(to_cwd),
+           "text": text, "session": session, "socket": socket})
 }
 
 /// Write the asm stand-in. Returns its folder, which goes first on the agents' PATH.

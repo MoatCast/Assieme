@@ -93,6 +93,25 @@ fn a_hanging_command_is_killed() {
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
+/// A program left running in the background holds the output open: what was written comes back, and soon.
+#[test]
+fn output_is_kept_when_a_background_child_holds_the_pipe() {
+    let started = Instant::now();
+    let mut sh = Command::new("sh");
+    sh.args(["-c", "sleep 30 & echo out; echo err >&2; exit 3"]);
+    let got = run(sh, None, Duration::from_secs(20)).unwrap().unwrap();
+    assert_eq!((got.status.code(), &got.stdout[..], &got.stderr[..]), (Some(3), &b"out\n"[..], &b"err\n"[..]));
+
+    let dir = tempfile::tempdir().unwrap();
+    let shell = dir.path().join("shell");
+    std::fs::write(&shell, "#!/bin/sh\nsleep 30 &\nPATH=/opt/tools:/usr/bin\neval \"$2\"\n").unwrap();
+    std::fs::set_permissions(&shell, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // SAFETY: nextest runs each test in its own process
+    unsafe { std::env::set_var("SHELL", &shell) };
+    assert_eq!(login_path(), "/opt/tools:/usr/bin");
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
 #[test]
 fn a_finished_sign_in_says_what_went_wrong_only_in_the_tool_s_words() {
     assert_eq!(signin_words("Opening browser…\nLogin cancelled by user\n").0, "cancelled");

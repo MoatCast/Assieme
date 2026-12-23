@@ -17,7 +17,7 @@ export type Reply = { draft: string | null; setDraft: (d: string | null) => void
 /** When a message went, or that it waits for the person's unsent text. */
 export type Sent = { at: string; waiting?: boolean };
 
-/** By team, agent and field; a window has its own, until it closes. */
+/** By team, agent (or the agents of a group) and field; a window has its own, until it closes. */
 export const unsent = new Map<string, string>();
 const watchers = new Set<() => void>();
 function watchUnsent(changed: () => void) {
@@ -28,7 +28,7 @@ function watchUnsent(changed: () => void) {
 /** What the person typed for one agent of one team and hasn't sent. It outlives the field, which goes when another agent
  *  or view opens. null: no field open; one left empty is closed when the person comes back. `restored`: the words are from an
  *  earlier visit, and the person hasn't touched them since. */
-export function useUnsent(team: string, role: string, field: "tell" | "reply" | "hint") {
+export function useUnsent(team: string, role: string, field: "tell" | "reply" | "hint" | "group") {
   const key = JSON.stringify([team, role, field]);
   const kept = useSyncExternalStore(watchUnsent, () => unsent.get(key));
   const [open, setOpen] = useState(false);

@@ -70,6 +70,9 @@ struct Note {
     /// The Board cards it is about.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cards: Vec<String>,
+    /// The held note it was, which Undo takes back.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    id: String,
 }
 
 fn all() -> BTreeMap<String, Value> {
@@ -402,15 +405,22 @@ pub fn check(
 /// Keep a message for a paused agent. False when it isn't paused, so the caller sends it as usual; an error when the
 /// message can't be kept.
 pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> std::io::Result<bool> {
-    hold_task(team, role, sender, text, &[])
+    hold_task(team, role, sender, text, &[], "")
 }
 
-/// [`hold`] for a message about these cards of the team's board.
-pub fn hold_task(team: &str, role: &str, sender: &str, text: &str, cards: &[String]) -> std::io::Result<bool> {
+/// [`hold`] for a message about these cards of the team's board, or that was the held note `id`.
+pub fn hold_task(
+    team: &str,
+    role: &str,
+    sender: &str,
+    text: &str,
+    cards: &[String],
+    id: &str,
+) -> std::io::Result<bool> {
     let _one = lock(&LOCK);
     let mut b = get(team);
     let Some(x) = b.paused.values_mut().find_map(|e| e.roles.get_mut(role)) else { return Ok(false) };
-    x.notes.push(Note { from: sender.into(), text: text.into(), cards: cards.into() });
+    x.notes.push(Note { from: sender.into(), text: text.into(), cards: cards.into(), id: id.into() });
     save(team, &b).map(|()| true)
 }
 
@@ -422,10 +432,24 @@ pub fn keeps_card(team: &str, card: &str) -> bool {
 
 /// Takes back the message about this card of the team's board, or about any (None). False when none waits here.
 pub fn take_card(team: &str, card: Option<&str>) -> bool {
+    take(team, |n| n.cards.iter().any(|c| card.is_none_or(|card| card == c)))
+}
+
+/// Whether what was the held note `id` waits in a pause.
+pub fn keeps_note(id: &str) -> bool {
+    let of = |team: &String| get(team).paused.into_values().flat_map(|p| p.roles.into_values()).flat_map(|x| x.notes);
+    all().keys().flat_map(of).any(|n| n.id == id)
+}
+
+/// Takes back what was the held note `id`. False when it doesn't wait here.
+pub fn take_note(id: &str) -> bool {
+    all().keys().any(|team| take(team, |n| n.id == id))
+}
+
+fn take(team: &str, its: impl Fn(&Note) -> bool) -> bool {
     let _one = lock(&LOCK);
     let mut b = get(team);
     let before = b.clone();
-    let its = |n: &Note| n.cards.iter().any(|c| card.is_none_or(|card| card == c));
     b.paused.values_mut().flat_map(|p| p.roles.values_mut()).for_each(|x| x.notes.retain(|n| !its(n)));
     b != before && save(team, &b).is_ok()
 }

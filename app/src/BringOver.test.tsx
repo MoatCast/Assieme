@@ -207,3 +207,31 @@ test("herdr: a Check again that fails says why, and the key waits while it check
   screen.getByText("herdr didn’t answer.");
   expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
 });
+
+/** A herdr team still running there, opened with a check under way; the answer says it has stopped. */
+const checking = async () => {
+  b.herdrImport.mockResolvedValue({ ...DRAFT, from: "herdr", label: "shop-api", running: "shop-api",
+    roles: ["lead", "builder-1"].map((name) => ({ name, agent: "claude", job: "", checkout: "branch", parent: null, brief: "" })) });
+  let answer: (r: object) => void = () => {};
+  b.herdrFind.mockReturnValue(new Promise((r) => { answer = r; }));
+  await open();
+  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[1]);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  return async () => { answer({ teams: [] }); await flush(); };
+};
+
+test("herdr: an agent unticked during a check stays unticked", async () => {
+  const stopped = await checking();
+  fireEvent.click(screen.getByRole("checkbox", { name: "lead" }));
+  await stopped();
+  expect(screen.getByRole("status").textContent).toContain("stopped in herdr");
+  expect(screen.getByRole("checkbox", { name: "lead" })).toHaveAttribute("aria-checked", "false");
+});
+
+test("herdr: Back during a check doesn't open the page again", async () => {
+  const stopped = await checking();
+  fireEvent.click(screen.getByRole("button", { name: "‹ Back" }));
+  await stopped();
+  expect(screen.getByRole("heading", { name: "Bring your team over" })).toBeInTheDocument();
+});

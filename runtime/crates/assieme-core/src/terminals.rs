@@ -237,7 +237,12 @@ pub struct Registry {
     /// Notes from other machines for parents here, until typed.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub afar_notes: BTreeMap<u32, Vec<String>>,
+    /// The last notes other machines sent, by their ids: one whose answer got lost comes again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub afar_heard: Vec<String>,
 }
+
+const AFAR_HEARD: usize = 256;
 
 #[derive(Default)]
 pub struct NewTerminal {
@@ -258,6 +263,17 @@ pub struct NewTerminal {
 }
 
 impl Registry {
+    /// Whether the note `id` from another machine is new here; it no longer is from now on.
+    pub fn first_heard(&mut self, id: &str) -> bool {
+        if self.afar_heard.iter().any(|heard| heard == id) {
+            return false;
+        }
+        self.afar_heard.push(id.into());
+        let over = self.afar_heard.len().saturating_sub(AFAR_HEARD);
+        self.afar_heard.drain(..over);
+        true
+    }
+
     /// Validates and records a new live terminal (pid set once the holder spawned it).
     pub fn create(&mut self, new: NewTerminal, now_ms: u64) -> Result<u32, RpcError> {
         if let Some(name) = &new.name {

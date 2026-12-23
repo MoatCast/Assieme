@@ -50,7 +50,11 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
   const role = edit?.inline?.role ?? "builder";
   const [uses, setUses] = useState(usesKey(edit?.inline?.agent ?? "claude", edit?.inline?.model ?? null));
   const [level, setLevel] = useState<Level>(edit?.inline?.level ?? "safe");
-  const [limit, setLimit] = useState(edit?.inline ? (edit.inline.daily_limit ? String(edit.inline.daily_limit) : "") : "2000000");
+  // The older one-agent preset: its runs have no daily limit, and it stays as saved until its agent is changed here.
+  const older = edit?.preset === "one-agent";
+  const [limit, setLimit] = useState(edit?.inline || older ? String(edit?.inline?.daily_limit || "") : "2000000");
+  const agentForm = JSON.stringify([uses, level, limit]);
+  const [openedAgent] = useState(agentForm);
   const [models, setModels] = useState<{ value: string; label: string }[]>([]);
   const first = edit?.every;
   const [kind, setKind] = useState<Every["kind"]>(first?.kind ?? "day");
@@ -108,7 +112,8 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
     try {
       const [agent, model = ""] = uses.split(/:(.*)/s) as [AgentKind, string?];
       const inline: InlineTeam = { role, agent, model: model || null, level, daily_limit: limit ? Number(limit) : null };
-      onSaved(await scheduleSave({ ...(edit ? { id: edit.id } : {}), name, project, preset: saved, task, every, ...(saved ? {} : { inline }) }));
+      onSaved(await scheduleSave({ ...(edit ? { id: edit.id } : {}), name, project, task, every,
+        ...(saved ? { preset: saved } : older && agentForm === openedAgent ? { preset: "one-agent" } : { preset: "", inline }) }));
     } catch (e) {
       const m = FIELD.exec(errorText(e));
       setErrors(m ? { [m[1]]: m[2] } : { run: errorText(e) });
@@ -188,12 +193,13 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
             <>
               <div className="team-agent">{saved ? <span>{[team.label, team.who].filter(Boolean).join(": ")}</span>
                 : <><Musician instrument={guessSeat(role).musician} state="idle" role={role} scale={1} noDot /><code>{role}</code><span>One agent</span></>}</div>
-              <div className="team-settings">
-                {setting("Uses", <Dropdown size="inline" label="Uses" value={uses} onChange={setUses} options={usesOptions} disabled={!!saved} />)}
-                {setting("Permissions", <Dropdown size="inline" label="Permissions" value={level} onChange={setLevel} options={LEVELS} disabled={!!saved} />)}
-                {setting("Daily limit", <Dropdown size="inline" label="Daily limit" value={limit} onChange={setLimit}
-                  options={limitOptions(limit)} disabled={!!saved} />)}
-              </div>
+              {!saved && (
+                <div className="team-settings">
+                  {setting("Uses", <Dropdown size="inline" label="Uses" value={uses} onChange={setUses} options={usesOptions} />)}
+                  {setting("Permissions", <Dropdown size="inline" label="Permissions" value={level} onChange={setLevel} options={LEVELS} />)}
+                  {setting("Daily limit", <Dropdown size="inline" label="Daily limit" value={limit} onChange={setLimit} options={limitOptions(limit)} />)}
+                </div>
+              )}
               <div className="saved-team">
                 <div><span className="name">Or a saved team</span>
                   <Dropdown size="inline" wide label="Saved team" value={saved} onChange={setSaved} error={errors.preset}

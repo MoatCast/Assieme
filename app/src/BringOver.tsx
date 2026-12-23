@@ -116,7 +116,8 @@ export default function BringOver({ onClose, onImported, position, script: chose
   if (herdr) return <Herdr h={herdr} busy={busy} error={error} position={position} onChange={setHerdr} onBack={() => setHerdr(null)} onCancel={onClose}
     onCheck={() => run("check", async () => {
       const still = (await herdrFind()).teams.some((t) => t.running && (t.label === herdr.draft.running || t.label === herdr.draft.label));
-      if (!still) setHerdr({ ...herdr, draft: { ...herdr.draft, running: null }, cleared: true });
+      // as it is now: agents may have been unticked, or Back pressed, since the check began
+      if (!still) setHerdr((now) => now && { ...now, draft: { ...now.draft, running: null }, cleared: true });
     })}
     onContinue={() => onImported({ ...herdr.draft, roles: herdr.draft.roles.filter((r) => herdr.kept.includes(r.name)) })} />;
 

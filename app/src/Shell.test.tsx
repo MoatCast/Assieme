@@ -17,9 +17,9 @@ vi.mock("./FirstRun", async () => {
   };
 });
 vi.mock("./Window", () => ({
-  default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onAddTasks, onOtherApps, onMerged, onDiscarded }: {
+  default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onAddTasks, onOtherApps, onHelp, onMerged, onDiscarded }: {
     team: string | null; opening: string | null; cutOff: { team: string }[]; onCutOffStarted: (t: string) => void; open: { role: string | null; view: string | null } | null; boardKey: number;
-    onNewTeam: () => void; onNewTask: () => void; onAddTasks: (d: object[]) => void; onOtherApps: () => void; onMerged: (m: object) => void; onDiscarded: (t: string, r?: object) => void;
+    onNewTeam: () => void; onNewTask: () => void; onAddTasks: (d: object[]) => void; onOtherApps: () => void; onHelp?: () => void; onMerged: (m: object) => void; onDiscarded: (t: string, r?: object) => void;
   }) => (
     <div>
       <span>window for {team ?? "none"}</span>{opening && <span>opening {opening}</span>}<span>read {boardKey}</span>{open?.role && <span>selected {open.role}</span>}
@@ -28,6 +28,7 @@ vi.mock("./Window", () => ({
       <button type="button" onClick={onNewTeam}>empty new team</button>
       <button type="button" onClick={onNewTask}>board new task</button>
       <button type="button" onClick={onOtherApps}>other apps</button>
+      <button type="button" onClick={onHelp}>help getting started</button>
       <button type="button" onClick={() => onAddTasks([{ finding: 1, title: "Fix: sign-in", notes: "", by: "b", confirmedBy: null }])}>add finding task</button>
       <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: null, undo: "u1", undo_until: new Date(new Date().setHours(38, 32, 0, 0)).toISOString() })}>merge</button>
       <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: "Couldn't clean up its copy: locked", undo: "u2" })}>merge, archive fails</button>
@@ -1104,4 +1105,16 @@ test("no change is saved before the folders have been read once", async () => {
   expect(b.setSetting).not.toHaveBeenCalled();
   expect(screen.getByTestId("notice").textContent).toBe("Assieme couldn’t read your folders, so it kept them as they are. Try again in a moment.");
   expect(b.getSettings.mock.calls.length).toBe(reads + 1);
+});
+
+test("Help › Getting started closes Settings, which would cover its card, and keeps an unfinished New team", async () => {
+  render(<Shell />);
+  await flush();
+  act(() => settingsAsked());
+  const help = () => fireEvent.click(screen.getByRole("button", { name: "help getting started" }));
+  help();
+  expect(screen.queryByText("settings screen")).toBeNull();
+  act(() => newTeamAsked());
+  help();
+  expect(screen.getByText("new team screen")).toBeInTheDocument();
 });

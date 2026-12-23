@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn a_card_for_a_paused_agent_is_told_later() {
         let _env = lock(&ENV);
-        let (tools, core, _tmp) = crew(row("idle"), &empty_box(), &[]);
+        let (tools, core, _tmp) = showing(&empty_box());
         pause_at_limit();
         let got = board(&tools).add("crew", "Write the parser", Some("b"), "").unwrap();
         assert_eq!(got["told"], "paused", "{got}");
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn a_card_never_answers_a_prompt() {
         let _env = lock(&ENV);
-        let (tools, core, _tmp) = crew(row("working"), &codex_permission(), &[]);
+        let (tools, core, _tmp) = showing(&codex_permission());
         let got = board(&tools).add("crew", "Write the parser", Some("b"), "").unwrap();
         assert_eq!(got["told"], "question", "{got}");
         assert!(core.calls("terminal.send").is_empty());
@@ -256,6 +256,37 @@ mod tests {
             assert_eq!(told("3", true), "paused");
             assert_eq!(resume()["ok"], true);
             assert_eq!(told("3", true), "now", "at once");
+        }
+    }
+
+    /// An answer that waited for the person's text, and then for its agent to carry on, can still be taken back.
+    #[test]
+    fn an_answer_in_a_pause_can_be_taken_back() {
+        let _env = lock(&ENV);
+        for at_limit in [true, false] {
+            let (tools, core, tmp) = showing(&empty_box());
+            core.refuse("terminal.send", "draft", assieme_core::input::DRAFT);
+            let from = quiet::Sender { name: "you", caller: None };
+            let hold = |text: &str| match quiet::send_or_hold(&tools.rt, "t2", text, &from).unwrap() {
+                quiet::Went::Held(id) => id,
+                quiet::Went::Now(_) => panic!("sent"),
+            };
+            let (id, other) = (hold("Yes, use nom."), hold("Another message"));
+            if at_limit {
+                pause_at_limit()
+            } else {
+                pause_after_a_fix()
+            }
+            quiet::deliver(&[], None, None, None);
+            assert_eq!(held().len(), 0, "both wait in the pause");
+            let log = tmp.0.join("actions.jsonl");
+            let row = json!({"id": "a1", "at": jiff::Timestamp::now().to_string(), "action": "answer", "agent": "b",
+                             "team": "crew", "by": "you", "ok": true, "held": id});
+            std::fs::write(&log, format!("{row}\n")).unwrap();
+            let undo = || crate::activity::undo("a1", &tools.rt, Some(&log), None);
+            assert_eq!(undo(), json!({"ok": true, "detail": ""}), "at a limit: {at_limit}");
+            assert_eq!((quiet::is_held(&id), quiet::is_held(&other)), (false, true));
+            assert_eq!(undo()["detail"], "This was already undone.");
         }
     }
 
@@ -518,6 +549,28 @@ mod tests {
         quiet::deliver(&[], None, None, None);
         assert!(sent(&core)[0].contains("Write the parser"));
         assert_eq!(told("1", true), "now");
+    }
+
+    /// Such as one whose start ended at a setup question: a task sent there is lost, whatever else holds it back.
+    #[test]
+    fn a_task_for_an_agent_without_its_brief_is_not_sent() {
+        let _env = lock(&ENV);
+        for pause in [false, true] {
+            let (tools, core, _tmp) = showing(&empty_box());
+            let mut unbriefed = row("idle");
+            unbriefed["labels"].as_object_mut().unwrap().remove("assieme.briefed");
+            core.answer("terminal.get", unbriefed);
+            if pause {
+                pause_at_limit();
+            }
+            let board = board(&tools);
+            let got = board.add("crew", "Write the parser", Some("b"), "").unwrap();
+            assert_eq!((&got["card"]["id"], &got["told"]), (&json!("1"), &json!("no_brief")), "{got}");
+            board.assign("crew", "1", None).unwrap();
+            assert_eq!(board.assign("crew", "1", Some("b")).unwrap()["told"], "no_brief");
+            assert_eq!((&card("1")["role"], &card("1")["told_ms"], held().len()), (&json!("b"), &json!(null), 0));
+            assert!(core.calls("terminal.send").is_empty());
+        }
     }
 
     #[test]

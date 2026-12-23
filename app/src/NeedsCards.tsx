@@ -2,7 +2,7 @@
 // agents, usage, 11 Dec): Not a problem, one card for agents stopped by one cause, and the plan usage warning.
 import { useState } from "react";
 import { agentHint, needsDismiss, paneAct, teamMoveKind, type Done, type Limit, type Pane, type PaneButton } from "./bridge";
-import { ReplyField, type Sent } from "./FixButtons";
+import { ReplyField, useUnsent, type Sent } from "./FixButtons";
 import { HeldLine } from "./MessageWaiting";
 import { kindName } from "./kinds";
 import { AnswerKeys, CheckRow, Key, StatusMark, TextAction, withCode } from "./ui";
@@ -48,7 +48,11 @@ export function GroupCard({ team, group, onChanged }: { team: string; group: Pan
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<(Pick<Sent, "waiting"> & { label: string }) | null>(null);
-  const [replying, setReplying] = useState(false);
+  // The agents the reply is for, held while it is open: one that joins or leaves meanwhile never empties the field.
+  const now = group.map((p) => p.role).sort().join(" ");
+  const [roles, setRoles] = useState(now);
+  const [draft, setDraft, restored] = useUnsent(team, roles, "group");
+  if (draft === null && roles !== now) setRoles(now);
   const [replied, setReplied] = useState<Sent | null>(null);
   const n = group.length;
   const first = group[0];
@@ -92,14 +96,14 @@ export function GroupCard({ team, group, onChanged }: { team: string; group: Pan
       {note && <p className="card-note" role="alert">{note}</p>}
       {done && (done.waiting ? <HeldLine /> : <CheckRow state="done">Sent “{done.label}” to {all}</CheckRow>)}
       {replied && (replied.waiting ? <HeldLine /> : <p className="reply-sent" role="status"><StatusMark state="done" />Sent your reply to {all} at {replied.at}.</p>)}
-      {replying ? (
-        <ReplyField reply team={team} role={first.role} send={sendAll} label={<>Sends your reply to {all} as if typed in their terminals.</>}
-          onCancel={() => setReplying(false)} onSent={(s) => { setReplying(false); setReplied(s); onChanged(); }} />
+      {draft !== null ? (
+        <ReplyField reply team={team} role={first.role} draft={draft} restored={restored} onDraft={setDraft} send={sendAll} label={<>Sends your reply to {all} as if typed in their terminals.</>}
+          onCancel={() => setDraft(null)} onSent={(s) => { setDraft(null); setReplied(s); onChanged(); }} />
       ) : (
         <div className="card-buttons">
           {shared && !done && <AnswerKeys answers={[shared.label]} disabled={busy} ask={first.fix!.ask ?? "question"}
             recommended={shared.recommended ? 0 : undefined} onAnswer={() => void press(shared)} />}
-          <TextAction className="reply" onClick={() => setReplying(true)}>Write one reply to {all}</TextAction>
+          <TextAction className="reply" onClick={() => setDraft("")}>Write one reply to {all}</TextAction>
           <span className="grow" />
           {deny ? <TextAction disabled={busy || !!done} onClick={() => void press(deny)}>{deny.label}</TextAction>
             : <NotAProblem team={team} panes={group} onChanged={onChanged} onNote={setNote} />}

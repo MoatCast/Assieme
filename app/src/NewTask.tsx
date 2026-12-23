@@ -146,7 +146,8 @@ export default function NewTask({ team, drafts, onClose, onAddAgent }: {
       try {
         const got = await boardAdd(team, item.title.trim(), role || null, noteOf(item) || undefined, item.finding);
         added.current = true;
-        const note = !role ? "" : got.told !== "not_running" ? heldLine(role, got.told)
+        const note = !role ? "" : got.told === "no_brief" ? `${role} never got its brief, so it wasn’t told. Restart it first.`
+          : got.told !== "not_running" ? heldLine(role, got.told)
           : `${role} isn’t running, so it wasn’t told${several ? "." : " about the new task."}`;
         if (note) held.current.add(note);
       } catch (err) {

@@ -17,7 +17,8 @@ const PERMISSION: &str =
     r"permission denied|operation not permitted|EACCES|sudo: a (terminal|password) is required|must be run as root";
 const CREDENTIAL: &str = r"authentication (failed|required)|unauthori[sz]ed|forbidden|invalid (api[ _-]?key|token|credentials)|(api[ _-]?key|token|credentials?) (is )?(missing|not (set|found))|not logged in|please (log|sign) in|run .?gh auth login|could not read username";
 const NETWORK: &str = r"connection refused|could not resolve host|name or service not known|temporary failure in name resolution|network is unreachable|connection timed out|operation timed out|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|service unavailable|bad gateway|gateway time-?out";
-const MISSING_TOOL: &str = r"command not found|not recognized as an internal or external command|executable file not found|no such file or directory \(os error 2\)";
+/// "os error 2" is a missing file too: it is a missing tool only after words that say a program could not start.
+const MISSING_TOOL: &str = r"command not found|not recognized as an internal or external command|executable file not found|(could not|cannot|failed to|unable to) (execute|spawn)\b(?s:.{0,200}?)no such file or directory \(os error 2\)";
 
 fn re(pattern: &str) -> Regex {
     Regex::new(&format!("(?i){pattern}")).expect("a valid pattern")
@@ -144,6 +145,24 @@ mod tests {
         assert_eq!(class("curl: (7) Failed to connect: Connection refused"), Some(Blocker::Network));
         assert_eq!(class("mkdir: /etc/x: Permission denied"), Some(Blocker::Permission));
         assert_eq!(class("error: assertion failed"), None);
+    }
+
+    /// Rust programs word a missing file and a missing program alike: only a program that could not start is a tool.
+    #[test]
+    fn a_missing_file_or_folder_is_not_a_missing_tool() {
+        for out in [
+            "rg: src/missing: No such file or directory (os error 2)",
+            "Error: could not read config.toml\n\nCaused by:\n    No such file or directory (os error 2)",
+        ] {
+            assert_eq!(classify(true, out), None, "{out}");
+        }
+        for out in [
+            "error: could not execute process `sccache rustc -vV` (never executed)\n\nCaused by:\n  No such file or \
+             directory (os error 2)",
+            "error: Failed to spawn: `ruff`\n  Caused by: No such file or directory (os error 2)",
+        ] {
+            assert_eq!(classify(true, out), Some(Blocker::MissingTool), "{out}");
+        }
     }
 
     #[test]

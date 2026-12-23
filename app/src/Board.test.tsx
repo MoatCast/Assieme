@@ -109,6 +109,7 @@ test.each([
   ["unsent_text", "builder-1 is told once you send or clear your text in its terminal."],
   ["question", "builder-1 is told after you answer its question."],
   ["paused", "builder-1 is told when it carries on."],
+  ["no_brief", "It wasn’t told: it never got its brief. Restart it first."],
   ["not_running", "It wasn’t told: it isn’t running."],
 ] as const)("Give it to… says what happened when the agent wasn't told at once: %s", async (told, says) => {
   b.boardAssign.mockResolvedValue({ told });
@@ -490,4 +491,21 @@ test("the keys a card's menu shows work while it is open, and close it", async (
   await flush();
   expect(b.boardRemove).toHaveBeenCalledWith("shop", "1");
   expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("undoing several moves takes back every card it can, says how many, and offers Undo again for the rest", async () => {
+  b.boardMoveTell.mockResolvedValue({ told: "nobody" });
+  b.boardUndo.mockResolvedValueOnce({ told: "nobody" }).mockRejectedValueOnce(new Error("The service is away.")).mockResolvedValue({ told: "nobody" });
+  await open(BOARD([card("1"), card("2"), card("3")]));
+  for (const id of ["1", "2", "3"]) fireEvent.click(screen.getByTestId(`task-${id}`), { metaKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Review/ }));
+  await flush();
+  const undo = async () => { fireEvent.click(within(screen.getByRole("status")).getByRole("button", { name: "Undo" })); await flush(); };
+  await undo();
+  expect(b.boardUndo.mock.calls).toEqual([["shop", "1"], ["shop", "2"], ["shop", "3"]]);
+  expect(screen.getByRole("status").textContent).toContain("Undone for 2 of 3 tasks. The service is away.");
+  await undo();
+  expect(b.boardUndo.mock.calls.slice(3)).toEqual([["shop", "2"]]);
+  expect(screen.getByRole("status").textContent).toContain("Undone.");
 });

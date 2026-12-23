@@ -119,12 +119,16 @@ fn why(
     let found = MISSING.captures(output);
     if found.is_some() || rc == Some(127) || needs_install(path) {
         let what = found.and_then(|c| c.iter().skip(1).flatten().next().map(|m| m.as_str().to_string()));
-        let thing = what.map_or("something it needs isn't installed".into(), |w| format!("{w} isn't installed"));
+        let missing = match what {
+            Some(w) => format!("{w} isn't installed"),
+            None if needs_install(path) => "the project's packages aren't installed".into(),
+            None => "a command it runs isn't installed".into(),
+        };
         if installed || install_command(path).is_none() {
-            return (format!("{command} stopped: {thing} in {role}'s copy. Check the start command."), "command");
+            return (format!("{command} stopped: {missing} in {role}'s copy. Check the start command."), "command");
         }
         let fix = "Install the project's packages there, then try again.";
-        return (format!("{command} stopped: {thing} in {role}'s copy. {fix}"), "install");
+        return (format!("{command} stopped: {missing} in {role}'s copy. {fix}"), "install");
     }
     (format!("{command} stopped before it opened a port."), "command")
 }

@@ -5444,7 +5444,7 @@ null
 ],
 "notes": [
 {
-"text": "1 agent ran a CLI Assieme doesn't start yet (gemini), so they are left out.",
+"text": "1 agent ran a CLI this import doesn't cover (gemini), so they are left out. It brings over only Claude Code and Codex agents. Add other kinds of agent that Assieme starts in New team.",
 "agents": [
 "other"
 ]
@@ -5816,7 +5816,7 @@ null
 "agents": []
 },
 {
-"text": "1 agent ran a CLI Assieme doesn't start yet (pi), so they are left out.",
+"text": "1 agent ran a CLI this import doesn't cover (pi), so they are left out. It brings over only Claude Code and Codex agents. Add other kinds of agent that Assieme starts in New team.",
 "agents": [
 "pi"
 ]

@@ -311,21 +311,25 @@ fn carry_out(app: &tauri::AppHandle, r: Request) {
         Request::NewTeam => windows::send_to_team_window(app, "assieme-new-team"),
         // as "Stop agents and quit": the service and its agents stop, programs they left running too
         Request::Quit => {
-            quitting();
-            if let Err(e) = crate::quit::stop_service(app) {
-                eprintln!("assieme: stopping the service at a session's quit failed: {e}");
-                return;
+            if quitting(|| crate::quit::stop_service(app)) {
+                app.exit(0);
             }
-            app.exit(0);
         }
     }
 }
 
-/// Set once a session's quit starts: the app is exiting, so nothing installs the stopped service again.
+/// Set while a session's quit stops the service, and from then on: the app is exiting, so nothing installs it again.
 static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn quitting() {
+/// Runs `stop` for a session's quit; whether the app may exit. When it fails the app stays open.
+fn quitting(stop: impl FnOnce() -> Result<(), String>) -> bool {
     QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
+    let stopped = stop();
+    if let Err(e) = &stopped {
+        eprintln!("assieme: stopping the service at a session's quit failed: {e}");
+        QUITTING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    stopped.is_ok()
 }
 
 /// Whether `repair_service` may run: never while a session's quit is under way.
@@ -466,7 +470,15 @@ mod tests {
     #[test]
     fn a_quit_ends_repairs() {
         assert!(may_repair());
-        quitting();
+        let failed = quitting(|| {
+            assert!(!may_repair(), "while it stops");
+            Err("launchctl: no answer".into())
+        });
+        assert!(
+            !failed && may_repair(),
+            "the app stays open, and looks after its service"
+        );
+        assert!(quitting(|| Ok(())));
         assert!(
             !may_repair(),
             "a session's quit stops the service: nothing may install it again"

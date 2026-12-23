@@ -71,6 +71,22 @@ fn run(program: &str, args: &[&str], seconds: u64) -> Option<std::process::Outpu
     crate::setup::run(cmd, None, Duration::from_secs(seconds)).ok().flatten()
 }
 
+/// A shell line on a machine the core may not know yet, whatever the login shell there. `line` has no single quote.
+fn ssh_line(target: &str, line: &str) -> Option<std::process::Output> {
+    run("ssh", &["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target, &format!("sh -c '{line}'")], 30)
+}
+
+/// The machine answered that it has no Assieme, not even a broken link to one. No clear answer is a no.
+fn no_assieme_there(target: &str) -> bool {
+    let look = concat!(
+        r#"d="$HOME/.local/bin"; command -v assieme-core >/dev/null && exit; "#,
+        r#"for f in "$d/assieme-core" "$d/assieme"; do [ -e "$f" ] || [ -L "$f" ] && exit; done; echo no-assieme"#
+    );
+    ssh_line(target, look).is_some_and(|o| {
+        o.status.success() && String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() == "no-assieme")
+    })
+}
+
 /// `ssh-keyscan` lines' fingerprints: (type, fingerprint) from `ssh-keygen -lf -` lines such as
 /// "256 SHA256:abc… host (ED25519)", ED25519 first.
 fn fingerprints(listed: &str) -> Vec<(String, String)> {
@@ -615,13 +631,21 @@ impl Remotes {
         Ok(prefix(&reply["result"], machine))
     }
 
-    /// (machine, answer, reachable) from every machine with a team, side by side; one that can't answer gives its last.
+    /// (machine, answer, reachable) from every machine with a team, side by side. One that is away gives its last; one
+    /// that answers with an error gives none.
     fn ask_every_machine(&self, method: &str, params: Option<&Value>) -> Vec<(String, Value, bool)> {
         let names: Vec<String> = self.remote_rows().into_iter().filter(|r| !r.1.is_empty()).map(|r| r.0).collect();
         let one = |m: &String| match self.call(m, method, params, Some(LIST_S)) {
             Ok(got) => {
                 self.state().last.insert(format!("{m}|{method}"), got.clone());
                 Some((m.clone(), got, true))
+            }
+            Err(e) if e.answered => {
+                // only the first in a row: the lists are read every few seconds
+                if self.state().last.remove(&format!("{m}|{method}")).is_some() {
+                    eprintln!("brain: {method} on {m}: {}", e.message);
+                }
+                None
             }
             Err(_) => self.state().last.get(&format!("{m}|{method}")).map(|got| (m.clone(), got.clone(), false)),
         };
@@ -1022,15 +1046,16 @@ impl Remotes {
         json!({"done": done, "total": steps.len(), "eta_s": null})
     }
 
-    /// "Stop and remove the install": the install stops before its next step, then what it copied to a machine it
-    /// added for the first time goes (assieme-core, its asm link and the assieme launcher in ~/.local/bin) and the
-    /// machine is forgotten here. A machine that had Assieme before keeps it.
+    /// "Stop and remove the install": the install stops before its next step, then what it copied to a machine that
+    /// had no Assieme goes (assieme-core, its asm link and the assieme launcher in ~/.local/bin) and the machine is
+    /// forgotten here. A machine that had Assieme before keeps it, and so does one whose install has finished.
     fn install_stop(&self, target: &str) -> Result<Value, RemoteError> {
         let target = target.trim().to_string();
-        if self.job(&target).is_null() {
-            return Err(err(format!("Assieme isn't installing on {target}.")));
+        match self.state().jobs.get_mut(&target).filter(|j| j["done"] == false) {
+            None => return Err(err(format!("Assieme isn't installing on {target}."))),
+            Some(j) if j["stop"] == true => return Ok(json!({"ok": true})),
+            Some(j) => j["stop"] = json!(true),
         }
-        self.job_edit(&target, |j| j["stop"] = json!(true));
         self.spawn(move |me| {
             // shortcut: a step already running finishes first (a copy can take minutes); kill it if that matters
             for _ in 0..600 {
@@ -1040,14 +1065,14 @@ impl Remotes {
                 std::thread::sleep(Duration::from_secs(1));
             }
             let job = me.job(&target);
-            if job["fresh"] != true {
-                return;
+            if [&job["done"], &job["stop"], &job["fresh"]].iter().any(|v| **v != true) {
+                return; // still installing, started again since, or Assieme was there before
             }
             let remove = concat!(
                 r#"d="$HOME/.local/bin"; pkill -f "$d/assieme-core" 2>/dev/null; "#,
                 r#"[ "$(readlink "$d/asm")" = assieme-core ] && rm -f "$d/asm"; rm -f "$d/assieme" "$d/assieme-core""#
             );
-            let _ = run("ssh", &["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", &target, remove], 30);
+            let _ = ssh_line(&target, remove);
             if let Some(machine) = job["machine"].as_str().filter(|m| !m.is_empty()) {
                 let _ = me.forget(machine); // it may be gone already
             }
@@ -1166,8 +1191,9 @@ impl Remotes {
                 self.connect(name)?; // the update restarted asm there: the next steps need its line back
             }
             None => {
+                let fresh = no_assieme_there(target); // before the copy: after it, an older install can't be told apart
+                self.job_edit(target, |j| j["fresh"] = json!(fresh)); // Stop may remove it
                 known = Some(self.asm_cli(&["machine", "add", target, "--session", SESSION, "--install"])?);
-                self.job_edit(target, |j| j["fresh"] = json!(true)); // Assieme wasn't there: Stop may remove it
             }
             _ => {}
         }

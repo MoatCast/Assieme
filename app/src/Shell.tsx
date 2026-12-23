@@ -460,6 +460,7 @@ export default function Shell() {
             onMerged={(m) => { setNotice(""); setMerged(m); void tickStep("review"); }} onDiscarded={(text, r) => { setNotice(""); setDiscarded(r?.undo ? { text, role: r.role, undo: r.undo } : null); if (!r?.undo) setNotice(text); }} undone={undone}
             onOpenFixes={() => { setSettingsAt("fixes"); setSettings(true); }}
             onSettings={() => { setSettingsAt(undefined); setSettings(true); }}
+            onHelp={() => setSettings(false)}
             onAddAgent={started && !away ? () => setAdding(true) : undefined}
             onStopTeam={canStop ? () => setStopping(true) : undefined}
             onTeamBrief={started && !away ? brief : undefined}

@@ -277,12 +277,13 @@ fn a_paused_agent_gets_it_with_its_pause() {
     for name in ["budgets.json", "fixes.json"] {
         let w = world();
         w.hold(&["Tests pass"]);
+        let id = file()[0]["id"].clone();
         prompt_empty(&w.core);
         pause(name);
         w.forget_calls();
         assert!(round().is_empty());
         assert_eq!(w.sent(), Vec::<String>::new(), "{name}: started a paused agent");
-        assert_eq!(in_pause(name), json!([{"from": "you", "text": "Tests pass"}]), "{name}");
+        assert_eq!(in_pause(name), json!([{"from": "you", "text": "Tests pass", "id": id}]), "{name}");
         assert!(file().is_empty(), "{name}");
     }
 }

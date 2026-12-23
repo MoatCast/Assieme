@@ -30,7 +30,7 @@ beforeEach(() => {
   b.quietPairs.mockResolvedValue({ pairs: [], agents: [{ role: "a", cwd: "/w/a" }, { role: "b", cwd: "/w/b" }], held: 0 });
   b.quietSet.mockResolvedValue({ ok: true });
   b.ladderStatus.mockResolvedValue({ bound: 3, after_blocked: 5, target: 22,
-    rules: { high_tokens: { scored: 9, ready: false, live: false }, keeps_acting: { scored: 22, ready: true, live: false } } });
+    rules: { high_tokens: { scored: 9, wrong: 0, ready: false, live: false }, keeps_acting: { scored: 22, wrong: 0, ready: true, live: false } } });
   b.listTeams.mockResolvedValue({ teams: [], found_agents: [] });
   b.serviceRunning.mockResolvedValue(true);
   b.updateState.mockResolvedValue({ state: "latest", version: null, current: "0.4.0", checked_at: "2026-12-21T14:02:00" });
@@ -589,9 +589,19 @@ test("pause rules are off by default and show their evidence state", async () =>
   expect(b.setSetting).toHaveBeenCalledWith("pause_rules.keeps_acting", true);
 });
 
+test("a pause rule that saw enough runs says why it is not ready", async () => {
+  b.ladderStatus.mockResolvedValue({ bound: 3, after_blocked: 5, target: 22,
+    rules: { high_tokens: { scored: 40, wrong: 6, ready: false, live: false }, keeps_acting: { scored: 23, wrong: 1, ready: false, live: false } } });
+  await open("Fixes");
+  const why = "It can be turned on once its results show that this happens at most 1 time in 10.";
+  expect(screen.getByText(`Not ready: tested on 40 earlier runs, it paused an agent that was fine 6 times. ${why}`)).toBeInTheDocument();
+  expect(screen.getByText(`Not ready: tested on 23 earlier runs, it paused an agent that was fine 1 time. ${why}`)).toBeInTheDocument();
+  expect(screen.queryByText(/of 22/)).toBeNull();
+});
+
 test("a pause rule shows on only while it acts, and can always be turned off", async () => {
   const rule = (live: boolean) => ({ bound: 3, after_blocked: 5, target: 22,
-    rules: { high_tokens: { scored: 9, ready: false, live }, keeps_acting: { scored: 22, ready: true, live: false } } });
+    rules: { high_tokens: { scored: 9, wrong: 0, ready: false, live }, keeps_acting: { scored: 22, wrong: 0, ready: true, live: false } } });
   b.getSettings.mockResolvedValue({ ...VALUES, pause_rules: { high_tokens: true, keeps_acting: true } });
   b.ladderStatus.mockResolvedValue(rule(true));
   await open("Fixes");

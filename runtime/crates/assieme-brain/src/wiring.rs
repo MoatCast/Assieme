@@ -231,6 +231,9 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     table.extend(teammap::Brain::handlers(brain.clone()));
     let note_reviews = reviews.clone();
     table.extend(review::Review::handlers(reviews));
+    table.extend(crate::reviewer::sources::handlers(Arc::new(crate::reviewer::sources::Reviewer {
+        reviews: note_reviews,
+    })));
     table.extend(crate::mcptools::Tools::handlers(tools));
     table.extend(tasks::Board::handlers(board));
     table.extend(schedule::Scheduler::handlers(sched.clone()));
@@ -249,9 +252,6 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     table.extend(crate::gate::Gate::handlers(gate.clone()));
     // a session's requests to the app on this Mac: never routed, so a team on another machine keeps its full name
     table.extend(crate::appwindow::handlers(Arc::new(crate::appwindow::Requests::default()), rt.clone()));
-    table.extend(crate::reviewer::sources::handlers(Arc::new(crate::reviewer::sources::Reviewer {
-        reviews: note_reviews,
-    })));
 
     // step 18a: assistants reach the same actions, routed the same way. The actions see the table without themselves.
     let shared: Vec<(&'static str, Arc<Handler>)> = table.into_iter().map(|(n, h)| (n, Arc::new(tracked(h)))).collect();

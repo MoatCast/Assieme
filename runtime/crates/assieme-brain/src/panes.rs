@@ -684,9 +684,13 @@ pub fn view(
             // the question and when it was asked: the same one asked again is a new problem
             let logged = a.and_then(|a| a.ask_since).map(|t| t.as_millisecond());
             let when = report.as_ref().map(|r| &r["ms"]).or(blocked.then_some(&r["status_ms"])).and_then(Value::as_f64);
+            // without its suggested answers: they arrive later, and the question stays the same
+            let buttons = p["fix"]["buttons"].as_array().into_iter().flatten();
+            let own = buttons.filter(|b| b["kind"] != "answer").cloned().collect();
+            let asks = fix(role, own, p["fix"]["text"].as_str().unwrap_or(""), None)["id"].take();
             p["key"] = match when.map(|ms| ms as i64).or(logged) {
-                Some(ms) => json!(format!("{}|{ms}", p["fix"]["id"].as_str().unwrap_or(""))),
-                None => p["fix"]["id"].clone(),
+                Some(ms) => json!(format!("{}|{ms}", asks.as_str().unwrap_or(""))),
+                None => asks,
             };
             p["asks_permission"] = json!(
                 !question && asks_permission(ask_kind, report.is_some(), blocked, special, &prompts::menu(&screen))
@@ -1238,6 +1242,34 @@ mod trust_tests {
         };
         assert_eq!(asked("idle"), ["Blue", "Red", "Reply"]);
         assert_eq!(asked("blocked"), ["Reply"]);
+    }
+
+    /// "Not a problem" closes the question itself: a suggested answer that arrives later does not bring it back.
+    #[test]
+    fn a_suggested_answer_leaves_the_question_the_same_problem() {
+        let now = status::now_utc();
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": "idle"}, "cwd": "/w",
+            "labels": {team::TEAM: "shop", team::ROLE: "builder", team::KIND: "claude"}, "argv": ["claude"]});
+        let answers = Answers::new();
+        let key = |question: &str| {
+            let agent = Agent {
+                state: status::WAITING_ON_YOU.into(),
+                ask_kind: status::IN_REPLY.into(),
+                asked: Some(question.into()),
+                ask_since: Some(now),
+                started_in: Some("/w".into()),
+                last: Some(now),
+                ..Default::default()
+            };
+            let v = view("shop", std::slice::from_ref(&row), &[agent], now, &|_: &str| String::new(), &answers, false);
+            (v["panes"][0]["key"].clone(), v["panes"][0]["fix"]["buttons"].as_array().unwrap().len())
+        };
+        let before = key("Red or blue?");
+        answers.put(&format!("shop/builder/{}", id(&["Red or blue?"])), json!(["Blue", "Red"]));
+        let after = key("Red or blue?");
+        assert_eq!((before.1, after.1), (1, 3), "the answers arrived");
+        assert_eq!(before.0, after.0);
+        assert_ne!(key("Green or yellow?").0, after.0, "another question");
     }
 
     /// Claude Code 2.1.354 draws a question behind a side bar, wrapped, with more text after it (screen recorded 21 Dec).
@@ -1956,13 +1988,15 @@ mod permission_tests {
         let pick = m(&["Postgres", "SQLite"]);
         let yes = m(&["Yes", "No"]);
         let codex = m(&["Allow", "Allow for this session", "Always allow", "Cancel"]);
+        let codex_once = m(&["Allow", "Cancel"]);
         let none = m(&[]);
         let (q, reply) = ("a question", "a question in its reply");
         type Case<'a> = (&'a str, bool, bool, bool, &'a Vec<(u32, String)>, bool);
-        let cases: [Case; 16] = [
+        let cases: [Case; 17] = [
             (q, false, true, false, &pick, false),
             (q, false, true, false, &yes, true),
             (q, false, true, false, &codex, true),
+            (q, false, true, false, &codex_once, true),
             (q, false, true, false, &none, true),
             (reply, false, false, false, &none, false),
             (reply, false, true, false, &none, true),

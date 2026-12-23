@@ -296,7 +296,8 @@ pub fn status(dir: &Path) -> Value {
             let x = &r["rules"][k];
             (
                 k.to_string(),
-                json!({"scored": x["scored"], "ready": x["target_met"], "live": x["stage"] == json!(Stage::Live)}),
+                json!({"scored": x["scored"], "wrong": x["wrong"], "ready": x["target_met"],
+                       "live": x["stage"] == json!(Stage::Live)}),
             )
         })
         .collect();
@@ -306,10 +307,16 @@ pub fn status(dir: &Path) -> Value {
 /// The rule's switch in Settings › Fixes, turned on: it may act from now on, once it is ready.
 pub fn turn_on(dir: &Path, rule: &str) -> Result<(), String> {
     let r = &status(dir)["rules"][rule];
+    let (scored, wrong) = (r["scored"].as_u64().unwrap_or(0), r["wrong"].as_u64().unwrap_or(0));
+    if r["ready"] != true && scored >= TARGET_N as u64 {
+        return Err(format!(
+            "This rule paused an agent that was fine in {wrong} of {scored} earlier runs. You can turn it on once its \
+             results show that this happens at most 1 time in 10."
+        ));
+    }
     if r["ready"] != true {
         return Err(format!(
-            "This rule is still learning: {} of {TARGET_N} earlier runs seen. You can turn it on once it is ready.",
-            r["scored"].as_u64().unwrap_or(0)
+            "This rule is still learning: {scored} of {TARGET_N} earlier runs seen. You can turn it on once it is ready."
         ));
     }
     set_stage(dir, rule, Stage::Live).map(drop)
@@ -631,6 +638,22 @@ mod tests {
         assert_eq!(outbox.take().len(), 1, "it pauses the agent");
     }
 
+    /// Past the 22 runs it learns from, a rule waits for fewer wrong pauses, not for more runs to be seen.
+    #[test]
+    fn a_rule_that_paused_working_agents_says_so() {
+        let dir = scratch("too-often");
+        for i in 0..30 {
+            let id = format!("p{i}");
+            super::super::shadow::append(&log_path(&dir), &json!({"id": id, "rule": "high_tokens"}));
+            let outcome = if i < 6 { "working" } else { "stuck" };
+            super::super::shadow::append(&log_path(&dir), &json!({"id": id, "outcome": outcome}));
+        }
+        let r = &status(&dir)["rules"]["high_tokens"];
+        assert_eq!((&r["scored"], &r["wrong"], &r["ready"]), (&json!(30), &json!(6), &json!(false)));
+        let e = turn_on(&dir, "high_tokens").unwrap_err();
+        assert!(e.contains("6 of 30 earlier runs") && !e.contains("still learning"), "{e}");
+    }
+
     #[test]
     fn ladder_status_reports_counts_only() {
         let dir = scratch("status");
@@ -645,7 +668,7 @@ mod tests {
             let r = &s["rules"][rule];
             let mut keys: Vec<_> = r.as_object().unwrap().keys().collect();
             keys.sort();
-            assert_eq!(keys, ["live", "ready", "scored"], "{s}");
+            assert_eq!(keys, ["live", "ready", "scored", "wrong"], "{s}");
             assert_eq!((&r["scored"], &r["ready"]), (&json!(0), &json!(false)));
         }
         assert!(!s.to_string().contains("agent.jsonl"), "no paths or names: {s}");

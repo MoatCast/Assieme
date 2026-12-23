@@ -81,7 +81,7 @@ function useWindowSize() {
 }
 
 export default function Window({ team, opening = null, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded, undone,
-  onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam, onTeamBrief, onFolders, onAddTasks, onOtherApps, cutOff = [], onCutOffStarted = () => {} }: {
+  onOpenFixes = () => {}, onSettings = () => {}, onHelp = () => {}, onAddAgent, onStopTeam, onTeamBrief, onFolders, onAddTasks, onOtherApps, cutOff = [], onCutOffStarted = () => {} }: {
   team: string | null;
   /** Without a team: the one just started, until the service says what runs. */
   opening?: string | null;
@@ -105,6 +105,8 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   onOpenFixes?: () => void;
   /** ⌘, and the palette's Settings. */
   onSettings?: () => void;
+  /** Help › Getting started was chosen: its card is in this window. */
+  onHelp?: () => void;
   /** The New task panel, filled in from findings. */
   onAddTasks?: (drafts: TaskDraft[]) => void;
   /** Settings, at "Use Assieme from other apps". */
@@ -252,7 +254,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
       <div className="window" data-narrow={narrow}>
         <div className="window-list">
           <AgentList model={empty} selected={{ kind: "view", view: "overview" }} onSelect={() => {}} empty={recent}
-            start={<GettingStarted team={false} folded={false} open={{ first_team: onNewTeam, steer: onOtherApps }} />} />
+            start={<GettingStarted team={false} onHelp={onHelp} folded={false} open={{ first_team: onNewTeam, steer: onOtherApps }} />} />
         </div>
         <div className="window-panel">
           {reviewPanel || (
@@ -302,7 +304,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
     <div className="window" data-narrow={narrow}>
       <div ref={list} className="window-list" hidden={full && sel?.kind === "agent"} onKeyDown={onListKey}>
         {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select} start={(
-          <GettingStarted team={!watchOnly} onHelp={() => setFull(false)} folded={crowded(model, height)} open={{
+          <GettingStarted team={!watchOnly} onHelp={() => { setFull(false); onHelp(); }} folded={crowded(model, height)} open={{
             review: model.order.length ? () => select({ kind: "agent", role: model.order[0].roles[0] }) : undefined,
             board: () => select({ kind: "view", view: "board" }),
             rules: onTeamBrief,

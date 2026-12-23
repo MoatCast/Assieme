@@ -24,6 +24,27 @@ const MAX_BODY: usize = 200;
 const MAX_LABEL: usize = 40; // a menu item, not a paragraph: Claude Code's menu choices can be long
 const YOURS: [&str; 4] = ["merge", "discard", "stop_agent", "stop_team"]; // you ended this agent: no need to tell you
 
+/// The agents a stop, merge or discard of yours is ending now, as (team, agent): Activity says so only afterwards.
+static ENDING: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
+
+/// Held from before an agent is stopped until its Activity row is written, or the stop has failed.
+pub(crate) struct Ending(String, String);
+
+/// `role`: "" for the whole team.
+pub(crate) fn ending(team: &str, role: &str) -> Ending {
+    lock(&ENDING).push((team.into(), role.into()));
+    Ending(team.into(), role.into())
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        let mut all = lock(&ENDING);
+        if let Some(i) = all.iter().position(|(team, role)| *team == self.0 && *role == self.1) {
+            all.remove(i);
+        }
+    }
+}
+
 type Teams = Vec<(String, Value, BTreeMap<String, Agent>)>;
 type Events = Vec<(String, Value)>;
 
@@ -474,6 +495,7 @@ impl Menubar {
 
     fn stops(&self, teams: &Teams, ready_roles: &BTreeSet<(String, String)>) -> Events {
         static STOPPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)^\W*stopped:\W*(.*)").unwrap());
+        let ending = lock(&ENDING).clone(); // before the rows: one that has gone from here has its row
         let mut yours = live::recent_actions(None, 200);
         yours.retain(|e| YOURS.contains(&text(e, "action")));
         // the row is written once the agent has ended, to the second: an older one is about an earlier run
@@ -484,6 +506,7 @@ impl Menubar {
                     && (e["agent"] == p["role"] || e["action"] == "stop_team")
                     && status::parse_ts(&e["at"]).is_some_and(|at| at.as_second() >= ended_s)
             }) || ready_roles.contains(&(team.to_string(), text(p, "role").to_string()))
+                || ending.iter().any(|(t, role)| t == team && (role.is_empty() || p["role"] == role.as_str()))
         };
         let mut out = vec![];
         for (name, built, matched) in teams {
@@ -1039,6 +1062,78 @@ mod tests {
             assert_eq!(stopped(&bar), ["solo stopped"], "a crash");
             yours(action, agent, 29);
             assert!(stopped(&bar).is_empty(), "{action}");
+        }
+    }
+
+    /// The panel can poll after the agent has ended and before Activity says who ended it. A stop that fails says
+    /// nothing of an agent that has ended by itself.
+    #[test]
+    fn an_agent_you_are_stopping_is_not_announced() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "exited");
+        let bar = Arc::new(bar);
+        let row = json!({"address": "w1", "state": "live", "labels": {"assieme.team": "t", "assieme.role": "solo"}});
+        let listed = [("terminal.list", json!({"terminals": [row]}))];
+        let core = crate::testkit::FakeCore::start(&tmp.0.join("core.sock"), listed.into());
+        let told = Arc::new(Mutex::new(vec![]));
+        let (polled, at_kill) = (told.clone(), bar.clone());
+        core.answer_each("terminal.kill", move |_, _| {
+            lock(&polled).push(stopped(&at_kill));
+            Value::Null
+        });
+        bar.brain.stop_agent("t", "solo").unwrap();
+        std::fs::remove_file(live::log_path()).unwrap();
+        bar.brain.stop("t", true).unwrap();
+        assert_eq!(*lock(&told), [Vec::<String>::new(), vec![]]);
+        assert!(stopped(&bar).is_empty(), "its row is in Activity now");
+
+        std::fs::remove_file(live::log_path()).unwrap();
+        core.refuse("terminal.kill", "internal", "no");
+        assert!(bar.brain.stop_agent("t", "solo").is_err());
+        assert_eq!(stopped(&bar), ["solo stopped"], "a crash");
+    }
+
+    #[test]
+    fn an_agent_whose_work_you_merge_or_discard_is_not_announced() {
+        let _env = lock(&ENV);
+        for discard in [false, true] {
+            let tmp = Temp::new();
+            let (bar, _, _home) = bar(&tmp, "exited");
+            let bar = Arc::new(bar);
+            let project = tmp.git_repo("proj");
+            std::fs::create_dir_all(tmp.0.join("teams/t")).unwrap();
+            std::fs::write(tmp.0.join("teams/t/team.toml"), format!("project = {:?}\n", project.display())).unwrap();
+            let git = |args: &[&str]| {
+                let me = ["-c", "user.name=t", "-c", "user.email=t@t"];
+                let out = std::process::Command::new("git").arg("-C").arg(&project).args(me).args(args).output();
+                let out = out.unwrap();
+                assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+                String::from_utf8_lossy(&out.stdout).trim().to_string()
+            };
+            git(&["config", "user.name", "t"]);
+            git(&["config", "user.email", "t@t"]);
+            git(&["worktree", "add", "-q", "-b", "assieme/t/solo", ".assieme/worktrees/solo"]);
+            git(&["-C", ".assieme/worktrees/solo", "commit", "-q", "--allow-empty", "-m", "work"]);
+            let row =
+                json!({"address": "w1", "state": "live", "labels": {"assieme.team": "t", "assieme.role": "solo"}});
+            let listed = [("terminal.list", json!({"terminals": [row]}))];
+            let core = crate::testkit::FakeCore::start(&tmp.0.join("core.sock"), listed.into());
+            let told = Arc::new(Mutex::new(vec![]));
+            let (polled, at_kill) = (told.clone(), bar.clone());
+            core.answer_each("terminal.kill", move |_, _| {
+                lock(&polled).push(stopped(&at_kill));
+                Value::Null
+            });
+            let tip = git(&["rev-parse", "assieme/t/solo"]);
+            let done = if discard {
+                bar.reviews.discard("t", "solo", &tip)
+            } else {
+                bar.reviews.merge("t", "solo", &tip, true)
+            };
+            done.unwrap();
+            assert_eq!(*lock(&told), [Vec::<String>::new()], "discard: {discard}");
+            assert!(stopped(&bar).is_empty());
         }
     }
 

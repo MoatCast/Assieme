@@ -101,6 +101,7 @@ pub fn serve() -> io::Result<()> {
         if let Some(jobs) = core.jobs_rx.lock().unwrap_or_else(|p| p.into_inner()).take() {
             tokio::spawn(core.clone().run_jobs(jobs));
         }
+        tokio::spawn(core.clone().retry_holders());
         crate::remote::start_all(&core);
         tokio::spawn(core.clone().watch_foreground());
         tokio::spawn(core.clone().save_when_due());
@@ -108,11 +109,23 @@ pub fn serve() -> io::Result<()> {
         crate::brain::start(&session, &socket);
         let term = platform::termination();
         tokio::pin!(term);
+        let mut said: Option<std::time::Instant> = None;
         loop {
             tokio::select! {
                 accepted = listener.accept() => {
-                    let (read, write) = accepted?;
-                    tokio::spawn(connection(core.clone(), read, write));
+                    match accepted {
+                        Ok((read, write)) => {
+                            tokio::spawn(connection(core.clone(), read, write));
+                        }
+                        // Out of open files, say: it passes, and ending here would cut off every client and program.
+                        Err(e) => {
+                            if said.is_none_or(|at| at.elapsed().as_secs() >= 60) {
+                                said = Some(std::time::Instant::now());
+                                logln!("core: cannot take a connection, trying again: {e}");
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        }
+                    }
                 }
                 _ = core.stop.notified() => break,
                 // Keep programs/screens, but only an explicit restart preserves environment.

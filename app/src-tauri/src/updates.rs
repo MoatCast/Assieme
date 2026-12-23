@@ -412,9 +412,18 @@ async fn restart(app: AppHandle) -> Result<(), String> {
         publish(&app); // the notices show it: the native menu has no place for it
     })?;
     if !installed {
-        return Err("no update is downloaded".into());
+        return none_left(lock(&app.state::<Updates>()).phase);
     }
     app.restart()
+}
+
+/// The answer to a press that found no download to install. While an earlier press installs it the phase stays
+/// `Ready`, and that press restarts Assieme or shows why it couldn't.
+fn none_left(phase: Phase) -> Result<(), String> {
+    match phase {
+        Phase::Ready => Ok(()),
+        _ => Err("no update is downloaded".into()),
+    }
 }
 
 /// The "Updated to" notice is dealt with (clicked, closed, or the window open for an hour): it does not come back.
@@ -502,7 +511,7 @@ pub async fn release_notes(app: AppHandle) -> Result<Releases, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Inner, Phase, Release, install_kept, iso, menu_label, releases, updated};
+    use super::{Inner, Phase, install_kept, iso, menu_label, none_left, releases, updated};
     use std::cell::RefCell;
 
     #[test]
@@ -514,6 +523,12 @@ mod tests {
         assert_eq!(*kept.borrow(), Some("0.5.0"));
         assert_eq!(install_kept(swap, |_| Ok(())), Ok(true));
         assert_eq!(install_kept(swap, |_| Ok(())), Ok(false), "installed once");
+    }
+
+    #[test]
+    fn a_second_restart_during_an_install_is_no_error() {
+        assert_eq!(none_left(Phase::Ready), Ok(()), "the first one restarts");
+        assert!(none_left(Phase::Idle).is_err());
     }
 
     #[test]

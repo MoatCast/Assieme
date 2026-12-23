@@ -41,8 +41,8 @@ impl Fault {
         let thread = std::thread::spawn(move || {
             let mut injected = false;
             let start = Instant::now();
-            // Startup takeover, failed reader's relink, and explicit stop.
-            for _ in 0..3 {
+            // Startup takeover, failed reader's relink, retries, and explicit stop.
+            loop {
                 let client = loop {
                     if stopping.load(std::sync::atomic::Ordering::SeqCst) {
                         return;

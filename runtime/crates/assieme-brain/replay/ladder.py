@@ -348,7 +348,7 @@ def testset(watch, claude_labels, checks, out=TESTSET_DIR, moments=None, pools=N
     counts = cell_counts({name: files[name] for name in (*SPLITS, 'test-public')})
     manifest = {
         'built': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
-        'inputs': {p: sha256(p) for p in (watch, claude_labels, checks, moments) if p and os.path.isfile(p)},
+        'inputs': {p: sha256(p) for p in (watch, claude_labels, checks, moments, public) if p and os.path.isfile(p)},
         'constants': {'FRESH_WINDOW': FRESH_WINDOW, 'SESSION_GAP': SESSION_GAP, 'SPLIT': list(SPLIT),
                       'MIN_TRAIN': MIN_TRAIN, 'MIN_CALIB': MIN_CALIB, 'MIN_TEST': MIN_TEST},
         'files': hashes, 'counts': counts, 'short_cells': short_cells(counts), 'unscored': unscored,

@@ -70,7 +70,7 @@ pub struct State {
     /// Waited runs holding their `--rm` terminal through output collection.
     pub waited_removals: HashSet<u32>,
     /// A message was typed into this agent while it worked (so it sits in its
-    /// queue) and no wait of its has returned since: who sent it.
+    /// queue), the turn goes on and no wait of its has returned since: who sent it.
     pub messages: HashMap<u32, Option<String>>,
     /// Parents with a note delivery running.
     pub note_tasks: HashSet<u32>,
@@ -104,7 +104,8 @@ pub struct State {
     pub machine_outbox: HashMap<String, Vec<serde_json::Value>>,
     /// When each holder was last reconnected to after our reading of it failed.
     pub relinked: HashMap<String, Instant>,
-    /// Failed relinks still own programs; explicit stop must tell them to exit.
+    /// Failed relinks still own programs: asked again until they answer; explicit stop must tell them to exit.
+    /// By instance, or by socket path for one that never answered.
     pub disconnected: HashMap<String, PathBuf>,
     /// Each connected machine's terminals as seen from here, kept current by
     /// its events: machine id -> address (`rohan/t7`) -> record.
@@ -131,6 +132,24 @@ impl State {
     pub fn link(&self, id: u32) -> Option<&Link> {
         let instance = self.reg.terminals.get(&id)?.holder.as_deref()?;
         self.holders.iter().find(|l| l.instance == instance)
+    }
+
+    /// Refuses what needs a program to type into or show.
+    pub fn check_reach(&self, t: &crate::terminals::Terminal) -> Result<(), crate::rpc::RpcError> {
+        t.check_program()?;
+        self.check_link(t)
+    }
+
+    /// Refuses what only `t`'s holder can do while it is not linked.
+    pub fn check_link(&self, t: &crate::terminals::Terminal) -> Result<(), crate::rpc::RpcError> {
+        if t.is_live() && t.holder.is_some() && self.link(t.id()).is_none() {
+            return Err(crate::rpc::RpcError::new(
+                "unavailable",
+                format!("{} is out of reach: the process that runs it is not answering", t.address),
+                "its program may still be running; try again shortly",
+            ));
+        }
+        Ok(())
     }
 
     /// The holder new terminals go to.
@@ -345,6 +364,7 @@ impl Core {
             v.conn.with(|out| out.finish(v.channel, end.to_string().as_bytes()));
         }
         st.relays.remove(&id);
+        st.stitched.remove(&id);
         if let Some(snapshot) = st.screens.remove(&id).and_then(|s| s.snapshot())
             && let Err(e) = write_atomic(&self.snapshot_path(id), &snapshot)
         {
@@ -389,6 +409,14 @@ impl Core {
         // fell behind must not bring it back.
         let Some(was) = st.reg.terminals.remove(&id) else { return };
         self.emit_from(st, "removed", id, serde_json::json!({}), Some(&was));
+        st.stitched.remove(&id);
+        st.gates.remove(&id);
+        st.queues.remove(&id);
+        st.sends.remove(&id);
+        st.last_output.remove(&id);
+        st.output_seq.remove(&id);
+        st.messages.remove(&id);
+        st.last_send.retain(|(from, to), _| *from != was.address && *to != id);
         let _ = std::fs::remove_file(self.snapshot_path(id));
         crate::api::forget_puts(st, |t| t.terminal == id);
         let _ = std::fs::remove_dir_all(crate::put::dir(&self.paths.state, id));

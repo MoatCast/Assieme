@@ -447,17 +447,17 @@ fn apply_practice(key: &str, on: bool, rt: &Runtime) -> Result<(), BrainError> {
         note += " You no longer need to follow it.";
     }
     let Ok(rows) = rt.list(&BTreeMap::new(), false) else { return Ok(()) }; // no core running means no agents to tell
-    for r in rows.iter().filter(|r| r["state"] == "live" && !r["labels"][team::TEAM].is_null() && is_set(&r["cwd"])) {
-        let _ = quiet::hold_note(
-            text(r, "address"),
-            text(r, "cwd"),
-            &note,
-            Some(&rt.session),
-            Some(&rt.sock),
-            None,
-            "assieme",
-            "",
-        );
+    let running: Vec<(&str, &str)> = rows
+        .iter()
+        .filter(|r| r["state"] == "live" && !r["labels"][team::TEAM].is_null() && is_set(&r["cwd"]))
+        .map(|r| (text(r, "address"), text(r, "cwd")))
+        .collect();
+    if let Err(e) = quiet::hold_for_all(&running, &note, rt) {
+        let was = before.get(key).cloned().unwrap_or(json!(true)); // a rule is on unless it was turned off
+        settings::set_value(&format!("practices.{key}"), &was, None)?;
+        return Err(BrainError::new(format!(
+            "Couldn't save the message to the running agents, so the practice stays as it was: {e}"
+        )));
     }
     Ok(())
 }
@@ -602,6 +602,35 @@ mod tests {
         let at = hhmm(Some(ts("2026-12-21T11:41:00Z")));
         assert_eq!(read["undo_ended"], format!("reviewer read it at {}.", at.as_str().unwrap()));
         assert_eq!(undo("a2", &rt, Some(&log), now)["detail"], "This has already stopped.");
+    }
+
+    /// The agents were not told, so the practice stays as it was and Activity has no row; its Undo likewise.
+    #[test]
+    fn a_practice_whose_notes_cannot_be_saved_is_not_changed() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        tmp.set_env();
+        let (sock, log) = (tmp.0.join("core.sock"), tmp.0.join("actions.jsonl"));
+        let row = |t: &str| json!({"address": t, "state": "live", "cwd": format!("/w/{t}"), "labels": {"assieme.team": "crew"}});
+        let rows = json!({"terminals": [row("t1"), row("t2")]});
+        let _core = crate::testkit::FakeCore::start(&sock, [("terminal.list", rows)].into());
+        let rt = Runtime::new("t", Some(sock));
+        let is_on = || settings::load(None)["practices"].get("messages").is_none_or(is_set);
+        let in_the_way = quiet::path(&["held.tmp"]); // what is written first, beside held.json, is a folder
+        std::fs::create_dir_all(&in_the_way).unwrap();
+        let change = || change_practice("messages", false, &rt, Some(&log), None);
+        assert!(change().unwrap_err().message.starts_with("Couldn't save the message to the running agents"));
+        assert!(is_on() && entries(Some(&log), None).is_empty());
+
+        std::fs::remove_dir(&in_the_way).unwrap();
+        let id = change().unwrap()["id"].as_str().unwrap().to_string();
+        assert_eq!((is_on(), practices_pending()), (false, 2));
+        std::fs::create_dir_all(&in_the_way).unwrap();
+        assert_eq!(undo(&id, &rt, Some(&log), None)["ok"], false);
+        assert!(!is_on());
+        std::fs::remove_dir(&in_the_way).unwrap();
+        assert_eq!(undo(&id, &rt, Some(&log), None)["ok"], true, "it can be tried again");
+        assert!(is_on());
     }
 
     /// "Waiting: 4 agents get your latest change at their next task": agents with a rule change still held.

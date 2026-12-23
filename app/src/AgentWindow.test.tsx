@@ -101,3 +101,13 @@ test("an agent that finished without a change counts as done, and one that works
   await open();
   expect(seen.props!.done).toBe(false);
 });
+
+test("a team whose machine is away says so above the agent, as in its team's window", async () => {
+  b.teamMap.mockResolvedValue(MAP({ team: "checkout-service", panes: [pane("planner")], unreachable: { name: "Mac mini", target: "mini", state: "unreachable" } }));
+  await open();
+  expect(screen.getByText("Reconnecting to Mac mini…")).toBeInTheDocument();
+  expect(seen.props!.pane.role).toBe("planner");
+  fireEvent.click(screen.getByRole("button", { name: "Try now" }));
+  await flush();
+  expect(b.teamMap).toHaveBeenCalledTimes(2); // read again at once
+});

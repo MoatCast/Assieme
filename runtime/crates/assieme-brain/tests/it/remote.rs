@@ -102,6 +102,45 @@ fn setting_up_a_connected_machine_updates_an_older_assieme() {
     }
 }
 
+/// "Stop and remove the install" on a machine this Mac doesn't know: what the install copied goes, but an Assieme that
+/// was there before stays, and so does an install that has finished.
+#[test]
+fn stopping_an_install_never_removes_an_assieme_that_was_there() {
+    for (before, stopped, stays) in [(false, true, false), (true, true, true), (false, false, true)] {
+        let m = mac("elsewhere", |_| Value::Null);
+        let (bin, root) = (m.tmp.0.join("there/.local/bin"), m.tmp.0.display().to_string());
+        std::fs::create_dir_all(&bin).unwrap();
+        if before {
+            std::fs::write(bin.join("assieme-core"), "older").unwrap();
+        }
+        // that machine: ssh's last argument, run by a shell whose home is there
+        m.program(
+            "ssh",
+            &format!("for a in \"$@\"; do line=$a; done\nHOME={root}/there PATH=/usr/bin:/bin exec sh -c \"$line\""),
+        );
+        let copy = format!("while [ ! -e {root}/go ]; do sleep 0.05; done; echo new > {}/assieme-core", bin.display());
+        m.program("asm", &format!("touch {root}/copying; {copy}; echo '{{\"name\": \"new-box\"}}'"));
+        m.machine("remote.setup", json!({"target": "new-box"})).unwrap();
+        wait_until("the copy", Duration::from_secs(10), || m.tmp.0.join("copying").exists());
+        let stop = || m.machine("remote.install_stop", json!({"target": "new-box"}));
+        if stopped {
+            stop().unwrap();
+        }
+        std::fs::write(m.tmp.0.join("go"), "").unwrap();
+        let job = || m.machine("remote.job", json!({"target": "new-box"})).unwrap()["job"].clone();
+        wait_until("the setup", Duration::from_secs(10), || job()["done"] == true);
+        if !stopped {
+            assert!(stop().is_err(), "it has finished: {}", job());
+        }
+        if stays {
+            std::thread::sleep(Duration::from_secs(3)); // the removal looks once a second
+        } else {
+            wait_until("the removal", Duration::from_secs(10), || !bin.join("assieme-core").exists());
+        }
+        assert_eq!(bin.join("assieme-core").exists(), stays, "before: {before}, stopped: {stopped}");
+    }
+}
+
 /// Remove says so when the core kept the machine, instead of answering ok.
 #[test]
 fn a_machine_that_was_not_removed_is_an_error() {
@@ -167,6 +206,31 @@ fn a_claim_check_there_names_its_machine() {
     assert_eq!(m.ask(&sources, "reviewer.sources", json!({"team": "shop"})).unwrap()["machine"], "box");
 }
 
+/// The service itself sends them there, as the test above does; without a team there they are about this Mac.
+#[test]
+fn a_team_there_has_its_claims_checked_there() {
+    let m = mac("box", |method| json!({"there": method}));
+    // SAFETY: as in `program`
+    unsafe { std::env::set_var("ASSIEME_ASM_SOCKET", m.tmp.0.join("core.sock")) };
+    let (methods, _, _) = assieme_brain::wiring::brain();
+    let ask = |method: &str, params: Value| {
+        let request = json!({"id": 1, "method": method, "params": params});
+        methods.reply_trusted(request.to_string().as_bytes())["result"].clone()
+    };
+    let claude = json!({"kind": "claude"});
+    for (method, params) in [
+        ("reviewer.sources", json!({"team": "shop"})),
+        ("reviewer.status", json!({"team": "shop"})),
+        ("reviewer.choose", json!({"team": "shop", "source": claude})),
+        ("reviewer.pair", json!({"machine": "box", "address": "192.0.2.1:1234", "key": "k"})),
+        ("reviewer.note", json!({"team": "shop", "role": "builder", "tip": "abc"})),
+    ] {
+        assert_eq!(ask(method, params), json!({"there": method, "machine": "box"}));
+    }
+    let here = ask("reviewer.status", json!({}));
+    assert!(here["source"] != claude && here["machine"].is_null(), "{here}");
+}
+
 /// A machine that can't be reached: its team's findings show as they were last read.
 #[test]
 fn a_teams_findings_there_stay_while_its_machine_is_away() {
@@ -195,6 +259,24 @@ fn an_error_from_there_is_not_a_lost_connection() {
     assert_eq!(ask().unwrap_err(), "No team named shop.");
     says(json!({"message": "Assieme isn't running on this machine."}));
     assert!(ask().unwrap()["unreachable"].is_object(), "no service there answered");
+}
+
+/// The same for a list over every machine: rows read before show only while their machine is away.
+#[test]
+fn a_list_leaves_out_a_machine_that_answers_with_an_error() {
+    let m = mac("box", |_| json!([{"team": "shop", "role": "builder"}]));
+    let list = wrapped(&m, "review.waiting");
+    let rows = || m.ask(&list, "review.waiting", json!({})).unwrap().as_array().unwrap().len();
+    assert_eq!(rows(), 1);
+    let says = |error: Value| {
+        let out = json!({"jsonrpc": "2.0", "id": 1, "error": error}).to_string();
+        let reply = json!({"code": 0, "stdout": put::encode(out.as_bytes()), "stderr": "", "timed_out": false});
+        m.core.answer_each("machine.exec", move |_, _| reply.clone());
+    };
+    says(json!({"message": "Assieme isn't running on this machine."}));
+    assert_eq!(rows(), 1, "no service there answered");
+    says(json!({"code": -32000, "message": "Couldn't read the branches."}));
+    assert_eq!(rows(), 0);
 }
 
 /// Only an address, a terminal or an undo id names a machine: a path or a sentence that begins like one stays here,

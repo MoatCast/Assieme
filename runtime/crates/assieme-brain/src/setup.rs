@@ -75,7 +75,6 @@ const PATH_MARK: &str = "__assieme_path__=";
 
 /// The PATH the person's login shell has; an app opened from Finder only has the short system one.
 fn login_path() -> String {
-    use std::process::{Command, Stdio};
     // -i too: nvm, where npm puts Claude Code and Codex, loads in .zshrc.
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
     let Ok(mut child) = Command::new(shell)
@@ -87,17 +86,17 @@ fn login_path() -> String {
     else {
         return String::new();
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let out = drain(child.stdout.take());
+    let deadline = Instant::now() + TIMEOUT;
     while child.try_wait().ok().flatten().is_none() {
-        if std::time::Instant::now() > deadline {
+        if Instant::now() > deadline {
             let _ = child.kill();
             let _ = child.wait();
             return String::new();
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(20));
     }
-    let Ok(out) = child.wait_with_output() else { return String::new() };
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let text = String::from_utf8_lossy(&drained(&out)).into_owned();
     let last = crate::util::lines(&text).into_iter().rev().find_map(|l| l.split_once(PATH_MARK));
     last.map_or(String::new(), |(_, path)| path.trim_matches(char::is_whitespace).to_string())
 }
@@ -129,6 +128,32 @@ pub(crate) const TIMEOUT: Duration = Duration::from_secs(5);
 
 use crate::quiet::expanduser;
 
+/// Reads a child's pipe to its end on a thread, piece by piece, so what has come can be taken before the end.
+fn drain(pipe: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (Some(mut p), mut buf) = (pipe, vec![0; 64 * 1024]) else { return };
+        loop {
+            match p.read(&mut buf) {
+                Ok(n) if n > 0 => drop(tx.send(buf[..n].to_vec())),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                _ => return,
+            }
+        }
+    });
+    rx
+}
+
+/// What an ended command wrote. A background child that kept the pipe open must not hold the answer back for long.
+fn drained(rx: &std::sync::mpsc::Receiver<Vec<u8>>) -> Vec<u8> {
+    let (mut all, until) = (vec![], Instant::now() + Duration::from_secs(2));
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        let Ok(piece) = rx.recv_timeout(left) else { break };
+        all.extend(piece);
+    }
+    all
+}
+
 /// Runs a command in a process group of its own; None when it ran past `timeout`, when the whole group is killed (a git
 /// hook's children would otherwise keep its pipes open).
 pub(crate) fn run(
@@ -143,17 +168,8 @@ pub(crate) fn run(
     cmd.process_group(0);
     let mut child = cmd.spawn()?;
     let group = child.id() as i32;
-    let feed = child.stdin.take().zip(stdin).map(|(mut pipe, data)| std::thread::spawn(move || pipe.write_all(&data)));
-    fn drain(pipe: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut out = vec![];
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_end(&mut out);
-            }
-            let _ = tx.send(out);
-        });
-        rx
+    if let Some((mut pipe, data)) = child.stdin.take().zip(stdin) {
+        std::thread::spawn(move || pipe.write_all(&data)); // ends with the command, or with the last holder of its stdin
     }
     let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
     let deadline = Instant::now() + timeout;
@@ -170,12 +186,7 @@ pub(crate) fn run(
         std::thread::sleep(Duration::from_millis(5));
     };
     let Some(status) = status else { return Ok(None) };
-    if let Some(f) = feed {
-        let _ = f.join();
-    }
-    // A background child that kept a pipe open must not hold the answer back.
-    let grace = Duration::from_secs(2);
-    let (stdout, stderr) = (out.recv_timeout(grace).unwrap_or_default(), err.recv_timeout(grace).unwrap_or_default());
+    let (stdout, stderr) = (drained(&out), drained(&err));
     Ok(Some(std::process::Output { status, stdout, stderr }))
 }
 

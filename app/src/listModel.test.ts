@@ -95,6 +95,14 @@ test("an agent being added shows as starting under Working", () => {
   expect(m.working[1]).toMatchObject({ line: "Starting…", tone: "mute" });
 });
 
+test("an agent that asks while its team starts needs you", () => {
+  const s = starting([{ role: "a", state: "starting" }, { role: "b", state: "starting" }]);
+  const m = model(MAP({ panes: [pane("a", { state: "asking", since_s: 20, fix: { id: "q", text: "Red or blue?", buttons: [] } }), pane("b")] }), [], [s], {});
+  expect((m.needs as Row[]).map((r) => [r.role, r.line])).toEqual([["a", "Asking: red or blue?"]]);
+  expect((m.working as Row[]).map((r) => [r.role, r.line])).toEqual([["b", "Starting…"]]);
+  expect(m).toMatchObject({ starting: false, verdict: "1 agent needs you" });
+});
+
 test("a failed start needs you", () => {
   const s = starting([{ role: "builder-4", state: "needs-you", detail: "Codex sign-in" }], { done: true });
   const m = model(MAP({ panes: [pane("a")] }), [], [s], {});

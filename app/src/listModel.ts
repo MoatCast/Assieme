@@ -162,6 +162,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     }
   }
   for (const p of map.panes) {
+    if (p.state === "asking") startingRoles.delete(p.role); // its question holds up the start until the person answers
     if (startingRoles.has(p.role)) continue;
     if (p.state === "exited") {
       // a stopped agent of a running team stays, seated, so it can be started again (bug 18); outside agents can't be

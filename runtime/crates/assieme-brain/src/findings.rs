@@ -389,7 +389,12 @@ impl Board {
         let shown = |mut f: Value| {
             let card = card(&board, &f);
             let task = card.map(|c| {
-                json!({"id": c["id"], "status": c["status"], "role": c["role"], "told": tasks::told(team, c, running(&c["role"])),
+                let mut told = tasks::told(team, c, running(&c["role"]));
+                let row = rows.iter().find(|r| r["state"] == "live" && r["labels"][team::ROLE] == c["role"]);
+                if told == tasks::Told::NotRunning && row.is_some_and(|r| team::brief_to_come(&self.rt, r).is_none()) {
+                    told = tasks::Told::NoBrief;
+                }
+                json!({"id": c["id"], "status": c["status"], "role": c["role"], "told": told,
                        "told_ms": c["told_ms"], "finished_ms": c["finished_ms"], "closed_ms": c["closed_ms"]})
             });
             let state = state(&f, card);

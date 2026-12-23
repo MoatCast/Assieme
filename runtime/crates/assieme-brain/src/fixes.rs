@@ -325,11 +325,18 @@ pub(crate) fn dropped(team: &str, role: &str, n: usize, now: Timestamp, log: Opt
 
 /// Keep a message for an agent paused after a fix. False when it isn't paused; an error when it can't be kept.
 pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> std::io::Result<bool> {
-    hold_task(team, role, sender, text, &[])
+    hold_task(team, role, sender, text, &[], "")
 }
 
-/// [`hold`] for a message about these cards of the team's board.
-pub fn hold_task(team: &str, role: &str, sender: &str, text: &str, cards: &[String]) -> std::io::Result<bool> {
+/// [`hold`] for a message about these cards of the team's board, or that was the held note `id`.
+pub fn hold_task(
+    team: &str,
+    role: &str,
+    sender: &str,
+    text: &str,
+    cards: &[String],
+    id: &str,
+) -> std::io::Result<bool> {
     let _one = lock(&LOCK);
     let mut st = state();
     let Some(x) = paused(&mut st).get_mut(&format!("{team}/{role}")).filter(|x| x.is_object()) else {
@@ -338,7 +345,11 @@ pub fn hold_task(team: &str, role: &str, sender: &str, text: &str, cards: &[Stri
     if !x["notes"].is_array() {
         x["notes"] = json!([]);
     }
-    x["notes"].as_array_mut().expect("set above").push(quiet::about(json!({"from": sender, "text": text}), cards));
+    let mut note = quiet::about(json!({"from": sender, "text": text}), cards);
+    if !id.is_empty() {
+        note["id"] = json!(id);
+    }
+    x["notes"].as_array_mut().expect("set above").push(note);
     save(&st).map(|()| true)
 }
 
@@ -350,13 +361,30 @@ pub fn keeps_card(team: &str, role: &str, card: &str) -> bool {
 
 /// Takes back the message about this card of the team's board, or about any (None). False when none waits here.
 pub fn take_card(team: &str, card: Option<&str>) -> bool {
+    take(|t, n| t == team && quiet::cards_of(n).iter().any(|c| card.is_none_or(|card| card == c)))
+}
+
+/// Whether what was the held note `id` waits in a pause.
+pub fn keeps_note(id: &str) -> bool {
+    let st = state();
+    let pauses = st["paused"].as_object().into_iter().flat_map(Map::values);
+    pauses.flat_map(|x| x["notes"].as_array().into_iter().flatten()).any(|n| n["id"] == id)
+}
+
+/// Takes back what was the held note `id`. False when it doesn't wait here.
+pub fn take_note(id: &str) -> bool {
+    take(|_, n| n["id"] == id)
+}
+
+/// `its`: whether a message of this team is to go.
+fn take(its: impl Fn(&str, &Value) -> bool) -> bool {
     let _one = lock(&LOCK);
     let mut st = state();
     let before = paused(&mut st).clone();
-    let its = |n: &Value| quiet::cards_of(n).iter().any(|c| card.is_none_or(|card| card == c));
-    for (_, x) in paused(&mut st).iter_mut().filter(|(k, _)| k.split_once('/').is_some_and(|(t, _)| t == team)) {
+    for (k, x) in paused(&mut st).iter_mut() {
+        let team = k.split_once('/').map_or("", |(t, _)| t);
         if let Some(notes) = x["notes"].as_array_mut() {
-            notes.retain(|n| !its(n));
+            notes.retain(|n| !its(team, n));
         }
     }
     *paused(&mut st) != before && save(&st).is_ok()

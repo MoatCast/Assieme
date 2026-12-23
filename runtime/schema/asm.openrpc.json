@@ -609,7 +609,7 @@
     },
     {
       "name": "terminal.kill",
-      "description": "End the program: hangup, then terminate, then kill. Returns the observed result.",
+      "description": "End the program: hangup, then terminate, then kill. Returns the observed result, or an error while the program may still run.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -653,6 +653,13 @@
           "message": "machine_unknown",
           "data": {
             "kind": "machine_unknown"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "unavailable",
+          "data": {
+            "kind": "unavailable"
           }
         }
       ]

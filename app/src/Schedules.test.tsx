@@ -272,3 +272,29 @@ test("a list that couldn't be read says so only until the service answers; a ref
     vi.useRealTimers();
   }
 });
+
+test("with a saved team chosen, the one-agent menus are gone, and are back without it", async () => {
+  await open([row({ preset: "saved:cheap", preset_label: "cheap (saved)", who: "Claude Code, Haiku" })]);
+  await click("Edit");
+  const menus = () => screen.queryAllByRole("button", { name: /^(Uses|Permissions|Daily limit) / });
+  expect(menus()).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: /^Saved team / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Choose…" }));
+  expect(menus()).toHaveLength(3);
+});
+
+test("a schedule saved with the older one-agent preset keeps it and gets no daily limit unless its agent is changed", async () => {
+  await open([row({})]);
+  await click("Edit");
+  expect(screen.getByRole("button", { name: "Daily limit No limit" })).toBeInTheDocument();
+  fireEvent.change(screen.getByPlaceholderText("Name this schedule"), { target: { value: "Tests at night" } });
+  b.scheduleSave.mockRejectedValue(new Error("run: The service is away."));
+  await click("Save");
+  expect(b.scheduleSave.mock.calls[0][0]).toEqual({ id: "s1", name: "Tests at night", project: "/Users/x/shop", preset: "one-agent", task: "Run the tests.",
+    every: { kind: "day", at: "02:00" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Permissions / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Read only" }));
+  await click("Save");
+  expect(b.scheduleSave.mock.calls[1][0]).toMatchObject({ preset: "",
+    inline: { role: "builder", agent: "claude", model: null, level: "read-only", daily_limit: null } });
+});

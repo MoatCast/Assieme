@@ -858,7 +858,7 @@ export const boardGet = (team: string) => call<BoardData>("board.get", { team },
 /** What happened when the Board told an agent. The middle four are held and arrive later: once the person sends or
  *  clears their text, answers its question, or lets it carry on, or once it has its brief. "nobody": the change tells
  *  no agent. */
-export type Told = "now" | "unsent_text" | "question" | "paused" | "brief" | "not_running" | "nobody";
+export type Told = "now" | "unsent_text" | "question" | "paused" | "brief" | "no_brief" | "not_running" | "nobody";
 /** New task; with notes the brain tells the agent, which can take longer. `finding`: the one this task fixes. */
 export const boardAdd = (team: string, title: string, role: string | null, note?: string, finding?: number) =>
   call<{ card: BoardCard; told: Told }>("board.add",
@@ -1015,9 +1015,10 @@ export const keepAwake = (on: boolean) => setSetting("keep_awake", on);
 export type TeamDefaults = { agent: AgentKind | null; model: string | null; level: Level | null; container: boolean;
   daily_limit?: number | null };
 export const setTeamDefaults = (d: TeamDefaults) => setSetting("defaults", d);
-/** The pause rules' shadow evidence: counts only. `ready` once a rule has `target` checks with at most 1 in 10 wrong. */
+/** The pause rules' shadow evidence: counts only. `ready` once a rule has `target` checks with at most 1 in 10 wrong,
+ *  so a rule with more checks than that and too many `wrong` is not ready. */
 export type LadderStatus = { bound: number; after_blocked: number; target: number;
-  rules: Record<"high_tokens" | "keeps_acting", { scored: number; ready: boolean; live: boolean }> };
+  rules: Record<"high_tokens" | "keeps_acting", { scored: number; wrong: number; ready: boolean; live: boolean }> };
 export const ladderStatus = () => call<LadderStatus>("ladder.status");
 /** `team`: the pair's own team; null when no team Assieme knows works there. */
 export type QuietPair = { from_cwd: string; to_cwd: string; label: string; saved: number | null; team?: string | null };

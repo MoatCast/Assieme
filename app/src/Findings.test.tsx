@@ -124,6 +124,7 @@ test.each([
   ["paused", "builder is told when it carries on."],
   ["brief", "builder is told once it has its brief."],
   ["unsent_text", "builder is told once you send or clear your text in its terminal."],
+  ["no_brief", "builder never got its brief, so it wasn't told. Restart it first."],
   ["not_running", "builder isn't running, so it wasn't told."],
 ] as const)("a task not told yet (%s) says why", async (told, said) => {
   await show([finding({ task: task({ told, told_ms: null }) })]);

@@ -119,6 +119,9 @@ fn a_wait_prints_what_happened() {
     let one = |reason: &str| json!({"terminal": "t1", "ended": reason != "timeout", "reason": reason, "status": "working", "turn": 2, "exit_code": 42, "children": []});
     assert!(describe_wait(&one("timeout")).starts_with("t1 still running: working"));
     assert!(describe_wait(&one("exit")).starts_with("t1 exited (exit 42"));
+    let mut killed = one("exit");
+    (killed["exit_code"], killed["signal"]) = (Value::Null, 9.into());
+    assert_eq!(describe_wait(&killed), "t1 exited (signal 9, turn 2)");
     let all = json!({"terminal": "t0", "reason": "children", "children": [one("exit")]});
     assert!(describe_wait(&all).starts_with("t1 exited"));
     let none = json!({"terminal": "t0", "reason": "children", "children": []});

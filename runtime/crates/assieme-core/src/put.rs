@@ -54,9 +54,14 @@ fn clean(name: &str) -> String {
 pub fn stage(state: &Path, id: u32, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     let dir = dir(state, id);
     std::fs::create_dir_all(&dir)?;
-    land(&dir, name, |path| {
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
-        f.write_all(bytes)
+    land(&dir, name, |path| create(path, |f| f.write_all(bytes)))
+}
+
+fn create(path: &Path, write: impl FnOnce(&mut std::fs::File) -> io::Result<()>) -> io::Result<()> {
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    // Half a file must not hold the name, nor be taken for the whole one.
+    write(&mut f).inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
     })
 }
 
@@ -216,6 +221,20 @@ mod tests {
         sweep(&state);
         assert!(!left.exists() && unrelated.exists() && first.exists() && second.exists());
         std::fs::remove_dir_all(state).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_whole_is_removed() {
+        let dir = crate::test_tmp().join(format!("asm-put-{}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let full = |f: &mut std::fs::File| f.write_all(b"half").and(Err(io::ErrorKind::StorageFull.into()));
+        let path = dir.join("shot.png");
+        assert_eq!(create(&path, full).unwrap_err().kind(), io::ErrorKind::StorageFull);
+        assert!(!path.exists());
+        std::fs::write(&path, b"first").unwrap();
+        assert_eq!(create(&path, full).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), b"first", "another file by that name stays");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

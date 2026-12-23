@@ -79,6 +79,7 @@ function PauseRules({ values, set }: { values: Values; set: (k: string, v: unkno
           const r = status?.rules[id];
           const on = (values.pause_rules?.[id] ?? false) && !!r?.live; // a rule moved back to learning no longer acts
           const state = r && (r.ready ? `Ready to turn on: tested on ${status.target} earlier runs, it paused an agent that was fine at most 1 time in 10.`
+            : r.scored >= status.target ? `Not ready: tested on ${r.scored} earlier runs, it paused an agent that was fine ${r.wrong} ${r.wrong === 1 ? "time" : "times"}. It can be turned on once its results show that this happens at most 1 time in 10.`
             : id === "high_tokens" ? `Learning this repository’s usual token use: ${r.scored} of ${status.target} runs seen`
               : `Learning from earlier runs: ${r.scored} of ${status.target} seen`);
           return (

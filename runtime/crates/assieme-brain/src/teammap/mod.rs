@@ -111,6 +111,7 @@ fn remove_agent(rt: &Runtime, team_name: &str, role: &str) -> Result<Value, Brai
     let rows = rt.list(&BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]), false).map_err(|_| {
         BrainError::new(format!("Assieme's runtime didn't answer, so {role} wasn't removed. Try again in a moment."))
     })?;
+    let _ending = crate::menubar::ending(team_name, role);
     for r in rows.iter().filter(|r| r["state"] == "live" && r["labels"][team::ROLE] == role) {
         rt.kill(text(r, "address"))?;
     }
@@ -409,6 +410,7 @@ impl Brain {
     /// Stop a team: working agents get `team::STOP_WAIT_S` to finish their step, and those still working are named
     /// in `running`. `force` ends every agent at once, without saving its last step.
     pub fn stop(&self, team_name: &str, force: bool) -> Result<Value, BrainError> {
+        let _ending = crate::menubar::ending(team_name, "");
         let (n, running) = if force {
             (team::stop(&self.rt, team_name)?, vec![])
         } else {
@@ -526,8 +528,7 @@ impl Brain {
             if rows.iter().any(|r| r["state"] == "live") || comeback::run_of(&name).is_some() {
                 continue; // running, or offered back
             }
-            let done = activity::list_rows(Some(&name), "all", None, None);
-            let run = run_of(&rows, &objects(&done, "rows"), &name);
+            let run = run_of(&rows, &[], &name); // Activity only counts its fixes, which aren't shown here
             let saved = std::fs::metadata(dir.path().join("team.toml")).and_then(|m| m.modified()).ok();
             let ms = rows.iter().filter_map(|r| r["status_ms"].as_i64()).max().unwrap_or_else(|| {
                 saved.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64)
@@ -567,6 +568,7 @@ impl Brain {
             return Err(BrainError::new(format!("{role} isn't running.")));
         };
         let address = text(&row, "address");
+        let _ending = crate::menubar::ending(team_name, role);
         self.rt.kill(address)?;
         live::record(live::Record {
             action: "stop_agent",

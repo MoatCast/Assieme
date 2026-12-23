@@ -179,7 +179,7 @@ pub(super) fn describe_wait(r: &Value) -> String {
     }
     let word = r["status"].as_str().unwrap_or("no status");
     match r["reason"].as_str() {
-        Some("exit") => format!("{t} exited (exit {}, turn {})", r["exit_code"], r["turn"]),
+        Some("exit") => format!("{t} exited ({}, turn {})", status(r).0, r["turn"]),
         Some("timeout") => format!("{t} still running: {word}, turn {} (wait again to keep waiting)", r["turn"]),
         Some("output") => format!("{t} printed it ({word}, turn {})", r["turn"]),
         Some("not_started") => format!("{t} hasn't started on it ({word}): asm read {t}, then asm wait {t}"),

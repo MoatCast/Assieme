@@ -318,7 +318,7 @@ pub fn suggest(
     };
     for q in queue {
         let agent = crate::adapters::as_text(&q["agent"]);
-        let place = addr.get(&agent).map_or("its terminal".into(), |a| format!("hc attach {a}"));
+        let place = addr.get(&agent).map_or("its terminal".into(), |a| format!("asm attach {a}"));
         let waited = q["seconds"].as_f64().map_or(String::new(), |s| format!(", waiting {}", ago(s)));
         let blocks = names(&q["blocks"]);
         let held = if blocks.is_empty() { String::new() } else { format!("; holds up {}", blocks.join(", ")) };

@@ -508,6 +508,42 @@ fn a_narrower_pass_does_not_hide_a_failed_run() {
     assert!(checks(false).as_array().unwrap().iter().all(|c| c["id"] != "extra-tests"));
 }
 
+/// A narrower command's pass before the team's full command ran is shown, but Merge still waits for the full run, which
+/// starts when Review opens. A narrower run that fails keeps the merge back, whatever ran before it.
+#[test]
+fn a_narrower_pass_is_not_the_commits_result() {
+    let w = world("early", false);
+    std::fs::create_dir(w.project.join("sub")).unwrap();
+    commit(&w.project, "sub/justfile", "check:\n    test ! -e ../../../../sub-broken\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    commit(&w.dev, "Makefile", "test:\n\t@true\n");
+    let (project, tip) = (w.project.display().to_string(), w.tip());
+    let narrow = || {
+        w.review.run_agent_tests("early", "dev", "cd sub && just check", "", &[]).unwrap();
+        finished(&w, &project, &tip)
+    };
+    let refused = || w.review.merged("early", "dev", &tip, false).unwrap_err().message;
+    narrow();
+    let not_yet = "The tests have not run on this commit yet. Open Review to run them, then merge.";
+    assert_eq!(refused(), not_yet);
+    let shown = |start: bool| w.review.get("early", "dev", false, start).unwrap()["checks"].clone();
+    let passed = json!("cd sub && just check: Tests pass");
+    let closed = shown(false);
+    assert_eq!((&closed[0]["text"], &closed[1]["text"]), (&json!("Not tested yet"), &passed), "{closed}");
+    let opened = shown(true);
+    assert_eq!((&opened[0]["state"], &opened[1]["text"]), (&json!("running"), &passed), "{opened}");
+    assert_eq!(finished(&w, &project, &tip)["command"], "make test");
+    let done = shown(true);
+    assert_eq!((&done[0]["state"], &done[1]["text"]), (&json!("ok"), &passed), "{done}");
+
+    std::fs::write(w.project.join("sub-broken"), "").unwrap();
+    assert_eq!(narrow()["state"], "bad");
+    assert_eq!(refused(), "The tests have not passed on this branch.");
+    std::fs::remove_file(w.project.join("sub-broken")).unwrap();
+    narrow();
+    assert_eq!(refused(), not_yet, "the narrower command passing again says nothing of the full one");
+}
+
 #[test]
 fn container_work_is_never_tested_on_the_mac() {
     let (w, _clone, _branch, tip) = container_world("ct-run");
@@ -1493,12 +1529,19 @@ fn a_test_run_that_panics_ends_as_bad() {
     let tip = sh(&w.dev, &["rev-parse", "HEAD"]);
     let key = (project.clone(), tip.clone());
     w.review.state.lock().unwrap().tests.insert(key.clone(), check("running", "Running the tests…", ""));
-    run_guarded(&w.review.state, &project, &tip, || panic!("boom"));
+    run_guarded(&w.review.state, &project, &tip, None, || panic!("boom"));
     let got = w.review.state.lock().unwrap().tests[&key].clone();
     assert_eq!(got["state"], "bad");
     assert_eq!(got["text"], "Couldn't finish the tests");
     assert_eq!(got["detail"], "The test run stopped unexpectedly. Run the tests again.");
     assert_eq!(w.review.tests_check("t", &project, &path, &tip, &[], true, true)["state"], "running");
+
+    // an extra run beside a failed one: the failure and its text stay
+    let failed = check("bad", "Tests fail, 1 of 2", "E boom");
+    run_guarded(&w.review.state, &project, "other", Some(failed), || panic!("boom"));
+    let got = w.review.stored_tests(&project, "other").unwrap();
+    assert_eq!((&got["text"], &got["detail"]), (&json!("Tests fail, 1 of 2"), &json!("E boom")), "{got}");
+    assert_eq!(got["extra"]["text"], "Couldn't finish the tests");
 }
 
 #[test]

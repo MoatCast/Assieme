@@ -126,7 +126,15 @@ pub fn run(socket: std::path::PathBuf) -> io::Result<()> {
     std::thread::spawn(move || supervisor.supervise());
     for stream in listener.incoming() {
         let holder = holder.clone();
-        let stream = stream?;
+        let stream = match stream {
+            Ok(stream) => stream,
+            // Out of open files, say: it passes, and ending here would end every program this holder runs.
+            Err(e) => {
+                logln!("holder: cannot take a connection, trying again: {e}");
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
+        };
         std::thread::spawn(move || {
             if let Err(e) = holder.serve(stream) {
                 logln!("holder: core connection: {e}");

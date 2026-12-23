@@ -589,7 +589,7 @@ impl Core {
                 let left = {
                     let mut st = self.lock();
                     let t = st.reg.terminals.get(&id).filter(|t| t.is_live()).ok_or_else(|| finished(id))?;
-                    t.check_program()?;
+                    st.check_reach(t)?;
                     let left = if submits {
                         match way(&st, t, quiet) {
                             Way::Clear => Duration::ZERO,
@@ -655,6 +655,11 @@ impl Core {
         Ok(out)
     }
 
+    fn check_reach(&self, id: u32) -> Result<(), RpcError> {
+        let st = self.lock();
+        st.reg.terminals.get(&id).map_or(Ok(()), |t| st.check_reach(t))
+    }
+
     /// `way` for terminal `id`; None when it isn't live.
     fn judge(&self, id: u32, quiet: Duration) -> Option<Way> {
         let st = self.lock();
@@ -679,9 +684,7 @@ impl Core {
         only_if: Option<&str>,
         first_task: bool,
     ) -> Result<Sent, RpcError> {
-        if let Some(t) = self.lock().reg.terminals.get(&id) {
-            t.check_program()?;
-        }
+        self.check_reach(id)?;
         self.settle(id).await?;
         let (status, turn, reported) = self
             .type_in(id, quiet(), true, |st, t| {
@@ -727,9 +730,7 @@ impl Core {
     /// Send now: sets the person's unsent text aside with the agent's own key, then types. It types only into an
     /// empty prompt, and holds the keys they press until it is done.
     pub async fn send_aside(&self, id: u32, text: &str) -> Result<(Sent, Option<TextAfter>), RpcError> {
-        if let Some(t) = self.lock().reg.terminals.get(&id) {
-            t.check_program()?;
-        }
+        self.check_reach(id)?;
         self.settle(id).await?;
         let until = tokio::time::Instant::now() + STILL_MAX;
         let (queue, sends) = {
@@ -743,7 +744,7 @@ impl Core {
             {
                 let mut st = self.lock();
                 let t = st.reg.terminals.get(&id).filter(|t| t.is_live()).ok_or_else(|| finished(id))?;
-                t.check_program()?;
+                st.check_reach(t)?;
                 if still(&st, t) {
                     if blocked(t) {
                         return Err(is_blocked(t));
@@ -914,7 +915,7 @@ impl Core {
         let (reported, pid) = {
             let st = self.lock();
             let t = st.reg.terminals.get(&id).ok_or_else(|| RpcError::new("not_found", "terminal removed", ""))?;
-            t.check_program()?;
+            st.check_reach(t)?;
             (t.reported, t.pid.unwrap_or(0) as i32)
         };
         let before = if reported { -1 } else { self.foreground(id).await };

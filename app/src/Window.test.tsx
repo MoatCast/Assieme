@@ -427,6 +427,16 @@ test("Help › Getting started shows its card with no team running, and its firs
   expect(props.onNewTeam).toHaveBeenCalled();
 });
 
+test.each([["with a team", "shop"], ["with no team running", null]])("Help › Getting started tells the shell, which closes what covers the card: %s", async (_, team) => {
+  const help = askGettingStarted([]);
+  b.teamMap.mockResolvedValue(QUIET);
+  const onHelp = vi.fn();
+  render(<Window team={team} starting={[]} open={null} onNewTeam={vi.fn()} onNewTask={vi.fn()} onMerged={vi.fn()} onDiscarded={vi.fn()} pollMs={100000} onHelp={onHelp} />);
+  await flush();
+  await help();
+  expect(onHelp).toHaveBeenCalledTimes(1);
+});
+
 test("Help › Getting started shows its card for a team Assieme only watches", async () => {
   const help = askGettingStarted(["first_team"]);
   await show(MAP({ found: true, run_by_assieme: false, panes: [pane("builder-1")] }));

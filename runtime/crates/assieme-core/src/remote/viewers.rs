@@ -21,13 +21,22 @@ pub struct Relayed {
 /// Why an opted-in stream was refused: a hop on the way lost resize support.
 pub(super) const RESIZE_LOST: &str = "resize notifications lost";
 
-/// Viewers left waiting by a dropped line to `m` get their terminal back.
+/// Viewers left waiting by a dropped line to `m` get their terminal back. While the line holds, one whose attach got
+/// no answer is attached again; once it drops, the next line does that.
 pub(super) async fn reattach(core: Arc<Core>, m: Machine, line: Arc<Line>) {
+    while !reattach_waiting(&core, &m, &line).await && !line.closed.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Whether every viewer that waited got an answer.
+async fn reattach_waiting(core: &Arc<Core>, m: &Machine, line: &Arc<Line>) -> bool {
+    let mut answered = true;
     let mut waiting: Vec<((usize, u32), Relayed)> = core
         .lock()
         .relayed
         .iter()
-        .filter(|(_, r)| r.machine == m.id && !Arc::ptr_eq(&r.line, &line))
+        .filter(|(_, r)| r.machine == m.id && !Arc::ptr_eq(&r.line, line))
         .map(|(k, r)| (*k, r.clone()))
         .collect();
     // Resumed viewers tie there; the last attached wins unless another viewer stayed active.
@@ -37,25 +46,29 @@ pub(super) async fn reattach(core: Arc<Core>, m: Machine, line: Arc<Line>) {
         let mut params = r.params.clone();
         params["history"] = 0.into();
         params["resumed"] = true.into();
-        negotiate_resize(&line, &mut params);
-        let deadline = deadline_for(&core, "terminal.attach", &params);
+        negotiate_resize(line, &mut params);
+        let deadline = deadline_for(core, "terminal.attach", &params);
         let sink = ((r.conn.clone(), here), r.params["resize_notifications"] == true);
         let reply = line.call_into(&m.name, "terminal.attach", params, Some(sink), deadline).await;
         let lost_resize = matches!(&reply, Err(e) if e.message == RESIZE_LOST);
+        if matches!(&reply, Err(e) if route::line_lost(e) || e.message.contains("didn't answer")) {
+            answered = false;
+            continue;
+        }
         let mut st = core.lock();
         let reply = reply.ok();
         let opened = reply.as_ref().and_then(|reply| reply["channel"].as_u64()).map(|there| there as u32);
         // Gone meanwhile (the viewer detached): nothing to resume, and the stream just opened there ends.
         if !st.relayed.contains_key(&(key, here)) {
             if let Some(there) = opened {
-                end_there(&line, there);
+                end_there(line, there);
             }
             continue;
         }
-        if r.automatic_input && reply.as_ref().is_some_and(|reply| !automatic_input(&line, reply)) {
+        if r.automatic_input && reply.as_ref().is_some_and(|reply| !automatic_input(line, reply)) {
             st.relayed.remove(&(key, here));
             if let Some(there) = opened {
-                end_there(&line, there);
+                end_there(line, there);
             }
             r.conn.with(|out| out.close(here, b""));
             continue;
@@ -76,6 +89,7 @@ pub(super) async fn reattach(core: Arc<Core>, m: Machine, line: Arc<Line>) {
             }
         }
     }
+    answered
 }
 
 pub(super) fn automatic_input(line: &Line, reply: &Value) -> bool {

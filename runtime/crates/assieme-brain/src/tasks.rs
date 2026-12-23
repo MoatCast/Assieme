@@ -483,6 +483,7 @@ pub enum Told {
     Question,
     Brief,
     Paused,
+    NoBrief,
     NotRunning,
     Nobody,
 }
@@ -638,18 +639,22 @@ impl Board {
         let Some(p) = pane.filter(|p| p["live"] == true && p["reachable"] != false) else {
             return Ok(Told::NotRunning);
         };
+        let address = p["address"].as_str().unwrap_or("");
+        let row = self.rt.get(address);
+        if row.as_ref().is_ok_and(|r| crate::team::brief_to_come(&self.rt, r).is_none()) {
+            return Ok(Told::NoBrief); // it would be lost
+        }
         let cards: Vec<String> = card.map(String::from).into_iter().collect();
         // a paused agent gets the note when it carries on; a prompt on screen could take the text as its answer
         let held = |r: std::io::Result<bool>| r.map_err(|e| BrainError::new(e.to_string()));
-        if held(budget::hold_task(team, role, "you", text, &cards))?
-            || held(fixes::hold_task(team, role, "you", text, &cards))?
+        if held(budget::hold_task(team, role, "you", text, &cards, ""))?
+            || held(fixes::hold_task(team, role, "you", text, &cards, ""))?
         {
             return Ok(Told::Paused);
         }
-        let address = p["address"].as_str().unwrap_or("");
         let Ok(screen) = self.rt.read(address, 0) else { return Ok(Told::NotRunning) };
         let from = quiet::Sender { name: "the board", caller: None };
-        let starting = crate::team::brief_to_come(&self.rt, &self.rt.get(address).unwrap_or_default()) == Some(true);
+        let starting = crate::team::brief_to_come(&self.rt, &row.unwrap_or_default()) == Some(true);
         let sent = if starting {
             Some(quiet::Went::Held(quiet::hold_for_brief(&self.rt, address, text, &from, &cards)?))
         } else if crate::prompts::prompt_on_screen(&screen) {

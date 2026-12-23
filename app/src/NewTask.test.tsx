@@ -263,6 +263,11 @@ test("New task adds a card, for nobody or for an agent", async () => {
   await flush();
   expect(b.boardAdd).toHaveBeenLastCalledWith("shop", "Add retry metrics", "builder-1", undefined, undefined);
   expect(close).toHaveBeenLastCalledWith(true, "builder-1 isn’t running, so it wasn’t told about the new task.");
+  b.boardAdd.mockResolvedValue({ card, told: "no_brief" });
+  fireEvent.click(key());
+  await flush();
+  expect(close).toHaveBeenLastCalledWith(true,
+    expect.stringContaining("builder-1 never got its brief, so it wasn’t told. Restart it first."));
 });
 
 test("an agent that is still starting is told once it has its brief", async () => {

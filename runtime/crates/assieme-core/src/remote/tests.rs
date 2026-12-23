@@ -498,3 +498,148 @@ async fn an_attach_that_finishes_after_its_viewer_left_ends_the_stream_there() {
     drop(core);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A core with no machine or peer yet, and its folder.
+fn alone() -> (Arc<Core>, std::path::PathBuf) {
+    let root = crate::test_tmp().join(format!("asm-remote-{}", crate::platform::random_hex()));
+    let paths = Paths {
+        socket: root.join("core.sock"),
+        holder_socket: root.join("holder.sock"),
+        state: root.clone(),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().unwrap();
+    (Core::start(paths, crate::api::CoreInfo { id: "here".into(), name: "here".into() }).unwrap(), root)
+}
+
+fn away() -> Machine {
+    Machine {
+        name: "away".into(),
+        target: "away".into(),
+        via: false,
+        temporary: false,
+        session: None,
+        id: "remote".into(),
+        host: "away".into(),
+        version: "test".into(),
+        keeps_running_after_logout: None,
+        logout_linger_user: None,
+    }
+}
+
+#[tokio::test]
+async fn a_note_is_sent_again_until_the_other_core_has_it() {
+    let (core, root) = alone();
+    let join = async |features: Value| {
+        let conn = Arc::new(Conn::default());
+        peer_joined(&core, &conn, &json!({"core": {"id": "remote", "name": "away"}, "features": features}));
+        conn
+    };
+    let heard = async |conn: &Arc<Conn>| {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let mut heard = Vec::new();
+        while let Some(frame) = conn.outbox().next_frame() {
+            heard.push(serde_json::from_slice::<Value>(&frame[wire::HEADER..]).unwrap());
+        }
+        heard
+    };
+    let tell = |note: &str| tell_peer(&core, &mut core.lock(), "away/t1", &[note.into()]);
+    // Its side of this line is gone, which nobody here has noticed.
+    let dead = join(json!(["notes_ack"])).await;
+    tell("built");
+    let lost = heard(&dead).await;
+    assert_eq!((lost.len(), &lost[0]["params"]["text"]), (1, &json!("built")));
+    let back = join(json!(["notes_ack"])).await;
+    assert_eq!(heard(&back).await, lost, "the same note, by the same id");
+    let saved = std::fs::read_to_string(root.join("peers.json")).unwrap();
+    assert!(saved.contains("built"), "a restart of this core keeps it too");
+    assert!(reply_in(&core, &back, crate::rpc::response(lost[0]["id"].clone(), Ok(json!({})))));
+    assert_eq!(heard(&join(json!(["notes_ack"])).await).await, [json!(null); 0], "it said it has it");
+    // An older core never says so: each note goes out once.
+    let old = join(json!([])).await;
+    tell("tested");
+    assert_eq!(heard(&old).await.len(), 1);
+    peer_left(&core, &old);
+    tell("merged");
+    let old = heard(&join(json!([])).await).await;
+    assert_eq!((old.len(), &old[0]["params"]["text"]), (1, &json!("merged")));
+    assert_eq!(heard(&join(json!([])).await).await.len(), 0);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_note_that_comes_again_is_answered_and_told_once() {
+    let (core, root) = alone();
+    let id = {
+        let mut st = core.lock();
+        let new = crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() };
+        let id = st.reg.create(new, 0).unwrap();
+        st.reg.terminals.get_mut(&id).unwrap().afar.insert("remote".into());
+        id
+    };
+    let (frames, mut rx) = mpsc::unbounded_channel();
+    let line = Line::new(frames, &json!({}));
+    let mut note =
+        json!({"jsonrpc": "2.0", "id": "n1", "method": "notes", "params": {"parent": "t1", "text": "built"}});
+    let mut say = async |note: &Value| {
+        from_machine(core.clone(), away(), line.clone(), note.clone()).await;
+        let answer = rx.try_recv().ok()?;
+        Some(serde_json::from_slice::<Value>(&answer[wire::HEADER..]).unwrap()["id"].clone())
+    };
+    assert_eq!(say(&note).await, Some(json!("n1")));
+    assert_eq!(say(&note).await, Some(json!("n1")), "the first answer was lost with its line");
+    assert_eq!(core.lock().reg.afar_notes[&id], ["built"]);
+    note["id"] = json!("n2");
+    note["params"]["parent"] = json!("t9");
+    assert_eq!(say(&note).await, Some(json!("n2")), "a parent that is gone: not to be sent again");
+    note = json!({"jsonrpc": "2.0", "method": "notes", "params": {"parent": "t1", "text": "tested"}});
+    assert_eq!(say(&note).await, None, "an older core asks for no answer");
+    assert_eq!(core.lock().reg.afar_notes[&id], ["built", "tested"]);
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A viewer waits for its terminal through a line that drops again, and through an answer that comes too late.
+#[tokio::test(start_paused = true)]
+async fn a_reattach_without_an_answer_keeps_the_viewer_waiting() {
+    let (core, root) = alone();
+    let conn = Arc::new(Conn::default());
+    conn.with(|out| out.open(7));
+    let line = |features: Value| {
+        let (frames, rx) = mpsc::unbounded_channel();
+        (Line::new(frames, &json!({"features": features})), rx)
+    };
+    let viewer = Relayed {
+        automatic_input: false,
+        line: line(json!([])).0,
+        there: 9,
+        conn: conn.clone(),
+        machine: away().id,
+        params: json!({"terminal": "t1"}),
+        active_at: std::time::Instant::now(),
+    };
+    core.lock().relayed.insert((conn_key(&conn), 7), viewer);
+    let asked = |frame: Vec<u8>| serde_json::from_slice::<Value>(&frame[wire::HEADER..]).unwrap();
+    let (dropped, mut rx) = line(json!([]));
+    let task = tokio::spawn(reattach(core.clone(), away(), dropped.clone()));
+    assert_eq!(asked(rx.recv().await.unwrap())["method"], "terminal.attach");
+    dropped.close();
+    task.await.unwrap();
+    assert_eq!(core.lock().relayed.len(), 1, "the next line brings it back");
+    let (slow, mut rx) = line(json!([]));
+    let task = tokio::spawn(reattach(core.clone(), away(), slow.clone()));
+    let late = asked(rx.recv().await.unwrap());
+    assert_eq!(asked(rx.recv().await.unwrap())["method"], "$/cancelRequest");
+    slow.take_reply(crate::rpc::response(late["id"].clone(), Ok(json!({"channel": 4}))));
+    let ended = rx.recv().await.unwrap();
+    let (channel, kind, _) = wire::decode_header(ended[..wire::HEADER].try_into().unwrap()).unwrap();
+    assert_eq!((channel, kind), (4, wire::CLOSE), "the late stream has no viewer");
+    let again = asked(rx.recv().await.unwrap());
+    slow.take_reply(crate::rpc::response(again["id"].clone(), Ok(json!({"channel": 5}))));
+    task.await.unwrap();
+    assert_eq!(core.lock().relayed[&(conn_key(&conn), 7)].there, 5);
+    assert!(conn.outbox().next_frame().is_none(), "the viewer heard of no end");
+    drop(core);
+    std::fs::remove_dir_all(root).unwrap();
+}

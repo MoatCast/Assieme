@@ -166,6 +166,11 @@ fn a_note_from_another_machine_survives_a_core_restart() {
     touch(&s, "go");
     let saved = s.root.join("state/assieme-core/test/terminals.json");
     wait_until("its note saved here", || std::fs::read_to_string(&saved).unwrap().contains("exited (exit 3)"));
+    let peers = rohan.root.join("state/assieme-core/test/peers.json");
+    wait_until("the other core told that it arrived", || {
+        let peers: Value = serde_json::from_slice(&std::fs::read(&peers).unwrap()).unwrap();
+        peers.as_object().unwrap().values().all(|peer| peer["outbox"] == json!([]))
+    });
     note_survives_a_crash(&s, &mut parent);
 }
 

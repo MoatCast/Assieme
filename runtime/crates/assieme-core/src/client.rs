@@ -277,11 +277,21 @@ pub fn explain_closed(paths: &Paths, err: RpcError) -> RpcError {
 
 /// One plain-mode call. Returns the result, the core's error, or `unavailable`.
 pub fn call(stream: &Stream, method: &str, params: Value) -> Result<Value, RpcError> {
+    call_and_keep(stream, &mut BufReader::new(stream), method, params)
+}
+
+/// As `call`, for a caller that goes on reading: what came with the reply stays in `reader`.
+pub fn call_and_keep(
+    stream: &Stream,
+    reader: &mut impl BufRead,
+    method: &str,
+    params: Value,
+) -> Result<Value, RpcError> {
     let lost = |e: std::io::Error| unavailable(format!("lost the core: {e}"));
     let req = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
     (&*stream).write_all(format!("{req}\n").as_bytes()).map_err(lost)?;
     let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).map_err(lost)?;
+    reader.read_line(&mut line).map_err(lost)?;
     if line.is_empty() {
         return Err(unavailable(CLOSED.into()));
     }
@@ -298,4 +308,19 @@ pub fn terminal_id() -> Option<String> {
     let own_core = std::env::var_os("ASM_TERMINAL_SOCKET")
         .is_none_or(|s| Paths::from_env().is_ok_and(|p| p.socket.as_os_str() == s));
     std::env::var("ASM_TERMINAL_ID").ok().filter(|_| own_core)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_event_that_comes_with_the_reply_is_still_read() {
+        let (ours, theirs) = Stream::pair().unwrap();
+        (&theirs).write_all(b"{\"id\":1,\"result\":{\"seq\":7}}\n{\"method\":\"event\"}\n").unwrap();
+        let mut reader = BufReader::new(&ours);
+        assert_eq!(call_and_keep(&ours, &mut reader, "events.subscribe", json!({})).unwrap()["seq"], 7);
+        drop(theirs);
+        assert_eq!(reader.lines().map(Result::unwrap).collect::<Vec<_>>(), ["{\"method\":\"event\"}"]);
+    }
 }

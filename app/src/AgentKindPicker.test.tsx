@@ -67,6 +67,50 @@ test("the container line drops a failed check's error once a check succeeds, and
   }
 });
 
+/** Presses Download and build; `end` finishes it, between two of the line's checks. */
+const building = async () => {
+  let ended = false;
+  b.containerStatus.mockImplementation(async () => ({ tool: "docker", running: true, image_ready: ended }));
+  b.containerBuild.mockResolvedValue({ address: "setup-1" });
+  b.terminalState.mockResolvedValue("running");
+  const line = render(<ContainerLine agent="claude" pollMs={1000} />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Download and build" }));
+  await flush();
+  const end = async () => {
+    b.terminalState.mockImplementation(async () => { ended = true; return "finished"; });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  };
+  return { line, end };
+};
+
+test("a container build that ends between two checks counts as built, not as failed", async () => {
+  vi.useFakeTimers();
+  try {
+    const { end } = await building();
+    await end();
+    expect(screen.queryByText(/The build didn’t finish/)).toBeNull();
+    screen.getByText(/already on this Mac/);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a container build under way is still shown when its line opens again", async () => {
+  vi.useFakeTimers();
+  try {
+    const { line, end } = await building();
+    line.unmount();
+    render(<ContainerLine agent="claude" pollMs={1000} />);
+    await flush();
+    screen.getByText("Building the container…");
+    await end();
+    screen.getByText(/already on this Mac/);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("the Coding agent chip keeps its caret beside the label, whatever other sheets style", async () => { // bug 7
   const style = document.createElement("style");
   style.textContent = boardCss; // it stacks its fields in a column

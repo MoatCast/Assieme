@@ -78,6 +78,11 @@ fn working(t: &Terminal) -> bool {
     t.status.as_ref().is_some_and(|s| s.state == "working")
 }
 
+/// In a turn, or stopped in one by a question: what was typed into it meanwhile is still in its queue.
+pub(crate) fn mid_turn(t: &Terminal) -> bool {
+    t.status.as_ref().is_some_and(|s| matches!(s.state.as_str(), "working" | "blocked"))
+}
+
 fn end_turn(t: &mut Terminal, was_working: bool) -> bool {
     let ended = was_working && !working(t);
     if ended {

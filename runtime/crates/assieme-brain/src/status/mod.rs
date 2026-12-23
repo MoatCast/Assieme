@@ -227,13 +227,16 @@ pub(crate) fn ago(seconds: f64) -> String {
     if m < 120 { format!("{m} min") } else { format!("{} h", m.div_euclid(60)) }
 }
 
-/// Turn raw turn state into the health state the owner reads.
+/// Turn raw turn state into the health state the owner reads. An agent's subagents are finished before it.
 fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
     static WAIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:asm|hc)\s+wait\b").unwrap());
     if agent.state != WORKING {
         return;
     }
     let age = agent.last.map_or(0.0, |l| secs(now, l));
+    // a helper at work writes to its own log, and its agent's stays silent meanwhile
+    let helper = agent.children.iter().filter(|c| c.state == WORKING).filter_map(|c| c.last).max();
+    let silent = helper.map_or(age, |h| age.min(secs(now, h)));
     let tool = agent.tool().cloned();
     match &tool {
         Some(Call { name, label, .. }) if ASK_TOOLS.contains(&name.as_str()) || label == "approval" => {
@@ -248,7 +251,7 @@ fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
             agent.ask_since = agent.last;
         }
         Some(Call { command, .. }) if WAIT.is_match(command) => agent.detail = "waiting".into(), // never "stuck" by silence
-        _ if age > stuck_after => {
+        _ if silent > stuck_after => {
             agent.state = STUCK.into();
             agent.detail = match &tool {
                 Some(Call { label, .. }) => format!("silent {}, last {label}", ago(age)),
@@ -433,10 +436,10 @@ pub fn collect(
 
     let stuck_after = crate::settings::threshold("quiet_minutes") * 60.0;
     for a in agents.iter_mut() {
-        finish(a, now, stuck_after);
         for c in a.children.iter_mut() {
             finish(c, now, stuck_after);
         }
+        finish(a, now, stuck_after);
     }
     for a in agents.iter_mut() {
         let busy = a.children.iter().filter(|c| c.state == WORKING || c.state == WAITING_ON_YOU).count();
@@ -816,6 +819,29 @@ mod collect_cache_tests {
         codex(root, "rollout-1.jsonl", &cwd, "th1", json!("cli"));
         let spawn = json!({"subagent": {"thread_spawn": {"parent_thread_id": "th1"}}});
         codex(root, "rollout-2.jsonl", &cwd, "th2", spawn);
+    }
+
+    /// Its helper runs in the foreground: its own log is silent until the helper is done.
+    #[test]
+    fn an_agent_waiting_for_a_working_helper_is_not_stuck() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().join("work");
+        let call = |min_ago: i64, name: &str| {
+            json!({"type": "assistant", "timestamp": at(min_ago), "message": {"content": [{"type": "tool_use",
+                   "id": "t1", "name": name, "input": {}}], "stop_reason": "tool_use"}})
+        };
+        let state = |helper: Value| {
+            write(&d.path().join("claude/-a-one/s1.jsonl"), &[user(&cwd), call(25, "Task")]);
+            write(&d.path().join("claude/-a-one/s1/subagents/agent-a.jsonl"), &[user(&cwd), helper]);
+            let a = run(d.path(), None).remove(0);
+            (a.state, a.detail)
+        };
+        assert_eq!(state(call(2, "Read")), (WORKING.into(), "running Task".into()));
+        let stuck = (STUCK.to_string(), "silent 25 min, last Task".to_string());
+        assert_eq!(state(call(15, "Read")), stuck, "the helper is silent too");
+        let mut ended = done();
+        ended["timestamp"] = json!(at(2));
+        assert_eq!(state(ended), stuck, "the helper is done, and the agent did not go on");
     }
 
     #[test]
