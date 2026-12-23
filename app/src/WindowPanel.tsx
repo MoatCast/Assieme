@@ -5,6 +5,7 @@ import type { Selection } from "./AgentList";
 import AgentPanel from "./AgentPanel";
 import Board from "./Board";
 import Findings from "./Findings";
+import { FindingsLine } from "./ResultCard";
 import { heldFor } from "./FixRow";
 import { clock, dayKey, errorText } from "./format";
 import { shortPath } from "./ProjectStep";
@@ -83,6 +84,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
             <Key kind="primary" onClick={() => { setFailure(""); void teamStartAgain(team).then(refresh, failed); }}>Start again</Key>
             <Key onClick={() => onSelect({ kind: "view", view: "activity" })}>Open Activity</Key>
           </div>
+          {findings && <FindingsLine all={findings.findings} onOpen={() => onSelect({ kind: "findings", finding: null })} />}
           {/* the stop sheet promised their work stays in their copies, ready to review */}
           <ReadyToReview title="Ready to review" rows={waiting.filter((w) => w.team === team)} onReview={onReview} />
         </div>

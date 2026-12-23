@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { failedStart, listModel, type Group, type Row } from "./listModel";
+import { failedStart, isGroup, listModel, teamFinished, type Group, type Row } from "./listModel";
+import { finding, FOUR } from "./test/fixtures/findings";
 import { MAP, Q, fixRow, pane, starting, waitingFor } from "./test/fixtures/window";
 
 const AT_1426 = new Date(2026, 10, 20, 14, 26);
@@ -371,4 +372,31 @@ test("a fix that asks first needs you, also while the agent works or rests", () 
   const m = model(MAP({ panes: [pane("dev", { fix, asks_fix: true }), pane("lead", { fix })] }), [], [], {});
   expect(m.needs.map((r) => [r.role, r.line])).toEqual([["dev", "dev: git push refused 2 times"]]);
   expect(m.verdict).toBe("1 agent needs you");
+});
+
+test("a finished team's list says who found and who confirmed the open findings", () => {
+  const map = MAP({ panes: [pane("builder", { state: "idle" }), pane("reviewer", { state: "idle" })] });
+  const found = [...FOUR, finding({ id: 9, state: "ignored" })];
+  const wide = listModel(map, [], [], {}, AT_1426, found);
+  expect(wide.done.map((r) => !isGroup(r) && r.line)).toEqual(["4 findings ›", "Confirmed 3 findings ›"]);
+  expect(wide.counts).toBe("2 finished · 4 findings");
+  expect(teamFinished(wide)).toBe(true);
+  const narrow = listModel(map, [], [], {}, AT_1426, found, true);
+  expect(narrow.done.map((r) => !isGroup(r) && r.line)).toEqual(["4 findings ›", "Confirmed 3 ›"]);
+});
+
+test("an agent with changes to review keeps that line", () => {
+  const map = MAP({ panes: [pane("builder", { state: "idle" })] });
+  const m = listModel(map, [waitingFor("builder", 3)], [], {}, AT_1426, FOUR);
+  expect(m.done.map((r) => !isGroup(r) && r.line)).toEqual(["3 changes to review ›"]);
+  expect(m.counts).toBe("1 finished · 1 to review · 4 findings");
+});
+
+test("a team is finished once one agent has finished and none works, needs you, starts or waits", () => {
+  const of = (...panes: ReturnType<typeof pane>[]) => teamFinished(model(MAP({ panes }), [], [], {}));
+  expect(of(pane("builder", { state: "idle" }))).toBe(true);
+  expect(of(pane("builder", { state: "idle" }), pane("reviewer"))).toBe(false);
+  expect(of(pane("builder", { state: "idle" }), pane("reviewer", { state: "asking" }))).toBe(false);
+  expect(of(pane("builder", { state: "idle" }), pane("reviewer", { state: "at-limit" }))).toBe(false);
+  expect(of(pane("builder", { state: "exited" }))).toBe(false); // stopped, not finished
 });

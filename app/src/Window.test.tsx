@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Pane, TeamMap } from "./bridge";
 import { dayKey } from "./format";
+import { FOUR } from "./test/fixtures/findings";
 import { MAP, Q, fixRow, pane, starting } from "./test/fixtures/window";
 import { b } from "./test/bridgeMock";
 
@@ -760,4 +761,36 @@ test("at 750 × 800 (Paper's narrow window): a 264 px list, long names end in �
     style.remove();
     Object.assign(window, { innerWidth: width, innerHeight: height });
   }
+});
+
+const FINISHED = MAP({ panes: [pane("builder", { state: "idle" }), pane("reviewer", { state: "idle" })], open_tasks: 1, own_task_open: true,
+  fixes_today: { fixed: 2, checking: 0 } });
+const viewCount = (name: string) => screen.getByRole("button", { name: new RegExp(name) }).querySelector(".view-count")?.textContent;
+
+test("a finished team: findings in the list and in Team overview's count, and its own task off the Board's", async () => {
+  b.findingsList.mockResolvedValue({ findings: FOUR, files_changed: false });
+  await show(FINISHED);
+  expect(screen.getByText("4 findings ›")).toBeInTheDocument();
+  expect(screen.getByText("Confirmed 3 findings ›")).toBeInTheDocument();
+  expect(viewCount("Team overview")).toBe("4 findings");
+  expect(viewCount("Board")).toBe("No open tasks");
+});
+
+test("without open findings Team overview's count stays the fixes, and a running team keeps its task", async () => {
+  b.findingsList.mockResolvedValue({ findings: [], files_changed: false });
+  await show(MAP({ ...FINISHED, panes: [pane("builder"), pane("reviewer", { state: "idle" })] }));
+  expect(viewCount("Team overview")).toBe("2 fixed today");
+  expect(viewCount("Board")).toBe("1 open task");
+});
+
+test("a stopped team's screen has the findings line, which opens Findings; Team overview goes back", async () => {
+  b.findingsList.mockResolvedValue({ findings: FOUR, files_changed: false });
+  b.findingStep.mockResolvedValue(null);
+  await show(MAP({ stopped: true, panes: [pane("builder", { state: "exited" })] }));
+  fireEvent.click(screen.getByRole("button", { name: "View all findings ›" }));
+  await flush();
+  expect(screen.getByRole("heading", { level: 2, name: "4 findings" })).toBeInTheDocument();
+  expect(selectedRow()?.textContent).toContain("Team overview");
+  fireEvent.click(screen.getByRole("button", { name: "‹ Team overview" }));
+  expect(screen.getByRole("button", { name: "View all findings ›" })).toBeInTheDocument();
 });

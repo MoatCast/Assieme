@@ -1,6 +1,7 @@
 // The list's rules (spec "The list", "Which state goes where"): which agent sits under Needs you, Working or Done, in
 // what words, and the three-line heading. Pure, so every rule is a unit test; AgentList only draws what this returns.
-import type { ActivityRow, Pane, ReviewWaiting, StartCause, Starting, TeamMap, WaitFor } from "./bridge";
+import type { ActivityRow, Pane, ReviewWaiting, StartCause, Starting, TeamFinding, TeamMap, WaitFor } from "./bridge";
+import { isOpen } from "./findingText";
 import { kindName } from "./kinds";
 import { mergeOrder, shares, type Change, type Step } from "./mergeOrder";
 import { clock, dayKey, lowerFirst, plural } from "./format";
@@ -88,8 +89,21 @@ export function failedStart(starting: Starting[], team: string, role: string, pa
   return null;
 }
 
+const finishedRows = (done: (Row | Group)[]) => done.flatMap((x) => (isGroup(x) ? x.rows : [x])).filter((r) => r.pose !== "exited");
+
+/** At least one agent has finished, and none works, needs you, starts or waits. */
+export const teamFinished = (m: ListModel) => !m.stopped && !m.starting && !m.failed && !m.needs.length && !m.working.length && finishedRows(m.done).length > 0;
+
 export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Starting[], fixedRecently: Record<string, string>,
-  now: Date = new Date()): ListModel {
+  now: Date = new Date(), findings: TeamFinding[] = [], narrow = false): ListModel {
+  const openFindings = findings.filter(isOpen);
+  /** A finished agent's part in the open findings: what it found, else what it confirmed. */
+  const findingsLine = (role: string) => {
+    const found = openFindings.filter((f) => f.by === role).length;
+    if (found) return `${plural(found, "finding")} ›`;
+    const confirmed = openFindings.filter((f) => f.checks.some((c) => c.by === role && c.result === "confirmed")).length;
+    return confirmed ? `Confirmed ${narrow ? confirmed : plural(confirmed, "finding")} ›` : null;
+  };
   const stale = !!map.unreachable;
   const checking = new Map<string, ActivityRow>();
   for (const r of map.done) if (r.agent && r.outcome === "checking" && !checking.has(r.agent)) checking.set(r.agent, r);
@@ -191,9 +205,10 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
         working.push(row(p.role, "working", lead?.line ?? `Waiting for ${parent}`, lead?.tone ?? "mute", "working", { pose: "idle", spinner: false }));
         continue;
       }
-      const r = n ? reviewRow(p.role, n) : { line: plain(p.detail || "Finished") };
+      const found = n ? null : findingsLine(p.role);
+      const r = n ? reviewRow(p.role, n) : { line: found ?? plain(p.detail || "Finished") };
       // a fix's line leads while it is fresh; the review's facts come back after it
-      done.push(row(p.role, "done", lead?.line ?? r.line, lead?.tone ?? (n ? "ink" : "mute"), "done",
+      done.push(row(p.role, "done", lead?.line ?? r.line, lead?.tone ?? (n || found ? "ink" : "mute"), "done",
         { ...(lead ? {} : r), at: r.at, review: n || null }));
     }
   }
@@ -221,10 +236,13 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const n = needs.length;
   const verdict = teamFailed ? "The team didn’t start" : stopped ? "The team has stopped" : startingNow ? "Starting your team"
     : n === 0 ? "No agent needs you" : n === 1 ? "1 agent needs you" : `${n} agents need you`;
+  // a finished team with open findings: "2 finished · 4 findings"
+  const finishedTeam = openFindings.length > 0 && !stopped && !startingNow && !teamFailed && !n && !working.length ? finishedRows(done).length : 0;
   const counts = teamFailed ? `${plural(notStarted.length, "agent")} not started` : stopped
     ? [map.run && ran(map.run.minutes), map.run && `Assieme fixed ${plural(map.run.fixed, "problem")}`,
        map.run?.tasks_done && plural(map.run.tasks_done, "task") + " done"].filter(Boolean).join(" · ")  // no "0 tasks done" beside finished work
     : startingNow ? ""
+    : finishedTeam ? [`${finishedTeam} finished`, toReview && `${toReview} to review`, plural(openFindings.length, "finding")].filter(Boolean).join(" · ")
     : [busyNow && `${busyNow} working`, resting && `${resting} waiting`, limited && `${limited} waiting for a limit`, toReview && `${toReview} to review`]
       .filter(Boolean).join(" · ");
   const at = clock(now);
