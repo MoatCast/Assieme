@@ -6,7 +6,8 @@ use crate::server::{Method, on_all};
 use crate::team::{BRIEFED, ROLE, TEAM};
 use crate::util::text;
 use crate::{
-    brief, bringover, budget, codexhooks, fixes, herdr, live, musicians, newteam, preset, quiet, reports, settings,
+    brief, bringover, budget, codexhooks, findings, fixes, herdr, live, musicians, newteam, preset, quiet, reports,
+    settings,
 };
 use serde_json::json;
 
@@ -289,6 +290,26 @@ impl Tools {
         let (name, me, _) = self.me(address)?;
         brief::add(&name, &me, question, answer, &[], "agent", None)?;
         Ok(json!({"ok": true, "detail": "Saved in the team brief."}))
+    }
+
+    fn finding_report(&self, address: &str, p: &Value) -> R {
+        let (name, me, info) = self.me(address)?;
+        // a teammate that stopped has a copy too
+        let rows = self.rt.list(&BTreeMap::from([(TEAM.to_string(), name.clone())]), true).unwrap_or_default();
+        let copies: Vec<&str> = std::iter::once(&info).chain(&rows).filter_map(|r| r["cwd"].as_str()).collect();
+        let f = findings::report(&name, &me, &copies, p, None)?;
+        Ok(json!({"ok": true, "finding": f["id"], "file": f["file"], "line": f["line"]}))
+    }
+
+    fn findings(&self, address: &str) -> R {
+        let (name, me, _) = self.me(address)?;
+        Ok(json!({"team": name, "you": me, "findings": findings::listed(&name)}))
+    }
+
+    fn finding_check(&self, address: &str, p: &Value) -> R {
+        let (name, me, _) = self.me(address)?;
+        findings::check(&name, &me, p, None)?;
+        Ok(json!({"ok": true, "detail": "Recorded."}))
     }
 
     // --- reading -----------------------------------------------------------------------------------------
@@ -888,7 +909,7 @@ impl Tools {
     }
 
     pub fn handlers(this: Arc<Tools>) -> Handlers {
-        let table: [(&'static str, Method<Tools>); 26] = [
+        let table: [(&'static str, Method<Tools>); 29] = [
             ("mcp.teammates", |t, p| t.teammates(text(p, "address"))),
             ("mcp.message", |t, p| t.message(text(p, "address"), text(p, "to"), text(p, "text"))),
             ("mcp.report", |t, p| t.report(text(p, "address"), text(p, "state"), text(p, "note"))),
@@ -928,6 +949,9 @@ impl Tools {
             ("mcp.record_decision", |t, p| {
                 t.record_decision(text(p, "address"), text(p, "question"), text(p, "answer"))
             }),
+            ("mcp.finding_report", |t, p| t.finding_report(text(p, "address"), p)),
+            ("mcp.findings", |t, p| t.findings(text(p, "address"))),
+            ("mcp.finding_check", |t, p| t.finding_check(text(p, "address"), p)),
             ("brief.get", |_, p| Ok(brief::load(text(p, "team")))),
             ("brief.save", |_, p| brief::save(text(p, "team"), p["goal"].as_str(), p["rules"].as_str())),
         ];
@@ -1298,6 +1322,31 @@ pub(crate) mod tests {
             crate::tasks::add("crew", title, Some("a"), "you", None).unwrap();
         }
         assert_eq!(crate::tasks::finishing("crew", "a", Some(later)), None, "two cards: neither is named");
+    }
+
+    /// The caller's name and the copies come from its terminal and its team's, never from the call.
+    #[test]
+    fn findings_go_through_the_tools() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = asking();
+        let handlers = Tools::handlers(Arc::new(tools));
+        let call = |name: &str, p: Value| {
+            let (_, f) = handlers.iter().find(|(n, _)| *n == name).unwrap();
+            f(p, &crate::server::Call { by: crate::server::By::You })
+        };
+        let p = json!({"address": "t3", "by": "x", "title": "No title", "priority": "low", "file": "README", "line": 1, "explanation": "Why."});
+        assert_eq!(call("mcp.finding_report", p).unwrap()["finding"], 1);
+        let checked = json!({"address": "t3", "finding": 1, "result": "confirmed", "evidence": "I looked."});
+        assert!(call("mcp.finding_check", checked.clone()).unwrap_err().message.starts_with("You found it."));
+        core.answer("terminal.get", json!({"address": "t2", "labels": {"assieme.team": "crew", "assieme.role": "b"}}));
+        call("mcp.finding_check", checked).unwrap();
+        let got = call("mcp.findings", json!({"address": "t2"})).unwrap();
+        let f = &got["findings"][0];
+        let keys: Vec<&str> = f.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys.len(), 8, "{keys:?}");
+        assert_eq!((&f["by"], &f["file"], &f["state"]), (&json!("a"), &json!("README"), &json!("open")));
+        assert_eq!((&f["checks"][0]["by"], &f["checks"][0]["result"]), (&json!("b"), &json!("confirmed")));
+        assert_eq!(crate::findings::all("crew")[0]["code"]["lines"], json!(["hello"]));
     }
 
     #[test]

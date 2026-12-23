@@ -272,6 +272,29 @@ struct SetTask {
     #[serde(default)]
     waiting_for_person: bool,
 }
+// Every field is optional here, so a call that lacks one gets the brain's own sentence, not the client's schema error.
+#[derive(Deserialize, JsonSchema, Serialize)]
+struct ReportFinding {
+    /// The problem in a few plain words, up to 115 characters.
+    title: Option<String>,
+    /// high, medium or low.
+    priority: Option<String>,
+    /// The file's path in the project.
+    file: Option<String>,
+    /// The line number the problem starts on, from 1.
+    line: Option<i64>,
+    /// What goes wrong and when, up to 500 characters.
+    explanation: Option<String>,
+}
+#[derive(Deserialize, JsonSchema, Serialize)]
+struct CheckFinding {
+    /// The finding's number from list_findings.
+    finding: Option<i64>,
+    /// confirmed, not_reproduced, fixed or not_fixed.
+    result: Option<String>,
+    /// What you ran and what you saw, up to 300 characters.
+    evidence: Option<String>,
+}
 #[derive(Deserialize, JsonSchema)]
 struct Filter {
     #[serde(default)]
@@ -622,6 +645,24 @@ impl Server {
         let params =
             json!({"task": p.task, "status": p.status, "note": p.note, "waiting_for_person": p.waiting_for_person});
         done(self.call("mcp.task_set", self.mine(params)))
+    }
+
+    /// Report a problem you found, one call for each problem: the person reads it in Findings. Every field is needed. Look at list_findings first: a problem that is already there gets check_finding instead.
+    #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
+    fn report_finding(&self, Parameters(p): Parameters<ReportFinding>) -> CallToolResult {
+        done(self.call("mcp.finding_report", self.mine(json!(p))))
+    }
+
+    /// The problems your team reported: each one's number, title, priority, place, who found it, its checks and whether it is open or fixed.
+    #[tool(annotations(read_only_hint = true, open_world_hint = false))]
+    fn list_findings(&self) -> CallToolResult {
+        done(self.call("mcp.findings", self.mine(json!({}))))
+    }
+
+    /// Record what you saw when you tried a finding yourself, by its number from list_findings. `confirmed` or `not_reproduced` for a teammate's finding; `fixed` or `not_fixed` when you checked a fix. Every field is needed.
+    #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
+    fn check_finding(&self, Parameters(p): Parameters<CheckFinding>) -> CallToolResult {
+        done(self.call("mcp.finding_check", self.mine(json!(p))))
     }
 }
 

@@ -40,6 +40,9 @@ pub const AGENT_TOOLS: &[&str] = &[
     "list_tasks",
     "add_task",
     "set_task",
+    "report_finding",
+    "list_findings",
+    "check_finding",
 ];
 /// Modes where Claude Code approves without showing the person a prompt (checked 17 December 2026).
 const NO_PERSON: [&str; 2] = ["bypassPermissions", "dontAsk"];

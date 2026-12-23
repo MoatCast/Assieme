@@ -1,12 +1,12 @@
 //! The team tools' way in for agents in containers. A container on a Mac can't open the brain's Unix socket, so the
-//! brain also listens on 127.0.0.1 for the eight calls an agent's tools make. Each container agent gets its own ticket,
+//! brain also listens on 127.0.0.1 for the eleven calls an agent's tools make. Each container agent gets its own ticket,
 //! which stands for its terminal: the call is made as that agent, whatever address it sends.
 use crate::prelude::*;
 use crate::util::lock;
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
 
-pub const METHODS: [&str; 8] = [
+pub const METHODS: [&str; 11] = [
     "mcp.teammates",
     "mcp.message",
     "mcp.report",
@@ -15,6 +15,9 @@ pub const METHODS: [&str; 8] = [
     "mcp.tasks",
     "mcp.task_add",
     "mcp.task_set",
+    "mcp.finding_report",
+    "mcp.findings",
+    "mcp.finding_check",
 ];
 static LOCK: Mutex<()> = Mutex::new(());
 

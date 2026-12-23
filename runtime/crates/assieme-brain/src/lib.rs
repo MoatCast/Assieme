@@ -31,6 +31,7 @@ pub mod comeback;
 pub mod connect;
 pub mod container;
 pub mod detect;
+pub mod findings;
 pub mod fixes;
 pub mod gate;
 pub mod herdr;
