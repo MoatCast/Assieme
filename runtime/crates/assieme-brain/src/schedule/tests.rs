@@ -199,3 +199,16 @@ fn a_run_gets_the_limits_its_schedule_shows() {
     let row = load().remove(0);
     assert_eq!((&row["preset_label"], &row["who"]), (&json!("One agent"), &s["who"]), "{row}");
 }
+
+/// A run none of whose agents could start says so, with the reason, and not that its work waits in Review.
+#[test]
+fn a_run_whose_agents_all_failed_to_start_says_why() {
+    let _env = lock(&testkit::ENV);
+    let failed = json!({"team": "no-start", "done": true, "error": null,
+                        "roles": [{"role": "dev", "state": "failed", "detail": "The folder is gone."}]});
+    let (_tmp, core, sched) = scheduler_on_a_silent_core("no-start", vec![failed]);
+    core.answer("terminal.list", json!({"terminals": []}));
+    sched.tick();
+    let last = &load()[0]["last"];
+    assert_eq!((&last["result"], &last["detail"]), (&json!("failed"), &json!("dev failed: The folder is gone.")));
+}

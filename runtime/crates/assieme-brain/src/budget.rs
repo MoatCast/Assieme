@@ -278,6 +278,23 @@ pub fn check(
         .filter_map(|p| Some((p["role"].as_str()?, p)))
         .collect();
     let mut out = vec![];
+    let _one = lock(&LOCK);
+    let mut b = get(team);
+    let before = b.clone();
+    // A live team always has panes, so none means the view could not be built: keep the pauses.
+    if !here.is_empty() {
+        b.paused.retain(|_, e| {
+            // an agent that has gone is no longer paused, unless it may return
+            e.roles.retain(|r, x| {
+                let stays = here.contains_key(r.as_str()) || crate::comeback::holds(team, r, now.as_millisecond());
+                if !stays && !x.notes.is_empty() {
+                    out.push(crate::fixes::dropped(team, r, x.notes.len(), now, log));
+                }
+                stays
+            });
+            !e.roles.is_empty()
+        });
+    }
     let mut say = |action: &str, who: &str, title: &str, reason: &str| {
         out.push(live::record(Record {
             action,
@@ -292,18 +309,6 @@ pub fn check(
         }));
         announce.iter().for_each(|f| f(title, reason));
     };
-    let _one = lock(&LOCK);
-    let mut b = get(team);
-    let before = b.clone();
-    // A live team always has panes, so none means the view could not be built: keep the pauses.
-    if !here.is_empty() {
-        b.paused.retain(|_, e| {
-            // an agent that has gone is no longer paused, unless it may return
-            e.roles
-                .retain(|r, _| here.contains_key(r.as_str()) || crate::comeback::holds(team, r, now.as_millisecond()));
-            !e.roles.is_empty()
-        });
-    }
     let under = |b: &Rec, s: &str| b.allowed(s, &today).is_none_or(|a| used_by(s, &used, total) < a);
     new_day(team, &mut b, &here, &under, rt, now, log);
     for (kind, lim) in built["limits"].as_object().into_iter().flatten() {

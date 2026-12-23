@@ -16,7 +16,7 @@ import "./Sheets.css";
 import "./AgentWindow.css";
 
 export default function AgentWindow({ team, agent }: { team: string; agent: string }) {
-  const { map, waiting, offline, refresh } = useTeamMap(team, 5000);
+  const { map, waiting, offline, error, refresh } = useTeamMap(team, 5000);
   // A failed start is only in the snapshot, as in Shell.
   const [starting, setStarting] = useState<Starting[] | null>(null);
   usePoll(async (live) => {
@@ -29,7 +29,7 @@ export default function AgentWindow({ team, agent }: { team: string; agent: stri
   // until the first answers (after a restart the service takes a few seconds): say so, not a blank window
   if (!map || starting === null) return (
     <div className="agent-window" data-tauri-drag-region>
-      {offline ? <Offline team /> : <p className="panel-loading" role="status"><Spinner label={null} />Opening {agent}…</p>}
+      {offline ? <Offline team /> : error ? <p className="panel-loading" role="alert">{agent} could not be opened: {error}</p> : <p className="panel-loading" role="status"><Spinner label={null} />Opening {agent}…</p>}
     </div>
   );
   const pane = map.panes.find((p) => p.role === agent);

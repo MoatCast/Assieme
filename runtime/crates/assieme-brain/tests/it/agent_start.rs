@@ -662,3 +662,26 @@ fn activity_offers_stop_only_on_an_added_agent_that_still_runs() {
     let gone = Runtime::new("t", Some(k.t.0.join("gone.sock")));
     assert_eq!(assieme_brain::activity::without_stopped(rows.clone(), &gone), rows, "no answer changes no row");
 }
+
+/// What the team's setup script writes in the copies this start made doesn't stop the start; the same files found in
+/// a copy at a later start could be anyone's, so that start is refused.
+#[test]
+fn a_setup_script_that_writes_a_file_does_not_stop_the_start() {
+    let k = kit("", &[]);
+    let (core, rt) = core(&k, vec![], "");
+    let starter = Starter::new(rt, k.teams.clone(), Box::new(BTreeSet::new));
+    let project = k.t.0.join("proj");
+    let roles = [json!({"name": "builder", "agent": "claude", "job": "builds", "brief": "Build."})];
+    let scripts = [("setup".to_string(), "echo made > made.txt".to_string())].into();
+    let start = || {
+        let project = project.to_str().unwrap();
+        starter.start(project, "", &roles, &json!({}), Some("fresh"), Some(&scripts), &["setup".into()])
+    };
+    start().unwrap();
+    testkit::wait_until("the start", Duration::from_secs(20), || starter.records()[0]["done"] == true);
+    let rec = starter.records()[0].clone();
+    assert_eq!((&rec["error"], core.calls("terminal.run").len()), (&Value::Null, 1), "{rec}");
+    assert!(project.join(".assieme/worktrees/builder/made.txt").is_file());
+    let again = start().unwrap_err();
+    assert!(again.message.contains("builder's copy has changes that aren't saved yet"), "{}", again.message);
+}

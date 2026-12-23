@@ -4,7 +4,7 @@
 //! same clean environment as the live preview.
 use crate::prelude::*;
 use regex::Regex;
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -76,14 +76,6 @@ fn tail(bytes: &[u8]) -> String {
     text.chars().skip(n.saturating_sub(KEPT_CHARS)).collect()
 }
 
-fn drain(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut buf = vec![];
-        let _ = r.read_to_end(&mut buf);
-        buf
-    })
-}
-
 /// `run` with the base environment given: the line, rewritten, run with /bin/sh in `folder`.
 pub fn run_in(
     base: BTreeMap<String, String>,
@@ -101,21 +93,26 @@ pub fn run_in(
         vars.insert("PORT".into(), p.to_string());
     }
     let result = |ok: bool, output: String| serde_json::json!({"ok": ok, "output": output});
-    let spawned = Command::new("/bin/sh")
-        .args(["-c", &line])
-        .current_dir(folder)
-        .env_clear()
-        .envs(vars)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0) // so a timeout stops what the script started too
-        .spawn();
-    let mut child = match spawned {
+    // Output goes to a file, not a pipe: a program the script leaves running would hold a pipe open, and the start or
+    // merge that waits for the script with it.
+    // shortcut: that program's later output stays in the unnamed file until it ends, cap it if one ever fills the disk
+    let spawned = tempfile::tempfile().and_then(|out| {
+        let child = Command::new("/bin/sh")
+            .args(["-c", &line])
+            .current_dir(folder)
+            .env_clear()
+            .envs(vars)
+            .stdin(Stdio::null())
+            .stdout(out.try_clone()?)
+            .stderr(out.try_clone()?)
+            .process_group(0) // so a timeout stops what the script started too
+            .spawn()?;
+        Ok((child, out))
+    });
+    let (mut child, mut out) = match spawned {
         Ok(c) => c,
         Err(e) => return result(false, e.to_string()),
     };
-    let (out, err) = (drain(child.stdout.take().expect("piped")), drain(child.stderr.take().expect("piped")));
     let deadline = Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
     let status = loop {
         match child.try_wait() {
@@ -129,11 +126,10 @@ pub fn run_in(
         // SAFETY: killpg on the group this function made for the child; no memory is touched.
         unsafe { libc::killpg(child.id() as i32, libc::SIGKILL) };
         let _ = child.wait();
-        let _ = (out.join(), err.join());
         return result(false, format!("It took longer than {timeout} seconds, so it was stopped."));
     };
-    let mut all = out.join().unwrap_or_default();
-    all.extend(err.join().unwrap_or_default());
+    let mut all = vec![];
+    let _ = out.rewind().and_then(|()| out.read_to_end(&mut all));
     result(status.success(), tail(&all))
 }
 
@@ -163,6 +159,19 @@ mod tests {
         );
         let long = sh("i=0; while [ $i -lt 5000 ]; do printf x; i=$((i+1)); done; printf END", dir.path(), None, 10.0);
         assert!(long["output"].as_str().unwrap().len() == 4000 && long["output"].as_str().unwrap().ends_with("xEND"));
+    }
+
+    #[test]
+    fn a_program_the_script_leaves_running_does_not_hold_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let started = Instant::now();
+        let got = sh("sleep 20 & echo $! ready", dir.path(), None, 15.0);
+        assert!(started.elapsed() < Duration::from_secs(10), "it waited for the program");
+        let output = got["output"].as_str().unwrap();
+        assert!(got["ok"] == true && output.ends_with(" ready\n"), "{got}");
+        let pid = output.split(' ').next().unwrap().parse().unwrap();
+        // SAFETY: the process this test's own script started.
+        assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0, "the program was left running");
     }
 
     #[test]

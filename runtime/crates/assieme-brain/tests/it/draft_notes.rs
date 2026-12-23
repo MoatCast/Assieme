@@ -325,7 +325,7 @@ fn asm_on_path(t: &testkit::Temp, code: i32) -> impl Fn() -> String + use<> {
     let (bin, calls) = (t.0.join("bin"), t.0.join("calls"));
     std::fs::create_dir_all(&bin).unwrap();
     let script = format!(
-        "#!/bin/sh\necho \"$@\" >> {}\n[ \"$1\" = get ] && echo '{{\"cwd\": \"/w/shop\"}}'\n[ \"$1\" = send ] && exit {code}\nexit 0\n",
+        "#!/bin/sh\necho \"$@\" >> {}\n[ \"$1\" = get ] && echo '{{\"cwd\": \"/w/shop\", \"labels\": {{\"assieme.team\": \"shop\", \"assieme.role\": \"planner\"}}}}'\n[ \"$1\" = send ] && exit {code}\nexit 0\n",
         calls.display()
     );
     std::fs::write(bin.join("asm"), script).unwrap();
@@ -337,7 +337,7 @@ fn asm_on_path(t: &testkit::Temp, code: i32) -> impl Fn() -> String + use<> {
 /// A note of a quiet pair for `to`, its wait of 20 minutes over.
 fn quiet_note(to: &str, text: &str) {
     let long_ago = Timestamp::now() - SignedDuration::from_mins(30);
-    quiet::hold_note(to, "/w/shop", text, Some("t"), None, Some(long_ago), "builder-1", "/w/builder");
+    quiet::hold_note(to, "/w/shop", text, Some("t"), None, Some(long_ago), "builder-1", "/w/builder").unwrap();
 }
 
 #[test]
@@ -349,6 +349,66 @@ fn a_quiet_batch_that_meets_text_stays() {
     assert!(round().is_empty());
     assert!(calls().contains("send t7"), "{}", calls());
     assert_eq!(texts(&file()), ["one", "two"]);
+}
+
+/// `planner` paused in this file of the state folder; the messages its pause keeps.
+fn paused_in(file: &str) -> impl Fn() -> Value + use<> {
+    let file = quiet::path(&[file]);
+    let pause = json!({"at": "2026-12-17T10:00:00Z", "address": "t7", "stopped": true, "notes": []});
+    let (state, at) = if file.ends_with("budgets.json") {
+        let roles = json!({"at": "2026-12-17T10:00:00Z", "roles": {"planner": pause}});
+        (json!({"shop": {"limits": {"*": 1}, "paused": {"*": roles}}}), "/shop/paused/*/roles/planner/notes")
+    } else {
+        (json!({"paused": {"shop/planner": pause}}), "/paused/shop~1planner/notes")
+    };
+    quiet::write_json(&file, &state).unwrap();
+    move || quiet::read_json(&file, json!({})).pointer(at).cloned().unwrap_or_default()
+}
+
+/// Delivered, they would start the work that the pause stopped.
+#[test]
+fn quiet_notes_for_a_paused_agent_wait_in_its_pause() {
+    for pause in ["budgets.json", "fixes.json"] {
+        let w = world();
+        prompt_empty(&w.core);
+        let calls = asm_on_path(&w.t, 0);
+        let kept = paused_in(pause);
+        quiet_note("t7", "one");
+        quiet_note("t7", "two");
+        assert!(round().is_empty(), "{pause}");
+        assert!(!calls().contains("send"), "{pause}: {}", calls());
+        let notes = kept();
+        assert_eq!(texts(notes.as_array().unwrap()), ["one", "two"], "{pause}");
+        assert_eq!((&notes[0]["from"], file().len()), (&json!("builder-1"), 0), "{pause}");
+    }
+}
+
+#[test]
+fn send_now_leaves_quiet_notes_with_the_pause() {
+    let w = world();
+    prompt_empty(&w.core);
+    let _calls = asm_on_path(&w.t, 0);
+    let kept = paused_in("fixes.json");
+    quiet_note("t7", "one");
+    let paused = "`planner` is paused. It gets its messages when it carries on.".to_string();
+    assert_eq!(deliver_now(&w.rt), (0, None, paused));
+    assert!(w.sent().is_empty());
+    assert_eq!((texts(kept().as_array().unwrap()), file().len()), (vec!["one"], 0));
+}
+
+/// Undo of an answer while it is typed in: it can't be taken back any more.
+#[test]
+fn a_message_being_typed_is_not_taken_back() {
+    let w = world();
+    let Went::Held(id) = quiet::send_or_hold(&w.rt, "t7", "Use Postgres", &APP).unwrap() else { panic!("not held") };
+    prompt_empty(&w.core);
+    let (tx, taken) = std::sync::mpsc::channel();
+    w.core.answer_each("terminal.send", move |_, _| {
+        tx.send(quiet::take_back(&id)).unwrap();
+        json!({})
+    });
+    assert_eq!(round().len(), 1);
+    assert!(!taken.recv().unwrap());
 }
 
 #[test]

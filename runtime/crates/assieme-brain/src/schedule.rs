@@ -368,7 +368,7 @@ impl Scheduler {
         let roles = rec["roles"].as_array().cloned().unwrap_or_default();
         let bad: Vec<String> = roles
             .iter()
-            .filter(|r| matches!(r["state"].as_str(), Some("exited" | "not-reporting" | "needs-you")))
+            .filter(|r| matches!(r["state"].as_str(), Some("failed" | "exited" | "not-reporting" | "needs-you")))
             .map(|r| match r["detail"].as_str().map(str::trim).filter(|d| !d.is_empty()) {
                 Some(d) => format!("{} {}: {d}", text(r, "role"), text(r, "state")),
                 None => format!("{} {}", text(r, "role"), text(r, "state")),

@@ -6,6 +6,7 @@
   box-shadow: inset 0 0 0 1px var(--color-assieme-border); color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .overview-notice b { color: var(--color-text); font-weight: 600; }
 .overview-notice .ui-text-action.soft { color: var(--color-text-soft); text-decoration: none; }
+.overview-notice .overview-error { display: block; color: var(--color-needs-you-text); }
 .overview-head { flex-shrink: 0; padding: var(--spacing-4) var(--spacing-7) var(--spacing-3); border-bottom: 1px solid var(--color-border); }
 /* no rule between the task and its result */
 .overview-head:has(+ .result) { padding-bottom: var(--spacing-4); border-bottom: 0; }

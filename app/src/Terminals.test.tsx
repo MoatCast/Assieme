@@ -297,3 +297,19 @@ test("number keys answer the first question, never a permission request", async 
   await flush();
   expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "planner", fix: "f-planner", button: "y" }]]);
 });
+
+test("an old error leaves the tile when its agent moves on, so finished work can be reviewed", async () => {
+  await show();
+  b.paneAct.mockRejectedValue(new Error("That terminal is gone."));
+  const tile = () => within(screen.getByTestId("pane-builder-3"));
+  fireEvent.click(tile().getByRole("button", { name: "Ask it to try another way" }));
+  await flush();
+  await act(async () => { vi.advanceTimersByTime(3000); });
+  expect(tile().getByText("That terminal is gone.")).toBeInTheDocument(); // still stuck: it stays
+  b.reviewWaiting.mockResolvedValue([{ team: "shop", project: "/p", role: "builder-3", branch: "b", ahead: 2 }]);
+  b.teamView.mockResolvedValue({ ...VIEW, panes: VIEW.panes.map((p) => (p.role === "builder-3" ? { ...p, state: "idle", detail: "", fix: null } : p)) });
+  await act(async () => { vi.advanceTimersByTime(3000); });
+  await flush();
+  expect(tile().queryByText("That terminal is gone.")).toBeNull();
+  expect(tile().getByRole("button", { name: "Review changes" })).toBeInTheDocument();
+});

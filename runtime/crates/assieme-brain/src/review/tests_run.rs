@@ -276,9 +276,18 @@ pub(super) fn run_in_checkout(
     Some(results)
 }
 
+/// Puts the command on a check of one command's run.
+fn name_command(check: &mut Value, runs: &[(PathBuf, Vec<String>)]) {
+    if let [(dir, cmd)] = runs {
+        let c = crate::reviewer::runs::Command { dir: dir.to_string_lossy().into_owned(), argv: cmd.clone() };
+        check["command"] = json!(c.text());
+    }
+}
+
 /// In a throwaway checkout of the commit: the result is about exactly that commit, and whatever the tests generate
 /// can't look like the agent's uncommitted work.
 /// `blocked`: the packages whose tests can't run, named in the result.
+/// `kept`: a failed run of another command, which stays the commit's result with this run as its `extra`.
 pub(super) fn run_tests(
     state: &Mutex<State>,
     project: &str,
@@ -286,10 +295,11 @@ pub(super) fn run_tests(
     tip: &str,
     runs: &[(PathBuf, Vec<String>)],
     blocked: &[PathBuf],
+    kept: Option<Value>,
 ) {
     let gate = lock(state).test_locks.entry(project.to_string()).or_default().clone();
     let _one_suite_at_a_time = lock(&gate);
-    let result = match run_in_checkout(project, path, tip, runs) {
+    let mut result = match run_in_checkout(project, path, tip, runs) {
         None => check("none", "Couldn't run the tests", "Assieme couldn't make a checkout of this commit to test it."),
         Some(ran) => {
             let results = ran
@@ -303,14 +313,14 @@ pub(super) fn run_tests(
                     (dir, one)
                 })
                 .collect();
-            let mut combined = combine(results, blocked);
-            if let [(dir, cmd)] = runs {
-                let c = crate::reviewer::runs::Command { dir: dir.to_string_lossy().into_owned(), argv: cmd.clone() };
-                combined["command"] = json!(c.text());
-            }
-            combined
+            combine(results, blocked)
         }
     };
+    name_command(&mut result, runs);
+    if let Some(mut failed) = kept {
+        failed["extra"] = result;
+        result = failed;
+    }
     lock(state).tests.insert((project.to_string(), tip.to_string()), result);
 }
 
@@ -345,7 +355,7 @@ impl Review {
             return check("none", "Not tested yet", "Open Review to run the tests.");
         }
         let (runs, blocked) = self.runs_for(team, path, changed);
-        let first = match (runs.is_empty(), blocked.is_empty()) {
+        let mut first = match (runs.is_empty(), blocked.is_empty()) {
             (false, _) => check("running", "Running the tests…", ""),
             (true, false) => blocked_check(&blocked),
             (true, true) => {
@@ -354,9 +364,10 @@ impl Review {
                 none
             }
         };
+        name_command(&mut first, &runs);
         st.tests.insert(key, first.clone());
         drop(st);
-        self.start_tests(project, path, tip, runs, blocked);
+        self.start_tests(project, path, tip, runs, blocked, None);
         first
     }
 
@@ -385,13 +396,14 @@ impl Review {
         tip: &str,
         runs: Vec<(PathBuf, Vec<String>)>,
         blocked: Vec<PathBuf>,
+        kept: Option<Value>,
     ) {
         if runs.is_empty() {
             return;
         }
         let (state, project, path, tip) = (self.state.clone(), project.to_string(), path.to_string(), tip.to_string());
         std::thread::spawn(move || {
-            run_guarded(&state, &project, &tip, || run_tests(&state, &project, &path, &tip, &runs, &blocked))
+            run_guarded(&state, &project, &tip, || run_tests(&state, &project, &path, &tip, &runs, &blocked, kept))
         });
     }
 
@@ -455,7 +467,7 @@ impl Review {
 
     /// `review.run_tests`: "Run the tests now" with the agent's own test command, on a checkout of its last commit. The
     /// app sends the command's folder and words; a session sends `command` as text. The team's chosen command runs
-    /// whatever it is called (`make verify`).
+    /// whatever it is called (`make verify`). A failed run of another command stays the result Merge reads.
     pub fn run_agent_tests(
         &self,
         team: &str,
@@ -471,7 +483,8 @@ impl Review {
             _ => runs::Command { dir: dir.into(), argv: argv.to_vec() },
         };
         let text = wanted.text();
-        let allowed = runs::test_run(&text, &[]).is_some() || self.team_test(team).as_ref() == Some(&wanted);
+        let teams_own = self.team_test(team).as_ref() == Some(&wanted);
+        let allowed = runs::test_run(&text, &[]).is_some() || teams_own;
         if runs::plain(&text).as_ref() != Some(&wanted) {
             return Err(refused());
         }
@@ -487,9 +500,21 @@ impl Review {
         }
         let tip = tip(&project, &branch);
         let mut running = check("running", "Running the tests…", "");
-        running["command"] = json!(wanted.text());
-        lock(&self.state).tests.insert((project.clone(), tip.clone()), running.clone());
-        self.start_tests(&project, &path, &tip, vec![(PathBuf::from(&wanted.dir), wanted.argv)], vec![]);
+        running["command"] = json!(text);
+        let mut st = lock(&self.state);
+        let before = st.tests.get(&(project.clone(), tip.clone())).cloned();
+        if let Some(now) = before.as_ref().filter(|t| t["state"] == "running") {
+            if now["command"] == running["command"] {
+                return Ok(now.clone());
+            }
+            return Err(err(
+                "Assieme is already running the tests on this commit. Run this command when they have finished.",
+            ));
+        }
+        let kept = before.filter(|t| t["state"] == "bad" && t["command"] != running["command"] && !teams_own);
+        st.tests.insert((project.clone(), tip.clone()), running.clone());
+        drop(st);
+        self.start_tests(&project, &path, &tip, vec![(PathBuf::from(&wanted.dir), wanted.argv)], vec![], kept);
         Ok(running)
     }
 }

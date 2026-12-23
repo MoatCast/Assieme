@@ -1,27 +1,30 @@
 //! What Review shows beside the diff: conflicts, a comparison, unsaved changes, overlaps and what reviewers said.
 use super::*;
 
-/// What Claude Code said in this transcript.
-pub fn claude_said(path: &Path) -> Vec<String> {
-    let rows = adapters::rows(path);
+/// What Claude Code said in these rows of a transcript.
+fn claude_said(rows: &[Map<String, Value>]) -> Vec<String> {
     let said = rows.iter().filter(|o| o.get("type").is_some_and(|t| t == "assistant"));
     said.filter_map(|o| adapters::text_of(&o.get("message").unwrap_or(&Value::Null)["content"]))
         .filter(|x| !x.is_empty())
         .collect()
 }
 
-/// (its folder, what Codex said) in this transcript.
-pub fn codex_said(path: &Path) -> (Option<String>, Vec<String>) {
-    let (mut cwd, mut said) = (None, vec![]);
-    for o in adapters::rows(path) {
-        let p = o.get("payload").unwrap_or(&Value::Null);
-        if o.get("type").is_some_and(|t| t == "session_meta") {
-            cwd = p["cwd"].as_str().map(String::from);
-        } else if p["type"] == "message" && p["role"] == "assistant" {
-            said.push(adapters::joined(p.get("content"), " ").unwrap_or_default());
-        }
-    }
-    (cwd, said)
+/// What Codex said in these rows of a transcript.
+fn codex_said(rows: &[Map<String, Value>]) -> Vec<String> {
+    let payloads = rows.iter().filter_map(|o| o.get("payload"));
+    payloads
+        .filter(|p| p["type"] == "message" && p["role"] == "assistant")
+        .map(|p| adapters::joined(p.get("content"), " ").unwrap_or_default())
+        .collect()
+}
+
+/// What a transcript said so far, and where the next read of it starts.
+#[derive(Clone)]
+pub(super) struct Heard {
+    when: SystemTime,
+    ino: u64,
+    end: u64,
+    said: Vec<String>,
 }
 
 /// What the reviewer's note reads of an agent's branch, as `get` reads it.
@@ -44,19 +47,37 @@ pub(crate) struct NoteBranch {
 }
 
 impl Review {
-    /// What a transcript said, read once per file version: Review polls every few seconds.
-    pub fn read_once<T: Clone + Send + 'static>(&self, path: &Path, read: fn(&Path) -> T) -> T {
-        let when = std::fs::metadata(path).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-        let cached = lock(&self.state)
-            .transcripts
-            .get(path)
-            .filter(|c| c.0 == when)
-            .and_then(|c| c.1.downcast_ref::<T>().cloned());
-        cached.unwrap_or_else(|| {
-            let got = read(path);
-            lock(&self.state).transcripts.insert(path.to_path_buf(), (when, Box::new(got.clone())));
-            got
-        })
+    /// What a transcript said. Review polls every few seconds, so only the lines added since the last call are read.
+    pub(crate) fn heard(&self, path: &Path, codex: bool) -> Vec<String> {
+        let Ok(meta) = std::fs::metadata(path) else { return vec![] };
+        let (when, ino) = (meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), status::ino(&meta));
+        let known = lock(&self.state).transcripts.get(path).cloned();
+        // another file under this name, or a shorter one, is read from its start
+        let mut h = known.filter(|h| h.ino == ino && h.end <= meta.len()).unwrap_or(Heard {
+            when: SystemTime::UNIX_EPOCH,
+            ino,
+            end: 0,
+            said: vec![],
+        });
+        if h.when == when {
+            return h.said;
+        }
+        // from the last line's own end, as `rows_between` drops the line it starts in
+        let Ok((rows, end)) = status::rows_between(path, h.end.saturating_sub(1)) else { return h.said };
+        h.said.extend(if codex { codex_said(&rows) } else { claude_said(&rows) });
+        (h.when, h.end) = (when, end);
+        lock(&self.state).transcripts.insert(path.to_path_buf(), h.clone());
+        h.said
+    }
+
+    /// The folder a Codex session works in, read once from its first line.
+    fn codex_folder(&self, path: &Path) -> Option<String> {
+        if let Some(known) = lock(&self.state).codex_folders.get(path) {
+            return Some(known.clone());
+        }
+        let cwd = status::first_row(path).ok()?["payload"]["cwd"].as_str()?.to_string();
+        lock(&self.state).codex_folders.insert(path.to_path_buf(), cwd.clone());
+        Some(cwd)
     }
 
     /// What the agent in this folder said, from the transcripts both CLIs keep. Reviewers can't write files (Claude
@@ -67,7 +88,7 @@ impl Review {
         let slug = crate::adapters::claude_project_name(&real.to_string_lossy());
         let mut out = vec![];
         for f in crate::util::glob(&home.join(".claude/projects").join(slug).join("*.jsonl")) {
-            out.extend(self.read_once(&f, claude_said));
+            out.extend(self.heard(&f, false));
         }
         let meta = std::fs::metadata(path);
         let since = meta.and_then(|m| m.created().or_else(|_| m.modified())).unwrap_or(SystemTime::UNIX_EPOCH);
@@ -75,11 +96,10 @@ impl Review {
         // are canonical (reviewer::turn::sessions compares the folder as written)
         for f in crate::util::glob(&home.join(".codex/sessions/*/*/*/*.jsonl")) {
             // sessions older than this worktree can't be about it
-            if std::fs::metadata(&f).and_then(|m| m.modified()).is_ok_and(|m| m >= since) {
-                let (cwd, said) = self.read_once(&f, codex_said);
-                if cwd.is_some_and(|c| std::fs::canonicalize(c).is_ok_and(|c| c == real)) {
-                    out.extend(said);
-                }
+            if std::fs::metadata(&f).and_then(|m| m.modified()).is_ok_and(|m| m >= since)
+                && self.codex_folder(&f).is_some_and(|c| std::fs::canonicalize(c).is_ok_and(|c| c == real))
+            {
+                out.extend(self.heard(&f, true));
             }
         }
         out

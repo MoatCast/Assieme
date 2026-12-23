@@ -7,7 +7,7 @@ import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agen
 import AgentDetail, { Recent } from "./AgentDetail";
 import { AgentPanelMenu } from "./AgentPanelMenu";
 import FinishedCard from "./FinishedCard";
-import FixButtons, { AgentReply, ReplySent, TellField, type Reply, type Sent } from "./FixButtons";
+import FixButtons, { AgentReply, ReplySent, TellField, useUnsent, type Reply, type Sent } from "./FixButtons";
 import { HeldLine, MessageWaiting, type Delivery } from "./MessageWaiting";
 import { GroupCard, groupOf, NotAProblem, UsageCard } from "./NeedsCards";
 import FixRow, { didText } from "./FixRow";
@@ -224,7 +224,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const [sentClosed, setSentClosed] = useState(false); // its Notice was closed; the card stays answered
   useEffect(() => setSentClosed(false), [sent]);
   const [hinted, setHinted] = useState<Sent | null>(null);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft, restored] = useUnsent(team, pane.role, "reply");
   const [replied, setReplied] = useState<Sent | null>(null);
   const [said, setSaid] = useState<{ text: string; startAgain?: boolean } | null>(null);
   const [note, setNote] = useState("");
@@ -287,7 +287,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
 
   const reply = () => term.current?.focus();
   const replyHere: Reply | undefined = pane.reachable === false ? undefined
-    : { draft, setDraft, last: replied, sent: (s) => { setDraft(null); setReplied(s); onChanged(); } };
+    : { draft, setDraft, restored, last: replied, sent: (s) => { setDraft(null); setReplied(s); onChanged(); } };
   const act = async (call: () => Promise<{ ok: boolean; detail: string }>) => {
     try {
       const r = await call();

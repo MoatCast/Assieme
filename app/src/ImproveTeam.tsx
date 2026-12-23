@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { activityUndo, agentHint, fieldOf, listTeams, teamBringIn, teamImprove, teamImproveApply, type Finding, type Improvement, type TeamDraft, type TeamListing } from "./bridge";
+import { activityUndo, agentHint, fieldOf, listTeams, setSetting, teamBringIn, teamImprove, teamImproveApply, type Finding, type Improvement, type Settings, type TeamDraft, type TeamListing } from "./bridge";
 import { CheckRow, Key, Sheet, StatusMark, TextAction, Toggle } from "./ui";
 import "./ImproveTeam.css";
-import { agentsCount, andList } from "./format";
+import { agentsCount, andList, errorText } from "./format";
 
 const RESTART = "This needs a restart, so Assieme won’t change it while they work.";
 const AGAIN = "The same agents start again in Assieme, each in its own copy and with the team rules you have on.";
@@ -60,25 +60,35 @@ function BringIn({ team, agents, onKeep, onBrought }: { team: string; agents: nu
   );
 }
 
-/** "An agent doesn't have the team rules" (Paper "Improve this team: states"): Assieme sends the rules as the agent's next message. */
-function SendRules({ team, f, onClose, onSent }: { team: string; f: Finding; onClose: () => void; onSent: () => void }) {
+/** "An agent doesn't have the team rules" (Paper "Improve this team: states"): Assieme sends the rules as the agent's next message.
+ *  `told`: who has them already, so sending again goes only to the rest. */
+function SendRules({ team, f, told, onTold, onClose, onSent }: {
+  team: string; f: Finding; told: string[]; onTold: (roles: string[]) => void; onClose: () => void; onSent: () => void;
+}) {
   const [all, setAll] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const rules = f.copy!.split("\n").slice(1).filter(Boolean);
   const n = rules.length;
-  const who = f.to.length ? f.to : [];
+  const who = f.to.filter((role) => !told.includes(role));
   const send = async () => {
     setBusy(true);
     setError("");
-    try {
-      for (const role of who) await agentHint(team, role, f.copy!);
-      onSent();
-    } catch (e) {
-      setError(fieldOf(e).message);
-      setBusy(false);
+    const got = [...told];
+    const failed: string[] = [];
+    for (const role of who) {
+      try {
+        await agentHint(team, role, f.copy!);
+        got.push(role);
+        onTold([...got]);
+      } catch (e) {
+        failed.push(`Not sent to ${role}: ${fieldOf(e).message}`);
+      }
     }
+    if (!failed.length) return onSent();
+    setError([got.length ? `Sent to ${andList(got)}.` : "", ...failed].filter(Boolean).join(" "));
+    setBusy(false);
   };
   return (
     <Sheet size="sm" onClose={onClose}
@@ -101,8 +111,9 @@ function SendRules({ team, f, onClose, onSent }: { team: string; f: Finding; onC
 
 /** Improve this team: a team started outside Assieme against the recommended setup. Paper "Improve this team: review open,
  *  one applied" and "Improve this team: states". Each row's key is labelled by what it does (`Finding.action`). `onDraft` is
- *  no longer used: a team is brought in with `team.bring_in`, not through New team. */
-export default function ImproveTeam({ onClose }: { onClose: () => void; onDraft?: (d: TeamDraft) => void }) {
+ *  no longer used: a team is brought in with `team.bring_in`, not through New team. `outside`: Settings › Teams shows agents
+ *  started outside Assieme; while it doesn't, the service looks for none. */
+export default function ImproveTeam({ onClose, outside, onValues }: { onClose: () => void; outside: boolean; onValues: (v: Settings) => void; onDraft?: (d: TeamDraft) => void }) {
   const [teams, setTeams] = useState<TeamListing[] | null>(null);
   const [team, setTeam] = useState<string | null>(null);
   const [got, setGot] = useState<Improvement | null>(null);
@@ -112,6 +123,7 @@ export default function ImproveTeam({ onClose }: { onClose: () => void; onDraft?
   const [hidden, setHidden] = useState<string[]>([]);
   const [bringing, setBringing] = useState<Finding | null>(null);
   const [rules, setRules] = useState<Finding | null>(null);
+  const [told, setTold] = useState<Record<string, string[]>>({}); // by finding: a Send that reached only some agents
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -122,11 +134,23 @@ export default function ImproveTeam({ onClose }: { onClose: () => void; onDraft?
   };
   useEffect(() => {
     void listTeams().then((r) => {
-      const outside = r.teams.filter((t) => t.kind === "found");
-      setTeams(outside);
-      if (outside.length === 1) check(outside[0].name);
+      const found = r.teams.filter((t) => t.kind === "found");
+      setTeams(found);
+      if (found.length === 1) check(found[0].name);
     }).catch((e) => setError(String(e)));
-  }, []);
+  }, [outside]);
+  const showOutside = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const values = await setSetting("show_found_teams", true);
+      setTeams(null);
+      onValues(values); // `outside` changes with it, and the teams are read again
+    } catch (e) {
+      setError(errorText(e));
+    }
+    setBusy(false);
+  };
 
   const apply = async (f: Finding) => {
     if (!team) return;
@@ -172,6 +196,12 @@ export default function ImproveTeam({ onClose }: { onClose: () => void; onDraft?
             </div>
           ))}
         </div>
+        {err}
+      </Sheet>
+    ) : !outside ? (
+      <Sheet title="Choose a team" onClose={onClose} size="sm"
+        actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" disabled={busy} onClick={() => void showOutside()}>Turn it on</Key></>}>
+        <p>Assieme isn’t looking for teams started outside it, because “Show agents started outside Assieme” is off in Settings › Teams. When it is on, you can check them here, and they also appear as teams you can watch.</p>
         {err}
       </Sheet>
     ) : (
@@ -243,7 +273,8 @@ export default function ImproveTeam({ onClose }: { onClose: () => void; onDraft?
         <BringIn team={got.team} agents={teams?.find((t) => t.name === got.team)?.agents ?? bringing.to.length}
           onKeep={() => setBringing(null)} onBrought={() => done(bringing, "Brought in")} />
       )}
-      {rules && <SendRules team={got.team} f={rules} onClose={() => setRules(null)} onSent={() => done(rules, "Sent")} />}
+      {rules && <SendRules team={got.team} f={rules} told={told[rules.id] ?? []} onTold={(roles) => setTold((t) => ({ ...t, [rules.id]: roles }))}
+        onClose={() => setRules(null)} onSent={() => done(rules, "Sent")} />}
     </>
   );
 }

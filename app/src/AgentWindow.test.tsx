@@ -77,3 +77,9 @@ test("the service is away", async () => {
   await open();
   expect(screen.getByText("Reconnecting…")).toBeInTheDocument(); // Offline, before it offers the fix
 });
+
+test("a team whose data can't be read says why instead of opening without end", async () => {
+  b.teamMap.mockRejectedValue(new Error("The team file is damaged."));
+  await open();
+  expect(screen.getByRole("alert").textContent).toBe("planner could not be opened: The team file is damaged.");
+});

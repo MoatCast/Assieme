@@ -21,6 +21,7 @@ vi.mock("./Preview", () => ({
 }));
 
 import AgentPanel from "./AgentPanel";
+import { unsent } from "./FixButtons";
 import panelCss from "./AgentPanel.css?raw";
 import { flush } from "./test/helpers";
 
@@ -39,6 +40,7 @@ const show = async (p: Pane, over: Partial<Parameters<typeof AgentPanel>[0]> = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  unsent.clear();
   b.agentDetail.mockResolvedValue(DETAIL());
   b.agentWork.mockResolvedValue({ task: null, part: null, summary: null, finished_at: "14:20" });
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
@@ -801,4 +803,46 @@ test("a fix that asks first names Assieme, not a stuck agent, and shows the prob
   within(card).getByText("dev’s messages to lead bring no new work");
   within(card).getByRole("button", { name: /Hold them/ });
   within(card).getByRole("button", { name: "Not a problem" });
+});
+
+test("unsent words stay with their own agent and team until they are sent", async () => { // the window shows one panel at a time
+  b.agentHint.mockResolvedValue({ ok: true, detail: "", at: "14:41" });
+  const tell = (role: string) => screen.getByRole("textbox", { name: `Tell ${role}` }) as HTMLInputElement;
+  const visit = async (role: string, team = "shop") => { cleanup(); await show(pane(role), { team }); return tell(role); };
+  fireEvent.change(await visit("builder-3"), { target: { value: "Skip the slow" } });
+  expect((await visit("tester")).value).toBe("");
+  expect((await visit("builder-3", "website")).value).toBe(""); // the same name in another team
+  const back = await visit("builder-3");
+  expect(back.value).toBe("Skip the slow");
+  await act(async () => { fireEvent.keyDown(back, { key: "Enter" }); });
+  expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Skip the slow");
+  expect((await visit("builder-3")).value).toBe("");
+});
+
+test("an unsent reply and an unsent hint are there again after another agent was open", async () => {
+  const stuck = pane("builder-3", { state: "stuck", fix: STUCK });
+  const paused = pane("builder-3", { state: "idle", fix: PAUSE, paused_by_fix: true });
+  await show(stuck);
+  writeReply();
+  fireEvent.change(replyField()!, { target: { value: "Try the mock" } });
+  cleanup();
+  await show(pane("tester", { state: "stuck", fix: STUCK }));
+  expect(screen.queryByLabelText(/^A reply to/)).toBeNull();
+  cleanup();
+  await show(stuck);
+  expect(replyField()!.value).toBe("Try the mock");
+  expect(replyField()).not.toHaveFocus(); // a Return meant for the list would send it
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  cleanup();
+  await show(paused);
+  fireEvent.click(screen.getByRole("button", { name: "Give it a hint" }));
+  fireEvent.change(screen.getByLabelText("A hint for builder-3"), { target: { value: "Run it alone" } });
+  cleanup();
+  await show(pane("builder-3", { state: "asking", fix: Q("Which file?") })); // never over a question that came since
+  expect(screen.queryByLabelText("A hint for builder-3")).toBeNull();
+  cleanup();
+  await show(paused);
+  expect(screen.getByLabelText("A hint for builder-3")).toHaveValue("Run it alone");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("button", { name: "Give it a hint" })).toBeInTheDocument();
 });

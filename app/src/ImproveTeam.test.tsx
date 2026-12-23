@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { b } from "./test/bridgeMock";
 
@@ -23,7 +23,7 @@ beforeEach(() => {
 });
 
 async function show() {
-  render(<ImproveTeam onClose={vi.fn()} />);
+  render(<ImproveTeam onClose={vi.fn()} outside onValues={vi.fn()} />);
   await flush();
   await flush();
 }
@@ -166,4 +166,46 @@ test("nothing to improve", async () => {
   screen.getByRole("dialog", { name: "No improvements to suggest for shop" });
   screen.getByText("This team already matches the recommended setup.");
   screen.getByText("Already in place: team practices.");
+});
+
+test("with agents started outside Assieme hidden, it says so and can show them", async () => {
+  const values = { show_found_teams: true };
+  const onValues = vi.fn();
+  const sheet = (outside: boolean) => <ImproveTeam onClose={vi.fn()} outside={outside} onValues={onValues} />;
+  b.listTeams.mockResolvedValueOnce({ teams: [], found_agents: [] });
+  b.setSetting.mockRejectedValueOnce(new Error("The settings file could not be written.")).mockResolvedValue(values);
+  const { rerender } = render(sheet(false));
+  onValues.mockImplementation(() => rerender(sheet(true))); // as Settings does with the new values
+  await flush();
+  expect(document.body.textContent).not.toContain("No teams started outside Assieme are running");
+  const on = () => fireEvent.click(screen.getByRole("button", { name: "Turn it on" }));
+  on();
+  await flush();
+  expect(screen.getByRole("alert").textContent).toBe("The settings file could not be written.");
+  on();
+  await flush();
+  await flush();
+  expect(b.setSetting).toHaveBeenLastCalledWith("show_found_teams", true);
+  expect(onValues).toHaveBeenCalledWith(values);
+  expect(b.teamImprove).toHaveBeenCalledWith("shop");
+});
+
+test("rules that reach only some agents: it names them, and the next Send goes to the rest", async () => {
+  const copy = "assieme: your owner added these.\n- Rule one";
+  b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: [],
+    findings: [finding("practices", "review", { copy, to: ["a", "b", "c"], action: "Add the team rules…" })] });
+  b.agentHint.mockImplementation(async (_t: string, role: string) => { if (role === "b") throw new Error("b isn't running."); return {}; });
+  await show();
+  fireEvent.click(screen.getByRole("button", { name: "Add the team rules…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send to 3 agents" }));
+  await flush();
+  expect(screen.getByRole("alert").textContent).toBe("Sent to a and c. Not sent to b: b isn't running.");
+  fireEvent.click(within(screen.getByRole("dialog", { name: /team rules/ })).getByRole("button", { name: "Hide" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add the team rules…" })); // opened again, it still knows
+  b.agentHint.mockClear();
+  b.agentHint.mockResolvedValue({});
+  fireEvent.click(screen.getByRole("button", { name: "Send to b" }));
+  await flush();
+  expect(b.agentHint.mock.calls).toEqual([["shop", "b", copy]]);
+  screen.getByText("Sent");
 });

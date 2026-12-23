@@ -236,6 +236,7 @@ test("team rules: a second group opens from its count and closes the first", asy
 });
 
 test("Improve this team says so when no team started outside Assieme is running", async () => {
+  b.getSettings.mockResolvedValue({ ...VALUES, show_found_teams: true });
   await open("Team rules");
   fireEvent.click(screen.getByRole("button", { name: "Improve a team…" }));
   await flush();
@@ -284,12 +285,32 @@ test("Teams: Defaults for new teams, and Change… saves through setTeamDefaults
   fireEvent.click(screen.getByRole("button", { name: "Change model…" }));
   screen.getByRole("button", { name: "Change permissions…" });
   screen.getByRole("button", { name: "Change tools…" });
-  fireEvent.click(screen.getByRole("radio", { name: "Codex" }));
+  fireEvent.click(screen.getByRole("button", { name: "Coding agent Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
   fireEvent.change(screen.getByLabelText("Model"), { target: { value: "gpt-5" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await flush();
   expect(b.setTeamDefaults).toHaveBeenCalledWith({ agent: "codex", model: "gpt-5", level: null, container: false });
   screen.getByText("Codex, gpt-5");
+});
+
+test("Teams: any coding agent can be the default, and another one starts without the last one's model", async () => {
+  const defaults = { agent: "gemini", model: "gemini-pro", level: null, container: false };
+  b.getSettings.mockResolvedValue({ ...VALUES, defaults });
+  b.setTeamDefaults.mockResolvedValue({ ...VALUES, defaults });
+  await open("Teams");
+  screen.getByText("Gemini CLI, gemini-pro");
+  fireEvent.click(screen.getByRole("button", { name: "Change model…" }));
+  const pick = (from: string, to: string) => {
+    fireEvent.click(screen.getByRole("button", { name: `Coding agent ${from}` }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: to }));
+  };
+  pick("Gemini CLI", "Gemini CLI");
+  expect(screen.getByLabelText("Model")).toHaveValue("gemini-pro");
+  pick("Gemini CLI", "OpenCode");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await flush();
+  expect(b.setTeamDefaults).toHaveBeenCalledWith({ ...defaults, agent: "opencode", model: null });
 });
 
 test("privacy: the switch, and plain words about what's kept", async () => {

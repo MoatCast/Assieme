@@ -1,7 +1,7 @@
 // One fix's buttons, on the panel's card, in agent details and on the Board (Paper "agent selected (A)", "paused after a
 // fix that didn't work", "action results (states)"). Answers are numbered keys, 1 and 2 answer directly; a reply is a
 // text action; "Give it a hint" opens a field that sends the hint and resumes the agent. A button works once.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { agentHint, paneAct, type Done, type HeldAnswer, type Pane, type PaneButton } from "./bridge";
 import { PLAIN_TEXT, AnswerKeys, Key, StatusMark, TextAction } from "./ui";
 import { errorText } from "./format";
@@ -13,9 +13,33 @@ export const LATE_MS = 600;
 
 /** A reply to a stuck agent: the draft (null: no field open) and when the last one went. The panel holds it, so the
  *  words stay when the card under them changes. */
-export type Reply = { draft: string | null; setDraft: (d: string | null) => void; last: Sent | null; sent: (s: Sent) => void };
+export type Reply = { draft: string | null; setDraft: (d: string | null) => void; /** Kept from an earlier visit. */ restored: boolean; last: Sent | null; sent: (s: Sent) => void };
 /** When a message went, or that it waits for the person's unsent text. */
 export type Sent = { at: string; waiting?: boolean };
+
+/** By team, agent and field; a window has its own, until it closes. */
+export const unsent = new Map<string, string>();
+const watchers = new Set<() => void>();
+function watchUnsent(changed: () => void) {
+  watchers.add(changed);
+  return () => { watchers.delete(changed); };
+}
+
+/** What the person typed for one agent of one team and hasn't sent. It outlives the field, which goes when another agent
+ *  or view opens. null: no field open; one left empty is closed when the person comes back. `restored`: the words are from an
+ *  earlier visit, and the person hasn't touched them since. */
+export function useUnsent(team: string, role: string, field: "tell" | "reply" | "hint") {
+  const key = JSON.stringify([team, role, field]);
+  const kept = useSyncExternalStore(watchUnsent, () => unsent.get(key));
+  const [open, setOpen] = useState(false);
+  const set = (text: string | null) => {
+    setOpen(text !== null);
+    if (text) unsent.set(key, text);
+    else unsent.delete(key);
+    watchers.forEach((changed) => changed());
+  };
+  return [kept ?? (open ? "" : null), set, !open] as const;
+}
 
 /** Whether a card can own the digits: an agent's ordinary question with answers to number. */
 export const takesDigits = (fix: Pane["fix"]) =>
@@ -41,7 +65,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   const [pressed, setPressed] = useState<string | null>(null);
   const [held, setHeld] = useState(false); // the message of the button pressed waits for the person's unsent text
   const [note, setNote] = useState("");
-  const [hint, setHint] = useState<string | null>(null);
+  const [hint, setHint, restored] = useUnsent(team, pane.role, "hint");
   const fix = pane.fix;
   const buttons = fix?.buttons ?? [];
   const done = !!fix && pressed === fix.id && !fix.failed; // an answer that never arrived can be given again
@@ -81,8 +105,8 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
     }
   };
 
-  if (hint !== null)
-    return <ReplyField team={team} role={pane.role} onCancel={() => setHint(null)} onSent={(s) => { setHint(null); onHinted?.(s); onChanged(); }} />;
+  if (hint !== null && buttons.some((b) => b.id === "hint")) // kept words never cover a question asked since
+    return <ReplyField team={team} role={pane.role} draft={hint} restored={restored} onDraft={setHint} onCancel={() => setHint(null)} onSent={(s) => { setHint(null); onHinted?.(s); onChanged(); }} />;
   if (replyHere && replyHere.draft !== null) return <AgentReply team={team} role={pane.role} replyHere={replyHere} />;
 
   const rec = answers.findIndex((b) => b.recommended); // the agent's, or the next step Assieme recommends: the one ivory key
@@ -112,12 +136,12 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
 export const ReplySent = ({ at, waiting }: Sent) => (waiting ? <HeldLine /> : <p className="reply-sent" role="status"><StatusMark state="done" />Sent your reply at {at}.</p>);
 
 export const AgentReply = ({ team, role, replyHere: r }: { team: string; role: string; replyHere: Reply }) => (
-  <ReplyField reply team={team} role={role} draft={r.draft ?? ""} onDraft={r.setDraft} onCancel={() => r.setDraft(null)} onSent={r.sent} />
+  <ReplyField reply team={team} role={role} draft={r.draft ?? ""} restored={r.restored} onDraft={r.setDraft} onCancel={() => r.setDraft(null)} onSent={r.sent} />
 );
 
 /** Paper "action results": Give it a hint (a paused agent), and Write a reply (a stuck agent). Both go through
  *  agent.hint, which types the text into the agent's terminal and lets a paused agent carry on. */
-export function ReplyField({ team, role, reply = false, draft, onDraft, onSent, onCancel, send: sendTo, label }: {
+export function ReplyField({ team, role, reply = false, draft, restored = false, onDraft, onSent, onCancel, send: sendTo, label }: {
   team: string;
   role: string;
   reply?: boolean;
@@ -127,6 +151,8 @@ export function ReplyField({ team, role, reply = false, draft, onDraft, onSent, 
   label?: ReactNode;
   /** The words, when the caller keeps them. */
   draft?: string;
+  /** The words are from an earlier visit: the field leaves the focus where it is, or a Return meant for the list would send them. */
+  restored?: boolean;
   onDraft?: (text: string) => void;
   onSent: (s: Sent) => void;
   onCancel: () => void;
@@ -151,7 +177,7 @@ export function ReplyField({ team, role, reply = false, draft, onDraft, onSent, 
   };
   return (
     <div className="fix-hint">
-      <input {...PLAIN_TEXT} className="fix-hint-field" autoFocus value={text} aria-label={reply ? `A reply to ${role}` : `A hint for ${role}`}
+      <input {...PLAIN_TEXT} className="fix-hint-field" autoFocus={!restored} value={text} aria-label={reply ? `A reply to ${role}` : `A hint for ${role}`}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter") void send(); if (e.key === "Escape") { e.stopPropagation(); onCancel(); } }} />
       <div className="fix-hint-foot">
@@ -172,7 +198,8 @@ export function TellField({ team, role, waiting = false, focus }: { team: string
   focus?: number }) {
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => { if (focus) field.current?.focus(); }, [focus]);
-  const [text, setText] = useState("");
+  const [kept, setText] = useUnsent(team, role, "tell");
+  const text = kept ?? "";
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState<Sent | null>(null);
   useEffect(() => { if (!waiting) setSent((s) => (s?.waiting ? null : s)); }, [waiting]); // it went in: "Held" is over

@@ -46,10 +46,12 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
       setPending(false);
     }
   };
+  const changed = !!brief && (goal !== brief.goal || constraints !== brief.rules || removed.length > 0
+    || brief.decisions.some((d) => (answers[d.id] ?? d.a) !== d.a));
   const decisions = (brief?.decisions ?? []).filter((d) => !removed.includes(d.id));
 
   return (
-    <SidePanel title="Team brief" subtitle="Agents read the team brief when they start and before they ask for a decision." onClose={onClose}
+    <SidePanel title="Team brief" subtitle="Agents read the team brief when they start and before they ask for a decision." changed={changed} onClose={onClose}
       footer={<>
         {error && <span className="sp-error" role="alert">{error}</span>}
         <TextAction size="sm" onClick={onClose}>Cancel</TextAction>

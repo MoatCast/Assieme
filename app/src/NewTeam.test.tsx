@@ -676,3 +676,140 @@ test("a launch script that can't be read says why", async () => {
   await flush();
   screen.getByText("That launch script couldn't be read.");
 });
+
+/** A bridge call that answers when the test says so. */
+const later = <T,>() => {
+  let answer: (v: T) => void = () => {};
+  return { promise: new Promise<T>((res) => { answer = res; }), answer: async (v: T) => { await act(async () => answer(v)); await flush(); } };
+};
+const say = (value: string) => {
+  const words = screen.getByLabelText("Change the team in your own words");
+  fireEvent.change(words, { target: { value } });
+  fireEvent.keyDown(words, { key: "Enter" });
+};
+
+test("an improved brief keeps the settings changed while it was written", async () => {
+  const brief = later<{ brief: string }>();
+  b.improveBrief.mockReturnValue(brief.promise);
+  await open();
+  await toTeam();
+  fireEvent.click(button("More for reviewer"));
+  fireEvent.click(button("Improve with Claude Code"));
+  fireEvent.click(button("Done"));
+  fireEvent.click(button(/^Permissions for reviewer/));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Trusted/ }));
+  await brief.answer({ brief: "Improved." });
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].roles[1]).toMatchObject({ name: "reviewer", level: "trusted", brief: "Improved." });
+});
+
+test("an improved brief for an agent that left the team is dropped", async () => {
+  const brief = later<{ brief: string }>();
+  b.improveBrief.mockReturnValue(brief.promise);
+  await open();
+  await toTeam();
+  fireEvent.click(button("More for reviewer"));
+  fireEvent.click(button("Improve with Claude Code"));
+  fireEvent.click(button("Done"));
+  fireEvent.click(button("Other teams"));
+  fireEvent.click(button(/One agent/));
+  await brief.answer({ brief: "Improved." });
+  screen.getByRole("heading", { name: "Builder" });
+});
+
+test("an improved brief doesn't replace the brief the person wrote in the meantime", async () => {
+  const brief = later<{ brief: string }>();
+  b.improveBrief.mockReturnValue(brief.promise);
+  await open();
+  await toTeam();
+  fireEvent.click(button("More for reviewer"));
+  fireEvent.click(button("Improve with Claude Code"));
+  fireEvent.click(button("Edit"));
+  fireEvent.change(screen.getByLabelText("Brief for reviewer"), { target: { value: "Mine." } });
+  fireEvent.click(button("Save brief"));
+  await brief.answer({ brief: "Improved." });
+  fireEvent.click(button("Done"));
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].roles[1].brief).toBe("Mine.");
+});
+
+test("Choose another folder opens the folder picker, and keeps the reason when none is chosen", async () => {
+  b.checkProject.mockResolvedValue({ ok: false, reason: "This folder can’t be read." });
+  await open();
+  b.pickFolder.mockResolvedValueOnce(null).mockResolvedValueOnce("/Users/me/api");
+  fireEvent.click(button("Choose another folder"));
+  await flush();
+  screen.getByText("This folder can’t be read.");
+  b.checkProject.mockResolvedValue({ ok: true });
+  fireEvent.click(button("Choose another folder"));
+  await flush();
+  expect(b.checkProject).toHaveBeenLastCalledWith("/Users/me/api");
+  button("Project: api");
+});
+
+test("for a folder on another machine, Choose another folder goes to the path field", async () => {
+  rm.remoteMachines.mockResolvedValue([{ name: "gpu-box" }]);
+  rm.remoteCheck.mockResolvedValue({ agents: { claude: { installed: true, signed_in: true } } });
+  rm.checkProjectOn.mockResolvedValue({ ok: false, reason: "This folder can’t be read." });
+  await open({ on: "gpu-box" });
+  const path = screen.getByLabelText("Project folder");
+  fireEvent.change(path, { target: { value: "~/shop" } });
+  fireEvent.keyDown(path, { key: "Enter" });
+  await flush();
+  fireEvent.click(button("Choose another folder"));
+  expect(document.activeElement).toBe(path);
+  expect(b.pickFolder).not.toHaveBeenCalled();
+});
+
+test("a kept draft brings back the team's name", async () => {
+  await open();
+  await toTeam();
+  fireEvent.click(button("Rename team"));
+  const field = screen.getByLabelText("Team name");
+  fireEvent.change(field, { target: { value: "rate-limits" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  cleanup();
+  await open();
+  fireEvent.click(within(screen.getByRole("dialog", { name: /Continue setting up/ })).getByRole("button", { name: "Continue" }));
+  await flush();
+  screen.getByRole("heading", { name: "rate-limits" });
+});
+
+test("while own words change the team, its agents and Start are locked, and another team chosen meanwhile stays", async () => {
+  const draft = later<{ roles: RoleDraft[]; why: string; questions: [] }>();
+  b.draftEdit.mockReturnValue(draft.promise);
+  await open();
+  await toTeam();
+  expect(button("More for reviewer").closest("[inert]")).toBeNull();
+  say("add a tester");
+  expect(button("More for reviewer").closest("[inert]")).not.toBeNull();
+  expect(button("Start 2 agents")).toBeDisabled();
+  fireEvent.keyDown(document.body, { key: "Enter" });
+  expect(b.startTeam).not.toHaveBeenCalled();
+  fireEvent.click(button("Other teams"));
+  fireEvent.click(button(/One agent/));
+  expect(button("Start 1 agent")).toBeEnabled();
+  await draft.answer({ roles: [r("builder"), r("reviewer"), r("tester")], why: "", questions: [] });
+  screen.getByRole("heading", { name: "Builder" });
+  expect(screen.queryByRole("region", { name: "What changed" })).toBeNull();
+});
+
+test("Undo after own words also brings back a brief that was improved while the team changed", async () => {
+  const brief = later<{ brief: string }>(), draft = later<{ roles: RoleDraft[]; why: string; questions: [] }>();
+  b.improveBrief.mockReturnValue(brief.promise);
+  b.draftEdit.mockReturnValue(draft.promise);
+  await open();
+  await toTeam();
+  fireEvent.click(button("More for builder"));
+  fireEvent.click(button("Improve with Claude Code"));
+  fireEvent.click(button("Done"));
+  say("drop the reviewer");
+  await brief.answer({ brief: "Improved." });
+  await draft.answer({ roles: [r("builder")], why: "", questions: [] });
+  fireEvent.click(button("Undo"));
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].roles[0].brief).toBe("Improved.");
+});

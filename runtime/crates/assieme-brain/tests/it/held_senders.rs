@@ -191,6 +191,22 @@ fn a_message_held_for_a_brief_then_waits_for_the_persons_text() {
     assert_eq!(w.round("t7").len(), 2);
 }
 
+/// The list of held notes can't be written: the note goes now, and its sender isn't told that it waits.
+#[test]
+fn a_quiet_note_that_cannot_be_kept_goes_now() {
+    let w = world();
+    quiet::set_pair("/w/shop", "/w/shop", "pair", true);
+    assert!(w.round("t7").is_empty()); // the deliverer runs, and the prompt takes text
+    let message = json!({"address": "t3", "to": "planner", "text": "Tests pass"});
+    let kept = w.call("mcp.message", message.clone());
+    assert_eq!((&kept["sent"], held().len()), (&json!("held"), 1), "{kept}");
+    let file = quiet::path(&["held.json"]);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert_eq!(w.call("mcp.message", message), json!({"sent": "now", "detail": "Sent to planner."}));
+    assert_eq!(w.core.calls("terminal.send").len(), 1);
+}
+
 /// No start is about to send its brief: held, the message would wait for good.
 #[test]
 fn a_message_to_an_agent_that_gets_no_brief_is_refused() {

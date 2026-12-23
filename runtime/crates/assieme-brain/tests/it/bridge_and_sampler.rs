@@ -57,6 +57,20 @@ fn a_ticket_speaks_for_its_terminal_and_for_eight_calls_only() {
     assert_eq!(ask(call(&other, "mcp.teammates"))["error"]["code"], -32001, "a gone terminal's ticket is forgotten");
 }
 
+/// Agents in containers keep the port they were given: a restarted service listens there again, unless another program
+/// has it.
+#[test]
+fn a_restart_keeps_the_bridges_port() {
+    let home = home();
+    let free = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+    std::fs::create_dir_all(home.state().join("assieme")).unwrap();
+    std::fs::write(home.state().join("assieme/bridge.port"), free.to_string()).unwrap();
+    assert_eq!(bridge::start(Arc::new(Methods::default()), "127.0.0.1"), free);
+    let other = bridge::start(Arc::new(Methods::default()), "127.0.0.1");
+    assert_ne!(other, free, "the port is taken");
+    assert_eq!(bridge::port(), Some(other));
+}
+
 #[test]
 fn the_sampler_writes_once_a_minute_and_stays_small() {
     let home = home();

@@ -235,17 +235,11 @@ impl Tools {
             && quiet::deliverer_alive(None)
         {
             let (session, sock) = (&self.rt.session, &self.rt.sock);
-            quiet::hold_note(
-                target_address,
-                to_cwd,
-                text,
-                Some(session),
-                Some(sock),
-                None,
-                &me,
-                &quiet::real(from_cwd),
-            );
-            return Ok(held(format!("{to} gets this with its next turn. It was not woken.")));
+            let from_cwd = quiet::real(from_cwd);
+            let kept = quiet::hold_note(target_address, to_cwd, text, Some(session), Some(sock), None, &me, &from_cwd);
+            if kept.is_ok() {
+                return Ok(held(format!("{to} gets this with its next turn. It was not woken.")));
+            }
         }
         reports::noted(&name, to);
         Ok(match quiet::send_or_hold(&self.rt, target_address, text, &from)? {
@@ -1296,6 +1290,41 @@ pub(crate) mod tests {
         let got = tools.answer("crew", "b", "Postgres", q["question"].as_str(), false).unwrap_err();
         assert_eq!(got.message, "b is paused at its daily limit. Raise the limit first (budget.allow_more).");
         assert!(untouched(&core));
+    }
+
+    /// Text typed into Claude Code's own last choice takes the place of "Type something else" (screens recorded 23 Dec):
+    /// the menu is still the question's, the text is no choice, and a digit pressed with the pointer there is typed.
+    #[test]
+    fn a_question_with_a_half_typed_answer_is_still_a_question() {
+        let _env = lock(&ENV);
+        let mut log = question_tool();
+        log[1]["message"]["content"][0]["input"]["questions"] = json!([{"question": "Add subtract too?", "options": [
+            {"label": "Yes, add it", "description": "Add subtract as well."}, {"label": "No, leave it out"}]}]);
+        let screen = format!(
+            "{}\n  Ask · Subtract\n\n  Add subtract too?\n    1. Yes, add it\n       Add subtract as well.\n    2. No, leave it out\n  \
+             ❯ 3. only if it has a test of\n       its own\n\n  ↑/↓ to navigate · enter to submit · esc to cancel",
+            "─".repeat(62)
+        );
+        let up = screen.replace("❯ 3.", "  3.").replace("  2. No", "❯ 2. No");
+        for (screen, keys) in [(&screen, json!(["up", "1"])), (&up, json!(["1"]))] {
+            let (tools, core, _tmp) = crew(row("blocked"), screen, &log);
+            let q = tools.question("crew", "b").unwrap();
+            assert_eq!(q["permission"], false, "{q}");
+            assert!(!q.to_string().contains("\"only if"), "typed text is no choice: {q}");
+            let got = tools.answer("crew", "b", "Yes, add it", q["question"].as_str(), false).unwrap();
+            assert_eq!(got["ok"], true, "{got}");
+            assert_eq!(core.calls("terminal.keys")[0]["keys"], keys);
+        }
+        // another menu, up while the log has the question open: still a permission request
+        let other = " Bash(rm -rf build)\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel";
+        for choices in [
+            json!([{"label": "Yes, add it"}, {"label": "No, leave it out"}]),
+            json!([{"label": "Yes"}, {"label": "No"}]),
+        ] {
+            log[1]["message"]["content"][0]["input"]["questions"][0]["options"] = choices;
+            let (tools, _core, _tmp) = crew(row("blocked"), other, &log);
+            assert_eq!(tools.question("crew", "b").unwrap()["permission"], true);
+        }
     }
 
     /// 22 Dec: Activity quotes the person's answer and the task's title, never a permission choice or a question.

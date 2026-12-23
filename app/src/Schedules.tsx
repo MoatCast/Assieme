@@ -62,6 +62,8 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
   const [pending, setPending] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const latest = useRef(0);
+  const form = JSON.stringify([name, project, task, saved, uses, level, limit, kind, at, day, hours]);
+  const [opened] = useState(form);
 
   const verify = async (p: string) => {
     const id = ++latest.current;
@@ -152,7 +154,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
 
   return (
     <>
-      <SidePanel title={edit ? "Edit schedule" : "New schedule"} onClose={onClose}
+      <SidePanel title={edit ? "Edit schedule" : "New schedule"} changed={form !== opened} onClose={onClose}
         subtitle={edit ? "Changes apply from the next run. A run already going carries on." : "A small team starts on its own, does the task below and stops when it says it is done."}
         footer={(
           <>

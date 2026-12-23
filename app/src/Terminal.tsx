@@ -48,6 +48,7 @@ export default function Terminal({ session, address, typing: startTyping = false
   const [slowDrawing, setSlowDrawing] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [finished, setFinished] = useState(false);
+  const [unread, setUnread] = useState(false); // a read-only terminal whose output could not be read
   // Another window shows this terminal (Paper "More windows 4"); `showHere` takes it.
   const [elsewhere, setElsewhere] = useState(false);
   const elsewhereNow = useRef(false);
@@ -163,6 +164,7 @@ export default function Terminal({ session, address, typing: startTyping = false
     let mine = own; // held here: every open takes it, so after a lost connection it returns to this window
     let stream = 0; // the stream being opened or held; a stream let go ends unheard
     setElsewhere(false);
+    setUnread(false);
     const input = term.onData((d) => {
       if (typingNow.current && handle) void handle.input(d);
     });
@@ -235,7 +237,7 @@ export default function Terminal({ session, address, typing: startTyping = false
       void connect();
     };
     if (live) void connect();
-    else void readTerminal(session, address).then(({ text }) => term.write(text.replace(/\r?\n/g, "\r\n")));
+    else void readTerminal(session, address).then(({ text }) => term.write(text.replace(/\r?\n/g, "\r\n")), () => !stopped && setUnread(true));
 
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
       try {
@@ -271,6 +273,7 @@ export default function Terminal({ session, address, typing: startTyping = false
         )}
         {reconnecting && <span className="terminal-note">Reconnecting…</span>}
         {finished && <span className="terminal-note">This agent has finished.</span>}
+        {unread && <span className="terminal-note" role="status">This terminal’s output could not be read.</span>}
         {note && <span className="terminal-note" role="status">{note}</span>}
         {slowDrawing && <span className="terminal-note">Fast drawing is off for this terminal.</span>}
       </div>

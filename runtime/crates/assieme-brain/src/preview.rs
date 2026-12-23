@@ -17,6 +17,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(90);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
 const LOST_TIMEOUT: Duration = Duration::from_secs(10); // a running server with no port this long has stopped serving
 const TAIL: usize = 12;
+const FILE: &str = "previews.json";
 const SCRIPTS: [&str; 3] = ["dev", "start", "serve"];
 const INSTALL_SCRIPTS: [&str; 4] = ["preinstall", "install", "postinstall", "prepare"]; // what a package install runs
 
@@ -152,8 +153,10 @@ fn kill(pgid: i32, mut child: Option<&mut Child>) {
         return;
     }
     for _ in 0..30 {
-        if let Some(c) = child.as_deref_mut() {
-            let _ = c.try_wait(); // reap the shell, or it counts as alive
+        // reap the shell, or it counts as alive; one stopped by its saved group may be this process's child too
+        match child.as_deref_mut() {
+            Some(c) => drop(c.try_wait()),
+            None => drop(unsafe { libc::waitpid(pgid, std::ptr::null_mut(), libc::WNOHANG) }),
         }
         if gone() {
             return;
@@ -179,6 +182,21 @@ fn stop_saved(running: &Map<String, Value>) {
             kill(pgid as i32, None);
         }
     }
+}
+
+/// As the brain exits: stops the previews running now, all at once, and waits at most 4 seconds for them.
+pub fn stop_all() {
+    let saved = crate::quiet::read_json(&crate::quiet::state_dir().join(FILE), Value::Null);
+    let (stopping, stopped) = std::sync::mpsc::channel::<()>();
+    for (name, group) in saved["running"].as_object().into_iter().flatten() {
+        let (one, stopping) = (Map::from_iter([(name.clone(), group.clone())]), stopping.clone());
+        std::thread::spawn(move || {
+            stop_saved(&one);
+            drop(stopping);
+        });
+    }
+    drop(stopping);
+    let _ = stopped.recv_timeout(Duration::from_secs(4)); // answers once every thread has dropped its end
 }
 
 struct Item {
@@ -235,7 +253,7 @@ pub struct Previews {
 impl Previews {
     pub fn new(reviews: Arc<Review>) -> Previews {
         let dir = crate::quiet::state_dir();
-        Previews { reviews, file: dir.join("previews.json"), logs: dir.join("previews"), state: Mutex::default() }
+        Previews { reviews, file: dir.join(FILE), logs: dir.join("previews"), state: Mutex::default() }
     }
 
     // --- saved state: the start command per project, and the process groups running now
@@ -446,7 +464,7 @@ impl Previews {
             output: String::new(),
             fix: None,
             lost: None,
-            team_live: self.reviews.team_live(team), // a stopped team's branch can be previewed too
+            team_live: self.reviews.team_live(team).unwrap_or(false), // a stopped team's branch can be previewed too
         };
         let item = Arc::new(Mutex::new(item));
         let mut st = lock(&self.state);
@@ -473,7 +491,7 @@ impl Previews {
                 let i = lock(&item);
                 (!Path::new(&i.path).is_dir(), i.team_live)
             };
-            if gone || (was_live && !self.reviews.team_live(&key.0)) {
+            if gone || (was_live && self.reviews.team_live(&key.0) == Ok(false)) {
                 self.stop(&key.0, &key.1);
             }
         }

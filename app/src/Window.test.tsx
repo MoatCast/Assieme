@@ -20,7 +20,7 @@ vi.mock("./Review", () => ({ default: ({ team, role, from, onBack, onMerged }: {
     <button type="button" onClick={() => onMerged({ role, base: "main", problem: null, undo: "u1" })}>merge</button></div>) }));
 vi.mock("./TeamOverview", async (actual) => { const Real = (await actual<typeof import("./TeamOverview")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <div data-testid="panel-overview" /> }; });
 vi.mock("./Terminals", () => ({ default: () => <div data-testid="panel-terminals" /> }));
-vi.mock("./Board", () => ({ default: () => <div data-testid="panel-board" /> }));
+vi.mock("./Board", async (actual) => { const Real = (await actual<typeof import("./Board")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <div data-testid="panel-board" /> }; });
 vi.mock("./Activity", () => ({ default: () => <div data-testid="panel-activity" /> }));
 
 import { MessageWaiting, type Delivery } from "./MessageWaiting";
@@ -141,6 +141,32 @@ test("⌘3 selects the third agent; views are not on ⌘ digits", async () => {
   fireEvent.keyDown(window, { key: "4", metaKey: true }); // no fourth agent
   expect(screen.queryByTestId("panel-terminals")).toBeNull();
   expect(screen.getByTestId("panel-agent").textContent).toBe("builder-1");
+});
+
+test("⌘1–⌘4 move the Board card, its open menu or the chosen cards that have focus; elsewhere they open an agent", async () => {
+  await show(QUIET);
+  real.on = true;
+  const card = (id: string) => ({ id, title: `task ${id}`, role: null, status: "todo", by: "you", note: "", said: "", needs_you: false, moved_s: 0 });
+  b.boardGet.mockResolvedValue({ team: "shop", title: "Retry", cards: [card("1"), card("2")], spend: null });
+  b.boardMoveTell.mockResolvedValue({ told: "nobody" });
+  fireEvent.click(screen.getByRole("button", { name: /^Board/ }));
+  await flush();
+  const press = async (key: string) => { fireEvent.keyDown(document.activeElement!, { key, metaKey: true }); await flush(); };
+  screen.getByTestId("task-1").focus();
+  await press("2");
+  expect(b.boardMoveTell.mock.calls).toEqual([["shop", "1", "doing"]]);
+  fireEvent.click(screen.getByRole("button", { name: "More for task 2" }));
+  await press("3");
+  expect(b.boardMoveTell).toHaveBeenLastCalledWith("shop", "2", "review");
+  fireEvent.click(screen.getByTestId("task-1"), { metaKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
+  await press("4");
+  expect(b.boardMoveTell).toHaveBeenLastCalledWith("shop", "1", "done");
+  expect(screen.queryByRole("toolbar")).toBeNull();
+  real.on = false;
+  (document.activeElement as HTMLElement).blur();
+  await press("2");
+  expect(screen.getByTestId("panel-agent").textContent).toBe("tester");
 });
 
 test("⌘3 in the reply field or the terminal types; it doesn't switch agents", async () => {
@@ -898,4 +924,25 @@ test("a team at work: Team overview's count is its open findings, unless Assieme
   unmount();
   await show(MAP({ panes, fixes_today: { fixed: 2, checking: 0 } }));
   expect(viewCount("Team overview")).toBe("2 fixed today");
+});
+
+test("a team whose data can't be read says why instead of opening without end", async () => {
+  b.teamMap.mockRejectedValue(new Error("The team file is damaged."));
+  render(<Window team="shop" starting={[]} open={null} onNewTeam={vi.fn()} onNewTask={vi.fn()} onMerged={vi.fn()} onDiscarded={vi.fn()} pollMs={100000} />);
+  await flush();
+  expect(screen.getByRole("alert").textContent).toBe("shop could not be opened: The team file is damaged.");
+  expect(screen.queryByText("Opening shop…")).toBeNull();
+});
+
+test("a stopped team's Start again says Starting… and can't be pressed twice", async () => {
+  await show(MAP({ stopped: true, panes: [pane("a", { state: "exited" })], run: { minutes: 5, fixed: 0, tasks_done: 0, stopped_at: "12:40" } }));
+  let started: (v: unknown) => void = () => {};
+  b.teamStartAgain.mockReturnValue(new Promise((r) => { started = r; }));
+  fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+  const key = screen.getByRole("button", { name: "Starting…" });
+  expect(key).toBeDisabled();
+  fireEvent.click(key);
+  expect(b.teamStartAgain).toHaveBeenCalledTimes(1);
+  await act(async () => started({ team: "shop" }));
+  expect(screen.getByRole("button", { name: "Start again" })).toBeEnabled();
 });

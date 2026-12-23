@@ -45,13 +45,13 @@ fn a_pause_waits_for_the_tool_boundary() {
         ["shop"],
         "a queued pause keeps the team looked at"
     );
-    fixes::press_pending(&view("working", true, &[]), &rt, t0() + SignedDuration::from_secs(5), Some(&log));
+    fixes::press_pending(&view("stuck", true, &[]), &rt, t0() + SignedDuration::from_secs(5), Some(&log));
     assert_eq!(presses(&seen), 0, "a call is open");
     assert!(paused_entry().is_null());
-    fixes::press_pending(&view("working", false, &[]), &rt, t0() + SignedDuration::from_secs(10), Some(&log));
+    fixes::press_pending(&view("stuck", false, &[]), &rt, t0() + SignedDuration::from_secs(10), Some(&log));
     assert_eq!(presses(&seen), 1);
     assert_eq!(paused_entry()["reason"], "nudge");
-    fixes::press_pending(&view("working", false, &[]), &rt, t0() + SignedDuration::from_secs(15), Some(&log));
+    fixes::press_pending(&view("stuck", false, &[]), &rt, t0() + SignedDuration::from_secs(15), Some(&log));
     assert_eq!(presses(&seen), 1, "pressed once");
 }
 
@@ -76,9 +76,9 @@ fn a_pause_waits_at_most_two_minutes() {
     let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
     let log = s.dir.join("actions.jsonl");
     assert!(request(Reason::Nudge, None, &log));
-    fixes::press_pending(&view("working", true, &[]), &rt, t0() + SignedDuration::from_secs(119), Some(&log));
+    fixes::press_pending(&view("stuck", true, &[]), &rt, t0() + SignedDuration::from_secs(119), Some(&log));
     assert_eq!(presses(&seen), 0);
-    fixes::press_pending(&view("working", true, &[]), &rt, t0() + SignedDuration::from_secs(121), Some(&log));
+    fixes::press_pending(&view("stuck", true, &[]), &rt, t0() + SignedDuration::from_secs(121), Some(&log));
     assert_eq!(presses(&seen), 1);
 }
 
@@ -206,6 +206,23 @@ fn a_queued_pause_is_dropped_when_the_person_took_over() {
     let dropped: Vec<_> = rows.iter().filter(|r| r["action"] == "fix_pause_dropped").collect();
     assert_eq!(dropped.len(), 1, "a dropped pause is recorded: {rows:?}");
     assert_eq!(dropped[0]["result"], "person_took_over");
+}
+
+/// The nudge helped after all, before the pause was pressed. A rule's pause is for an agent that works.
+#[test]
+fn a_pause_after_a_nudge_is_dropped_when_the_agent_works_again() {
+    let s = scratch("recovered");
+    let seen = listing_core(&s.dir.join("asm.sock"), json!([]));
+    let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
+    let log = s.dir.join("actions.jsonl");
+    assert!(request(Reason::Nudge, None, &log));
+    fixes::press_pending(&view("working", false, &[]), &rt, t0() + SignedDuration::from_secs(5), Some(&log));
+    assert_eq!(presses(&seen), 0);
+    assert!(paused_entry().is_null() && fixes::paused_teams().is_empty());
+    assert!(std::fs::read_to_string(&log).unwrap().contains("\"working_again\""));
+    assert!(request(Reason::HighTokens, None, &log));
+    fixes::press_pending(&view("working", false, &[]), &rt, t0() + SignedDuration::from_secs(5), Some(&log));
+    assert_eq!(presses(&seen), 1);
 }
 
 #[test]

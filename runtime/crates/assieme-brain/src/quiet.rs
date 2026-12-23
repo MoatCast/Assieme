@@ -300,11 +300,12 @@ pub fn is_held(id: &str) -> bool {
     notes().iter().any(|n| n["id"] == id)
 }
 
-/// Takes the held note `id` back before it is delivered (Undo of an answer). False once it went.
+/// Takes the held note `id` back before it is delivered (Undo of an answer). False once it goes in.
 pub fn take_back(id: &str) -> bool {
+    let typing = lock(&TYPING);
     let mut found = false;
     let _ = edit(|all| {
-        if let Some(i) = all.iter().position(|n| n["id"] == id) {
+        if let Some(i) = all.iter().position(|n| n["id"] == id && typing.as_ref() != Some(n)) {
             all.remove(i);
             found = true;
         }
@@ -646,6 +647,22 @@ fn in_pause(n: &Value) -> std::io::Result<bool> {
         || crate::fixes::hold_task(team, role, from, text, &cards)?)
 }
 
+/// Keeps quiet notes with the pause of the agent at the terminal `info`, if it is paused. True when none may be sent now.
+fn keep_paused(notes: &[Value], info: &Value) -> bool {
+    for (i, n) in notes.iter().enumerate() {
+        let mut named = n.clone();
+        for (key, label) in [("team", crate::team::TEAM), ("role", crate::team::ROLE)] {
+            named[key] = info["labels"][label].clone();
+        }
+        match in_pause(&named) {
+            Ok(true) => drop(forget_delivered(std::slice::from_ref(n))),
+            Ok(false) => return i > 0, // the pause ended meanwhile: the rest go with the next round
+            Err(_) => return true,
+        }
+    }
+    true
+}
+
 /// Whether messages that came first wait for a person's text at this quiet note's receiver, which it may name.
 fn behind(n: &Value, drafts: &[Value]) -> bool {
     drafts.iter().any(|d| {
@@ -718,6 +735,11 @@ pub fn deliver(
                 }
                 continue;
             };
+            let info = capture(asm, &["get", &to, "--json"], &env(last), 10);
+            let Some(info) = info.and_then(|s| crate::util::parse_json(&s).ok()) else { continue };
+            if keep_paused(notes, &info) {
+                continue;
+            }
             if capture(asm, &["send", &to, &batch_text(notes)], &env(last), 60).is_some() {
                 let _ = forget_delivered(notes);
                 let why = if busy { "busy" } else { "overdue" };
@@ -744,7 +766,7 @@ pub fn held() -> BTreeMap<String, Vec<Value>> {
     out
 }
 
-/// A note from Assieme itself or an agent's message tool, delivered with the agent's next turn.
+/// A note from Assieme itself or an agent's message tool, delivered with the agent's next turn. An error: it is not held.
 #[allow(clippy::too_many_arguments)]
 pub fn hold_note(
     to: &str,
@@ -755,9 +777,9 @@ pub fn hold_note(
     now: Option<Timestamp>,
     sender: &str,
     from_cwd: &str,
-) {
-    let _ = hold(json!({"at": epoch(now), "from_cwd": from_cwd, "from": sender, "to": to, "to_cwd": real(to_cwd),
-                        "text": text, "session": session, "socket": socket}));
+) -> std::io::Result<()> {
+    hold(json!({"at": epoch(now), "from_cwd": from_cwd, "from": sender, "to": to, "to_cwd": real(to_cwd),
+                "text": text, "session": session, "socket": socket}))
 }
 
 /// Write the asm stand-in. Returns its folder, which goes first on the agents' PATH.
@@ -1019,7 +1041,8 @@ pub fn send_now(rt: &Runtime, address: &str, to_cwd: &str, role: &str, limit: Du
     let went: usize = went.iter().map(|w| w[1].as_u64().unwrap_or(0) as usize).sum();
     let paused = before > held() + went;
     let first = crate::team::pending_brief(rt, address) == Some(false); // its brief is still to come
-    let more = if paused || first { 0 } else { quiet_now(rt, address, to_cwd, &mut aside) };
+    let (more, kept) = if paused || first { (0, false) } else { quiet_now(rt, address, to_cwd, &mut aside) };
+    let paused = paused || kept;
     done.sent += more;
     if done.sent == 0 && done.detail.is_empty() {
         done.detail = if paused {
@@ -1048,9 +1071,10 @@ fn why_not(role: &str, e: &RuntimeError) -> String {
     }
 }
 
-/// Sends the quiet notes held for the agent at `address` as one batch. How many there were beyond the first.
-fn quiet_now(rt: &Runtime, address: &str, to_cwd: &str, send: &mut SendTo) -> usize {
-    let Some(asm) = real_asm() else { return 0 };
+/// Sends the quiet notes held for the agent at `address` as one batch. How many there were beyond the first, and
+/// whether its pause kept any.
+fn quiet_now(rt: &Runtime, address: &str, to_cwd: &str, send: &mut SendTo) -> (usize, bool) {
+    let Some(asm) = real_asm() else { return (0, false) };
     let (drafts, notes): (Vec<Value>, Vec<Value>) =
         held().remove(to_cwd).unwrap_or_default().into_iter().partition(is_draft);
     let mut batches: BTreeMap<String, Vec<Value>> = BTreeMap::new();
@@ -1058,14 +1082,17 @@ fn quiet_now(rt: &Runtime, address: &str, to_cwd: &str, send: &mut SendTo) -> us
         batches.entry(n["to"].as_str().unwrap_or("").into()).or_default().push(n);
     }
     let targets: BTreeSet<String> = batches.keys().cloned().collect();
-    let mut more = 0;
+    let (mut more, mut kept) = (0, false);
     for notes in batches.values() {
         let Some(to) = target(&asm, notes, &targets, false) else { continue }; // gone: the deliverer gives up on it
         // a note can name its receiver, and agents can share a folder: only this one's prompt may be cleared
-        if rt.get(&to).is_ok_and(|t| t["address"] == address) && send(rt, address, &batch_text(notes)).is_ok() {
+        let Some(info) = rt.get(&to).ok().filter(|t| t["address"] == address) else { continue };
+        if keep_paused(notes, &info) {
+            kept = true;
+        } else if send(rt, address, &batch_text(notes)).is_ok() {
             let _ = forget_delivered(notes);
             more += notes.len() - 1;
         }
     }
-    more
+    (more, kept)
 }

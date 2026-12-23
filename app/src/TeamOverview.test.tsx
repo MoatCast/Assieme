@@ -300,3 +300,13 @@ test("What Assieme did today leaves out earlier days", async () => {
   expect(screen.queryByText("Fixed")).toBeNull();
   expect(screen.getByText("Watching 1 agent")).toBeInTheDocument();
 });
+
+test("Let Assieme run this team says why when it fails, and clears that on the next try", async () => {
+  b.runFound.mockRejectedValueOnce(new Error("The settings file could not be written."));
+  await show(MAP({ found: true, run_by_assieme: false, panes: [pane("a")] }));
+  const press = () => act(async () => { fireEvent.click(button("Let Assieme run this team")); });
+  await press();
+  expect(screen.getByRole("alert").textContent).toBe("The settings file could not be written.");
+  await press();
+  expect(screen.queryByRole("alert")).toBeNull();
+});

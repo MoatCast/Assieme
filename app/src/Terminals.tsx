@@ -84,6 +84,16 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
     }
   }, pollMs, []);
 
+  // A note is about what the agent was doing then: a new state or question ends it, as it would hide finished work.
+  const was = useRef<Record<string, string>>({});
+  useEffect(() => {
+    const now = Object.fromEntries((view?.panes ?? []).map((p) => [p.role, `${p.state}/${p.fix?.id ?? ""}`]));
+    const before = was.current;
+    was.current = now;
+    setNotes((n) => (Object.keys(n).some((role) => before[role] !== now[role])
+      ? Object.fromEntries(Object.entries(n).filter(([role]) => before[role] === now[role])) : n));
+  }, [view]);
+
   // Paper "Main window: no team running": the same list Window shows when no team is open.
   const waitingList = waiting.length > 0 && (
     <section className="panel-start-review waiting" aria-label="Ready to review from stopped teams">

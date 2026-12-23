@@ -11,7 +11,6 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha1::Digest;
-use std::any::Any;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
@@ -25,8 +24,8 @@ pub(crate) use git::{status, tip};
 use merge::*;
 pub use tests_run::test_command;
 use tests_run::*;
+use views::Heard;
 pub(crate) use views::NoteBranch;
-pub use views::{claude_said, codex_said};
 
 const MAX_DIFF: usize = 2_000_000;
 const TEAM_TESTS: &str = "team-tests.json";
@@ -95,7 +94,9 @@ struct State {
     undos: BTreeMap<String, Undo>,
     /// (project, "<base tip> <tests>") -> how the "already failing on main" check of those tests stands.
     claims: BTreeMap<(String, String), &'static str>,
-    transcripts: BTreeMap<PathBuf, (SystemTime, Box<dyn Any + Send>)>,
+    transcripts: BTreeMap<PathBuf, Heard>,
+    /// The folder each Codex session works in, from its first line, which never changes.
+    codex_folders: BTreeMap<PathBuf, String>,
     /// team -> (its refs as git lists them, its `waiting` rows): reused while no ref moves.
     waiting: BTreeMap<String, (String, Vec<Value>)>,
 }
@@ -212,8 +213,9 @@ impl Review {
             })
     }
 
-    pub fn team_live(&self, team: &str) -> bool {
-        self.rows(Some(team)).unwrap_or_default().iter().any(|r| r["state"] == "live")
+    /// Whether an agent of the team runs; an error when the core doesn't answer, which is not the same as "stopped".
+    pub fn team_live(&self, team: &str) -> Result<bool, ReviewError> {
+        Ok(self.rows(Some(team))?.iter().any(|r| r["state"] == "live"))
     }
 
     /// What the agent's work is compared with: the branch it goes back to, or while Assieme can't tell which that is
@@ -392,7 +394,15 @@ impl Review {
         let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
         let mut tests = self.tests_check(team, &project, &path, &tip, &changed, retest, run_tests);
         tests["id"] = json!("tests");
+        let extra = tests.as_object_mut().and_then(|t| t.remove("extra"));
         let mut checks = vec![tests];
+        if let Some(mut x) = extra {
+            // the command names its folder already
+            let said = x["text"].as_str().unwrap_or("").rsplit(": ").next().unwrap_or("").to_string();
+            x["text"] = json!(format!("{}: {said}", x["command"].as_str().unwrap_or("")));
+            x["id"] = json!("extra-tests");
+            checks.push(x);
+        }
         let (goes_to, noted) = (self.goes_to(&project, &branch), worktree::started_from(&project, &branch));
         let own = match &goes_to {
             Ok(_) => own_branch(&project, &base),

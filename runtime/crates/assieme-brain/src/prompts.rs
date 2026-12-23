@@ -270,6 +270,33 @@ pub fn permission_labels(items: &[(u32, String)]) -> BTreeMap<u32, &'static str>
     out
 }
 
+/// Whether the menu on the screen is Claude Code's question tool's: only that one adds choices of its own.
+pub fn question_menu(screen: &str) -> bool {
+    block(screen).0.iter().any(|(_, l)| META.contains(&l.split("  ").next().unwrap_or("")))
+}
+
+/// How many of the menu's items are the choices of one of the questions `asked` (from the agent's log), when an item of
+/// Claude Code's own follows them: "Type something else" becomes the text typed there. None for any other menu: without
+/// that item, a permission request's Yes and No could be a question's.
+pub fn own_choices(items: &[(u32, String)], asked: &[Vec<String>]) -> Option<usize> {
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    // the screen can cut or wrap a long label; a short one matches whole, as a permission menu's "Yes" starts many
+    let is = |label: &str, choice: &str| {
+        let (label, choice) = (flat(label.trim_end_matches('…')), flat(choice));
+        label == choice || (label.chars().count() >= 20 && choice.starts_with(&label))
+    };
+    let fits = |q: &&Vec<String>| {
+        items.iter().zip(1..).all(|((n, l), i)| *n == i && q.get(i as usize - 1).is_none_or(|c| is(l, c)))
+    };
+    asked.iter().filter(|q| !q.is_empty() && q.len() < items.len()).find(fits).map(Vec::len)
+}
+
+/// The number of the menu item the pointer is on.
+pub fn pointed(screen: &str) -> Option<u32> {
+    let (_, first, lines) = block(screen);
+    lines[first..].iter().filter_map(|l| ITEM.captures(l)).find(|m| m.get(1).is_some())?[2].parse().ok()
+}
+
 /// The text just above the menu (the question, the tool line): what the menu is about.
 pub fn menu_context(screen: &str) -> String {
     let (found, first, lines) = block(screen);

@@ -515,6 +515,11 @@ pub fn view(
             reports::clear(team_name, role);
         } else if state != ASKING {
             report = reports::current(team_name, role, r);
+            let wrote = a.and_then(|a| a.person_at).map(|t| t.as_millisecond() as f64);
+            if report.as_ref().is_some_and(|rep| wrote > rep["ms"].as_f64()) {
+                reports::clear(team_name, role); // the person answered, in a turn that counts as a teammate's or in none
+                report = None;
+            }
         }
         if let Some(rep) = &report {
             state = if rep["state"] == "need_decision" { ASKING } else { STUCK };
@@ -557,7 +562,7 @@ pub fn view(
             let trust = current_trust_keys(&screen);
             // never answered from Assieme: the person reviews hooks in the agent's own terminal
             let review = prompts::hook_review(&screen);
-            let menu = if report.is_some() || trust.is_some() || review { vec![] } else { prompts::menu(&screen) };
+            let mut menu = if report.is_some() || trust.is_some() || review { vec![] } else { prompts::menu(&screen) };
             let mut q = note.map(String::from);
             if trust.is_some() {
                 q = Some(TRUST_QUESTION.into());
@@ -568,7 +573,14 @@ pub fn view(
                 ));
             }
             let about = if menu.is_empty() { String::new() } else { prompts::menu_context(&screen) };
-            let ours = prompts::permission_labels(&menu);
+            let ask_kind = a.map(|a| a.ask_kind.as_str()).unwrap_or("");
+            // its choices can start with Yes and No too: only its own log and its own menu together tell it from a
+            // permission request
+            let asking = ask_kind == "a question" && trust.is_none() && !review;
+            let own = a.filter(|_| asking).and_then(|a| prompts::own_choices(&menu, &a.choices));
+            menu.truncate(own.unwrap_or(menu.len()));
+            let question = asking && (own.is_some() || prompts::question_menu(&screen));
+            let ours = if question { BTreeMap::new() } else { prompts::permission_labels(&menu) };
             // all of a permission request when it is whole on the screen, not the last lines above its menu
             let about = match prompts::request(&screen).filter(|_| !ours.is_empty()) {
                 Some(all) => all.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"),
@@ -630,7 +642,6 @@ pub fn view(
             } else {
                 "Waiting for you".into()
             });
-            let ask_kind = a.map(|a| a.ask_kind.as_str()).unwrap_or("");
             let asks = prompts::menu_question(&about);
             let text = [q.as_deref().unwrap_or(""), &asks, ask_kind, "Waiting for you"]
                 .into_iter()
@@ -668,11 +679,18 @@ pub fn view(
                 why.push_str(&format!(" It holds up {blocks} agent{}.", if blocks == 1 { "" } else { "s" }));
             }
             p["why"] = json!(why);
-            p["key"] = p["fix"]["id"].clone(); // the question: a new one is a new problem
             let special = trust.is_some() || review || prompts::resume_question(&screen);
             let blocked = r["status"]["state"] == "blocked";
-            p["asks_permission"] =
-                json!(asks_permission(ask_kind, report.is_some(), blocked, special, &prompts::menu(&screen)));
+            // the question and when it was asked: the same one asked again is a new problem
+            let logged = a.and_then(|a| a.ask_since).map(|t| t.as_millisecond());
+            let when = report.as_ref().map(|r| &r["ms"]).or(blocked.then_some(&r["status_ms"])).and_then(Value::as_f64);
+            p["key"] = match when.map(|ms| ms as i64).or(logged) {
+                Some(ms) => json!(format!("{}|{ms}", p["fix"]["id"].as_str().unwrap_or(""))),
+                None => p["fix"]["id"].clone(),
+            };
+            p["asks_permission"] = json!(
+                !question && asks_permission(ask_kind, report.is_some(), blocked, special, &prompts::menu(&screen))
+            );
             strip.push(json!({"role": role, "state": state, "text": format!("{role} is asking: {text}")}));
         } else {
             let s = a.and_then(|a| suggestions.iter().find(|s| s["agent"] == a.name.as_str()));
@@ -815,7 +833,15 @@ pub fn act(
     let mut held = None;
     let result = if kind == "menu" || kind == "deny" {
         // a digit, or a few keys for a prompt that isn't numbered (the trust prompt: "down enter")
-        rt.keys(address, &send.split_whitespace().collect::<Vec<_>>()).map(|_| format!("pressed {send}"))
+        let mut keys: Vec<&str> = send.split_whitespace().collect();
+        // with the pointer in Claude Code's own "Type something else", a digit is typed there: move up to a choice first
+        let numbers = f["buttons"].as_array().into_iter().flatten().filter_map(|b| b["send"].as_str()?.parse().ok());
+        if let Some(last) = numbers.max().filter(|_| f["ask"] == "question")
+            && let Some(at) = rt.read(address, 0).ok().and_then(|s| prompts::pointed(&s))
+        {
+            keys.splice(0..0, (last..at).map(|_| "up"));
+        }
+        rt.keys(address, &keys).map(|_| format!("pressed {send}"))
     } else if kind == "answer" {
         rt.send(address, send, 30.0).map(|_| "sent".into()) // never held: the question may be gone by then
     } else {
@@ -1140,6 +1166,40 @@ mod trust_tests {
             .collect();
         assert_eq!(keys, [("Behind a flag", true), ("To main", false), ("Reply", false)], "{fix}");
         assert_eq!(fix["ask"], "question");
+    }
+
+    /// Claude Code's question tool adds choices of its own ("Type something else") and its log says it asks. Without
+    /// both, a menu of Yes and No is a permission request.
+    #[test]
+    fn a_question_with_yes_and_no_is_no_permission_request() {
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": "blocked"}, "cwd": cwd,
+            "labels": {team::TEAM: "shop", team::ROLE: "builder", team::KIND: "claude"}, "argv": ["claude"]});
+        let pane = |menu: &str, ask_kind: &str| {
+            let agent = Agent {
+                state: status::WAITING_ON_YOU.into(),
+                ask_kind: ask_kind.into(),
+                cwd: Some(cwd.clone()),
+                last: Some(status::now_utc()),
+                ..Agent::new("b", "claude-code", Path::new("/x.jsonl"))
+            };
+            let screen = format!("{}\n  Ask · Subtract\n\n  Add subtract too?\n{menu}", "─".repeat(72));
+            let rows = std::slice::from_ref(&row);
+            let v = view("shop", rows, &[agent], status::now_utc(), &|_: &str| screen.clone(), &Answers::new(), false);
+            let p = v["panes"][0].clone();
+            let labels = p["fix"]["buttons"].as_array().unwrap().iter();
+            let labels: Vec<String> = labels.map(|b| b["label"].as_str().unwrap().into()).collect();
+            (labels, p["fix"]["ask"].clone(), p["asks_permission"].clone(), p["command"].clone())
+        };
+        let own = "  ❯ 1. Yes, add it\n    2. No, leave it out\n    3. Type something else\n";
+        let without = "  ❯ 1. Yes, add it\n    2. No, leave it out\n";
+        let asked = ["Yes, add it", "No, leave it out", "Reply"].map(String::from).to_vec();
+        assert_eq!(pane(own, "a question"), (asked, json!("question"), json!(false), Value::Null));
+        for (menu, kind) in [(without, "a question"), (own, ""), (own, "a plan to approve")] {
+            let (labels, ask, permission, _) = pane(menu, kind);
+            assert_eq!(labels, ["Allow once", "Reply", "Don't allow"], "{kind:?} {menu}");
+            assert_eq!((ask, permission), (json!("permission"), json!(true)), "{kind:?} {menu}");
+        }
     }
 
     #[test]
@@ -1554,6 +1614,69 @@ mod trust_tests {
         }
     }
 
+    /// A reviewer never edits, so its repeated command alone is the problem: one problem from the first of them, or it
+    /// is nudged again after each new one.
+    #[test]
+    fn a_command_repeated_once_more_is_the_same_problem() {
+        let call = |s: i64, cmd: &str| {
+            json!({"type": "assistant", "timestamp": at(s), "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": format!("u{s}"), "name": "Bash", "input": {"command": cmd}}]}})
+        };
+        let mut rows = vec![
+            json!({"type": "user", "timestamp": at(900), "cwd": "$CWD", "message": {"content": "Review it."}}),
+            call(800, "git diff"),
+        ];
+        rows.extend([600, 500, 400, 300].map(|s| call(s, "git status")));
+        for more in [None, Some(call(100, "git status"))] {
+            rows.extend(more);
+            let (_d, cwd, agents) = read_logs(&rows, &[]);
+            let p = hooked("claude", &cwd, &agents, 900, None);
+            assert_eq!(p["state"], "stuck", "{p}");
+            let since = p["since_s"].as_i64().unwrap();
+            assert!((600..620).contains(&since), "{since}: {p}");
+        }
+    }
+
+    /// A teammate's messages in the agent's own turn were counted as turns, so the person's answer did not end the report.
+    #[test]
+    fn a_reported_decision_ends_when_the_person_writes() {
+        use crate::testkit::{ENV, Temp};
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let now = status::now_utc();
+        let user = |s: i64, text: &str| json!({"type": "user", "timestamp": at(s), "cwd": "$CWD", "message": {"content": text}});
+        let ended = |s: i64| {
+            json!({"type": "assistant", "timestamp": at(s), "message": {"stop_reason": "end_turn", "content": [
+                {"type": "text", "text": "I stop here."}]}})
+        };
+        let queued = |text: &str| {
+            json!({"type": "attachment", "timestamp": at(290), "attachment": {"type": "queued_command",
+                "origin": {"kind": "human"}, "prompt": text}})
+        };
+        let state = |after: &[Value]| {
+            reports::save("shop", "builder", "need_decision", "Redis or Postgres?", Some(ago(now, 300)), Some(1))
+                .unwrap();
+            (0..3).for_each(|_| reports::noted("shop", "builder"));
+            let rows = [&[user(400, "Add the queue."), ended(295)], after].concat();
+            let (_d, cwd, agents) = read_logs(&rows, &[]);
+            let row = json!({"address": "t1", "state": "live", "created_ms": ago(now, 3000).as_millisecond(), "turn": 2,
+                "status": {"state": "idle"}, "cwd": cwd, "argv": ["claude"],
+                "labels": {team::TEAM: "shop", team::ROLE: "builder", team::KIND: "claude"}});
+            let read = |_: &str| String::new();
+            view("shop", &[row], &agents, now, &read, &Answers::new(), false)["panes"][0]["state"].clone()
+        };
+        assert_eq!(state(&[]), "asking");
+        let note = "<asm from=\"t3 planner\">The schema is in.</asm>";
+        assert_eq!(state(&[user(200, note), ended(190)]), "asking", "a teammate's note is no answer");
+        let nudge = "assieme: the tests ran for a while. Try another way.";
+        assert_eq!(state(&[user(200, nudge), ended(190)]), "asking", "nor is Assieme's own message");
+        assert_eq!(state(&[queued(nudge), ended(280)]), "asking", "nor one it typed while the agent worked");
+        assert_eq!(state(&[user(200, "Use Postgres."), ended(190)]), "idle");
+        assert_eq!(state(&[queued("Use Postgres."), ended(280)]), "idle", "written while the agent still worked");
+    }
+
     /// Esc ends a Claude Code turn without a Stop hook: the hook's "working" from the prompt is stale.
     #[test]
     fn a_turn_stopped_with_esc_is_idle_though_the_hook_still_says_working() {
@@ -1650,6 +1773,46 @@ mod needs_tests {
         let v = view("shop", &[row], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
         assert_eq!(v["panes"][0]["why"], "It needs your permission to run `● Bash(rm -rf build)`.", "{v}");
         assert_eq!(v["panes"][0]["key"], v["panes"][0]["fix"]["id"], "a new question is a new problem");
+    }
+
+    /// "Not a problem" closes one asking: the same question asked again later needs the person again.
+    #[test]
+    fn a_question_asked_again_is_a_new_problem() {
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let now = status::now_utc();
+        let ago = |s: i64| now - jiff::SignedDuration::from_secs(s);
+        let key = |blocked: Option<i64>, asked: i64, look: i64| {
+            let mut row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": "idle"},
+                "cwd": cwd, "labels": {team::TEAM: "shop", team::ROLE: "builder", team::KIND: "claude"}, "argv": ["claude"]});
+            if let Some(s) = blocked {
+                (row["status"], row["status_ms"]) = (json!({"state": "blocked"}), json!(ago(s).as_millisecond()));
+            }
+            let agent = Agent {
+                state: status::WAITING_ON_YOU.into(),
+                ask_kind: status::IN_REPLY.into(),
+                asked: Some("Red or blue?".into()),
+                ask_since: Some(ago(asked)),
+                cwd: Some(cwd.clone()),
+                last: Some(now),
+                ..Agent::new("b", "claude-code", Path::new("/x.jsonl"))
+            };
+            let menu = "● Bash(rm -rf build)\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n";
+            let read = |_: &str| if blocked.is_some() { menu.to_string() } else { String::new() };
+            let v = view(
+                "shop",
+                &[row],
+                &[agent],
+                now + jiff::SignedDuration::from_secs(look),
+                &read,
+                &Answers::new(),
+                false,
+            );
+            v["panes"][0]["key"].clone()
+        };
+        assert_eq!(key(None, 900, 0), key(None, 900, 60), "the same at every look");
+        assert_ne!(key(None, 900, 0), key(None, 60, 0), "asked again in its reply");
+        assert_eq!(key(Some(900), 900, 0), key(Some(900), 900, 60));
+        assert_ne!(key(Some(900), 900, 0), key(Some(60), 900, 0), "the same command asks for permission again");
     }
 
     #[test]

@@ -472,6 +472,42 @@ fn a_session_runs_tests_by_command_text() {
     finished(&w, &project, &tip);
 }
 
+/// A failed run stays the result Merge reads: another command's pass is shown beside it, and only the failed command
+/// or the team's own replaces it. One run of a commit at a time.
+#[test]
+fn a_narrower_pass_does_not_hide_a_failed_run() {
+    let w = world("narrow", false);
+    std::fs::create_dir(w.project.join("sub")).unwrap();
+    commit(&w.project, "sub/justfile", "check:\n    true\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    commit(&w.dev, "Makefile", "test:\n\t@echo broken; test -f ../../../fixed\n");
+    let (project, tip) = (w.project.display().to_string(), w.tip());
+    let checks = |retest: bool| w.review.get("narrow", "dev", retest, true).unwrap()["checks"].clone();
+    assert_eq!(checks(false)[0]["state"], "running");
+    assert_eq!(finished(&w, &project, &tip)["state"], "bad");
+
+    w.review.run_agent_tests("narrow", "dev", "cd sub && just check", "", &[]).unwrap();
+    finished(&w, &project, &tip);
+    let shown = checks(false);
+    assert_eq!((&shown[0]["id"], &shown[0]["state"]), (&json!("tests"), &json!("bad")), "{shown}");
+    assert_eq!(shown[0]["detail"].as_str().unwrap().lines().next(), Some("broken"), "{shown}");
+    assert_eq!((&shown[1]["state"], &shown[1]["text"]), (&json!("ok"), &json!("cd sub && just check: Tests pass")));
+    let refused = w.review.merged("narrow", "dev", &tip, false).unwrap_err();
+    assert_eq!(refused.message, "The tests have not passed on this branch.");
+
+    let running = check("running", "Running the tests…", "");
+    let failed = lock(&w.review.state).tests.insert((project.clone(), tip.clone()), running).unwrap();
+    let busy = w.review.run_agent_tests("narrow", "dev", "cd sub && just check", "", &[]).unwrap_err();
+    assert!(busy.message.starts_with("Assieme is already running the tests on this commit."), "{}", busy.message);
+    lock(&w.review.state).tests.insert((project.clone(), tip.clone()), failed);
+
+    std::fs::write(w.project.join("fixed"), "").unwrap();
+    w.review.run_agent_tests("narrow", "dev", "make test", "", &[]).unwrap();
+    let done = finished(&w, &project, &tip);
+    assert_eq!(done["state"], "ok", "the command that failed passes now: {done}");
+    assert!(checks(false).as_array().unwrap().iter().all(|c| c["id"] != "extra-tests"));
+}
+
 #[test]
 fn container_work_is_never_tested_on_the_mac() {
     let (w, _clone, _branch, tip) = container_world("ct-run");
@@ -1448,6 +1484,21 @@ fn preview_refuses_a_container_copy() {
     assert_eq!(e.0, "dev works in a container, so its preview can't run on this Mac.");
 }
 
+/// Previews stop with their team, never because the runtime didn't answer.
+#[test]
+fn previews_outlive_a_runtime_that_does_not_answer() {
+    let _env = lock(&testkit::ENV);
+    let w = world("prev-live", true);
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.state()) };
+    let previews = crate::preview::Previews::new(Arc::new(w.review));
+    previews.start("prev-live", "dev", Some("sleep 60"), false, None).unwrap();
+    w.core.refuse("terminal.list", "unavailable", "no answer");
+    assert_eq!(previews.list().len(), 1, "the runtime did not answer");
+    w.core.answer("terminal.list", json!({"terminals": []}));
+    assert!(previews.list().is_empty(), "the team has stopped");
+}
+
 #[test]
 fn a_review_request_is_held_behind_text() {
     let _env = lock(&testkit::ENV);
@@ -1462,6 +1513,19 @@ fn a_review_request_is_held_behind_text() {
     assert_eq!((held.len(), &held[0]["from"], &held[0]["text"]), (1, &json!("you"), &json!("Fix the test")));
 }
 
+/// `n` comments on `dev`'s work in the session of a Claude Code reviewer. HOME is the world's folder.
+fn reviewer_says(w: &World, n: i64) {
+    let reviewer = w.project.join(".assieme/worktrees/reviewer");
+    std::fs::create_dir_all(&reviewer).unwrap();
+    let slug = crate::adapters::claude_project_name(&reviewer.canonicalize().unwrap().to_string_lossy());
+    let log = w._tmp.0.join(".claude/projects").join(slug).join("s.jsonl");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let said =
+        |n: i64| format!("ASSIEME-NOTE {}", json!({"branch": "dev", "file": "a.txt", "line": n, "text": "Cap it."}));
+    let row = |n| json!({"type": "assistant", "message": {"content": [{"type": "text", "text": said(n)}]}});
+    std::fs::write(&log, (1..=n).map(|n| format!("{}\n", row(n))).collect::<String>()).unwrap();
+}
+
 #[test]
 fn a_note_to_fix_says_when_it_waits_behind_text() {
     let _env = lock(&testkit::ENV);
@@ -1471,16 +1535,7 @@ fn a_note_to_fix_says_when_it_waits_behind_text() {
         std::env::set_var("XDG_STATE_HOME", w._tmp.state());
         std::env::set_var("HOME", &w._tmp.0);
     }
-    let reviewer = w.project.join(".assieme/worktrees/reviewer");
-    std::fs::create_dir_all(&reviewer).unwrap();
-    let slug = crate::adapters::claude_project_name(&reviewer.canonicalize().unwrap().to_string_lossy());
-    let log = w._tmp.0.join(".claude/projects").join(slug).join("s.jsonl");
-    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
-    let said =
-        |n: i64| format!("ASSIEME-NOTE {}", json!({"branch": "dev", "file": "a.txt", "line": n, "text": "Cap it."}));
-    let rows =
-        [1, 2, 3].map(|n| json!({"type": "assistant", "message": {"content": [{"type": "text", "text": said(n)}]}}));
-    std::fs::write(&log, rows.map(|r| format!("{r}\n")).concat()).unwrap();
+    reviewer_says(&w, 3);
     let branch = format!("assieme/{}/dev", w.team);
     let ids: Vec<String> =
         w.review.notes(&w.project.to_string_lossy(), "dev", &branch).iter().map(|n| text_of(&n["id"])).collect();
@@ -1492,6 +1547,66 @@ fn a_note_to_fix_says_when_it_waits_behind_text() {
     w.core.refuse("terminal.send", "draft", assieme_core::input::DRAFT);
     assert_eq!(w.review.note(&w.team, "dev", &ids[1], "fix").unwrap(), json!({"ok": true, "waiting": true}));
     assert_eq!(w.review.note(&w.team, "dev", &ids[2], "ignore").unwrap(), json!({"ok": true}));
+}
+
+/// Undo of a discard brings the reviewers' comments back with the work; one the person ignored before stays ignored.
+#[test]
+fn undo_of_a_discard_brings_the_reviewers_comments_back() {
+    let _env = lock(&testkit::ENV);
+    let w = world("undonote", false);
+    // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+    unsafe {
+        std::env::set_var("XDG_STATE_HOME", w._tmp.state());
+        std::env::set_var("HOME", &w._tmp.0);
+    }
+    commit(&w.dev, "a", "a\n");
+    reviewer_says(&w, 2);
+    let (project, branch) = (w.project.to_string_lossy().into_owned(), format!("assieme/{}/dev", w.team));
+    let notes = || w.review.notes(&project, "dev", &branch);
+    w.review.note(&w.team, "dev", &text_of(&notes()[0]["id"]), "ignore").unwrap();
+    let open = notes();
+    assert_eq!(open.len(), 1);
+    w.review.discarded(&w.team, "dev", &w.tip()).unwrap();
+    assert!(notes().is_empty());
+    let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+    let row: Value = serde_json::from_str(logged.lines().last().unwrap()).unwrap();
+    w.review.undo_discard(&row["restore"]).unwrap();
+    assert_eq!(notes(), open);
+}
+
+/// A Codex session of another folder is told by its first line and never read; one that grew is read from where the
+/// last read ended.
+#[test]
+fn reviewer_comments_read_only_their_own_new_lines() {
+    use std::io::Write;
+    let _env = lock(&testkit::ENV);
+    let w = world("codexnotes", false);
+    // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("HOME", &w._tmp.0) };
+    let reviewer = w.project.join(".assieme/worktrees/reviewer");
+    std::fs::create_dir_all(&reviewer).unwrap();
+    let day = w._tmp.0.join(".codex/sessions/2026/12/23");
+    std::fs::create_dir_all(&day).unwrap();
+    let meta = |cwd: &Path| json!({"type": "session_meta", "payload": {"cwd": cwd}});
+    let says = |t: &str| {
+        let content = json!([{"type": "output_text", "text": t}]);
+        json!({"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": content}})
+    };
+    let (mine, other) = (day.join("mine.jsonl"), day.join("other.jsonl"));
+    std::fs::write(&mine, format!("{}\n{}\n", meta(&reviewer), says("one"))).unwrap();
+    std::fs::write(&other, format!("{}\n{}\n", meta(&w._tmp.0), says("elsewhere"))).unwrap();
+    assert_eq!(w.review.said(&reviewer), ["one"]);
+    let held: Vec<PathBuf> = lock(&w.review.state).transcripts.keys().cloned().collect();
+    assert_eq!(held, std::slice::from_ref(&mine), "another folder's session is not kept");
+
+    let more = format!("{}\n", says("two"));
+    std::fs::OpenOptions::new().append(true).open(&mine).unwrap().write_all(more.as_bytes()).unwrap();
+    crate::status::BETWEEN_BYTES.with(|c| c.set(0));
+    assert_eq!(w.review.said(&reviewer), ["one", "two"]);
+    assert_eq!(crate::status::BETWEEN_BYTES.with(|c| c.get()), more.len() as u64 + 1, "the new line alone is read");
+    assert_eq!(w.review.said(&reviewer), ["one", "two"]);
+    std::fs::write(&mine, format!("{}\n", meta(&reviewer))).unwrap();
+    assert!(w.review.said(&reviewer).is_empty(), "a shorter file is read afresh");
 }
 
 /// 21 Dec, B1: Undo of a discard brings back the branch at its tip, the copy and its unsaved edits (changed, new and
@@ -1581,5 +1696,36 @@ fn a_claimed_failure_is_checked_on_main() {
     };
     assert_eq!(settled["state"], "matches", "{settled}");
     assert_eq!(w.review.get(&w.team, "dev", false, false).unwrap()["claim_check"]["state"], "matches");
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
+/// The tests live in a subfolder and the top folder has no command: the claim is checked with the command nearest the
+/// changed files. A clean run there says nothing of a test that lives elsewhere.
+#[test]
+fn a_claimed_failure_in_a_subfolder_is_checked_on_main() {
+    let _env = lock(&crate::testkit::ENV);
+    let w = world("subclaim", false);
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    let settled = |claim: &str| {
+        crate::reports::finish(&w.team, "dev", claim, None, None);
+        let at = std::time::Instant::now();
+        loop {
+            let c = w.review.claim_check(&w.team, "dev");
+            if c["state"] != "pending" {
+                break c["state"].clone();
+            }
+            assert!(at.elapsed() < Duration::from_secs(30), "the check never ended");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    std::fs::create_dir(w.project.join("sub")).unwrap();
+    commit(&w.project, "sub/Makefile", "test:\n\t@echo 'FAILED test_retry_jitter'; exit 1\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    commit(&w.dev, "sub/b", "b\n");
+    assert_eq!(settled("Added b. test_retry_jitter already fails on main."), "matches");
+    commit(&w.project, "sub/Makefile", "# test_total\ntest:\n\t@echo '4 passed'\n");
+    assert_eq!(settled("Added b. test_total already fails on main."), "mismatch");
+    assert_eq!(settled("Added b. test_elsewhere already fails on main."), "cannot_tell");
     unsafe { std::env::remove_var("XDG_STATE_HOME") };
 }

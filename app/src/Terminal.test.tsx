@@ -504,3 +504,13 @@ describe("one terminal, one window", () => {
     expect(onElsewhere).toHaveBeenLastCalledWith(false);
   });
 });
+
+test("a read-only terminal that can't be read says so", async () => {
+  b.readTerminal.mockRejectedValueOnce(new Error("no such terminal"));
+  const { rerender } = render(<Terminal session="default" address="t1" />);
+  await flush();
+  expect(screen.getByText("This terminal’s output could not be read.")).toBeInTheDocument();
+  rerender(<Terminal session="default" address="t2" />);
+  await flush();
+  expect(screen.queryByText("This terminal’s output could not be read.")).toBeNull();
+});

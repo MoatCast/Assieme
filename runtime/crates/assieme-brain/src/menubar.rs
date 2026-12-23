@@ -9,7 +9,7 @@ use crate::prelude::*;
 use crate::server::on;
 use crate::teammap::{KIND_NAMES, needs_you};
 use crate::util::{lock, text};
-use crate::{live, panes, quiet, review, settings, status};
+use crate::{live, panes, quiet, settings, status};
 use regex::Regex;
 use serde_json::json;
 use std::fmt::Write as _;
@@ -281,12 +281,7 @@ impl Menubar {
 
     /// What the agent said last, from the transcript both CLIs keep, read again only when it changes.
     fn last_words(&self, a: &Agent) -> String {
-        let said = if a.source == "codex" {
-            self.reviews.read_once(&a.path, review::codex_said).1
-        } else {
-            self.reviews.read_once(&a.path, review::claude_said)
-        };
-        said.last().cloned().unwrap_or_default()
+        self.reviews.heard(&a.path, a.source == "codex").last().cloned().unwrap_or_default()
     }
 
     /// (name, built, agent by address) for every team the Team tab lists.

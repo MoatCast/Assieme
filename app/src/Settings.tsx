@@ -62,7 +62,7 @@ export default function Settings({ team, section: first, onClose, onOpenTeam = (
           {error && <p className="set-error">{error}</p>}
           {section === "general" && <General values={values} onValues={setValues} />}
           {section === "fixes" && values && <Fixes values={values} set={set} team={team} />}
-          {section === "practices" && values && <PracticesPane values={values} set={set} onDraft={onDraft} />}
+          {section === "practices" && values && <PracticesPane values={values} set={set} onValues={setValues} onDraft={onDraft} />}
           {section === "notifications" && values && <Notifications values={values} set={set} />}
           {section === "teams" && <Teams values={values} onValues={setValues} onChangeGroups={() => setGrouping(true)} />}
           {section === "schedules" && <Schedules onOpen={onOpenTeam} />}

@@ -114,10 +114,18 @@ fn giver(text: &str) -> String {
     HELD.captures(text).map_or_else(|| wake_sender(text).0, |m| m[1].into())
 }
 
+/// Whether the person wrote this message. Assieme's own carry no marker either, only its name in front.
+fn from_person(text: &str) -> bool {
+    wake_sender(text).0 == HUMAN && !text.starts_with("assieme: ")
+}
+
 pub(super) fn note_wake(agent: &mut Agent, ts: Timestamp, text: &str) {
     let (sender, channel) = wake_sender(text);
     if sender != HUMAN {
         agent.wakes.push((ts, sender.clone()));
+    }
+    if from_person(text) {
+        agent.person_at = Some(ts);
     }
     if channel != "notify" {
         agent.work_for = Some(giver(text)); // its own background job ending goes on with the same work
@@ -364,6 +372,9 @@ pub(super) fn read_claude(
             // the person wrote mid-turn: a question at its end is for them, whoever started the turn
             if o["attachment"]["origin"]["kind"] == "human" && giver(&text) == HUMAN {
                 (agent.turn_by, agent.work_for) = (Some(HUMAN.into()), Some(HUMAN.into()));
+                if from_person(&text) {
+                    agent.person_at = o.get("timestamp").and_then(crate::model::parse_ts).or(agent.person_at);
+                }
             }
             continue;
         }
@@ -417,6 +428,13 @@ pub(super) fn read_claude(
                     (n, None) => shown(n),
                 };
                 let id = id_of(b.get("id"));
+                if name == Some("AskUserQuestion") {
+                    let listed = |v: &Value, key: &str| v[key].as_array().cloned().unwrap_or_default();
+                    let label = |o: &Value| o["label"].as_str().map(String::from);
+                    let questions = listed(&b["input"], "questions");
+                    agent.choices =
+                        questions.iter().map(|q| listed(q, "options").iter().filter_map(label).collect()).collect();
+                }
                 if matches!(name, Some("TaskStop" | "KillShell" | "KillBash")) {
                     let input = or_obj(b.get("input"))?;
                     let task = get_str(input, "task_id").or(get_str(input, "shell_id")).unwrap_or("");
@@ -427,7 +445,7 @@ pub(super) fn read_claude(
                     Call { name: name.unwrap_or("").into(), label, command: cmd.unwrap_or("").into() },
                 );
                 if let Some(cmd) = cmd.filter(|c| !c.is_empty()) {
-                    agent.cmds.push(cmd.into());
+                    agent.ran(ts, vec![cmd.into()]);
                     let targets = message_targets(cmd, "send");
                     agent.sends.extend(targets.into_iter().map(|t| (ts, t)));
                     note_heavy(agent, cmd, ts, &id, stamp);
@@ -440,8 +458,14 @@ pub(super) fn read_claude(
             }
         } else if kind == Some("user") && !o.get("isMeta").is_some_and(util::is_set) {
             agent.last = Some(ts);
-            (agent.state, agent.ended) = (WORKING.into(), None);
             let text = user_text(content)?;
+            // a compaction's summary, or a command Claude Code ran itself and what it printed: no turn starts
+            if o.get("isCompactSummary").is_some_and(util::is_set)
+                || ["<command-name>", "<local-command-"].iter().any(|p| text.starts_with(p))
+            {
+                continue;
+            }
+            (agent.state, agent.ended) = (WORKING.into(), None);
             if text.starts_with("[Request interrupted") {
                 // the person pressed Esc: the turn is over
                 (agent.state, agent.ended) = (IDLE.into(), Some(ts));
@@ -563,7 +587,7 @@ pub(super) fn read_codex(
                     // Codex code mode: one exec call is a JavaScript program; the commands it passes as `cmd: "…"` are what ran
                     let inner =
                         if name.as_deref() == Some("exec") { crate::shell::commands_of(Some(&cmd)) } else { vec![] };
-                    agent.cmds.extend(if inner.is_empty() { vec![cmd.clone()] } else { inner });
+                    agent.ran(ts, if inner.is_empty() { vec![cmd.clone()] } else { inner });
                     let targets = message_targets(&cmd, "send");
                     agent.sends.extend(targets.into_iter().map(|t| (ts, t)));
                     note_heavy(agent, &cmd, ts, &id, stamp);

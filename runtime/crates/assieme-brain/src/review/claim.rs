@@ -83,7 +83,9 @@ impl Review {
         if let Some(state) = lock(&self.state).claims.get(&key) {
             return shown(state);
         }
-        let (runs, _) = self.runs_for(team, &path, &[]);
+        let files = self.files(&project, &own_from(&project, &base, &branch), &branch);
+        let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
+        let (runs, _) = self.runs_for(team, &path, &changed);
         if runs.is_empty() {
             return shown("cannot_tell");
         }
@@ -93,7 +95,17 @@ impl Review {
             let gate = lock(&state).test_locks.entry(project.clone()).or_default().clone();
             let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let _one_suite_at_a_time = lock(&gate);
-                run_in_checkout(&project, &path, &main, &runs).map_or("cannot_tell", |ran| verdict(&names, &ran))
+                let found =
+                    run_in_checkout(&project, &path, &main, &runs).map_or("cannot_tell", |r| verdict(&names, &r));
+                // a clean run speaks only for the tests in the folders it ran
+                let ran_there = |name: &String| {
+                    let short = name.rsplit("::").next().unwrap_or(name);
+                    runs.iter().any(|(dir, _)| {
+                        let dir = dir.to_string_lossy();
+                        dir.is_empty() || git(&project, &["grep", "-q", "-F", "-e", short, &main, "--", &dir]).ok()
+                    })
+                };
+                if found == "mismatch" && !names.iter().all(ran_there) { "cannot_tell" } else { found }
             }));
             lock(&state).claims.insert(key, got.unwrap_or("cannot_tell"));
         });

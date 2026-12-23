@@ -440,3 +440,54 @@ test("number keys answer one card: the first question, or the one in focus; the 
   await flush();
   expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "builder-3", fix: "fix-builder-3", button: "yes" }]]);
 });
+
+test("an edit the brain refuses keeps the sheet open with the words typed, and says why", async () => {
+  b.boardEdit.mockRejectedValueOnce(new Error("Notes can have up to 2,000 characters.")).mockResolvedValue({});
+  await open(BOARD([card("1")]));
+  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Edit/ }));
+  fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "a long note" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await flush();
+  const sheet = within(screen.getByRole("dialog", { name: "Edit task" }));
+  expect(sheet.getByRole("alert").textContent).toBe("Notes can have up to 2,000 characters.");
+  expect(sheet.getByLabelText("Notes")).toHaveValue("a long note");
+  fireEvent.click(sheet.getByRole("button", { name: "Save" }));
+  await flush();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain("Saved.");
+});
+
+test("moving several cards that stops partway says how many moved, and Undo takes those back", async () => {
+  b.boardMoveTell.mockResolvedValueOnce({ told: "nobody" }).mockRejectedValue(new Error("No task 2 on this board."));
+  b.boardUndo.mockResolvedValue({ told: "nobody" });
+  await open(BOARD([card("1"), card("2"), card("3")]));
+  for (const id of ["1", "2", "3"]) fireEvent.click(screen.getByTestId(`task-${id}`), { metaKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Review/ }));
+  await flush();
+  const status = screen.getByRole("status");
+  expect(status.textContent).toContain("Moved 1 of 3 tasks to Review. No task 2 on this board.");
+  fireEvent.click(within(status).getByRole("button", { name: "Undo" }));
+  await flush();
+  expect(b.boardUndo.mock.calls).toEqual([["shop", "1"]]);
+});
+
+test("the keys a card's menu shows work while it is open, and close it", async () => {
+  b.boardMoveTell.mockResolvedValue({ told: "nobody" });
+  b.boardRemove.mockResolvedValue({ ok: true });
+  await open(BOARD([card("1")]));
+  const more = () => fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  more();
+  fireEvent.keyDown(document.activeElement!, { key: "1", metaKey: true }); // already in To do
+  expect(b.boardMoveTell).not.toHaveBeenCalled();
+  fireEvent.keyDown(document.activeElement!, { key: "2", metaKey: true });
+  await flush();
+  expect(b.boardMoveTell.mock.calls).toEqual([["shop", "1", "doing"]]);
+  expect(screen.queryByRole("menu")).toBeNull();
+  more();
+  fireEvent.keyDown(document.activeElement!, { key: "Backspace" });
+  await flush();
+  expect(b.boardRemove).toHaveBeenCalledWith("shop", "1");
+  expect(screen.queryByRole("menu")).toBeNull();
+});

@@ -14,6 +14,7 @@ import "./Board.css";
 import { andList, plural } from "./format";
 import { useCardDrag } from "./useCardDrag";
 import { useQueuedPoll } from "./usePoll";
+import { typing } from "./useShortcuts";
 
 export const COLUMNS = [["todo", "To do"], ["doing", "Doing"], ["review", "Review"], ["done", "Done"]] as const;
 const SAYS: Partial<Record<Pane["state"], string>> = { asking: "is asking you", stuck: "seems stuck", waiting: "has work waiting" };
@@ -106,18 +107,35 @@ function GiveSheet({ card, roles, onClose, onGive }: { card: BoardCard; roles: s
   );
 }
 
-/** "Edit…": the card's words and its notes. */
-function EditSheet({ card, onClose, onSave }: { card: BoardCard; onClose: () => void; onSave: (change: { title: string; note: string }) => void }) {
+/** "Edit…": the card's words and its notes. It closes once they are saved; a refusal shows here, with the words still in
+ *  their fields. */
+function EditSheet({ card, onClose, onSave }: { card: BoardCard; onClose: () => void; onSave: (change: { title: string; note: string }) => Promise<void> }) {
   const [title, setTitle] = useState(card.title);
   const [note, setNote] = useState(card.note);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const save = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      await onSave({ title: title.trim(), note });
+    } catch (e) {
+      setError(words(e));
+      setSaving(false);
+    }
+  };
   return (
     <Sheet title="Edit task" onClose={onClose}
-      actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" disabled={!title.trim()} onClick={() => onSave({ title: title.trim(), note })}>Save</Key></>}>
+      actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" disabled={saving || !title.trim()} onClick={() => void save()}>Save</Key></>}>
       <TitleField title={title} setTitle={setTitle} setNote={setNote} />
       <label className="board-field"><span>Notes</span><textarea {...PLAIN_TEXT} rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></label>
+      {error && <p className="error" role="alert">{error}</p>}
     </Sheet>
   );
 }
+
+/** The column ⌘1–⌘4 name, as the "Move to" menus show them; undefined for any other key. */
+const columnKey = (e: React.KeyboardEvent) => (e.metaKey || e.ctrlKey ? COLUMNS[Number(e.key) - 1]?.[0] : undefined);
 
 /** Whether the card's agent waits for the person: only a card in Doing shows it. */
 const asks = (card: BoardCard) => card.status === "doing" && !!card.agent && !!SAYS[card.agent.state];
@@ -152,22 +170,26 @@ function Task({ team, card, pv, digits, onChanged, onOpenTerminal, onReview, onM
   const asker = card.role ?? (card.by !== "you" ? card.by : null); // who waits for the answer
   const classes = ["task", needs && "needs", done && "finished", done && card.said.startsWith("merged into") && card.moved_s < MERGED_GLOW_S && "merged",
     chosen && "chosen", dragging && "dragging"];
-  // The card's own keys, as its menu shows them: ⌘1–⌘4 move it, ⌫ removes it.
+  // The card's own keys, as its menu shows them: ⌘1–⌘4 move it, ⌫ removes it. In the open menu they click its item,
+  // which also closes the menu.
   const keys = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.target !== e.currentTarget) return;
-    const n = Number(e.key);
-    if ((e.metaKey || e.ctrlKey) && n >= 1 && n <= COLUMNS.length) {
+    const target = e.target as Element;
+    if (typing(target)) return;
+    const menu = target.closest('[role="menu"]');
+    const to = columnKey(e);
+    if (to) {
       e.preventDefault();
-      const to = COLUMNS[n - 1][0];
-      if (to !== card.status) onMove(to);
-    } else if ((e.key === "Backspace" || e.key === "Delete") && !e.metaKey && !e.ctrlKey) {
+      if (menu) menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[COLUMNS.findIndex(([id]) => id === to)].click();
+      else if (to !== card.status) onMove(to);
+    } else if ((menu || target === e.currentTarget) && (e.key === "Backspace" || e.key === "Delete") && !e.metaKey && !e.ctrlKey) {
       e.preventDefault();
-      onRemove();
+      if (menu) [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].pop()!.click();
+      else onRemove();
     }
   };
   return (
     <div className={classes.filter(Boolean).join(" ")} data-testid={`task-${card.id}`} tabIndex={0} role="group" aria-label={card.title}
-      data-card-id={card.id}
+      data-card-id={card.id} data-move-keys
       onClick={(e) => {
         if (!(e.metaKey || e.ctrlKey || e.shiftKey) || (e.target as Element).closest("button, a, input, select, textarea")) return;
         e.preventDefault();
@@ -350,7 +372,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
       }
       setToast({ text: `Moved ${plural(moved.length, "task")} to ${LABEL[status]}.`, cards: moved, n: ++shown.current });
     } catch (e) {
-      setToast({ text: words(e), cards: moved.length ? moved : undefined, n: ++shown.current, failed: true });
+      setToast({ text: moved.length ? `Moved ${moved.length} of ${plural(ids.length, "task")} to ${LABEL[status]}. ${words(e)}` : words(e),
+        cards: moved.length ? moved : undefined, n: ++shown.current, failed: true });
     }
     refresh();
   };
@@ -428,14 +451,22 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
       )}
       {editing && (
         <EditSheet card={editing} onClose={() => setEditing(null)}
-          onSave={(change) => {
+          onSave={async (change) => {
             const card = editing;
-            setEditing(null);
-            void run(card, () => boardEdit(team, card.id, change), () => ({ text: "Saved." }));
+            await boardEdit(team, card.id, change);
+            setEditing((now) => (now === card ? null : now));
+            setToast({ text: "Saved.", cards: [card.id], n: ++shown.current });
+            refresh();
           }} />
       )}
       {choosing && (
-        <div className="board-chosen" role="toolbar" aria-label="Chosen tasks">
+        <div className="board-chosen" role="toolbar" aria-label="Chosen tasks" data-move-keys
+          onKeyDown={(e) => {
+            const to = columnKey(e);
+            if (!to) return;
+            e.preventDefault();
+            if (picked.some((c) => c.status !== to)) void moveChosen(to);
+          }}>
           <strong>{plural(picked.length, "task")} chosen</strong>
           <span className="board-chosen-rule" />
           <MenuButton label="Move to…" className="ui-key ui-key-secondary ui-key-sm" width={312}>
@@ -457,7 +488,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
       )}
       {toast && (
         <Notice key={toast.n} ms={UNDO_MS} state={toast.failed ? "failed" : "done"} onDone={() => setToast(null)}
-          action={toast.cards && !toast.failed && <TextAction size="sm" onClick={() => { setToast(null); void undo(); }}>{toast.undo ?? "Undo"}</TextAction>}>
+          action={toast.cards && <TextAction size="sm" onClick={() => { setToast(null); void undo(); }}>{toast.undo ?? "Undo"}</TextAction>}>
           {toast.text}
         </Notice>
       )}

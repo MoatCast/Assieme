@@ -51,6 +51,10 @@ pub struct Agent {
     /// The calls still open, in the order they started, by tool id. A missing id or name is "", a missing label "?".
     pub pending: Vec<(String, Call)>,
     pub cmds: Vec<String>,
+    /// When the first of the same commands in a row at the end of `cmds` ran.
+    // shortcut: only in the part of the log read, so a longer run seems to start later at each look; keep the earlier
+    // start in `kept`, as for `progress`, if that proves common
+    pub repeats_since: Option<Timestamp>,
     /// (time, target) messages this agent sent
     pub sends: Vec<(Timestamp, String)>,
     pub sent_at: Option<Timestamp>,
@@ -68,10 +72,14 @@ pub struct Agent {
     pub started_in: Option<String>,
     /// The question its last reply ends with. In memory only: the person's card shows it.
     pub asked: Option<String>,
+    /// The choices of each question in its last call of Claude Code's question tool. In memory only, as `asked`.
+    pub choices: Vec<Vec<String>>,
     /// Who started its turn: "subagent" when its own background job ended.
     pub turn_by: Option<String>,
     /// Who gave it the work it is on: its question at the end of a turn is for them.
     pub work_for: Option<String>,
+    /// When the person last wrote to it.
+    pub person_at: Option<Timestamp>,
     pub ask_kind: String,
     pub ask_since: Option<Timestamp>,
     pub context: i64,
@@ -87,7 +95,7 @@ pub struct Agent {
     /// None while a turn runs, and when the end isn't in the part of the log read (a long Codex turn's start is not).
     pub ended: Option<Timestamp>,
     pub progress: Option<crate::ladder::events::Progress>,
-    /// Set by `no_progress`: how long it has gone without progress counts from here.
+    /// Where being stuck counts from while its calls go on: its first repeated command, or its last progress.
     pub stalled: Option<Timestamp>,
 }
 
@@ -179,6 +187,16 @@ impl Agent {
         Agent { name: name.into(), source: source.into(), path: path.into(), state: IDLE.into(), ..Agent::default() }
     }
 
+    /// It ran `cmds` at `ts`.
+    fn ran(&mut self, ts: Timestamp, cmds: Vec<String>) {
+        for cmd in cmds {
+            if self.cmds.last() != Some(&cmd) {
+                self.repeats_since = Some(ts);
+            }
+            self.cmds.push(cmd);
+        }
+    }
+
     /// The first call still open.
     fn tool(&self) -> Option<&Call> {
         self.pending.first().map(|(_, t)| t)
@@ -240,7 +258,7 @@ fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
         _ if agent.cmds.len() >= REPEATS
             && agent.cmds[agent.cmds.len() - REPEATS..].iter().all(|c| *c == agent.cmds[agent.cmds.len() - 1]) =>
         {
-            agent.state = STUCK.into();
+            (agent.state, agent.stalled) = (STUCK.into(), agent.repeats_since);
             agent.detail = format!("same command x{REPEATS}: {}", tool.map_or("Bash".into(), |t| t.label));
         }
         Some(Call { label, .. }) => agent.detail = format!("running {label}"),
@@ -262,7 +280,7 @@ pub fn no_progress(a: &mut Agent, start: Timestamp, quiet: f64) {
     let long = secs(p.called, since) >= quiet;
     let repeats = a.state == STUCK && a.detail.starts_with("same command");
     if repeats && !long {
-        a.state = WORKING.into();
+        (a.state, a.stalled) = (WORKING.into(), None);
         a.detail = a.tool().map_or("thinking".into(), |t| format!("running {}", t.label));
     } else if long && (repeats || (a.state == WORKING && a.detail != "waiting")) {
         if !repeats {
@@ -1084,6 +1102,26 @@ mod reader_tests {
         let stop = json!({"type": "assistant", "timestamp": "2026-12-08T22:38:51Z", "message": {"stop_reason": "tool_use",
             "content": [{"type": "tool_use", "id": "u2", "name": "TaskStop", "input": {"task_id": "bjg"}}]}});
         assert_eq!(claude(&[moved("2026-12-08T21:41:48Z", "bjg").as_slice(), &[stop]].concat()).background, vec![]);
+    }
+
+    #[test]
+    fn a_compaction_or_a_command_claude_code_runs_itself_starts_no_turn() {
+        let user = |s: i64, text: &str| json!({"type": "user", "timestamp": format!("2026-12-22T12:0{s}:00Z"), "message": {"content": text}});
+        let ended = [
+            user(0, "Add the parser."),
+            json!({"type": "assistant", "timestamp": "2026-12-22T12:01:00Z", "message": {"stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "The parser is in."}]}}),
+        ];
+        let mut summary = user(2, "This session is being continued from a previous conversation.");
+        summary["isCompactSummary"] = json!(true);
+        let command = user(3, "<command-name>/compact</command-name>\n<command-message>compact</command-message>");
+        let printed = user(4, "<local-command-stdout>Compacted</local-command-stdout>");
+        let a = claude(&[ended.as_slice(), &[summary, command, printed]].concat());
+        assert_eq!((a.state.as_str(), a.turn_start, a.ended.is_some()), ("idle", claude(&ended).turn_start, true));
+        // a command that is a prompt for the agent names its message first
+        let review = user(5, "<command-message>review</command-message>\n<command-name>/review</command-name>");
+        let a = claude(&[ended.as_slice(), &[review]].concat());
+        assert_eq!((a.state.as_str(), a.turn_start), ("working", a.last));
     }
 
     #[test]

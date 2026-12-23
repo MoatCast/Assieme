@@ -205,3 +205,20 @@ test("Escape closes only the sheet", async () => {
   expect(outer).not.toHaveBeenCalled();
   window.removeEventListener("keydown", outer);
 });
+
+test("a click beside the panel closes it only while its form is unchanged", async () => {
+  await open([]);
+  const beside = () => fireEvent.click(document.querySelector(".ui-side-scrim")!);
+  await click("New schedule");
+  beside();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await click("New schedule");
+  fireEvent.change(screen.getByLabelText("What to do"), { target: { value: "Run the tests." } });
+  beside();
+  expect(screen.getByLabelText("What to do")).toHaveValue("Run the tests.");
+  await click("Cancel");
+  await click("New schedule");
+  fireEvent.click(screen.getByRole("radio", { name: "Weekly" })); // a choice counts as much as typed text
+  beside();
+  expect(screen.getByRole("dialog", { name: "New schedule" })).toBeInTheDocument();
+});

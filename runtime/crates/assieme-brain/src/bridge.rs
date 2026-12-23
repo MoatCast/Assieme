@@ -90,9 +90,13 @@ fn handle(line: &[u8], methods: &Methods) -> Value {
     methods.reply(json!({"id": request.get("id"), "method": method, "params": params}).to_string().as_bytes())
 }
 
-/// Listen on a free port in the background and write it down for `launch`. Returns the port.
+/// Listen in the background and write the port down for `launch`. Returns the port: the last one while no other program
+/// answers there, as running containers keep the one they were started with, else a free one.
 pub fn start(handlers: Arc<Methods>, host: &str) -> u16 {
-    let listener = std::net::TcpListener::bind((host, 0)).expect("a free port on the loopback address");
+    let last = port().filter(|p| std::net::TcpStream::connect((host, *p)).is_err());
+    let listener = last
+        .and_then(|p| std::net::TcpListener::bind((host, p)).ok())
+        .unwrap_or_else(|| std::net::TcpListener::bind((host, 0)).expect("a free port on the loopback address"));
     let port = listener.local_addr().map_or(0, |a| a.port());
     let _ = std::fs::create_dir_all(crate::quiet::state_dir());
     let _ = std::fs::write(crate::quiet::state_dir().join("bridge.port"), port.to_string());

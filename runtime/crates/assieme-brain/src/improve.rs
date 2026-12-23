@@ -503,7 +503,7 @@ pub fn apply(
                 wanted.iter().copied().filter(|g| !given.contains(&(role.to_string(), g.to_string()))).collect();
             let groups: Vec<&Group> = mine.iter().filter_map(|g| on.iter().find(|x| x.0 == *g)).collect();
             let text = note_text(&groups);
-            crate::quiet::hold_note(&m.address, cwd, &text, None, None, None, "assieme", "");
+            let _ = crate::quiet::hold_note(&m.address, cwd, &text, None, None, None, "assieme", "");
             let at = crate::quiet::real(cwd);
             notes.push(json!([m.address, at, text]));
             for g in &mine {
@@ -563,7 +563,7 @@ pub fn undo(e: &Value, _rt: &Runtime) -> Result<(), BrainError> {
             "assieme: your owner took back these team practices, so you no longer need to follow them: {}.",
             groups.join(", ")
         );
-        crate::quiet::hold_note(address, cwd, &note, None, None, None, "assieme", "");
+        let _ = crate::quiet::hold_note(address, cwd, &note, None, None, None, "assieme", "");
     }
     Ok(())
 }

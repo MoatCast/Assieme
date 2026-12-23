@@ -46,6 +46,13 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   /** A notice about a task removed from the Findings page. */
   onRemoved: (notice: ReactNode) => void;
 }) {
+  const [startingAgain, setStartingAgain] = useState<string | null>(null); // the team, as this panel stays for the next one
+  const startAgain = async () => {
+    setFailure("");
+    setStartingAgain(team);
+    await teamStartAgain(team).then(refresh, failed);
+    setStartingAgain((t) => (t === team ? null : t));
+  };
   const selectedPane = sel?.kind === "agent" ? map.panes.find((p) => p.role === sel.role) ?? bare(sel.role) : null;
   const waitsFor = map.waiting?.find((w) => w.role === selectedPane?.role && !selectedPane.live)?.for ?? null;
   const view = !review && sel?.kind === "view" ? sel.view : null;
@@ -54,7 +61,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   return (
     <>
       {offline && <div className="panel-offline"><Offline team /></div>}
-      {map.unreachable && <div className="panel-away"><Unreachable line={map.unreachable} onRetried={refresh} /></div>}
+      {map.unreachable && <div className="panel-away"><Unreachable key={map.unreachable.name} line={map.unreachable} onRetried={refresh} /></div>}
       {failure && <p className="panel-failed" role="alert">{withCode(failure)}</p>}
       {review}
       {!review && model.failed && (selectedPane || view === "overview") && (
@@ -87,7 +94,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           {map.run && <p>{[ran(map.run.minutes), `Assieme fixed ${map.run.fixed === 1 ? "1 problem" : `${map.run.fixed} problems`}`,
             map.run.tasks_done && `${map.run.tasks_done === 1 ? "1 task" : `${map.run.tasks_done} tasks`} done`].filter(Boolean).join(" · ")}</p>}
           <div className="panel-empty-buttons">
-            <Key kind="primary" onClick={() => { setFailure(""); void teamStartAgain(team).then(refresh, failed); }}>Start again</Key>
+            <Key kind="primary" disabled={startingAgain === team} onClick={() => void startAgain()}>{startingAgain === team ? "Starting…" : "Start again"}</Key>
             <Key onClick={() => onSelect({ kind: "view", view: "activity" })}>Open Activity</Key>
           </div>
           {findings && <FindingsLine all={findings.findings} onOpen={onFindings} />}

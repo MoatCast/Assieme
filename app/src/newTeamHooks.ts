@@ -142,21 +142,28 @@ export function useDraftEdit({ team, replace, form, machine, installed, fit, def
   const editors = installed.filter(([id]) => id === "claude" || id === "codex");
   const editor = editors.find(([id]) => id === editorPick) ?? editors[0];
   const pickEditor = (id: string) => { localStorage.setItem(EDITOR_KEY, id); setEditorPick(id); };
+  const now = useRef(team); // the team as the answer arrives: an improved brief can land while it is on its way
+  now.current = team;
+  const asked = useRef(0); // only the newest change may land
+  /** Another team takes this one's place: the last change's report goes, and one still on its way is dropped. */
+  const reset = () => { asked.current++; setChanging(false); setReport(null); };
   const undoChange = () => { if (!report) return; const { answers: a, ...was } = report.undo; replace(was); setAnswers(a); setReport(null); };
 
   /** Runs one change of the team: what comes back replaces it, and the card says what changed. */
   const change = async (by: string, ask: () => Promise<{ roles: RoleDraft[]; why: string }>) => {
+    const id = ++asked.current;
     setChanging(true);
     setChangeError("");
     try {
       const { roles, why } = await ask();
-      setReport({ ...editReport(team.roles, roles, describe), by, undo: { ...team, answers } });
+      if (id !== asked.current) return;
+      setReport({ ...editReport(now.current.roles, roles, describe), by, undo: { ...now.current, answers } });
       replace({ roles, why, chosen: "" });
       touched();
     } catch (e) {
-      setChangeError(fieldOf(e).message);
+      if (id === asked.current) setChangeError(fieldOf(e).message);
     } finally {
-      setChanging(false);
+      if (id === asked.current) setChanging(false);
     }
   };
   /** 5c: the team changed in the person's own words; the card says what changed, with Undo. */
@@ -181,7 +188,7 @@ export function useDraftEdit({ team, replace, form, machine, installed, fit, def
     });
   };
 
-  return { words, setWords, changing, changeError, report, clearReport: () => setReport(null), undoChange, changeTeam, answers, answer,
+  return { words, setWords, changing, changeError, report, reset, undoChange, changeTeam, answers, answer,
     editors, editor, pickEditor };
 }
 

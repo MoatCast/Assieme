@@ -4,7 +4,7 @@ import { GET_DOCKER } from "./container";
 import RoleMoreSheet from "./RoleMoreSheet";
 import { assignMusicians } from "./band";
 import {
-  bringOverFind, containerBuild, containerOpen, fieldOf, folderSave, herdrFind, installTools, openLink, pickScript,
+  bringOverFind, containerBuild, containerOpen, fieldOf, folderSave, herdrFind, installTools, openLink, pickFolder, pickScript,
   setTeamDefaults, startTeam, toolsFind, toolsSuggest, usageToday,
   type AgentKind, type Preset, type RoleDraft, type Settings, type Suggestion, type TeamDefaults, type TeamDraft, type ToolItem,
   type UsageToday, type WaitFor,
@@ -214,7 +214,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     setRoles(fit(d.roles));
     setChosen("");
     setWhy(d.why);
-    edits.clearReport();
+    edits.reset();
     setRoleErrors({});
     setImported(d.from === "herdr" || d.from === "bringover"
       ? { notes: d.notes ?? [], running: d.running, from: d.from, tool: d.tool, label: d.label, scripts: d.scripts,
@@ -234,8 +234,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   // Closing the window keeps the draft; Start and Discard clear it.
   useEffect(() => {
     if (project && loaded && dirty && !kept) saveDraft(snapshot());
-  }, [machine, project, task, roles, chosen, practiceOn, page, loaded, kept, dirty]); // eslint-disable-line react-hooks/exhaustive-deps
-  const snapshot = (): Saved => ({ machine, project, task, roles, chosen, practices: practiceOn, at: page === "task" ? "task" : "team" });
+  }, [machine, project, task, roles, chosen, practiceOn, teamName, page, loaded, kept, dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  const snapshot = (): Saved => ({ machine, project, task, roles, chosen, practices: practiceOn, name: teamName, at: page === "task" ? "task" : "team" });
   const resume = () => {
     if (!kept) return;
     setKept(null);
@@ -246,6 +246,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     setRoles(kept.roles);
     setChosen(kept.chosen);
     setPracticeOn(kept.practices);
+    setTeamName(kept.name ?? "");
     void use(kept.project, kept.at === "team");
   };
   /** "Same as last time" belongs to its own folder: in another, the team starts from the ready-made one, so the last
@@ -253,7 +254,14 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const leaveLast = (p: string) => {
     if (!last || chosen !== last.id || lastIn(last, p)) return;
     const first = presets.find((x) => x.id === "builder-reviewer") ?? presets[0];
-    if (first) { setChosen(first.id); setRoles(fit(first.roles, defaults ?? null)); }
+    if (first) { setChosen(first.id); setRoles(fit(first.roles, defaults ?? null)); edits.reset(); }
+  };
+  const takeFolder = (p: string) => { touched(); leaveLast(p); void use(p); };
+  /** "Choose another folder" under the field: the picker, or the path field of another machine, whose folders this Mac
+   *  can't show. The reason stays until a folder is chosen. */
+  const otherFolder = () => {
+    if (machine) return root.current?.querySelector<HTMLElement>("[aria-label='Project folder']")?.focus();
+    void pickFolder().then((p) => { if (p) takeFolder(p); }, (e) => setFolderNote(errorText(e)));
   };
   /** Same as last time for another task: a brief it brought that nobody changed here can hold the last task's own
    *  steps, which the screen doesn't show, so that agent starts from its role's brief (row 50). */
@@ -296,7 +304,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   }, []);
 
   const edit = (i: number, change: Partial<RoleDraft>) => {
-    const old = roles[i].name;
+    const was = roles[i];
+    const old = was.name;
     // A name that only says its role ("builder-2") follows a new role, so the name and the heading stay true.
     const named = /^(planner|builder|reviewer|tester)(-\d+)?$/.exec(old);
     if (change.kind && change.name === undefined && named && named[1] !== change.kind) change = { ...change, name: freeName(change.kind, roles.filter((_, j) => j !== i)) };
@@ -304,7 +313,12 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     // Model names belong to one coding agent: switching goes back to its defaults, and to its own tools.
     if (change.agent && change.agent !== roles[i].agent) change = { ...change, model: null, effort: null, tools_off: undefined, tools_new: undefined,
       share_signin: false, container: !!roles[i].container && canContain(change.agent) };
-    setRoles(roles.map((r, j) => (j === i ? { ...r, ...change } : renamed && r.parent === old ? { ...r, parent: change.name! } : r)));
+    setRoles((now) => {
+      // "Improve with …" answers late, to the row as it was: by then the agent may be gone, or have another brief.
+      const at = now[i]?.name === old ? i : now.findIndex((r) => r.name === old);
+      if (at < 0 || (change.brief !== undefined && now[at].brief !== was.brief)) return now;
+      return now.map((r, j) => (j === at ? { ...r, ...change } : renamed && r.parent === old ? { ...r, parent: change.name! } : r));
+    });
     setRoleErrors({});
     touched();
   };
@@ -330,7 +344,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     setChosen(p.id);
     setRoles(fit(p.roles, defaults ?? null));
     setWhy("");
-    edits.clearReport();
+    edits.reset();
     setRoleErrors({});
     setPage("team");
     touched();
@@ -338,6 +352,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const suggested = (s: Suggestion) => {
     setRoles(fit(s.roles, defaults ?? null));
     setWhy(s.why);
+    edits.reset();
     setImported(null);
     setChosen("");
     setRoleErrors({});
@@ -461,10 +476,10 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
           if (m === machine) return;
           changeMachine(m); touched();
         }}
-        onUse={(p) => { touched(); leaveLast(p); void use(p); }} onError={setFolderNote} onBringOver={() => { setScript(null); setPage("bring"); }}
+        onUse={takeFolder} onError={setFolderNote} onBringOver={() => { setScript(null); setPage("bring"); }}
         onScript={() => void pickScript().then((p) => { if (p) { setScript(p); setPage("bring"); } }, (e) => setFolderNote(errorText(e)))} />}
       folder={project || folderNote || machineError ? { name, check, error: folderNote || machineError || checkError, setup: folder,
-        onChoose: () => setFolderNote(""), onInstallTools: () => void installTools().catch((e) => setFolderNote(errorText(e))),
+        onChoose: otherFolder, onInstallTools: () => void installTools().catch((e) => setFolderNote(errorText(e))),
         onSaved: (goOn) => void verify(project, true).then((c) => goOn && task.trim() && folderMovesOn(c) && setPage("team")), onContinueWithout: () => { setWithout(true); setPage("team"); }, onAddAgent } : null}
       onContinue={() => setPage("team")} onSkip={() => { setTask(""); setPage("team"); touched(); }}
       onBack={onBack} onCancel={cancel} />
@@ -527,7 +542,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       : signinOnly ? [<span className="warn">{`${kindName(signins[0])} isn’t signed in on this Mac.`}</span>,
           <span>{"Sign in to start these agents. "}<TextAction onClick={() => setInstalling({ agent: signins[0], start: "signin" })}>Sign in…</TextAction></span>]
       : [limit, [laterLine(later), linked, sizeLine(roles.length, GROUP_FROM)].filter(Boolean).join(" ")];
-    const startOn = !blocked && !offlineNow && !reached && startCount > 0 && !pending;
+    const startOn = !blocked && !offlineNow && !reached && startCount > 0 && !pending && !changing;
     enter.current = startOn && page === "team" ? () => void start() : null;
     const footer = <>
       <span className="setup-foot-note">{lines.filter(Boolean).map((l, i) => <span key={i}>{l}</span>)}</span>
@@ -602,10 +617,13 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
                 {taskLine}
                 {!report && <p className="team-why">{`${why || WHY[chosen] ? `Why this team: ${lowerFirst(why || WHY[chosen])} ` : ""}Click any setting to change it.`}</p>}
               </div>
-              <EditAgents roles={roles} seats={seats} installed={have ?? {}} models={models} kinds={kinds} tools={tools} listKey={listKey}
-                changed={report?.changed ?? []} notes={notes} roleErrors={roleErrors} foot={foot}
-                onEdit={edit} onAdd={add} onMore={setMoreOf} onInstall={(k) => setInstalling({ agent: k, start: "install" })}
-                onRules={setRulesOf} onToolPicker={setToolsOf} onDefaults={saveDefaults} />
+              {/* The answer replaces every agent, so none can be changed while it is on its way. */}
+              <div inert={changing} style={{ display: "contents" }}>
+                <EditAgents roles={roles} seats={seats} installed={have ?? {}} models={models} kinds={kinds} tools={tools} listKey={listKey}
+                  changed={report?.changed ?? []} notes={notes} roleErrors={roleErrors} foot={foot}
+                  onEdit={edit} onAdd={add} onMore={setMoreOf} onInstall={(k) => setInstalling({ agent: k, start: "install" })}
+                  onRules={setRulesOf} onToolPicker={setToolsOf} onDefaults={saveDefaults} />
+              </div>
               <div className="own-words">
                 <input {...PLAIN_TEXT} aria-label="Change the team in your own words" value={words} disabled={changing}
                   placeholder="Change the team in your own words, for example “add a tester”"
@@ -620,11 +638,11 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
                   <span className="own-words-hint">{"  Return ↵"}</span></>}
               </div>
               {changeError && <p ref={intoView} className="row-error" role="alert">{changeError}</p>}
-              {report && <ChangeList by={report.by} changes={report.changes} onUndo={edits.undoChange} />}
+              {report && <ChangeList by={report.by} changes={report.changes} busy={changing} onUndo={edits.undoChange} />}
               {startError && <div className="row-error" role="alert">{startError} <Details text={startDetail} /></div>}
               {dirtyCopy && (
                 <div className="row-error-keys">
-                  <Key size="sm" onClick={() => void saveDirtyCopy()}>Save them for review and start</Key>
+                  <Key size="sm" disabled={changing} onClick={() => void saveDirtyCopy()}>Save them for review and start</Key>
                 </div>
               )}
             </div>
@@ -675,12 +693,12 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
 }
 
 /** Paper 5c "What changed": under the own-words field, a row per change with what it was and what it is now. */
-function ChangeList({ by, changes, onUndo }: { by: string; changes: TeamChange[]; onUndo: () => void }) {
+function ChangeList({ by, changes, busy, onUndo }: { by: string; changes: TeamChange[]; busy: boolean; onUndo: () => void }) {
   return (
     <section className="change-list" aria-label="What changed">
       <div className="change-head">
         <b>{changes.length ? `${by} made ${changes.length === 1 ? "1 change" : `${changes.length} changes`}` : "The team is the same"}</b>
-        <Key size="sm" onClick={onUndo}>Undo</Key>
+        <Key size="sm" disabled={busy} onClick={onUndo}>Undo</Key>
       </div>
       {changes.map((c, i) => (
         <div className="change-row" key={i}>

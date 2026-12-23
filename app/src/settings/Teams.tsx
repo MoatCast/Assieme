@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import Musician from "../Musician";
 import { guessSeat, useBand } from "../band";
-import { listTeams, setSetting, setTeamDefaults, stopTeam, type AgentKind, type Level, type Settings as Values, type TeamDefaults, type TeamListing } from "../bridge";
+import { listTeams, setSetting, setTeamDefaults, stopTeam, type Level, type Settings as Values, type TeamDefaults, type TeamListing } from "../bridge";
 import { agentsCount, errorText } from "../format";
-import { Key, Segmented, Sheet, TextField, Toggle } from "../ui";
+import { AGENT_KINDS, kindName } from "../kinds";
+import { Dropdown, Key, Segmented, Sheet, TextField, Toggle } from "../ui";
 import StopTeamSheet from "../StopTeamSheet";
 import { Head, Row } from "./parts";
 
@@ -22,16 +23,16 @@ function teamLine(t: TeamListing) {
 }
 
 const DEFAULT_ROWS = {
-  agent: (d?: TeamDefaults) => d?.agent || d?.model ? `${d?.agent ? KIND_NAMES[d.agent] : "Claude Code"}${d?.model ? `, ${d.model}` : ""}` : "Claude Code chooses the model",
+  agent: (d?: TeamDefaults) => d?.agent || d?.model ? `${kindName(d.agent ?? "claude")}${d?.model ? `, ${d.model}` : ""}` : "Claude Code chooses the model",
   level: (d?: TeamDefaults) => (d?.level ? LEVEL_WORDS[d.level] : "Safe for agents that edit; Read only for reviewers and planners"),
 };
-const KIND_NAMES: Partial<Record<AgentKind, string>> = { claude: "Claude Code", codex: "Codex" };
 const LEVEL_WORDS: Record<Level, string> = { safe: "Safe", "read-only": "Read only", trusted: "Trusted" };
 
 /** Change… for the agent, model and permissions a new team starts with. */
 function DefaultsSheet({ field, current, onClose, onSaved }: { field: "agent" | "level"; current: TeamDefaults; onClose: () => void; onSaved: (v: Values) => void }) {
   const [draft, setDraft] = useState<TeamDefaults>(current);
   const [error, setError] = useState("");
+  const agent = draft.agent ?? "claude";
   const save = async () => {
     try {
       onSaved(await setTeamDefaults(draft));
@@ -44,8 +45,9 @@ function DefaultsSheet({ field, current, onClose, onSaved }: { field: "agent" | 
       actions={<><Key onClick={onClose}>Cancel</Key><Key kind="primary" onClick={save}>Save</Key></>}>
       {field === "agent" ? (
         <div className="set-block">
-          <Segmented<"claude" | "codex"> label="Coding agent" value={draft.agent === "codex" ? "codex" : "claude"}
-            options={[{ value: "claude", label: "Claude Code" }, { value: "codex", label: "Codex" }]} onChange={(agent) => setDraft({ ...draft, agent })} />
+          {/* Model names belong to one coding agent. */}
+          <Dropdown label="Coding agent" value={agent} options={AGENT_KINDS.map((k) => ({ value: k.id, label: k.name }))}
+            onChange={(to) => setDraft({ ...draft, agent: to, model: to === agent ? draft.model : null })} />
           <TextField mono label="Model" value={draft.model ?? ""} placeholder="The agent’s default"
             onChange={(model) => setDraft({ ...draft, model: model || null })} />
         </div>

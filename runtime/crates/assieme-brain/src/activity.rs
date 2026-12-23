@@ -444,7 +444,7 @@ fn apply_practice(key: &str, on: bool, rt: &Runtime) -> Result<(), BrainError> {
     }
     let Ok(rows) = rt.list(&BTreeMap::new(), false) else { return Ok(()) }; // no core running means no agents to tell
     for r in rows.iter().filter(|r| r["state"] == "live" && !r["labels"][team::TEAM].is_null() && is_set(&r["cwd"])) {
-        quiet::hold_note(
+        let _ = quiet::hold_note(
             text(r, "address"),
             text(r, "cwd"),
             &note,

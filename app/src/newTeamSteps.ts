@@ -110,11 +110,12 @@ export function editReport(before: RoleDraft[], after: RoleDraft[], d: Describe)
 /** Settings › Defaults for new teams, applied to a preset's agent as New team opens. A read-only agent keeps its level. */
 export function withDefaults(r: RoleDraft, d: Settings["defaults"] | undefined, installed: (k: string) => boolean): RoleDraft {
   if (!d) return r;
-  const agent = d.agent && installed(d.agent) ? d.agent : r.agent;
+  const wanted = d.agent ?? (d.model ? "claude" : null); // a model saved without an agent: Settings shows it as Claude Code's
+  const agent = wanted && installed(wanted) ? wanted : r.agent;
   return {
     ...r, agent,
     ...(agent !== r.agent ? { model: null, effort: null } : {}),
-    ...(d.agent && agent === d.agent && d.model ? { model: d.model } : {}),
+    ...(agent === wanted && d.model ? { model: d.model } : {}),
     ...(d.level && r.checkout === "branch" ? { level: d.level } : {}),
     ...(d.container && canContain(agent) ? { container: true } : {}),
   };

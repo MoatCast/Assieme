@@ -256,6 +256,11 @@ pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<
             drop_queued(&mut st, &k, &x, "person_took_over", now, log);
             continue;
         }
+        // the nudge helped after all; one that failed by the agent's own log (it has a session) isn't judged by its state
+        if x["session"].is_null() && Reason::of(&x["reason"]) == Reason::Nudge && q["state"] == crate::panes::WORKING {
+            drop_queued(&mut st, &k, &x, "working_again", now, log);
+            continue;
+        }
         let busy = match x["session"].as_str() {
             Some(id) => view["open_calls"].as_array().is_some_and(|o| o.iter().any(|s| s == id)),
             None => q["pending_call"] == true,
@@ -301,6 +306,21 @@ fn drop_queued(st: &mut Value, k: &str, x: &Value, why: &str, now: Timestamp, lo
         extra: obj(json!({"of": x["of"], "pause_reason": reason, "result": why})),
         ..Default::default()
     });
+}
+
+/// Records in Activity that the `n` messages a pause kept went with their agent.
+pub(crate) fn dropped(team: &str, role: &str, n: usize, now: Timestamp, log: Option<&Path>) -> Value {
+    live::record(Record {
+        action: "fix_dropped",
+        agent: role,
+        reason: "It stopped while paused.",
+        team: Some(team),
+        by: "auto",
+        log,
+        now: Some(now),
+        extra: obj(json!({"title": format!("Did not deliver {n} message{} to {role}", if n == 1 { "" } else { "s" })})),
+        ..Default::default()
+    })
 }
 
 /// Keep a message for an agent paused after a fix. False when it isn't paused; an error when it can't be kept.
@@ -655,19 +675,7 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
                     p.remove(&k); // it exited, or a new agent has its name
                     let n = x["notes"].as_array().map_or(0, Vec::len);
                     if n > 0 {
-                        live::record(Record {
-                            action: "fix_dropped",
-                            agent: role,
-                            reason: "It stopped while paused.",
-                            team: Some(team),
-                            by: "auto",
-                            log,
-                            now: Some(now),
-                            extra: obj(
-                                json!({"title": format!("Did not deliver {n} message{} to {role}", if n == 1 { "" } else { "s" })}),
-                            ),
-                            ..Default::default()
-                        });
+                        dropped(team, role, n, now, log);
                     }
                 }
                 Some(q) if carried_on(q, &x) => {

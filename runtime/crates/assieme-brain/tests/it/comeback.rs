@@ -537,6 +537,21 @@ fn leaving_it_stopped_lets_the_usual_clean_up_run() {
 }
 
 #[test]
+fn messages_lost_with_an_agent_at_its_daily_limit_are_listed() {
+    let w = world();
+    let log = w.t.0.join("actions.jsonl");
+    pause_lead(ms());
+    for text in ["Ready for review", "The tests pass"] {
+        assert!(budget::hold("shop", "lead", "builder", text).unwrap());
+    }
+    let gone = view("t1", "exited");
+    let said = budget::check("shop", &gone, &w.rt, at(ms()), None, Some(&log));
+    assert!(!budget::is_paused("shop", "lead"));
+    assert_eq!(said[0]["title"], "Did not deliver 2 messages to lead", "{said:?}");
+    assert_eq!((&said[0]["agent"], &said[0]["team"]), (&json!("lead"), &json!("shop")));
+}
+
+#[test]
 fn before_the_first_look_no_clean_up_runs() {
     let w = world();
     let note = json!({"to": "t1"});

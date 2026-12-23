@@ -44,6 +44,7 @@ export function useShortcuts(handlers: Shortcuts, enabled = true) {
         return;
       }
       if (e.altKey) return;
+      if (/^[1-4]$/.test(key) && document.activeElement?.closest("[data-move-keys]")) return; // they move the Board's card
       if (/^[1-9]$/.test(key)) return run(() => h.current.agent(Number(key) - 1));
       if (key === "j") return run(() => h.current.needsYou());
       if (key === "n") return run(() => h.current.newTeam());

@@ -56,6 +56,8 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const saving = useRef(false);
+  const form = JSON.stringify([typed, warn, mode]);
+  const [opened] = useState(form);
   const body = useRef<HTMLDivElement>(null);
   const band = useBand(team);
 
@@ -112,7 +114,7 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
   const reached = plans.filter(([, l]) => l.reached || l.used! >= 100);
 
   return (
-    <SidePanel title="Daily limits" onClose={onClose}
+    <SidePanel title="Daily limits" changed={form !== opened} onClose={onClose}
       subtitle={<>How many tokens <code>{team}</code> may use in a day, counted from each agent’s own log up to two minutes behind. The count starts again at midnight.</>}
       footer={<>
         {error && <span className="sp-error" role="alert">{error}</span>}

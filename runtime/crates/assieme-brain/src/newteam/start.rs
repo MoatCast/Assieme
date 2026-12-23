@@ -211,7 +211,7 @@ impl Starter {
             Ok((tm, fresh, made))
         })();
         lock(&self.recs).1.remove(&project);
-        let (tm, fresh, made) = built?;
+        let (mut tm, fresh, made) = built?;
         crate::comeback::withdraw(&name, None); // it starts fresh: an earlier team of this name no longer returns
         if task.trim().is_empty() {
             // a new team without a task waits for one: an earlier team of this name must not hand it its old goal
@@ -250,6 +250,8 @@ impl Starter {
                     started(&tm.name, "start_copies", copies_title(&tm.project, made)); // Start again uses the old ones
                 }
                 setup_scripts(&rec, &tm, &fresh);
+                // this start made these copies: a change in one is the setup script's, not work to save first
+                tm.roles.iter_mut().for_each(|r| r.keep_changes |= fresh.contains_key(&r.name));
                 // Clicking Start in the app is the person's agreement to trust the folder.
                 let results = team::start(&tm, Some(&task), &rt, &|_| true, None)?;
                 for r in tm.roles.iter().filter(|r| r.resume.is_some()) {

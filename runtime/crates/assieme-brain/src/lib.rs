@@ -166,9 +166,10 @@ pub fn run(args: Vec<OsString>) -> i32 {
             return 1;
         }
     };
-    // The core holds our stdin: when it exits, so does its brain.
+    // The core holds our stdin: when it exits, so does its brain, with the previews it started.
     std::thread::spawn(|| {
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        preview::stop_all();
         std::process::exit(0);
     });
     let (methods, steps, ladder) = wiring::brain();

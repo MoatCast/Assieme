@@ -82,6 +82,13 @@ test("withDefaults applies Settings defaults, never to a read-only agent's level
   expect(withDefaults(role("builder"), { ...boxed, agent: "antigravity" }, () => true).container).toBeUndefined();
 });
 
+test("a default model saved without a coding agent is Claude Code's, as Settings shows it", () => {
+  const d = { agent: null, model: "opus", level: null, container: false };
+  expect(withDefaults({ ...role("reviewer"), agent: "codex" }, d, () => true)).toMatchObject({ agent: "claude", model: "opus" });
+  expect(withDefaults({ ...role("reviewer"), agent: "codex" }, d, (k) => k === "codex")).toMatchObject({ agent: "codex" });
+  expect(withDefaults({ ...role("reviewer"), agent: "codex" }, { ...d, model: null }, () => true).agent).toBe("codex");
+});
+
 test("keptWhen", () => {
   const now = new Date(2026, 10, 28, 15).getTime();
   expect(keptWhen(now - 3_600_000, now)).toBe("today");

@@ -28,15 +28,16 @@ export function Sheet({ title, children, actions, onClose, size = "sm", close }:
   );
 }
 
-/** A panel from the right over a scrim (Paper "Team: team brief", "Add agent"). Same keyboard rules as Sheet. */
-export function SidePanel({ title, subtitle, icon, children, footer, onClose }:
+/** A panel from the right over a scrim (Paper "Team: team brief", "Add agent"). Same keyboard rules as Sheet.
+ *  `changed`: its form has unsaved changes, so a click beside it no longer closes it. */
+export function SidePanel({ title, subtitle, icon, children, footer, changed = false, onClose }:
   { title: ReactNode; subtitle?: ReactNode; /** Left of the title: the agent's musician (Paper "Add agent"). */ icon?: ReactNode;
-    children: ReactNode; footer?: ReactNode; onClose: () => void }) {
+    children: ReactNode; footer?: ReactNode; changed?: boolean; onClose: () => void }) {
   const { ref, onKeyDown } = useModal(onClose, []);
   const id = useId();
   return (
     <>
-      <div className="ui-side-scrim" onClick={onClose} />
+      <div className="ui-side-scrim" onClick={changed ? undefined : onClose} />
       <div ref={ref} className="ui-side" role="dialog" aria-modal="true" aria-labelledby={id} tabIndex={-1} onKeyDown={onKeyDown}>
         <div className="ui-side-head">
           {icon && <div className="ui-side-icon" aria-hidden="true">{icon}</div>}

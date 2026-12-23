@@ -100,3 +100,15 @@ test("the early warning line appears from the chosen share of the limit", () => 
   expect(earlyWarning("shop", 9e6, 10e6, null)).toBeNull();
 });
 
+
+test("a click beside the panel closes it only while the limits are unchanged", async () => {
+  const onClose = vi.fn();
+  render(<DailyLimits team="shop" budget={BUDGET} onClose={onClose} />);
+  await act(async () => {});
+  const beside = () => fireEvent.click(document.querySelector(".ui-side-scrim")!);
+  beside();
+  expect(onClose).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByLabelText("Tell me at"), { target: { value: "80" } });
+  beside();
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

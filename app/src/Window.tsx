@@ -118,7 +118,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   /** The team menu, where folders are made. */
   onFolders?: () => void;
 }) {
-  const { map, answeredAt, waiting, offline, refresh } = useTeamMap(team, pollMs);
+  const { map, answeredAt, waiting, offline, error, refresh } = useTeamMap(team, pollMs);
   const { width, height } = useWindowSize();
   const narrow = width < NARROW_BELOW || undefined;
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
@@ -277,6 +277,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   // until the first map answers (after a restart the service takes a few seconds): say so, not a blank window
   if (!team || !map || !model) return (
     <div className="window" data-narrow={narrow}><div className="window-panel">{!opening && offer}{offline ? <Offline team />
+      : error ? <p className="panel-failed" role="alert">{team} could not be opened: {error}</p>
       : <p className="panel-loading" role="status"><Spinner label={null} />Opening {team ?? opening}…</p>}</div>{spoken}</div>
   );
   const live = map.panes.filter((p) => p.state !== "exited" && p.reachable !== false).length; // terminals All terminals can show

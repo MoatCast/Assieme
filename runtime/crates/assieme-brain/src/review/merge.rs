@@ -51,6 +51,9 @@ pub(super) struct Discarded {
     made: Option<String>,
     unsaved: Option<String>,
     clone: bool,
+    /// The reviewer comments the discard hid: Undo shows them again.
+    #[serde(default)]
+    notes: BTreeSet<String>,
 }
 
 /// Until when a merge or discard made now can be undone, as Activity counts it.
@@ -545,6 +548,7 @@ impl Review {
             tip: tip_now.filter(|t| !t.is_empty()).unwrap_or_else(|| expected.to_string()),
             unsaved: kept.clone(),
             clone,
+            notes,
         };
         let uid = uuid::Uuid::new_v4().simple().to_string();
         let mut row = json!({"id": uid, "team": team, "agent": role, "action": "discard", "tip": expected, "undo": undoable,
@@ -563,7 +567,7 @@ impl Review {
         let _op = lock(&self.lock);
         let rec: Discarded =
             serde_json::from_value(restore.clone()).map_err(|_| err("This can no longer be undone here."))?;
-        let Discarded { project, base, branch, path, made, tip, unsaved, clone, role, .. } = &rec;
+        let Discarded { project, base, branch, path, made, tip, unsaved, clone, role, notes, .. } = &rec;
         if has_branch(project, branch) || (!path.is_empty() && Path::new(path).exists()) {
             return Err(err(format!("{role} has started again, so this can't be undone here.")));
         }
@@ -571,6 +575,7 @@ impl Review {
         if !r.ok() {
             return Err(err(format!("Couldn't bring back {role}'s branch: {}", r.err.trim())));
         }
+        let _ = Self::set_ignored(project, &Self::ignored(project).difference(notes).cloned().collect());
         if branch.starts_with("assieme/") && !base.is_empty() {
             worktree::set_started_from(project, branch, base);
         }

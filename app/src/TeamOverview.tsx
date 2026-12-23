@@ -15,7 +15,7 @@ import { useTimeline } from "./TeamMap";
 import { withAgent } from "./Activity";
 import { AssiemeBadge, Key, Segmented, StatusMark, TextAction, withCode } from "./ui";
 import "./TeamOverview.css";
-import { clock, plural } from "./format";
+import { clock, errorText, plural } from "./format";
 
 const FIXES = ["nudge", "compact", "tell", "quiet"];
 
@@ -139,9 +139,11 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
   const [limits, setLimits] = useState(false);
   const [task, setTask] = useState<string | null>(null);
   const [fixesOn, setFixesOn] = useState(true);
+  const [handOverError, setHandOverError] = useState("");
 
   useEffect(() => {
     let stopped = false;
+    setHandOverError("");
     getSettings().then((s) => {
       if (stopped || !s) return;
       setNotice(!!s.fixes_notice);
@@ -156,7 +158,12 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
     await setSetting("fixes_notice", false).catch(() => {}); // it shows again next time: only a convenience
   };
   const handOver = async () => {
-    await runFound(team, true).catch(() => {});
+    setHandOverError("");
+    try {
+      await runFound(team, true);
+    } catch (e) {
+      setHandOverError(errorText(e));
+    }
     onRefresh();
   };
 
@@ -194,7 +201,8 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
       {watchOnly && (
         <div className="overview-notice">
           <AssiemeBadge />
-          <span className="grow">Assieme only watches this team. Let it run the team to fix problems on its own.</span>
+          <span className="grow">Assieme only watches this team. Let it run the team to fix problems on its own.
+            {handOverError && <span className="overview-error" role="alert">{handOverError}</span>}</span>
           <Key size="sm" onClick={() => void handOver()}>Let Assieme run this team</Key>
         </div>
       )}
