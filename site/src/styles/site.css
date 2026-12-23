@@ -119,6 +119,7 @@ h1 { font: 500 66px/70px var(--font-ui); }
 .stuck > .lead { margin: 14px 0 36px; }
 .stuck .panel { position: relative; overflow: clip; }
 .message { position: absolute; right: 48px; top: 300px; width: min(424px, 34%); display: flex; flex-direction: column; gap: 12px; padding: 18px 20px 20px; border-radius: var(--radius-card); background: var(--color-assieme-tint); box-shadow: inset 0 0 0 1px var(--color-assieme-border); font: 500 18px/26px var(--font-ui); }
+@media (min-width: 1024px) { .message.off { opacity: 0; } } /* narrower, the message has its own row, which would stay empty */
 .times { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--color-border); }
 .times button { padding: 20px 24px 24px 28px; text-align: left; display: flex; flex-direction: column; gap: 4px; }
 .times button + button { border-left: 1px solid var(--color-border); }
@@ -227,6 +228,7 @@ footer a { color: var(--color-text-soft); text-decoration: none; }
 footer a + a { margin-left: 28px; }
 :is(footer, .terminal) a:hover { text-decoration: underline; }
 
+@media (scripting: none) { .motion, .key.phone-key, [data-play], [data-demo], .tabs { display: none !important; } .key.wide-key { display: inline-flex !important; } }
 @media (min-width: 1441px) { .hero { --cut: calc(max(0px, var(--px) - 3px) * 24); } }
 
 @media (max-width: 1279px) {
