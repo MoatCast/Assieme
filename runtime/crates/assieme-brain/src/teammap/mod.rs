@@ -1466,6 +1466,75 @@ mod headline_tests {
     }
 }
 
+#[cfg(test)]
+mod saved_team_tests {
+    use super::*;
+    use crate::testkit::{ENV, FakeCore, Temp};
+
+    /// Team "crew" saved to disk, as New team saves it: a planner and a reviewer that only read, and a builder. Its
+    /// terminals are `rows`. The caller holds testkit::ENV.
+    fn saved(rows: &[(&str, &str)]) -> (Arc<Brain>, FakeCore, Temp) {
+        let tmp = Temp::new();
+        // SAFETY: the caller holds testkit::ENV
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let project = tmp.git_repo("proj");
+        let role = |name: &str, checkout: &str| json!({"name": name, "agent": "claude", "job": name, "kind": name, "checkout": checkout});
+        let roles = [role("planner", "read-only"), role("builder", "branch"), role("reviewer", "read-only")];
+        newteam::save(project.to_str().unwrap(), &roles, &Map::new(), "crew", &newteam::teams_dir(), None).unwrap();
+        let rows: Vec<Value> = rows
+            .iter()
+            .map(|(role, state)| {
+                json!({"address": format!("crew-{role}"), "state": state, "status": {"state": "idle"}, "cwd": project,
+                       "created_ms": 1000, "argv": ["claude"],
+                       "labels": {team::TEAM: "crew", team::ROLE: role, team::BRIEFED: "1"}})
+            })
+            .collect();
+        let sock = tmp.0.join("core.sock");
+        let core = FakeCore::start(
+            &sock,
+            [("terminal.list", json!({"terminals": rows})), ("terminal.read", json!({"text": "> "}))].into(),
+        );
+        let rt = Runtime::new("t", Some(sock));
+        let starter = Arc::new(Starter::new(rt.clone(), newteam::teams_dir(), Box::new(Default::default)));
+        let brain = Brain::new(tmp.0.join("claude"), tmp.0.join("codex"), rt, starter, Arc::new(Answers::new()));
+        (Arc::new(brain), core, tmp)
+    }
+
+    #[test]
+    fn a_saved_team_says_who_edits_and_each_agents_kind() {
+        let _env = lock(&ENV);
+        let (brain, _core, _tmp) = saved(&[("planner", "live"), ("builder", "live"), ("reviewer", "live")]);
+        let built = brain.map("crew").unwrap();
+        let pane = |role: &str| objects(&built, "panes").into_iter().find(|p| p["role"] == role).unwrap();
+        assert_eq!(pane("builder")["edits"], true, "{built}");
+        assert_eq!(pane("reviewer")["edits"], false, "{built}");
+        assert_eq!(pane("planner")["kind"], "planner", "{built}");
+    }
+
+    #[test]
+    fn sign_in_finds_an_agent_of_a_saved_team() {
+        let _env = lock(&ENV);
+        let (brain, _core, _tmp) = saved(&[]);
+        // the fake core opens no terminal, so a found agent fails later, with other words
+        let said = |role: &str| brain.signin("crew", role).unwrap_err().message;
+        assert_eq!(said("ghost"), "No agent named ghost in crew.");
+        assert!(!said("builder").starts_with("No agent named"), "{}", said("builder"));
+    }
+
+    #[test]
+    fn the_teams_own_open_task_is_told_apart() {
+        let _env = lock(&ENV);
+        let (brain, _core, _tmp) = saved(&[("reviewer", "finished")]);
+        let own = tasks::add_once("crew", "Review the sign-in code", Some("reviewer")).unwrap();
+        let built = brain.map("crew").unwrap();
+        assert_eq!((&built["open_tasks"], &built["own_task_open"]), (&json!(1), &json!(true)), "{built}");
+        tasks::add("crew", "Fix the timeout", None, "you", None).unwrap();
+        tasks::r#move("crew", own["id"].as_str().unwrap(), "done", None, false, None).unwrap();
+        let built = brain.map("crew").unwrap();
+        assert_eq!((&built["open_tasks"], &built["own_task_open"]), (&json!(1), &json!(false)), "{built}");
+    }
+}
+
 /// Whether a bring-in may stop the old agents: only once `team`'s start record is found and done without a failed
 /// agent. `records` is asked up to `tries` times, `pause` apart; Err says why the old agents keep running.
 fn start_settled(

@@ -508,14 +508,16 @@ fn run_summary(team_name: &str, rows: &[Value], now: Timestamp) -> (Value, Vec<V
     let stopped = !rows.iter().any(|r| r["state"] == "live");
     let today_ms = local(now).start_of_day().map_or(0, |d| d.timestamp().as_millisecond());
     let last = last_row(&every, rows, stopped, today_ms);
-    let open_tasks = objects(&tasks::board(team_name), "cards").iter().filter(|c| c["status"] != "done").count();
+    let mut open_tasks = objects(&tasks::board(team_name), "cards");
+    open_tasks.retain(|c| c["status"] != "done");
     let run = json!({
         "stopped": stopped, "fixes_today": fixes_today,
         "last_at": last.map_or(Value::Null, |r| r["at"].clone()),
         "last_day": last.map_or(Value::Null, |r| r["day"].clone()),
         "running_min": if stopped { Value::Null } else { running_min(rows, now) },
         "started_ms": if stopped { None } else { started_ms(rows) },
-        "open_tasks": open_tasks, "run": if stopped && !rows.is_empty() { run_of(rows, &done, team_name) } else { Value::Null },
+        "open_tasks": open_tasks.len(), "own_task_open": open_tasks.iter().any(|c| c["own"] == true),
+        "run": if stopped && !rows.is_empty() { run_of(rows, &done, team_name) } else { Value::Null },
     });
     (run, done)
 }
@@ -535,7 +537,7 @@ pub(super) fn build(
     roster: &BTreeMap<String, Value>,
     plan_limits: &Value,
 ) -> Value {
-    let edits = |role: &str| roster.get(role).map(|r| r["checkout"] == "branch");
+    let edits = |role: &str| roster.get(role).map(|r| r["edits"] == true);
     let judged = panes::judged(rows, agents, &|role| edits(role) == Some(true));
     let agents = judged.as_deref().unwrap_or(agents);
     let v = panes::view(team_name, rows, agents, now, read, answers, st["show_commands"] == true);
@@ -547,6 +549,7 @@ pub(super) fn build(
     forget_removed(&mut pane_list, roster);
     for p in &mut pane_list {
         p["edits"] = json!(edits(text(p, "role"))); // null for an agent Assieme didn't start
+        p["kind"] = roster.get(text(p, "role")).map_or(Value::Null, |r| r["kind"].clone());
     }
     let mut strip = objects(&v, "strip");
     let mut nodes = nodes_of(&mut pane_list, rows, &alias, found, roster);
@@ -590,7 +593,8 @@ pub(super) fn build(
     let mut out = json!({
         "team": team_name, "found": found, "stopped": run["stopped"], "fixes_today": run["fixes_today"],
         "last_at": run["last_at"], "last_day": run["last_day"], "running_min": run["running_min"],
-        "started_ms": run["started_ms"], "open_tasks": run["open_tasks"], "run": run["run"],
+        "started_ms": run["started_ms"], "open_tasks": run["open_tasks"],
+        "own_task_open": run["own_task_open"], "run": run["run"],
         "title": title, "subtitle": sub, "budget": bud, "panes": pane_list, "strip": strip, "nodes": nodes, "edges": edges,
         "waits": waits, "groups": map_groups, "tips": tips, "done": done, "limits": plan_limits, "shares": shares, "spend": spend,
         "spend_ready": today.ready(),

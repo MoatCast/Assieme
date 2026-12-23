@@ -1,6 +1,149 @@
-//! The person's board changes: Edit…, Remove and their Undo. One test: it sets the process environment.
+//! The person's board changes: Edit…, Remove and their Undo; and what a card keeps while its agent and its branch move
+//! it. Each test sets the process environment.
 use crate::testkit;
-use assieme_brain::tasks;
+use assieme_brain::answers::Answers;
+use assieme_brain::newteam::Starter;
+use assieme_brain::runtime::Runtime;
+use assieme_brain::{review::Review, tasks, teammap::Brain};
+use jiff::Timestamp;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+/// A board whose agent at any address is `builder` of team "t"; no core answers it.
+fn board(t: &testkit::Temp) -> tasks::Board {
+    t.set_env();
+    let rt = Runtime::new("t", Some(t.0.join("core.sock")));
+    let teams = t.0.join("teams");
+    let starter = Arc::new(Starter::new(rt.clone(), teams.clone(), Box::new(Default::default)));
+    let (claude, codex) = (t.0.join("claude"), t.0.join("codex"));
+    let brain = Arc::new(Brain::new(claude, codex, rt.clone(), starter, Arc::new(Answers::new())));
+    let me = |_: &str| Some(("t".to_string(), "builder".to_string(), json!({})));
+    tasks::Board::new(brain, Arc::new(Review::new(rt, teams)), Box::new(me))
+}
+
+fn card(id: &str) -> Value {
+    let all = tasks::board("t")["cards"].as_array().unwrap().clone();
+    all.into_iter().find(|c| c["id"] == id).unwrap()
+}
+
+fn at(ms: i64) -> Option<Timestamp> {
+    Some(Timestamp::from_millisecond(ms).unwrap())
+}
+
+/// A card for builder, in Doing, with the person's note "Cap at 6 s".
+fn noted(b: &tasks::Board) -> String {
+    let c = b.add("t", "Retry backoff", None, "Cap at 6 s").unwrap();
+    let id = c["card"]["id"].as_str().unwrap().to_string();
+    b.assign("t", &id, Some("builder")).unwrap();
+    b.task_set("t3", &id, "doing", "Reading the client", false).unwrap();
+    id
+}
+
+#[test]
+fn a_card_keeps_the_persons_note_beside_what_is_said() {
+    let t = testkit::Temp::new();
+    let b = board(&t);
+    let id = noted(&b);
+    let said = |want: &str| {
+        let c = card(&id);
+        assert_eq!((&c["note"], &c["said"]), (&json!("Cap at 6 s"), &json!(want)), "{c}");
+    };
+    said("Reading the client");
+    let later = Timestamp::now().as_millisecond() + 5000;
+    assert!(tasks::committed("t", "builder", later, at(later)));
+    said("Committed. Ready to review.");
+    tasks::merged("t", "builder", "main", "m1", None);
+    said("merged into main");
+    tasks::unmerged("t", "m1", None);
+    said("Committed. Ready to review.");
+    tasks::discarded("t", "builder", None);
+    said("Its work was discarded.");
+    let listed = b.tasks("t3").unwrap();
+    assert_eq!(listed["tasks"][0]["note"], "Cap at 6 s", "an agent reads the notes too: {listed}");
+    assert_eq!(listed["tasks"][0]["said"], "Its work was discarded.");
+}
+
+#[test]
+fn notes_are_kept_whole_or_refused() {
+    let t = testkit::Temp::new();
+    let b = board(&t);
+    let long = format!("Place: src/pay.rs:40\n\n{}", "word ".repeat(180)).trim().chars().take(900).collect::<String>();
+    let c = b.add("t", "Retry backoff", None, &long).unwrap()["card"].clone();
+    assert_eq!(card(c["id"].as_str().unwrap())["note"], long.trim(), "with its line breaks");
+    let too_long = "x".repeat(2001);
+    let refused = "Notes can have up to 2,000 characters.";
+    assert_eq!(b.add("t", "Another", None, &too_long).unwrap_err().message, refused);
+    assert_eq!(tasks::board("t")["cards"].as_array().unwrap().len(), 1, "a refused task adds no card");
+    let id = c["id"].as_str().unwrap();
+    assert_eq!(tasks::change("t", id, None, Some(&too_long)).unwrap_err().message, refused);
+    assert_eq!(card(id)["note"], long.trim());
+    assert_eq!(tasks::change("t", id, None, Some(&"x".repeat(2000))).unwrap()["note"], "x".repeat(2000));
+}
+
+#[test]
+fn a_card_knows_when_its_work_was_finished() {
+    let t = testkit::Temp::new();
+    let b = board(&t);
+    let id = noted(&b);
+    let later = Timestamp::now().as_millisecond() + 5000;
+    assert!(card(&id)["finished_ms"].is_null());
+    tasks::committed("t", "builder", later, at(later));
+    assert_eq!(card(&id)["finished_ms"], later);
+    tasks::merged("t", "builder", "main", "m1", at(later + 1000));
+    assert_eq!(card(&id)["finished_ms"], later, "kept from Review to Done");
+    tasks::unmerged("t", "m1", None);
+    tasks::discarded("t", "builder", None);
+    assert!(card(&id).get("finished_ms").is_none(), "{}", card(&id));
+    tasks::r#move("t", &id, "done", None, false, at(later)).unwrap();
+    assert_eq!(card(&id)["finished_ms"], later);
+}
+
+/// Only the person's own move to Done closes a card.
+#[test]
+fn closed_is_the_persons_move_to_done() {
+    let t = testkit::Temp::new();
+    let b = board(&t);
+    let id = noted(&b);
+    let closed = || card(&id)["closed_ms"].is_i64();
+    tasks::merged("t", "builder", "main", "m1", None);
+    assert!(!closed(), "a merge isn't the person's move");
+    b.r#move("t", &id, "done").unwrap();
+    assert!(!closed(), "it was in Done already");
+    b.r#move("t", &id, "doing").unwrap();
+    b.task_set("t3", &id, "done", "", false).unwrap();
+    assert_eq!((card(&id)["status"].as_str(), closed()), (Some("done"), false), "nor is its agent's word");
+    b.r#move("t", &id, "todo").unwrap();
+    b.r#move("t", &id, "done").unwrap();
+    assert!(closed());
+    b.r#move("t", &id, "review").unwrap();
+    assert!(card(&id).get("closed_ms").is_none(), "{}", card(&id));
+    b.r#move("t", &id, "done").unwrap();
+    b.undo("t", &id).unwrap();
+    assert!(!closed(), "Undo takes the move back");
+}
+
+#[test]
+fn one_commit_finishes_one_card() {
+    let t = testkit::Temp::new();
+    t.set_env();
+    let ids: Vec<String> = (0..3)
+        .map(|n| tasks::add("t", &format!("Fix {n}"), Some("builder"), "you", at(1_000_000)).unwrap())
+        .map(|c| c["id"].as_str().unwrap().to_string())
+        .collect();
+    let now = |s: i64| at(s * 1000);
+    let columns = || ids.iter().map(|id| card(id)["status"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert!(!tasks::committed("t", "builder", 2_000_999, now(2001)));
+    assert_eq!(columns(), ["todo", "todo", "todo"], "no card is meant more than another");
+    tasks::r#move("t", &ids[1], "doing", None, false, now(2002)).unwrap();
+    assert!(tasks::committed("t", "builder", 2_010_999, now(2011)));
+    assert_eq!(columns(), ["todo", "review", "todo"]);
+    // one card is left open: the commit that finished the other doesn't finish it too, at any later look
+    tasks::r#move("t", &ids[2], "done", None, false, now(2012)).unwrap();
+    assert!(!tasks::committed("t", "builder", 2_010_999, now(2013)));
+    assert_eq!(columns(), ["todo", "review", "done"]);
+    assert!(tasks::committed("t", "builder", 2_020_999, now(2021)), "a later commit does");
+    assert_eq!(columns(), ["review", "review", "done"]);
+}
 
 #[test]
 fn edit_and_remove_can_be_undone_once() {

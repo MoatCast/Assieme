@@ -519,11 +519,16 @@ fn load_saved(name: &str, teams: Option<&Path>, practices: bool) -> Result<Team,
     preset::load(&folder, practices)
 }
 
-/// {role: {job, group, parent}}; {} for a team started from the command line.
+/// {role: {job, group, parent, agent, kind, edits}}; {} for a team started from the command line.
 pub fn roster(name: &str, teams: Option<&Path>) -> BTreeMap<String, Value> {
     // with the roles bigger-team presets add
     let roles = load_saved(name, teams, true).map(|t| t.roles).unwrap_or_default();
-    roles.into_iter().map(|r| (r.name, json!({"job": r.job, "group": r.group, "parent": r.parent}))).collect()
+    let one = |r: Role| {
+        let edits = !crate::permissions::read_only(&r);
+        let of = json!({"job": r.job, "group": r.group, "parent": r.parent, "agent": r.agent, "kind": r.kind, "edits": edits});
+        (r.name, of)
+    };
+    roles.into_iter().map(one).collect()
 }
 
 /// Step 31: each role's instrument and colours, for the app to draw. {} for a team with no saved folder.
