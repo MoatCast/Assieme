@@ -383,4 +383,77 @@ mod tests {
         tasks::fresh("crew", "Next");
         assert!(held().is_empty());
     }
+
+    /// Given to `c`, or to nobody: `b`, which knew of the task, is told once to stop. Undo gives it the task again.
+    #[test]
+    fn a_reassigned_task_stops_its_first_agent() {
+        const STOP: &str = "Card 1 was taken back: Write the parser. It is no longer yours; stop working on it.";
+        let _env = lock(&ENV);
+        let team = |screen: &str| {
+            let made = showing(screen);
+            let mut c = row("idle");
+            (c["address"], c["labels"]["assieme.role"]) = (json!("t4"), json!("c"));
+            let cwd = made.2.0.join("proj");
+            let rows = [row("idle"), c].map(|mut r| {
+                r["cwd"] = json!(cwd);
+                r
+            });
+            made.1.answer("terminal.list", json!({"terminals": rows}));
+            made
+        };
+        let to = |core: &FakeCore, address: &str| -> Vec<String> {
+            let mine = core.calls("terminal.send").into_iter().filter(|p| p["terminal"] == address);
+            mine.map(|p| p["text"].as_str().unwrap().to_string()).collect()
+        };
+        for (role, told_new) in [(Some("c"), "now"), (None, "nobody")] {
+            let (tools, core, _tmp) = team(&empty_box());
+            let board = board(&tools);
+            board.add("crew", "Write the parser", Some("b"), "Use nom.").unwrap();
+            assert_eq!(to(&core, "t2").len(), 1);
+            let got = board.assign("crew", "1", role).unwrap();
+            assert_eq!(got["told"], told_new, "the reply is about the new agent");
+            let b = to(&core, "t2");
+            assert!(b.len() == 2 && b[1].contains(STOP), "{b:?}");
+            assert_eq!(to(&core, "t4").len(), usize::from(role.is_some()));
+            let got = board.undo("crew", "1").unwrap();
+            let b = to(&core, "t2");
+            assert!(b.len() == 3 && b[2].contains("New task, card 1") && b[2].contains("Use nom."), "{b:?}");
+            assert_eq!((&got["told"], &got["role"]), (&json!("now"), &json!("b")));
+            let c = to(&core, "t4");
+            assert!(role.is_none() && c.is_empty() || c.len() == 2 && c[1].contains(STOP), "{c:?}");
+        }
+
+        // given to `b` again, or finished: `b` has no work to stop
+        let (tools, core, _tmp) = team(&empty_box());
+        let crew = board(&tools);
+        crew.add("crew", "Write the parser", Some("b"), "").unwrap();
+        crew.assign("crew", "1", Some("b")).unwrap();
+        tasks::r#move("crew", "1", "done", None, false, None).unwrap();
+        crew.assign("crew", "1", Some("c")).unwrap();
+        crew.undo("crew", "1").unwrap();
+        let b = to(&core, "t2");
+        assert!(b.len() == 2 && b.iter().all(|t| t.contains("New task, card 1")), "{b:?}");
+
+        // it still waited: `b` never knew of it
+        let (tools, core, _tmp) = team(&codex_permission());
+        let crew = board(&tools);
+        crew.add("crew", "Write the parser", Some("b"), "").unwrap();
+        crew.assign("crew", "1", None).unwrap();
+        empty_prompt(&core);
+        quiet::deliver(&[], None, None, None);
+        assert!(to(&core, "t2").is_empty() && held().is_empty(), "{:?}", held());
+    }
+
+    /// Undo of a reassignment while `b` is at a question: its task waits again, and is not said to have been told.
+    #[test]
+    fn a_task_given_back_waits_for_the_answer() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = showing(&empty_box());
+        let board = board(&tools);
+        board.add("crew", "Write the parser", Some("b"), "").unwrap();
+        board.assign("crew", "1", None).unwrap();
+        core.answer("terminal.read", json!({"text": codex_permission()}));
+        let got = board.undo("crew", "1").unwrap();
+        assert_eq!((&got["told"], told("1", true)), (&json!("question"), json!("question")));
+    }
 }

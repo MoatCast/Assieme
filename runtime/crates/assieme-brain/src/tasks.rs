@@ -509,6 +509,11 @@ fn taken_back(team: &str, id: &str) -> bool {
     got
 }
 
+/// Given to `role`, this open card leaves the agent that has it.
+fn left(c: &Value, role: Option<&str>) -> bool {
+    c["status"] != "done" && !s_of(c, "role").is_empty() && c["role"].as_str() != role
+}
+
 const TOLD: &str = "New task, card {id} on the board: {title}\n\nCall set_task when you start it (doing) and when it is committed and ready to look at (review).";
 
 /// The team boards: each card joined with what is true right now about its agent and branch.
@@ -719,16 +724,29 @@ impl Board {
         Ok(out)
     }
 
-    /// Give it to…: a running agent is sent the card; None takes it back to nobody.
+    /// The card is no longer its agent's.
+    fn tell_taken(&self, team: &str, c: &Value) -> Result<Told, BrainError> {
+        let (id, title) = (s_of(c, "id"), s_of(c, "title"));
+        let text = format!("Card {id} was taken back: {title}. It is no longer yours; stop working on it.");
+        self.tell_stop(team, c, &text, "You took the task back.")
+    }
+
+    /// Give it to…: a running agent is sent the card; None takes it back to nobody. The agent that had it is told to
+    /// stop.
     pub fn assign(&self, team: &str, id: &str, role: Option<&str>) -> Result<Value, BrainError> {
         let role = role.filter(|r| !r.is_empty());
+        let was = card(&mut board(team), id)?.clone();
         undoable(team, id, || {
             edit(team, |b| {
                 card(b, id)?["role"] = json!(role);
                 Ok(())
             })
         })?;
-        taken_back(team, id); // from the agent that had it
+        if left(&was, role) {
+            self.tell_taken(team, &was)?;
+        } else {
+            taken_back(team, id); // sent again below, or finished
+        }
         let c = edit(team, |b| {
             let c = card(b, id)?;
             drop_keys(c, &["told_ms"]);
@@ -740,22 +758,24 @@ impl Board {
     }
 
     /// The toast's Undo. A card taken back out of Done: its running agent is told it is open again. One whose message
-    /// still waited when it was changed is told as a new task.
+    /// still waited when it was changed, or whose agent was told to stop as it went to another, is told as a new task.
     pub fn undo(&self, team: &str, id: &str) -> Result<Value, BrainError> {
         let (was, replaced, waited) = restore(team, id, None)?;
         // Undo of Give it to…: the agent it was given to is told the card is no longer its.
         let given = replaced.as_ref().filter(|r| r["role"].is_string() && r["role"] != was["role"]);
         if let Some(given) = given {
-            let text = format!(
-                "Card {} was taken back: {}. It is no longer yours; stop working on it.",
-                s_of(&was, "id"),
-                s_of(&was, "title")
-            );
-            self.tell_stop(team, given, &text, "You took the task back.")?;
+            self.tell_taken(team, given)?;
+        }
+        let back = replaced.as_ref().is_some_and(|r| left(&was, r["role"].as_str()));
+        if back {
+            edit(team, |b| {
+                drop_keys(card(b, id)?, &["told_ms"]); // told anew
+                Ok(())
+            })?;
         }
         let mut out = shown(&was);
         let reopened = replaced.as_ref().is_some_and(|r| r["status"] == "done") && was["status"] != "done";
-        let told = if waited {
+        let told = if waited || back {
             self.tell_task(team, &was)?
         } else if reopened {
             let text = format!(
