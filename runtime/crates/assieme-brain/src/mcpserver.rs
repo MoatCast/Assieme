@@ -653,7 +653,7 @@ impl Server {
         done(self.call("mcp.finding_report", self.mine(json!(p))))
     }
 
-    /// The problems your team reported: each one's number, title, priority, place, who found it, its checks and whether it is open or fixed.
+    /// The problems your team reported: each one's number, title, priority, place, explanation, who found it, its checks and whether it is open or fixed.
     #[tool(annotations(read_only_hint = true, open_world_hint = false))]
     fn list_findings(&self) -> CallToolResult {
         done(self.call("mcp.findings", self.mine(json!({}))))

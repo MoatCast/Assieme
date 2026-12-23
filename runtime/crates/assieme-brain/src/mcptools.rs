@@ -294,8 +294,9 @@ impl Tools {
 
     fn finding_report(&self, address: &str, p: &Value) -> R {
         let (name, me, info) = self.me(address)?;
-        // a teammate that stopped has a copy too
+        // a teammate that stopped has a copy too; an earlier run can be another project's
         let rows = self.rt.list(&BTreeMap::from([(TEAM.to_string(), name.clone())]), true).unwrap_or_default();
+        let rows = crate::panes::current_run(&rows);
         let copies: Vec<&str> = std::iter::once(&info).chain(&rows).filter_map(|r| r["cwd"].as_str()).collect();
         let f = findings::report(&name, &me, &copies, p, None)?;
         Ok(json!({"ok": true, "finding": f["id"], "file": f["file"], "line": f["line"]}))
@@ -1343,10 +1344,45 @@ pub(crate) mod tests {
         let got = call("mcp.findings", json!({"address": "t2"})).unwrap();
         let f = &got["findings"][0];
         let keys: Vec<&str> = f.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(keys.len(), 8, "{keys:?}");
+        assert_eq!(keys.len(), 9, "{keys:?}");
+        assert_eq!(f["explanation"], "Why.", "a teammate needs it to try the finding");
         assert_eq!((&f["by"], &f["file"], &f["state"]), (&json!("a"), &json!("README"), &json!("open")));
         assert_eq!((&f["checks"][0]["by"], &f["checks"][0]["result"]), (&json!("b"), &json!("confirmed")));
         assert_eq!(crate::findings::all("crew")[0]["code"]["lines"], json!(["hello"]));
+    }
+
+    /// The core keeps finished terminals for a day, and a team of another project can have had the same name.
+    #[test]
+    fn findings_use_only_this_runs_folders() {
+        let _env = lock(&ENV);
+        let (tools, core, tmp) = asking();
+        let folder = |name: &str, file: &str| {
+            let dir = tmp.0.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(file), "text\n").unwrap();
+            dir.to_string_lossy().into_owned()
+        };
+        let row = |address: &str, role: &str, state: &str, run: &str, cwd: &str| {
+            json!({"address": address, "state": state, "created_ms": 1, "cwd": cwd,
+                   "labels": {"assieme.team": "crew", "assieme.role": role, "assieme.run": run}})
+        };
+        let (here, stopped, old) = (folder("here", "a.py"), folder("stopped", "b.py"), folder("old", "old.py"));
+        let rows = [
+            row("t1", "old", "exited", "1000", &old),
+            row("t2", "b", "exited", "2000", &stopped),
+            row("t3", "a", "live", "2000", &here),
+        ];
+        core.answer("terminal.get", rows[2].clone());
+        core.answer("terminal.list", json!({"terminals": rows}));
+        let report = |file: &str| {
+            let p = json!({"title": "T", "priority": "low", "file": file, "line": 1, "explanation": "Why."});
+            tools.finding_report("t3", &p).map(|_| crate::findings::all("crew").pop().unwrap())
+        };
+        assert_eq!(report("b.py").unwrap()["code"]["lines"], json!(["text"]), "a teammate that stopped in this run");
+        assert_eq!(report(&format!("{stopped}/b.py")).unwrap()["file"], "b.py");
+        assert_eq!(report("old.py").unwrap()["code"], Value::Null, "another run's code");
+        let outside = format!("{old}/old.py");
+        assert_eq!(report(&outside).unwrap_err().message, format!("{outside} is not a file in this project."));
     }
 
     #[test]

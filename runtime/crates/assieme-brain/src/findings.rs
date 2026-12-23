@@ -185,7 +185,7 @@ fn state(f: &Value) -> &'static str {
 
 /// What `list_findings` shows an agent.
 pub fn listed(team: &str) -> Vec<Value> {
-    let keys = ["id", "title", "priority", "file", "line", "by", "checks"];
+    let keys = ["id", "title", "priority", "file", "line", "explanation", "by", "checks"];
     let short = |f: &Value| {
         let mut out: Map<String, Value> = keys.iter().map(|k| (k.to_string(), f[*k].clone())).collect();
         out.insert("state".into(), state(f).into());
