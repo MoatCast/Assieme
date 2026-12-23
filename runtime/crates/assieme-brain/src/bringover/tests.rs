@@ -124,3 +124,18 @@ fn the_import_row_says_where_its_agents_work() {
     assert_eq!(where_they_work(&["/w/a"], "Conductor"), "Its agents work in the folders they had in Conductor.");
     assert_eq!(where_they_work(&[], "herdr"), "Its agents work in new copies. The files herdr had stay as they are.");
 }
+
+/// A log is read only as far as its first rows: this one has no end while its writer is open.
+#[test]
+fn the_first_rows_are_read_without_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log.jsonl");
+    assert!(std::process::Command::new("mkfifo").arg(&log).status().unwrap().success());
+    let (send, got) = std::sync::mpsc::channel();
+    let path = log.clone();
+    std::thread::spawn(move || send.send(rows(&path, 2)));
+    let mut writer = std::fs::OpenOptions::new().write(true).open(&log).unwrap();
+    std::io::Write::write_all(&mut writer, b"{\"n\":1}\nnot json\n{\"n\":2}\n{\"n\":3}\n").unwrap();
+    let first = got.recv_timeout(std::time::Duration::from_secs(5));
+    assert_eq!(first.expect("read to the end"), [json!({"n": 1}), json!({"n": 2})]);
+}

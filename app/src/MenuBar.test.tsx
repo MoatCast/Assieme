@@ -226,7 +226,7 @@ test("Escape on the quit sheet keeps the agents running", async () => {
   expect(screen.queryByText("Stop agents and quit?")).toBeNull();
 });
 
-test("a quit that fails closes the sheet and says why, and the keys wait while it runs", async () => {
+test("a quit that fails keeps the question open and says why, and the keys wait while it runs", async () => {
   b.quitCheck.mockResolvedValue(["docs-site"]);
   let fail: (e: Error) => void = () => {};
   b.quitApp.mockReturnValue(new Promise((_, no) => { fail = no; }));
@@ -239,8 +239,40 @@ test("a quit that fails closes the sheet and says why, and the keys wait while i
   expect(b.quitApp).toHaveBeenCalledTimes(1);
   expect((screen.getByRole("button", { name: "Don’t quit" }) as HTMLButtonElement)).toBeDisabled();
   await act(async () => fail(new Error("The service didn’t stop.")));
+  expect(screen.getByRole("dialog", { name: "Stop agents and quit?" })).toBeInTheDocument();
+  expect(screen.getByRole("alert").textContent).toBe("The service didn’t stop.");
+  expect(b.quitSheet).toHaveBeenLastCalledWith(true); // closing the sheet hides the panel, and the reason with it
+  fireEvent.click(screen.getByRole("button", { name: "Don’t quit" }));
   expect(b.quitSheet).toHaveBeenLastCalledWith(false);
-  expect(screen.queryByText("Stop agents and quit?")).toBeNull();
+  fireEvent.click(screen.getByText("Quit Assieme…"));
+  await flush();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a quit that can’t tell whether agents run offers Quit anyway, which leaves them and the service alone", async () => {
+  b.quitCheck.mockRejectedValue(new Error("Assieme’s service isn’t answering."));
+  render(<MenuBar />);
+  await flush();
+  await act(async () => { pushed.quit(); });
+  await flush();
+  expect(screen.getByRole("alert").textContent).toBe("Assieme’s service isn’t answering. If you quit anyway, any running agents keep running.");
+  expect(b.quitApp).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Quit anyway" }));
+  await flush();
+  expect(b.quitApp.mock.calls).toEqual([[false]]);
+});
+
+test("a quit that can’t stop the service with no agents running offers Quit anyway", async () => {
+  b.quitCheck.mockResolvedValue([]);
+  b.quitApp.mockRejectedValueOnce(new Error("launchctl failed."));
+  render(<MenuBar />);
+  await flush();
+  await act(async () => { pushed.quit(); });
+  await flush();
+  expect(screen.getByRole("alert").textContent).toContain("launchctl failed.");
+  fireEvent.click(screen.getByRole("button", { name: "Quit anyway" }));
+  await flush();
+  expect(b.quitApp.mock.calls).toEqual([[true], [false]]);
 });
 
 test("the quit text names the agents here, the teams that keep running elsewhere and the open question", () => {
@@ -264,8 +296,9 @@ test("what Assieme is checking, a paused agent and a team on another machine eac
   await flush();
   expect(screen.getByText("Assieme is checking")).toBeInTheDocument();
   expect(screen.getByText("Give it a hint ›")).toBeInTheDocument();
-  expect(screen.getByRole("menuitem", { name: /^ml-pipeline\s*On gpu-box\s*2 agents working$/ })).toBeInTheDocument();
   expect(screen.getByText("Today: 4.2M tokens, Assieme fixed 2 problems")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("menuitem", { name: /^ml-pipeline\s*On gpu-box\s*2 agents working$/ }));
+  expect(b.windowOpen).toHaveBeenCalledWith({ team: "ml-pipeline" });
 });
 
 const HERE = { machine: null, label: "This Mac", reachable: true, teams: [
@@ -367,6 +400,8 @@ test("Check for updates… answers in place: checking, the latest, and no connec
   expect(screen.getByRole("menuitem", { name: /^Check for updates…\s*0\.4\.0 is the latest$/ })).toBeInTheDocument();
   await update({ state: "failed", error: "offline" });
   expect(screen.getByRole("menuitem", { name: /^Check for updates…\s*Couldn’t reach GitHub$/ })).toBeInTheDocument();
+  await update({ state: "downloading", version: "0.5.0" });
+  expect(screen.getByRole("menuitem", { name: "Downloading 0.5.0…" })).toBeDisabled();
   expect(screen.queryByText("Assieme 0.5.0 is ready")).toBeNull();
 });
 

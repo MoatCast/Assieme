@@ -489,4 +489,47 @@ mod tests {
         assert!(board.undo("crew", "1").is_err());
         assert_eq!((&card("1")["role"], told("1", true)), (&json!("b"), json!("not_running")));
     }
+
+    /// The card is saved: an agent that can't be told is no error, which would have the person add the task twice.
+    #[test]
+    fn a_new_card_whose_agent_cannot_be_told_is_added_once() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = showing(&empty_box());
+        core.refuse("terminal.send", "timeout", "t2 did not answer");
+        let got = board(&tools).add("crew", "Write the parser", Some("b"), "").unwrap();
+        assert_eq!((&got["card"]["id"], &got["told"]), (&json!("1"), &json!("not_running")), "{got}");
+        assert_eq!(tasks::board("crew")["cards"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_task_for_a_starting_agent_waits_for_its_brief() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = showing(&empty_box());
+        let mut starting = row("idle");
+        starting["created_ms"] = json!(jiff::Timestamp::now().as_millisecond());
+        starting["labels"].as_object_mut().unwrap().remove("assieme.briefed");
+        core.answer("terminal.get", starting.clone());
+        let got = board(&tools).add("crew", "Write the parser", Some("b"), "").unwrap();
+        assert_eq!((&got["told"], told("1", true)), (&json!("brief"), json!("brief")), "{got}");
+        quiet::deliver(&[], None, None, None);
+        assert!(core.calls("terminal.send").is_empty(), "before its brief");
+        starting["labels"]["assieme.briefed"] = json!("1");
+        core.answer("terminal.get", starting);
+        quiet::deliver(&[], None, None, None);
+        assert!(sent(&core)[0].contains("Write the parser"));
+        assert_eq!(told("1", true), "now");
+    }
+
+    #[test]
+    fn a_finished_card_changes_hands_without_a_message() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = with_c(&empty_box());
+        let board = board(&tools);
+        board.add("crew", "Write the parser", None, "").unwrap();
+        tasks::r#move("crew", "1", "done", None, false, None).unwrap();
+        assert_eq!(board.assign("crew", "1", Some("b")).unwrap()["told"], "nobody");
+        assert_eq!(card("1")["role"], "b");
+        assert_eq!(board.undo("crew", "1").unwrap()["told"], "nobody");
+        assert!(card("1")["role"].is_null() && sent(&core).is_empty(), "{:?}", sent(&core));
+    }
 }

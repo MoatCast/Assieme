@@ -206,7 +206,7 @@ impl Tools {
         match crate::team::brief_to_come(&self.rt, target) {
             Some(true) => {
                 reports::noted(&name, to);
-                quiet::hold_for_brief(&self.rt, target_address, text, &from)?;
+                quiet::hold_for_brief(&self.rt, target_address, text, &from, &[])?;
                 return Ok(held(quiet::held_line(to)));
             }
             Some(false) => {}
@@ -418,7 +418,7 @@ impl Tools {
         let sender = "your assistant";
         let from = quiet::Sender { name: sender, caller: None };
         let held = if brief_first {
-            quiet::hold_for_brief(&self.rt, address, text, &from)?;
+            quiet::hold_for_brief(&self.rt, address, text, &from, &[])?;
             Some(quiet::held_line(role))
         } else if budget::hold(team, role, sender, text).map_err(not_held)? {
             Some(format!("{role} is paused at a daily spend limit. It gets this when the person lets it carry on."))

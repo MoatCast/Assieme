@@ -5,7 +5,7 @@ import { MAP, Q, pane, starting, waitingFor } from "./test/fixtures/window";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
-type Props = { team: string; pane: Pane; alone?: boolean; failed: { reason: string } | null; queue?: unknown; mark?: unknown; onReview: (t: string, r: string) => void };
+type Props = { team: string; pane: Pane; alone?: boolean; failed: { reason: string } | null; waitsFor?: unknown; done?: boolean; queue?: unknown; mark?: unknown; onReview: (t: string, r: string) => void };
 const seen = vi.hoisted(() => ({ props: null as Props | null }));
 vi.mock("./AgentPanel", () => ({ default: (p: Props) => {
   seen.props = p;
@@ -82,4 +82,22 @@ test("a team whose data can't be read says why instead of opening without end", 
   b.teamMap.mockRejectedValue(new Error("The team file is damaged."));
   await open();
   expect(screen.getByRole("alert").textContent).toBe("planner could not be opened: The team file is damaged.");
+});
+
+test("an agent that waits for a sign-in gets its Waiting to start card, for the coding agent it waits for", async () => {
+  b.teamMap.mockResolvedValue(MAP({ team: "checkout-service", panes: [pane("builder-1")], waiting: [{ role: "planner", for: { kind: "signin", agent: "codex" } }] }));
+  await open();
+  expect(screen.queryByText(/is no longer in/)).toBeNull();
+  expect(seen.props!.waitsFor).toEqual({ kind: "signin", agent: "codex" });
+  expect(seen.props!.pane.agent).toBe("codex"); // its Sign in key signs in to this one
+});
+
+test("an agent that finished without a change counts as done, and one that works doesn't", async () => {
+  b.teamMap.mockResolvedValue(MAP({ team: "checkout-service", panes: [pane("planner", { state: "idle" })] }));
+  await open();
+  expect(seen.props!.done).toBe(true);
+  cleanup();
+  b.teamMap.mockResolvedValue(MAP({ team: "checkout-service", panes: [pane("planner")] }));
+  await open();
+  expect(seen.props!.done).toBe(false);
 });

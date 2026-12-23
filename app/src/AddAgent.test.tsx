@@ -214,6 +214,17 @@ test("a count adds several with the same choices, named in turn", async () => { 
   expect(close).toHaveBeenCalledTimes(1);
 });
 
+test("an added agent whose task isn't on the board says so, and stays added", async () => {
+  const note = "builder-4 has been added, but its task isn't on the board: This board is full. Remove some finished cards first.";
+  b.addAgentWith.mockResolvedValue({ team: "shop", note });
+  const close = await open();
+  fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+  await act(async () => {});
+  expect(screen.getByRole("alert").textContent).toBe(note);
+  expect(close).not.toHaveBeenCalled();
+  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("builder-5"); // builder-4 is taken now
+});
+
 test("when one of several can't be added, the rest start, the sheet says which, and Add tries only that one", async () => {
   b.addAgentWith.mockImplementation((_team: string, role: { name: string }) =>
     role.name === "builder-6" ? Promise.reject(new Error("No room for its copy.")) : Promise.resolve({ team: "shop" }));

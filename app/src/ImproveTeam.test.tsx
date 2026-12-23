@@ -16,7 +16,7 @@ beforeEach(() => {
   b.listTeams.mockResolvedValue({ teams: [found("shop"), { name: "mine", kind: "assieme", agents: 3 }], found_agents: [] });
   b.teamImprove.mockResolvedValue({
     team: "shop", found: true, in_place: ["safe permissions"],
-    findings: [finding("practices", "apply"), finding("folder:a", "review", { restart: true, draft: "running:shop" })],
+    findings: [finding("practices", "apply"), finding("folder:a", "review", { restart: true })],
   });
   b.teamImproveApply.mockImplementation(async (_t: string, ids: string[]) => ({ ok: true, applied: ids.map((id) => ({ id, entry: `e-${id}` })) }));
   b.activityUndo.mockResolvedValue({ ok: true, detail: "" });
@@ -96,6 +96,18 @@ test("Bring in stops the old agents by default; the toggle turns that off", asyn
   await flush();
   expect(b.teamBringIn).toHaveBeenCalledWith("shop", false);
   screen.getByText("Brought in");
+});
+
+test("the whole team comes in at once: every row that needs a restart is done", async () => {
+  b.teamBringIn.mockResolvedValue({ team: "shop", agents: 2 });
+  b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: [],
+    findings: ["folder:a", "folder:b"].map((id) => finding(id, "review", { restart: true, action: "Bring into Assieme…" })) });
+  await show();
+  fireEvent.click(screen.getAllByRole("button", { name: "Bring into Assieme…" })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Bring 2 agents in" }));
+  await flush();
+  expect(screen.getAllByText("Brought in")).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: "Bring into Assieme…" })).toBeNull();
 });
 
 test("Bring in with the default stops the old agents", async () => {

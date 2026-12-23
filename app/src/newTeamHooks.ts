@@ -2,7 +2,7 @@
 // in the person's own words, and the containers its agents need.
 import { useEffect, useRef, useState } from "react";
 import {
-  checkProject, containerStatus, draftEdit, fieldOf, getSettings, suggestTeam, teamPresets,
+  checkProject, containerBuild, containerStatus, draftEdit, fieldOf, getSettings, suggestTeam, teamPresets, terminalState,
   type AgentKind, type ContainerState, type KindInfo, type ModelOptions, type PermissionTable, type Practices, type Preset,
   type ProjectCheck, type RoleDraft, type Settings, type TeamForm,
 } from "./bridge";
@@ -192,20 +192,31 @@ export function useDraftEdit({ team, replace, form, machine, installed, fit, def
     editors, editor, pickEditor };
 }
 
-/** Containers need Docker Desktop running and the container built: asked again every few seconds while `on`. */
+/** Containers need Docker Desktop running and the container built: asked again every few seconds while `on`. `builds`:
+ *  each Download and build under way, by its terminal, or why the last one failed. */
 export function useContainers(roles: RoleDraft[], on: boolean, recheckMs: number) {
   const [docker, setDocker] = useState<Partial<Record<AgentKind, ContainerState>>>({});
   const boxed = [...new Set(roles.filter((r) => r.container).map((r) => r.agent))].join(",");
-  useEffect(() => {
-    if (!boxed || !on) return;
-    let stopped = false;
-    const ask = () => {
-      for (const k of boxed.split(",") as AgentKind[])
-        Promise.resolve(containerStatus(k)).then((st) => { if (!stopped && st) setDocker((d) => ({ ...d, [k]: st })); }, () => {});
-    };
-    ask();
-    const t = setInterval(ask, recheckMs);
-    return () => { stopped = true; clearInterval(t); };
-  }, [boxed, on, recheckMs]);
-  return docker;
+  const [builds, setBuilds] = useState<Partial<Record<AgentKind, { address?: string; error?: string }>>>({});
+  usePoll(async (live) => {
+    await Promise.all((boxed.split(",") as AgentKind[]).map(async (k) => {
+      const address = builds[k]?.address;
+      // the terminal first: a build that ends between the two answers must not read as failed
+      const ended = !!address && (await terminalState(address).catch(() => "running")) === "finished";
+      const st = await containerStatus(k);
+      if (!live() || !st) return;
+      setDocker((d) => ({ ...d, [k]: st }));
+      if (address && (ended || st.image_ready))
+        setBuilds((b) => ({ ...b, [k]: st.image_ready ? undefined : { error: "The build didn’t finish. Its terminal shows why; try again." } }));
+    }));
+  }, recheckMs, [boxed, builds], !!boxed && on);
+  const build = async (k: AgentKind) => {
+    try {
+      const { address } = await containerBuild(k);
+      setBuilds((b) => ({ ...b, [k]: { address } }));
+    } catch (e) {
+      setBuilds((b) => ({ ...b, [k]: { error: errorText(e) } }));
+    }
+  };
+  return { docker, builds, build };
 }

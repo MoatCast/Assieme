@@ -1,5 +1,5 @@
 /* Paper "Getting started" card (20 Dec): surface fill, border, card radius; rows 32 px; the folded row 40 px. */
-.getting-started { display: flex; flex-direction: column; box-sizing: border-box; margin: 0 0 var(--spacing-3); padding: var(--spacing-1) var(--spacing-3) var(--spacing-2);
+.getting-started { display: flex; flex-direction: column; box-sizing: border-box; margin: auto 0 var(--spacing-3); padding: var(--spacing-1) var(--spacing-3) var(--spacing-2);
   border: 1px solid var(--color-border); border-radius: var(--radius-card); background: var(--color-surface); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .getting-started.folded { flex-direction: row; align-items: center; gap: var(--spacing-2); width: 100%; min-height: 40px; padding: 0 var(--spacing-3);
   color: var(--color-text); text-align: left; cursor: pointer; }

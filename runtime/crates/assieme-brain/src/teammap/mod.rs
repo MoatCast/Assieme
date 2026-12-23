@@ -24,6 +24,7 @@ mod view;
 use auto::*;
 use found::*;
 pub use found::{asks_first, assieme_cwds, found_groups, guard_folders, is_own_cwd, is_own_session, note_folders};
+pub(crate) use view::stopped_at;
 use view::*;
 pub use view::{Today, groups, team_report};
 
@@ -90,9 +91,26 @@ fn row_ms(r: &Value) -> Option<i64> {
     Some(at.to_zoned_datetime(TimeZone::system()).ok()?.timestamp().as_millisecond())
 }
 
+/// The processes of the old agents (kind, folder) that are alone of their kind in their folder, and how many old agents
+/// share theirs with another.
+fn old_agents(procs: &[crate::bringover::Proc], olds: &[(String, String)]) -> (Vec<i32>, usize) {
+    let (mut alone, mut shared) = (vec![], 0);
+    for (kind, cwd) in olds {
+        let mut here = procs.iter().filter(|p| p.kind == *kind && real(Some(p.cwd.as_str())).as_deref() == Some(cwd));
+        match (here.next(), here.next()) {
+            (Some(one), None) => alone.push(one.pid),
+            (Some(_), Some(_)) => shared += 1,
+            _ => {}
+        }
+    }
+    (alone, shared)
+}
+
 /// Remove Agent on a start that failed: stop its terminal if one runs and take it out of the saved team.
 fn remove_agent(rt: &Runtime, team_name: &str, role: &str) -> Result<Value, BrainError> {
-    let rows = rt.list(&BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]), false).unwrap_or_default();
+    let rows = rt.list(&BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]), false).map_err(|_| {
+        BrainError::new(format!("Assieme's runtime didn't answer, so {role} wasn't removed. Try again in a moment."))
+    })?;
     for r in rows.iter().filter(|r| r["state"] == "live" && r["labels"][team::ROLE] == role) {
         rt.kill(text(r, "address"))?;
     }
@@ -399,8 +417,14 @@ impl Brain {
         if n == 0 && !running.is_empty() {
             return Ok(json!({"stopped": 0, "running": running}));
         }
-        let extra = Map::from_iter([("title".into(), json!(format!("Stopped {team_name}")))]);
-        let reason = format!("You stopped its {n} agent{}.", if n == 1 { "" } else { "s" });
+        let (title, reason) = if running.is_empty() {
+            (format!("Stopped {team_name}"), format!("You stopped its {n} agent{}.", if n == 1 { "" } else { "s" }))
+        } else {
+            let (names, one) = (util::and_list(&running, running.len()), running.len() == 1);
+            let still = if one { "was still working and keeps running" } else { "were still working and keep running" };
+            (format!("Stopped {n} of {} agents in {team_name}", n + running.len()), format!("{names} {still}."))
+        };
+        let extra = Map::from_iter([("title".into(), json!(title))]);
         live::record(live::Record {
             action: "stop_team",
             agent: team_name,
@@ -733,8 +757,8 @@ impl Brain {
     /// folder gets a stop signal. Any other outcome leaves the old agents running and says why in Activity.
     fn stop_old_after_start(&self, team: &str, group: &str, olds: &[(String, String)]) {
         let records = || self.starter.records();
-        if let Err(why) = start_settled(team, &records, 120, std::time::Duration::from_secs(1)) {
-            let title = format!("Kept the old agents of {group} running");
+        let kept = |which: &str, why: &str| {
+            let title = format!("Kept {which} of {group} running");
             live::record(live::Record {
                 action: "bring_in_kept",
                 agent: group,
@@ -744,17 +768,18 @@ impl Brain {
                 extra: json!({"title": title}).as_object().cloned().unwrap_or_default(),
                 ..Default::default()
             });
-            return;
+        };
+        if let Err(why) = start_settled(team, &records, 120, std::time::Duration::from_secs(1)) {
+            return kept("the old agents", why);
         }
-        let procs = crate::bringover::running_agents();
-        for (kind, cwd) in olds {
-            let here: Vec<_> = procs
-                .iter()
-                .filter(|p| p.kind == *kind && real(Some(p.cwd.as_str())).as_deref() == Some(cwd))
-                .collect();
-            if let [one] = here.as_slice() {
-                unsafe { libc::kill(one.pid, libc::SIGTERM) };
-            }
+        let (alone, shared) = old_agents(&crate::bringover::running_agents(), olds);
+        for pid in alone {
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        }
+        if shared > 0 {
+            let which = if shared == 1 { "1 old agent".to_string() } else { format!("{shared} old agents") };
+            let why = "Other agents run in the same folder, so Assieme can't tell which ones to stop. Stop the old ones in their own terminals.";
+            kept(&which, why);
         }
     }
 

@@ -45,7 +45,8 @@
 .ui-key:focus-visible, .ui-menu-second:focus-visible, .ui-chip:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .ui-text-action:focus-visible, .ui-icon-button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
 
-/* Paper Sheet: centred over a scrim, 440, 560 or 720 wide. Side panel: from the right, 16 px from the window's edges. */
+/* Paper Sheet: centred over a scrim, 440, 560 or 720 wide. Side panel: from the right, 16 px from the window's edges.
+   Both share one layer, so a sheet opened from a panel shows over it. */
 .ui-scrim { position: fixed; inset: 0; z-index: 20; background: var(--color-scrim); display: flex; align-items: center; justify-content: center; }
 .ui-sheet { display: flex; flex-direction: column; gap: var(--spacing-4); width: var(--size-sheet); max-width: calc(100vw - 2 * var(--spacing-6));
   max-height: calc(100vh - 2 * var(--spacing-6)); overflow: auto; box-sizing: border-box; padding: var(--spacing-6);
@@ -59,7 +60,7 @@
 .ui-sheet-body .error { margin-top: var(--spacing-2); color: var(--color-needs-you-text); }
 .ui-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--spacing-3); padding-top: var(--spacing-1); }
 
-.ui-side { position: fixed; top: var(--spacing-4); right: var(--spacing-4); bottom: var(--spacing-4); z-index: 21; display: flex; flex-direction: column;
+.ui-side { position: fixed; top: var(--spacing-4); right: var(--spacing-4); bottom: var(--spacing-4); z-index: 20; display: flex; flex-direction: column;
   width: var(--size-side-panel); max-width: calc(100vw - 2 * var(--spacing-4)); box-sizing: border-box; background: var(--color-raised);
   border-radius: var(--radius-panel); box-shadow: var(--color-border-strong) 0 0 0 1px inset; outline: none; }
 .ui-side-scrim { position: fixed; inset: 0; z-index: 20; background: var(--color-scrim); }

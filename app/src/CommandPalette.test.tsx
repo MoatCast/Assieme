@@ -37,6 +37,17 @@ test("typing filters, arrows move, Escape closes", () => {
   expect(p.onClose).toHaveBeenCalledTimes(2);
 });
 
+test("the highlighted row is scrolled into view as the arrows move", () => {
+  const into = vi.fn();
+  Element.prototype.scrollIntoView = into;
+  setup();
+  into.mockClear();
+  fireEvent.keyDown(screen.getByRole("combobox"), { key: "ArrowDown" });
+  expect(into.mock.contexts).toEqual([screen.getByRole("option", { selected: true })]);
+  expect(into).toHaveBeenCalledWith({ block: "nearest" });
+  delete (Element.prototype as Partial<Element>).scrollIntoView;
+});
+
 test("an Assieme line takes the Assieme colour class", () => {
   setup();
   expect(screen.getByText("Assieme: try another way").className).toContain("assieme");

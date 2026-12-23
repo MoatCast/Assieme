@@ -1,10 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
+import { resetsAt } from "./DailyLimits";
 import { EXPLAIN } from "./Explain";
-import PlanBars, { hhmm } from "./PlanBars";
+import PlanBars from "./PlanBars";
 
 
-const AT_15 = new Date(2026, 10, 21, 15, 0).getTime() / 1000;
+const AT_15 = new Date().setHours(15, 0, 0, 0) / 1000;
 
 test("bar shows percent", () => {
   render(<PlanBars limits={{ claude: { used: 84.4, reached: false, resets_at: AT_15 } }} />);
@@ -15,6 +16,15 @@ test("bar shows percent", () => {
 test("reached shows back at", () => {
   render(<PlanBars limits={{ codex: { used: 100, reached: true, resets_at: AT_15 } }} />);
   expect(screen.getByText("Back at 15:00").parentElement?.className).toBe("plan-bar reached");
+});
+
+test("a reset on another day names the day", () => {
+  const later = new Date();
+  later.setDate(later.getDate() + 3);
+  const [resets_at, day] = [later.getTime() / 1000, later.toLocaleDateString([], { weekday: "long" })];
+  render(<PlanBars limits={{ claude: { used: 84, reached: false, resets_at }, codex: { used: 100, reached: true, resets_at } }} />);
+  expect(screen.getByText(`84% · resets ${day}`)).toBeInTheDocument();
+  expect(screen.getByText(`Back on ${day}`)).toBeInTheDocument();
 });
 
 test("a ? explains plan limits", () => {
@@ -38,7 +48,7 @@ test("a kind with no percent and no limit reached gets no bar, never 0% used", (
   expect(container.innerHTML).toBe("");
 });
 
-test("hhmm is local time", () => expect(hhmm(AT_15)).toBe("15:00"));
+test("a reset today is local time", () => expect(resetsAt(AT_15)).toBe("15:00"));
 
 test("a Tokens bar shows today's tokens against the daily limit", () => {
   render(<PlanBars limits={{}} tokens={{ used: 8_200_000, limit: 10_000_000 }} />);

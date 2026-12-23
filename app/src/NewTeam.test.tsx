@@ -177,6 +177,34 @@ test("an agent that runs in a container without Docker Desktop waits: it goes wi
   expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => [x.name, x.wait_for])).toEqual([["builder", null], ["reviewer", { kind: "docker" }]]);
 });
 
+test("Download and build says the container is being built, also after another page, and why a build that failed can be tried again", async () => {
+  b.teamPresets.mockResolvedValue({ presets: [{ id: "builder-reviewer", label: "B", roles: [r("builder", { kind: "builder" }),
+    r("reviewer", { kind: "reviewer", checkout: "read-only", container: true })] }], practices: PRACTICES, last: null, models: MODELS,
+    kinds: KINDS, permissions: TABLE, recent: ["/Users/me/shop"] });
+  b.containerStatus.mockResolvedValue({ tool: "docker", running: true, image_ready: false });
+  b.containerBuild.mockResolvedValue({ address: "setup-1" });
+  b.terminalState.mockResolvedValue("running");
+  await open({ recheckMs: 20 });
+  await toTeam();
+  fireEvent.click(button("Download and build"));
+  await flush();
+  screen.getByText("Building the container…");
+  expect(screen.queryByRole("button", { name: "Download and build" })).toBeNull();
+  fireEvent.click(button("Edit task"));
+  await toTeam();
+  screen.getByText("Building the container…");
+  b.terminalState.mockResolvedValue("finished");
+  await act(() => new Promise((res) => setTimeout(res, 60)));
+  screen.getByText(/The build didn’t finish\. Its terminal shows why; try again\./);
+  fireEvent.click(button("Download and build"));
+  await flush();
+  expect(b.containerBuild).toHaveBeenCalledTimes(2);
+  b.containerStatus.mockResolvedValue({ tool: "docker", running: true, image_ready: true });
+  await act(() => new Promise((res) => setTimeout(res, 60)));
+  expect(screen.queryByText(/Building the container|The build didn’t finish/)).toBeNull();
+  button("Start 2 agents");
+});
+
 test("a coding agent not signed in waits at its sign-in: the row says so and Sign in is offered", async () => {
   b.setupStatus.mockResolvedValue({ git: true, agents: { claude: { installed: true, signed_in: false } } });
   await open();
@@ -702,6 +730,18 @@ test("an improved brief keeps the settings changed while it was written", async 
   fireEvent.click(button("Start 2 agents"));
   await flush();
   expect(b.startTeam.mock.calls[0][0].roles[1]).toMatchObject({ name: "reviewer", level: "trusted", brief: "Improved." });
+});
+
+test("More shows an agent's job once the person changed it", async () => {
+  await open();
+  await toTeam();
+  fireEvent.click(button("More for reviewer"));
+  screen.getByText("Same as the team’s task");
+  fireEvent.click(button("Change…"));
+  fireEvent.change(screen.getByLabelText("Its job, in one line"), { target: { value: "Checks the wording" } });
+  fireEvent.click(button("Save brief"));
+  expect(screen.queryByText("Same as the team’s task")).toBeNull();
+  screen.getByText("Checks the wording");
 });
 
 test("an improved brief for an agent that left the team is dropped", async () => {

@@ -225,6 +225,33 @@ pub(super) fn run_guarded(state: &Mutex<State>, project: &str, tip: &str, run: i
     }
 }
 
+/// Removes the test checkouts a stopped brain left in `project`. One that a program still works in stays: its tests may
+/// have outlived the brain. The caller holds the project's test lock.
+pub(super) fn remove_left_checkouts(project: &str) {
+    let commit = |name: &str| matches!(name.len(), 40 | 64) && name.bytes().all(|b| b.is_ascii_hexdigit());
+    let left: Vec<PathBuf> = std::fs::read_dir(format!("{project}/.assieme/test-runs"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| commit(&e.file_name().to_string_lossy()))
+        .filter_map(|e| e.path().canonicalize().ok()) // as lsof names it
+        .collect();
+    if left.is_empty() {
+        return;
+    }
+    let mut lsof = Command::new("lsof");
+    lsof.args(["-d", "cwd", "-Fn"]);
+    let Ok(Some(listed)) = setup::run(lsof, None, Duration::from_secs(30)) else { return };
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    let used: Vec<&Path> = listed.lines().filter_map(|l| l.strip_prefix('n')).map(Path::new).collect();
+    if used.is_empty() {
+        return; // this program has a folder too: lsof couldn't tell
+    }
+    for checkout in left.iter().filter(|c| !used.iter().any(|u| u.starts_with(c))) {
+        git(project, &["worktree", "remove", "--force", &checkout.to_string_lossy()]);
+    }
+}
+
 /// How one test command ended: its exit code and output, None past the time limit, Err when it couldn't start.
 pub(super) type Ran = Result<Option<(i32, String)>, String>;
 

@@ -251,7 +251,8 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
     return (
       <div className="window" data-narrow={narrow}>
         <div className="window-list">
-          <AgentList model={empty} selected={{ kind: "view", view: "overview" }} onSelect={() => {}} empty={recent} />
+          <AgentList model={empty} selected={{ kind: "view", view: "overview" }} onSelect={() => {}} empty={recent}
+            start={<GettingStarted team={false} folded={false} open={{ first_team: onNewTeam, steer: onOtherApps }} />} />
         </div>
         <div className="window-panel">
           {reviewPanel || (
@@ -300,12 +301,12 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   return (
     <div className="window" data-narrow={narrow}>
       <div ref={list} className="window-list" hidden={full && sel?.kind === "agent"} onKeyDown={onListKey}>
-        {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select} start={!watchOnly && (
-          <GettingStarted folded={crowded(model, height)} open={{
+        {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select} start={(
+          <GettingStarted team={!watchOnly} onHelp={() => setFull(false)} folded={crowded(model, height)} open={{
             review: model.order.length ? () => select({ kind: "agent", role: model.order[0].roles[0] }) : undefined,
             board: () => select({ kind: "view", view: "board" }),
             rules: onTeamBrief,
-            steer: onSettings,
+            steer: onOtherApps,
             agent_window: rows(model).length ? () => void agentWindow(team, rows(model)[0].role).then(() => tickStep("agent_window"), (e) => setFailure(errorText(e))) : undefined,
             folders: onFolders,
           }} />)}

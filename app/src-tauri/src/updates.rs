@@ -54,6 +54,29 @@ struct Inner {
     updated: Option<String>,
 }
 
+impl Inner {
+    /// Starts a check, or answers false when none is needed: one is out already, or an update is downloaded. Asked by
+    /// hand while one is out, that one becomes the person's and shows its answer.
+    fn begin(&mut self, by_hand: bool) -> bool {
+        if self.phase == Phase::Ready {
+            return false;
+        }
+        if by_hand {
+            self.asked = true;
+            self.answer = None;
+            if self.phase != Phase::Downloading {
+                self.phase = Phase::Checking;
+            }
+        }
+        if self.busy {
+            return false;
+        }
+        self.busy = true;
+        self.error = None;
+        true
+    }
+}
+
 /// Managed state: the update, and the Assieme menu item that reads "Check for Updates…" or "Restart to Update".
 pub struct Updates {
     inner: Mutex<Inner>,
@@ -227,20 +250,11 @@ async fn look(app: &AppHandle) -> Result<Option<Update>, String> {
 /// update is downloaded: it stays until Assieme restarts.
 pub async fn check(app: &AppHandle, by_hand: bool) {
     let u = app.state::<Updates>();
-    {
-        let mut g = lock(&u);
-        if g.busy || g.phase == Phase::Ready {
-            return;
-        }
-        g.busy = true;
-        g.error = None;
-        if by_hand {
-            g.phase = Phase::Checking;
-            g.asked = true;
-            g.answer = None;
-        }
-    }
+    let started = lock(&u).begin(by_hand);
     publish(app);
+    if !started {
+        return;
+    }
     let result = match look(app).await {
         Ok(Some(update)) => {
             {
@@ -258,7 +272,7 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
         Ok(None) => Ok(None),
         Err(e) => Err(e),
     };
-    {
+    let answered = {
         let mut g = lock(&u);
         g.busy = false;
         g.coming = None;
@@ -276,7 +290,7 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
             Err(e) => {
                 eprintln!("assieme: the update check failed: {e}");
                 // The hourly check is silent: a failure there leaves what the person last saw.
-                g.phase = if by_hand {
+                g.phase = if g.asked {
                     g.error = Some("Couldn’t reach GitHub".into());
                     Phase::Failed
                 } else if matches!(g.phase, Phase::Checking | Phase::Downloading) {
@@ -286,11 +300,7 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
                 };
             }
         }
-    }
-    let answered = {
-        let mut g = lock(&u);
-        g.asked = false;
-        if by_hand && matches!(g.phase, Phase::Latest | Phase::Failed) {
+        if std::mem::take(&mut g.asked) && matches!(g.phase, Phase::Latest | Phase::Failed) {
             g.answer = Some(g.phase);
             g.answers += 1;
             Some(g.answers)
@@ -329,14 +339,32 @@ pub fn watch(app: &AppHandle) {
     });
 }
 
-/// Installs the downloaded update, once. Takes it first, so a second call (restart, then exit) does nothing.
-fn install(app: &AppHandle) -> Result<bool, String> {
-    let found = lock(&app.state::<Updates>()).found.take();
-    let Some((update, bytes)) = found else {
+/// Takes the kept download with `swap` and runs `install` on it. False when there is none. One that fails is put back:
+/// it can be tried again, or installed at quit.
+fn install_kept<T>(
+    swap: impl Fn(Option<T>) -> Option<T>,
+    install: impl FnOnce(&T) -> Result<(), String>,
+) -> Result<bool, String> {
+    let Some(kept) = swap(None) else {
         return Ok(false);
     };
-    update.install(bytes).map_err(|e| e.to_string())?;
-    Ok(true)
+    let done = install(&kept);
+    if done.is_err() {
+        swap(Some(kept));
+    }
+    done.map(|()| true)
+}
+
+/// Installs the downloaded update, once. Takes it first, so a second call (restart, then exit) does nothing.
+fn install(app: &AppHandle) -> Result<bool, String> {
+    let u = app.state::<Updates>();
+    install_kept(
+        |update| std::mem::replace(&mut lock(&u).found, update),
+        |(update, bytes)| {
+            let failed = |e| format!("Couldn’t install Assieme {}: {e}", update.version);
+            update.install(bytes).map_err(failed)
+        },
+    )
 }
 
 /// Quitting with an update downloaded installs it, so the next launch is the new version.
@@ -379,7 +407,11 @@ pub async fn update_restart(app: AppHandle) -> Result<(), String> {
 
 async fn restart(app: AppHandle) -> Result<(), String> {
     crate::windows::save(&app);
-    if !install(&app)? {
+    let installed = install(&app).inspect_err(|e| {
+        lock(&app.state::<Updates>()).error = Some(e.clone());
+        publish(&app); // the notices show it: the native menu has no place for it
+    })?;
+    if !installed {
         return Err("no update is downloaded".into());
     }
     app.restart()
@@ -470,7 +502,36 @@ pub async fn release_notes(app: AppHandle) -> Result<Releases, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Phase, Release, iso, menu_label, releases, updated};
+    use super::{Inner, Phase, Release, install_kept, iso, menu_label, releases, updated};
+    use std::cell::RefCell;
+
+    #[test]
+    fn an_update_that_fails_to_install_is_kept_for_another_try() {
+        let kept = RefCell::new(Some("0.5.0"));
+        let swap = |u| kept.replace(u);
+        let failed = install_kept(swap, |_| Err("no room".into()));
+        assert_eq!(failed, Err("no room".to_string()));
+        assert_eq!(*kept.borrow(), Some("0.5.0"));
+        assert_eq!(install_kept(swap, |_| Ok(())), Ok(true));
+        assert_eq!(install_kept(swap, |_| Ok(())), Ok(false), "installed once");
+    }
+
+    #[test]
+    fn asking_during_the_hourly_check_gets_its_answer() {
+        let mut g = Inner::default();
+        assert!(g.begin(false));
+        assert!(!g.begin(true), "one check at a time");
+        assert_eq!(
+            menu_label(g.phase, g.asked, g.answer),
+            ("Checking for Updates…", false)
+        );
+        g.phase = Phase::Downloading;
+        assert!(!g.begin(true));
+        assert!(g.phase == Phase::Downloading && g.asked);
+        g.phase = Phase::Ready;
+        g.asked = false;
+        assert!(!g.begin(true) && !g.asked);
+    }
 
     #[test]
     fn the_notice_shows_only_after_a_restart_into_another_version() {

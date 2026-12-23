@@ -87,6 +87,7 @@ fn handle(line: &[u8], methods: &Methods) -> Value {
         _ => Map::new(),
     };
     params.insert("address".into(), json!(address));
+    params.remove("machine"); // an agent's calls act on this machine
     methods.reply(json!({"id": request.get("id"), "method": method, "params": params}).to_string().as_bytes())
 }
 

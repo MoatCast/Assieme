@@ -89,21 +89,17 @@ use crate::quiet::real;
 
 // --- what agents ran where -------------------------------------------------------------------------------------------
 
-/// The first `n` JSON rows of a log; bad lines are skipped. A line ends at `\n`, `\r\n` or a lone `\r`, as text
-/// files read it.
+/// The first `n` JSON rows of a log, read no further; bad lines are skipped. A line ends at `\n`, `\r\n` or a lone
+/// `\r`, as text files read it.
 fn rows(path: &Path, n: usize) -> Vec<Value> {
-    let Ok(bytes) = std::fs::read(path) else { return vec![] };
-    let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n").replace('\r', "\n");
-    let mut out = vec![];
-    for line in text.split_inclusive('\n') {
-        if let Ok(v) = crate::util::parse_json_bytes(line.as_bytes()) {
-            out.push(v);
-        }
-        if out.len() >= n {
-            break;
-        }
-    }
-    out
+    use std::io::BufRead;
+    let Ok(file) = std::fs::File::open(path) else { return vec![] };
+    let chunks = std::io::BufReader::new(file).split(b'\n').map_while(Result::ok);
+    let parsed = chunks.flat_map(|chunk| {
+        let lines = String::from_utf8_lossy(&chunk).into_owned();
+        lines.split('\r').filter_map(|l| crate::util::parse_json_bytes(l.as_bytes()).ok()).collect::<Vec<_>>()
+    });
+    parsed.take(n).collect()
 }
 
 fn files(pattern: &str) -> Vec<PathBuf> {

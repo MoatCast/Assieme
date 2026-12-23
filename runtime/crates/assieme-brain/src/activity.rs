@@ -203,6 +203,11 @@ pub fn list_rows(team: Option<&str>, filter: &str, path: Option<&Path>, now: Opt
     list_rows_of(team, filter, None, path, now)
 }
 
+/// Whether an entry, or its row, belongs on this team's Activity.
+pub(crate) fn is_of(e: &Value, team: &str) -> bool {
+    e["team"] == team || (e["team"].is_null() && EVERY_TEAM.contains(&text(e, "action")))
+}
+
 /// `list_rows` for one agent ("Show activity for"), or every agent for None.
 pub fn list_rows_of(
     team: Option<&str>,
@@ -223,8 +228,7 @@ pub fn list_rows_of(
             by => by,
         };
         let action = text(e, "action");
-        let theirs = e["team"].as_str() == team || (e["team"].is_null() && EVERY_TEAM.contains(&action));
-        if (filter != "all" && by != filter) || (team.is_some_and(|t| !t.is_empty()) && !theirs) {
+        if (filter != "all" && by != filter) || team.is_some_and(|t| !t.is_empty() && !is_of(e, t)) {
             continue;
         }
         if agent.is_some_and(|a| e["agent"].as_str() != Some(a)) {

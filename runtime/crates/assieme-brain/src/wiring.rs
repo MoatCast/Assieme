@@ -84,6 +84,8 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let board = Arc::new(tasks::Board::new(brain.clone(), reviews.clone(), Box::new(move |a| me.me(a).ok())));
     let remotes = Arc::new(remote::Remotes::new(rt.clone()));
     crate::teammap::guard_folders(); // before the first handler or step reads a log
+    let tidying = reviews.clone();
+    std::thread::spawn(move || tidying.tidy()); // git and lsof can take seconds
 
     let mut table: Handlers = vec![];
     let snapshot = {

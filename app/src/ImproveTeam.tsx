@@ -16,8 +16,7 @@ const found = (n: number, applied: number) =>
   `found ${n === 1 ? "1 improvement" : `${n} improvements`}${applied ? `; ${applied} ${applied === 1 ? "is" : "are"} applied` : ""}`;
 
 /** The row's detail when its key only explains: why it isn't applied here, and what to do instead. */
-function ReviewBox({ f }: { f: Finding }) {
-  if (f.restart) return <p>{RESTART} When they’re done, start the team again from New team: each agent gets its own branch and the team rules you have on.</p>;
+function ReviewBox() {
   return <p>Assieme leaves your rules and briefs as they are. Change them where the agent reads them; it picks them up at its next start.</p>;
 }
 
@@ -171,12 +170,12 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
   };
   const act = (f: Finding) => {
     if (f.copy) setRules(f);
-    else if (f.restart && f.draft) setBringing(f);
+    else if (f.restart) setBringing(f);
     else if (f.kind === "apply") void apply(f);
     else setOpen((o) => (o.includes(f.id) ? o.filter((x) => x !== f.id) : [...o, f.id]));
   };
-  const done = (f: Finding, how: string) => {
-    setHandled((h) => ({ ...h, [f.id]: how }));
+  const done = (fs: Finding[], how: string) => {
+    setHandled((h) => ({ ...h, ...Object.fromEntries(fs.map((f) => [f.id, how])) }));
     setBringing(null);
     setRules(null);
   };
@@ -247,8 +246,8 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
               <div className="grow">
                 <b>{f.title}</b>
                 <span>{f.detail}</span>
-                {f.restart && f.draft && !f.copy && <span>{RESTART} {AGAIN}</span>}
-                {open.includes(f.id) && <div className="improve-review"><ReviewBox f={f} /></div>}
+                {f.restart && <span>{RESTART} {AGAIN}</span>}
+                {open.includes(f.id) && <div className="improve-review"><ReviewBox /></div>}
               </div>
               <div className="improve-side">
                 {applied[f.id] || handled[f.id] ? (
@@ -269,12 +268,12 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
         <InPlace items={got.in_place} />
         {err}
       </Sheet>
-      {bringing && (
+      {bringing && ( // the whole team comes in, so no other row may bring it in again
         <BringIn team={got.team} agents={teams?.find((t) => t.name === got.team)?.agents ?? bringing.to.length}
-          onKeep={() => setBringing(null)} onBrought={() => done(bringing, "Brought in")} />
+          onKeep={() => setBringing(null)} onBrought={() => done(got.findings.filter((f) => f.restart), "Brought in")} />
       )}
       {rules && <SendRules team={got.team} f={rules} told={told[rules.id] ?? []} onTold={(roles) => setTold((t) => ({ ...t, [rules.id]: roles }))}
-        onClose={() => setRules(null)} onSent={() => done(rules, "Sent")} />}
+        onClose={() => setRules(null)} onSent={() => done([rules], "Sent")} />}
     </>
   );
 }

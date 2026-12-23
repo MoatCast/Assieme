@@ -207,7 +207,7 @@ export default function Findings({ team, data, waiting, open, narrow, onOpen, on
                       {f.state !== "ignored" && f.task && (
                         <span className="finding-on-board">
                           Task: {COLUMN[f.task.status]}{f.task.role && <>, <code>{f.task.role}</code></>}
-                          {isOpen(f) && f.task.role && f.task.told_ms == null && ["question", "paused", "unsent_text", "not_running"].includes(f.task.told)
+                          {isOpen(f) && f.task.role && f.task.told_ms == null && ["question", "paused", "brief", "unsent_text", "not_running"].includes(f.task.told)
                             && " not told yet"}
                         </span>
                       )}
@@ -306,6 +306,7 @@ function toldLine(task: FindingTask): ReactNode {
   switch (task.told) {
     case "question": return <> {role} is told after you answer its question.</>;
     case "paused": return <> {role} is told when it carries on.</>;
+    case "brief": return <> {role} is told once it has its brief.</>;
     case "unsent_text": return <> {role} is told once you send or clear your text in its terminal.</>;
     case "not_running": return <> {role} isn't running, so it wasn't told.</>;
     default: return null;

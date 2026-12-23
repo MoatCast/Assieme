@@ -10,8 +10,10 @@ import { errorText } from "./format";
 
 /** More › for one agent (Paper 5b): its job, instructions, files, who it reports to and where it runs. Changes apply
  *  as they are made, to this agent on this team only. */
-export default function RoleMoreSheet({ role, roles, musician, project, onEdit, onBrief, onClose }: {
+export default function RoleMoreSheet({ role, roles, ownJob, musician, project, onEdit, onBrief, onClose }: {
   role: RoleDraft; roles: RoleDraft[]; musician: Instrument; project: string;
+  /** Its job is not one a role or preset comes with. */
+  ownJob: boolean;
   onEdit: (c: Partial<RoleDraft>) => void; onBrief: () => void; onClose: () => void;
 }) {
   const [improving, setImproving] = useState(false);
@@ -36,7 +38,7 @@ export default function RoleMoreSheet({ role, roles, musician, project, onEdit, 
       subtitle={`${kind}: ${jobPhrase(role.job)}`} onClose={onClose}
       footer={<><span className="more-applies">{`Applies to ${role.name} on this team only.`}</span><Key kind="primary" onClick={onClose}>Done</Key></>}>
       <dl className="more-rows">
-        <div><dt>Its job</dt><dd className="more-line"><span>Same as the team’s task</span><TextAction onClick={onBrief}>Change…</TextAction></dd></div>
+        <div><dt>Its job</dt><dd className="more-line"><span>{(ownJob && role.job.trim()) || "Same as the team’s task"}</span><TextAction onClick={onBrief}>Change…</TextAction></dd></div>
         <div><dt>Instructions</dt><dd>
           <p className="more-brief">{role.brief || "None yet."}</p>
           <span className="more-actions">

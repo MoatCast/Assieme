@@ -14,6 +14,7 @@ const MAX_TITLE = 120, MAX_NOTE = 2000;
 const WAITS: Partial<Record<Told, string>> = {
   question: "is told after you answer its question.",
   paused: "is told when it carries on.",
+  brief: "is told once it has its brief.",
   unsent_text: "is told once you send or clear your text in its terminal.",
 };
 export const heldLine = (role: string, told: Told) => (WAITS[told] ? `${role} ${WAITS[told]}` : "");
@@ -21,9 +22,9 @@ export const heldLine = (role: string, told: Told) => (WAITS[told] ? `${role} ${
 /** What happens if `role` is given a task now; "" for an agent that can't get it, so nothing is claimed. */
 export function toldLine(role: string, pane: Pane | undefined): string {
   if (!pane || pane.state === "exited" || pane.reachable === false) return "";
-  // the brain's own order: a pause holds the message first, then a question on screen, then your unsent text
+  // the brain's own order: a pause holds the message first, then its brief, then a question on screen, then your unsent text
   const held: Told | null = pane.paused_by_fix || pane.fix?.budget || pane.fix?.pause ? "paused"
-    : pane.state === "asking" ? "question" : pane.waiting ? "unsent_text" : null;
+    : pane.brief_coming ? "brief" : pane.state === "asking" ? "question" : pane.waiting ? "unsent_text" : null;
   return held ? heldLine(role, held) : `${role} is told now and moves the card as it works.`;
 }
 

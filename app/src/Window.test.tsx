@@ -11,9 +11,10 @@ vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 const real = vi.hoisted(() => ({ on: false })); // the real Team overview and agent's panel, for the way from one to the other
 vi.mock("./Terminal", () => ({ default: () => null }));
 vi.mock("./AgentPanel", async (actual) => { const Real = (await actual<typeof import("./AgentPanel")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <FakePanel {...p} /> }; });
-const FakePanel = vi.hoisted(() => ({ team, pane, fixes, onReview, delivery }: { team: string; pane: Pane; fixes: unknown[]; onReview: (t: string, r: string) => void; delivery: Delivery }) => (
+const FakePanel = vi.hoisted(() => ({ team, pane, fixes, onReview, onFullSize, delivery }: { team: string; pane: Pane; fixes: unknown[]; onReview: (t: string, r: string) => void; onFullSize: (on: boolean) => void; delivery: Delivery }) => (
   <><MessageWaiting pane={pane} delivery={delivery} /><div data-testid="panel-agent" data-fixes={fixes.length}>{pane.role}<div data-terminal tabIndex={-1} data-testid="term" /></div>
-    <button type="button" onClick={() => onReview(team, pane.role)}>Review changes</button></>));
+    <button type="button" onClick={() => onReview(team, pane.role)}>Review changes</button>
+    <button type="button" onClick={() => onFullSize(true)}>Open full size</button></>));
 vi.mock("./Review", () => ({ default: ({ team, role, from, onBack, onMerged }: { team: string; role: string; from: string; onBack: () => void; onMerged: (m: object) => void }) => (
   <div data-testid="panel-review" data-team={team}>review of {role} from {from}
     <button type="button" onClick={onBack}>back</button>
@@ -406,6 +407,52 @@ test("no team running: the heading alone, Recent teams with Start again, and the
   expect(screen.getByText("website, 2 changes")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Review ›" }));
   expect(screen.getByTestId("panel-review").textContent).toContain("review of docs-writer");
+});
+
+/** Help › Getting started, with these steps ticked. */
+const askGettingStarted = (done: string[]) => {
+  let help = () => {};
+  b.getSettings.mockResolvedValue({ getting_started_done: done });
+  b.setSetting.mockResolvedValue({});
+  b.onGettingStarted.mockImplementation(async (run: () => void) => { help = run; return () => {}; });
+  return () => act(async () => help());
+};
+
+test("Help › Getting started shows its card with no team running, and its first step opens New team", async () => {
+  const help = askGettingStarted([]);
+  const { props } = await show(MAP(), null);
+  expect(screen.queryByRole("region", { name: "Getting started" })).toBeNull();
+  await help();
+  fireEvent.click(within(screen.getByRole("region", { name: "Getting started" })).getByRole("button", { name: /Start your first team/ }));
+  expect(props.onNewTeam).toHaveBeenCalled();
+});
+
+test("Help › Getting started shows its card for a team Assieme only watches", async () => {
+  const help = askGettingStarted(["first_team"]);
+  await show(MAP({ found: true, run_by_assieme: false, panes: [pane("builder-1")] }));
+  expect(screen.queryByRole("region", { name: "Getting started" })).toBeNull();
+  await help();
+  expect(screen.getByRole("region", { name: "Getting started" })).toBeInTheDocument();
+});
+
+test("Help › Getting started brings back the list a full-size terminal hides", async () => {
+  const help = askGettingStarted(["first_team"]);
+  await show(ASKING);
+  fireEvent.click(screen.getByRole("button", { name: "Open full size" }));
+  expect(screen.queryByRole("region", { name: "Getting started" })).toBeNull();
+  await help();
+  expect(screen.getByRole("region", { name: "Getting started" })).toBeInTheDocument();
+});
+
+test("Getting started's Claude Code step opens Settings at other apps, not at its first page", async () => {
+  askGettingStarted(["first_team"]);
+  const { props, rerender } = await show(QUIET);
+  const calls = { onOtherApps: vi.fn(), onSettings: vi.fn() };
+  rerender(<Window {...props} {...calls} />);
+  const step = () => screen.queryByRole("button", { name: /Steer the team from Claude Code/ });
+  if (!step()) fireEvent.click(screen.getByRole("button", { name: "Getting started 1 of 7" })); // folded in a short window
+  fireEvent.click(step()!);
+  expect([calls.onOtherApps.mock.calls.length, calls.onSettings.mock.calls.length]).toEqual([1, 0]);
 });
 
 const CUT = { team: "proj", cause: "mac_restart" as const, live: 0, agents: [{ role: "lead", was: "working" as const, then: "carry_on" as const, unsaved: false, problem: null }] };

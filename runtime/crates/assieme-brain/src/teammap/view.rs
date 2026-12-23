@@ -1,6 +1,7 @@
 //! The team map and view: `build` and the helpers that turn panes, sessions and records into what the window shows.
 use super::*;
 use crate::util::lock;
+use std::rc::Rc;
 
 pub(super) fn word(n: usize) -> String {
     WORDS.get(n).map_or(n.to_string(), |w| w.to_string())
@@ -10,8 +11,8 @@ pub(super) fn local(t: Timestamp) -> jiff::ZonedDateTime {
     t.to_zoned_datetime(TimeZone::system())
 }
 
-/// "14:40" today, "14:40 on 28 Nov" another day: when a team stopped. Empty when it is unknown.
-pub(super) fn stopped_at(ms: i64, now: Timestamp) -> String {
+/// "14:40" today, "14:40 on 28 Nov" another day: when a team stopped or a limit resets. Empty when it is unknown.
+pub(crate) fn stopped_at(ms: i64, now: Timestamp) -> String {
     let Some(t) = Some(ms).filter(|ms| *ms > 0).and_then(|ms| Timestamp::from_millisecond(ms).ok()).map(local) else {
         return String::new();
     };
@@ -483,7 +484,13 @@ fn fix_pauses(team_name: &str, pane_list: &mut [Value], nodes: &mut [Value], str
 }
 
 /// Third pass: an agent at its plan's limit, unless one of the passes before has paused it.
-fn limit_pauses(pane_list: &mut [Value], nodes: &mut [Value], strip: &mut Vec<Value>, plan_limits: &Value) {
+fn limit_pauses(
+    pane_list: &mut [Value],
+    nodes: &mut [Value],
+    strip: &mut Vec<Value>,
+    plan_limits: &Value,
+    now: Timestamp,
+) {
     for (p, n) in pane_list.iter_mut().zip(nodes.iter_mut()) {
         // at its plan's limit an agent waits for the reset: the person can do nothing about it
         let lim = &plan_limits[text(p, "agent")];
@@ -492,10 +499,8 @@ fn limit_pauses(pane_list: &mut [Value], nodes: &mut [Value], strip: &mut Vec<Va
             && p["paused_by_fix"] != true
             && p["fix"]["budget"].is_null()
         {
-            let back = lim["resets_at"]
-                .as_f64()
-                .and_then(|t| Timestamp::from_second(t as i64).ok())
-                .map(|t| local(t).strftime("%H:%M").to_string());
+            let back =
+                lim["resets_at"].as_f64().map(|t| stopped_at((t * 1000.0) as i64, now)).filter(|t| !t.is_empty());
             let name = KIND_NAMES.iter().find(|k| p["agent"] == k.0).map_or(text(p, "agent"), |k| k.1);
             p["detail"] = json!(format!(
                 "Stopped: {name} plan limit reached{}",
@@ -546,7 +551,8 @@ pub(super) fn headline(pane_list: &[Value], map_groups: &Option<Vec<Value>>, bud
 /// How the team's run stands, and the Activity rows of what was done for the person.
 fn run_summary(team_name: &str, rows: &[Value], now: Timestamp) -> (Value, Vec<Value>) {
     let today_date = local(now).strftime("%Y-%m-%d").to_string();
-    let every = objects(&activity::list_rows(Some(team_name), "all", None, Some(now)), "rows");
+    let all = per_view("activity", || Rc::new(objects(&activity::list_rows(None, "all", None, Some(now)), "rows")));
+    let every: Vec<Value> = all.iter().filter(|r| activity::is_of(r, team_name)).cloned().collect();
     let done: Vec<Value> =
         every.iter().filter(|r| DONE_FOR_YOU.iter().any(|a| r["action"] == *a)).take(DONE_ROWS).cloned().collect();
     let mine: Vec<&Value> = done.iter().filter(|r| text(r, "day") == today_date && r["by"] == "auto").collect();
@@ -624,7 +630,7 @@ pub(super) fn build(
         budget_pauses(&mut pane_list, &mut nodes, &mut bud);
     }
     fix_pauses(team_name, &mut pane_list, &mut nodes, &mut strip, now);
-    limit_pauses(&mut pane_list, &mut nodes, &mut strip, plan_limits);
+    limit_pauses(&mut pane_list, &mut nodes, &mut strip, plan_limits, now);
     ask_first(team_name, &mut pane_list, &tips, st, now);
     let (title, sub) = headline(&pane_list, &map_groups, &bud);
     let (run, done) = run_summary(team_name, rows, now);
@@ -659,4 +665,40 @@ pub(super) fn build(
         out["waiting"] = json!(waiting);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_that_resets_another_day_names_the_day() {
+        let now = Timestamp::from_second(1_800_000_000).unwrap();
+        let resets = now + jiff::SignedDuration::from_hours(72);
+        let mut panes = [json!({"role": "dev", "agent": "claude", "state": panes::WORKING})];
+        let limits = json!({"claude": {"reached": true, "resets_at": resets.as_second()}});
+        limit_pauses(&mut panes, &mut [json!({})], &mut vec![], &limits, now);
+        let day = stopped_at(resets.as_millisecond(), now);
+        assert!(day.contains(" on "), "{day}");
+        assert_eq!(panes[0]["detail"], format!("Stopped: Claude plan limit reached, back at {day}"));
+    }
+
+    /// The log is read once for all the teams of one view, and each team still gets its own rows.
+    #[test]
+    fn a_view_reads_the_activity_log_once() {
+        let _scratch = crate::testkit::scratch("activity-once");
+        let now = status::now_utc();
+        for (action, team) in [("nudge", Some("one")), ("nudge", Some("two")), ("fix_mode", None), ("nudge", None)] {
+            live::record(live::Record { action, agent: team.unwrap_or("all"), by: "auto", team, ..Default::default() });
+        }
+        VIEW_MEMO.with(|s| *s.borrow_mut() = Some(ViewMemo::new()));
+        let _end = ViewMemoGuard;
+        let last = |team: &str| run_summary(team, &[], now).0["last_at"].clone();
+        let agents =
+            |team: &str| run_summary(team, &[], now).1.iter().map(|r| text(r, "agent").to_string()).collect::<Vec<_>>();
+        assert_eq!(agents("one"), ["one"]);
+        assert!(last("none").is_string(), "a change to a setting is every team's");
+        std::fs::remove_file(live::log_path()).unwrap();
+        assert_eq!(agents("two"), ["two"]);
+    }
 }

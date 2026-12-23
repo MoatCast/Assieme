@@ -664,10 +664,9 @@ pub fn run() {
                 if quit::live_agents().is_some_and(|a| a.is_empty()) {
                     let app = app.clone();
                     std::thread::spawn(move || {
-                        if let Err(e) = quit::stop_service(&app) {
-                            eprintln!("assieme: stopping the service at quit failed: {e}");
+                        if quit::stop_or_ask(&app) {
+                            app.exit(0);
                         }
-                        app.exit(0);
                     });
                 } else {
                     quit::ask_first(app);

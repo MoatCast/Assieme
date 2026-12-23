@@ -481,6 +481,7 @@ pub enum Told {
     Now,
     UnsentText,
     Question,
+    Brief,
     Paused,
     NotRunning,
     Nobody,
@@ -503,6 +504,7 @@ pub fn told(team: &str, c: &Value, live: bool) -> Told {
     match quiet::of_card(team, id) {
         Some(_) if budget::is_paused(team, role) || fixes::is_paused(team, role) => Told::Paused, // it goes there next
         Some(n) if quiet::is_question(&n) => Told::Question,
+        Some(n) if quiet::is_for_brief(&n) => Told::Brief,
         Some(_) => Told::UnsentText,
         None => Told::NotRunning,
     }
@@ -647,7 +649,10 @@ impl Board {
         let address = p["address"].as_str().unwrap_or("");
         let Ok(screen) = self.rt.read(address, 0) else { return Ok(Told::NotRunning) };
         let from = quiet::Sender { name: "the board", caller: None };
-        let sent = if crate::prompts::prompt_on_screen(&screen) {
+        let starting = crate::team::brief_to_come(&self.rt, &self.rt.get(address).unwrap_or_default()) == Some(true);
+        let sent = if starting {
+            Some(quiet::Went::Held(quiet::hold_for_brief(&self.rt, address, text, &from, &cards)?))
+        } else if crate::prompts::prompt_on_screen(&screen) {
             None
         } else {
             match quiet::send_task(&self.rt, address, text, &from, team, &cards) {
@@ -658,6 +663,7 @@ impl Board {
         let told = match sent {
             Some(quiet::Went::Now(_)) => Told::Now,
             Some(quiet::Went::Held(id)) if quiet::waits_for_answer(&id) => Told::Question,
+            Some(quiet::Went::Held(_)) if starting && !crate::team::brief_waits(&self.rt, address) => Told::Brief,
             Some(quiet::Went::Held(_)) => Told::UnsentText,
             None => {
                 quiet::hold_for_question(&self.rt, address, text, &from, card)?;
@@ -677,8 +683,11 @@ impl Board {
         Ok(told)
     }
 
-    /// Tell the card's agent of it, with its notes. Otherwise nobody would know.
+    /// Tell the card's agent of it, with its notes. Otherwise nobody would know. A finished card is no new task.
     fn tell_task(&self, team: &str, c: &Value) -> Result<Told, BrainError> {
+        if c["status"] == "done" {
+            return Ok(Told::Nobody);
+        }
         let mut text = TOLD.replace("{id}", s_of(c, "id")).replace("{title}", s_of(c, "title"));
         if !s_of(c, "note").is_empty() {
             text = format!("{text}\n\nNotes: {}", s_of(c, "note"));
@@ -713,7 +722,9 @@ impl Board {
             Value::Null => add(),
             n => findings::link(team, n.as_i64().unwrap_or(0), add),
         }?;
-        Ok(json!({"card": shown(&c), "told": self.tell_task(team, &c)?}))
+        // the card is saved: an error here would have the person add it again
+        let told = self.tell_task(team, &c).unwrap_or(Told::NotRunning);
+        Ok(json!({"card": shown(&c), "told": told}))
     }
 
     /// The person moves a card. Moved to Done, its running agent is told to stop working on it.
@@ -797,7 +808,7 @@ impl Board {
     pub fn undo(&self, team: &str, id: &str) -> Result<Value, BrainError> {
         let (was, replaced, waited) = restore(team, id, None)?;
         // Undo of Give it to…: the agent it was given to is told the card is no longer its.
-        let given = replaced.as_ref().filter(|r| r["role"].is_string() && r["role"] != was["role"]);
+        let given = replaced.as_ref().filter(|r| left(r, was["role"].as_str()));
         let stopped = given.map(|c| self.tell_taken(team, c)).transpose();
         let back = replaced.as_ref().is_some_and(|r| left(&was, r["role"].as_str()));
         if back {

@@ -178,3 +178,83 @@ fn a_teams_findings_there_stay_while_its_machine_is_away() {
     let last = ask();
     assert_eq!((&last["findings"][0]["id"], last["unreachable"].is_object()), (&json!(1), true), "{last}");
 }
+
+/// Its machine answers with an error: that error shows, not findings read before as if the machine were away.
+#[test]
+fn an_error_from_there_is_not_a_lost_connection() {
+    let m = mac("box", |_| json!({"findings": []}));
+    let list = wrapped(&m, "findings.list");
+    let ask = || m.ask(&list, "findings.list", json!({"team": "shop"}));
+    ask().unwrap();
+    let says = |error: Value| {
+        let out = json!({"jsonrpc": "2.0", "id": 1, "error": error}).to_string();
+        let reply = json!({"code": 0, "stdout": put::encode(out.as_bytes()), "stderr": "", "timed_out": false});
+        m.core.answer_each("machine.exec", move |_, _| reply.clone());
+    };
+    says(json!({"code": -32000, "message": "No team named shop."}));
+    assert_eq!(ask().unwrap_err(), "No team named shop.");
+    says(json!({"message": "Assieme isn't running on this machine."}));
+    assert!(ask().unwrap()["unreachable"].is_object(), "no service there answered");
+}
+
+/// Only an address, a terminal or an undo id names a machine: a path or a sentence that begins like one stays here,
+/// and goes to a machine as it was written.
+#[test]
+fn text_is_never_read_as_a_machine() {
+    let m = mac("box", |_| json!("there"));
+    let ask = |method: &'static str, params: Value| {
+        let table = Remotes::wrap(m.remotes.clone(), vec![(method, Box::new(|_, _| Ok(json!("here"))))]);
+        m.ask(&table, method, params).unwrap()
+    };
+    for (method, params) in [
+        ("project.check", json!({"path": "box/site"})),
+        ("team.message", json!({"text": "box/web is broken"})),
+        ("draft.take", json!({"id": "box/1"})),
+    ] {
+        assert_eq!(ask(method, params), "here", "{method}");
+    }
+    assert!(m.core.calls("machine.exec").is_empty());
+    for (method, params) in [
+        ("terminal.has_files", json!({"terminal": "box/t1"})),
+        ("review.undo", json!({"id": "box/ab12"})),
+        ("board.add", json!({"team": "shop", "title": "box/web is broken"})),
+    ] {
+        assert_eq!(ask(method, params), "there", "{method}");
+    }
+    let sent: Vec<Value> = m
+        .core
+        .calls("machine.exec")
+        .iter()
+        .map(|p| serde_json::from_slice(&put::decode(p["input"].as_str().unwrap()).unwrap()).unwrap())
+        .collect();
+    let want =
+        [json!({"terminal": "t1"}), json!({"id": "ab12"}), json!({"team": "shop", "title": "box/web is broken"})];
+    assert_eq!(sent, want);
+}
+
+/// The tools an agent calls act for that agent, on this Mac: no parameter it sends takes them to another machine.
+#[test]
+fn an_agents_own_calls_stay_here() {
+    let m = mac("box", |_| json!("there"));
+    for method in assieme_brain::bridge::METHODS {
+        let table = Remotes::wrap(m.remotes.clone(), vec![(method, Box::new(|_, _| Ok(json!("here"))))]);
+        let params = json!({"address": "t1", "machine": "box", "team": "shop", "to": "box/t1", "text": "box/web"});
+        assert_eq!(m.ask(&table, method, params).unwrap(), "here", "{method}");
+    }
+    assert!(m.core.calls("machine.exec").is_empty());
+}
+
+/// New team on another machine lists the repositories of that machine.
+#[test]
+fn the_repositories_are_those_of_the_chosen_machine() {
+    let m = mac("box", |method| json!([method]));
+    // SAFETY: as in `program`
+    unsafe { std::env::set_var("ASSIEME_ASM_SOCKET", m.tmp.0.join("core.sock")) };
+    let (methods, _, _) = assieme_brain::wiring::brain();
+    let ask = |params: Value| {
+        let request = json!({"id": 1, "method": "remote.repos", "params": params});
+        methods.reply_trusted(request.to_string().as_bytes())["result"].clone()
+    };
+    assert_eq!(ask(json!({"machine": "box"})), json!(["remote.repos"]));
+    assert_eq!(ask(json!({})), json!([]), "this Mac's own");
+}

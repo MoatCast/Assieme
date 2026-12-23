@@ -28,6 +28,7 @@ export function ContainerLine({ agent, onReady, onTurnOff, action, pollMs = 3000
   const [state, setState] = useState<ContainerState | null>(null);
   const [build, setBuild] = useState<string | null>(null); // the build terminal while it runs
   const [error, setError] = useState("");
+  const [pollError, setPollError] = useState(""); // of the last check: gone once one succeeds
   const ready = !!state?.running && state.image_ready;
   useEffect(() => { onReady?.(ready); }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -40,8 +41,9 @@ export function ContainerLine({ agent, onReady, onTurnOff, action, pollMs = 3000
         if (!s.image_ready) setError("The build didn’t finish. Its terminal shows why; try again.");
         setBuild(null);
       }
+      setPollError("");
     } catch (e) {
-      if (live()) setError(errorText(e));
+      if (live()) setPollError(errorText(e));
     }
   }, pollMs, [agent, build]);
 
@@ -82,7 +84,7 @@ export function ContainerLine({ agent, onReady, onTurnOff, action, pollMs = 3000
       ) : (
         <span>Uses {tool}, already on this Mac. Takes a little longer to start.</span>
       )}
-      {error && <span className="sp-error">{error}</span>}
+      {(error || pollError) && <span className="sp-error">{error || pollError}</span>}
     </div>
   );
 }

@@ -473,6 +473,16 @@ fn shell_path(shell: &str) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    // Read line by line on a thread: a program the rc files left running can hold the output open for as long as it runs.
+    let (found, path) = std::sync::mpsc::channel();
+    let out = child.stdout.take()?;
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
+            if let Some((_, path)) = String::from_utf8_lossy(&line).split_once(PATH_MARK) {
+                let _ = found.send(path.trim().to_string());
+            }
+        }
+    });
     let deadline = Instant::now() + Duration::from_secs(5);
     while child.try_wait().ok()?.is_none() {
         if Instant::now() > deadline {
@@ -482,10 +492,8 @@ fn shell_path(shell: &str) -> Option<String> {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let out = child.wait_with_output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let (_, path) = text.lines().rev().find_map(|l| l.split_once(PATH_MARK))?;
-    Some(path.trim().to_string()).filter(|p| !p.is_empty())
+    let left = deadline.saturating_duration_since(Instant::now());
+    path.recv_timeout(left).ok().filter(|p| !p.is_empty())
 }
 
 /// The PATH a login shell has. An app opened from Finder only has /usr/bin:/bin:..., which would hide
@@ -1182,6 +1190,25 @@ echo "Bye""#,
             login_path(shell.to_str().unwrap(), "/usr/bin:/bin"),
             "/opt/homebrew/bin:/Users/me/.nvm/bin:/usr/bin"
         );
+    }
+
+    /// A program the rc files start keeps the shell's output open after the shell has ended.
+    #[test]
+    fn login_path_does_not_wait_for_a_program_the_shell_left_running() {
+        let r = root("loginbg");
+        let shell = r.join("loginsh");
+        script(
+            &shell,
+            r#"sleep 8 &
+PATH=/opt/homebrew/bin:/usr/bin
+eval "$2""#,
+        );
+        let started = Instant::now();
+        assert_eq!(
+            login_path(shell.to_str().unwrap(), "/usr/bin:/bin"),
+            "/opt/homebrew/bin:/usr/bin"
+        );
+        assert!(started.elapsed() < Duration::from_secs(7));
     }
 
     #[test]

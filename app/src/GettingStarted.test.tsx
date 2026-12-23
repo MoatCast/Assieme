@@ -54,6 +54,39 @@ test("it closes by itself at 7 of 7, and folds to one row when the agents need t
   expect(screen.getByRole("region", { name: "Getting started" })).toBeInTheDocument();
 });
 
+test("Help › Getting started shows the completed list until Hide", async () => {
+  b.getSettings.mockResolvedValue({ getting_started_done: STEPS.map((s) => s.step) });
+  render(<GettingStarted folded={false} open={{}} />);
+  await flush();
+  await act(async () => help());
+  expect(screen.getByText("7 of 7")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+  expect(screen.queryByText("Getting started")).toBeNull();
+});
+
+test("a card asked for from Help still closes by itself when its last step is ticked", async () => {
+  const but = STEPS.map((s) => s.step).filter((s) => s !== "board");
+  b.getSettings.mockResolvedValue({ getting_started_done: but });
+  render(<GettingStarted folded={false} open={{}} />);
+  await flush();
+  await act(async () => help());
+  expect(screen.getByText("6 of 7")).toBeInTheDocument();
+  b.setSetting.mockImplementation(async (_: string, done: unknown) => { b.getSettings.mockResolvedValue({ getting_started_done: done }); });
+  await act(() => tickStep("board"));
+  await flush();
+  expect(screen.queryByText("Getting started")).toBeNull();
+});
+
+test("without a team it shows only when Help › Getting started asks, and ticks no step", async () => {
+  b.getSettings.mockResolvedValue({ getting_started_done: [] });
+  render(<GettingStarted team={false} folded={false} open={{}} />);
+  await flush();
+  expect(screen.queryByText("Getting started")).toBeNull();
+  await act(async () => help());
+  expect(screen.getByText("0 of 7")).toBeInTheDocument();
+  expect(b.setSetting.mock.calls).toEqual([["getting_started_hidden", false]]);
+});
+
 test("a step used is ticked once, after the ones before it; the first team ticks itself", async () => {
   b.getSettings.mockResolvedValue({ getting_started_done: ["board"] });
   render(<GettingStarted folded={false} open={{}} />);

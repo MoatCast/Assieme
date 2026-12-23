@@ -265,6 +265,18 @@ test("New task adds a card, for nobody or for an agent", async () => {
   expect(close).toHaveBeenLastCalledWith(true, "builder-1 isn’t running, so it wasn’t told about the new task.");
 });
 
+test("an agent that is still starting is told once it has its brief", async () => {
+  team(pane("builder-1", { briefed: false, brief_coming: true }));
+  const { close } = await open();
+  type(title(), "Add retry metrics");
+  give("Not assigned yet", "builder-1");
+  expect(says()).toBe("The card goes in To do. builder-1 is told once it has its brief.");
+  b.boardAdd.mockResolvedValue({ card, told: "brief" });
+  fireEvent.click(key());
+  await flush();
+  expect(close).toHaveBeenLastCalledWith(true, "builder-1 is told once it has its brief.");
+});
+
 test("New task: a title past 120 characters keeps the first 120 and puts the rest in Notes, with a counter near the limit (bug 64)", async () => {
   await open();
   type(title(), "a".repeat(99));

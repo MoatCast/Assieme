@@ -222,3 +222,53 @@ test("a click beside the panel closes it only while its form is unchanged", asyn
   beside();
   expect(screen.getByRole("dialog", { name: "New schedule" })).toBeInTheDocument();
 });
+
+test("a schedule that repeats in minutes keeps its repeat when its name is edited, and the minutes can be changed", async () => {
+  await open([row({ every: { kind: "minutes", n: 30 }, when: "Every 30 minutes" })]);
+  await click("Edit");
+  expect(screen.getByRole("radio", { name: "Every few minutes" })).toHaveAttribute("aria-checked", "true");
+  expect(screen.getByRole("textbox", { name: "Minutes" })).toHaveValue("30");
+  fireEvent.change(screen.getByPlaceholderText("Name this schedule"), { target: { value: "Half-hourly tests" } });
+  b.scheduleSave.mockRejectedValueOnce(new Error("every: Choose between 5 and 1440 minutes.")).mockResolvedValue([row({})]);
+  await click("Save");
+  expect(b.scheduleSave.mock.calls[0][0]).toMatchObject({ name: "Half-hourly tests", every: { kind: "minutes", n: 30 } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Minutes" }), { target: { value: "45" } });
+  await click("Save");
+  expect(b.scheduleSave.mock.calls[1][0].every).toEqual({ kind: "minutes", n: 45 });
+});
+
+test("the team line names the agents that run: the schedule's own agent, or the chosen saved team's", async () => {
+  await open([row({ preset: "", inline: { role: "reviewer", agent: "claude", model: null, level: "read-only", daily_limit: null } })]);
+  await click("Edit");
+  const line = () => document.querySelector(".team-agent")!.textContent;
+  expect(line()).toBe("reviewerOne agent");
+  expect(screen.queryByRole("button", { name: /^Team / })).toBeNull();
+  b.scheduleSave.mockRejectedValue(new Error("run: The service is away."));
+  await click("Save");
+  expect(b.scheduleSave.mock.calls[0][0].inline.role).toBe("reviewer"); // an edit elsewhere never makes it a builder
+  fireEvent.click(screen.getByRole("button", { name: /^Saved team / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^cheap \(saved\)/ }));
+  expect(line()).toBe("cheap (saved): Claude Code, Haiku");
+});
+
+test("a list that couldn't be read says so only until the service answers; a refused button press stays", async () => {
+  vi.useFakeTimers();
+  try {
+    const poll = () => act(async () => { vi.advanceTimersByTime(5000); });
+    b.scheduleList.mockResolvedValue({ schedules: [row({ result: "failed" })], teams: TEAMS });
+    render(<Schedules onOpen={vi.fn()} />);
+    await act(async () => {});
+    b.scheduleList.mockRejectedValueOnce(new Error("The service is away."));
+    await poll();
+    screen.getByText("The service is away.");
+    await poll();
+    expect(screen.queryByText("The service is away.")).toBeNull();
+    b.scheduleRunNow.mockRejectedValue(new Error("run: It is running now."));
+    fireEvent.click(screen.getByRole("button", { name: "Try again now" }));
+    await act(async () => {});
+    await poll();
+    screen.getByText("It is running now.");
+  } finally {
+    vi.useRealTimers();
+  }
+});

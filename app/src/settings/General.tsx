@@ -197,7 +197,7 @@ function Version() {
       <Row title={`Assieme ${u.current}`} sub={sub}>
         {u.state === "ready" && <Key size="sm" onClick={() => run(updateRestart)}>Restart to update</Key>}
         <TextAction size="sm" onClick={openWhatsNew}>What’s new</TextAction>
-        <Key size="sm" disabled={checking} onClick={() => run(updateCheck)}>Check for updates</Key>
+        {u.state !== "ready" && <Key size="sm" disabled={checking || u.state === "downloading"} onClick={() => run(updateCheck)}>Check for updates</Key>}
       </Row>
       {error && <p className="set-error">{error}</p>}
     </>

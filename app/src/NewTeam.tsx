@@ -4,7 +4,7 @@ import { GET_DOCKER } from "./container";
 import RoleMoreSheet from "./RoleMoreSheet";
 import { assignMusicians } from "./band";
 import {
-  bringOverFind, containerBuild, containerOpen, fieldOf, folderSave, herdrFind, installTools, openLink, pickFolder, pickScript,
+  bringOverFind, containerOpen, fieldOf, folderSave, herdrFind, installTools, openLink, pickFolder, pickScript,
   setTeamDefaults, startTeam, toolsFind, toolsSuggest, usageToday,
   type AgentKind, type Preset, type RoleDraft, type Settings, type Suggestion, type TeamDefaults, type TeamDraft, type ToolItem,
   type UsageToday, type WaitFor,
@@ -193,7 +193,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     }, (e) => !gone && setMachineError(`${machine} can’t be reached, so its agents can’t be listed. ${errorText(e)}`));
     return () => { gone = true; };
   }, [machine]);
-  const docker = useContainers(roles, page === "team", recheckMs);
+  const { docker, builds, build } = useContainers(roles, page === "team", recheckMs);
   // The daily limit before the team exists (B3): read again each time Team and start shows.
   useEffect(() => {
     if (page !== "team" || machine !== null || settingsOpen) return;
@@ -554,12 +554,13 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     </>;
     const docked = roles.find(noDocker);
     const reviewer = roles.findIndex((r) => (r.kind ?? guessKind(r.name)) === "reviewer");
-    const foot = docked ? <span className="warn-inline">{!box(docked)!.tool ? <>{`Docker Desktop isn’t installed, so ${docked.name} can’t start yet. `}
+    const foot = docked && box(docked)!.running && builds[docked.agent]?.address ? <>Building the container…</>
+      : docked ? <span className="warn-inline">{!box(docked)!.tool ? <>{`Docker Desktop isn’t installed, so ${docked.name} can’t start yet. `}
           <TextAction onClick={() => void openLink(GET_DOCKER)}>Install Docker Desktop…</TextAction></>
         : !box(docked)!.running ? <>{`Docker Desktop isn’t running, so ${docked.name} can’t start yet. `}
           <TextAction onClick={() => void Promise.resolve(containerOpen()).catch((e) => setStartError(errorText(e)))}>Open Docker</TextAction></>
-        : <>{`${docked.name}’s container isn’t built yet. The first time, it downloads about 1.5 GB. `}
-          <TextAction onClick={() => void Promise.resolve(containerBuild(docked.agent)).catch((e) => setStartError(errorText(e)))}>Download and build</TextAction></>}</span>
+        : <>{builds[docked.agent]?.error ?? `${docked.name}’s container isn’t built yet. The first time, it downloads about 1.5 GB.`}{" "}
+          <TextAction onClick={() => void build(docked.agent)}>Download and build</TextAction></>}</span>
       : roles.length >= 4 && practiceOn.steward !== true ? <>A steward answers the agents’ routine questions for you.{" "}
           <TextAction onClick={() => { setPracticeOn({ ...practiceOn, steward: true }); touched(); }}>Add a steward</TextAction></>
       : reviewer >= 0 && have?.codex && roles.every((r) => r.agent !== "codex") ? <>A second coding agent catches different mistakes.{" "}
@@ -667,6 +668,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
         onKeep={() => { saveDraft(snapshot()); onClose(); }} />}
       {moreOf !== null && roles[moreOf] && (
         <RoleMoreSheet role={roles[moreOf]} roles={roles} musician={seats[moreOf].musician} project={project}
+          ownJob={![...Object.values(kinds), ...presets.flatMap((p) => p.roles)].some((x) => x.job === roles[moreOf].job)}
           onEdit={(c) => edit(moreOf, c)} onBrief={() => setBriefOf(moreOf)} onClose={() => setMoreOf(null)} />
       )}
       {briefOf !== null && roles[briefOf] && perms && (

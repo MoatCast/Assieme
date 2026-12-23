@@ -346,10 +346,10 @@ pub(super) fn keep_unsaved(project: &str, path: &str, keep: &str) -> Result<(), 
 
 /// None when git can't tell (too old, say), else the conflicting files.
 pub(super) fn conflicts(project: &str, base: &str, branch: &str) -> Option<Vec<String>> {
-    let r = git(project, &["merge-tree", "--write-tree", "--name-only", "--no-messages", base, branch]);
+    let r = git(project, &["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", base, branch]);
     match r.code {
         0 => Some(vec![]),
-        1 => Some(r.out.lines().skip(1).filter(|l| !l.is_empty()).map(String::from).collect()),
+        1 => Some(r.out.split('\0').skip(1).filter(|f| !f.is_empty()).map(String::from).collect()),
         _ => None,
     }
 }

@@ -41,6 +41,12 @@ test("a downloaded update leads, with its key; the installed version is open; ol
   expect(restart).toHaveBeenCalled();
 });
 
+test("an update that didn't install says why under its key", async () => {
+  answers({ releases: [] });
+  render(<WhatsNew onClose={() => {}} state={state({ state: "ready", version: "0.5.0", error: "Couldn’t install Assieme 0.5.0: no space left" })} />);
+  expect((await screen.findByRole("alert")).textContent).toBe("Couldn’t install Assieme 0.5.0: no space left");
+});
+
 test("with nothing downloaded there is no key, and a failed list says so", async () => {
   answers({ releases: new Error("offline") });
   render(<WhatsNew onClose={() => {}} state={state()} />);

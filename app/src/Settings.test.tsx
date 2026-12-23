@@ -661,8 +661,16 @@ test("General: the version row while checking, and when an update is ready", asy
   b.updateRestart.mockResolvedValue(undefined);
   await open();
   screen.getByText("0.5.0 is downloaded. Your agents keep running while Assieme restarts.");
+  expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Restart to update" }));
   expect(b.updateRestart).toHaveBeenCalledOnce();
+});
+
+test("General: no other check while an update is coming down", async () => {
+  b.updateState.mockResolvedValue({ state: "downloading", version: "0.5.0", current: "0.4.0", checked_at: null });
+  await open();
+  screen.getByText("Downloading 0.5.0…");
+  expect(screen.getByRole("button", { name: "Check for updates" })).toBeDisabled();
 });
 
 test("Fixes: no progress waits 10 minutes unless the settings say otherwise", async () => {

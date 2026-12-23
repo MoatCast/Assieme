@@ -192,3 +192,18 @@ test("herdr: renamed lead, agents left out, a shared folder, and Check again cle
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByRole("status").textContent).toBe("shop-api stopped in herdr. You can start this team.");
 });
+
+test("herdr: a Check again that fails says why, and the key waits while it checks", async () => {
+  b.herdrImport.mockResolvedValue({ ...DRAFT, from: "herdr", label: "shop-api", running: "shop-api" });
+  let fail: (e: Error) => void = () => {};
+  b.herdrFind.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+  await open();
+  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[1]);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
+  fail(new Error("herdr didn’t answer."));
+  await flush();
+  screen.getByText("herdr didn’t answer.");
+  expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
+});

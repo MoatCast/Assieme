@@ -46,6 +46,9 @@ fn a_ticket_speaks_for_its_terminal_and_for_eight_calls_only() {
         "t7",
         "the ticket's terminal, not the sent one"
     );
+    let mut elsewhere = call(&ticket, "mcp.teammates");
+    elsewhere["params"]["machine"] = json!("gpu-box");
+    assert_eq!(ask(elsewhere)["result"], json!({"address": "t7"}), "an agent can't choose a machine");
     for refused in
         [call("no-such", "mcp.teammates"), call(&ticket, "team.stop"), json!({"id": 2, "method": "mcp.tasks"})]
     {

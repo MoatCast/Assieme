@@ -248,10 +248,16 @@ pub fn hold_for_question(
 }
 
 /// Holds a message for an agent whose brief is still to come (`team::brief_to_come`): typed first, a booting agent drops
-/// it. Returns the held note's id.
-pub fn hold_for_brief(rt: &Runtime, address: &str, text: &str, from: &Sender) -> Result<String, RuntimeError> {
+/// it. `cards`: the Board cards it is about. Returns the held note's id.
+pub fn hold_for_brief(
+    rt: &Runtime,
+    address: &str,
+    text: &str,
+    from: &Sender,
+    cards: &[String],
+) -> Result<String, RuntimeError> {
     let why = if crate::team::brief_waits(rt, address) { "draft" } else { "brief" };
-    keep(rt, address, text, from, why, &[])
+    keep(rt, address, text, from, why, cards)
 }
 
 /// The message on its way into a terminal or a pause right now: too late to take back or change.

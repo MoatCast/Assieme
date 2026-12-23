@@ -36,6 +36,8 @@ export default function CommandPalette({ agents, actions, answers = [], onAgent,
   const all: (() => void)[] = [...found.answers.map((x) => x.run), ...found.agents.map((x) => () => onAgent(x.row.role)), ...found.actions.map((x) => x.run)];
   const active = Math.min(at, Math.max(0, all.length - 1));
 
+  useEffect(() => { document.getElementById(`${id}-${active}`)?.scrollIntoView?.({ block: "nearest" }); }, [id, active]);
+
   const onKey = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();

@@ -521,9 +521,9 @@ export const agentStartFresh = (team: string, role: string) => call<{ team: stri
 export const teamLeaveStopped = (team: string, role: string | null = null) => call<unknown>("team.leave_stopped", { team, role });
 /** Moves the remaining work of a team's agents of one kind to Claude Code, each in its own copy. */
 export const teamMoveKind = (team: string, from: AgentKind) => call<Done>("team.move_kind", { team, from });
-/** Add agent with its first task and tools in one call. */
+/** Add agent with its first task and tools in one call. `note`: it was added, but its task isn't on the board, and why. */
 export const addAgentWith = (team: string, role: Partial<RoleDraft> & { kind: string }, task: string | null, tools: ToolChoice | null) =>
-  call<{ team: string }>("team.add_agent", { team, role: { ...role, ...tools }, task }, 120);
+  call<{ team: string; note?: string }>("team.add_agent", { team, role: { ...role, ...tools }, task }, 120);
 /** Improve this team: Apply findings give rules with the agents' next turn; Review ones change nothing. `draft` is the
  *  herdr source that opens the same agents in New team; `copy` the rules to paste for an agent Assieme can't reach. */
 /** `action` (B4): the row's key, labelled by its consequence ("Bring into Assieme…", "Review the rule", "Add stop rules"). */
@@ -855,9 +855,10 @@ export type BoardCard = {
 export type BoardData = { team: string; title: string; cards: BoardCard[]; spend: TeamMap["spend"]; spend_ready?: boolean };
 /** A Review card reads its branch from git, which can be slow on a large repository. */
 export const boardGet = (team: string) => call<BoardData>("board.get", { team }, 60);
-/** What happened when the Board told an agent. The middle three are held and arrive later: once the person sends or
- *  clears their text, answers its question, or lets it carry on. "nobody": the change tells no agent. */
-export type Told = "now" | "unsent_text" | "question" | "paused" | "not_running" | "nobody";
+/** What happened when the Board told an agent. The middle four are held and arrive later: once the person sends or
+ *  clears their text, answers its question, or lets it carry on, or once it has its brief. "nobody": the change tells
+ *  no agent. */
+export type Told = "now" | "unsent_text" | "question" | "paused" | "brief" | "not_running" | "nobody";
 /** New task; with notes the brain tells the agent, which can take longer. `finding`: the one this task fixes. */
 export const boardAdd = (team: string, title: string, role: string | null, note?: string, finding?: number) =>
   call<{ card: BoardCard; told: Told }>("board.add",

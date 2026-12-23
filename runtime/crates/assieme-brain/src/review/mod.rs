@@ -164,6 +164,17 @@ impl Review {
         out
     }
 
+    /// Removes the checkouts of test runs that were cut short, at brain start. The refs of a discard stay: they hold the
+    /// person's only copy of its unsaved edits.
+    pub(crate) fn tidy(&self) {
+        let projects: BTreeSet<String> = self.known_teams().into_values().collect();
+        for project in projects {
+            let gate = lock(&self.state).test_locks.entry(project.clone()).or_default().clone();
+            let _no_run_meanwhile = lock(&gate);
+            remove_left_checkouts(&project);
+        }
+    }
+
     /// Bring a team's container branches back; a team that does not load is not synced.
     fn sync(&self, name: &str) {
         let loaded = newteam::team_folder(&self.teams, name).ok().and_then(|f| preset::load(&f, true).ok());

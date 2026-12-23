@@ -959,6 +959,11 @@ fn shows_the_three_views() {
     let u = w.review.unsaved_view("views", "dev").unwrap();
     assert_eq!(u["files"], json!(["ça.txt", "loose"]), "a rename's old path is not a file");
     assert!(w.review.compare_view("views", "dev", "nobody").is_err());
+    commit(&w.dev, "é.txt", "dev\n");
+    commit(&w.project, "é.txt", "main\n");
+    let c = w.review.conflict_view("views", "dev").unwrap();
+    assert_eq!(c["files"], json!(["README", "é.txt"]));
+    assert_eq!(c["diff"].as_str().unwrap().matches("<<<<<<<").count(), 2, "{c}");
 }
 
 /// A git that hangs (a slow hook, a prompt) is stopped, so the merge lock is let go.
@@ -1214,6 +1219,29 @@ fn discard_keeps_unsaved_changes_in_git() {
     assert!(!w.dev.exists());
     let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
     assert!(logged.contains(kept), "Activity says where: {logged}");
+}
+
+/// A test run cut short leaves its checkout: it goes, but not one a program still works in, nor another folder.
+#[test]
+fn a_test_checkout_left_behind_goes_unless_it_is_in_use() {
+    let w = world("left", false);
+    let runs = w.project.join(".assieme/test-runs");
+    let (old, used) = (runs.join(w.main()), {
+        commit(&w.dev, "a", "a\n");
+        runs.join(w.tip())
+    });
+    for at in [&old, &used] {
+        let tip = at.file_name().unwrap().to_str().unwrap();
+        sh(&w.project, &["worktree", "add", "-q", "--detach", at.to_str().unwrap(), tip]);
+    }
+    std::fs::create_dir_all(used.join("deep")).unwrap();
+    std::fs::create_dir_all(runs.join("mine")).unwrap();
+    let mut busy = Command::new("sleep").arg("60").current_dir(used.join("deep")).spawn().unwrap();
+    w.review.tidy();
+    let left = (old.exists(), used.exists(), runs.join("mine").exists());
+    busy.kill().unwrap();
+    busy.wait().unwrap();
+    assert_eq!(left, (false, true, true));
 }
 
 /// Row 88: an agent started from the branch the person has open is compared with it and merged into it, not main.

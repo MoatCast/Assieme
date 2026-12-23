@@ -12,8 +12,8 @@ use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 pub const CALL_TIMEOUT_S: u64 = 180;
 pub const REASONING_BUDGET: u32 = 4096;
-/// The answer is one small JSON object.
-const ANSWER_TOKENS: u32 = 256;
+/// The answer is one small JSON object; its longest is eight claims with their paths. One cut short can't be read.
+const ANSWER_TOKENS: u32 = 1024;
 /// Bounds `resolve_checked` when no call deadline is given.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 const BODY_LIMIT: u64 = 1 << 20;

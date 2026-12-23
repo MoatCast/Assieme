@@ -71,8 +71,9 @@ impl Brain {
         add(
             "agent.remove",
             Box::new(|b, p| {
+                let removed = remove_agent(&b.rt, arg(p, "team")?, arg(p, "role")?)?;
                 b.starter.forget(arg(p, "team")?, arg(p, "role")?);
-                remove_agent(&b.rt, arg(p, "team")?, arg(p, "role")?)
+                Ok(removed)
             }),
         );
         add("agent.tools", Box::new(move |_, p| agenttools::for_agent(&teams_dir(), arg(p, "team")?, arg(p, "role")?)));
@@ -95,9 +96,14 @@ impl Brain {
                         .map_or_else(|| newteam::kind_brief(role["kind"].as_str().unwrap_or("")), String::from);
                     role["brief"] = json!(format!("{}\n\n{}{task}", brief.trim_end(), team::FIRST_TASK));
                 }
-                let got = b.starter.add_agent(team_name, &role)?;
-                if !task.is_empty() {
-                    tasks::add_for(team_name, task, role["name"].as_str().unwrap_or(""))?;
+                let mut got = b.starter.add_agent(team_name, &role)?;
+                let name = role["name"].as_str().unwrap_or("");
+                // the agent is starting with the task in its brief: an error here would have the person add it again
+                if !task.is_empty()
+                    && let Err(e) = tasks::add_for(team_name, task, name)
+                {
+                    got["note"] =
+                        json!(format!("{name} has been added, but its task isn't on the board: {}", e.message));
                 }
                 Ok(got)
             }),
@@ -206,4 +212,91 @@ fn with_pending(mut s: Value) -> Value {
         s["practices_pending"] = json!(crate::activity::practices_pending());
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::{By, Call};
+    use crate::testkit::{ENV, FakeCore, Temp};
+
+    /// Team `crew` with its idle agent `b`, saved where the handlers and the starter look, and `claude` on PATH.
+    fn crew() -> (crate::mcptools::Tools, FakeCore, Temp) {
+        let row = json!({"address": "t2", "state": "live", "status": {"state": "idle"},
+            "labels": {"assieme.team": "crew", "assieme.role": "b"}});
+        let (tools, core, tmp) = crate::mcptools::tests::crew(row, "", &[]);
+        let roles = [json!({"name": "b", "agent": "claude", "job": "builds", "brief": "Build."})];
+        let project = tmp.0.join("proj");
+        for teams in [&tools.teams, &newteam::teams_dir()] {
+            newteam::save(project.to_str().unwrap(), &roles, &Map::new(), "crew", teams, None).unwrap();
+        }
+        let claude = tmp.0.join("bin/claude");
+        std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        std::fs::write(&claude, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        // SAFETY: every caller holds testkit::ENV
+        unsafe { std::env::set_var("PATH", format!("{}:/usr/bin:/bin", tmp.0.join("bin").display())) };
+        (tools, core, tmp)
+    }
+
+    fn call(tools: &crate::mcptools::Tools, method: &str, params: Value) -> Result<Value, BrainError> {
+        let table = Brain::handlers(tools.brain.clone());
+        let (_, run) = table.iter().find(|(name, _)| *name == method).unwrap();
+        run(params, &Call { by: By::You })
+    }
+
+    #[test]
+    fn old_agents_that_share_a_folder_are_counted_not_stopped() {
+        let tmp = Temp::new();
+        let dir = |name: &str| {
+            std::fs::create_dir(tmp.0.join(name)).unwrap();
+            tmp.0.join(name).canonicalize().unwrap().to_string_lossy().into_owned()
+        };
+        let (own, shared) = (dir("own"), dir("shared"));
+        let proc = |cwd: &str, pid| crate::bringover::Proc { kind: "claude".into(), cwd: cwd.into(), pid };
+        let procs = [proc(&own, 1), proc(&shared, 2), proc(&shared, 3)];
+        let olds = [&own, &shared, &shared].map(|cwd| ("claude".to_string(), cwd.clone()));
+        assert_eq!(old_agents(&procs, &olds), (vec![1], 2));
+    }
+
+    #[test]
+    fn an_agent_is_not_removed_while_its_terminal_cannot_be_found() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = crew();
+        core.refuse("terminal.list", "internal", "no answer");
+        let e = call(&tools, "agent.remove", json!({"team": "crew", "role": "b"})).unwrap_err();
+        assert!(e.message.contains("b wasn't removed"), "{}", e.message);
+        assert!(newteam::roster("crew", None).contains_key("b"), "it stays in the team");
+        assert!(live::recent_actions(None, 0).is_empty(), "Activity doesn't say it was removed");
+    }
+
+    /// The agent has started by then: an error would have the person add it again.
+    #[test]
+    fn a_full_board_does_not_fail_an_added_agent() {
+        let _env = lock(&ENV);
+        let (tools, _core, _tmp) = crew();
+        while tasks::add("crew", "a card", None, "you", None).is_ok() {}
+        let role = json!({"name": "c", "agent": "claude", "kind": "builder"});
+        let got = call(&tools, "team.add_agent", json!({"team": "crew", "role": role, "task": "Fix it"})).unwrap();
+        assert_eq!(got["team"], "crew");
+        let note = got["note"].as_str().unwrap();
+        assert!(note.contains("c has been added") && note.contains("This board is full"), "{note}");
+    }
+
+    #[test]
+    fn stopping_a_team_names_an_agent_that_keeps_running() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = crew();
+        let row = |a: &str, role: &str, state: &str| {
+            json!({"address": a, "state": "live", "status": {"state": state},
+                   "labels": {"assieme.team": "crew", "assieme.role": role}})
+        };
+        core.answer("terminal.list", json!({"terminals": [row("t1", "a", "idle"), row("t2", "b", "working")]}));
+        core.answer("terminal.wait", json!({"ended": false}));
+        core.answer("terminal.kill", Value::Null);
+        assert_eq!(tools.brain.stop("crew", false).unwrap(), json!({"stopped": 1, "running": ["b"]}));
+        let logged = live::recent_actions(None, 1).remove(0);
+        assert_eq!(logged["title"], "Stopped 1 of 2 agents in crew");
+        assert!(logged["reason"].as_str().unwrap().contains("b was still working and keeps running"), "{logged}");
+    }
 }

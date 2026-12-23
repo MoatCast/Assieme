@@ -93,8 +93,9 @@ export function WhatsNew({ state, onClose }: { state: UpdateState | null; onClos
             <header>
               <h3 className="big">{state.version}</h3>
               <span className="when">{downloaded(state.downloaded_at)}, ready to install</span>
-              <Key kind="primary" size="sm" onClick={() => void updateRestart()}>Restart to update</Key>
+              <Key kind="primary" size="sm" onClick={() => void updateRestart().catch(() => {}) /* the update state brings the reason */}>Restart to update</Key>
             </header>
+            {state.error && <p role="alert">{state.error}</p>}
             {state.notes && <Notes body={state.notes} />}
           </section>
         )}

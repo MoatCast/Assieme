@@ -113,7 +113,7 @@ export default function BringOver({ onClose, onImported, position, script: chose
       const ticked = picking.w.rows.map((r) => r.name).filter((n) => picking.ticked.includes(n)); // the page's order
       onImported({ ...(await bringOverImport(picking.id, ticked)), allow_scripts: picking.allow });
     })} />;
-  if (herdr) return <Herdr h={herdr} position={position} onChange={setHerdr} onBack={() => setHerdr(null)} onCancel={onClose}
+  if (herdr) return <Herdr h={herdr} busy={busy} error={error} position={position} onChange={setHerdr} onBack={() => setHerdr(null)} onCancel={onClose}
     onCheck={() => run("check", async () => {
       const still = (await herdrFind()).teams.some((t) => t.running && (t.label === herdr.draft.running || t.label === herdr.draft.label));
       if (!still) setHerdr({ ...herdr, draft: { ...herdr.draft, running: null }, cleared: true });
@@ -255,8 +255,8 @@ const runsAs = (r: RoleDraft) => [kindName(r.agent), r.model && upperFirst(r.mod
 
 /** What it becomes from herdr (Paper 6b): the lead first, the others kept together or chosen one by one, then those
  *  that can't come. A team still running there can be checked again; Continue stays on. */
-function Herdr({ h, position, onChange, onBack, onCancel, onCheck, onContinue }: {
-  h: FromHerdr; position?: string; onChange: (h: FromHerdr) => void; onBack: () => void; onCancel: () => void; onCheck: () => void; onContinue: () => void;
+function Herdr({ h, busy, error, position, onChange, onBack, onCancel, onCheck, onContinue }: {
+  h: FromHerdr; busy: string; error: string; position?: string; onChange: (h: FromHerdr) => void; onBack: () => void; onCancel: () => void; onCheck: () => void; onContinue: () => void;
 }) {
   const { draft: d } = h;
   const [lead, ...rest] = d.roles;
@@ -300,12 +300,13 @@ function Herdr({ h, position, onChange, onBack, onCancel, onCheck, onContinue }:
           <h1>Bring over <code>{label}</code> from herdr</h1>
           <p>{`${h.script ? "This script starts" : "herdr ran"} ${agentsCount(d.roles.length + (d.left_out?.length ?? 0))}${h.script ? "" : " here"}. Each one kept becomes an agent in its own copy.${d.task ? ` The task comes from ${was(lead) ?? lead?.name ?? "the lead"}’s first message: “${d.task}”.` : ""} You can change it on Team and start.`}</p>
         </div>
-        {d.running && (
+        {d.running && (<>
           <div className="warn-note box" role="alert">
             <span><code>{d.running}</code> is still running in herdr. Stop it there before you start this team, or two teams will work on the same project.</span>
-            <Key size="sm" onClick={onCheck}>Check again</Key>
+            <Key size="sm" disabled={!!busy} onClick={onCheck}>{busy === "check" ? "Checking…" : "Check again"}</Key>
           </div>
-        )}
+          {error && <p className="row-error" role="alert">{error}</p>}
+        </>)}
         {h.cleared && <p className="becomes-cleared" role="status"><StatusMark state="done" /><span><code>{label}</code> stopped in herdr. You can start this team.</span></p>}
         <div className="becomes-list">
           {lead && row(lead, 0)}

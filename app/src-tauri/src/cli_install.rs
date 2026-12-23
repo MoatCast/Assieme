@@ -64,8 +64,8 @@ fn quoted(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Runs `command` as root through the Mac's own password dialog.
-fn as_admin(osascript: &str, command: &str) -> Result<(), String> {
+/// Runs `command` as root through the Mac's own password dialog. `not_done`: what didn't happen when it is cancelled.
+fn as_admin(osascript: &str, command: &str, not_done: &str) -> Result<(), String> {
     let script = format!(
         "do shell script {} with administrator privileges",
         quoted(command)
@@ -79,7 +79,7 @@ fn as_admin(osascript: &str, command: &str) -> Result<(), String> {
     }
     let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
     Err(if err.contains("-128") {
-        "The Mac password was cancelled, so the command line tools were not installed.".into()
+        format!("The Mac password was cancelled, so the command line tools were {not_done}.")
     } else {
         err
     })
@@ -120,6 +120,7 @@ pub fn install(
                 sh_quote(&tmp),
                 sh_quote(&to)
             ),
+            "not installed",
         );
         let _ = std::fs::remove_file(&tmp);
         done?;
@@ -135,7 +136,11 @@ pub fn remove(asm: &Path, home: &Path, osascript: &str) -> Result<CliStatus, Str
     if path.starts_with(home) {
         std::fs::remove_file(&path).map_err(|e| e.to_string())?;
     } else {
-        as_admin(osascript, &format!("rm -f {}", sh_quote(&path)))?;
+        as_admin(
+            osascript,
+            &format!("rm -f {}", sh_quote(&path)),
+            "not removed",
+        )?;
     }
     Ok(status(home, asm))
 }

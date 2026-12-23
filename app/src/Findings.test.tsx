@@ -122,6 +122,7 @@ test("a task that was told: its column and agent, when it was told, and no check
 test.each([
   ["question", "builder is told after you answer its question."],
   ["paused", "builder is told when it carries on."],
+  ["brief", "builder is told once it has its brief."],
   ["unsent_text", "builder is told once you send or clear your text in its terminal."],
   ["not_running", "builder isn't running, so it wasn't told."],
 ] as const)("a task not told yet (%s) says why", async (told, said) => {

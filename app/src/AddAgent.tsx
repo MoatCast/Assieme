@@ -41,8 +41,9 @@ function nextNames(kind: string, taken: string[], n: number) {
 }
 
 const MAX_AT_ONCE = 10;
-/** Why adds failed, each reason with the names it stopped; `started` of the ones asked for went through. */
-type Problem = { failed: [why: string, names: string[]][]; started: number; several: boolean };
+/** Why adds failed, each reason with the names it stopped; `started` of the ones asked for went through. `notes`: what
+ *  an agent that was added is missing. */
+type Problem = { failed: [why: string, names: string[]][]; started: number; several: boolean; notes: string[] };
 
 /** The last agent added to a team: its coding agent, model, thinking and who it reports to, offered again next time. */
 type Last = { agent: AgentKind; model: string; effort: string; parent: string };
@@ -156,11 +157,13 @@ export default function AddAgent({ team, roles, clis, onClose }: {
     setProblem(null);
     const started: string[] = [];
     const failed = new Map<string, string[]>();
+    const notes: string[] = [];
     for (const n of names) { // one at a time: one that fails doesn't stop the rest
       try {
-        await addAgentWith(team, { name: n, agent, kind, parent: parent || null, model: model || null, effort: effort || null, level: levelNow,
+        const { note } = await addAgentWith(team, { name: n, agent, kind, parent: parent || null, model: model || null, effort: effort || null, level: levelNow,
           container: inContainer, share_signin: inContainer && shareSignin }, task.trim() || null, items.length ? tools : null);
         started.push(n);
+        if (note) notes.push(note);
       } catch (e) {
         const why = fieldOf(e).message;
         failed.set(why, [...(failed.get(why) ?? []), n]);
@@ -172,11 +175,11 @@ export default function AddAgent({ team, roles, clis, onClose }: {
       forgetBand(team); // its saved instrument: ask again rather than guess from its name
       try { localStorage.setItem(lastKey(team), JSON.stringify({ agent, model, effort, parent } satisfies Last)); } catch { /* not remembered */ }
     }
-    if (!failed.size) return onClose();
-    setProblem({ failed: [...failed], started: started.length, several: names.length > 1 });
-    if (names.length > 1) { // Add now asks only for the ones that are missing
+    if (!failed.size && !notes.length) return onClose();
+    setProblem({ failed: [...failed], started: started.length, several: names.length > 1, notes });
+    if (started.length || names.length > 1) { // Add now asks only for the ones that are missing
       setAdded((a) => [...a, ...started]);
-      setCount(names.length - started.length);
+      setCount(Math.max(1, names.length - started.length));
       setNamed(false);
     }
   };
@@ -287,7 +290,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
               )}
             </div>
           </div>
-          <p className="sp-hint">Your choices stay for the next Add agent in this team.</p>
+          <p className="sp-hint">The coding agent, model, effort and who it reports to stay for the next Add agent in this team.</p>
           {problem && (
             <div className="sp-error" role="alert">
               {problem.failed.map(([why, who]) => (
@@ -296,7 +299,8 @@ export default function AddAgent({ team, roles, clis, onClose }: {
                   {splitDetail(why).message} <Details text={splitDetail(why).detail} />
                 </span>
               ))}
-              {problem.started > 0 && <span>{problem.started === 1 ? "The other one is starting." : `The other ${problem.started} are starting.`}</span>}
+              {problem.notes.map((n) => <span key={n}>{n}</span>)}
+              {problem.failed.length > 0 && problem.started > 0 && <span>{problem.started === 1 ? "The other one is starting." : `The other ${problem.started} are starting.`}</span>}
             </div>
           )}
         </div>

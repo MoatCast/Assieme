@@ -30,33 +30,51 @@ export async function tickStep(step: GettingStartedStep) {
   }
 }
 
-/** `open`: what a step's › does, for the steps that lead somewhere; `folded`: the agents need the space. */
-export default function GettingStarted({ open, folded: tight }: {
+const ticks = (done: GettingStartedStep[]) => STEPS.filter((s) => done.includes(s.step)).length;
+
+/** `open`: what a step's › does, for the steps that lead somewhere; `folded`: the agents need the space. `team`: false
+ *  without a team of Assieme's own, where only Help › Getting started shows the card; `onHelp`: it was chosen there. */
+export default function GettingStarted({ open, folded: tight, team = true, onHelp }: {
   open: Partial<Record<GettingStartedStep, () => void>>;
   folded: boolean;
+  team?: boolean;
+  onHelp?: () => void;
 }) {
   const [done, setDone] = useState<GettingStartedStep[] | null>(null); // null until settings answer
   const [hidden, setHidden] = useState(true);
   const [unfolded, setUnfolded] = useState(false);
+  const [wanted, setWanted] = useState(false); // chosen in Help: shown in every state, until Hide or the last tick
   useEffect(() => {
-    const read = () => Promise.resolve().then(getSettings).then((s) => { setDone(s?.getting_started_done ?? []); setHidden(!!s?.getting_started_hidden); }, () => {});
-    read();
-    window.addEventListener(TICKED, read);
-    const off = onGettingStarted(() => { setHidden(false); setUnfolded(true); void Promise.resolve().then(() => setSetting("getting_started_hidden", false)).catch(() => {}); });
-    return () => { window.removeEventListener(TICKED, read); void Promise.resolve(off).then((f) => f?.()); };
-  }, []);
+    const read = () => Promise.resolve().then(getSettings).then((s) => {
+      const got = s?.getting_started_done ?? [];
+      setDone(got);
+      setHidden(!!s?.getting_started_hidden);
+      return ticks(got);
+    }, () => 0);
+    void read();
+    const ticked = () => void read().then((n) => { if (n === STEPS.length) setWanted(false); });
+    window.addEventListener(TICKED, ticked);
+    const off = onGettingStarted(() => {
+      setWanted(true);
+      setUnfolded(true);
+      onHelp?.();
+      // read again: the service may not have answered when the window opened
+      void Promise.resolve().then(() => setSetting("getting_started_hidden", false)).catch(() => {}).then(read);
+    });
+    return () => { window.removeEventListener(TICKED, ticked); void Promise.resolve(off).then((f) => f?.()); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // the team on screen started: the first step is done
   const asked = useRef(false); // once: a service that doesn't keep it must not be asked again and again
   useEffect(() => {
-    if (!done || done.includes("first_team") || asked.current) return;
+    if (!team || !done || done.includes("first_team") || asked.current) return;
     asked.current = true;
     void tickStep("first_team");
-  }, [done]);
+  }, [done, team]);
 
-  if (!done || hidden) return null;
-  const count = STEPS.filter((s) => done.includes(s.step)).length;
-  if (count === STEPS.length) return null;
-  const hide = () => { setHidden(true); void Promise.resolve().then(() => setSetting("getting_started_hidden", true)).catch(() => {}); };
+  if (!done) return null;
+  const count = ticks(done);
+  if (!wanted && (!team || hidden || count === STEPS.length)) return null;
+  const hide = () => { setWanted(false); setHidden(true); void Promise.resolve().then(() => setSetting("getting_started_hidden", true)).catch(() => {}); };
   const head = <><span className="gs-title">Getting started</span> <span className="gs-count">{count} of {STEPS.length}</span></>;
   if (tight && !unfolded)
     return (
