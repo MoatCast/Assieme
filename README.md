@@ -59,7 +59,7 @@ Describe the task and start with a builder and a reviewer. Change the team in yo
 - **Teams come back.** After a restart or a crash, Assieme offers to bring your team back. Claude Code and Codex
   agents return to their own conversations.
 - **Use it from Claude Code or Codex.** Ask a session to start a team, follow it and merge its work. Starting
-  agents and merging ask you first.
+  agents and merging ask you first, unless Claude Code is in auto mode.
 - **Run agents elsewhere.** Use a Linux server or a second Mac over SSH, in the same window.
 - **Limit what a team uses.** Set a daily number of tokens for a team or an agent.
 

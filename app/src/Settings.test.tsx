@@ -373,7 +373,7 @@ test("Use Assieme from other apps lists each app", async () => {
   b.assistantsStatus.mockResolvedValue(APPS({ code: true, app: true }));
   await open();
   screen.getByText("Use Assieme from other apps");
-  screen.getByText("Assieme in the apps you already use: they see your teams, design new ones and run them. Steering needs no approval. Spending, merging and permanent changes ask you first.");
+  screen.getByText("Assieme in the apps you already use: they see your teams, design new ones and run them. Steering needs no approval. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.");
   screen.getByText("Claude Code");
   screen.getByText("The Claude app");
   screen.getByText("Codex in the ChatGPT app");

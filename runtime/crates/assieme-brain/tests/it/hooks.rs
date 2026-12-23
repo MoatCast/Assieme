@@ -25,8 +25,12 @@ fn ask_hook_allows_steering_and_asks_for_the_rest() {
     }
     cases.push((event(&format!("{p}team_status"), Some("plan")), Some("allow")));
     cases.push((event(&format!("{p}send_message"), Some("plan")), None));
-    for m in [Some("default"), Some("acceptEdits"), Some("plan"), Some("auto"), None] {
+    for m in [Some("default"), Some("acceptEdits"), Some("plan"), None] {
         cases.push((event(&format!("{p}stop_team"), m), Some("ask")));
+    }
+    // owner, 23 December 2026: in auto mode Claude Code's own check decides, so the person never gets a prompt
+    for t in askhook::ASK_TOOLS.iter().chain(&["a_new_tool"]) {
+        cases.push((event(&format!("{p}{t}"), Some("auto")), None));
     }
     for m in ["dontAsk", "bypassPermissions"] {
         cases.push((event(&format!("{p}stop_team"), Some(m)), Some("deny")));

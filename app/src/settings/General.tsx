@@ -52,7 +52,7 @@ function YourAssistants({ onValues }: { onValues: (v: Values) => void }) {
   const [guide, setGuide] = useState(false);
   const apps = got?.apps ?? [];
   const sub = outdated ? "The background service is out of date, so it can’t add Assieme to your assistants yet. Your agents keep running while it updates."
-    : "Assieme in the apps you already use: they see your teams, design new ones and run them. Steering needs no approval. Spending, merging and permanent changes ask you first.";
+    : "Assieme in the apps you already use: they see your teams, design new ones and run them. Steering needs no approval. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.";
   return (
     <div className="assistants" id="set-apps" tabIndex={-1} role="group" aria-label="Use Assieme from other apps">
       <Row title="Use Assieme from other apps" sub={sub}>
