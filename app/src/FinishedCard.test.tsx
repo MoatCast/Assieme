@@ -54,6 +54,14 @@ test("an older brain without headlines keeps the agent's words alone", async () 
   expect(document.querySelector(".card-big")!.textContent).toBe("Added backoff.");
 });
 
+test("without a headline, long words are cut at a sentence too, with More", async () => {
+  const long = `I read the sign-in code. ${"It checks every password it gets and never slows down. ".repeat(4)}`.trim();
+  render(<FinishedCard team="shop" role="reviewer" at="14:31" ahead={0} summary={long} preview="" keys={null} onReview={vi.fn()} />);
+  expect(screen.queryByText(long)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  expect(screen.getByTestId("card").textContent).toContain(long);
+});
+
 test("the queue walks the changes in merge order, the overlapping pair together with which to take first", async () => {
   const onSelect = vi.fn();
   const order = [

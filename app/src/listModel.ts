@@ -92,6 +92,9 @@ export function failedStart(starting: Starting[], team: string, role: string, pa
 
 const finishedRows = (done: (Row | Group)[]) => done.flatMap((x) => (isGroup(x) ? x.rows : [x])).filter((r) => r.pose !== "exited");
 
+/** The agent is one of those that finished: not resting until another's work comes, and not stopped. */
+export const agentFinished = (m: ListModel, role: string) => finishedRows(m.done).some((r) => r.role === role);
+
 /** At least one agent has finished, and none works, needs you, starts or waits. */
 export const teamFinished = (m: ListModel) => !m.stopped && !m.starting && !m.failed && !m.needs.length && !m.working.length && finishedRows(m.done).length > 0;
 

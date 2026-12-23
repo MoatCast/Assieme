@@ -33,7 +33,6 @@
 .flow-row:focus-visible { outline-offset: -2px; }
 .flow-row .work { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); overflow-wrap: anywhere; }
 /* Narrow: the state and the work under the agent's name. */
-.flow.narrow { padding-inline: var(--spacing-4); }
 .flow.narrow .flow-row { grid-template-columns: minmax(0, 1fr); padding-block: var(--spacing-1); }
 .flow.narrow .flow-row .work:empty { display: none; }
 .flow.narrow .flow-list .step { line-height: calc(var(--leading-body) + var(--spacing-2)); }

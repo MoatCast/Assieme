@@ -174,7 +174,7 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
   );
 }
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, waitsFor, review, watchOnly = false, full = false, alone = false, onReview, onChanged, onFullSize, answered = null, focusTell, delivery, queue, mark, onActivity, onMerged }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, waitsFor, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, focusTell, delivery, queue, mark, onActivity, onMerged }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -190,6 +190,10 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   /** It hasn't started: what it waits for before it starts by itself. */
   waitsFor?: WaitFor | null;
   review: ReviewWaiting | null;
+  /** It has finished, also when it has no change to review. */
+  done?: boolean;
+  /** Its own findings are open: opens them. */
+  onFindings?: () => void;
   /** Started outside Assieme: Assieme only watches it. */
   watchOnly?: boolean;
   full?: boolean;
@@ -312,9 +316,9 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     const at = work?.finished_at ?? (pane.since_s != null ? clock(new Date(Date.now() - pane.since_s * 1000)) : null);
     return (
       <FinishedCard team={team} role={role} at={at} ahead={n} tip={review?.tip} summary={work?.summary ?? null}
-        preview={p?.state === "running" ? `Preview running at ${host(p)}` : ""} onReview={() => onReview(team, role)} onMerged={onMerged} queue={queue}
+        preview={p?.state === "running" ? `Preview running at ${host(p)}` : ""} onReview={() => onReview(team, role)} onMerged={onMerged} queue={queue} onFindings={onFindings}
         keys={<>
-          {!p && <Key disabled={pv.busy} onClick={() => pv.start(team, role)}>Start preview</Key>}
+          {!p && n > 0 && <Key disabled={pv.busy} onClick={() => pv.start(team, role)}>Start preview</Key>}
           {p?.state === "running" && <Key onClick={() => p.url && openLink(p.url)}>Open preview</Key>}
           {p?.state === "failed" && <Key onClick={() => onReview(team, role)}>See why</Key>}
           {p && p.state !== "failed" && <Key disabled={pv.busy} onClick={() => pv.stop(team, role)}>Stop preview</Key>}
@@ -394,7 +398,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
         </div>
       );
     }
-    if ((review?.ahead || p) && pane.state !== "working") return finished();
+    if ((review?.ahead || p || (done && (work?.summary || onFindings))) && pane.state !== "working") return finished();
     return null;
   })();
 

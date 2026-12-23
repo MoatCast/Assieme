@@ -7,6 +7,8 @@ import { b } from "./test/bridgeMock";
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import Score from "./Score";
+import scoreCss from "./Score.css?raw";
+import flowCss from "./Flow.css?raw";
 import { flush } from "./test/helpers";
 import { VIEW_HEIGHT } from "./teamView";
 
@@ -161,4 +163,11 @@ test("an agent's name is text, whatever it holds", async () => {
   await show({ timeline: { roles: [{ role, spans: [busy("13:00", null)], step: 1 }], handovers: [] } }, { panes: [pane(role)] });
   expect(document.querySelector("img[src=x]")).toBeNull();
   expect(screen.getByText(role)).toBeInTheDocument();
+});
+
+// useWidth measures inside the side padding and picks the layout, so a layout that changes that padding flips without end.
+test.each([["Score.css", scoreCss], ["Flow.css", flowCss]])("%s: the narrow layout leaves the view's sides alone", (_, css) => {
+  const rules = [...css.replace(/\/\*[^]*?\*\//g, "").matchAll(/([^{}]+)\{([^}]*)\}/g)];
+  const own = rules.filter(([, selector]) => /\.narrow\s*$/.test(selector));
+  expect(own.filter(([, , body]) => /(^|[\s;])(padding|margin|border|width)(-inline|-left|-right)?[\w-]*\s*:/.test(body)).map(([rule]) => rule.trim())).toEqual([]);
 });

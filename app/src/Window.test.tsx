@@ -8,14 +8,17 @@ import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 // The panels have their own tests; here each one only says which it is, and an agent's has its real waiting bar.
-vi.mock("./AgentPanel", () => ({ default: ({ team, pane, fixes, onReview, delivery }: { team: string; pane: Pane; fixes: unknown[]; onReview: (t: string, r: string) => void; delivery: Delivery }) => (
+const real = vi.hoisted(() => ({ on: false })); // the real Team overview and agent's panel, for the way from one to the other
+vi.mock("./Terminal", () => ({ default: () => null }));
+vi.mock("./AgentPanel", async (actual) => { const Real = (await actual<typeof import("./AgentPanel")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <FakePanel {...p} /> }; });
+const FakePanel = vi.hoisted(() => ({ team, pane, fixes, onReview, delivery }: { team: string; pane: Pane; fixes: unknown[]; onReview: (t: string, r: string) => void; delivery: Delivery }) => (
   <><MessageWaiting pane={pane} delivery={delivery} /><div data-testid="panel-agent" data-fixes={fixes.length}>{pane.role}<div data-terminal tabIndex={-1} data-testid="term" /></div>
-    <button type="button" onClick={() => onReview(team, pane.role)}>Review changes</button></>) }));
+    <button type="button" onClick={() => onReview(team, pane.role)}>Review changes</button></>));
 vi.mock("./Review", () => ({ default: ({ team, role, from, onBack, onMerged }: { team: string; role: string; from: string; onBack: () => void; onMerged: (m: object) => void }) => (
   <div data-testid="panel-review" data-team={team}>review of {role} from {from}
     <button type="button" onClick={onBack}>back</button>
     <button type="button" onClick={() => onMerged({ role, base: "main", problem: null, undo: "u1" })}>merge</button></div>) }));
-vi.mock("./TeamOverview", () => ({ default: () => <div data-testid="panel-overview" /> }));
+vi.mock("./TeamOverview", async (actual) => { const Real = (await actual<typeof import("./TeamOverview")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <div data-testid="panel-overview" /> }; });
 vi.mock("./Terminals", () => ({ default: () => <div data-testid="panel-terminals" /> }));
 vi.mock("./Board", () => ({ default: () => <div data-testid="panel-board" /> }));
 vi.mock("./Activity", () => ({ default: () => <div data-testid="panel-activity" /> }));
@@ -44,6 +47,8 @@ const selectedRow = () => document.querySelector(".agent-list [aria-current='tru
 
 beforeEach(() => {
   vi.resetAllMocks();
+  real.on = false;
+  b.previewList.mockResolvedValue([]);
   localStorage.clear();
   b.reviewWaiting.mockResolvedValue([]);
   b.recentTeams.mockResolvedValue({ teams: [] });
@@ -810,4 +815,72 @@ test("a findings line in the list opens Findings, and the list's keys work from 
   fireEvent.keyDown(line, { key: "ArrowDown" });
   expect(document.activeElement?.getAttribute("data-entry")).toBe("agent:reviewer");
   expect(selectedRow()?.getAttribute("data-entry")).toBe("agent:reviewer");
+});
+
+const TEAM = MAP({ panes: [pane("planner", { state: "asking", since_s: 5, fix: Q("Flag or main?") }), pane("builder-1"), pane("tester")] });
+const openMenu = async () => {
+  real.on = true;
+  b.getSettings.mockResolvedValue({ fixes: {} });
+  b.teamTask.mockResolvedValue({ task: "Add retry with backoff" });
+  b.teamTimeline.mockResolvedValue({ roles: [], handovers: [] });
+  b.agentWork.mockResolvedValue({ task: null, part: null, summary: null, finished_at: null });
+  await show(TEAM);
+  fireEvent.click(screen.getByRole("button", { name: /^Team overview/ }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "+ New instruction" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Message an agent/ }));
+};
+const tell = (role: string) => screen.getByRole("textbox", { name: `Tell ${role}` });
+
+test("choosing builder-1 under Message an agent selects it, typing in its Tell field, once", async () => {
+  await openMenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: /^builder-1/ }));
+  await flush();
+  expect(selectedRow()?.getAttribute("aria-label")).toMatch(/^builder-1,/);
+  expect(document.activeElement).toBe(tell("builder-1"));
+  // a later visit doesn't take the focus
+  for (const name of [/^tester, working/, /^builder-1, working/]) {
+    const row = screen.getByRole("button", { name });
+    row.focus();
+    fireEvent.click(row);
+    await flush();
+    expect(document.activeElement).toBe(row);
+  }
+});
+
+test("an agent that waits for you opens at its question", async () => {
+  await openMenu();
+  fireEvent.click(screen.getByRole("menuitem", { name: /^planner/ }));
+  await flush();
+  expect(document.activeElement).toBe(screen.getByTestId("card"));
+  expect(document.activeElement!.textContent).toContain("Flag or main?");
+});
+
+test("Add task… on a finding fills the New task panel with its draft", async () => {
+  b.findingsList.mockResolvedValue({ findings: FOUR, files_changed: false });
+  b.findingStep.mockResolvedValue(null);
+  b.teamMap.mockResolvedValue(FINISHED);
+  const onAddTasks = vi.fn();
+  render(<Window team="shop" starting={[]} open={null} onNewTeam={vi.fn()} onNewTask={vi.fn()} onMerged={vi.fn()} onDiscarded={vi.fn()} pollMs={100000} onAddTasks={onAddTasks} />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "builder, 4 findings. Open Findings" }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Add task…" }));
+  expect(onAddTasks).toHaveBeenCalledWith([expect.objectContaining({ finding: 1, title: "Fix: Sign-in accepts unlimited password attempts", by: "builder", confirmedBy: "reviewer" })]);
+});
+
+test("a finished agent's View findings opens Findings", async () => {
+  real.on = true;
+  b.findingsList.mockResolvedValue({ findings: FOUR, files_changed: false });
+  b.findingStep.mockResolvedValue(null);
+  b.agentWork.mockResolvedValue({ task: null, part: null, summary: "I found four problems.", finished_at: "14:24" });
+  b.getSettings.mockResolvedValue({ fixes: {} });
+  b.teamTask.mockResolvedValue({ task: null });
+  b.teamTimeline.mockResolvedValue({ roles: [], handovers: [] });
+  await show(FINISHED);
+  fireEvent.click(document.querySelector<HTMLElement>("[data-entry='agent:builder']")!);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "View findings" }));
+  await flush();
+  expect(screen.getByRole("heading", { level: 2, name: "4 findings" })).toBeInTheDocument();
 });

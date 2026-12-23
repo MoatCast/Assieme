@@ -56,37 +56,6 @@ const BACK_ROW: Instrument[] = ["piano", "bass", "trumpet"];
 /** Their art starts in the top 3 rows of the sprite's box: the bass's and the cello's scrolls, a tall player's hair. */
 const TALL: Instrument[] = ["bass", "cello", "flute", "trumpet", "horn", "tuba"];
 
-/** Hide the stage leaves a slim "Show the stage" bar; shown by default. Follows the other windows. */
-export const STAGE_KEY = "assieme.stage";
-const CHANGED = "assieme-stage";
-const savedShown = () => {
-  try {
-    return localStorage.getItem(STAGE_KEY) !== "hidden";
-  } catch {
-    return true;
-  }
-};
-export function useStageShown(): [boolean, (shown: boolean) => void] {
-  const [shown, setShown] = useState(savedShown);
-  useEffect(() => {
-    const follow = () => setShown(savedShown());
-    const fromOther = (e: StorageEvent) => (e.key === STAGE_KEY || e.key === null) && follow();
-    window.addEventListener(CHANGED, follow);
-    window.addEventListener("storage", fromOther);
-    return () => { window.removeEventListener(CHANGED, follow); window.removeEventListener("storage", fromOther); };
-  }, []);
-  const set = (on: boolean) => {
-    try {
-      if (on) localStorage.removeItem(STAGE_KEY);
-      else localStorage.setItem(STAGE_KEY, "hidden");
-    } catch {
-      // storage refused: the choice lasts until the window closes
-    }
-    window.dispatchEvent(new Event(CHANGED));
-  };
-  return [shown, set];
-}
-
 function useReducedMotion() {
   const q = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
   const [reduced, setReduced] = useState(!!q?.matches);

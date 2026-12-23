@@ -349,6 +349,36 @@ test("finished with no preview yet offers one", async () => {
   expect(pv.start).toHaveBeenCalledWith("shop", "tester");
 });
 
+test("finished with no change to review: its closing summary, and no preview to start", async () => {
+  b.agentWork.mockResolvedValue({ task: null, part: null, summary: "I tried 12 attacks. The code stopped all 12.", finished_at: "14:31" });
+  await show(pane("reviewer", { state: "idle" }), { done: true });
+  const card = screen.getByTestId("card");
+  expect(within(card).getByText("reviewer finished at 14:31")).toBeInTheDocument();
+  expect(within(card).getByText("I tried 12 attacks. The code stopped all 12.")).toBeInTheDocument();
+  expect(within(card).queryByRole("button")).toBeNull();
+});
+
+test("finished with findings of its own that are open: View findings; with changes Review changes stays the key", async () => {
+  b.agentWork.mockResolvedValue({ task: null, part: null, summary: "I found two problems.", finished_at: "14:24" });
+  const onFindings = vi.fn();
+  await show(pane("builder", { state: "idle" }), { done: true, onFindings });
+  fireEvent.click(screen.getByRole("button", { name: "View findings" }));
+  expect(onFindings).toHaveBeenCalled();
+  cleanup();
+  await show(pane("builder", { state: "idle" }), { done: true, onFindings, review: waitingFor("builder", 2) });
+  expect(screen.getByRole("button", { name: "Review changes" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "View findings" })).toBeNull();
+});
+
+test("an agent that works, or waits for work from another, shows no finished card", async () => {
+  b.agentWork.mockResolvedValue({ task: null, part: null, summary: "I found two problems.", finished_at: "14:24" });
+  await show(pane("builder"), { onFindings: vi.fn() });
+  expect(screen.queryByTestId("card")).toBeNull();
+  cleanup();
+  await show(pane("reviewer", { state: "idle" }), { done: false });
+  expect(screen.queryByTestId("card")).toBeNull();
+});
+
 test("a preview's question or error shows on the panel it was started from", async () => {
   pv.sheet = "Couldn’t start the preview";
   await show(pane("tester", { state: "waiting", since_s: 540 }), { review: waitingFor("tester", 1) });

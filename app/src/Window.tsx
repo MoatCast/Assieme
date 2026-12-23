@@ -81,7 +81,7 @@ function useWindowSize() {
 }
 
 export default function Window({ team, opening = null, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded, undone,
-  onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam, onTeamBrief, onFolders, onAddTasks, cutOff = [], onCutOffStarted = () => {} }: {
+  onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam, onTeamBrief, onFolders, onAddTasks, onOtherApps, cutOff = [], onCutOffStarted = () => {} }: {
   team: string | null;
   /** Without a team: the one just started, until the service says what runs. */
   opening?: string | null;
@@ -155,6 +155,12 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
       if (ids.some((id) => !dismissed.has(id))) setDismissed(new Set([...dismissed, ...ids]));
     }
   };
+
+  // "Message an agent": its panel takes the focus while it stays open, and not on a later visit.
+  const [telling, setTelling] = useState<{ role: string; nonce: number } | null>(null);
+  const message = (role: string) => { select({ kind: "agent", role }); setTelling({ role, nonce: Date.now() }); };
+  const told = !!telling && !reviewing && sel?.kind === "agent" && sel.role === telling.role;
+  useEffect(() => { if (!told) setTelling(null); }, [told]);
 
   useEffect(() => setFull(false), [team]); // full size never carries over to another team
   useEffect(() => setNotice(null), [team]);
@@ -311,7 +317,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
           failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} full={full} setFull={setFull}
           answered={answered} delivery={delivery} boardKey={boardKey} marks={marks} refresh={refresh} onSelect={select} onReview={onReview}
           onNewTeam={onNewTeam} onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => { showMerged(m); onMerged(m); refresh(); }}
-          findings={findings} narrow={!!narrow} onAddTasks={onAddTasks} onRemoved={setNotice} />
+          findings={findings} narrow={!!narrow} onAddTasks={onAddTasks} onOtherApps={onOtherApps} onMessage={message} focusTell={told ? telling.nonce : undefined} onRemoved={setNotice} />
       </div>
       {notice}
       {spoken}

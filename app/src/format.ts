@@ -23,7 +23,7 @@ export const upperFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 /** Ends the text with a full stop unless it already ends a sentence. */
-export const sentence = (s: string) => (/[.!?”]$/.test(s) ? s : `${s}.`);
+export const sentence = (s: string) => (/[.!?”…]$/.test(s) ? s : `${s}.`);
 
 /** Tokens as Paper writes them: 10M, 38K. */
 export function tokens(n: number) {

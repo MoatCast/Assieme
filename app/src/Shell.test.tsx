@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { beforeEach, onTestFinished, expect, test, vi } from "vitest";
 import type { Snapshot } from "./bridge";
 import { b } from "./test/bridgeMock";
@@ -72,12 +72,14 @@ vi.mock("./NewTask", () => ({
   default: ({ team, drafts, onClose, onAddAgent }: { team: string; drafts?: { title: string }[]; onClose: (added: boolean, note?: string) => void; onAddAgent: () => void }) => (
     <div><span>new task for {team}{drafts?.length ? `: ${drafts.map((d) => d.title).join(",")}` : ""}</span>
       <button type="button" onClick={() => onClose(true, "b wasn't told.")}>task added</button>
+      <button type="button" onClick={() => onClose(false)}>closed without a task</button>
       <button type="button" onClick={onAddAgent}>add an agent for it</button></div>
   ),
 }));
 vi.mock("./AddAgent", () => ({ default: ({ team, roles }: { team: string; roles: string[] }) => <div>add agent to {team}: {roles.join(",")}</div> }));
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
+import { useFindings } from "./Findings";
 import Shell, { liveTeams, slotOf, untilText } from "./Shell";
 import { flush } from "./test/helpers";
 
@@ -151,6 +153,23 @@ test("no tabs: the window holds every view, and New task lives on the Board", as
   expect(screen.queryByText("new task for beta")).toBeNull();
   expect(screen.getByText("read 1")).toBeInTheDocument(); // the board reads again at once
   expect(screen.getByTestId("notice").textContent).toBe("b wasn't told.");
+});
+
+test("a task added reads the findings again at once, so its finding doesn't look as if it had none; closing without one doesn't", async () => {
+  render(<Shell />);
+  await flush();
+  b.findingsList.mockResolvedValue({ findings: [], files_changed: null });
+  renderHook(() => useFindings("beta"));
+  await flush();
+  const reads = b.findingsList.mock.calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "add finding task" }));
+  fireEvent.click(screen.getByRole("button", { name: "closed without a task" }));
+  await flush();
+  expect(b.findingsList).toHaveBeenCalledTimes(reads);
+  fireEvent.click(screen.getByRole("button", { name: "add finding task" }));
+  fireEvent.click(screen.getByRole("button", { name: "task added" }));
+  await flush();
+  expect(b.findingsList).toHaveBeenCalledTimes(reads + 1);
 });
 
 test("findings fill the New task panel; it closes if the window moves to another team, and + Add agent takes its place", async () => {

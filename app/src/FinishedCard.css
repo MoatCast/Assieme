@@ -1,6 +1,7 @@
 /* Paper "Done: finish order, merge order, review queue, finished card headline (11 Dec)". */
 .finished-headline { min-height: 29px; }
 .finished-headline code, .finished-reading code, .queue code { font-family: var(--font-code); }
+.panel-card.finished .card-buttons:empty { display: none; }
 .finished-reading { color: var(--color-text-soft); }
 /* the agent's words: two lines, always, so the keys never move while the headline arrives */
 .finished-words { box-sizing: border-box; flex-shrink: 0; height: 40px; margin: 0; overflow: hidden; color: var(--color-text-soft);

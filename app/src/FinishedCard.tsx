@@ -81,7 +81,7 @@ function ClaimLine({ check }: { check: ClaimCheck }) {
   return null; // cannot tell: Paper draws no line for it
 }
 
-export default function FinishedCard({ team, role, at, ahead, tip, summary, preview, keys, onReview, onMerged, queue }: {
+export default function FinishedCard({ team, role, at, ahead, tip, summary, preview, keys, onReview, onFindings, onMerged, queue }: {
   team: string;
   role: string;
   at: string | null;
@@ -91,6 +91,8 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
   preview: string; // "Preview running at localhost:5173", or ""
   keys: ReactNode; // the preview's keys
   onReview: () => void;
+  /** Its own findings are open: "View findings" while it has no change to review. */
+  onFindings?: () => void;
   /** A merge from the card, once the claim check has answered. */
   onMerged?: (m: MergeResult) => void;
   queue?: { order: Step[]; onSelect: (role: string) => void };
@@ -119,10 +121,11 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
     return h?.claim_check?.state === "pending" ? undefined : false; // read again until the check on main ends
   }, 3000, [team, role, ahead, tip], ahead > 0);
 
-  const words = summary ?? (ahead ? `${plural(ahead, "change")} ${ahead === 1 ? "is" : "are"} ready to review.` : "Its preview is ready.");
+  const words = summary ?? (ahead ? `${plural(ahead, "change")} ${ahead === 1 ? "is" : "are"} ready to review.` : onFindings ? "" : "Its preview is ready.");
   const short = cut(words);
   const big = headline === undefined ? <span className="finished-reading">Reading <code>{role}</code>’s message…</span>
     : headline ? headlineText(headline) : null;
+  const less = short !== words && <> <TextAction className="finished-more" onClick={() => setMore(!more)}>{more ? "Less" : "More"}</TextAction></>;
   const inQueue = queue && queue.order.flatMap((s) => s.roles).length > 1 && queue.order.some((s) => s.roles.includes(role));
   return (
     <>
@@ -134,14 +137,15 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
             <div className="card-big finished-headline">{big}</div>
             <p className={`finished-words${more ? " open" : ""}`}>
               {summary ? `“${more ? words : short}”` : words}
-              {short !== words && <> <TextAction className="finished-more" onClick={() => setMore(!more)}>{more ? "Less" : "More"}</TextAction></>}
+              {less}
             </p>
           </>
-        ) : <div className="card-big">{words}</div>}
+        ) : words && <div className="card-big">{more ? words : short}{less}</div>}
         {claim && <ClaimLine check={claim} />}
         {note && <p className="card-note" role="alert">{note}</p>}
         <div className="card-buttons">
           {ahead > 0 && <Key kind="primary" onClick={onReview}>Review changes</Key>}
+          {!ahead && onFindings && <Key kind="primary" onClick={onFindings}>View findings</Key>}
           {ahead > 0 && claim?.state === "pending" && <Key disabled>Checking on main…</Key>}
           {ahead > 0 && onMerged && claim?.state === "matches" && <Key disabled={merging} onClick={() => void merge(false)}>Merge into main</Key>}
           {ahead > 0 && onMerged && claim?.state === "mismatch" && (
