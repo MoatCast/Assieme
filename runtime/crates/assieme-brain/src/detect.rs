@@ -231,6 +231,11 @@ pub fn note_call(
 ) -> Option<usize> {
     let cmds = commands_of(command);
     let raw = command.unwrap_or("");
+    if let Some(turn) = s.turns.last_mut() {
+        // Codex calls Assieme's tools from a script
+        turn.recorded |=
+            [tool.unwrap_or(""), raw].iter().any(|t| t.contains("__check_finding") || t.contains("__report_finding"));
+    }
     if let Some(turn) = s.turns.last_mut().filter(|t| !t.changed) {
         turn.changed = changes_something(tool, None)
             || cmds.iter().any(|c| changes_something(tool, Some(c)))

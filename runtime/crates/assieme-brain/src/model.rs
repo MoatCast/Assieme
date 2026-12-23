@@ -50,6 +50,8 @@ pub struct Turn {
     pub text: String,
     pub ts: Option<Timestamp>,
     pub changed: bool,
+    /// It recorded a finding or a check of one: work, however few calls it took.
+    pub recorded: bool,
     pub branch: Option<String>,
 }
 
