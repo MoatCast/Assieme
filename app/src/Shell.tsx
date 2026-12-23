@@ -13,6 +13,7 @@ import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
 import NewTask from "./NewTask";
 import FirstRun from "./FirstRun";
+import { refreshFindings } from "./Findings";
 import NewTeam from "./NewTeam";
 import Settings from "./Settings";
 import StopTeamSheet, { assiemeTeams, StopAllSheet } from "./StopTeamSheet";
@@ -499,7 +500,7 @@ export default function Shell() {
         <NewTask team={team} drafts={tasking} onAddAgent={() => { setTasking(null); setAdding(true); }}
           onClose={(added, note) => {
             setTasking(null);
-            if (added) { setBoardKey((k) => k + 1); void tickStep("board"); }
+            if (added) { setBoardKey((k) => k + 1); refreshFindings(); void tickStep("board"); }
             if (note) setNotice(note);
           }} />
       )}

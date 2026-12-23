@@ -1,7 +1,7 @@
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { MapEdge, MapNode } from "./bridge";
-import Stage, { arc, focusFlights, partners, seat, STAGE_KEY, stageFit, tagBottom, tagRoom, useStageShown, W } from "./Stage";
+import Stage, { arc, focusFlights, partners, seat, stageFit, tagBottom, tagRoom, W } from "./Stage";
 
 afterEach(() => {
   cleanup();
@@ -12,19 +12,6 @@ const node = (role: string, state: MapNode["state"] = "working", group: string |
   ({ role, state, since_s: 1, agent: "claude", parent: null, group });
 const edge = (from: string, to: string, wakes: number, empty = 0): MapEdge => ({ from, to, wakes, empty, noisy: null });
 const SIX = [node("reviewer"), node("builder-1"), node("planner", "asking"), node("builder-2"), node("tester", "idle"), node("builder-3")];
-
-test("shown by default; Hide the stage is remembered and followed by other windows", () => {
-  const { result } = renderHook(() => useStageShown());
-  expect(result.current[0]).toBe(true);
-  act(() => result.current[1](false));
-  expect(result.current[0]).toBe(false);
-  expect(localStorage.getItem(STAGE_KEY)).toBe("hidden");
-  act(() => {
-    localStorage.removeItem(STAGE_KEY);
-    window.dispatchEvent(new StorageEvent("storage", { key: STAGE_KEY }));
-  });
-  expect(result.current[0]).toBe(true);
-});
 
 test("a name tag above each musician selects its agent; the selected one is pressed", () => {
   const onSelect = vi.fn();

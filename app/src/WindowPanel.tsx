@@ -9,7 +9,8 @@ import { FindingsLine } from "./ResultCard";
 import { heldFor } from "./FixRow";
 import { clock, dayKey, errorText } from "./format";
 import { shortPath } from "./ProjectStep";
-import { failedStart, ran, type ListModel } from "./listModel";
+import { isOpen } from "./findingText";
+import { agentFinished, failedStart, ran, type ListModel } from "./listModel";
 import Offline from "./Offline";
 import TeamOverview from "./TeamOverview";
 import type { Delivery } from "./MessageWaiting";
@@ -23,7 +24,7 @@ export const bare = (role: string): Pane => ({ role, agent: "claude", address: "
 
 export default function WindowPanel({ team, map, model, sel, waiting, starting, offline, failure, setFailure, failed, review, full, setFull,
   answered, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTeam, onNewTask, onOpenFixes, onMerged,
-  findings, narrow, onAddTasks, onRemoved }: {
+  findings, narrow, onAddTasks, onOtherApps, onMessage, focusTell, onRemoved }: {
   team: string; map: TeamMap; model: ListModel; sel: Selection | null; waiting: ReviewWaiting[]; starting: Starting[]; offline: boolean;
   failure: string; setFailure: (text: string) => void; failed: (e: unknown) => void;
   /** The open review, which takes the place of the selected row. */
@@ -36,6 +37,8 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   refresh: () => void; onSelect: (s: Selection) => void; onReview: (team: string, role: string) => void;
   onNewTeam: () => void; onNewTask: () => void; onOpenFixes: () => void;
   onAddTasks?: (drafts: TaskDraft[]) => void; onOtherApps?: () => void;
+  /** Select an agent with typing in its "Tell …" field, or at its question; `focusTell` says so to its panel. */
+  onMessage: (role: string) => void; focusTell?: number;
   onMerged?: (m: MergeResult) => void;
   /** The team's findings; null while unknown. */
   findings: FindingsData | null;
@@ -47,6 +50,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   const waitsFor = map.waiting?.find((w) => w.role === selectedPane?.role && !selectedPane.live)?.for ?? null;
   const view = !review && sel?.kind === "view" ? sel.view : null;
   const onSelectAgent = (role: string) => onSelect({ kind: "agent", role });
+  const onFindings = () => onSelect({ kind: "findings", finding: null });
   return (
     <>
       {offline && <div className="panel-offline"><Offline team /></div>}
@@ -64,7 +68,9 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           waiters={map.waits.filter((x) => x.to === selectedPane.role).map((x) => x.from)}
           failed={failedStart(starting, team, selectedPane.role, map.panes)}
           review={waiting.find((x) => x.team === team && x.role === selectedPane.role) ?? null}
-          onChanged={refresh} onReview={onReview} answered={answered} delivery={delivery}
+          done={agentFinished(model, selectedPane.role)}
+          onFindings={findings?.findings.some((f) => isOpen(f) && f.by === selectedPane.role) ? onFindings : undefined}
+          onChanged={refresh} onReview={onReview} answered={answered} focusTell={focusTell} delivery={delivery}
           queue={{ order: model.order, onSelect: onSelectAgent }}
           mark={{ on: marks.on.includes(selectedPane.role), toggle: () => marks.toggle(selectedPane.role) }}
           onActivity={() => onSelect({ kind: "view", view: "activity" })} onMerged={onMerged} />
@@ -84,13 +90,14 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
             <Key kind="primary" onClick={() => { setFailure(""); void teamStartAgain(team).then(refresh, failed); }}>Start again</Key>
             <Key onClick={() => onSelect({ kind: "view", view: "activity" })}>Open Activity</Key>
           </div>
-          {findings && <FindingsLine all={findings.findings} onOpen={() => onSelect({ kind: "findings", finding: null })} />}
+          {findings && <FindingsLine all={findings.findings} onOpen={onFindings} />}
           {/* the stop sheet promised their work stays in their copies, ready to review */}
           <ReadyToReview title="Ready to review" rows={waiting.filter((w) => w.team === team)} onReview={onReview} />
         </div>
       )}
       {view === "overview" && !model.stopped && !model.failed && (
-        <TeamOverview team={team} map={map} waiting={waiting} starting={model.starting} selected={null}
+        <TeamOverview team={team} map={map} model={model} findings={findings} waiting={waiting} starting={model.starting}
+          onMessage={onMessage} onFindings={onFindings} onNewTask={onNewTask} onOtherApps={() => onOtherApps?.()}
           onRefresh={refresh} onReview={onReview} onOpenFixes={onOpenFixes}
           onSelectAgent={onSelectAgent} onSeeAll={() => onSelect({ kind: "view", view: "activity" })} />
       )}

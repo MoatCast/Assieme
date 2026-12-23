@@ -2,24 +2,21 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { beforeEach, expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
 import { dayKey } from "./format";
-import { MAP, fixRow, pane, waitingFor } from "./test/fixtures/window";
+import { FOUR } from "./test/fixtures/findings";
+import { MAP, Q, fixRow, pane, starting, waitingFor } from "./test/fixtures/window";
 import { b } from "./test/bridgeMock";
 
-const stage = vi.hoisted(() => ({ shown: true, setShown: vi.fn() }));
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
-vi.mock("./Stage", () => ({
-  default: ({ onSelect }: { onSelect: (role: string) => void }) => <div data-testid="band"><button type="button" onClick={() => onSelect("b")}>musician b</button></div>,
-  useStageShown: () => [stage.shown, stage.setShown],
-}));
-vi.mock("./TeamMap", () => ({ default: () => <section data-testid="timeline">Today, agent by agent</section> }));
 vi.mock("./DailyLimits", async (actual) => ({ ...(await actual<typeof import("./DailyLimits")>()), default: () => <div data-testid="limits-sheet" /> }));
 
-import TeamOverview from "./TeamOverview";
-import { flush } from "./test/helpers";
+import { listModel } from "./listModel";
+import TeamOverview, { teamNote } from "./TeamOverview";
+import { button, flush } from "./test/helpers";
 
 const node = (role: string) => ({ role, state: "working" as const, since_s: 60, agent: "claude" as const, parent: null, group: null });
 const show = async (map: TeamMap, over: Partial<Parameters<typeof TeamOverview>[0]> = {}) => {
-  const props = { team: "shop", map, waiting: [], onSelectAgent: vi.fn(), onSeeAll: vi.fn(), onReview: vi.fn(), onRefresh: vi.fn(), onOpenFixes: vi.fn(), ...over };
+  const props = { team: "shop", map, model: listModel(map, over.waiting ?? [], [], {}), findings: null, waiting: [], onSelectAgent: vi.fn(), onMessage: vi.fn(),
+    onFindings: vi.fn(), onNewTask: vi.fn(), onOtherApps: vi.fn(), onSeeAll: vi.fn(), onReview: vi.fn(), onRefresh: vi.fn(), onOpenFixes: vi.fn(), ...over };
   render(<TeamOverview {...props} />);
   await flush();
   return props;
@@ -33,26 +30,25 @@ beforeEach(() => {
   b.setSetting.mockResolvedValue(SETTINGS(false));
   b.runFound.mockResolvedValue({ ok: true });
   b.teamTask.mockResolvedValue({ task: "Add retry with backoff" });
-  stage.shown = true;
+  b.teamTimeline.mockResolvedValue({ roles: [], handovers: [] });
+  b.agentWork.mockResolvedValue({ task: null, part: null, summary: "I found four problems.", finished_at: "14:31" });
+  localStorage.clear();
 });
 
 test("the header: the task, the agents, and the token bar with Change…", async () => {
   await show(MAP({ panes: [pane("a"), pane("b")], running_min: 90, spend: { tokens: 1_200_000, waste_share: 0.1 },
     budget: { limit: 2_000_000, allowed: 2_000_000, used: 1_200_000, at_limit: "pause", agents: [] } }));
-  expect(screen.getByRole("heading", { name: "Team overview" })).toBeInTheDocument();
-  expect(screen.getByText("Add retry with backoff.").tagName).toBe("B");
-  expect(screen.getByRole("heading", { name: "Team overview" }).nextElementSibling!.textContent).toMatch(/^Task: Add retry with backoff\. 2 agents, running since \d\d:\d\d$/);
+  expect(screen.getByRole("heading", { level: 2, name: "Add retry with backoff" }).nextElementSibling!.textContent).toMatch(/^Team overview\. 2 agents, running since \d\d:\d\d$/);
   expect(screen.getByRole("img", { name: "60% of today’s limit used" })).toBeInTheDocument();
   expect(screen.getByText("1.2M of 2M tokens today")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Change…" }));
   expect(screen.getByTestId("limits-sheet")).toBeInTheDocument();
-  expect(screen.getByTestId("timeline")).toBeInTheDocument();
 });
 
 test("a task that ends with a full stop gets no second one (bug 52)", async () => {
   b.teamTask.mockResolvedValue({ task: "Work on its own branch." });
   await show(MAP({ panes: [pane("a")] }));
-  expect(screen.getByRole("heading", { name: "Team overview" }).nextElementSibling!.textContent).toBe("Task: Work on its own branch. 1 agent");
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Work on its own branch.");
 });
 
 test("a team with no brief leaves the task line out", async () => {
@@ -105,7 +101,7 @@ test("started at: the brain's start time, not now minus whole minutes", async ()
   vi.setSystemTime(new Date(2026, 10, 29, 15, 48, 10)); // 1 min 20 s later: now minus 1 whole minute reads 15:47
   try {
     await show(MAP({ panes: [pane("a")], running_min: 1, started_ms: started }));
-    expect(screen.getByRole("heading", { name: "Team overview" }).nextElementSibling!.textContent).toMatch(/started at 15:46$/);
+    expect(screen.getByRole("heading", { level: 2 }).nextElementSibling!.textContent).toMatch(/started at 15:46$/);
   } finally { vi.useRealTimers(); }
 });
 
@@ -148,19 +144,130 @@ test("a herdr team not handed over yet can be", async () => {
   expect(props.onRefresh).toHaveBeenCalled();
 });
 
-test("a musician on the stage selects its agent; the stage can be hidden and shown", async () => {
+test("an agent in the view selects it; the stage and its keys are gone", async () => {
+  const at = new Date(new Date().setHours(0, 0, 1, 0)).toISOString();
+  b.teamTimeline.mockResolvedValue({ roles: ["a", "b"].map((role) => ({ role, step: 1, spans: [{ from: at, to: null, state: "busy" }] })), handovers: [] });
   const props = await show(MAP({ panes: [pane("a"), pane("b")], nodes: [node("a"), node("b")] }));
-  fireEvent.click(screen.getByRole("button", { name: "musician b" }));
+  fireEvent.click(screen.getByRole("button", { name: /^b, working/ }));
   expect(props.onSelectAgent).toHaveBeenCalledWith("b");
-  fireEvent.click(screen.getByRole("button", { name: "Hide the stage" }));
-  expect(stage.setShown).toHaveBeenCalledWith(false);
+  expect(screen.queryByRole("group", { name: /^The band/ })).toBeNull();
+  expect(screen.queryByText(/the stage/i)).toBeNull();
+});
+
+const TWO = [pane("builder", { state: "idle" }), pane("reviewer", { state: "idle" })];
+const ORDER = [".overview-head", ".overview-note", ".result", ".findings-line", ".overview-view", ".overview-did", ".overview-others"];
+/** The parts of the page, as they stand in it. */
+const parts = () => [...document.querySelector(".overview")!.children].map((x) => ORDER.find((c) => x.matches(c)));
+
+test("the order: header, note, findings line, the view, what Assieme did, other teams", async () => {
+  const props = await show(MAP({ panes: [pane("builder"), TWO[1]] }), { findings: { findings: FOUR, files_changed: false }, waiting: [waitingFor("docs-writer", 3, "website")] });
+  expect(parts()).toEqual([".overview-head", ".overview-note", ".findings-line", ".overview-view", ".overview-did", ".overview-others"]);
+  expect(screen.getByText("4 findings · 2 high priority")).toBeInTheDocument();
+  fireEvent.click(button("View all findings ›"));
+  expect(props.onFindings).toHaveBeenCalled();
+});
+
+test("a finished team shows its result card, and no note or findings line", async () => {
+  const props = await show(MAP({ panes: TWO }), { findings: { findings: FOUR, files_changed: false } });
+  expect(parts()).toEqual([".overview-head", ".result", ".overview-view", ".overview-did"]);
+  expect(screen.queryByText("Every agent making progress")).toBeNull(); // they have finished
+  fireEvent.click(button("View all findings"));
+  expect(props.onFindings).toHaveBeenCalled();
+});
+
+test("a finished team without findings opens the agent whose words it shows; with changes it reviews them", async () => {
+  const props = await show(MAP({ panes: TWO }), { findings: { findings: [], files_changed: false } });
+  fireEvent.click(button(/’s terminal$/));
+  expect(props.onSelectAgent).toHaveBeenCalledWith("builder");
   cleanup();
-  stage.shown = false;
-  await show(MAP({ panes: [pane("a")], nodes: [node("a")] }));
-  expect(screen.queryByTestId("band")).toBeNull();
-  expect(screen.getByText("The stage is hidden")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Show the stage" }));
-  expect(stage.setShown).toHaveBeenCalledWith(true);
+  const { onReview } = await show(MAP({ panes: TWO }), { findings: { findings: [], files_changed: true }, waiting: [waitingFor("builder", 2)] });
+  fireEvent.click(button("Review changes"));
+  expect(onReview).toHaveBeenCalledWith("shop", "builder");
+});
+
+test("Score is the default; Flow stays chosen after a remount and for another team; each has its tooltip", async () => {
+  const map = MAP({ panes: [pane("a")] });
+  await show(map);
+  const seg = (name: string) => screen.getByRole("radio", { name });
+  expect(seg("Score")).toBeChecked();
+  expect(screen.getByText("Today, agent by agent")).toBeInTheDocument();
+  expect(within(seg("Score")).getByTitle("Each agent over time")).toBeInTheDocument();
+  expect(within(seg("Flow")).getByTitle("How work moves between agents")).toBeInTheDocument();
+  fireEvent.click(seg("Flow"));
+  expect(screen.getByText("How work moves through the team")).toBeInTheDocument();
+  expect(localStorage.getItem("assieme.overviewView")).toBe("flow");
+  cleanup();
+  await show({ ...map, team: "other" }, { team: "other" });
+  expect(seg("Flow")).toBeChecked();
+  act(() => { // chosen in another window
+    localStorage.removeItem("assieme.overviewView");
+    window.dispatchEvent(new StorageEvent("storage", { key: "assieme.overviewView" }));
+  });
+  expect(seg("Score")).toBeChecked();
+});
+
+test("the view keeps focus on its control when it changes", async () => {
+  await show(MAP({ panes: [pane("a")] }));
+  screen.getByRole("radio", { name: "Score" }).focus();
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Flow" }));
+});
+
+test("+ New instruction sits on the token line, also without a token limit, and never on a team Assieme only watches", async () => {
+  const props = await show(MAP({ panes: [pane("a")] }));
+  expect(button("+ New instruction").closest(".overview-limit")).not.toBeNull();
+  fireEvent.click(button("+ New instruction"));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Add a Board task…/ }));
+  expect(props.onNewTask).toHaveBeenCalled();
+  cleanup();
+  await show(MAP({ panes: [pane("a")], budget: { limit: 2_000_000, allowed: 2_000_000, used: 1_200_000, at_limit: "pause", agents: [] } }));
+  expect(button("+ New instruction").closest(".overview-limit")).toBe(button("Change…").closest(".overview-limit"));
+  cleanup();
+  await show(MAP({ found: true, run_by_assieme: false, panes: [pane("a")] }));
+  expect(screen.queryByRole("button", { name: "+ New instruction" })).toBeNull();
+});
+
+const note = (panes: TeamMap["panes"], over: Partial<TeamMap> = {}, ...rest: [Parameters<typeof listModel>[1]?, Parameters<typeof listModel>[2]?]) => {
+  const map = MAP({ panes, ...over });
+  return teamNote(map, listModel(map, rest[0] ?? [], rest[1] ?? [], {}));
+};
+const asks = (role: string, since_s: number) => pane(role, { state: "asking", since_s, fix: Q("Flag or main?") });
+const done = (role: string) => pane(role, { state: "idle" });
+
+test("the note: a question, with what the others do", () => {
+  expect(note([asks("planner", 720), pane("builder-1"), pane("builder-3"), pane("reviewer"), done("builder-2"), done("tester")])).toEqual({
+    title: "planner is waiting for your answer", detail: "Its question: flag or main? 3 agents are working and 2 have finished.",
+    key: { label: "Answer planner", role: "planner" } });
+  expect(note([asks("planner", 720), pane("a")]).detail).toBe("Its question: flag or main? 1 agent is working.");
+  expect(note([asks("planner", 720), done("a")]).detail).toBe("Its question: flag or main? 1 has finished.");
+  expect(note([pane("planner", { state: "asking" })]).detail).toBe("");
+});
+
+test("the note: several agents need you, one does without a question, none does", () => {
+  expect(note([asks("builder", 60), pane("planner", { state: "stuck", since_s: 720, detail: "Same test failed 4 times" }), pane("a")])).toEqual({
+    title: "2 agents need you", detail: "Same test failed 4 times.", key: { label: "Open planner", role: "planner" } });
+  expect(note([pane("builder", { state: "idle", paused_by_fix: true }), pane("a")])).toEqual({
+    title: "builder needs you", detail: "Paused: Assieme’s fix didn’t work.", key: { label: "Open builder", role: "builder" } });
+  expect(note([pane("a"), pane("b"), pane("c"), done("d"), done("e")])).toEqual({ title: "3 agents are working", detail: "2 have finished.", key: null });
+  expect(note([pane("a"), done("b")])).toEqual({ title: "1 agent is working", detail: "1 has finished.", key: null });
+  expect(note([pane("a")]).detail).toBe("");
+});
+
+test("the note: agents held at a limit are not said to work", () => {
+  expect(note([pane("a", { state: "at-limit" }), done("b")])).toEqual({ title: "No agent needs you", detail: "1 waiting for a limit", key: null });
+});
+
+test("the note's key opens its agent; no note while the team starts or its machine can't be reached", async () => {
+  const props = await show(MAP({ panes: [asks("planner", 720), pane("a")] }));
+  fireEvent.click(button("Answer planner"));
+  expect(props.onMessage).toHaveBeenCalledWith("planner");
+  cleanup();
+  const early = MAP({ panes: [] });
+  await show(early, { starting: true, model: listModel(early, [], [starting([{ role: "a", state: "starting" }])], {}) });
+  expect(document.querySelector(".overview-note")).toBeNull();
+  cleanup();
+  await show(MAP({ panes: [pane("a")], unreachable: "gpu-box can’t be reached" as unknown as TeamMap["unreachable"] }));
+  expect(document.querySelector(".overview-note")).toBeNull();
 });
 
 test("other teams' work to review sits at the bottom, only when there is some", async () => {

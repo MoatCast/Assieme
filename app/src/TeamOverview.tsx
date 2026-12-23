@@ -1,15 +1,19 @@
 // Team overview (Paper "Main window": team overview, team starting, first team, all quiet with the one-time notice):
-// the task and the day's tokens, the stage as the team map, what Assieme did today, then "Today, agent by agent".
-import { useEffect, useState } from "react";
-import { getSettings, runFound, setSetting, teamTask, type ReviewWaiting, type TeamMap } from "./bridge";
+// the task and the day's tokens, how the team is doing or its result, the findings, Score or Flow, then what Assieme did
+// today (Paper "Findings (issue 3)", frames 1, 3, 4).
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { getSettings, runFound, setSetting, teamTask, type FindingsData, type ReviewWaiting, type TeamMap } from "./bridge";
 import DailyLimits, { earlyWarning } from "./DailyLimits";
 import FixRow from "./FixRow";
+import Flow from "./Flow";
 import { dayKey, sentence, tokens } from "./format";
-import { useMusicianMode } from "./musicianMode";
-import Stage, { useStageShown } from "./Stage";
-import TodayTimeline from "./TeamMap";
+import { isGroup, teamFinished, type ListModel, type Row } from "./listModel";
+import NewInstruction from "./NewInstruction";
+import ResultCard, { FindingsLine } from "./ResultCard";
+import Score from "./Score";
+import { useTimeline } from "./TeamMap";
 import { withAgent } from "./Activity";
-import { AssiemeBadge, Key, StatusMark, TextAction } from "./ui";
+import { AssiemeBadge, Key, Segmented, StatusMark, TextAction, withCode } from "./ui";
 import "./TeamOverview.css";
 import { clock, plural } from "./format";
 
@@ -23,16 +27,102 @@ function since(map: TeamMap, starting: boolean, now = new Date()) {
   return map.running_min >= 60 ? `running since ${at}` : `started at ${at}`;
 }
 
-export default function TeamOverview({ team, map, waiting, starting = false, selected = null, onSelectAgent, onOpenGroup, onSeeAll, onReview,
-  onRefresh, onOpenFixes }: {
+const flat = (items: ListModel["working"]): Row[] => items.flatMap((x) => (isGroup(x) ? x.rows : [x]));
+
+/** How the team is doing, in one title and one line; the key opens the agent that waits longest for the person. */
+export function teamNote(map: TeamMap, model: ListModel): { title: string; detail: string; key: { label: string; role: string } | null } {
+  const working = flat(model.working).filter((r) => r.pose === "working").length; // not the ones that rest or wait for a limit
+  const done = flat(model.done).filter((r) => r.pose !== "exited").length;
+  const busy = `${plural(working, "agent")} ${working === 1 ? "is" : "are"} working`;
+  const finished = `${done} ${done === 1 ? "has" : "have"} finished`;
+  const first = model.needs[0];
+  if (!first) return working ? { title: busy, detail: done ? `${finished}.` : "", key: null } : { title: model.verdict, detail: model.counts, key: null };
+  const { role, line } = first;
+  if (model.needs.length > 1) return { title: `${model.needs.length} agents need you`, detail: sentence(line), key: { label: `Open ${role}`, role } };
+  const asks = map.panes.some((p) => p.role === role && p.state === "asking") && /^Asking(: | you$)/.test(line);
+  if (!asks) return { title: `${role} needs you`, detail: sentence(line), key: { label: `Open ${role}`, role } };
+  const others = [working && busy, done && finished].filter(Boolean).join(" and ");
+  return {
+    title: `${role} is waiting for your answer`,
+    detail: [line.startsWith("Asking: ") && `Its question: ${sentence(line.slice(8))}`, others && `${others}.`].filter(Boolean).join(" "),
+    key: { label: `${map.found && !map.run_by_assieme ? "Open" : "Answer"} ${role}`, role }, // one Assieme only watches is answered in its own terminal
+  };
+}
+
+/** Score or Flow: one choice for every team, kept like the musicians' setting (musicianMode.ts). */
+const VIEW_KEY = "assieme.overviewView";
+const CHANGED = "assieme-overview-view"; // this window: the storage event only reaches the other windows
+type View = "score" | "flow";
+const VIEWS = [{ value: "score" as View, name: "Score", tip: "Each agent over time" }, { value: "flow" as View, name: "Flow", tip: "How work moves between agents" }];
+
+function savedView(): View {
+  try {
+    return localStorage.getItem(VIEW_KEY) === "flow" ? "flow" : "score";
+  } catch {
+    return "score";
+  }
+}
+
+function useView(): [View, (v: View) => void] {
+  const [view, setView] = useState(savedView);
+  useEffect(() => {
+    const follow = () => setView(savedView());
+    const fromOther = (e: StorageEvent) => (e.key === VIEW_KEY || e.key === null) && follow();
+    window.addEventListener(CHANGED, follow);
+    window.addEventListener("storage", fromOther);
+    return () => {
+      window.removeEventListener(CHANGED, follow);
+      window.removeEventListener("storage", fromOther);
+    };
+  }, []);
+  return [view, (v) => {
+    try {
+      if (v === "score") localStorage.removeItem(VIEW_KEY);
+      else localStorage.setItem(VIEW_KEY, v);
+      window.dispatchEvent(new Event(CHANGED));
+    } catch {
+      setView(v); // storage refused: the choice lasts until the screen closes
+    }
+  }];
+}
+
+/** The team over the day, as Score or Flow, from one reading of the timeline. */
+function TeamView({ team, map, model, findings, onSelect }: {
+  team: string; map: TeamMap; model: ListModel; findings: FindingsData | null; onSelect: (role: string) => void;
+}) {
+  const [view, setView] = useView();
+  const day = useTimeline(team, map);
+  // The control sits in the view it changes: focus follows it into the next one.
+  const box = useRef<HTMLDivElement>(null);
+  const moved = useRef(false);
+  useLayoutEffect(() => {
+    if (moved.current) box.current?.querySelector<HTMLElement>(`[data-value="${view}"]`)?.focus();
+    moved.current = false;
+  }, [view]);
+  const props = {
+    team, map, ...day, finished: teamFinished(model), onSelect,
+    switcher: <Segmented size="sm" label="View" value={view} onChange={(v) => { moved.current = v !== view; setView(v); }}
+      options={VIEWS.map((v) => ({ value: v.value, label: <span title={v.tip}>{v.name}</span> }))} />,
+  };
+  return <div className="overview-view" ref={box}>{view === "flow" ? <Flow key={team} {...props} /> : <Score key={team} {...props} findings={findings?.findings ?? []} />}</div>;
+}
+
+export default function TeamOverview({ team, map, model, findings, waiting, starting = false, onSelectAgent, onMessage, onFindings, onNewTask, onOtherApps,
+  onSeeAll, onReview, onRefresh, onOpenFixes }: {
   team: string;
   map: TeamMap;
+  model: ListModel;
+  /** null while unknown. */
+  findings: FindingsData | null;
   waiting: ReviewWaiting[];
   /** Every agent still starting (Paper "team starting"). */
   starting?: boolean;
-  selected?: string | null;
   onSelectAgent: (role: string) => void;
-  onOpenGroup?: (group: string) => void;
+  /** Open an agent with typing in its "Tell …" field, or at its question. */
+  onMessage: (role: string) => void;
+  onFindings: () => void;
+  onNewTask: () => void;
+  onOtherApps: () => void;
   onSeeAll: () => void;
   onReview: (team: string, role: string) => void;
   onRefresh: () => void;
@@ -42,8 +132,6 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
   const [limits, setLimits] = useState(false);
   const [task, setTask] = useState<string | null>(null);
   const [fixesOn, setFixesOn] = useState(true);
-  const [stageShown, setStageShown] = useStageShown();
-  const mode = useMusicianMode();
 
   useEffect(() => {
     let stopped = false;
@@ -75,13 +163,12 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
   const others = waiting.filter((w) => w.team !== team);
   const otherTeams = [...new Set(others.map((w) => w.team))];
   const watchOnly = map.found && !map.run_by_assieme;
-  const stage = mode !== "off" && !map.unreachable && map.nodes.length > 0;
+  const finished = teamFinished(model);
+  const note = finished || starting || model.stale ? null : teamNote(map, model); // away: how it is doing isn't known
   const quietSoFar = !starting && !fixes.length;
   // Paper "all quiet": nobody waits on you and nobody is stuck, so the checks can all say yes. The brain's needs-you
   // (asking, stuck, waiting, or paused after a fix), and an agent held at a limit isn't making progress either.
   const allQuiet = !live.some((p) => ["asking", "stuck", "waiting", "at-limit"].includes(p.state) || p.paused_by_fix || p.asks_fix);
-  const lines = starting ? Object.fromEntries(map.nodes.map((n) => [n.role, "Starting…"]))
-    : quietSoFar && live.some((p) => p.detail) ? Object.fromEntries(live.map((p) => [p.role, p.detail])) : undefined;
   const heading = fixed || checking
     ? `What Assieme did today: ${[fixed && `${fixed} fixed`, checking && `${checking} checking`].filter(Boolean).join(", ")}`
     : "What Assieme did today";
@@ -106,11 +193,11 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
       )}
       <div className="overview-head">
         <div className="overview-title">
-          <h2>Team overview</h2>
-          <p>{task && <>Task: <b>{sentence(task)}</b> </>}{[plural(starting ? map.nodes.length : live.length, "agent"), since(map, starting)].filter(Boolean).join(", ")}</p>
+          <h2 title={task ?? undefined}>{task ?? "Team overview"}</h2>
+          <p>{task && "Team overview. "}{[plural(starting ? map.nodes.length : live.length, "agent"), since(map, starting)].filter(Boolean).join(", ")}</p>
           {starting && !fixes.length && <p className="overview-quiet">No problems yet</p>}
-          {budget && (
-            <div className="overview-limit">
+          <div className="overview-limit">
+            {budget && <>
               {cap ? (
                 <>
                   <i className="limit-bar" role="img" aria-label={`${Math.min(100, Math.round((100 * budget.used) / cap))}% of today’s limit used`}>
@@ -120,19 +207,23 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
                 </>
               ) : map.spend ? <span>{tokens(map.spend.tokens)} tokens today</span> : null}
               <button type="button" className="overview-change" onClick={() => setLimits(true)}>Change…</button>
-            </div>
-          )}
+            </>}
+            <NewInstruction team={team} map={map} model={model} onMessage={onMessage} onNewTask={onNewTask} onOtherApps={onOtherApps} />
+          </div>
           {budget && team && earlyWarning(team, budget.used, cap, budget.warn_at) && <p className="overview-warning">{earlyWarning(team, budget.used, cap, budget.warn_at)}</p>}
         </div>
-        {stage && stageShown && <Key size="sm" className="stage-hide" onClick={() => setStageShown(false)}>Hide the stage</Key>}
       </div>
-      {stage && stageShown && (
-        <Stage team={team} nodes={map.nodes} edges={map.edges} groups={map.groups} selected={selected}
-          checking={map.done.filter((r) => r.outcome === "checking" && r.agent).map((r) => r.agent!)} onSelect={onSelectAgent} onOpenGroup={onOpenGroup} />
+      {note && (
+        <div className="overview-note">
+          <div className="grow"><h3>{note.title}</h3>{note.detail && <p>{withCode(note.detail)}</p>}</div>
+          {note.key && <Key kind="primary" onClick={() => onMessage(note.key!.role)}>{note.key.label}</Key>}
+        </div>
       )}
-      {stage && !stageShown && (
-        <div className="stage-shown-bar"><span>The stage is hidden</span><TextAction onClick={() => setStageShown(true)}>Show the stage</TextAction></div>
-      )}
+      {finished
+        ? <ResultCard team={team} map={map} model={model} data={findings} waiting={waiting} onFindings={onFindings}
+            onReview={(role) => onReview(team, role)} onTerminal={onSelectAgent} />
+        : findings && <FindingsLine all={findings.findings} onOpen={onFindings} />}
+      {map.panes.length > 0 && <TeamView team={team} map={map} model={model} findings={findings} onSelect={onSelectAgent} />}
       <section className="overview-did" data-testid="assieme-today" aria-label="What Assieme did today">
         <div className="overview-did-head">
           <AssiemeBadge />
@@ -151,7 +242,7 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
               lists what it did here. If a fix doesn’t work, Assieme pauses the agent and asks you.</p>
           </>
         )}
-        {quietSoFar && allQuiet && !watchOnly && live.length > 0 && (
+        {quietSoFar && allQuiet && !finished && !watchOnly && live.length > 0 && (
           <div className="overview-watching">
             <span className="watching-head"><AssiemeBadge /> Watching {plural(live.length, "agent")}</span>
             <span className="watching-checks">
@@ -162,15 +253,12 @@ export default function TeamOverview({ team, map, waiting, starting = false, sel
           </div>
         )}
       </section>
-      <div className="overview-lower">
-        <TodayTimeline team={team} map={map} lines={lines} />
-        {others.length > 0 && (
-          <div className="overview-others">
-            <span className="grow">Ready to review in other teams: <code>{otherTeams[0]}</code>{otherTeams.length > 1 && ` and ${plural(otherTeams.length - 1, "other")}`}, {plural(others.reduce((n, w) => n + w.ahead, 0), "change")}</span>
-            <TextAction onClick={() => onReview(others[0].team, others[0].role)}>Review ›</TextAction>
-          </div>
-        )}
-      </div>
+      {others.length > 0 && (
+        <div className="overview-others">
+          <span className="grow">Ready to review in other teams: <code>{otherTeams[0]}</code>{otherTeams.length > 1 && ` and ${plural(otherTeams.length - 1, "other")}`}, {plural(others.reduce((n, w) => n + w.ahead, 0), "change")}</span>
+          <TextAction onClick={() => onReview(others[0].team, others[0].role)}>Review ›</TextAction>
+        </div>
+      )}
       {limits && budget && <DailyLimits team={team} budget={budget} onClose={() => { setLimits(false); onRefresh(); }} />}
     </div>
   );
