@@ -684,7 +684,7 @@ impl Review {
             ("review.unsaved", h(|r, p| r.unsaved_view(&p.team, &p.role))),
             ("review.undo", h(|r, p| r.undo(&p.id))),
             ("review.discard", h(|r, p| r.discard(&p.team, &p.role, &p.tip))),
-            ("review.pull_request", h(|r, p| r.pull_request(&p.team, &p.role, p.include_saved))),
+            ("review.pull_request", h(|r, p| r.pull_request(&p.team, &p.role, &p.tip, p.include_saved))),
             (
                 "review.ask",
                 h(|r, p| if p.conflicts { r.resolve(&p.team, &p.role) } else { r.ask(&p.team, &p.role, &p.text) }),

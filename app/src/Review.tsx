@@ -234,7 +234,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const saved = data.saved ?? [];
   const pullRequest = () => act(async () => {
     setDialog(null); // a refusal shows on the review
-    const pr = await reviewPullRequest(team, role, saved.length > 0);
+    const pr = await reviewPullRequest(team, role, data.tip, saved.length > 0);
     if (pr.url) await openLink(pr.url);
     const also = pr.base_pushed ? ` ${pr.base_pushed} was not on origin, so it was pushed too.` : "";
     setSent((pr.url ? `The pull request is open: ${pr.url}` : pr.detail ?? "") + also);

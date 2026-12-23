@@ -307,7 +307,7 @@ test("a pull request that would publish the person's saved edits names them and 
   expect(b.reviewPullRequest).not.toHaveBeenCalled();
   await menu("Open pull request");
   await click("Open pull request");
-  expect(b.reviewPullRequest).toHaveBeenCalledWith("shop", "builder-1", true);
+  expect(b.reviewPullRequest).toHaveBeenCalledWith("shop", "builder-1", "abc", true);
   expect(b.openLink).toHaveBeenCalledWith("https://example.test/pull/7");
   expect(screen.queryByRole("dialog")).toBeNull();
 });

@@ -635,15 +635,20 @@ impl Remotes {
         crate::team::status(&self.rt, Some(name)).is_ok_and(|rows| rows.iter().any(|r| r["team"] == name))
     }
 
-    /// One name across every machine: a team is found by its name.
-    fn team_name(&self, params: &Map<String, Value>) -> String {
+    /// One name across every machine: a team is found by its name. `here`: it starts on this Mac.
+    fn team_name(&self, params: &Map<String, Value>, here: bool) -> String {
         let live = crate::team::status(&self.rt, None).unwrap_or_default();
+        let project = params.get("project").and_then(Value::as_str).filter(|p| !p.is_empty()).unwrap_or("team");
         let mut taken: BTreeSet<String> = self.teams().into_keys().collect();
         taken.extend(live.iter().filter(|r| r["state"] == "live").filter_map(|r| r["team"].as_str().map(String::from)));
-        crate::newteam::team_name(
-            params.get("project").and_then(Value::as_str).filter(|p| !p.is_empty()).unwrap_or("team"),
-            &taken,
-        )
+        if here {
+            // another machine checks its own saved teams when it starts the team
+            taken.extend(crate::newteam::saved_elsewhere(
+                &crate::newteam::teams_dir(),
+                &crate::quiet::expanduser(project),
+            ));
+        }
+        crate::newteam::team_name(project, &taken)
     }
 
     fn routed(&self, name: &'static str, inner: Handler) -> Handler {
@@ -654,13 +659,13 @@ impl Remotes {
             let unnamed = name == "team.start" && !p.get("name").is_some_and(is_set);
             let Some(m) = machine else {
                 if unnamed && !me.teams().is_empty() {
-                    p.insert("name".into(), json!(me.team_name(&p)));
+                    p.insert("name".into(), json!(me.team_name(&p, true)));
                 }
                 return inner(Value::Object(p), call);
             };
             if name == "team.start" {
                 if unnamed {
-                    p.insert("name".into(), json!(me.team_name(&p)));
+                    p.insert("name".into(), json!(me.team_name(&p, false)));
                 }
                 me.state().starts.insert(m.clone()); // its progress shows from that brain's records
             }

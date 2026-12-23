@@ -78,6 +78,41 @@ fn a_waiting_agent_removed_from_the_team_never_starts_and_a_stopped_team_starts_
     assert!(waiting(&folder).is_empty());
 }
 
+/// A late agent is briefed like the ones that started with the team: the team's rules, and the task when it leads.
+#[test]
+fn a_waiting_lead_gets_the_team_rules_and_the_task_when_it_starts() {
+    let k = kit_with("", &[], &["claude", "codex"]);
+    let sock = k.t.0.join("core.sock");
+    let core = crate::testkit::FakeCore::start(&sock, answers(vec![]));
+    let starter = Starter::new(Runtime::new("t", Some(sock)), k.teams.clone(), Box::new(BTreeSet::new));
+    let roles = [
+        json!({"name": "lead", "agent": "codex", "job": "plans", "brief": "Plan.", "wait_for": {"kind": "signin", "agent": "codex"}}),
+        json!({"name": "builder", "agent": "claude", "job": "builds", "brief": "Build.", "parent": "lead"}),
+    ];
+    let project = k.t.0.join("proj");
+    starter.start(project.to_str().unwrap(), "Ship the export", &roles, &json!({}), Some("crew"), None, &[]).unwrap();
+    let card = &assieme_brain::tasks::board("crew")["cards"][0];
+    assert_eq!(
+        (&card["title"], &card["role"]),
+        (&json!("Ship the export"), &json!("lead")),
+        "its task's card is its own"
+    );
+    for _ in 0..200 {
+        if starter.records().iter().any(|r| r["team"] == "crew" && r["done"] == true) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let running = json!({"address": "t1", "state": "live", "status": {"state": "idle"},
+        "labels": {"assieme.team": "crew", "assieme.role": "builder", "assieme.briefed": "1"}});
+    core.answer("terminal.list", json!({"terminals": [running]}));
+    let before = core.calls("terminal.send").len();
+    assert_eq!(starter.start_waiting(&|_, _| true), ["crew/lead"]);
+    let sent = core.calls("terminal.send")[before..].iter().map(Value::to_string).collect::<String>();
+    assert!(sent.contains("## Team practices"), "{sent}");
+    assert!(sent.contains("Ship the export"), "{sent}");
+}
+
 /// team.start saves a waiting agent with the team but starts only the others; its row says what it waits for.
 #[test]
 fn team_start_keeps_a_waiting_agent_for_later() {

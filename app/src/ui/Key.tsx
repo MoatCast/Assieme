@@ -26,8 +26,8 @@ export type Ask = "question" | "permission" | "sandbox" | "assieme";
 /** Answers to an agent's question, Assieme's own card, or a permission or sandbox request ("Allow once", "Don't allow",
  *  as the screen passes them). Every answer is a brown key with equal weight unless `recommended` names one, which turns
  *  ivory (the agent's own recommendation, or the next step Assieme recommends). For a `question` each key shows its
- *  number and pressing 1, 2… answers at once, unless the person is typing somewhere; `keys={false}` when another
- *  question on screen owns the digits. */
+ *  number and pressing 1, 2… answers at once, unless the person is typing somewhere; `keys={false}` (and no
+ *  numbers) when another question on screen owns the digits. */
 export function AnswerKeys({ answers, onAnswer, disabled = false, keys = true, ask = "question", recommended }: {
   answers: string[];
   onAnswer: (index: number) => void;
@@ -38,9 +38,9 @@ export function AnswerKeys({ answers, onAnswer, disabled = false, keys = true, a
   recommended?: number;
 }) {
   const own = useRef<HTMLSpanElement>(null);
-  const numbered = ask === "question";
+  const numbered = keys && ask === "question";
   useEffect(() => {
-    if (!numbered || !keys || disabled) return;
+    if (!numbered || disabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
       // A sheet, panel or menu open over the question owns the keyboard.
@@ -57,7 +57,7 @@ export function AnswerKeys({ answers, onAnswer, disabled = false, keys = true, a
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [answers.length, onAnswer, disabled, keys, numbered]);
+  }, [answers.length, onAnswer, disabled, numbered]);
   return (
     <span ref={own} className="ui-answers-keys">
       {answers.map((a, i) => (

@@ -109,6 +109,7 @@ impl Starter {
             .filter(|n| !joining || name != Some(*n))
             .map(String::from)
             .collect();
+        let elsewhere = saved_elsewhere(&self.teams, project);
         // held only for bookkeeping: the caller's git work must not block records()
         let mut st = lock(&self.recs);
         let open: Vec<Value> = st.0.iter().map(|r| lock(r).clone()).filter(|r| r["done"] == false).collect();
@@ -136,7 +137,12 @@ impl Starter {
         if let Some(n) = name.filter(|n| taken.contains(*n)) {
             return Err(NewTeamError::new("start", format!("{n} is still running.")));
         }
-        let chosen = name.map_or_else(|| team_name(project, &taken), String::from);
+        // a schedule keeps its team when it moves to another project
+        if let Some(n) = name.filter(|n| elsewhere.contains(*n) && !sched.contains(*n)) {
+            let of = self.project_of(n).unwrap_or_default();
+            return Err(NewTeamError::new("name", format!("{n} is the saved team of {of}. Choose another name.")));
+        }
+        let chosen = name.map_or_else(|| team_name(project, &(&taken | &elsewhere)), String::from);
         st.1.insert(project.into(), chosen.clone());
         Ok(chosen)
     }
@@ -211,8 +217,10 @@ impl Starter {
             // a new team without a task waits for one: an earlier team of this name must not hand it its old goal
             crate::brief::save(&name, Some(""), None)?;
         } else {
-            // the lead moves its task's card on the Board; without one it had no card to move (L8)
-            let lead = tm.roles.iter().find(|r| r.parent.is_none()).map(|r| r.name.as_str());
+            // the lead moves its task's card on the Board; without one it had no card to move (L8). One that waits for
+            // a sign-in is not in `tm`.
+            let lead = roles.iter().find(|r| str_of(r, "parent").is_none_or(str::is_empty));
+            let lead = lead.and_then(|r| str_of(r, "name"));
             let _ = crate::tasks::add_once(&name, task.trim(), lead);
         }
         let rec = record(&name, &project, &tm.roles.iter().map(|r| r.name.as_str()).collect::<Vec<_>>());

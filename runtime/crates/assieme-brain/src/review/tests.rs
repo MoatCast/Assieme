@@ -777,9 +777,10 @@ fn a_pull_request_pushes_the_starting_branch_when_origin_lacks_it() {
     let two = worktree::ensure(&tm, &role).unwrap();
     commit(Path::new(&two), "b", "b\n");
     commit(&w.project, "later", "not for others yet\n");
+    let branch = format!("assieme/{}/two", w.team);
     // gh answers by how it is signed in on this Mac; what reached origin does not depend on it
     let sent = || {
-        let _ = w.review.pull_request(&w.team, "two", false);
+        let _ = w.review.pull_request(&w.team, "two", &tip(w.project.to_str().unwrap(), &branch), false);
         let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
         serde_json::from_str::<Value>(logged.lines().last().unwrap()).unwrap()["reason"].clone()
     };
@@ -788,6 +789,14 @@ fn a_pull_request_pushes_the_starting_branch_when_origin_lacks_it() {
     assert_eq!(sh(&origin, &["show", &format!("assieme/{}/two:b", w.team)]), "b");
     assert_eq!(sent(), format!("Pushed assieme/{}/two to origin.", w.team), "feature is there now");
     assert_eq!(sh(&origin, &["rev-parse", "feature"]), at);
+
+    // a commit made since the person looked is not published
+    let seen = tip(w.project.to_str().unwrap(), &branch);
+    commit(Path::new(&two), "unseen", "not reviewed\n");
+    let e = w.review.pull_request(&w.team, "two", &seen, false).unwrap_err();
+    assert_eq!(e.message, "two added commits since you looked. Look again first.");
+    assert!(w.review.pull_request(&w.team, "two", "", false).is_err(), "an assistant says which commit it showed");
+    assert_eq!(sh(&origin, &["rev-parse", &branch]), seen);
 }
 
 /// The agent's branch starts from edits the person saved for the team but never committed: they are published only once
@@ -802,10 +811,11 @@ fn a_pull_request_with_the_persons_saved_edits_asks_first() {
     let saved = json!(["README", "gone", "new"]);
     assert_eq!(w.review.get(&w.team, "dev", false, false).unwrap()["saved"], saved);
     let there = || sh(&origin, &["for-each-ref", "--format=%(refname:short)"]);
-    let e = w.review.pull_request(&w.team, "dev", false).unwrap_err();
+    let seen = sh(&w.dev, &["rev-parse", "HEAD"]);
+    let e = w.review.pull_request(&w.team, "dev", &seen, false).unwrap_err();
     assert!(e.message.contains("README, gone and new"), "{}", e.message);
     assert_eq!(there(), "main", "nothing was pushed");
-    let _ = w.review.pull_request(&w.team, "dev", true);
+    let _ = w.review.pull_request(&w.team, "dev", &seen, true);
     assert!(there().contains("/dev"), "{}", there());
 }
 

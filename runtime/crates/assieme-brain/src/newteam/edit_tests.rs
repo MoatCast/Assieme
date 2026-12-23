@@ -67,6 +67,37 @@ fn running_in_names_the_live_team_of_that_project_only() {
     assert_eq!(scheduled.running_in(project.to_str().unwrap()), None);
 }
 
+/// Two projects in folders of the same name: the second one's team gets its own name, and the first one's saved team,
+/// with its waiting work, stays.
+#[test]
+fn a_new_team_never_takes_over_the_saved_team_of_another_project() {
+    use crate::testkit::{ENV, Temp};
+    let _env = lock(&ENV);
+    let tmp = Temp::new();
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+    let (one, two) = (tmp.git_repo("one/api"), tmp.git_repo("two/api"));
+    let (one, two) = (one.to_str().unwrap(), two.to_str().unwrap());
+    let teams = tmp.0.join("teams");
+    let roles = [json!({"name": "b", "agent": "claude", "job": "builds"})];
+    let rt = Runtime::new("t", Some(tmp.0.join("no-core.sock")));
+    let named = |sched: &'static [&str], project: &str, name: Option<&str>| {
+        let sched = Box::new(|| sched.iter().map(|s| s.to_string()).collect());
+        Starter::new(rt.clone(), teams.clone(), sched).reserve(project, &BTreeSet::from(["b"]), name, false)
+    };
+    save(one, &roles, &Map::new(), "api", &teams, None).unwrap();
+    assert_eq!(named(&[], one, None).unwrap(), "api", "its own team starts again under its name");
+    assert_eq!(named(&[], two, None).unwrap(), "api-2");
+    save(two, &roles, &Map::new(), "api-2", &teams, None).unwrap();
+    assert_eq!(named(&[], two, None).unwrap(), "api-2", "and keeps that one");
+
+    let e = named(&[], two, Some("api")).unwrap_err();
+    assert_eq!(e.field, "name", "New team shows it at the name");
+    assert_eq!(e.message, format!("api is the saved team of {one}. Choose another name."));
+    assert_eq!(named(&[], one, Some("api")).unwrap(), "api");
+    assert_eq!(named(&["api"], two, Some("api")).unwrap(), "api", "a schedule can move to another project");
+}
+
 /// Row 51: a team too big for New team says how to get the rest.
 #[test]
 fn too_many_agents_says_how_to_add_the_rest() {

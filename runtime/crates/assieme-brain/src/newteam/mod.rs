@@ -474,6 +474,19 @@ pub fn team_name(project: &str, taken: &BTreeSet<String>) -> String {
     name
 }
 
+/// The saved teams of other projects than `project`: a new team never takes the name, and so the folder, of one.
+pub fn saved_elsewhere(teams: &Path, project: &str) -> BTreeSet<String> {
+    let real = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| p.into());
+    let project = real(project);
+    std::fs::read_dir(teams)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| load_saved(n, Some(teams), false).is_ok_and(|t| real(&t.project) != project))
+        .collect()
+}
+
 /// A role as team.toml holds it: what is empty or default is left out.
 fn role_table(r: &Value) -> toml::Value {
     let mut m = toml::Table::new();

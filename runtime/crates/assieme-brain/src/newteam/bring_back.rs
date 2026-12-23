@@ -107,7 +107,7 @@ fn ready(tm: &Team, role: &Role, e: &Entry, cause: Option<Cause>, dirs: &Dirs) -
 }
 
 /// The team's task, for the agents a start gives it to.
-fn goal(tm: &Team, role: &Role) -> Option<String> {
+pub(super) fn goal(tm: &Team, role: &Role) -> Option<String> {
     let goal = brief::load(&tm.name)["goal"].as_str().unwrap_or("").to_string();
     (team::takes_task(tm, role) && !goal.is_empty()).then_some(goal)
 }

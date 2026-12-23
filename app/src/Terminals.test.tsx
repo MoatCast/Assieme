@@ -284,3 +284,16 @@ test("a fix behind unsent text says it is held, not as an error, while that prob
   await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
   expect(screen.queryByText(HELD)).toBeNull();
 });
+
+test("number keys answer the first question, never a permission request", async () => {
+  const two = [btn("y", "Yes", "menu"), btn("n", "No", "menu")];
+  const asking = (role: string, address: string, ask: "permission" | "question") =>
+    P({ role, address, state: "asking", fix: { id: `f-${role}`, text: "Go?", ask, buttons: two } });
+  b.teamView.mockResolvedValue({ team: "shop", strip: [],
+    panes: [asking("perm", "t1", "permission"), asking("planner", "t2", "question"), asking("builder-1", "t3", "question")] });
+  await show();
+  expect(screen.getAllByRole("button", { name: "Yes" }).map((k) => k.getAttribute("aria-keyshortcuts"))).toEqual([null, "1", null]);
+  fireEvent.keyDown(window, { key: "1" });
+  await flush();
+  expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "planner", fix: "f-planner", button: "y" }]]);
+});

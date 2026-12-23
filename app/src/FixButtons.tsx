@@ -17,6 +17,10 @@ export type Reply = { draft: string | null; setDraft: (d: string | null) => void
 /** When a message went, or that it waits for the person's unsent text. */
 export type Sent = { at: string; waiting?: boolean };
 
+/** Whether a card can own the digits: an agent's ordinary question with answers to number. */
+export const takesDigits = (fix: Pane["fix"]) =>
+  !!fix && (fix.ask ?? "question") === "question" && fix.buttons.some((b) => b.kind !== "reply" && b.kind !== "deny");
+
 export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onHinted, replyHere, keys = true }: {
   team: string;
   pane: Pick<Pane, "role" | "fix" | "reachable">;

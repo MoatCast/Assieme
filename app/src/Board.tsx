@@ -5,7 +5,7 @@ import {
 } from "./bridge";
 import { host, usePreviews, type Previews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
-import FixButtons from "./FixButtons";
+import FixButtons, { takesDigits } from "./FixButtons";
 import { GiveTo, heldLine, TitleField, words } from "./NewTask";
 import Musician from "./Musician";
 import { guessSeat, useBand } from "./band";
@@ -119,10 +119,15 @@ function EditSheet({ card, onClose, onSave }: { card: BoardCard; onClose: () => 
   );
 }
 
-function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, onMove, onRemove, onGive, onEdit, chosen, choosing, onChoose, dragging }: {
+/** Whether the card's agent waits for the person: only a card in Doing shows it. */
+const asks = (card: BoardCard) => card.status === "doing" && !!card.agent && !!SAYS[card.agent.state];
+
+function Task({ team, card, pv, digits, onChanged, onOpenTerminal, onReview, onMove, onRemove, onGive, onEdit, chosen, choosing, onChoose, dragging }: {
   team: string;
   card: BoardCard;
   pv: Previews;
+  /** Its question is the one that 1, 2… answer. */
+  digits: boolean;
   onChanged: () => void;
   onOpenTerminal: (role: string) => void;
   onReview: (team: string, role: string) => void;
@@ -138,7 +143,7 @@ function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, onMove, onR
 }) {
   const agent = card.status === "doing" ? card.agent ?? null : null;
   const branch = card.status === "review" ? card.branch ?? null : null;
-  const needs = !!agent && !!SAYS[agent.state];
+  const needs = asks(card);
   const done = card.status === "done";
   const line = agent ? (agent.state === "working" ? `Working for ${since(agent.since_s ?? 0)}` : [DOING[agent.state], since(agent.since_s ?? 0)].join(" · "))
     : done ? [card.said, card.moved_s < 60 ? "just now" : `${since(card.moved_s)} ago`].filter(Boolean).join(" · ") : "";
@@ -213,7 +218,7 @@ function Task({ team, card, pv, onChanged, onOpenTerminal, onReview, onMove, onR
           {pr?.state === "failed" && <div className="task-line check-bad"><StatusMark state="failed" /><span>The preview didn’t start</span></div>}
         </div>
       )}
-      {agent && needs && agent.fix && <FixButtons team={team} pane={agent} onChanged={onChanged} onOpenTerminal={onOpenTerminal} />}
+      {agent && needs && agent.fix && <FixButtons team={team} pane={agent} keys={digits} onChanged={onChanged} onOpenTerminal={onOpenTerminal} />}
       {shown && (
         <div className="card-buttons">
           <Key size="sm" onClick={() => onReview(team, shown)}>Review changes</Key>
@@ -243,6 +248,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
   const [offline, setOffline] = useState(false);
   const [toast, setToast] = useState<{ text: ReactNode; cards?: string[]; undo?: string; n: number; failed?: boolean } | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [focused, setFocused] = useState<string | null>(null); // the card that holds focus
   const { drag, over, props: dragProps } = useCardDrag((id, to) => {
     const card = data?.cards.find((c) => c.id === id);
     if (card && card.status !== to) void move(card, to as BoardStatus);
@@ -297,6 +303,9 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
 
   const cards = data.cards;
   const planners = [...new Set(cards.map((c) => c.by).filter((by) => by !== "you"))];
+  // Digits answer one question: the card in focus, else the first; two cards must not both take "1".
+  const questions = cards.filter((c) => asks(c) && takesDigits(c.agent!.fix));
+  const keyed = (questions.find((c) => c.id === focused) ?? questions[0])?.id;
   const count = (s: string) => cards.filter((c) => c.status === s).length;
   const givable = roles ?? [...new Set(cards.map((c) => c.role).filter((r): r is string => !!r))];
   const planner = planners[0] ?? givable.find((r) => /plan/i.test(r)); // who the empty board names
@@ -365,7 +374,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
           <h1>{data.title || "Board"}</h1>
           {cards.length > 0 && <p>{plural(cards.length, "task")}{planners.length > 0 && <> planned by <code>{planners.join(", ")}</code></>}, {count("done")} done</p>}
         </div>
-        <div className={`board-columns${choosing ? " choosing" : ""}`} {...dragProps}>
+        <div className={`board-columns${choosing ? " choosing" : ""}`} {...dragProps}
+          onFocus={(e) => setFocused(e.target.closest("[data-card-id]")?.getAttribute("data-card-id") ?? null)} onBlur={() => setFocused(null)}>
           {COLUMNS.map(([id, label]) => (
             <section key={id} className="board-col" aria-label={label} data-column={id}>
               <div className="board-col-head">
@@ -376,7 +386,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
               </div>
               <div className="board-cards">
                 {cards.filter((c) => c.status === id).map((c) => (
-                  <Task key={c.id} team={data.team} card={c} pv={pv} onChanged={refresh} onOpenTerminal={onOpenTerminal}
+                  <Task key={c.id} team={data.team} card={c} pv={pv} digits={c.id === keyed} onChanged={refresh} onOpenTerminal={onOpenTerminal}
                     onReview={onReview} onMove={(to) => void move(c, to)} onRemove={() => void remove(c)}
                     onGive={() => setGiving(c)} onEdit={() => setEditing(c)}
                     chosen={chosen.has(c.id)} choosing={choosing} onChoose={() => setChosen((was) => {

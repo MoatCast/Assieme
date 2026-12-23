@@ -4,6 +4,7 @@ import { errorText } from "./format";
 import { HeldLine } from "./MessageWaiting";
 import { host, usePreviews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
+import { takesDigits } from "./FixButtons";
 import Terminal from "./Terminal";
 import "./Terminals.css";
 import "./WindowPanels.css";
@@ -177,7 +178,7 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
   );
 
   // Digits answer the first tile that asks; two tiles must not both take "1".
-  const keyed = view.panes.find((p) => needsYou(p) && !(p.state === "stuck" && checking[p.role]) && p.fix?.buttons.some((b) => b.kind !== "reply"))?.role;
+  const keyed = view.panes.find((p) => needsYou(p) && !(p.state === "stuck" && checking[p.role]) && takesDigits(p.fix))?.role;
 
   const card = (p: Pane) => {
     const fixing = p.state === "stuck" ? checking[p.role] : undefined;
@@ -214,7 +215,7 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
         {!fixing && (answers.length > 0 || reply) && (
           <div className="foot">
             {answers.length > 0 && (
-              <AnswerKeys answers={answers.map((b) => b.label)} keys={p.role === keyed && !done} disabled={pending === p.role || done}
+              <AnswerKeys answers={answers.map((b) => b.label)} ask={p.fix?.ask} keys={p.role === keyed} disabled={pending === p.role || done}
                 onAnswer={(i) => void press(p, answers[i])} />
             )}
             {reply && <TextAction onClick={() => onSelect(p.role)}>Write a reply</TextAction>}

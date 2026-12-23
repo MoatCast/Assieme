@@ -592,23 +592,24 @@ impl Review {
         Ok(json!({"role": role, "base": base}))
     }
 
-    /// `include_saved`: the person agreed to publish the edits they saved for the team but never committed, which the
-    /// agent's branch starts from.
-    pub fn pull_request(&self, team: &str, role: &str, include_saved: bool) -> Result<Value, ReviewError> {
+    /// Publishes the work up to `tip`, the commit the person looked at. `include_saved`: they agreed to publish the
+    /// edits they saved for the team but never committed, which the agent's branch starts from.
+    pub fn pull_request(&self, team: &str, role: &str, tip: &str, include_saved: bool) -> Result<Value, ReviewError> {
         let (project, _, branch, _) = self.worktree(team, role)?;
+        Self::same_tip(&project, &branch, tip, role)?;
         let base = self.goes_to(&project, &branch)?;
         let origin = git(&project, &["remote", "get-url", "origin"]);
         if !origin.ok() {
             return Err(err("This project has no remote called origin, so there's nowhere to open a pull request."));
         }
-        let met = git(&project, &["merge-base", &base, &branch]);
+        let met = git(&project, &["merge-base", &base, tip]);
         if base == worktree::START || !met.ok() {
             let own = own_branch(&project, &base);
             return Err(err(format!(
                 "{role}'s work and {own} have no commit in common yet, so a pull request can't compare them. Merge it here instead."
             )));
         }
-        let saved = self.plan(&project, &base, &branch)?.saved;
+        let saved = self.plan(&project, &base, tip)?.saved;
         if !include_saved && !saved.is_empty() {
             return Err(err(format!(
                 "This pull request would publish the edits you saved for this team in {}, which you haven't committed. Agree to that first.",
@@ -647,7 +648,9 @@ impl Review {
                 return Err(err(format!("Couldn't ask origin for {base}: {said}")));
             }
         };
-        push(&["-u", "origin", &branch], "the branch")?;
+        // that commit and not the branch: the agent can add another while this runs
+        push(&["origin", &format!("{tip}:refs/heads/{branch}")], "the branch")?;
+        git(&project, &["branch", "-q", &format!("--set-upstream-to=origin/{branch}"), &branch]);
         let sent = if base_pushed { format!("{base} and {branch}") } else { branch.clone() };
         let base_pushed = base_pushed.then_some(&base);
         let logged = |title: &str| {
@@ -663,6 +666,8 @@ impl Review {
                 |g| json!({"url": format!("https://github.com/{}/compare/{base}...{branch}?expand=1", &g[1]), "base": base, "base_pushed": base_pushed}),
             ));
         };
+        // shortcut: gh writes the text from the local branch, so a commit made during the push can be named in it (its
+        // files are not published). Pass the title and body when that matters.
         let mut pr = Command::new(gh);
         pr.args(["pr", "create", "--fill", "--base", &base, "--head", &branch]).current_dir(&project);
         let Some(r) = setup::run(pr, None, PUSH_TIMEOUT).map_err(|e| err(e.to_string()))? else {

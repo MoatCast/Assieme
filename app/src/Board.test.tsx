@@ -427,3 +427,16 @@ test("an empty board names its planner and offers + New task; it says so while i
   fireEvent.click(screen.getByRole("button", { name: "+ New task" }));
   expect(task).toHaveBeenCalled();
 });
+
+test("number keys answer one card: the first question, or the one in focus; the others show no numbers", async () => {
+  const asking = (id: string, role: string, ask?: "permission") => card(id, { status: "doing", role, agent: { role, state: "asking", since_s: 5, detail: "", reachable: true,
+    fix: { id: `fix-${role}`, text: "Go?", ask, buttons: [{ id: "yes", label: "Yes", kind: "answer" }, { id: "no", label: "No", kind: "answer" }] } } });
+  await open(BOARD([asking("1", "builder-1", "permission"), asking("2", "builder-2"), asking("3", "builder-3")]));
+  const numbered = () => screen.getAllByRole("button", { name: "Yes" }).map((k) => k.getAttribute("aria-keyshortcuts"));
+  expect(numbered(), "a permission request needs a click, so it never holds the numbers").toEqual([null, "1", null]);
+  fireEvent.focus(screen.getByTestId("task-3"));
+  expect(numbered()).toEqual([null, null, "1"]);
+  fireEvent.keyDown(screen.getByTestId("task-3"), { key: "1" });
+  await flush();
+  expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "builder-3", fix: "fix-builder-3", button: "yes" }]]);
+});
