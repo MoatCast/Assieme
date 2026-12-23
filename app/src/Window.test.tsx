@@ -794,3 +794,20 @@ test("a stopped team's screen has the findings line, which opens Findings; Team 
   fireEvent.click(screen.getByRole("button", { name: "‹ Team overview" }));
   expect(screen.getByRole("button", { name: "View all findings ›" })).toBeInTheDocument();
 });
+
+test("a findings line in the list opens Findings, and the list's keys work from it", async () => {
+  b.findingsList.mockResolvedValue({ findings: FOUR, files_changed: false });
+  b.findingStep.mockResolvedValue(null);
+  await show(FINISHED);
+  const line = screen.getByRole("button", { name: "builder, 4 findings. Open Findings" });
+  line.focus();
+  expect(fireEvent.keyDown(line, { key: "Enter" })).toBe(true); // left to the button, which presses itself
+  fireEvent.click(line);
+  await flush();
+  expect(screen.getByRole("heading", { level: 2, name: "4 findings" })).toBeInTheDocument();
+  expect(selectedRow()?.textContent).toContain("Team overview");
+  line.focus();
+  fireEvent.keyDown(line, { key: "ArrowDown" });
+  expect(document.activeElement?.getAttribute("data-entry")).toBe("agent:reviewer");
+  expect(selectedRow()?.getAttribute("data-entry")).toBe("agent:reviewer");
+});

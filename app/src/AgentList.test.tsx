@@ -3,6 +3,7 @@ import { expect, test, vi } from "vitest";
 import AgentList, { HOLD_MS, type Selection } from "./AgentList";
 import type { TeamMap } from "./bridge";
 import { listModel } from "./listModel";
+import { FOUR } from "./test/fixtures/findings";
 import { MAP, Q, fixRow, pane, waitingFor } from "./test/fixtures/window";
 
 
@@ -155,4 +156,26 @@ test("a closed group shows that an agent in it is marked; open, the agent's own 
   fireEvent.click(screen.getByRole("button", { name: "frontend, 2 working, 1 marked" }));
   expect(screen.getByRole("button", { name: "frontend, 2 working" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Mark f2 for follow-up" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+test.each([[false, "Confirmed 3 findings ›"], [true, "Confirmed 3 ›"]])("a findings line opens Findings, the rest of its row the agent (narrow: %s)", (narrow, confirmed) => {
+  const map = MAP({ panes: [pane("builder", { state: "idle" }), pane("reviewer", { state: "idle" })] });
+  const onSelect = show({ kind: "view", view: "overview" }, listModel(map, [], [], {}, new Date(2026, 10, 20, 14, 26), FOUR, narrow));
+  for (const [role, said, text] of [["builder", "4 findings", "4 findings ›"], ["reviewer", "Confirmed 3 findings", confirmed]]) {
+    const line = screen.getByRole("button", { name: `${role}, ${said}. Open Findings` });
+    expect(line.textContent).toBe(text);
+    expect(line.parentElement!.closest("button")).toBeNull();
+    fireEvent.click(line);
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: "findings", finding: null });
+    const row = screen.getByRole("button", { name: new RegExp(`^${role}, done`) });
+    expect(row.textContent).not.toContain("›");
+    fireEvent.click(row);
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: "agent", role });
+  }
+});
+
+test("changes to review stay part of the row", () => {
+  const onSelect = show();
+  fireEvent.click(screen.getByText("3 changes to review ›"));
+  expect(onSelect).toHaveBeenCalledWith({ kind: "agent", role: "tester" });
 });

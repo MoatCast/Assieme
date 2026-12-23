@@ -42,7 +42,7 @@ function NoOrphan({ text }: { text: string }) {
 /** The person's follow-up marks, and how to open the next marked agent. */
 type Marks = { on: string[]; toggle: (role: string) => void; next: () => void };
 
-function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | null; row: Row; selected: boolean; marks?: Marks; onSelect: () => void }) {
+function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | null; row: Row; selected: boolean; marks?: Marks; onSelect: (s: Selection) => void }) {
   const dragging = useContext(Dragging) === row.role;
   const marked = !!marks?.on.includes(row.role);
   const needs = row.dot === "needs" || (row.dot === "stale" && row.tone === "needs");
@@ -53,15 +53,25 @@ function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | nu
   return (
     <div className={marked ? "list-item marked" : "list-item"}>
       <button type="button" className={cls.filter(Boolean).join(" ")} aria-label={marked ? `${row.spoken}, marked for follow-up` : row.spoken} aria-current={selected ? "true" : undefined}
-        data-entry={`agent:${row.role}`} onClick={onSelect}>
+        data-entry={`agent:${row.role}`} onClick={() => onSelect({ kind: "agent", role: row.role })}>
         <Face team={team} row={row} />
         <span className="row-lines">
           <span className="row-name" title={row.role}>{row.role}</span>
-          <span className={`row-line ${row.tone}`}>{row.tone === "fixed" && <StatusMark state="done" />}{row.line}{row.share && <> · <span className="row-share">{row.share}</span></>}</span>
+          {/* a findings line is drawn by the button over this empty line: a button can't sit inside another */}
+          {row.findings ? <span className="row-line" aria-hidden="true">&nbsp;</span>
+            : <span className={`row-line ${row.tone}`}>{row.tone === "fixed" && <StatusMark state="done" />}{row.line}{row.share && <> · <span className="row-share">{row.share}</span></>}</span>}
         </span>
         {trailing}
         {(marked || !trailing) && <span className="row-mark" />}
       </button>
+      {row.findings && (
+        <button type="button" className="row-findings" aria-label={`${row.role}, ${row.findings}. Open Findings`}
+          onClick={() => onSelect({ kind: "findings", finding: null })}
+          // the list's arrows move from the focused row, so hand them this one first
+          onKeyDown={(e) => { if (e.key.startsWith("Arrow")) e.currentTarget.parentElement!.querySelector<HTMLElement>("[data-entry]")!.focus(); }}>
+          {row.line}
+        </button>
+      )}
       {/* beside the row's button, over the column kept for it; the keyboard has ⌘⇧L, so Tab doesn't stop here */}
       {marks && (
         <IconButton icon="flag" className="row-flag" on={marked} tabIndex={-1} aria-label={`Mark ${row.role} for follow-up`} onClick={() => marks.toggle(row.role)} />
@@ -88,7 +98,7 @@ function GroupRows({ team, group, selected, marks, onSelect }: { team?: string |
         </span>
         {hidden > 0 && <Flag on />}
       </div>
-      {open && group.rows.map((r) => <AgentRow key={r.role} team={team} row={r} marks={marks} selected={isAgent(selected, r.role)} onSelect={() => onSelect({ kind: "agent", role: r.role })} />)}
+      {open && group.rows.map((r) => <AgentRow key={r.role} team={team} row={r} marks={marks} selected={isAgent(selected, r.role)} onSelect={onSelect} />)}
     </>
   );
 }
@@ -106,7 +116,7 @@ function Section({ team, label, cls, items, selected, marks, onSelect, at, actio
       {action ? <div className="list-label-row"><div className="list-label">{label}</div>{action}</div> : <div className="list-label">{label}</div>}
       {items.map((x) => isGroup(x)
         ? <GroupRows key={`g:${x.name}`} team={team} group={x} marks={marks} selected={selected} onSelect={onSelect} />
-        : <AgentRow key={x.role} team={team} row={x} marks={marks} selected={isAgent(selected, x.role)} onSelect={() => onSelect({ kind: "agent", role: x.role })} />)}
+        : <AgentRow key={x.role} team={team} row={x} marks={marks} selected={isAgent(selected, x.role)} onSelect={onSelect} />)}
     </div>
   );
 }

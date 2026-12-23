@@ -18,6 +18,7 @@ export type Row = {
   pose: string;              // the musician's state: "asking" raises a hand, "working" plays, anything else rests
   waited: number;            // seconds the person has kept it waiting (needs you), for ordering and the first selection
   share?: string;            // Done: "shares launch.rs", after the line in the note colour
+  findings?: string;         // Done: the line is about open findings and opens them; its button's name
   at?: number;               // Done: when its last change was made, for the finish order
 };
 export type Group = { name: string; summary: string; fixing: number; open: boolean; rows: Row[] };
@@ -100,9 +101,11 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   /** A finished agent's part in the open findings: what it found, else what it confirmed. */
   const findingsLine = (role: string) => {
     const found = openFindings.filter((f) => f.by === role).length;
-    if (found) return `${plural(found, "finding")} ›`;
+    if (found) return { line: `${plural(found, "finding")} ›`, findings: plural(found, "finding") };
     const confirmed = openFindings.filter((f) => f.checks.some((c) => c.by === role && c.result === "confirmed")).length;
-    return confirmed ? `Confirmed ${narrow ? confirmed : plural(confirmed, "finding")} ›` : null;
+    if (!confirmed) return null;
+    const said = `Confirmed ${plural(confirmed, "finding")}`;
+    return { line: narrow ? `Confirmed ${confirmed} ›` : `${said} ›`, findings: said };
   };
   const stale = !!map.unreachable;
   const checking = new Map<string, ActivityRow>();
@@ -206,7 +209,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
         continue;
       }
       const found = n ? null : findingsLine(p.role);
-      const r = n ? reviewRow(p.role, n) : { line: found ?? plain(p.detail || "Finished") };
+      const r: Partial<Row> & { line: string } = n ? reviewRow(p.role, n) : found ?? { line: plain(p.detail || "Finished") };
       // a fix's line leads while it is fresh; the review's facts come back after it
       done.push(row(p.role, "done", lead?.line ?? r.line, lead?.tone ?? (n || found ? "ink" : "mute"), "done",
         { ...(lead ? {} : r), at: r.at, review: n || null }));

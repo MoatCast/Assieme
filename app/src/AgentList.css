@@ -63,6 +63,14 @@
 .row-right.needs { align-self: center; width: 48px; flex-shrink: 0; text-align: right; color: var(--color-needs-you-text); font-size: var(--text-sm);
   line-height: var(--leading-body); white-space: nowrap; }
 .row-mark { display: flex; justify-content: flex-end; align-self: center; width: 16px; flex-shrink: 0; }
+/* The findings line, a button of its own over the row's empty second line. Name and line sit evenly about the row's middle,
+   so the line starts just under it; the button is a hit area tall, 2 px past the line on each side. */
+.row-findings { position: absolute; top: calc(50% - var(--spacing-0_5) / 2); left: calc(var(--spacing-1_5) + 40px + var(--spacing-3) - var(--spacing-1));
+  min-height: var(--size-hit); padding: 0 var(--spacing-1); border: 0; border-radius: var(--radius-row); background: none; cursor: pointer;
+  color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap; }
+.row-findings:hover { text-decoration: underline; text-underline-position: from-font; }
+.row-findings:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
+.list-row.agent.dragging ~ .row-findings { opacity: 0.45; }
 
 /* Paper "Follow-up mark": the flag is an IconButton over the row's last column. Pointing at a row that isn't marked shows
    the outline there, in place of the wait or the spinner, so the row's words don't move. */
