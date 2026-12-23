@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import Scene from '../components/Scene.astro';
 import Download from '../components/Download.astro';
+import Demo from '../components/Demo.astro';
 import Note from '../components/Note.astro';
 import logo from '../assets/sprites/logo.png';
 import demo from '../assets/demo.webp';
@@ -278,9 +279,11 @@ const [held, blocked, stalled] = s.incidents;
     <p>Assieme means “together” in Italian. <br class="phone-br" />Apache 2.0 licence.</p>
     <p><a href={s.links.github}>GitHub</a><a href={s.links.problem}>Report a problem</a></p>
   </footer>
+  <Demo />
 </Base>
 
 <script>
   import '../scripts/motion';
   import '../scripts/page';
+  import '../scripts/demo';
 </script>

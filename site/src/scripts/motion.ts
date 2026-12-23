@@ -12,6 +12,7 @@ const TIMES: Record<string, [seconds: number, still: number]> = {
 
 const key = document.querySelector<HTMLButtonElement>('[data-motion]')!;
 const phone = matchMedia('(max-width: 480px)');
+const demo = document.querySelector('dialog')!; // the scenes behind it rest while it is open
 let playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 class Scene {
@@ -84,7 +85,7 @@ function tick(now: number) {
   if (!playing) return;
   const passed = Math.min(0.2, Math.max(0, (now - last) / 1000));
   last = now;
-  for (const s of scenes) if (s.seen) s.step(passed);
+  if (!demo.open) for (const s of scenes) if (s.seen) s.step(passed);
   if (scenes.some((s) => s.seen)) waiting = requestAnimationFrame(tick);
 }
 

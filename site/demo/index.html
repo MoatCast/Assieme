@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Assieme, live demo</title>
+    <style>
+      .lights { position: fixed; left: 18px; top: 20px; display: flex; gap: 8px; z-index: 9; }
+      .lights i { width: 12px; height: 12px; border-radius: 50%; background: #4E4136; }
+      [data-ended] .notice { display: none; } /* the ending panel covers it */
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

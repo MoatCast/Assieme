@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "astro dev",
-    "build": "astro build",
+    "demo": "node ../app/node_modules/vite/bin/vite.js build demo",
+    "dev": "npm run demo && astro dev",
+    "build": "npm run demo && astro build",
     "preview": "astro preview",
-    "test": "astro build && node --test tests/*.test.mjs"
+    "test": "npm run build && node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "0.43.4",

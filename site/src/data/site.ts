@@ -4,6 +4,7 @@ export const links = {
   github: 'https://github.com/MoatCast/assieme',
   problem: 'https://github.com/MoatCast/assieme/issues',
   docs: `${base}docs/`,
+  demo: `${base}demo/index.html`,
   measured: `${base}docs/how-we-measured/`,
 };
 
