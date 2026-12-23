@@ -3,13 +3,13 @@
 //! A card's status is said, never guessed: an agent says it through the MCP server, the person moves the card, or the
 //! brain acts on a fact it has about the branch (merged, discarded, not merged yet). Its `note` is its creator's; what
 //! its agent or Assieme says of it is `said`. Kept in one small file, like reports, so it survives a brain restart.
-use crate::budget;
 use crate::fixes::{self, obj};
 use crate::live::{self, Record};
 use crate::prelude::*;
 use crate::quiet;
 use crate::server::{Method, on_all};
 use crate::util::{lines, lock, text, words};
+use crate::{budget, findings};
 use serde_json::json;
 
 const STATUSES: [&str; 4] = ["todo", "doing", "review", "done"];
@@ -269,8 +269,8 @@ fn undoable<T>(team: &str, id: &str, change: impl FnOnce() -> Result<T, BrainErr
     Ok(got)
 }
 
-/// An agent wrote the card: the person's last change to it can no longer be taken back.
-fn forget_undo(team: &str, id: &str) {
+/// An agent wrote the card, or its finding has a newer one: the person's last change to it can no longer be taken back.
+pub(crate) fn forget_undo(team: &str, id: &str) {
     let _ = edit(team, |b| {
         if let Some(u) = b["undo"].as_object_mut() {
             u.remove(id.trim().trim_start_matches('#'));
@@ -561,7 +561,7 @@ impl Board {
     }
 
     /// Cards of agents that committed and finished go to Review, as their branch shows (row 63).
-    fn finished_to_review(&self, team: &str, panes: &[Value]) {
+    pub(crate) fn finished_to_review(&self, team: &str, panes: &[Value]) {
         let cards = board(team)["cards"].as_array().cloned().unwrap_or_default();
         let open: BTreeSet<&str> = cards
             .iter()
@@ -658,7 +658,23 @@ impl Board {
 
     /// The person's New task, with its notes. A card given to a running agent is also sent to it.
     pub fn add(&self, team: &str, title: &str, role: Option<&str>, note: &str) -> Result<Value, BrainError> {
-        let c = add_noted(team, title, role, "you", note, None)?;
+        self.add_new(team, title, role, note, &Value::Null)
+    }
+
+    /// `add`, or with the number of a finding, that finding's one task.
+    pub fn add_new(
+        &self,
+        team: &str,
+        title: &str,
+        role: Option<&str>,
+        note: &str,
+        finding: &Value,
+    ) -> Result<Value, BrainError> {
+        let add = || add_noted(team, title, role, "you", note, None);
+        let c = match finding {
+            Value::Null => add(),
+            n => findings::link(team, n.as_i64().unwrap_or(0), add),
+        }?;
         Ok(json!({"card": shown(&c), "told": self.tell_task(team, &c)?}))
     }
 
@@ -818,15 +834,26 @@ impl Board {
     }
 
     pub fn handlers(this: Arc<Board>) -> Handlers {
-        let table: [(&'static str, Method<Board>); 11] = [
+        let table: [(&'static str, Method<Board>); 14] = [
             ("board.get", |b, p| b.get(text(p, "team"))),
-            ("board.add", |b, p| b.add(text(p, "team"), text(p, "title"), p["role"].as_str(), text(p, "note"))),
+            ("board.add", |b, p| {
+                b.add_new(text(p, "team"), text(p, "title"), p["role"].as_str(), text(p, "note"), &p["finding"])
+            }),
             ("board.assign", |b, p| b.assign(text(p, "team"), text(p, "id"), p["role"].as_str())),
             ("board.edit", |_, p| change(text(p, "team"), text(p, "id"), p["title"].as_str(), p["note"].as_str())),
             ("board.undo", |b, p| b.undo(text(p, "team"), text(p, "id"))),
             ("board.for_project", |_, p| Ok(for_project(text(p, "project"), &crate::newteam::teams_dir()))),
             ("board.move", |b, p| b.r#move(text(p, "team"), text(p, "id"), text(p, "status"))),
             ("board.remove", |b, p| b.remove(text(p, "team"), text(p, "id"))),
+            ("findings.list", |b, p| b.findings(text(p, "team"))),
+            ("findings.ignore", |_, p| {
+                findings::ignore(text(p, "team"), p["id"].as_i64().unwrap_or(0), p["on"] != false)?;
+                Ok(json!({"ok": true}))
+            }),
+            ("findings.step", |b, p| {
+                let check = p["check"].as_u64().and_then(|n| usize::try_from(n).ok());
+                b.finding_step(text(p, "team"), p["id"].as_i64().unwrap_or(0), check.unwrap_or(usize::MAX))
+            }),
             ("mcp.tasks", |b, p| b.tasks(text(p, "address"))),
             ("mcp.task_add", |b, p| b.task_add(text(p, "address"), text(p, "title"), text(p, "assignee"))),
             ("mcp.task_set", |b, p| {

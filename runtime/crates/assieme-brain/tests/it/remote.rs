@@ -166,3 +166,15 @@ fn a_claim_check_there_names_its_machine() {
     let sources = wrapped(&m, "reviewer.sources");
     assert_eq!(m.ask(&sources, "reviewer.sources", json!({"team": "shop"})).unwrap()["machine"], "box");
 }
+
+/// A machine that can't be reached: its team's findings show as they were last read.
+#[test]
+fn a_teams_findings_there_stay_while_its_machine_is_away() {
+    let m = mac("box", |_| json!({"findings": [{"id": 1, "address": "t1"}], "files_changed": null}));
+    let list = wrapped(&m, "findings.list");
+    let ask = || m.ask(&list, "findings.list", json!({"team": "shop"})).unwrap();
+    assert_eq!(ask()["findings"], json!([{"id": 1, "address": "box/t1"}]));
+    m.core.refuse("machine.exec", "unreachable", "cannot reach it");
+    let last = ask();
+    assert_eq!((&last["findings"][0]["id"], last["unreachable"].is_object()), (&json!(1), true), "{last}");
+}

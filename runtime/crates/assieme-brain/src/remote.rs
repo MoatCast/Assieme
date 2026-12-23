@@ -25,7 +25,8 @@ const BRAIN: &str = "brain";
 const BRAIN_NAME: &str = "assieme-brain";
 const ASSIEME: &str = "\"$HOME/.local/bin/assieme\""; // the launcher `install_launcher` writes
 const CALL_S: f64 = 18.0; // under the app's own 20 s, so its error is ours, not a timeout
-const KEPT: [&str; 5] = ["team.map", "team.view", "agent.detail", "board.get", "brief.get"]; // shown from their last answer while away
+// shown from their last answer while away
+const KEPT: [&str; 6] = ["team.map", "team.view", "agent.detail", "board.get", "brief.get", "findings.list"];
 const LIST_S: f64 = 8.0; // a remote that lists slower than this is shown from its last answer
 const BRAIN_WAIT: Duration = Duration::from_secs(30);
 const REVIVE: Duration = Duration::from_secs(120); // after a brain there wouldn't start, wait this long before the next try

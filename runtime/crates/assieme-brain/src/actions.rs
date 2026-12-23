@@ -69,12 +69,15 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("review.pull_request", "Opens a pull request for an agent’s work.", &[("team", "team name"), ("role", "agent name in the team"), ("include_saved", "optional, true once the person agreed to publish the uncommitted edits they saved for the team")], true),
     ("review.undo", "Undoes a merge made in the last day.", &[("id", "the merge id")], true),
     ("board.get", "Shows a team’s task board: to do, doing, review and done.", &[("team", "team name")], false),
-    ("board.add", "Adds a card to a team’s board.", &[("team", "team name"), ("title", "the task"), ("role", "optional agent to give it to"), ("note", "optional notes")], true),
+    ("board.add", "Adds a card to a team’s board.", &[("team", "team name"), ("title", "the task"), ("role", "optional agent to give it to"), ("note", "optional notes"), ("finding", "optional number of the finding this task fixes")], true),
     ("board.move", "Moves a card to another column.", &[("team", "team name"), ("id", "card id"), ("status", "todo, doing, review or done")], true),
     ("board.remove", "Removes a card from a team’s board.", &[("team", "team name"), ("id", "card id")], true),
     ("board.assign", "Gives a card to an agent, which is told; no role takes it back.", &[("team", "team name"), ("id", "card id"), ("role", "optional agent name")], true),
     ("board.edit", "Changes a card's title or notes.", &[("team", "team name"), ("id", "card id"), ("title", "optional new title"), ("note", "optional new notes")], true),
     ("board.undo", "Undoes your last change to a card, a removal included.", &[("team", "team name"), ("id", "card id")], true),
+    ("findings.list", "Shows what a team’s agents found, each with its checks, its task and whether it is fixed.", &[("team", "team name")], false),
+    ("findings.ignore", "Sets a finding aside, or takes that back.", &[("team", "team name"), ("id", "the finding’s number"), ("on", "false takes it back")], true),
+    ("findings.step", "Shows the command an agent ran before it checked a finding.", &[("team", "team name"), ("id", "the finding’s number"), ("check", "the check’s place in the finding’s checks, from 0")], false),
     ("review.conflicts", "Shows what an agent's work conflicts with in main.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("review.compare", "Compares an agent's work with another agent's in the files both changed.", &[("team", "team name"), ("role", "agent name in the team"), ("other", "the other agent")], false),
     ("review.unsaved", "Shows the changes an agent has not committed yet.", &[("team", "team name"), ("role", "agent name in the team")], false),
@@ -144,9 +147,19 @@ pub static CATALOGUE: LazyLock<BTreeMap<&'static str, Action>> = LazyLock::new(|
         .collect()
 });
 
-/// The changes an assistant makes without asking the person: a hint, and cards on a team's board. A new change asks.
-pub const FREE: &[&str] =
-    &["agent.hint", "board.add", "board.move", "board.remove", "board.assign", "board.edit", "board.undo", "app.open"];
+/// The changes an assistant makes without asking the person: a hint, cards on a team's board, and findings
+/// set aside. A new change asks.
+pub const FREE: &[&str] = &[
+    "agent.hint",
+    "board.add",
+    "board.move",
+    "board.remove",
+    "board.assign",
+    "board.edit",
+    "board.undo",
+    "findings.ignore",
+    "app.open",
+];
 
 /// Whether this action needs the person's yes.
 pub fn asks(name: &str) -> bool {

@@ -1,9 +1,11 @@
 //! What a team's agents found: the problems they report, and their teammates' checks of them. Kept in one small file,
 //! like the board. Every text and path here is an agent's word, so a path is kept only when it stays in the team's copies.
-use crate::ladder::window::scrub_secrets;
+use crate::ladder::window::{self, scrub_secrets};
 use crate::prelude::*;
-use crate::quiet;
+use crate::reviewer::{note, turn};
+use crate::tasks::{self, Board};
 use crate::util::{and_list, lock, text, words};
+use crate::{quiet, team};
 use serde_json::json;
 use std::path::Component;
 
@@ -162,13 +164,13 @@ pub fn check(team: &str, by: &str, p: &Value, now: Option<Timestamp>) -> Result<
     fits("evidence", evidence, MAX_EVIDENCE)?;
     let at = now.unwrap_or_else(Timestamp::now).as_millisecond();
     edit(team, |t| {
-        let ids: Vec<String> = t["findings"].as_array().into_iter().flatten().map(|f| f["id"].to_string()).collect();
-        let Some(f) = t["findings"].as_array_mut().into_iter().flatten().find(|f| f["id"] == id) else {
-            let has = if ids.is_empty() { "none".into() } else { and_list(&ids, usize::MAX) };
-            return Err(BrainError::new(format!("No finding {id} in this team. Its findings: {has}.")));
-        };
-        if f["by"] == by && ["confirmed", "not_reproduced"].contains(&result) {
+        let f = one(t, id)?;
+        let tried_fix = tried(result);
+        if f["by"] == by && !tried_fix {
             return Err(BrainError::new("You found it. Ask a teammate to check it."));
+        }
+        if tried_fix && card(&tasks::board(team), f).is_some_and(|c| c["role"] == by) {
+            return Err(BrainError::new("You fixed it. Ask a teammate to check it."));
         }
         let c = json!({"by": by, "result": result, "evidence": evidence, "at_ms": at});
         f["checks"].as_array_mut().into_iter().for_each(|all| all.push(c.clone()));
@@ -176,28 +178,284 @@ pub fn check(team: &str, by: &str, p: &Value, now: Option<Timestamp>) -> Result<
     })
 }
 
-/// "fixed" when the last agent that tried the fix said so.
-fn state(f: &Value) -> &'static str {
-    let tried = |c: &&Value| c["result"] == "fixed" || c["result"] == "not_fixed";
-    let last = f["checks"].as_array().into_iter().flatten().rfind(tried);
-    if last.is_some_and(|c| c["result"] == "fixed") { "fixed" } else { "open" }
+/// A check of the fix, not of the finding.
+fn tried(result: &str) -> bool {
+    result == "fixed" || result == "not_fixed"
+}
+
+/// The finding with this number, in a team's findings.
+fn one(t: &mut Value, id: i64) -> Result<&mut Value, BrainError> {
+    let ids: Vec<String> = t["findings"].as_array().into_iter().flatten().map(|f| f["id"].to_string()).collect();
+    t["findings"].as_array_mut().into_iter().flatten().find(|f| f["id"] == id).ok_or_else(|| {
+        let has = if ids.is_empty() { "none".into() } else { and_list(&ids, usize::MAX) };
+        BrainError::new(format!("No finding {id} in this team. Its findings: {has}."))
+    })
+}
+
+/// The finding's task: its card, while that is on the board.
+fn card<'a>(board: &'a Value, f: &Value) -> Option<&'a Value> {
+    let id = f["card"].as_str()?;
+    board["cards"].as_array()?.iter().find(|c| c["id"] == id)
+}
+
+/// The last agent that tried the fix decides, until the person moves the task to Done; untried, its task does.
+fn state(f: &Value, card: Option<&Value>) -> &'static str {
+    let last = f["checks"].as_array().into_iter().flatten().rfind(|c| tried(text(c, "result")));
+    let card = card.unwrap_or(&Value::Null);
+    let fixed = match last {
+        Some(c) => c["result"] == "fixed" || card["closed_ms"].as_i64() >= Some(c["at_ms"].as_i64().unwrap_or(0)),
+        None => card["status"] == "review" || card["status"] == "done",
+    };
+    if f["ignored"] == true {
+        "ignored"
+    } else if fixed {
+        "fixed"
+    } else {
+        "open"
+    }
 }
 
 /// What `list_findings` shows an agent.
 pub fn listed(team: &str) -> Vec<Value> {
     let keys = ["id", "title", "priority", "file", "line", "explanation", "by", "checks"];
+    let board = tasks::board(team);
     let short = |f: &Value| {
         let mut out: Map<String, Value> = keys.iter().map(|k| (k.to_string(), f[*k].clone())).collect();
-        out.insert("state".into(), state(f).into());
+        out.insert("state".into(), state(f, card(&board, f)).into());
         Value::Object(out)
     };
     all(team).iter().map(short).collect()
 }
 
+/// The person sets a finding aside, or takes that back.
+pub fn ignore(team: &str, id: i64, on: bool) -> Result<(), BrainError> {
+    edit(team, |t| {
+        one(t, id)?["ignored"] = json!(on);
+        Ok(())
+    })
+}
+
+/// Makes a finding's task with `add`, which answers the new card. The findings stay locked meanwhile, so one finding
+/// never gets two.
+pub fn link(team: &str, id: i64, add: impl FnOnce() -> Result<Value, BrainError>) -> Result<Value, BrainError> {
+    edit(team, |t| {
+        let f = one(t, id)?;
+        if card(&tasks::board(team), f).is_some() {
+            return Err(BrainError::new("This finding already has a task."));
+        }
+        let c = add()?;
+        if let Some(removed) = f["card"].as_str() {
+            tasks::forget_undo(team, removed); // brought back, it would be a second task
+        }
+        f["card"] = c["id"].clone();
+        Ok(c)
+    })
+}
+
+/// What an agent did, as far as a check's step needs it.
+enum Did {
+    /// A new turn starts.
+    Turn,
+    /// The row of the call, and the command it ran.
+    Command(usize, String),
+    /// The arguments of a recorded `check_finding`, and when.
+    Check(Value, i64),
+}
+
+/// A session's commands and checks in order. A check that was refused is left out: the agent sent it again.
+fn did(rows: &[Map<String, Value>]) -> Vec<Did> {
+    let turns: BTreeSet<usize> =
+        window::steps(rows).iter().filter(|s| s.what == window::What::Prompt).map(|s| s.row).collect();
+    let blocks = |r: &Map<String, Value>| -> Vec<Value> {
+        let content = r.get("message").map(|m| m["content"].clone());
+        content.and_then(|c| c.as_array().cloned()).unwrap_or_default()
+    };
+    let refused: BTreeSet<String> = rows
+        .iter()
+        .flat_map(blocks)
+        .filter(|b| b["type"] == "tool_result" && b["is_error"] == true)
+        .map(|b| b["tool_use_id"].to_string())
+        .collect();
+    let (mut out, mut call) = (vec![], 0);
+    for (i, r) in rows.iter().enumerate() {
+        if turns.contains(&i) {
+            out.push(Did::Turn);
+        }
+        let at = r.get("timestamp").and_then(crate::model::parse_ts).map_or(0, |t| t.as_millisecond());
+        for b in blocks(r).iter().filter(|b| b["type"] == "tool_use") {
+            match text(b, "name") {
+                "Bash" => out.push(Did::Command(i, text(&b["input"], "command").into())),
+                n if n.ends_with("__check_finding") && !refused.contains(&b["id"].to_string()) => {
+                    out.push(Did::Check(b["input"].clone(), at));
+                }
+                _ => {}
+            }
+        }
+        // Codex: a call is a script, and each command and tool it ran has a row of its own after it
+        let Some(p) = r.get("payload") else { continue };
+        let item = &p["item"];
+        match (text(p, "type"), text(item, "type")) {
+            ("function_call" | "custom_tool_call", _) => call = i,
+            ("item_completed", "CommandExecution") => {
+                let words: Vec<&str> =
+                    item["command"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                let command = match words[..] {
+                    [_, "-lc" | "-c", script] => script.to_string(), // run through a shell
+                    _ => words.join(" "),
+                };
+                out.push(Did::Command(call, command));
+            }
+            ("item_completed", "McpToolCall") if item["tool"] == "check_finding" && item["status"] == "completed" => {
+                out.push(Did::Check(item["arguments"].clone(), at));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The command an agent ran before a check, from its own log; null when no one command is known to be the check's:
+/// none ran in that turn since the check before it, or another check follows with no command between them. `cwd` gives
+/// an agent's folder.
+pub fn step(
+    team: &str,
+    id: i64,
+    check: usize,
+    cwd: impl Fn(&str) -> Option<String>,
+    claude_dir: &Path,
+    codex_dir: &Path,
+) -> Result<Value, BrainError> {
+    let mut t = json!({"findings": all(team)});
+    let f = one(&mut t, id)?;
+    let c = &f["checks"][check];
+    let Some(folder) = c["by"].as_str().and_then(cwd) else { return Ok(Value::Null) };
+    let since = Timestamp::from_millisecond(f["at_ms"].as_i64().unwrap_or(0)).unwrap_or(Timestamp::UNIX_EPOCH);
+    let is_it = |said: &Value| {
+        said["finding"] == id && said["result"] == c["result"] && text(said, "evidence").trim() == text(c, "evidence")
+    };
+    let mut best: Option<(u64, Value)> = None; // agents that share a folder can use the same words: the nearest in time
+    for s in turn::sessions(Path::new(&quiet::real(&folder)), since, claude_dir, codex_dir) {
+        let rows = turn::rows(&[&s]);
+        let did = did(&rows);
+        let mut last = None;
+        for (i, d) in did.iter().enumerate() {
+            match d {
+                Did::Turn => last = None,
+                Did::Command(row, command) => last = Some((*row, command)),
+                Did::Check(said, at) => {
+                    let ran = last.take().filter(|_| !matches!(did.get(i + 1), Some(Did::Check(..))));
+                    let away = at.abs_diff(c["at_ms"].as_i64().unwrap_or(0));
+                    if is_it(said) && best.as_ref().is_none_or(|b| away < b.0) {
+                        best = Some((
+                            away,
+                            ran.map_or(Value::Null, |(row, command)| ran_as(&rows, s.source, row, command)),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(best.map_or(Value::Null, |b| b.1))
+}
+
+/// A command as the app shows it, without its secrets.
+fn ran_as(rows: &[Map<String, Value>], source: &str, row: usize, command: &str) -> Value {
+    let mut out = note::step(rows, source, row);
+    let Some(n) = turn::step_number(rows, row).filter(|_| out["title"].is_string()) else { return Value::Null };
+    out["step"] = json!(n);
+    out["program"] = json!(scrub_secrets(&crate::shell::program(command).unwrap_or_default()));
+    out["command"] = json!(scrub_secrets(command));
+    out
+}
+
+impl Board {
+    /// The Findings page: each finding with its task as it is now, and whether the team changed any file.
+    pub fn findings(&self, team: &str) -> Result<Value, BrainError> {
+        let (built, rows, _) = self.brain.one_view(|| self.brain.built(team, Timestamp::now()));
+        let panes = built["panes"].as_array().cloned().unwrap_or_default();
+        self.finished_to_review(team, &panes); // a commit counts though nobody opened the Board
+        let (board, rows) = (tasks::board(team), crate::panes::current_run(&rows));
+        let running =
+            |role: &Value| panes.iter().any(|p| p["role"] == *role && p["live"] == true && p["reachable"] != false);
+        let has = |r: &&Value, file: &str| {
+            r["state"] == "live"
+                && r["cwd"].as_str().is_some_and(|c| !c.is_empty() && Path::new(c).join(file).is_file())
+        };
+        let shown = |mut f: Value| {
+            let card = card(&board, &f);
+            let task = card.map(|c| {
+                json!({"id": c["id"], "status": c["status"], "role": c["role"], "told": tasks::told(team, c, running(&c["role"])),
+                       "told_ms": c["told_ms"], "finished_ms": c["finished_ms"], "closed_ms": c["closed_ms"]})
+            });
+            let state = state(&f, card);
+            let holders = rows.iter().filter(|r| has(r, text(&f, "file")));
+            let holder = holders.min_by_key(|r| r["labels"][team::ROLE] != f["by"]); // the finder first
+            let address = holder.map(|r| r["address"].clone());
+            (f["task"], f["state"], f["address"]) = (json!(task), json!(state), json!(address));
+            f.as_object_mut().into_iter().for_each(|o| o.retain(|k, _| k != "card" && k != "ignored"));
+            f
+        };
+        let findings: Vec<Value> = all(team).into_iter().map(shown).collect();
+        Ok(json!({"findings": findings, "files_changed": self.files_changed(team, &panes, &rows)}))
+    }
+
+    /// Whether the team changed a file in this run; None while an agent works, and when that can't be known.
+    fn files_changed(&self, team: &str, panes: &[Value], rows: &[Value]) -> Option<bool> {
+        let finished = |p: &Value| p["state"] == crate::panes::IDLE || p["state"] == crate::panes::EXITED;
+        if panes.is_empty() || !panes.iter().all(finished) {
+            return None;
+        }
+        let run = rows.iter().filter_map(|r| r["labels"][team::RUN].as_str()?.parse::<i64>().ok()).max();
+        let start = run.or_else(|| rows.iter().filter_map(|r| r["created_ms"].as_i64()).min())?;
+        let since = |e: &Value| crate::model::parse_ts(&e["at"]).is_some_and(|t| t.as_millisecond() >= start);
+        let merged = |e: &Value| e["team"] == team && e["action"] == "merge" && since(e);
+        if crate::activity::entries(None, None).iter().any(merged)
+            || self.reviews.waiting().iter().any(|w| w["team"] == team)
+        {
+            return Some(true);
+        }
+        let mut known = true;
+        for p in panes {
+            let row = rows.iter().find(|r| r["address"] == p["address"]);
+            match crate::review::status(row.map_or("", |r| text(r, "cwd"))) {
+                Some(true) => return Some(true),
+                clean => known &= clean.is_some(),
+            }
+            known &= p["edits"] == false || self.never_moved(team, text(p, "role"), start);
+        }
+        known.then_some(false)
+    }
+
+    /// Whether the agent's branch is where it was at `start`. One that moved and is not ahead was merged outside
+    /// Assieme, or only took in its base: which of them is not known.
+    fn never_moved(&self, team: &str, role: &str, start: i64) -> bool {
+        let Ok((project, _, branch, _)) = self.reviews.worktree(team, role) else { return false };
+        let args = ["reflog", "show", "--date=unix", "--format=%gd", &format!("refs/heads/{branch}")];
+        let Ok(out) = crate::worktree::git(&project, &args) else { return false };
+        let log = String::from_utf8_lossy(&out.stdout);
+        let time = |l: &str| l.rsplit_once("@{")?.1.strip_suffix('}')?.parse::<i64>().ok();
+        let moves: Vec<i64> = log.lines().filter_map(time).collect(); // newest first; the last made the branch
+        moves.split_last().is_some_and(|(_, later)| later.iter().all(|s| *s < start / 1000))
+    }
+
+    /// The command an agent ran before its `check`th check of a finding.
+    pub fn finding_step(&self, team: &str, id: i64, check: usize) -> Result<Value, BrainError> {
+        let label = BTreeMap::from([(team::TEAM.to_string(), team.to_string())]);
+        let rows = self.rt.list(&label, true).unwrap_or_default();
+        let cwd = |role: &str| {
+            let mine = rows.iter().filter(|r| r["labels"][team::ROLE] == role);
+            mine.max_by_key(|r| r["created_ms"].as_i64())?["cwd"].as_str().map(String::from)
+        };
+        let home = PathBuf::from(crate::rules::home());
+        step(team, id, check, cwd, &home.join(".claude/projects"), &home.join(".codex/sessions"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testkit::{Scratch, scratch};
+    use crate::team;
+    use crate::testkit::{ENV, FakeCore, Scratch, Temp, scratch};
 
     /// The copies of reviewer and builder; `auth/login.py` (45 lines) is in both.
     fn copies(s: &Scratch) -> [String; 2] {
@@ -399,5 +657,396 @@ mod tests {
         });
         let ids: Vec<i64> = all("crew").iter().filter_map(|f| f["id"].as_i64()).collect();
         assert_eq!(ids, (1..=20).collect::<Vec<_>>());
+    }
+
+    /// Team "crew": an idle builder and a reviewer that only reads, each in its own copy. `row`: more terminal fields.
+    struct Crew {
+        board: crate::tasks::Board,
+        core: FakeCore,
+        rows: Vec<Value>,
+        tmp: Temp,
+        project: PathBuf,
+        _env: std::sync::MutexGuard<'static, ()>,
+    }
+
+    const STARTED: i64 = 1000;
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let user = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        let o = std::process::Command::new("git").arg("-C").arg(dir).args(user).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    fn crew() -> Crew {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        // SAFETY: the Crew holds ENV
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let project = tmp.git_repo("proj");
+        let role = |name: &str, checkout: &str| json!({"name": name, "agent": "claude", "job": name, "kind": name, "checkout": checkout});
+        let (roles, teams) = ([role("builder", "branch"), role("reviewer", "read-only")], crate::newteam::teams_dir());
+        crate::newteam::save(project.to_str().unwrap(), &roles, &Map::new(), "crew", &teams, None).unwrap();
+        let row = |name: &str, branch: &[&str]| {
+            let copy = project.join(".assieme/worktrees").join(name);
+            let copy = copy.to_str().unwrap();
+            git(&project, &[&["worktree", "add", "-q"], branch, &[copy]].concat());
+            json!({"address": format!("t-{name}"), "state": "live", "status": {"state": "idle"}, "cwd": copy, "created_ms": STARTED,
+                   "argv": ["claude"], "labels": {team::TEAM: "crew", team::ROLE: name, team::BRIEFED: "1", team::RUN: STARTED.to_string()}})
+        };
+        let rows = vec![row("builder", &["-b", "assieme/crew/builder"]), row("reviewer", &["--detach"])];
+        let sock = tmp.0.join("core.sock");
+        let screen = json!({"text": format!("{0}\n❯ \n{0}\n", "─".repeat(100))});
+        let core = FakeCore::start(
+            &sock,
+            [("terminal.list", json!({"terminals": rows})), ("terminal.read", screen), ("terminal.send", json!({}))]
+                .into(),
+        );
+        let rt = Runtime::new("t", Some(sock));
+        let starter = Arc::new(crate::newteam::Starter::new(rt.clone(), teams.clone(), Box::new(Default::default)));
+        let answers = Arc::new(crate::answers::Answers::new());
+        let brain = Brain::new(tmp.0.join("claude"), tmp.0.join("codex"), rt.clone(), starter, answers);
+        let reviews = Arc::new(Review::new(rt.clone(), teams));
+        let board = crate::tasks::Board { brain: Arc::new(brain), reviews, me: Box::new(|_| None), rt };
+        Crew { board, core, rows, tmp, project, _env }
+    }
+
+    impl Crew {
+        fn copy(&self, role: &str) -> PathBuf {
+            self.project.join(".assieme/worktrees").join(role)
+        }
+
+        fn found(&self) {
+            report("crew", "reviewer", &[self.copy("reviewer").to_str().unwrap()], &found("README", 1), None).unwrap();
+        }
+
+        fn list(&self) -> Value {
+            self.board.findings("crew").unwrap()
+        }
+
+        /// The first finding's task, as a new card for builder.
+        fn task(&self) -> Result<Value, BrainError> {
+            self.board.add_new("crew", "Fix: The password is logged", Some("builder"), "", &json!(1))
+        }
+
+        /// One terminal of the crew, changed.
+        fn terminal(&self, i: usize, change: impl FnOnce(&mut Value)) {
+            let mut rows = self.rows.clone();
+            change(&mut rows[i]);
+            self.core.answer("terminal.list", json!({"terminals": rows}));
+        }
+    }
+
+    fn at(ms: i64) -> Option<Timestamp> {
+        Some(Timestamp::from_millisecond(ms).unwrap())
+    }
+
+    fn says(by: &str, result: &str, ms: i64) -> Result<Value, BrainError> {
+        check("crew", by, &json!({"finding": 1, "result": result, "evidence": "I ran it."}), at(ms))
+    }
+
+    #[test]
+    fn a_findings_state_comes_from_its_card() {
+        let c = crew();
+        let one = || c.list()["findings"][0].clone();
+        let state = |want: &str| {
+            let f = one();
+            assert_eq!(f["state"], want, "{f}");
+            assert_eq!(listed("crew")[0]["state"], want, "an agent reads another state");
+        };
+        let go = |status: &str| crate::tasks::r#move("crew", "1", status, None, false, None).unwrap();
+        let now = Timestamp::now().as_millisecond();
+        c.found();
+        state("open");
+        assert_eq!(one()["task"], Value::Null);
+        assert_eq!(one()["address"], "t-reviewer");
+        c.task().unwrap();
+        let task = one()["task"].clone();
+        assert_eq!((&task["id"], &task["status"], &task["role"]), (&json!("1"), &json!("todo"), &json!("builder")));
+        assert_eq!((&task["told"], task["told_ms"].is_i64()), (&json!("now"), true), "{task}");
+        assert_eq!((&task["finished_ms"], &task["closed_ms"]), (&Value::Null, &Value::Null));
+        for (status, want) in [("todo", "open"), ("doing", "open"), ("review", "fixed"), ("done", "fixed")] {
+            go(status);
+            state(want);
+        }
+        assert!(one()["task"]["finished_ms"].is_i64());
+        says("reviewer", "not_fixed", now - 9000).unwrap();
+        for status in ["todo", "doing", "review", "done"] {
+            go(status);
+            state("open");
+        }
+        go("doing");
+        says("reviewer", "fixed", now - 8000).unwrap();
+        go("review");
+        state("fixed");
+        crate::tasks::merged("crew", "builder", "main", "m1", None);
+        state("fixed");
+        go("review");
+        says("reviewer", "not_fixed", now - 7000).unwrap();
+        crate::tasks::merged("crew", "builder", "main", "m2", None);
+        state("open");
+        go("review");
+        c.board.r#move("crew", "1", "done").unwrap(); // the person's word
+        assert!(one()["task"]["closed_ms"].is_i64());
+        state("fixed");
+        says("reviewer", "not_fixed", now + 60_000).unwrap();
+        state("open");
+        ignore("crew", 1, true).unwrap();
+        state("ignored");
+        ignore("crew", 1, false).unwrap();
+        state("open");
+        says("reviewer", "fixed", now + 61_000).unwrap();
+        c.board.remove("crew", "1").unwrap();
+        assert_eq!(one()["task"], Value::Null);
+        c.board.undo("crew", "1").unwrap();
+        assert_eq!(one()["task"]["id"], "1");
+        assert!(ignore("crew", 9, true).unwrap_err().message.contains("No finding 9"));
+    }
+
+    /// A finding nobody confirmed fixed is open again once its card is removed.
+    #[test]
+    fn a_findings_removed_card_leaves_it_open() {
+        let c = crew();
+        c.found();
+        c.task().unwrap();
+        crate::tasks::r#move("crew", "1", "review", None, false, None).unwrap();
+        assert_eq!(c.list()["findings"][0]["state"], "fixed");
+        c.board.remove("crew", "1").unwrap();
+        let f = c.list()["findings"][0].clone();
+        assert_eq!((&f["state"], &f["task"]), (&json!("open"), &Value::Null));
+    }
+
+    #[test]
+    fn one_finding_has_one_task() {
+        let c = crew();
+        c.found();
+        let cards = || crate::tasks::board("crew")["cards"].as_array().unwrap().len();
+        let made: Vec<_> = std::thread::scope(|t| {
+            let both = [(); 2].map(|()| t.spawn(|| c.task()));
+            both.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(made.iter().filter(|r| r.is_ok()).count(), 1, "{made:?}");
+        assert_eq!(c.task().unwrap_err().message, "This finding already has a task.");
+        assert_eq!(cards(), 1);
+        c.board.remove("crew", "1").unwrap();
+        assert_eq!(c.task().unwrap()["card"]["id"], "2");
+        assert!(c.board.undo("crew", "1").is_err(), "the removed task would be its second");
+        assert_eq!(cards(), 1);
+        let unknown = c.board.add_new("crew", "Fix it", None, "", &json!(9)).unwrap_err().message;
+        assert!(unknown.contains("No finding 9"), "{unknown}");
+        assert!(c.board.add_new("crew", "Fix it", None, "", &json!("1")).is_err());
+        assert!(c.board.add_new("crew", " ", None, "", &json!(1)).is_err());
+        assert_eq!(cards(), 1);
+    }
+
+    #[test]
+    fn a_commit_shows_without_the_board() {
+        let c = crew();
+        c.found();
+        c.task().unwrap();
+        assert_eq!(c.list()["findings"][0]["state"], "open");
+        git(&c.copy("builder"), &["commit", "-q", "--allow-empty", "-m", "fix"]);
+        let f = c.list()["findings"][0].clone();
+        assert_eq!((&f["state"], &f["task"]["status"]), (&json!("fixed"), &json!("review")), "{f}");
+    }
+
+    #[test]
+    fn the_agent_with_the_task_cannot_check_its_fix() {
+        let c = crew();
+        c.found();
+        c.task().unwrap();
+        for result in ["fixed", "not_fixed"] {
+            let e = says("builder", result, 5000).unwrap_err().message;
+            assert_eq!(e, "You fixed it. Ask a teammate to check it.");
+            says("reviewer", result, 5000).unwrap();
+        }
+        says("builder", "confirmed", 5000).unwrap();
+        crate::tasks::remove("crew", "1").unwrap();
+        says("builder", "fixed", 6000).unwrap();
+    }
+
+    #[test]
+    fn no_files_changed_is_only_said_when_known() {
+        let c = crew();
+        let changed = |why: &str, want: Value| assert_eq!(c.list()["files_changed"], want, "{why}");
+        changed("two idle agents", json!(false));
+        c.terminal(1, |r| r["status"]["state"] = json!("working"));
+        std::fs::write(c.copy("builder").join("new.py"), "one\n").unwrap();
+        changed("reviewer works", Value::Null);
+        c.terminal(1, |r| r["state"] = json!("finished"));
+        changed("an uncommitted edit", json!(true));
+        std::fs::remove_file(c.copy("builder").join("new.py")).unwrap();
+        changed("the edit is gone", json!(false));
+        c.terminal(1, |r| r["cwd"] = json!(c.project.join("gone")));
+        changed("a copy that can't be read", Value::Null);
+        c.terminal(1, |_| ());
+        std::fs::write(c.copy("builder").join("README"), "fixed\n").unwrap();
+        git(&c.copy("builder"), &["commit", "-qam", "fix"]);
+        changed("one commit ahead", json!(true));
+        git(&c.project, &["merge", "-q", "--ff-only", "assieme/crew/builder"]);
+        changed("merged outside Assieme: ahead of nobody, yet it did change files", Value::Null);
+        let merge = |at: i64| {
+            let at = quiet::stamp(Timestamp::from_millisecond(at).unwrap());
+            crate::live::log(
+                &crate::live::log_path(),
+                &json!({"id": "m", "team": "crew", "action": "merge", "at": at}),
+            );
+        };
+        merge(STARTED - 1000);
+        changed("a merge of an earlier run", Value::Null);
+        merge(Timestamp::now().as_millisecond());
+        changed("merged", json!(true));
+    }
+
+    /// A Claude Code log's rows, one second apart: `$ command`, `> prompt`, or the evidence of a check of finding 1.
+    fn claude_log(dir: &Path, cwd: &Path, name: &str, from: i64, says: &[&str]) {
+        let mut rows = vec![];
+        for (i, s) in says.iter().enumerate() {
+            let (id, i) = (format!("{name}{i}"), i as i64);
+            let stamp = |ms: i64| quiet::stamp(Timestamp::from_millisecond(from + i * 1000 + ms).unwrap());
+            let (tool, input) = match s.split_at(2) {
+                ("> ", text) => {
+                    rows.push(json!({"type": "user", "uuid": id, "timestamp": stamp(0), "message": {"role": "user", "content": text}}));
+                    continue;
+                }
+                ("$ ", command) => ("Bash", json!({"command": command})),
+                _ => (
+                    "mcp__assieme__check_finding",
+                    json!({"finding": 1, "result": "confirmed", "evidence": format!(" {s} ")}),
+                ),
+            };
+            let refused = s.starts_with("refused");
+            rows.push(
+                json!({"type": "assistant", "uuid": id, "timestamp": stamp(0), "message": {"id": id, "content": [
+                {"type": "tool_use", "id": id, "name": tool, "input": input}]}}),
+            );
+            rows.push(json!({"type": "user", "uuid": format!("{id}r"), "timestamp": stamp(500), "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "is_error": refused, "content": format!("output of {s}")}]}}));
+        }
+        let dir = dir.join(crate::adapters::claude_project_name(&quiet::real(cwd.to_str().unwrap())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+        std::fs::write(dir.join(format!("{name}.jsonl")), text).unwrap();
+    }
+
+    /// The crew's first finding with one check for each evidence, by reviewer, and the step before each.
+    fn steps(c: &Crew, checks: &[(&str, i64)]) -> Vec<Value> {
+        fresh("crew");
+        let copy = c.copy("reviewer");
+        report("crew", "reviewer", &[copy.to_str().unwrap()], &found("README", 1), at(STARTED)).unwrap();
+        for (evidence, ms) in checks {
+            let p = json!({"finding": 1, "result": "confirmed", "evidence": evidence});
+            check("crew", "builder", &p, at(*ms)).unwrap();
+        }
+        let dirs = (c.tmp.0.join("claude"), c.tmp.0.join("codex"));
+        let step = |i| step("crew", 1, i, |_| copy.to_str().map(String::from), &dirs.0, &dirs.1).unwrap();
+        (0..checks.len()).map(step).collect()
+    }
+
+    #[test]
+    fn the_step_is_the_command_before_the_check() {
+        let c = crew();
+        let log = |name: &str, says: &[&str]| {
+            claude_log(&c.tmp.0.join("claude"), &c.copy("reviewer"), name, 100_000, says);
+        };
+        log("a", &["> Check it", "$ ls", "$ API_KEY=hunter2hunter2 python3 try.py", "It printed 1.5."]);
+        let got = steps(&c, &[("It printed 1.5.", 103_100)]).remove(0);
+        assert_eq!(
+            (&got["program"], &got["title"], &got["step"]),
+            (&json!("python3"), &json!("Bash"), &json!(4)), // a result is a step too
+            "{got}"
+        );
+        let command = got["command"].as_str().unwrap();
+        assert!(command.ends_with("python3 try.py") && !got.to_string().contains("hunter2"), "{got}");
+        assert!(got["output"].as_str().unwrap().starts_with("output of"), "{got}");
+        assert!(got["at"].is_string());
+
+        log("a", &["> Check it", "$ python3 try.py", "> And now?", "It printed 1.5."]);
+        assert_eq!(steps(&c, &[("It printed 1.5.", 103_100)]), [Value::Null], "an earlier turn's command");
+
+        log("a", &["> Check it", "$ one", "$ two", "$ three", "First.", "Second.", "Third."]);
+        let got = steps(&c, &[("First.", 104_100), ("Second.", 105_100), ("Third.", 106_100)]);
+        assert_eq!(got, [Value::Null, Value::Null, Value::Null], "which command belongs to which check is not known");
+
+        log("a", &["> Check it", "$ one", "refused", "$ two", "refused"]);
+        assert_eq!(steps(&c, &[("refused", 104_100)]), [Value::Null], "a check that was not recorded");
+
+        // two agents in one folder, with the same words
+        log("a", &["> Check it", "$ python3 try.py", "I ran it."]);
+        claude_log(
+            &c.tmp.0.join("claude"),
+            &c.copy("reviewer"),
+            "b",
+            200_000,
+            &["> Check it", "$ node try.js", "I ran it."],
+        );
+        let got = steps(&c, &[("I ran it.", 102_100), ("I ran it.", 202_100), ("Never said.", 202_100)]);
+        assert_eq!(
+            (&got[0]["program"], &got[1]["program"], &got[2]),
+            (&json!("python3"), &json!("node"), &Value::Null)
+        );
+    }
+
+    /// Codex runs its calls from a script; the log names each command and Assieme call it made in a row of its own.
+    #[test]
+    fn a_codex_step_is_the_command_before_the_check() {
+        let c = crew();
+        let cwd = quiet::real(c.copy("reviewer").to_str().unwrap());
+        let row = |s: i64, kind: &str, payload: Value| {
+            let at = quiet::stamp(Timestamp::from_millisecond(100_000 + s * 1000).unwrap());
+            json!({"timestamp": at, "type": kind, "payload": payload})
+        };
+        let exec = |s: i64, id: &str, js: &str| {
+            row(s, "response_item", json!({"type": "custom_tool_call", "call_id": id, "name": "exec", "input": js}))
+        };
+        let item = |s: i64, item: Value| row(s, "event_msg", json!({"type": "item_completed", "item": item}));
+        let out = |s: i64, id: &str| {
+            let text = json!([{"type": "input_text", "text": "Script completed\nOutput:\n"}, {"type": "input_text", "text": "retry: 1.5\n"}]);
+            row(s, "response_item", json!({"type": "custom_tool_call_output", "call_id": id, "output": text}))
+        };
+        let write = |status: &str| {
+            let check = json!({"type": "McpToolCall", "server": "assieme", "tool": "check_finding", "status": status,
+                               "arguments": {"finding": 1, "result": "confirmed", "evidence": "It said \"1.5\"."}});
+            let rows = [
+                row(0, "session_meta", json!({"cwd": cwd})),
+                row(1, "event_msg", json!({"type": "task_started"})),
+                row(
+                    1,
+                    "response_item",
+                    json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Check it"}]}),
+                ),
+                exec(2, "c1", "const r=await tools.exec_command({cmd:\"python3 try.py\"}); text(r.output);"),
+                item(
+                    3,
+                    json!({"type": "CommandExecution", "command": ["/bin/zsh", "-lc", "python3 try.py"], "status": "completed"}),
+                ),
+                out(3, "c1"),
+                exec(
+                    4,
+                    "c2",
+                    "text(await tools.mcp__assieme__check_finding({finding:1,result:\"confirmed\",evidence:\"It said \\\"1.5\\\".\"}));",
+                ),
+                item(5, check),
+                out(5, "c2"),
+            ];
+            let dir = c.tmp.0.join("codex/2026/12/23");
+            std::fs::create_dir_all(&dir).unwrap();
+            let text: String = rows.iter().map(|r| format!("{r}\n")).collect();
+            std::fs::write(dir.join("rollout.jsonl"), text).unwrap();
+        };
+        write("completed");
+        let got = steps(&c, &[("It said \"1.5\".", 105_000)]).remove(0);
+        assert_eq!((&got["program"], &got["command"]), (&json!("python3"), &json!("python3 try.py")), "{got}");
+        assert!(got["output"].as_str().unwrap().contains("retry: 1.5"), "{got}");
+        write("failed");
+        assert_eq!(steps(&c, &[("It said \"1.5\".", 105_000)]), [Value::Null]);
+    }
+
+    #[test]
+    fn a_step_that_is_not_there_is_null_and_an_unknown_finding_an_error() {
+        let c = crew();
+        assert_eq!(steps(&c, &[("It printed 1.5.", 103_100)]), [Value::Null], "no log");
+        assert_eq!(c.board.finding_step("crew", 1, 7).unwrap(), Value::Null);
+        assert!(c.board.finding_step("crew", 9, 0).unwrap_err().message.contains("No finding 9"));
     }
 }
