@@ -170,7 +170,7 @@ export default function NewTask({ team, drafts, onClose, onAddAgent }: {
   const planner = running.find((p) => p.kind === "planner" || /plan/i.test(p.role))?.role;
   const goes = several ? "The cards go in To do." : "The card goes in To do.";
   const rest = role ? toldLine(role, pane(role)).slice(role.length) : "";
-  const shared = <textarea {...PLAIN_TEXT} rows={2} value={field} aria-label={items.length > 2 ? "Notes" : undefined}
+  const shared = <textarea {...PLAIN_TEXT} rows={2} value={field}
     onChange={(e) => setEdited(e.target.value)} />;
 
   return (
@@ -209,9 +209,8 @@ export default function NewTask({ team, drafts, onClose, onAddAgent }: {
             <span>Notes</span>
             <p className="new-task-text">Each card gets its finding’s place, priority, explanation and confirmation. You can edit each card on the Board.</p>
           </div>
-          {/* The approved words name two: for more, the field has no label of its own and sits under Notes. */}
           <div className="board-field">
-            {items.length === 2 ? <label className="board-field"><span>Add to both notes <em>Optional</em></span>{shared}</label> : shared}
+            <label className="board-field"><span>{items.length === 2 ? "Add to both notes" : "Add to every note"} <em>Optional</em></span>{shared}</label>
             <NoteCount length={longest} />
           </div>
         </> : (

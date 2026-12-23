@@ -166,12 +166,15 @@ test("two findings make two tasks, one agent for both and one line added to each
   expect(close).toHaveBeenCalledWith(true, undefined);
 });
 
-test("three findings: no line says “both”", async () => {
+test("three findings share a line labelled for every note; two left over share one for both", async () => {
+  b.boardAdd.mockResolvedValueOnce({ card, told: "now" }).mockRejectedValue(new Error("This board is full. Remove some finished cards first."));
   await open([SIGN_IN, LOG, { ...LOG, finding: 3 }]);
   expect(screen.getByRole("dialog", { name: "3 new tasks" })).toBeInTheDocument();
   expect(screen.queryByText(/both/)).toBeNull();
-  expect(notes().value).toBe(CHECK);
-  expect(key("Add 3 tasks")).toBeInTheDocument();
+  expect((screen.getByRole("textbox", { name: /^Add to every note Optional/ }) as HTMLTextAreaElement).value).toBe(CHECK);
+  fireEvent.click(key("Add 3 tasks"));
+  await flush();
+  expect(screen.getByRole("textbox", { name: /^Add to both notes Optional/ })).toBeInTheDocument();
 });
 
 test("findings confirmed by different agents share no sentence", async () => {
