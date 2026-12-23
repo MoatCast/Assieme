@@ -96,7 +96,7 @@ function TeamView({ team, map, model, findings, onSelect }: {
   const box = useRef<HTMLDivElement>(null);
   const moved = useRef(false);
   useLayoutEffect(() => {
-    if (moved.current) box.current?.querySelector<HTMLElement>(`[data-value="${view}"]`)?.focus();
+    if (moved.current) box.current?.querySelector<HTMLElement>(`:scope > :not([inert]) [data-value="${view}"]`)?.focus();
     moved.current = false;
   }, [view]);
   const props = {
@@ -104,7 +104,14 @@ function TeamView({ team, map, model, findings, onSelect }: {
     switcher: <Segmented size="sm" label="View" value={view} onChange={(v) => { moved.current = v !== view; setView(v); }}
       options={VIEWS.map((v) => ({ value: v.value, label: <span title={v.tip}>{v.name}</span> }))} />,
   };
-  return <div className="overview-view" ref={box}>{view === "flow" ? <Flow key={team} {...props} /> : <Score key={team} {...props} findings={findings?.findings ?? []} />}</div>;
+  // Both stand in one place, the other one unseen, so the page does not move when the person switches.
+  const slot = (v: View) => ({ inert: v !== view, style: v === view ? undefined : { visibility: "hidden" as const } });
+  return (
+    <div className="overview-view" ref={box}>
+      <div {...slot("score")}><Score key={team} {...props} findings={findings?.findings ?? []} /></div>
+      <div {...slot("flow")}><Flow key={team} {...props} /></div>
+    </div>
+  );
 }
 
 export default function TeamOverview({ team, map, model, findings, waiting, starting = false, onSelectAgent, onMessage, onFindings, onNewTask, onOtherApps,

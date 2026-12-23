@@ -53,10 +53,10 @@ export function StateWords({ mark, words }: { mark: MarkState; words: string }) 
   return <span className={`view-state${mark ? ` ${mark}` : ""}`}><span className="slot">{mark && <StatusMark state={mark} />}</span><span className="words">{words}</span></span>;
 }
 
-/** The frame both views stand in: always as high as the other, with its content scrolling inside. */
+/** The frame both views stand in: as high as its content up to VIEW_HEIGHT, then scrolling inside. TeamOverview makes both as high as the higher one. */
 export function ViewFrame({ title, legend, tools, body, className, refTo }: { title: string; legend: ReactNode; tools?: ReactNode; body: ReactNode; className: string; refTo: React.Ref<HTMLElement> }) {
   return (
-    <section ref={refTo} className={`team-view ${className}`} aria-label={title} style={{ height: VIEW_HEIGHT }}>
+    <section ref={refTo} className={`team-view ${className}`} aria-label={title} style={{ maxHeight: VIEW_HEIGHT }}>
       <div className="view-head"><h3>{title}</h3><div className="view-legend" aria-hidden="true">{legend}</div>{tools}</div>
       <div className="view-body">{body}</div>
     </section>
@@ -115,6 +115,7 @@ export default function Score({ team, map, timeline, findings, finished, now, se
 
   const body = <>
     <ViewNote problem={problem} reading={reading} empty={timeline && !active ? "No activity recorded today" : null} />
+    {reading && !active && !problem && <div className="score-room" style={{ height: assieme * height }} />}{/* the note takes the last row's place: the page stays still when the rows come */}
     {timeline && active && (
       <div className="score-grid" style={{ "--score-row": `${height}px` } as CSSProperties}>
         <ul ref={list}>

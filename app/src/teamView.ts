@@ -4,7 +4,7 @@ import type { Pane, Span, TeamFinding, TeamMap, Timeline } from "./bridge";
 import { andList, clock, dayKey, lowerFirst, sentence as stop, upperFirst } from "./format";
 import type { Mark } from "./ui";
 
-/** Both views, whatever they show: the panel under them never moves. */
+/** The most either view takes; above it the content scrolls. */
 export const VIEW_HEIGHT = 285;
 /** A team with more agents folds its finished ones (Score) and shows Flow as a list. */
 export const LARGE_TEAM = 8;

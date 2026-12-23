@@ -57,7 +57,8 @@ test("each agent is one button that says its state and opens it", async () => {
   expect(agent(/^builder-2/)).toHaveAccessibleDescription(/^No activity recorded 11:20 to 11:39\. Working 11:39 to 14:20\. Work received from planner at 11:39\.$/);
   fireEvent.click(agent(/^reviewer/));
   expect(onSelect).toHaveBeenCalledWith("reviewer");
-  expect(screen.getByRole("region", { name: "Today, agent by agent" })).toHaveStyle({ height: `${VIEW_HEIGHT}px` });
+  expect(screen.getByRole("region", { name: "Today, agent by agent" })).toHaveStyle({ maxHeight: `${VIEW_HEIGHT}px` });
+  expect(screen.getByRole("region", { name: "Today, agent by agent" }).style.height).toBe(""); // a small team leaves no empty space
 });
 
 test("Assieme's line: the agents it helped, or that none needed help", async () => {
@@ -78,8 +79,10 @@ test("no activity today is one line in place of the view, and not while today's 
   view.rerender(<Score {...props} timeline={{ ...none, ready: false }} />);
   expect(screen.queryByText("No activity recorded today")).toBeNull();
   expect(screen.getByText("Reading today’s logs…")).toBeInTheDocument();
+  expect(document.querySelector(".score-room")).not.toBeNull(); // the rows' height is kept for them
   view.rerender(<Score {...props} timeline={null} problem="No answer" />);
   expect(screen.getByText("No answer")).toBeInTheDocument();
+  expect(document.querySelector(".score-room")).toBeNull();
   view.rerender(<Score {...props} timeline={null} />);
   expect(screen.queryByText("No activity recorded today")).toBeNull();
 });

@@ -206,6 +206,20 @@ test("Score is the default; Flow stays chosen after a remount and for another te
   expect(seg("Score")).toBeChecked();
 });
 
+test("both views take up their place, so switching never moves the page; only the chosen one can be seen and reached", async () => {
+  await show(MAP({ panes: [pane("a")] }));
+  const slot = (label: string) => document.querySelector(`[aria-label="${label}"]`)!.parentElement!;
+  const [score, flow] = [slot("Today, agent by agent"), slot("How work moves through the team")];
+  expect(score).toBeVisible();
+  expect(flow).not.toBeVisible();
+  expect(flow).toHaveAttribute("inert");
+  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+  expect(flow).toBeVisible();
+  expect(flow).not.toHaveAttribute("inert");
+  expect(score).not.toBeVisible();
+  expect(score).toHaveAttribute("inert");
+});
+
 test("the view keeps focus on its control when it changes", async () => {
   await show(MAP({ panes: [pane("a")] }));
   screen.getByRole("radio", { name: "Score" }).focus();

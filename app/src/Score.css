@@ -6,7 +6,7 @@
 .view-legend { display: flex; flex-wrap: wrap; gap: 0 var(--spacing-3); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .view-legend > span { display: inline-flex; align-items: center; gap: var(--spacing-1); white-space: nowrap; }
 /* The rows reach into the padding, so a lit row can bleed 8 px each side and the scroll bar stays at the edge. */
-.view-body { flex: 1; min-height: 0; overflow: hidden auto; margin-inline: calc(var(--spacing-7) * -1); padding-inline: var(--spacing-7); scroll-padding-block: 0 var(--spacing-6); }
+.view-body { flex: 1 1 auto; min-height: 0; overflow: hidden auto; margin-inline: calc(var(--spacing-7) * -1); padding-inline: var(--spacing-7); scroll-padding-block: 0 var(--spacing-6); }
 .view-note { margin: 0; padding: var(--spacing-1_5) 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .view-name { display: flex; align-items: center; gap: var(--spacing-3); width: var(--view-name); min-width: 0; flex-shrink: 0; }
 .view-name .role { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-code); }
@@ -21,6 +21,7 @@
 .view-state.checking { color: var(--color-assieme); }
 
 .score.team-view .view-legend:has(+ .ui-seg + .ui-seg) { column-gap: var(--spacing-2); }
+.score-room { padding-bottom: var(--leading-xs); } /* the axis */
 .score-grid { position: relative; isolation: isolate; }
 .score-grid ul { margin: 0; padding: 0; list-style: none; }
 .score-grid li { position: relative; }

@@ -43,7 +43,7 @@ test("eight agents at full width show the map", async () => {
   expect(isMap()).toBe(true);
   expect(document.querySelectorAll("[data-line]")).toHaveLength(7);
   expect(screen.getByText("Work handed over, and when")).toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "How work moves through the team" })).toHaveStyle({ height: `${VIEW_HEIGHT}px` });
+  expect(screen.getByRole("region", { name: "How work moves through the team" })).toHaveStyle({ maxHeight: `${VIEW_HEIGHT}px` });
 });
 
 test("nine agents, or a width under the map's, show the list in numbered steps", async () => {
