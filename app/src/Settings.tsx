@@ -39,6 +39,9 @@ export default function Settings({ team, section: first, onClose, onOpenTeam = (
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, grouping]);
 
+  // "+ New instruction" opens General at the other apps; focus scrolls there.
+  useEffect(() => { if (first === "apps") document.getElementById("set-apps")?.focus(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const set = (key: string, value: unknown) => {
     void setSetting(key, value).then((v) => { setValues(v); setError(""); }).catch((e) => setError(String(e)));
   };

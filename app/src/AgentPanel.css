@@ -17,6 +17,7 @@
 /* Paper QuestionCard (md): one card per panel. */
 .panel-card { display: flex; flex-direction: column; gap: var(--spacing-3); margin: 0 var(--spacing-7); padding: var(--spacing-5) var(--spacing-6) var(--spacing-6);
   border-radius: var(--radius-card); }
+.panel-card:focus { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .panel-card.needs { background: var(--color-needs-you-tint); box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
 .panel-card.assieme { background: var(--color-assieme-tint); box-shadow: inset 0 0 0 1px var(--color-assieme-border); }
 .panel-card.finished, .panel-card.watch { background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-border); }

@@ -17,9 +17,9 @@ vi.mock("./FirstRun", async () => {
   };
 });
 vi.mock("./Window", () => ({
-  default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onAddTasks, onMerged, onDiscarded }: {
+  default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onAddTasks, onOtherApps, onMerged, onDiscarded }: {
     team: string | null; opening: string | null; cutOff: { team: string }[]; onCutOffStarted: (t: string) => void; open: { role: string | null; view: string | null } | null; boardKey: number;
-    onNewTeam: () => void; onNewTask: () => void; onAddTasks: (d: object[]) => void; onMerged: (m: object) => void; onDiscarded: (t: string, r?: object) => void;
+    onNewTeam: () => void; onNewTask: () => void; onAddTasks: (d: object[]) => void; onOtherApps: () => void; onMerged: (m: object) => void; onDiscarded: (t: string, r?: object) => void;
   }) => (
     <div>
       <span>window for {team ?? "none"}</span>{opening && <span>opening {opening}</span>}<span>read {boardKey}</span>{open?.role && <span>selected {open.role}</span>}
@@ -27,6 +27,7 @@ vi.mock("./Window", () => ({
       <span data-testid="open-view">{open?.view ?? ""}</span>
       <button type="button" onClick={onNewTeam}>empty new team</button>
       <button type="button" onClick={onNewTask}>board new task</button>
+      <button type="button" onClick={onOtherApps}>other apps</button>
       <button type="button" onClick={() => onAddTasks([{ finding: 1, title: "Fix: sign-in", notes: "", by: "b", confirmedBy: null }])}>add finding task</button>
       <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: null, undo: "u1", undo_until: new Date(new Date().setHours(38, 32, 0, 0)).toISOString() })}>merge</button>
       <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: "Couldn't clean up its copy: locked", undo: "u2" })}>merge, archive fails</button>
@@ -463,6 +464,15 @@ test("Settings opens from the gear and closes", async () => {
   expect(screen.getByText("settings screen")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "close settings" }));
   expect(screen.queryByText("settings screen")).toBeNull();
+});
+
+test("Use Claude Code or Codex… opens Settings at the other apps", async () => {
+  snap.current = SNAP([], { first_run_done: false });
+  render(<Shell />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Open my team" }));
+  fireEvent.click(screen.getByRole("button", { name: "other apps" }));
+  expect(screen.getByText("settings screen at apps")).toBeInTheDocument();
 });
 
 test("The gear opens Settings plain", async () => {

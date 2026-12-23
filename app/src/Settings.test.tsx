@@ -45,6 +45,13 @@ beforeEach(() => {
   } });
 });
 
+test("opened at apps, it shows General with focus on Use Assieme from other apps", async () => {
+  render(<Settings team="shop" section="apps" onClose={vi.fn()} />);
+  await flush();
+  expect(screen.getByRole("button", { name: "General" }).getAttribute("aria-current")).toBe("true");
+  expect(document.activeElement).toBe(screen.getByRole("group", { name: "Use Assieme from other apps" }));
+});
+
 test("it can open straight at a section", async () => {
   render(<Settings team="shop" section="privacy" onClose={vi.fn()} />);
   await flush();
