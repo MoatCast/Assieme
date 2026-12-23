@@ -113,14 +113,14 @@ const RAN = ["Bash", "exec_command"];
 const EDITED = ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"];
 
 /** Paper "Main window: a step opened from the evidence note (row D, 8 Dec)", in place of the diff. */
-export function StepPane({ step, onBack }: { step: OpenStep; onBack: () => void }) {
-  const back = useRef(onBack);
-  back.current = onBack;
+export function StepPane({ step, onBack, back = "Changes" }: { step: OpenStep; onBack: () => void; back?: "Changes" | "Findings" }) {
+  const leave = useRef(onBack);
+  leave.current = onBack;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // a sheet or menu open over the review owns Esc
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[aria-modal="true"], [role="menu"]')) return;
-      back.current();
+      leave.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -130,7 +130,7 @@ export function StepPane({ step, onBack }: { step: OpenStep; onBack: () => void 
   return (
     <>
       <div className="step-head">
-        <button type="button" className="step-back" onClick={onBack}>‹ Changes</button>
+        <button type="button" className="step-back" onClick={onBack}>‹ {back}</button>
         <span className="crumb-sep">/</span>
         <strong>Step {step.n}</strong>
         {(step.at ?? step.when) && <span className="step-at">{step.at ?? step.when}</span>}
@@ -145,7 +145,7 @@ export function StepPane({ step, onBack }: { step: OpenStep; onBack: () => void 
             {step.output && <pre className="step-output">{step.output}</pre>}
           </>
         )}
-        <p className="step-foot">The step as the agent's session recorded it: the last 4,000 characters of its output, with keys hidden. Esc or ‹ Changes goes back to the diff.</p>
+        <p className="step-foot">The step as the agent's session recorded it: the last 4,000 characters of its output, with keys hidden. {back === "Changes" ? "Esc or ‹ Changes goes back to the diff." : "Esc or ‹ Findings goes back to the finding."}</p>
       </div>
     </>
   );

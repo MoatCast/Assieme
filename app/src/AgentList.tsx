@@ -11,7 +11,9 @@ import { rows } from "./useWindowSelection";
 import "./AgentList.css";
 
 export type View = "overview" | "terminals" | "board" | "activity";
-export type Selection = { kind: "agent"; role: string } | { kind: "view"; view: View };
+export type Selection = { kind: "agent"; role: string } | { kind: "view"; view: View }
+  /** The Findings page, opened from Team overview; the row for Team overview stays marked. */
+  | { kind: "findings"; finding: number | null };
 
 export const VIEWS: { view: View; label: string; key: string }[] = [
   { view: "overview", label: "Team overview", key: "⌘⌥1" },
@@ -248,7 +250,7 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
       {start}
       {views && <div className="list-views">
         {VIEWS.map((v) => {
-          const on = selected.kind === "view" && selected.view === v.view;
+          const on = selected.kind === "view" ? selected.view === v.view : selected.kind === "findings" && v.view === "overview";
           return (
             <button key={v.view} type="button" className={on ? "list-view selected" : "list-view"} aria-current={on ? "true" : undefined}
               aria-keyshortcuts={v.key.replace("⌘", "Meta+").replace("⌥", "Alt+")} data-entry={`view:${v.view}`} onClick={() => onSelect({ kind: "view", view: v.view })}>

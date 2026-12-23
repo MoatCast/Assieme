@@ -1,9 +1,10 @@
 // The window's right side: what the selected row shows, with the review and the notices above it.
-import { pickFolder, teamSetProject, teamStartAgain, type MergeResult, type Pane, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
+import { pickFolder, teamSetProject, teamStartAgain, type FindingsData, type MergeResult, type Pane, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import Activity from "./Activity";
 import type { Selection } from "./AgentList";
 import AgentPanel from "./AgentPanel";
 import Board from "./Board";
+import Findings from "./Findings";
 import { heldFor } from "./FixRow";
 import { clock, dayKey, errorText } from "./format";
 import { shortPath } from "./ProjectStep";
@@ -12,15 +13,16 @@ import Offline from "./Offline";
 import TeamOverview from "./TeamOverview";
 import type { Delivery } from "./MessageWaiting";
 import Terminals from "./Terminals";
-import { Key, StatusMark, TextAction, withCode } from "./ui";
-import { useState } from "react";
+import { Key, Spinner, StatusMark, TextAction, withCode } from "./ui";
+import { useState, type ReactNode } from "react";
 import Unreachable from "./Unreachable";
 
 /** A row with no pane yet (an agent still starting) still opens a panel. */
 export const bare = (role: string): Pane => ({ role, agent: "claude", address: "", state: "working", since_s: null, detail: "", live: false, fix: null });
 
 export default function WindowPanel({ team, map, model, sel, waiting, starting, offline, failure, setFailure, failed, review, full, setFull,
-  answered, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTeam, onNewTask, onOpenFixes, onMerged }: {
+  answered, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTeam, onNewTask, onOpenFixes, onMerged,
+  findings, narrow, onAddTasks, onRemoved }: {
   team: string; map: TeamMap; model: ListModel; sel: Selection | null; waiting: ReviewWaiting[]; starting: Starting[]; offline: boolean;
   failure: string; setFailure: (text: string) => void; failed: (e: unknown) => void;
   /** The open review, which takes the place of the selected row. */
@@ -34,6 +36,11 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   onNewTeam: () => void; onNewTask: () => void; onOpenFixes: () => void;
   onAddTasks?: (drafts: TaskDraft[]) => void; onOtherApps?: () => void;
   onMerged?: (m: MergeResult) => void;
+  /** The team's findings; null while unknown. */
+  findings: FindingsData | null;
+  narrow: boolean;
+  /** A notice about a task removed from the Findings page. */
+  onRemoved: (notice: ReactNode) => void;
 }) {
   const selectedPane = sel?.kind === "agent" ? map.panes.find((p) => p.role === sel.role) ?? bare(sel.role) : null;
   const waitsFor = map.waiting?.find((w) => w.role === selectedPane?.role && !selectedPane.live)?.for ?? null;
@@ -61,6 +68,12 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           mark={{ on: marks.on.includes(selectedPane.role), toggle: () => marks.toggle(selectedPane.role) }}
           onActivity={() => onSelect({ kind: "view", view: "activity" })} onMerged={onMerged} />
       )}
+      {!review && sel?.kind === "findings" && (findings ? (
+        <Findings key={team} team={team} data={findings} waiting={waiting} open={sel.finding} narrow={narrow}
+          onOpen={(finding) => onSelect({ kind: "findings", finding })} onBack={() => onSelect({ kind: "view", view: "overview" })}
+          onAddTasks={(drafts) => onAddTasks?.(drafts)} onOpenBoard={() => onSelect({ kind: "view", view: "board" })}
+          onReview={(role) => onReview(team, role)} onRemoved={onRemoved} />
+      ) : <p className="panel-loading" role="status"><Spinner label={null} />Opening {team}…</p>)}
       {view === "overview" && model.stopped && (
         <div className="panel-empty">
           <h2>{`${map.panes.length === 1 ? map.panes[0].role : `All ${map.panes.length} agents`} stopped at ${map.run?.stopped_at ?? ""}.`.replace(" at .", ".")}</h2>

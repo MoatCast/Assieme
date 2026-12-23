@@ -1,5 +1,5 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type DiscardResult, type HeldAnswer, type MergeResult, type RecentTeam, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import { useDelivery } from "./MessageWaiting";
 import WindowPanel, { ReadyToReview } from "./WindowPanel";
@@ -12,6 +12,7 @@ import Offline from "./Offline";
 import PlanBars from "./PlanBars";
 import { awayTitle } from "./Unreachable";
 import Review from "./Review";
+import { useFindings } from "./Findings";
 import { listModel, type ListModel } from "./listModel";
 import { useMarks } from "./marks";
 import { useTeamMap } from "./useTeamMap";
@@ -79,7 +80,7 @@ function useWindowSize() {
 }
 
 export default function Window({ team, opening = null, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded, undone,
-  onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam, onTeamBrief, onFolders, cutOff = [], onCutOffStarted = () => {} }: {
+  onOpenFixes = () => {}, onSettings = () => {}, onAddAgent, onStopTeam, onTeamBrief, onFolders, onAddTasks, cutOff = [], onCutOffStarted = () => {} }: {
   team: string | null;
   /** Without a team: the one just started, until the service says what runs. */
   opening?: string | null;
@@ -129,6 +130,9 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   // An answer sent from the palette: the agent's panel shows "Sent …" with Undo, as for a key on its card.
   const [answered, setAnswered] = useState<{ role: string; label: string; held: HeldAnswer | null; nonce: number } | null>(null);
   const last = useRef<{ map: TeamMap; model: ListModel } | null>(null);
+  const findings = useFindings(team ?? "");
+  // about a task removed on the Findings page: held here, so it stays while the person goes elsewhere
+  const [notice, setNotice] = useState<ReactNode>(null);
 
   const now = new Date();
   const recent = map ? fixedRecently(map, dismissed, now) : {};
@@ -152,6 +156,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   };
 
   useEffect(() => setFull(false), [team]); // full size never carries over to another team
+  useEffect(() => setNotice(null), [team]);
 
   useEffect(() => {
     if (!map || !model) return;
@@ -300,8 +305,10 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
         <WindowPanel team={team} map={map} model={model} sel={sel} waiting={waiting} starting={starting} offline={offline}
           failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} full={full} setFull={setFull}
           answered={answered} delivery={delivery} boardKey={boardKey} marks={marks} refresh={refresh} onSelect={select} onReview={onReview}
-          onNewTeam={onNewTeam} onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => { showMerged(m); onMerged(m); refresh(); }} />
+          onNewTeam={onNewTeam} onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => { showMerged(m); onMerged(m); refresh(); }}
+          findings={findings} narrow={!!narrow} onAddTasks={onAddTasks} onRemoved={setNotice} />
       </div>
+      {notice}
       {spoken}
       {paletteShown}
     </div>
