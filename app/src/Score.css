@@ -75,8 +75,7 @@ button.score-row { cursor: pointer; }
 .score-mark.helped { width: 8px; border-radius: 50%; background: var(--color-assieme); }
 
 /* Narrow: the last hour, with each state under its agent's name so that the marks keep their room. */
-.score.narrow { padding-inline: var(--spacing-4); --view-name: 168px; --view-state: 0px; }
-.team-view.narrow .view-body { margin-inline: calc(var(--spacing-4) * -1); padding-inline: var(--spacing-4); }
+.score.narrow { --view-name: 168px; --view-state: 0px; }
 .team-view.narrow .view-head { flex-wrap: wrap; }
 .team-view.narrow .view-legend { order: 1; width: 100%; }
 .score.narrow .score-row { grid-template: 1fr 1fr / var(--view-name) minmax(0, 1fr); }
