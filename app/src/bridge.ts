@@ -406,6 +406,10 @@ export type Pane = {
   paused_by_fix?: boolean;
   /** A fix set to Ask first (Settings › Fixes) for an agent that works or rests: it needs the person's answer. */
   asks_fix?: boolean;
+  /** Whether it can change files; null for an agent Assieme didn't start. */
+  edits?: boolean | null;
+  /** Its role template, such as "planner" or "builder"; null when it has none. */
+  kind?: string | null;
   /** false for a team agent that hasn't had its brief yet; absent for an agent outside a team. */
   briefed?: boolean;
   /** With briefed false: Assieme sends the brief once the agent is ready. Without it, a restart does. */
@@ -460,6 +464,8 @@ export type TeamMap = {
   run?: { minutes: number; fixed: number; tasks_done: number; stopped_at: string } | null;
   /** The list's views: the board's open tasks and the time of the last Activity row. */
   open_tasks?: number;
+  /** The team's own task, its first card, is one of `open_tasks`. */
+  own_task_open?: boolean;
   /** Minutes since the running team's first agent started; null once it stopped. */
   running_min?: number | null;
   /** When the running team's first agent started, epoch ms; null once it stopped. */
@@ -483,7 +489,11 @@ export type TeamMap = {
 export const teamMap = (team: string) => call<TeamMap>("team.map", { team }, 60);
 /** "Today, agent by agent": busy and waiting spans per agent; `to` null while it lasts. Times are ISO. */
 export type Span = { from: string; to: string | null; state: "busy" | "waiting" };
-export const teamTimeline = (team: string) => call<{ roles: { role: string; spans: Span[] }[]; ready?: boolean }>("team.timeline", { team });
+/** Work handed over: the message led to work, and `at` (ISO) is when that work started. */
+export type Handover = { from: string; to: string; at: string };
+/** `step`: the agent's place in the order work moves, from 1. */
+export type Timeline = { roles: { role: string; spans: Span[]; step: number }[]; handovers: Handover[]; ready?: boolean };
+export const teamTimeline = (team: string) => call<Timeline>("team.timeline", { team });
 /** Step 31: each role's instrument and colours (runtime/crates/assieme-brain/src/musicians.rs); {} for a team with no saved folder. */
 /** chosen_for: why the rule picked the instrument ("the third builder"), null once the person picked another. */
 export type Band = Record<string, { musician: import("./instruments").Instrument; palette: 0 | 1; chosen_for?: string | null }>;
@@ -828,7 +838,10 @@ export type BoardCard = {
   status: BoardStatus;
   /** "you", or the agent that made the card. */
   by: string;
+  /** The notes of whoever made the card. */
   note: string;
+  /** The latest line from its agent, or from Assieme. */
+  said: string;
   needs_you: boolean;
   moved_s: number;
   /** Doing: what its agent is up to right now. */
@@ -839,19 +852,57 @@ export type BoardCard = {
 export type BoardData = { team: string; title: string; cards: BoardCard[]; spend: TeamMap["spend"]; spend_ready?: boolean };
 /** A Review card reads its branch from git, which can be slow on a large repository. */
 export const boardGet = (team: string) => call<BoardData>("board.get", { team }, 60);
-/** New task; with notes the brain tells the agent, which can take longer. */
-export const boardAdd = (team: string, title: string, role: string | null, note?: string) =>
-  call<{ card: BoardCard; told: boolean }>("board.add", note ? { team, title, role, note } : { team, title, role }, note ? 40 : undefined);
+/** What happened when the Board told an agent. The middle three are held and arrive later: once the person sends or
+ *  clears their text, answers its question, or lets it carry on. "nobody": the change tells no agent. */
+export type Told = "now" | "unsent_text" | "question" | "paused" | "not_running" | "nobody";
+/** New task; with notes the brain tells the agent, which can take longer. `finding`: the one this task fixes. */
+export const boardAdd = (team: string, title: string, role: string | null, note?: string, finding?: number) =>
+  call<{ card: BoardCard; told: Told }>("board.add",
+    { team, title, role, ...(note && { note }), ...(finding !== undefined && { finding }) }, note ? 40 : undefined);
 
 /** Give it to…: null takes the card back to nobody. */
-export const boardAssign = (team: string, id: string, role: string | null) => call<BoardCard & { told: boolean }>("board.assign", { team, id, role }, 40);
+export const boardAssign = (team: string, id: string, role: string | null) => call<BoardCard & { told: Told }>("board.assign", { team, id, role }, 40);
 export const boardEdit = (team: string, id: string, change: { title?: string; note?: string }) => call<BoardCard>("board.edit", { team, id, ...change });
-/** Move, and when moved to Done by the person, tell its agent; `told` says whether it was told. */
-export const boardMoveTell = (team: string, id: string, status: BoardStatus) => call<BoardCard & { told: boolean }>("board.move", { team, id, status }, 40);
+/** Move, and when moved to Done by the person, tell its agent; `told` says what happened. */
+export const boardMoveTell = (team: string, id: string, status: BoardStatus) => call<BoardCard & { told: Told }>("board.move", { team, id, status }, 40);
 /** Undo the person's last change to a card, within 30 s (the toast's Undo); a card taken out of Done is told. */
-export const boardUndo = (team: string, id: string) => call<BoardCard & { told: boolean }>("board.undo", { team, id }, 40);
+export const boardUndo = (team: string, id: string) => call<BoardCard & { told: Told }>("board.undo", { team, id }, 40);
 /** B1: its agent is told and stops the task ("builder-1 stops this task. Its edits stay in its copy."); `told` says so. */
-export const boardRemove = (team: string, id: string) => call<{ ok: boolean; told?: boolean }>("board.remove", { team, id }, 40);
+export const boardRemove = (team: string, id: string) => call<{ ok: boolean; told: Told }>("board.remove", { team, id }, 40);
+
+// ---- Findings
+export type Priority = "high" | "medium" | "low";
+export type CheckResult = "confirmed" | "not_reproduced" | "fixed" | "not_fixed";
+export type FindingCheck = { by: string; result: CheckResult; evidence: string; at_ms: number };
+/** The Board card that fixes a finding. */
+export type FindingTask = {
+  id: string; status: BoardStatus; role: string | null; told: Told; told_ms: number | null;
+  /** When it entered Review or Done. */
+  finished_ms: number | null;
+  /** When the person moved it to Done, which closes the finding. */
+  closed_ms: number | null;
+};
+/** A problem an agent reported. Its texts are the agents' own: show them as text only. Not the rows of
+ *  "Improve this team", which are `Finding`. */
+export type TeamFinding = {
+  id: number; title: string; priority: Priority; file: string; line: number; explanation: string;
+  code: { from: number; lines: string[] } | null;
+  by: string;
+  /** A running agent whose copy has the file, for "Open in editor": the finder first. */
+  address: string | null;
+  at_ms: number; checks: FindingCheck[]; task: FindingTask | null; state: "open" | "fixed" | "ignored";
+};
+/** `files_changed` is null while an agent works, and when a copy can't be read. */
+export type FindingsData = { findings: TeamFinding[]; files_changed: boolean | null };
+/** The command an agent ran before its check. */
+export type FindingStep = { step: number; at: string; program: string; title: string; command: string; output: string };
+/** A finding as the New task panel starts with it. */
+export type TaskDraft = { finding: number; title: string; notes: string; by: string; confirmedBy: string | null };
+export const findingsList = (team: string) => call<FindingsData>("findings.list", { team }, 60);
+/** `on` false is Undo. */
+export const findingIgnore = (team: string, id: number, on: boolean) => call<{ ok: boolean }>("findings.ignore", { team, id, on });
+/** `check` is the check's place in `checks`; null when no step was recorded for it. */
+export const findingStep = (team: string, id: number, check: number) => call<FindingStep | null>("findings.step", { team, id, check });
 
 // ---- Scheduled runs
 /** Scheduled runs (Paper "v2 — Settings: scheduled runs"). `every` is a day or week time, or every n hours. */

@@ -1,5 +1,5 @@
 // The window's right side: what the selected row shows, with the review and the notices above it.
-import { pickFolder, teamSetProject, teamStartAgain, type MergeResult, type Pane, type ReviewWaiting, type Starting, type TeamMap } from "./bridge";
+import { pickFolder, teamSetProject, teamStartAgain, type MergeResult, type Pane, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import Activity from "./Activity";
 import type { Selection } from "./AgentList";
 import AgentPanel from "./AgentPanel";
@@ -32,6 +32,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   marks: { on: string[]; toggle: (role: string) => void };
   refresh: () => void; onSelect: (s: Selection) => void; onReview: (team: string, role: string) => void;
   onNewTeam: () => void; onNewTask: () => void; onOpenFixes: () => void;
+  onAddTasks?: (drafts: TaskDraft[]) => void; onOtherApps?: () => void;
   onMerged?: (m: MergeResult) => void;
 }) {
   const selectedPane = sel?.kind === "agent" ? map.panes.find((p) => p.role === sel.role) ?? bare(sel.role) : null;

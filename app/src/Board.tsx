@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   isNotAvailableYet, boardAdd, boardAssign, boardEdit, boardGet, boardMoveTell, boardRemove, boardUndo, openLink,
-  type BoardCard, type BoardData, type BoardStatus, type Pane,
+  type BoardCard, type BoardData, type BoardStatus, type Pane, type Told,
 } from "./bridge";
 import { host, usePreviews, type Previews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
@@ -181,7 +181,7 @@ export function NewTask({ team, roles, onClose }: {
     setError("");
     try {
       const got = await boardAdd(team, title, role || null, note.trim() || undefined);
-      onClose(true, role && !got.told ? `${role} isn’t running, so it wasn’t told about the new task.` : undefined);
+      onClose(true, role && got.told !== "now" ? `${role} isn’t running, so it wasn’t told about the new task.` : undefined);
     } catch (err) {
       setError(words(err));
     } finally {
@@ -405,7 +405,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
   const run: Run = async (card, change, done) => {
     try {
       const got = await change();
-      setToast({ ...done(!!(got as { told?: boolean } | null)?.told), cards: [card.id], n: ++shown.current });
+      setToast({ ...done((got as { told?: Told } | null)?.told === "now"), cards: [card.id], n: ++shown.current });
     } catch (e) {
       setToast({ text: words(e), n: ++shown.current, failed: true });
     }

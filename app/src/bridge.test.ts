@@ -161,6 +161,21 @@ test("one call reaches the brain, and a task with notes waits longer for it", as
   expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "board.add", params: { team: "t", title: "Fix it", role: null } });
   await bridge.boardAdd("t", "Fix it", "b", "see x.py");
   expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "board.add", params: { team: "t", title: "Fix it", role: "b", note: "see x.py" }, timeoutS: 40 });
+  await bridge.boardAdd("t", "Fix: it", "b", "see x.py", 3);
+  expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "board.add", params: { team: "t", title: "Fix: it", role: "b", note: "see x.py", finding: 3 }, timeoutS: 40 });
+});
+
+test("the findings calls use the brain's method names", async () => {
+  invoke.mockResolvedValue({});
+  const calls: [() => unknown, string, object, number?][] = [
+    [() => bridge.findingsList("t"), "findings.list", { team: "t" }, 60], // reads the agents' copies from git, as the Board does
+    [() => bridge.findingIgnore("t", 2, true), "findings.ignore", { team: "t", id: 2, on: true }],
+    [() => bridge.findingStep("t", 2, 0), "findings.step", { team: "t", id: 2, check: 0 }],
+  ];
+  for (const [call, method, params, timeoutS] of calls) {
+    await call();
+    expect(invoke).toHaveBeenLastCalledWith("brain_call", { method, params, ...(timeoutS ? { timeoutS } : {}) });
+  }
 });
 
 test("an action the background service lacks is recognised, as the plain text the bridge rejects with or as an Error", () => {

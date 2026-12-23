@@ -9,7 +9,7 @@ import Board, { NewTask, cardState } from "./Board";
 import { flush } from "./test/helpers";
 
 const card = (id: string, over: Partial<BoardCard> = {}): BoardCard => ({
-  id, title: `task ${id}`, role: "builder-1", status: "todo", by: "planner", note: "", needs_you: false, moved_s: 0, ...over,
+  id, title: `task ${id}`, role: "builder-1", status: "todo", by: "planner", note: "", said: "", needs_you: false, moved_s: 0, ...over,
 });
 const BOARD = (cards: BoardCard[], over: Partial<BoardData> = {}): BoardData => ({ team: "shop", title: "Retry with backoff", cards, spend: null, ...over });
 
@@ -105,9 +105,9 @@ test("no team offers New team, and a new refresh key reads again", async () => {
 });
 
 test("a card's menu moves it to another column, or removes it, and each change can be undone", async () => {
-  b.boardMoveTell.mockResolvedValue({ told: false });
+  b.boardMoveTell.mockResolvedValue({ told: "nobody" });
   b.boardRemove.mockResolvedValue({ ok: true });
-  b.boardUndo.mockResolvedValue({ told: false });
+  b.boardUndo.mockResolvedValue({ told: "nobody" });
   await open(BOARD([card("1", { status: "doing" })]));
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
@@ -134,7 +134,7 @@ test("a card's menu moves it to another column, or removes it, and each change c
 });
 
 test("moving a card to Done tells its agent, and the toast says so", async () => {
-  b.boardMoveTell.mockResolvedValue({ told: true });
+  b.boardMoveTell.mockResolvedValue({ told: "now" });
   await open(BOARD([card("1", { status: "doing" })]));
   fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
@@ -171,7 +171,7 @@ test("a move the brain refuses says why, with no Undo", async () => {
 });
 
 test("Give it to… hands a card to an agent; Edit… changes its words", async () => {
-  b.boardAssign.mockResolvedValue({ told: true });
+  b.boardAssign.mockResolvedValue({ told: "now" });
   b.boardEdit.mockResolvedValue({});
   await open(BOARD([card("1", { role: null, by: "you" }), card("2", { status: "doing", role: "builder-3" })]));
   fireEvent.click(screen.getAllByRole("button", { name: /More for/ })[0]);
@@ -190,7 +190,7 @@ test("Give it to… hands a card to an agent; Edit… changes its words", async 
 });
 
 test("New task adds a card, for nobody or for an agent", async () => {
-  b.boardAdd.mockResolvedValue({ card: card("9"), told: true });
+  b.boardAdd.mockResolvedValue({ card: card("9"), told: "now" });
   const close = vi.fn();
   render(<NewTask team="shop" roles={["planner", "builder-1"]} onClose={close} />);
   const add = screen.getByRole("button", { name: "Add task" }) as HTMLButtonElement;
@@ -204,7 +204,7 @@ test("New task adds a card, for nobody or for an agent", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Give it to Not assigned yet" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "builder-1" }));
   expect(screen.getByText(/gets it after its current task/).textContent).toContain("builder-1");
-  b.boardAdd.mockResolvedValue({ card: card("10"), told: false });
+  b.boardAdd.mockResolvedValue({ card: card("10"), told: "not_running" });
   fireEvent.click(add);
   await flush();
   expect(b.boardAdd).toHaveBeenLastCalledWith("shop", "Add retry metrics", "builder-1", undefined);
@@ -212,7 +212,7 @@ test("New task adds a card, for nobody or for an agent", async () => {
 });
 
 test("New task: a title past 120 characters keeps the first 120 and puts the rest in Notes, with a counter near the limit (bug 64)", async () => {
-  b.boardAdd.mockResolvedValue({ card: card("9"), told: true });
+  b.boardAdd.mockResolvedValue({ card: card("9"), told: "now" });
   const close = vi.fn();
   render(<NewTask team="shop" roles={[]} onClose={close} />);
   const field = screen.getByLabelText("What needs doing") as HTMLInputElement;
@@ -234,7 +234,7 @@ test("New task: a title past 120 characters keeps the first 120 and puts the res
 });
 
 test("New task with notes sends them with the card", async () => {
-  b.boardAdd.mockResolvedValue({ card: card("9"), told: true });
+  b.boardAdd.mockResolvedValue({ card: card("9"), told: "now" });
   const close = vi.fn();
   render(<NewTask team="shop" roles={["builder-1"]} onClose={close} />);
   fireEvent.change(screen.getByLabelText("What needs doing"), { target: { value: "Log each retry attempt" } });
@@ -296,7 +296,7 @@ test("New task sits in the To do column's head", async () => {
 });
 
 test("a second change restarts the toast, and a team switch clears it", async () => {
-  b.boardMoveTell.mockResolvedValue({ told: false });
+  b.boardMoveTell.mockResolvedValue({ told: "nobody" });
   const { rerender, term, review, task, neu } = await open(BOARD([card("1", { status: "doing" })]));
   const more = () => fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
   more();
@@ -334,8 +334,8 @@ test("a card's musician shows the card's own state; only Doing follows the agent
 });
 
 test("⌘-click and Shift-click choose two cards; Move to… moves both, tells their agents, and one Undo takes both back", async () => {
-  b.boardMoveTell.mockResolvedValue({ told: true });
-  b.boardUndo.mockResolvedValue({ told: false });
+  b.boardMoveTell.mockResolvedValue({ told: "now" });
+  b.boardUndo.mockResolvedValue({ told: "nobody" });
   await open(BOARD([card("1", { role: "builder-3" }), card("2", { status: "doing" }), card("3")]));
   expect(screen.queryByRole("checkbox")).toBeNull();
   fireEvent.click(screen.getByTestId("task-1"), { metaKey: true });
@@ -380,7 +380,7 @@ test("a column every chosen card is in is ticked and off; Escape and Clear let t
 
 test("dragging a card to Done shows where it lands and who is told, then moves it", async () => {
   // Pointer events, as the real window sends them: Tauri takes every HTML drag before the page sees it.
-  b.boardMoveTell.mockResolvedValue({ told: true });
+  b.boardMoveTell.mockResolvedValue({ told: "now" });
   await open(BOARD([card("1", { status: "doing" })]));
   const cols = ["todo", "doing", "review", "done"];
   const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
@@ -415,9 +415,9 @@ test("dragging a card to Done shows where it lands and who is told, then moves i
 });
 
 test("a card's keys: ⌘1–⌘4 move it, ⌫ removes it, and a told agent's removal says it stays stopped", async () => {
-  b.boardMoveTell.mockResolvedValue({ told: false });
-  b.boardRemove.mockResolvedValue({ ok: true, told: true });
-  b.boardUndo.mockResolvedValue({ told: false });
+  b.boardMoveTell.mockResolvedValue({ told: "nobody" });
+  b.boardRemove.mockResolvedValue({ ok: true, told: "now" });
+  b.boardUndo.mockResolvedValue({ told: "nobody" });
   await open(BOARD([card("1", { status: "doing", title: "Backoff in retry.py" })]));
   const task = screen.getByTestId("task-1");
   fireEvent.keyDown(task, { key: "2", metaKey: true }); // already in Doing

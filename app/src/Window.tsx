@@ -1,6 +1,6 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type DiscardResult, type HeldAnswer, type MergeResult, type RecentTeam, type Starting, type TeamMap } from "./bridge";
+import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type DiscardResult, type HeldAnswer, type MergeResult, type RecentTeam, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import { useDelivery } from "./MessageWaiting";
 import WindowPanel, { ReadyToReview } from "./WindowPanel";
 import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
@@ -103,6 +103,10 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   onOpenFixes?: () => void;
   /** ⌘, and the palette's Settings. */
   onSettings?: () => void;
+  /** The New task panel, filled in from findings. */
+  onAddTasks?: (drafts: TaskDraft[]) => void;
+  /** Settings, at "Use Assieme from other apps". */
+  onOtherApps?: () => void;
   /** The palette's "Add a builder to this team"; left out while no team runs. */
   onAddAgent?: () => void;
   /** The palette's "Stop team…": Shell's stop sheet. */
