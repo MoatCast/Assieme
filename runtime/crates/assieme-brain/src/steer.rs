@@ -384,29 +384,33 @@ mod tests {
         assert!(held().is_empty());
     }
 
+    /// `showing`, with a second agent `c` at t4.
+    fn with_c(screen: &str) -> (crate::mcptools::Tools, FakeCore, Temp) {
+        let made = showing(screen);
+        let mut c = row("idle");
+        (c["address"], c["labels"]["assieme.role"]) = (json!("t4"), json!("c"));
+        let cwd = made.2.0.join("proj");
+        let rows = [row("idle"), c].map(|mut r| {
+            r["cwd"] = json!(cwd);
+            r
+        });
+        made.1.answer("terminal.list", json!({"terminals": rows}));
+        made
+    }
+
+    /// The texts sent to one terminal.
+    fn to(core: &FakeCore, address: &str) -> Vec<String> {
+        let mine = core.calls("terminal.send").into_iter().filter(|p| p["terminal"] == address);
+        mine.map(|p| p["text"].as_str().unwrap().to_string()).collect()
+    }
+
     /// Given to `c`, or to nobody: `b`, which knew of the task, is told once to stop. Undo gives it the task again.
     #[test]
     fn a_reassigned_task_stops_its_first_agent() {
         const STOP: &str = "Card 1 was taken back: Write the parser. It is no longer yours; stop working on it.";
         let _env = lock(&ENV);
-        let team = |screen: &str| {
-            let made = showing(screen);
-            let mut c = row("idle");
-            (c["address"], c["labels"]["assieme.role"]) = (json!("t4"), json!("c"));
-            let cwd = made.2.0.join("proj");
-            let rows = [row("idle"), c].map(|mut r| {
-                r["cwd"] = json!(cwd);
-                r
-            });
-            made.1.answer("terminal.list", json!({"terminals": rows}));
-            made
-        };
-        let to = |core: &FakeCore, address: &str| -> Vec<String> {
-            let mine = core.calls("terminal.send").into_iter().filter(|p| p["terminal"] == address);
-            mine.map(|p| p["text"].as_str().unwrap().to_string()).collect()
-        };
         for (role, told_new) in [(Some("c"), "now"), (None, "nobody")] {
-            let (tools, core, _tmp) = team(&empty_box());
+            let (tools, core, _tmp) = with_c(&empty_box());
             let board = board(&tools);
             board.add("crew", "Write the parser", Some("b"), "Use nom.").unwrap();
             assert_eq!(to(&core, "t2").len(), 1);
@@ -424,7 +428,7 @@ mod tests {
         }
 
         // given to `b` again, or finished: `b` has no work to stop
-        let (tools, core, _tmp) = team(&empty_box());
+        let (tools, core, _tmp) = with_c(&empty_box());
         let crew = board(&tools);
         crew.add("crew", "Write the parser", Some("b"), "").unwrap();
         crew.assign("crew", "1", Some("b")).unwrap();
@@ -435,7 +439,7 @@ mod tests {
         assert!(b.len() == 2 && b.iter().all(|t| t.contains("New task, card 1")), "{b:?}");
 
         // it still waited: `b` never knew of it
-        let (tools, core, _tmp) = team(&codex_permission());
+        let (tools, core, _tmp) = with_c(&codex_permission());
         let crew = board(&tools);
         crew.add("crew", "Write the parser", Some("b"), "").unwrap();
         crew.assign("crew", "1", None).unwrap();
@@ -455,5 +459,34 @@ mod tests {
         core.answer("terminal.read", json!({"text": codex_permission()}));
         let got = board.undo("crew", "1").unwrap();
         assert_eq!((&got["told"], told("1", true)), (&json!("question"), json!("question")));
+    }
+
+    /// The agent that has the card now gets it even when the other one can't be told to stop, and the person sees why.
+    #[test]
+    fn a_failed_stop_message_does_not_keep_the_task_from_its_agent() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = with_c(&empty_box());
+        let board = board(&tools);
+        board.add("crew", "Write the parser", Some("b"), "").unwrap();
+        core.refuse_for("t2", "terminal.send", "timeout", "t2 did not answer");
+        let e = board.assign("crew", "1", Some("c")).unwrap_err();
+        assert!(e.message.contains("t2 did not answer"), "{}", e.message);
+        let c = to(&core, "t4");
+        assert!(c.len() == 1 && c[0].contains("New task, card 1"), "{c:?}");
+        assert_eq!((&card("1")["role"], told("1", true)), (&json!("c"), json!("now")));
+
+        core.refuse_for("t4", "terminal.send", "timeout", "t4 did not answer");
+        let e = board.undo("crew", "1").unwrap_err();
+        assert!(e.message.contains("t4 did not answer"), "{}", e.message);
+        let b = to(&core, "t2");
+        assert!(b.last().unwrap().contains("New task, card 1"), "{b:?}");
+        assert_eq!((&card("1")["role"], told("1", true)), (&json!("b"), json!("now")));
+
+        // neither can be told: the new agent is not said to have been
+        core.refuse("terminal.send", "timeout", "no answer");
+        assert!(board.assign("crew", "1", Some("c")).is_err());
+        assert_eq!((&card("1")["role"], told("1", true)), (&json!("c"), json!("not_running")));
+        assert!(board.undo("crew", "1").is_err());
+        assert_eq!((&card("1")["role"], told("1", true)), (&json!("b"), json!("not_running")));
     }
 }

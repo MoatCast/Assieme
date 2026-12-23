@@ -742,11 +742,12 @@ impl Board {
                 Ok(())
             })
         })?;
-        if left(&was, role) {
-            self.tell_taken(team, &was)?;
+        let stopped = if left(&was, role) {
+            self.tell_taken(team, &was)
         } else {
             taken_back(team, id); // sent again below, or finished
-        }
+            Ok(Told::Nobody)
+        };
         let c = edit(team, |b| {
             let c = card(b, id)?;
             drop_keys(c, &["told_ms"]);
@@ -754,6 +755,7 @@ impl Board {
         })?;
         let mut out = shown(&c);
         out["told"] = json!(self.tell_task(team, &c)?);
+        stopped?; // only now: its new agent has the task all the same
         Ok(out)
     }
 
@@ -763,9 +765,7 @@ impl Board {
         let (was, replaced, waited) = restore(team, id, None)?;
         // Undo of Give it to…: the agent it was given to is told the card is no longer its.
         let given = replaced.as_ref().filter(|r| r["role"].is_string() && r["role"] != was["role"]);
-        if let Some(given) = given {
-            self.tell_taken(team, given)?;
-        }
+        let stopped = given.map(|c| self.tell_taken(team, c)).transpose();
         let back = replaced.as_ref().is_some_and(|r| left(&was, r["role"].as_str()));
         if back {
             edit(team, |b| {
@@ -789,6 +789,7 @@ impl Board {
             Told::Nobody
         };
         out["told"] = json!(told);
+        stopped?; // only now, as in `assign`
         Ok(out)
     }
 
