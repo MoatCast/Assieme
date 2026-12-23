@@ -247,10 +247,11 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
 
   // What the agent is doing now: a new question, pause or state ends "Sent …", "Sent your hint …" and a ••• note.
   const was = `${pane.state}/${pane.fix?.id ?? ""}`;
+  const unsent = !!pane.fix?.failed; // the answer never arrived: the question is back, with the reason
   // "Sent …" stays until the agent moves on, and at least while the answer is held (Undo lasts that long).
   useEffect(() => {
-    if (sent && was !== sent.was && !(sent.held && sent.held.until > now)) setSent(null);
-  }, [was, sent, now]);
+    if (sent && (was !== sent.was || unsent) && !(sent.held && sent.held.until > now)) setSent(null);
+  }, [was, sent, now, unsent]);
   useEffect(() => {
     if (!sent?.held || sent.held.until <= Date.now()) return;
     const t = setTimeout(() => setNow(Date.now()), sent.held.until - Date.now() + 50); // once, when the hold ends

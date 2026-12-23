@@ -1,5 +1,5 @@
-// "+ New instruction" (Paper "Findings (issue 3)", frames 9 and 10): names each way to reach the team and when to use
-// it. Every item opens a place that exists; nothing is sent from the menu.
+// "+ New instruction" (Paper "Main window", the "new instruction" frames): names each way to reach the team and when
+// to use it. Every item opens a place that exists; nothing is sent from the menu.
 import type { Pane, TeamMap } from "./bridge";
 import { isGroup, type ListModel, type Row } from "./listModel";
 import { MenuButton, MenuDivider, MenuItem } from "./ui";

@@ -69,7 +69,7 @@ function NoteCount({ length }: { length: number }) {
 
 type Item = { title: string; notes: string; finding?: number; by?: string; confirmedBy?: string | null };
 
-/** The New task panel. Paper "Board: new task"; filled in from findings, "7" and "12" on "Findings (issue 3)". */
+/** The New task panel. Paper "Board: new task"; filled in from findings, "Findings: new task(s)" on "Main window". */
 export default function NewTask({ team, drafts, onClose, onAddAgent }: {
   team: string;
   /** One card each, filled in from findings; without them the panel starts empty. */

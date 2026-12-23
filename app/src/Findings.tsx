@@ -1,4 +1,4 @@
-// The Findings page (Paper "Findings (issue 3)", frames 2, 8, 11, 14): the list on the left, one finding on the right,
+// The Findings page (Paper "Main window", the "Findings" frames): the list on the left, one finding on the right,
 // and what can be done with it at the foot.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {

@@ -112,9 +112,10 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
       </div>
     );
 
+  const answeredFix = (p: Pane) => !!p.fix && pressed.has(p.fix.id) && !p.fix.failed; // one that never arrived can be given again
   const press = async (p: Pane, b: PaneButton) => {
     if (b.kind === "reply") return onSelect(p.role);
-    if (!p.fix || pressed.has(p.fix.id)) return;
+    if (!p.fix || answeredFix(p)) return;
     const fix = p.fix.id;
     setPending(p.role);
     try {
@@ -185,8 +186,8 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
     const pr = pv.of(team, p.role);
     const answers = p.fix && !fixing ? p.fix.buttons.filter((b) => b.kind !== "reply") : [];
     const reply = p.fix && !fixing && p.fix.buttons.some((b) => b.kind === "reply");
-    const done = p.fix ? pressed.has(p.fix.id) : false;
-    const line = notes[p.role] || (p.fix ? "" : p.detail);
+    const done = answeredFix(p);
+    const line = notes[p.role] || (p.fix ? p.fix.failed ?? "" : p.detail);
     const words = w && !pr ? `${changes(w.ahead)} to review` : STATE[p.state];
     const time = p.state === "exited" ? "" : p.state === "idle" && p.since_s !== null ? `Finished ${clock(p.since_s)}` : since(p.since_s);
     return (

@@ -662,8 +662,7 @@ pub fn deliver(
     };
     let mut sent = deliver_drafts(now, seen_ms, None, &mut send, on_batch, on_give_up);
     let drafts: Vec<Value> = notes().into_iter().filter(is_draft).collect();
-    let by_cwd: BTreeMap<String, &Agent> =
-        agents.iter().filter_map(|a| a.cwd.as_deref().filter(|c| !c.is_empty()).map(|c| (real(c), a))).collect();
+    let by_cwd: BTreeMap<String, &Agent> = agents.iter().filter_map(|a| a.home().map(|c| (real(c), a))).collect();
     let asm = real_asm();
     for (to_cwd, all_notes) in held() {
         let a = by_cwd.get(&to_cwd);

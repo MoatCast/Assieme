@@ -1,6 +1,6 @@
 // Team overview (Paper "Main window": team overview, team starting, first team, all quiet with the one-time notice):
 // the task and the day's tokens, how the team is doing or its result, the findings, Score or Flow, then what Assieme did
-// today (Paper "Findings (issue 3)", frames 1, 3, 4).
+// today (Paper "Main window", the "team overview" frames of 23 Dec).
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getSettings, runFound, setSetting, teamTask, type FindingsData, type ReviewWaiting, type TeamMap } from "./bridge";
 import DailyLimits, { earlyWarning } from "./DailyLimits";

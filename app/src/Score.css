@@ -1,4 +1,4 @@
-/* Paper "Findings (issue 3)", frames 3 and 5: the Score view, and the frame it shares with Flow (.team-view, .view-*). */
+/* Paper "Main window", the "Score" frames: the Score view, and the frame it shares with Flow (.team-view, .view-*). */
 .team-view { display: flex; flex-direction: column; gap: var(--spacing-1); box-sizing: border-box; padding: var(--spacing-2) var(--spacing-7) var(--spacing-1);
   background: var(--color-surface); border-bottom: 1px solid var(--color-border); --view-name: 132px; --view-state: 180px; }
 .view-head { display: flex; align-items: center; gap: var(--spacing-1) var(--spacing-3); flex-shrink: 0; min-height: var(--spacing-7); }

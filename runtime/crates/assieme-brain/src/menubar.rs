@@ -315,7 +315,8 @@ impl Menubar {
                     let asking = p["state"] == panes::ASKING || p["paused_by_fix"] == true;
                     let body = Some(text(&p["fix"], "text")).filter(|t| !t.is_empty()).unwrap_or(text(p, "detail"));
                     json!({"role": p["role"], "state": p["state"], "since_s": p["since_s"], "text": if asking { short(body, MAX_BODY) } else { String::new() },
-                           "says": says(text(p, "state")), "fix": p["fix"]["id"], "buttons": plain(&p["fix"]["buttons"])})
+                           "says": says(text(p, "state")), "fix": p["fix"]["id"], "buttons": plain(&p["fix"]["buttons"]),
+                           "failed": p["fix"]["failed"]})
                 })
                 .collect();
             items.extend(asks(built).iter().map(|a| {

@@ -47,6 +47,7 @@ function Item({ team, item, press }: { team: string; item: MenuItemData; press: 
         {item.state === "asking"
           ? <><div className="mb-label"><StatusMark state="needs" /><span><Code>{item.role}</Code> asks</span></div><div>“{item.text}”</div></>
           : <div className="mb-label"><StatusMark state="needs" /><span><Code>{item.role}</Code> {item.says}</span></div>}
+        {item.failed && <div className="mb-note" role="alert">{item.failed}</div>}
         <div className="mb-buttons">
           {buttons.map((b) => <Key key={b.id} size="sm" kind="secondary" onClick={() => press(team, item, b)}>{b.label}</Key>)}
         </div>
@@ -328,7 +329,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
           <MenuDivider />
         </>
       )}
-      {sent && (
+      {sent && !m?.teams.some((t) => t.items.some((i) => i.role === sent.role && i.failed)) && (
         <>
           <div className="mb-sent">
             <StatusMark state="done" />

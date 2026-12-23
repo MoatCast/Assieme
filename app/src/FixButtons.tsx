@@ -40,6 +40,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   const [hint, setHint] = useState<string | null>(null);
   const fix = pane.fix;
   const buttons = fix?.buttons ?? [];
+  const done = !!fix && pressed === fix.id && !fix.failed; // an answer that never arrived can be given again
   const reply = buttons.find((b) => b.kind === "reply" && b.id !== "hint");
   const answers = buttons.filter((b) => (b.kind !== "reply" || b.id === "hint") && b.kind !== "deny");
   // a permission or sandbox request's "Don't allow" sits on the right, apart from the answers (Paper, 20 Dec)
@@ -58,7 +59,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
 
   const press = async (b: PaneButton) => {
     if (b.id === "hint") return setHint("");
-    if (!fix || pressed === fix.id || pending) return;
+    if (!fix || done || pending) return;
     setPending(true);
     try {
       const r = await paneAct({ team, role: pane.role, fix: fix.id, button: b.id });
@@ -84,20 +85,20 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   const keysEl = answers.length > 0 && (
     <AnswerKeys answers={answers.map((b) => (b.id === "hint" ? "Give it a hint" : b.label))} keys={keys}
       ask={fix?.ask ?? "question"} recommended={rec >= 0 ? rec : undefined}
-      disabled={pending || pressed === fix?.id || settling} onAnswer={(i) => void press(answers[i])} />
+      disabled={pending || done || settling} onAnswer={(i) => void press(answers[i])} />
   );
   return (
     <>
       {replyHere?.last && <ReplySent {...replyHere.last} />}
       {held && pressed === fix?.id && <HeldLine />}
-      {note && <p className="card-note" role="alert">{note}</p>}
+      {(note || fix?.failed) && <p className="card-note" role="alert">{note || fix?.failed}</p>}
       <div className="card-buttons">
         {!late && keysEl}
         {(reply || (pane.reachable !== false && !answers.some((b) => b.id === "hint"))) && (
           <TextAction className="reply" onClick={() => (replyHere ? replyHere.setDraft("") : onOpenTerminal(pane.role))}>Write a reply</TextAction>
         )}
         {late && keysEl}
-        {deny && <><span className="grow" /><TextAction disabled={pending || pressed === fix?.id} onClick={() => void press(deny)}>{deny.label}</TextAction></>}
+        {deny && <><span className="grow" /><TextAction disabled={pending || done} onClick={() => void press(deny)}>{deny.label}</TextAction></>}
         {!deny && more}
       </div>
     </>

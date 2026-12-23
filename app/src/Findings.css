@@ -1,4 +1,4 @@
-/* The Findings page (Paper "Findings (issue 3)", frames 2, 8, 11, 14). */
+/* The Findings page (Paper "Main window", the "Findings" frames). */
 .findings { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui);
   overflow-wrap: anywhere; }
 .findings code { font-family: var(--font-code); }

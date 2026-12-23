@@ -1,4 +1,4 @@
-// The trial's sign-in findings (Paper "Findings (issue 3)"), for the Findings page, result cards and the list's lines.
+// The trial's sign-in findings (Paper "Main window"), for the Findings page, result cards and the list's lines.
 import type { FindingCheck, FindingTask, TeamFinding } from "../../bridge";
 
 /** Today at HH:MM, in the milliseconds the brain sends. */

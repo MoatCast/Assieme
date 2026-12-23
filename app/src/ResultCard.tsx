@@ -1,5 +1,5 @@
-// What a finished team hands over (Paper "Findings (issue 3)", frames 1 and 13), and the one findings line of a team that
-// still runs or has stopped (frames 3 and 4).
+// What a finished team hands over (Paper "Main window": "findings and no files changed", "the other two result cards"),
+// and the one findings line of a team that still runs or has stopped ("Score view", "Flow view").
 import { useState } from "react";
 import { agentWork, type AgentWork, type FindingsData, type ReviewWaiting, type TeamFinding, type TeamMap } from "./bridge";
 import { cut } from "./FinishedCard";

@@ -1,4 +1,4 @@
-/* The New task panel (Paper "Board: new task", and "7", "12", "15" on "Findings (issue 3)") and the title and agent
+/* The New task panel (Paper "Board: new task", and the "new task" frames on "Main window") and the title and agent
    fields it shares with the Board's "Edit…" and "Give it to…" sheets. */
 .board-field { display: flex; flex-direction: column; gap: var(--spacing-2); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .board-field > span { font-weight: 500; }

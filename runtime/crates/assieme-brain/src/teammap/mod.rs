@@ -156,6 +156,8 @@ pub struct Brain {
     hinted: Mutex<BTreeMap<String, [String; 6]>>,
     /// address -> (a screen whose menu is folded, the same prompt read whole): read once, not at every poll
     whole: Mutex<BTreeMap<String, (String, String)>>,
+    /// (team, role) -> (its question, why the person's answer to it never arrived): on its card while it still asks that
+    unanswered: Mutex<BTreeMap<(String, String), (String, String)>>,
 }
 
 impl Brain {
@@ -177,6 +179,7 @@ impl Brain {
             nudges: None,
             hinted: Mutex::default(),
             whole: Mutex::default(),
+            unanswered: Mutex::default(),
         }
     }
 
@@ -303,6 +306,15 @@ impl Brain {
                 p["waiting"] = json!({"notes": shown, "brief": brief});
             }
         }
+        let mut unanswered = lock(&self.unanswered);
+        for p in built["panes"].as_array_mut().into_iter().flatten() {
+            let who = (team_name.to_string(), text(p, "role").to_string());
+            match unanswered.get(&who) {
+                Some((fix, why)) if p["fix"]["id"] == *fix => p["fix"]["failed"] = json!(why),
+                _ => drop(unanswered.remove(&who)),
+            }
+        }
+        drop(unanswered);
         (built, rows, agents)
     }
 
@@ -779,6 +791,39 @@ impl Brain {
         Ok(opened)
     }
 
+    /// A held answer goes now. One that doesn't arrive leaves a failed row, and its reason on the agent's card: the app
+    /// already said it was sent.
+    fn send_answer(&self, team_name: &str, role: &str, fix: &str, button: &str, label: &str) {
+        let why = match self.act(team_name, role, fix, button, "you") {
+            Ok(v) if v["ok"] == true => return,
+            // this press already logged its row
+            Ok(v) if v["detail"] != panes::CHANGED => {
+                format!("Your answer “{label}” didn’t reach {role}. Answer in its terminal.")
+            }
+            got => {
+                let why = got.map_or_else(
+                    |e| e.message,
+                    |_| "Its question changed before your answer was sent. Take a look.".into(),
+                );
+                live::record(live::Record {
+                    action: "answer",
+                    agent: role,
+                    detail: &why, // failed rows show the detail
+                    failed: true,
+                    team: Some(team_name),
+                    ..Default::default()
+                });
+                why
+            }
+        };
+        let view = self.map(team_name).unwrap_or_default();
+        let asks =
+            objects(&view, "panes").into_iter().find(|p| p["role"] == role).map(|p| text(&p["fix"], "id").into());
+        if let Some(asks) = asks {
+            lock(&self.unanswered).insert((team_name.into(), role.into()), (asks, why));
+        }
+    }
+
     /// pane.act from the app: an answer waits `panes::HOLD` so Undo can take it back; anything else acts now.
     pub fn act_held(
         self: &Arc<Self>,
@@ -795,27 +840,9 @@ impl Brain {
         let Some(b) = b.filter(|b| b["kind"] == "answer" || b["kind"] == "menu") else {
             return self.act(team_name, role, fix, button, "you");
         };
-        let (brain, args) = (self.clone(), [team_name, role, fix, button].map(String::from));
-        let send = move || {
-            // a failed press already logs its row; an answer that couldn't be sent at all gets one here
-            let why = match brain.act(&args[0], &args[1], &args[2], &args[3], "you") {
-                Err(e) => Some(e.message),
-                Ok(v) if v["detail"] == panes::CHANGED => {
-                    Some("Its question changed before your answer was sent. Take a look.".to_string())
-                }
-                Ok(_) => None,
-            };
-            if let Some(detail) = why {
-                live::record(live::Record {
-                    action: "answer",
-                    agent: &args[1],
-                    detail: &detail, // failed rows show the detail
-                    failed: true,
-                    team: Some(&args[0]),
-                    ..Default::default()
-                });
-            }
-        };
+        lock(&self.unanswered).remove(&(team_name.into(), role.into()));
+        let (brain, args) = (self.clone(), [team_name, role, fix, button, text(&b, "label")].map(String::from));
+        let send = move || brain.send_answer(&args[0], &args[1], &args[2], &args[3], &args[4]);
         let id = panes::hold(json!({"team": team_name, "role": role}), send, panes::HOLD);
         let now = status::now_utc();
         let until = (now + jiff::SignedDuration::try_from(panes::HOLD).unwrap_or_default()).as_millisecond();
@@ -1299,6 +1326,37 @@ mod briefed_tests {
         assert_eq!(core.calls("terminal.attach").len(), 1, "three polls, one tall reading");
         brain.act("crew", "builder", "none", "none", "person").unwrap();
         assert_eq!(core.calls("terminal.attach").len(), 2, "a press reads afresh");
+    }
+
+    #[test]
+    fn an_answer_that_never_arrived_says_so_on_the_card() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let sock = tmp.0.join("core.sock");
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "cwd": tmp.0,
+            "status": {"state": "blocked", "kind": "permission"}, "argv": ["claude"],
+            "labels": {team::TEAM: "crew", team::ROLE: "asker", team::KIND: "claude", team::BRIEFED: "1"}});
+        let asks = |q: &str| json!({"text": format!(" {q}\n ❯ 1. Red\n   2. Blue\n esc to cancel")});
+        let rows = ("terminal.list", json!({"terminals": [row]}));
+        let core = FakeCore::start(&sock, [rows, ("terminal.read", asks("Red or blue?"))].into());
+        core.refuse("terminal.keys", "unavailable", "the terminal is busy");
+        let rt = Runtime::new("t", Some(sock));
+        let starter = Arc::new(Starter::new(rt.clone(), tmp.0.join("teams"), Box::new(Default::default)));
+        let brain = Brain::new(tmp.0.join("claude"), tmp.0.join("codex"), rt, starter, Arc::new(Answers::new()));
+        let fix = || brain.map("crew").unwrap()["panes"][0]["fix"].take();
+        let f = fix();
+        assert_eq!((&f["buttons"][1]["label"], &f["failed"]), (&json!("Blue"), &Value::Null), "{f}");
+        let (id, blue) = (text(&f, "id"), text(&f["buttons"][1], "id"));
+        brain.send_answer("crew", "asker", id, blue, "Blue");
+        assert_eq!(fix()["failed"], "Your answer “Blue” didn’t reach asker. Answer in its terminal.");
+        assert_eq!(fix()["failed"], "Your answer “Blue” didn’t reach asker. Answer in its terminal.", "at every look");
+        core.answer_each("terminal.read", move |_, _| asks("Which size?"));
+        assert_eq!(fix()["failed"], Value::Null, "another question");
+        // it changed while the answer waited
+        brain.send_answer("crew", "asker", id, blue, "Blue");
+        assert_eq!(fix()["failed"], "Its question changed before your answer was sent. Take a look.");
     }
 
     #[test]

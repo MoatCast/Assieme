@@ -91,6 +91,13 @@ pub struct Agent {
     pub stalled: Option<Timestamp>,
 }
 
+impl Agent {
+    /// The folder its program was started in: its terminal's, wherever its shell went since.
+    pub fn home(&self) -> Option<&str> {
+        self.started_in.as_deref().or(self.cwd.as_deref()).filter(|c| !c.is_empty())
+    }
+}
+
 /// A tool call still open: the tool's name, its label and its command.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
@@ -426,13 +433,11 @@ pub fn collect(
     }
 
     if let Some(running) = running {
-        // a folder with no Claude or Codex process: the session was closed
+        // no Claude or Codex process in the folder it started in, nor where its shell is: the session was closed
         for a in agents.iter_mut() {
             let quiet = a.last.is_some_and(|l| secs(now, l) > EXIT_GRACE);
-            if a.cwd.as_ref().is_some_and(|c| !c.is_empty() && !running.contains(c))
-                && quiet
-                && matches!(a.state.as_str(), IDLE | STUCK | WORK_WAITING)
-            {
+            let open = [a.home(), a.cwd.as_deref()].into_iter().flatten().any(|c| running.contains(c));
+            if a.home().is_some() && !open && quiet && matches!(a.state.as_str(), IDLE | STUCK | WORK_WAITING) {
                 a.state = EXITED.into();
                 a.detail = String::new();
             }
@@ -723,6 +728,24 @@ mod collect_cache_tests {
         let (a, _) = claude_log(&p, false, false, &|_: &str| (vec![], vec![])).unwrap();
         assert_eq!(a.cwd.as_deref(), now.to_str());
         assert_eq!(a.started_in.as_deref(), start.to_str());
+    }
+
+    /// Its shell moved into a folder of the project (`cd app`): its program still runs in the folder it started in.
+    #[test]
+    fn an_agent_whose_shell_moved_still_asks_its_question() {
+        let d = tempfile::tempdir().unwrap();
+        let (start, app) = (d.path().join("work"), d.path().join("work/app"));
+        let mut asks = done();
+        asks["message"]["content"][0]["text"] = json!("The folder has one file. Should I also list the main folder?");
+        write(&d.path().join("claude/-a-one/s1.jsonl"), &[user(&start), user(&app), asks]);
+        let state = |running: &[&Path]| {
+            let running = running.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+            let (claude, codex) = (d.path().join("claude"), d.path().join("codex"));
+            collect(&claude, &codex, now_utc(), 12.0, false, Some(&running), None)[0].state.clone()
+        };
+        assert_eq!(state(&[&start]), WAITING_ON_YOU);
+        assert_eq!(state(&[&app]), WAITING_ON_YOU, "a program that moved with its shell");
+        assert_eq!(state(&[]), EXITED);
     }
 
     fn claude(root: &Path, project: &str, cwd: &Path) -> PathBuf {

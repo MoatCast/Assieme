@@ -37,6 +37,17 @@ test("answers that came with the card answer at once, and sit before Write a rep
   expect(b.paneAct).toHaveBeenCalledTimes(1);
 });
 
+test("an answer that never arrived says why, and can be given again", async () => {
+  const asks = fixWith([...answers, reply]);
+  const { rerender } = render(draw(asks));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Yes, rerun it/ })); });
+  expect(screen.getByRole("button", { name: /Yes, rerun it/ })).toBeDisabled();
+  rerender(draw({ ...asks, fix: { ...asks.fix!, failed: "Your answer didn’t reach builder." } }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Your answer didn’t reach builder.");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: /No, keep it/ })); });
+  expect(b.paneAct).toHaveBeenLastCalledWith({ team: "shop", role: "builder", fix: "q1", button: "b2" });
+});
+
 test("the Tell field says Sending… at once, then where it was sent (bug 54)", async () => {
   let done!: (v: unknown) => void;
   b.agentHint.mockReturnValue(new Promise((r) => { done = r; }));

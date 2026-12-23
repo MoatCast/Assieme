@@ -211,6 +211,25 @@ test("Undo after an answer calls answerUndo while the answer is held, and is gon
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
+test("an answer that never arrived takes back “Sent to” once its hold ends, and the question returns with the reason", async () => {
+  const why = "Your answer “Behind a flag” didn’t reach planner. Answer in its terminal.";
+  const held = { id: "h1", role: "planner", text: "Behind a flag", at: "14:30", until: Date.now() + 60_000 };
+  const failed = pane("planner", { state: "asking", fix: { ...Q("Go?")!, failed: why } });
+  b.paneAct.mockResolvedValue({ ok: true, detail: "", held });
+  const { rerender, props } = await show(pane("planner", { state: "asking", fix: Q("Go?") }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Behind a flag" })); });
+  rerender(<AgentPanel {...props} pane={failed} />);
+  expect(screen.getByText(/Sent to/)).toBeInTheDocument(); // still held: an earlier answer's reason
+  cleanup();
+  b.paneAct.mockResolvedValue({ ok: true, detail: "", held: { ...held, until: Date.now() - 1 } });
+  const again = await show(pane("planner", { state: "asking", fix: Q("Go?") }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Behind a flag" })); });
+  again.rerender(<AgentPanel {...again.props} pane={failed} />);
+  expect(screen.queryByText(/Sent to/)).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent(why);
+  expect(screen.getByRole("button", { name: "Behind a flag" })).toBeEnabled();
+});
+
 const PAUSE = { id: "fixpause:shop/builder-3", text: "No progress for 10 min after Assieme asked it to try another way.",
   detail: "Before the fix: test_retry_backoff still fails. 38K tokens used on it.", buttons: [
     { id: "hint", label: "Give it a hint", kind: "reply" as const, recommended: true }, { id: "resume", label: "Resume without a hint", kind: "action" as const }],

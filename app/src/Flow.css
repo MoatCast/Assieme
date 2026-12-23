@@ -1,4 +1,4 @@
-/* Paper "Findings (issue 3)", frame 4 (the map) and frame 6 (the list). The frame around both is in Score.css. */
+/* Paper "Main window": "Flow view" (the map) and "Flow as a list". The frame around both is in Score.css. */
 .flow-map { position: relative; isolation: isolate; }
 .flow ol, .flow ul { margin: 0; padding: 0; list-style: none; }
 .flow-lines { position: absolute; inset: 0; z-index: -1; overflow: visible; }

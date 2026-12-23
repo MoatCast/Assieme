@@ -424,7 +424,9 @@ export type Pane = {
   /** This problem, for Not a problem; a new problem has a new key. */
   key?: string;
   fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; who?: string; detail?: string; pause?: { at: string; of: string; reason?: "nudge" | "high_tokens" | "keeps_acting" };
-    ask?: FixAsk } | null;
+    ask?: FixAsk;
+    /** Why the person's last answer to it never arrived, once its hold ended. */
+    failed?: string | null } | null;
 };
 export type TeamView = { team: string; panes: Pane[]; strip: { role: string; text: string }[] };
 
@@ -1042,7 +1044,7 @@ export const cliRemove = () => invoke<CliStatus>("cli_remove");
 
 // ---- The app, its windows and the menu bar
 export type MenuButton = { id: string; label: string; kind: PaneButton["kind"]; recommended?: boolean };
-export type MenuItem = { role: string; state: Pane["state"]; since_s: number | null; text: string; says: string; fix: string | null; buttons: MenuButton[] };
+export type MenuItem = { role: string; state: Pane["state"]; since_s: number | null; text: string; says: string; fix: string | null; buttons: MenuButton[]; failed?: string | null };
 export type MenuTeam = { name: string; where: string; need: number; items: MenuItem[]; review?: number }; // review: agents with a change to review
 export type MenuState = { count: number; teams: MenuTeam[]; spend_tokens: number | null; auto_fixes: number; paused_until: string | null;
   limits?: Record<string, Limit> };

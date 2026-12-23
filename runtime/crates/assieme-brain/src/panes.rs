@@ -45,7 +45,7 @@ use crate::status::BackgroundShell;
 /// started again), so it is none.
 pub fn matching(rows: &[Value], agents: &[Agent]) -> BTreeMap<String, Agent> {
     let mut out: BTreeMap<String, Agent> = BTreeMap::new();
-    let start = |a: &Agent| real(a.started_in.as_deref().or(a.cwd.as_deref()));
+    let start = |a: &Agent| real(a.home());
     let started: Vec<_> = agents.iter().map(|a| (start(a), a)).collect();
     for r in rows {
         let here = real(r["cwd"].as_str());
@@ -602,7 +602,9 @@ pub fn view(
                 let logged = a.filter(|a| a.ask_kind == status::IN_REPLY).and_then(|a| a.asked.as_deref());
                 let logged = logged.map(|q| q.chars().take(300).collect());
                 q = q.or(logged).or_else(|| prompts::question(&screen));
-                let got = q.as_deref().and_then(|q| answers.get(&format!("{team_name}/{role}/{}", id(&[q])), q));
+                // a suggested answer is typed, and a terminal with a menu up takes no text: its own choices only
+                let typed = q.as_deref().filter(|_| r["status"]["state"] != "blocked");
+                let got = typed.and_then(|q| answers.get(&format!("{team_name}/{role}/{}", id(&[q])), q));
                 buttons = got
                     .iter()
                     .flat_map(|g| g.as_array().into_iter().flatten().filter_map(Value::as_str))
@@ -1144,6 +1146,33 @@ mod trust_tests {
         let v = view("shop", &[row], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
         let fix = &v["panes"][0]["fix"];
         assert_eq!((&fix["buttons"][0]["label"], &fix["ask"]), (&json!("Allow"), &json!("permission")), "{v}");
+    }
+
+    /// The terminal takes no text while its menu is up: a suggested answer, typed, would be refused.
+    #[test]
+    fn a_menu_that_cannot_be_read_offers_no_suggested_answers() {
+        let asked = |state: &str| {
+            let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": state},
+                "labels": {team::TEAM: "shop", team::ROLE: "builder", team::KIND: "claude"}, "argv": ["claude"]});
+            let agent = Agent {
+                state: status::WAITING_ON_YOU.into(),
+                ask_kind: status::IN_REPLY.into(),
+                asked: Some("Red or blue?".into()),
+                started_in: Some("/w".into()),
+                last: Some(status::now_utc()),
+                ..Default::default()
+            };
+            let mut row = row;
+            row["cwd"] = json!("/w");
+            let answers = Answers::new();
+            answers.put(&format!("shop/builder/{}", id(&["Red or blue?"])), json!(["Blue", "Red"]));
+            let screen = "⏺ Red or blue?\n ❯ 1. Red\n +2 more options\n esc to cancel";
+            let v = view("shop", &[row], &[agent], status::now_utc(), &|_: &str| screen.into(), &answers, false);
+            let labels = v["panes"][0]["fix"]["buttons"].as_array().unwrap().iter();
+            labels.map(|b| b["label"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(asked("idle"), ["Blue", "Red", "Reply"]);
+        assert_eq!(asked("blocked"), ["Reply"]);
     }
 
     /// Claude Code 2.1.354 draws a question behind a side bar, wrapped, with more text after it (screen recorded 21 Dec).

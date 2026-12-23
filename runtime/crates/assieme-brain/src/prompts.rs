@@ -163,8 +163,9 @@ pub fn is_codex_approval(items: &[(u32, String)]) -> bool {
 static CODEX_FIRST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^  (Would you like to (run the following command|make the following edits)\?|Allow the .+ MCP server to run tool ".+"\?|Hooks need review)$"#).unwrap()
 });
-/// A prompt the CLI drew only in part: Claude Code's "↑ 46 more lines", Codex's "[… 67 lines] ⌃a view all".
-static CUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([↑↓] \d+ more lines?|\[… \d+ lines?\])").unwrap());
+/// A prompt the CLI drew only in part: Claude Code's "↑ 46 more lines" and "+2 more options", Codex's "[… 67 lines] ⌃a view all".
+static CUT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*([↑↓] \d+ more lines?|\+\d+ more options?|\[… \d+ lines?\])").unwrap());
 
 /// A menu the CLI drew only in part because the terminal is short ("❯ 1. Yes", then "↑ 5 more lines"): its other
 /// options, or what it asks about, can't be read from this screen.
@@ -561,6 +562,11 @@ mod tests {
         assert!(!menu_cut(" Do you want to proceed?\n ❯ 1. Yes\n   2. No\n esc to cancel"));
         assert!(!menu_cut(&format!("{folded}\n\n────────\n❯ \n────────")), "an input box below: it is over");
         assert!(!menu_cut(" 1. First\n ↑ 5 more lines"), "a list, no pointer");
+        // Claude Code 2.1.357 counts the options instead (screen seen 23 Dec)
+        let counted = " Ask · Color\n\n Red or blue?\n ❯ 1. Red\n      Choose red\n +2 more options\n \
+            ↑/↓ to navigate · enter to select · esc to cancel";
+        assert!(menu_cut(counted) && menu(counted).is_empty());
+        assert!(menu_cut(&counted.replace("+2 more options", "+1 more option")));
     }
 
     /// An abbreviation followed by a capital doesn't start a sentence.
