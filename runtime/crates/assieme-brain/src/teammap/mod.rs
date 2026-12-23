@@ -296,7 +296,8 @@ impl Brain {
         }
         for p in built["panes"].as_array_mut().into_iter().flatten().filter(|p| p["live"] == true) {
             let mut notes = quiet::draft_notes(&self.rt.session, text(p, "address"));
-            notes.retain(|n| !quiet::is_question(n)); // `waiting` is about the person's unsent text
+            // `waiting` is about the person's unsent text
+            notes.retain(|n| !quiet::is_question(n) && !quiet::is_for_brief(n));
             if let Some(row) = rows.iter().find(|r| r["address"] == p["address"]) {
                 notes.retain(|n| quiet::same_terminal(n, row));
             }

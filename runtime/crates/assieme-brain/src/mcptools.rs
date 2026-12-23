@@ -3,7 +3,7 @@
 use crate::ladder::window::{scrub_secrets, scrubbed};
 use crate::prelude::*;
 use crate::server::{Method, on_all};
-use crate::team::{BRIEFED, ROLE, TEAM};
+use crate::team::{ROLE, TEAM};
 use crate::util::text;
 use crate::{
     brief, bringover, budget, codexhooks, findings, fixes, herdr, live, musicians, newteam, preset, quiet, reports,
@@ -200,13 +200,22 @@ impl Tools {
             let names = if names.is_empty() { "none".into() } else { names.join(", ") };
             return fail(format!("No running agent named {to}. Your teammates: {names}."));
         };
-        // its brief waits for a person's text: this waits behind it
-        let brief_waits = crate::team::brief_waits(&self.rt, target["address"].as_str().unwrap_or(""));
-        if label(target, BRIEFED) != "1" && !brief_waits {
-            return fail(format!("{to} is still starting. Send this when it has started.")); // a message to a booting agent is dropped
-        }
         let (target_address, held) =
             (target["address"].as_str().unwrap_or(""), |detail: String| json!({"sent": "held", "detail": detail}));
+        let from = quiet::Sender { name: &me, caller: Some(address) };
+        match crate::team::brief_to_come(&self.rt, target) {
+            Some(true) => {
+                reports::noted(&name, to);
+                quiet::hold_for_brief(&self.rt, target_address, text, &from)?;
+                return Ok(held(quiet::held_line(to)));
+            }
+            Some(false) => {}
+            None => {
+                return fail(format!(
+                    "{to} never got its brief, so it can't take messages. Only the person can restart it: call report."
+                ));
+            }
+        }
         let not_held = |e: std::io::Error| BrainError::new(format!("Not held: {e}"));
         if budget::hold(&name, to, &me, text).map_err(not_held)? {
             return Ok(held(format!(
@@ -219,8 +228,7 @@ impl Tools {
             )));
         }
         let (from_cwd, to_cwd) = (info["cwd"].as_str().unwrap_or(""), target["cwd"].as_str().unwrap_or(""));
-        if !brief_waits
-            && !from_cwd.is_empty()
+        if !from_cwd.is_empty()
             && !to_cwd.is_empty()
             && quiet::is_quiet(from_cwd, to_cwd)
             && !quiet::urgent(text)
@@ -240,7 +248,6 @@ impl Tools {
             return Ok(held(format!("{to} gets this with its next turn. It was not woken.")));
         }
         reports::noted(&name, to);
-        let from = quiet::Sender { name: &me, caller: Some(address) };
         Ok(match quiet::send_or_hold(&self.rt, target_address, text, &from)? {
             quiet::Went::Now(_) => json!({"sent": "now", "detail": format!("Sent to {to}.")}),
             quiet::Went::Held(_) => held(quiet::held_line(to)),
@@ -404,21 +411,22 @@ impl Tools {
 
     // --- acting (the MCP process has already got the person's yes, or the setting says Automatic) --------
 
-    /// A message from the person's assistant. It waits, and says so, for an agent paused at a daily limit or after a
-    /// fix, or while the person's own text is in its prompt.
+    /// A message from the person's assistant. It waits, and says so, for an agent that is still starting or is paused at
+    /// a daily limit or after a fix, or while the person's own text is in its prompt.
     fn send(&self, team: &str, role: &str, text: &str) -> R {
         let p = self.reach(team, role)?;
         let address = p["address"].as_str().unwrap_or("");
         let row = self.live(team).into_iter().find(|r| label(r, ROLE) == role).unwrap_or_default();
-        if label(&row, BRIEFED) != "1" && !crate::team::brief_waits(&self.rt, address) {
-            return fail(match crate::team::pending_brief(&self.rt, address) {
-                Some(_) => format!("{role} is still starting. Send this when it has started."),
-                None => format!("{role} never got its brief. Restart it first (agent.restart)."), // it would be lost
-            });
-        }
+        let Some(brief_first) = crate::team::brief_to_come(&self.rt, &row) else {
+            return fail(format!("{role} never got its brief. Restart it first (agent.restart).")); // it would be lost
+        };
         let not_held = |e: std::io::Error| BrainError::new(format!("Not held: {e}"));
         let sender = "your assistant";
-        let held = if budget::hold(team, role, sender, text).map_err(not_held)? {
+        let from = quiet::Sender { name: sender, caller: None };
+        let held = if brief_first {
+            quiet::hold_for_brief(&self.rt, address, text, &from)?;
+            Some(quiet::held_line(role))
+        } else if budget::hold(team, role, sender, text).map_err(not_held)? {
             Some(format!("{role} is paused at a daily spend limit. It gets this when the person lets it carry on."))
         } else if fixes::hold(team, role, sender, text).map_err(not_held)? {
             Some(format!("{role} is paused until the person resumes it. It gets this message when it carries on."))
@@ -429,7 +437,6 @@ impl Tools {
             Some(h) => Some(h),
             None => {
                 crate::steer::check(team, role, address, &self.rt)?;
-                let from = quiet::Sender { name: sender, caller: None };
                 match quiet::send_or_hold(&self.rt, address, text, &from)? {
                     quiet::Went::Now(_) => None,
                     quiet::Went::Held(_) => Some(quiet::held_line(role)),
@@ -1413,7 +1420,8 @@ pub(crate) mod tests {
         let _env = lock(&ENV);
         let mut unbriefed = row("idle");
         unbriefed["labels"]["assieme.briefed"] = json!(null);
-        let (tools, core, _tmp) = crew(unbriefed, &box_below(), &[]);
+        let (tools, core, _tmp) = crew(unbriefed.clone(), &box_below(), &[]);
+        core.answer("terminal.get", unbriefed);
         let got = tools.send("crew", "b", "Use the new port.").unwrap_err();
         assert_eq!(got.message, "b never got its brief. Restart it first (agent.restart).");
         let pending = |draft: bool| {
@@ -1426,12 +1434,12 @@ pub(crate) mod tests {
             quiet::write_json(&path, &brief).unwrap();
         };
         pending(false);
-        let got = tools.send("crew", "b", "Use the new port.").unwrap_err();
-        assert_eq!(got.message, "b is still starting. Send this when it has started.");
-        assert!(core.calls("terminal.send").is_empty());
+        let got = tools.send("crew", "b", "Use the new port.").unwrap();
+        assert_eq!(got["detail"], "Held: `b` is still starting. It goes in after its brief. Don't send it again.");
         pending(true); // its brief waits behind the person's text: this waits behind it
         let got = tools.send("crew", "b", "Use the new port.").unwrap();
         assert_eq!(got["held"], true, "{got}");
+        assert!(core.calls("terminal.send").is_empty());
     }
 
     /// The card with the question makes the terminal below it shorter, so the screen alone lost the question again.

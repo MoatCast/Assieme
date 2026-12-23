@@ -474,6 +474,17 @@ pub fn starting(created_ms: Option<i64>, now_ms: i64) -> bool {
     created_ms.is_some_and(|at| now_ms - at < 2 * WAIT.as_millis() as i64)
 }
 
+/// Whether the brief of the agent in this terminal row is still to go in; None when no start is about to send it one.
+pub fn brief_to_come(rt: &Runtime, row: &Value) -> Option<bool> {
+    if row["labels"][BRIEFED] == "1" {
+        return Some(false);
+    }
+    match pending_brief(rt, row["address"].as_str().unwrap_or("")) {
+        Some(sent) => Some(!sent),
+        None => starting(row["created_ms"].as_i64(), Timestamp::now().as_millisecond()).then_some(true),
+    }
+}
+
 /// Whether its brief waits for a person's unsent text.
 pub fn brief_waits(rt: &Runtime, t: &str) -> bool {
     pending(&briefs_dir(), |_| {}).get(&key(rt, t)).is_some_and(|p| !p.sent && p.draft)

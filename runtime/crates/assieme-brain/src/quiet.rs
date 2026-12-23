@@ -1,6 +1,7 @@
 //! A3 quiet send: routine notes between agents wait for the receiver's next turn instead of waking it. Messages that
 //! meet a person's unsent text (`why` "draft") wait here too, until the prompt is empty, and so do the Board's tasks
-//! that meet a question (`why` "question"), until the person answers it. `cards`: the Board cards a message is about.
+//! that meet a question (`why` "question"), until the person answers it, and the messages to an agent that is still
+//! starting (`why` "brief"), until its brief is in. `cards`: the Board cards a message is about.
 use crate::prelude::*;
 use crate::util::{lock, text};
 pub use assieme_core::brain::dir as state_dir;
@@ -94,9 +95,14 @@ fn hold(note: Value) -> std::io::Result<()> {
     edit(|all| all.push(note))
 }
 
-/// Whether the note waits for the person (their text, or their answer), not for the agent's next turn.
+/// Whether the note waits for the person (their text, or their answer) or for the agent's brief, not for its next turn.
 fn is_draft(n: &Value) -> bool {
-    n["why"] == "draft" || is_question(n)
+    n["why"] == "draft" || is_question(n) || is_for_brief(n)
+}
+
+/// Whether the note waits for its agent's brief to go in first.
+pub fn is_for_brief(n: &Value) -> bool {
+    n["why"] == "brief"
 }
 
 /// Whether the note waits for the person's answer to a question.
@@ -149,10 +155,15 @@ pub const HELD_APP: &str = "Held: goes in once the prompt is empty.";
 
 /// What the sender of a message that waits for `role` is told: what the newest one waits for.
 pub fn held_line(role: &str) -> String {
-    if notes().iter().rfind(|n| is_draft(n) && (n["role"] == role || n["to"] == role)).is_some_and(is_question) {
+    let all = notes();
+    let newest = all.iter().rfind(|n| is_draft(n) && (n["role"] == role || n["to"] == role));
+    if newest.is_some_and(is_question) {
         return format!(
             "Held: `{role}` is showing a question. It goes in when the person answers it. Don't send it again."
         );
+    }
+    if newest.is_some_and(is_for_brief) {
+        return format!("Held: `{role}` is still starting. It goes in after its brief. Don't send it again.");
     }
     format!("Held: a person is typing to `{role}`. It goes in when they send or clear their text. Don't send it again.")
 }
@@ -201,7 +212,13 @@ pub fn send_task(
 
 /// What a message that joins those `waiting` waits for.
 fn why(waiting: &[Value]) -> &'static str {
-    if waiting.iter().all(is_question) { "question" } else { "draft" }
+    if waiting.iter().all(is_question) {
+        "question"
+    } else if waiting.iter().any(is_for_brief) {
+        "brief"
+    } else {
+        "draft"
+    }
 }
 
 fn keep(
@@ -228,6 +245,13 @@ pub fn hold_for_question(
 ) -> Result<String, RuntimeError> {
     let cards: Vec<String> = card.map(String::from).into_iter().collect();
     keep(rt, address, text, from, "question", &cards)
+}
+
+/// Holds a message for an agent whose brief is still to come (`team::brief_to_come`): typed first, a booting agent drops
+/// it. Returns the held note's id.
+pub fn hold_for_brief(rt: &Runtime, address: &str, text: &str, from: &Sender) -> Result<String, RuntimeError> {
+    let why = if crate::team::brief_waits(rt, address) { "draft" } else { "brief" };
+    keep(rt, address, text, from, why, &[])
 }
 
 /// The message on its way into a terminal or a pause right now: too late to take back or change.
@@ -557,6 +581,8 @@ fn deliver_drafts(
         if mine.is_empty()
             || (silent && mine[0]["team"].is_string())
             || crate::team::pending_brief(&rt, &to) == Some(false)
+            // a start under way records no brief: only the label says that it is in
+            || (mine.iter().any(is_for_brief) && crate::team::brief_to_come(&rt, &info) != Some(false))
         {
             continue;
         }
@@ -586,7 +612,7 @@ fn deliver_drafts(
                 }
                 Ok(false) => {}
                 Err(e) => {
-                    if e.kind == "draft" && is_question(&n) {
+                    if e.kind == "draft" {
                         answered(&session, &to);
                     }
                     break;
@@ -602,11 +628,12 @@ fn deliver_drafts(
     sent
 }
 
-/// The question here is answered, and the person's text is in the prompt: the messages wait for that now.
+/// The question here is answered, or the brief is in, and the person's text is in the prompt: the messages wait for
+/// that now.
 fn answered(of: &str, address: &str) {
     let _ = edit(|all| {
         all.iter_mut()
-            .filter(|n| is_question(n) && session(n) == of && n["to"] == address)
+            .filter(|n| is_draft(n) && session(n) == of && n["to"] == address)
             .for_each(|n| n["why"] = json!("draft"));
     });
 }
