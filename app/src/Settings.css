@@ -168,3 +168,4 @@
   .team-band { flex: 0 1 auto; }
   .default-row .what { width: 120px; }
 }
+.assistants:focus { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-row); }

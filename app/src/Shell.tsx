@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { activityUndo, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, teamBringBack, teamLeaveStopped, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type CutOffTeam, type MergeResult, type FolderEntry, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
+import { activityUndo, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, teamBringBack, teamLeaveStopped, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type CutOffTeam, type MergeResult, type FolderEntry, type Snapshot, type TaskDraft, type TeamDraft, type TeamListing } from "./bridge";
 import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, trimName, type Ref, type Row, type TeamRow } from "./folders";
 import { useMenuReorder } from "./useMenuReorder";
 import { installedOf } from "./kinds";
@@ -11,7 +11,7 @@ import { UpdateNotice, UpdatedNotice } from "./UpdateNotice";
 import { useUpdateState } from "./updates";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
-import { NewTask } from "./Board";
+import NewTask from "./NewTask";
 import FirstRun from "./FirstRun";
 import NewTeam from "./NewTeam";
 import Settings from "./Settings";
@@ -113,7 +113,8 @@ export default function Shell() {
   const [creating, setCreating] = useState(false);
   const [adding, setAdding] = useState(false);
   const [briefing, setBriefing] = useState(false);
-  const [tasking, setTasking] = useState(false);
+  // The New task panel: the findings it is filled in from, none for an empty one, null while it is closed.
+  const [tasking, setTasking] = useState<TaskDraft[] | null>(null);
   const [boardKey, setBoardKey] = useState(0);
   const [paletteKey, setPaletteKey] = useState(0);
   const [settings, setSettings] = useState(false);
@@ -193,6 +194,8 @@ export default function Shell() {
   const away = row?.reachable === false;
   // Until the first snapshot answers, nothing decides: First run is what a new person should see.
   const shown: Tab = tab ?? (snap?.first_run_done ? "window" : "first-run");
+  // Findings belong to their team: the panel filled in from them doesn't follow the window to another one.
+  useEffect(() => setTasking((drafts) => (drafts?.length ? null : drafts)), [team]);
 
   useEffect(() => {
     const asked = onOpenSettings(() => { setSettingsAt(undefined); setSettings(true); });
@@ -291,7 +294,7 @@ export default function Shell() {
   );
 
   // A sheet or Settings covers the window: what's behind can't be reached by keyboard or VoiceOver either
-  const covered = creating || adding || briefing || tasking || settings || stopping || !!stoppingAll || connecting;
+  const covered = creating || adding || briefing || !!tasking || settings || stopping || !!stoppingAll || connecting;
   const agentsHere = (snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").length;
   // Paper "stop the team (sheet)": whose question waits, and which teams on this Mac keep running.
   const asking = (team ? listed[team]?.asking : undefined) ?? (snap?.teams ?? []).filter((t) => t.team === team && t.status === "blocked" && t.role).map((t) => t.role!);
@@ -451,7 +454,8 @@ export default function Shell() {
       {shown === "window" && (
         <div className="shell-page" inert={covered}>
           <Window team={team} opening={opening} cutOff={team ? cutOff.filter((t) => t.live) : cutOff} onCutOffStarted={startedTeam} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
-            onNewTeam={() => setCreating(true)} onNewTask={() => setTasking(true)}
+            onNewTeam={() => setCreating(true)} onNewTask={() => setTasking([])} onAddTasks={setTasking}
+            onOtherApps={() => { setSettingsAt("apps"); setSettings(true); }}
             onMerged={(m) => { setNotice(""); setMerged(m); void tickStep("review"); }} onDiscarded={(text, r) => { setNotice(""); setDiscarded(r?.undo ? { text, role: r.role, undo: r.undo } : null); if (!r?.undo) setNotice(text); }} undone={undone}
             onOpenFixes={() => { setSettingsAt("fixes"); setSettings(true); }}
             onSettings={() => { setSettingsAt(undefined); setSettings(true); }}
@@ -492,9 +496,9 @@ export default function Shell() {
       )}
       {briefing && team && <TeamBrief team={team} onClose={() => setBriefing(false)} />}
       {tasking && team && (
-        <NewTask team={team} roles={(snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").map((t) => t.role ?? t.address)}
+        <NewTask team={team} drafts={tasking} onAddAgent={() => { setTasking(null); setAdding(true); }}
           onClose={(added, note) => {
-            setTasking(false);
+            setTasking(null);
             if (added) { setBoardKey((k) => k + 1); void tickStep("board"); }
             if (note) setNotice(note);
           }} />

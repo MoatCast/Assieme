@@ -495,6 +495,27 @@ test("every agent's panel has a field to tell it something", async () => {
   expect(screen.queryByRole("textbox", { name: "Tell builder-3" })).toBeNull();
 });
 
+test("focusTell puts the cursor in Tell …, again on each change", async () => {
+  const field = () => screen.getByRole("textbox", { name: "Tell builder-3" });
+  const r = await show(pane("builder-3"));
+  expect(document.activeElement).not.toBe(field());
+  r.rerender(<AgentPanel {...r.props} focusTell={1} />);
+  expect(document.activeElement).toBe(field());
+  field().blur();
+  r.rerender(<AgentPanel {...r.props} focusTell={2} />);
+  expect(document.activeElement).toBe(field());
+  cleanup();
+  await show(pane("builder-3"), { focusTell: 3 }); // chosen from the menu: the panel is new
+  expect(document.activeElement).toBe(field());
+});
+
+test("focusTell opens an agent that asks at its question", async () => {
+  await show(pane("builder-3", { state: "asking", fix: Q("Flag or main?") }), { focusTell: 1 });
+  const focused = document.activeElement as HTMLElement;
+  expect(focused).toBe(screen.getByTestId("card"));
+  expect(focused.textContent).toContain("Flag or main?");
+});
+
 test("what it did sets the program in code and leaves named steps plain", async () => {
   b.agentDetail.mockResolvedValue(DETAIL({ recent: [{ at: "14:11", text: "Ran git 4 times" }, { at: "14:12", text: "Ran the tests: 708 passed" },
     { at: "14:13", text: "Committed" }] }));

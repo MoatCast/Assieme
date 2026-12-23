@@ -174,7 +174,7 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
   );
 }
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, waitsFor, review, watchOnly = false, full = false, alone = false, onReview, onChanged, onFullSize, answered = null, delivery, queue, mark, onActivity, onMerged }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, waitsFor, review, watchOnly = false, full = false, alone = false, onReview, onChanged, onFullSize, answered = null, focusTell, delivery, queue, mark, onActivity, onMerged }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -269,6 +269,16 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     if (answered.role === role) setSent({ label: answered.label, at: answered.held?.at ?? clock(new Date()), held: answered.held, was });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answered]);
+
+  // "+ New instruction" opens this agent at its "Tell …" field (TellField takes it); one that needs the person opens at
+  // that card instead, which hides the field.
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const card = focusTell ? panel.current?.querySelector<HTMLElement>(".panel-card.needs") : null;
+    if (!card) return;
+    card.tabIndex = -1;
+    card.focus();
+  }, [focusTell]);
 
   const reply = () => term.current?.focus();
   const replyHere: Reply | undefined = pane.reachable === false ? undefined
@@ -393,7 +403,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const terminal = pane.address && <Terminal session={pane.session ?? "assieme"} address={pane.address} typing={pane.live && !watchOnly} own={alone} onElsewhere={setElsewhere} />;
 
   return (
-    <div className="agent-panel">
+    <div className="agent-panel" ref={panel}>
       {alone ? (
         <div className="panel-head panel-bar" data-tauri-drag-region>
           <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" data-tauri-drag-region />
@@ -440,7 +450,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
               {terminal}
             </TerminalFrame>
           )}
-          {!watchOnly && pane.live && pane.reachable !== false && pane.state !== "exited" && <TellField key={role} team={team} role={role} waiting={!!pane.waiting} />}
+          {!watchOnly && pane.live && pane.reachable !== false && pane.state !== "exited" && <TellField key={role} team={team} role={role} waiting={!!pane.waiting} focus={focusTell} />}
         </div>
         {!full && !watchOnly && !alone && (
           <div className="panel-fold">

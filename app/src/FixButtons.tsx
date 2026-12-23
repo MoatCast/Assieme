@@ -162,7 +162,11 @@ export function ReplyField({ team, role, reply = false, draft, onDraft, onSent, 
 
 /** The field under every agent's terminal: "Tell builder-2…" types a message into its terminal, whatever it is doing.
  *  `waiting`: a message waits for the person's unsent text. */
-export function TellField({ team, role, waiting = false }: { team: string; role: string; waiting?: boolean }) {
+export function TellField({ team, role, waiting = false, focus }: { team: string; role: string; waiting?: boolean;
+  /** Each new number puts the cursor here. */
+  focus?: number }) {
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (focus) field.current?.focus(); }, [focus]);
   const [text, setText] = useState("");
   const [pending, setPending] = useState(false);
   const [sent, setSent] = useState<Sent | null>(null);
@@ -182,7 +186,7 @@ export function TellField({ team, role, waiting = false }: { team: string; role:
   };
   return (
     <div className="tell">
-      <input {...PLAIN_TEXT} className="fix-hint-field" value={text} placeholder={`Tell ${role}…`} aria-label={`Tell ${role}`} disabled={pending}
+      <input {...PLAIN_TEXT} ref={field} className="fix-hint-field" value={text} placeholder={`Tell ${role}…`} aria-label={`Tell ${role}`} disabled={pending}
         onChange={(e) => { setText(e.target.value); setSent(null); }}
         onKeyDown={(e) => { if (e.key === "Enter") void send(); if (e.key === "Escape") { e.stopPropagation(); setText(""); } }} />
       {pending && <p className="reply-sent" role="status">Sending…</p>}
