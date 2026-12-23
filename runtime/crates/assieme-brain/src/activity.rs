@@ -112,7 +112,7 @@ fn undo_kind(action: &str) -> Option<(&'static str, Option<f64>)> {
         "quiet" => Some(("Stop", None)),
         "add_agent" => Some(("Stop", Some(UNDO_S))),
         "merge" | "discard" => lock(&MERGES).is_some().then_some(("Undo", Some(UNDO_S))),
-        "tools" | "bringover" | "fix_mode" | "run_found" | "practice" | "improve" => Some(("Undo", Some(UNDO_S))),
+        "tools" | "bringover" | "fix_mode" | "run_found" | "practice" => Some(("Undo", Some(UNDO_S))),
         _ => None,
     }
 }
@@ -366,7 +366,6 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<(), BrainError> {
         "fix_mode" => drop(settings::set_value(&format!("fixes.{}", s("fix")), &e["old"], None)?),
         "run_found" => drop(settings::set_value(&format!("run_found.{}", s("team")), &json!(is_set(&e["old"])), None)?),
         "practice" => apply_practice(s("group"), is_set(&e["old"]), rt)?,
-        "improve" => crate::improve::undo(e, rt)?,
         "add_agent" => {
             let info = rt.get(s("address"))?;
             let label = |k: &str| info["labels"][k].as_str().unwrap_or("");

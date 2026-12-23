@@ -270,22 +270,3 @@ def format_report(r):
                  "Not every cell passes or is measured: a failing cell loses Claude's labels at the next testset "
                  'build.')
     return '\n'.join(lines)
-
-
-def corrected_accuracy(agree, n, wrong, checked, k=len(ladder.STATES)):
-    """A model's accuracy against the truth, with its interval, from its agreement with Claude (agree of n) and
-    Claude's checked error (wrong of checked), assuming Claude's errors spread evenly over the other states."""
-    chance = (k - 1) / k  # an error rate here says nothing about the truth
-
-    def truth(a, e):
-        return min(max((a * (k - 1) - e) / ((k - 1) - e * k), 0.0), 1.0)
-
-    if wrong / checked >= chance:
-        raise ValueError("Claude's labels are no better than chance: nothing can be corrected")
-    point = truth(agree / n, wrong / checked)
-    a_ends = proportion_confint(agree, n, alpha=CHECK_ALPHA, method='beta')
-    e_ends = proportion_confint(wrong, checked, alpha=CHECK_ALPHA, method='beta')
-    if e_ends[1] >= chance:
-        return point, 0.0, 1.0
-    corners = [truth(float(a), float(e)) for a in a_ends for e in e_ends]
-    return point, min(corners), max(corners)

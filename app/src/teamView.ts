@@ -1,6 +1,6 @@
 /** What the Score and Flow views show, worked out from the team map and today's timeline. Pure: every function takes `now`.
  *  The timeline holds one day (the brain cuts it at midnight), and a time in it can be missing or out of order. */
-import type { Pane, Span, TeamFinding, TeamMap, Timeline } from "./bridge";
+import type { Pane, Span, TeamMap, Timeline } from "./bridge";
 import { andList, clock, dayKey, lowerFirst, sentence as stop, upperFirst } from "./format";
 import type { Mark } from "./ui";
 
@@ -154,7 +154,7 @@ function handoversOf(map: TeamMap, timeline: Timeline, now: number) {
 
 // ---- Score
 
-export function scoreModel({ map, timeline, now, finished, range }: { map: TeamMap; timeline: Timeline; findings: TeamFinding[]; now: number; finished: boolean; range: Range }): ScoreModel {
+export function scoreModel({ map, timeline, now, finished, range }: { map: TeamMap; timeline: Timeline; now: number; finished: boolean; range: Range }): ScoreModel {
   const midnight = midnightOf(now);
   const helps = helpsOf(map, now);
   const handovers = handoversOf(map, timeline, now);

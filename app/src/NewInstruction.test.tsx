@@ -8,7 +8,7 @@ import { MAP, pane, Q, starting } from "./test/fixtures/window";
 const show = (over: Partial<TeamMap>, starts: ReturnType<typeof starting>[] = []) => {
   const map = MAP(over);
   const calls = { onMessage: vi.fn(), onNewTask: vi.fn(), onOtherApps: vi.fn() };
-  render(<NewInstruction team="shop" map={map} model={listModel(map, [], starts, {})} {...calls} />);
+  render(<NewInstruction map={map} model={listModel(map, [], starts, {})} {...calls} />);
   return calls;
 };
 const open = () => fireEvent.click(screen.getByRole("button", { name: "+ New instruction" }));

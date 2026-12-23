@@ -28,7 +28,7 @@ function Face({ team, row }: { team?: string | null; row: Row }) {
   const seat = band[row.role] ?? guessSeat(row.role);
   return (
     <span className={row.dot === "done" ? "row-face done" : "row-face"} aria-hidden="true">
-      <Musician instrument={seat.musician} state={row.pose} role={row.role} scale={1} />
+      <Musician instrument={seat.musician} state={row.pose} role={row.role} />
     </span>
   );
 }

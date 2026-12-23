@@ -13,7 +13,7 @@ const DESC: Record<string, string> = { "one-agent": "One agent", "builder-review
 
 function Band({ roles }: { roles: RoleDraft[] }) {
   const seats = assignMusicians(roles.map((r) => ({ name: r.name, kind: r.kind ?? guessKind(r.name) })));
-  return <span className="option-band">{roles.map((r, i) => <Musician key={i} instrument={seats[i].musician} state="idle" role={r.name} scale={1} noDot />)}</span>;
+  return <span className="option-band">{roles.map((r, i) => <Musician key={i} instrument={seats[i].musician} state="idle" role={r.name} noDot />)}</span>;
 }
 
 /** Other teams (Paper 5e): ready-made teams, the last one first, and Help me choose, which reads the task with the

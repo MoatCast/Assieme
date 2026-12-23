@@ -29,7 +29,7 @@ const LINE: Timeline = {
   handovers: [gave("planner", "builder-1", "11:39"), gave("planner", "builder-2", "11:39"), gave("builder-2", "reviewer", "13:34")],
 };
 const show = async (over: Partial<Parameters<typeof Score>[0]> = {}, map: Partial<TeamMap> = {}) => {
-  const props = { team: "shop", map: { ...TEAM, ...map }, timeline: LINE, findings: [], finished: false, now: t("14:32"), onSelect: vi.fn(), ...over };
+  const props = { team: "shop", map: { ...TEAM, ...map }, timeline: LINE, finished: false, now: t("14:32"), onSelect: vi.fn(), ...over };
   const view = render(<Score {...props} />);
   await flush();
   return { ...props, view };
@@ -93,8 +93,8 @@ test("a quiet last 4 hours is not a day without activity", async () => {
   expect(agent(/^planner, finished at 09:00/)).toBeInTheDocument();
 });
 
-test("pointing at, focusing or selecting an agent draws its handovers", async () => {
-  const { view, ...props } = await show();
+test("pointing at or focusing an agent draws its handovers", async () => {
+  await show();
   expect(lines()).toHaveLength(0);
   fireEvent.mouseEnter(agent(/^planner/));
   expect(lines()).toHaveLength(2);
@@ -104,9 +104,6 @@ test("pointing at, focusing or selecting an agent draws its handovers", async ()
   expect(lines()).toHaveLength(1);
   act(() => agent(/^reviewer/).blur());
   expect(lines()).toHaveLength(0);
-  view.rerender(<Score {...props} selected="builder-2" />);
-  expect(lines()).toHaveLength(2);
-  expect(agent(/^builder-2/)).toHaveAttribute("aria-current", "true");
 });
 
 test("a gap says that no activity was recorded", async () => {

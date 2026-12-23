@@ -118,7 +118,7 @@ function InstrumentSection({ team, role }: { team: string; role: string }) {
         {PLAYS.map(([m, label]) => (
           <button key={m} type="button" aria-label={label} aria-pressed={seat.musician === m}
             className={seat.musician === m ? "on" : ""} onClick={() => seat.musician !== m && pick(m)}>
-            <Musician instrument={m} state="idle" role={role} scale={1} noDot />
+            <Musician instrument={m} state="idle" role={role} noDot />
           </button>
         ))}
       </div>

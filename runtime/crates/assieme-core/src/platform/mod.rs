@@ -130,21 +130,6 @@ pub fn core_executable(exe: &std::path::Path) -> std::path::PathBuf {
     exe.to_path_buf()
 }
 
-pub fn needs_bundle_update() -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        macos_bundle::needs_bundle_update()
-    }
-    #[cfg(not(target_os = "macos"))]
-    false
-}
-
-#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-pub fn legacy_bundle_notice(state: &std::path::Path) {
-    #[cfg(target_os = "macos")]
-    macos_bundle::legacy_notice(state);
-}
-
 /// `argv`, but unable to run the `denied` programs, however they are called.
 /// The kernel enforces it, so naming a program in text is fine and running it
 /// through a script, a shell or an absolute path is not. Reading it is denied too:
@@ -211,15 +196,6 @@ pub fn update_source(path: &std::path::Path) -> std::path::PathBuf {
 pub fn bundle_update_hint() -> Option<&'static str> {
     cfg!(target_os = "macos")
         .then_some("use asm update, or --from 'Assieme Core.app' (its Contents/MacOS/assieme-core also works)")
-}
-
-#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-pub fn privacy_upgrade_notice(previous_exe: &std::path::Path) -> &'static str {
-    #[cfg(target_os = "macos")]
-    if !macos_bundle::source_is_bundle(previous_exe) {
-        return "; recreate terminals started before the Assieme Core.app upgrade if macOS privacy access is broken (they were not stopped)";
-    }
-    ""
 }
 
 /// Keep the early shutdown watch alive for the core's lifetime.

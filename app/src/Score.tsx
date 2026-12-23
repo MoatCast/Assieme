@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { guessSeat, useBand } from "./band";
-import type { TeamFinding, TeamMap, Timeline } from "./bridge";
+import type { TeamMap, Timeline } from "./bridge";
 import { clock } from "./format";
 import type { Instrument } from "./instruments";
 import Musician, { poseFor } from "./Musician";
@@ -15,7 +15,6 @@ export type ViewProps = {
   /** null until the first answer; `ready: false` while the service still reads today's logs. */
   timeline: Timeline | null;
   now: number;
-  selected?: string | null;
   onSelect: (role: string) => void;
   /** The "Score | Flow" control, at the end of the heading's line. */
   switcher?: ReactNode;
@@ -72,7 +71,7 @@ export function ViewNote({ problem, reading, empty }: { problem?: string | null;
 const LEGEND: Record<Bar["kind"], string> = { working: "Working", no_progress: "No progress", waiting: "Waiting for you" };
 
 /** Each agent over time: what it did today, when it waited or made no progress, and where Assieme helped. */
-export default function Score({ team, map, timeline, findings, finished, now, selected = null, onSelect, switcher, problem }: ViewProps & { findings: TeamFinding[]; finished: boolean }) {
+export default function Score({ team, map, timeline, finished, now, onSelect, switcher, problem }: ViewProps & { finished: boolean }) {
   const [ref, width] = useWidth();
   const narrow = width > 0 && width < NARROW;
   const [chosen, setChosen] = useState<Range>("4h");
@@ -80,8 +79,8 @@ export default function Score({ team, map, timeline, findings, finished, now, se
   const [pointed, setPointed] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null);
-  const day = scoreModel({ map, timeline: timeline ?? { roles: [], handovers: [] }, findings, now, finished, range: "day" });
-  const m = scoreModel({ map, timeline: timeline ?? { roles: [], handovers: [] }, findings, now, finished, range: narrow ? "hour" : chosen });
+  const day = scoreModel({ map, timeline: timeline ?? { roles: [], handovers: [] }, now, finished, range: "day" });
+  const m = scoreModel({ map, timeline: timeline ?? { roles: [], handovers: [] }, now, finished, range: narrow ? "hour" : chosen });
 
   const folded = open ? [] : m.folded;
   const rows = open ? [...m.rows, ...m.folded] : m.rows;
@@ -98,7 +97,7 @@ export default function Score({ team, map, timeline, findings, finished, now, se
   const indexOf = (role: string) => rows.findIndex((r) => r.role === role);
   const assieme = rows.length + (folded.length ? 1 : 0);
   const helps = m.helps.filter((h) => seen(h.at));
-  const lit = pointed ?? focused ?? selected;
+  const lit = pointed ?? focused;
   const handovers = [...rows, ...folded].flatMap((r) => r.received.map((x) => ({ from: x.from, to: r.role, at: x.at })))
     .filter((h) => seen(h.at) && lit && (h.from === lit || h.to === lit) && (indexOf(h.from) >= 0 || indexOf(h.to) >= 0)).sort((a, b) => a.at - b.at);
   const edge = (narrow ? 0.25 : 0.08) * (m.to - m.from); // a label nearer to an end would run into the end's own
@@ -124,7 +123,7 @@ export default function Score({ team, map, timeline, findings, finished, now, se
             const id = `score-${team}-${r.role}`.replace(/\s/g, "-");
             return (
               <li key={r.role} className={lit === r.role ? "lit" : undefined}>
-                <button type="button" className="score-row" aria-label={r.spoken} aria-describedby={said ? id : undefined} aria-current={selected === r.role || undefined}
+                <button type="button" className="score-row" aria-label={r.spoken} aria-describedby={said ? id : undefined}
                   onClick={() => onSelect(r.role)} onMouseEnter={() => setPointed(r.role)} onMouseLeave={() => setPointed(null)}
                   onFocus={() => setFocused(r.role)} onBlur={() => setFocused(null)}>
                   <span className="view-name">

@@ -30,12 +30,6 @@ test("label names role, instrument and state", () => { // Review Focus 5
   expect(musicianLabel("t", "timpani", "exited")).toBe("t, timpani, stopped");
 });
 
-test("only whole scales", () => {
-  render(<Musician instrument="bass" state="idle" role="b" scale={3} />);
-  const img = screen.getByRole("img").querySelector("img")!;
-  expect([img.getAttribute("width"), img.getAttribute("height")]).toEqual(["120", "156"]);
-});
-
 test("no motion when reduced", () => {
   vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
   render(<Musician instrument="violin" state="working" role="b" />);
@@ -65,12 +59,12 @@ describe("the PixelLab sprites", () => {
     expect(src(play)).toContain("bass/playing-0");
   });
 
-  test("whole-number scale: 40 x 52 a step; needs you is 56 x 66 with the slot at (8, 14)", () => {
-    const { container } = render(<Musician instrument="violin" state="stuck" role="v" scale={2} />);
+  test("40 x 52; needs you is 56 x 66 with the slot at (8, 14)", () => {
+    const { container } = render(<Musician instrument="violin" state="stuck" role="v" />);
     const box = container.querySelector<HTMLElement>(".musician")!;
-    expect([box.style.width, box.style.height]).toEqual(["80px", "104px"]);
+    expect([box.style.width, box.style.height]).toEqual(["40px", "52px"]);
     const img = container.querySelector("img")!;
-    expect([img.getAttribute("width"), img.getAttribute("height"), img.style.left, img.style.top]).toEqual(["112", "132", "-16px", "-28px"]);
+    expect([img.getAttribute("width"), img.getAttribute("height"), img.style.left, img.style.top]).toEqual(["56", "66", "-8px", "-14px"]);
     expect(screen.getByRole("img", { name: "v, violin, needs you" })).toBeInTheDocument();
   });
 

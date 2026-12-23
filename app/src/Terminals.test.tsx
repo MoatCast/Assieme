@@ -53,10 +53,8 @@ afterEach(() => {
 });
 
 async function show(checking: Parameters<typeof Terminals>[0]["checking"] = {}) {
-  const onNewTeam = vi.fn();
-  render(<Terminals team="shop" pollMs={3000} onNewTeam={onNewTeam} onReview={onReview} onSelect={onSelect} checking={checking} />);
+  render(<Terminals team="shop" pollMs={3000} onReview={onReview} onSelect={onSelect} checking={checking} />);
   await flush();
-  return onNewTeam;
 }
 
 test("grid shows every pane with its state and time", async () => {
@@ -160,20 +158,10 @@ test("an exited pane has no buttons", async () => {
   expect(within(p).queryAllByRole("button").filter((x) => x.textContent !== "tester")).toEqual([]);
 });
 
-test("no team", async () => {
-  const onNewTeam = vi.fn();
-  render(<Terminals team={null} pollMs={3000} onNewTeam={onNewTeam} onReview={onReview} onSelect={onSelect} />);
-  await flush();
-  expect(screen.getByText("No team is running. Start one from New team.")).toBeInTheDocument();
-  fireEvent.click(screen.getByText("New team"));
-  expect(onNewTeam).toHaveBeenCalled();
-  expect(b.teamView).not.toHaveBeenCalled();
-});
-
 test("polls one call at a time every 3 s", async () => {
   let answer: (v: unknown) => void = () => {};
   b.teamView.mockReturnValueOnce(new Promise((r) => (answer = r)));
-  render(<Terminals team="shop" pollMs={3000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
+  render(<Terminals team="shop" pollMs={3000} onReview={onReview} onSelect={onSelect} />);
   await flush();
   await act(async () => vi.advanceTimersByTime(9000));
   expect(b.teamView).toHaveBeenCalledTimes(1);
@@ -197,7 +185,7 @@ test("a fix pressed once can't be pressed again until it changes; the view refre
 
 test("brain offline shows Reconnecting", async () => {
   b.teamView.mockRejectedValue("cannot reach /Users/me/.local/state/assieme/brain.sock: Connection refused (os error 61)");
-  render(<Terminals team="shop" pollMs={3000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
+  render(<Terminals team="shop" pollMs={3000} onReview={onReview} onSelect={onSelect} />);
   await flush();
   expect(screen.getByText("Reconnecting…")).toBeInTheDocument();
 });
@@ -207,7 +195,7 @@ const WAITING = (role: string, team = "shop", ahead = 3) => ({ team, project: "c
 test("an idle agent with commits offers Review changes; busy or asking ones don't", async () => {
   b.reviewWaiting.mockResolvedValue([WAITING("idle-one"), WAITING("planner"), WAITING("builder-1"), WAITING("elsewhere", "other")]);
   b.teamView.mockResolvedValue({ ...VIEW, panes: [...VIEW.panes, P({ role: "idle-one", address: "t6" }), P({ role: "elsewhere", address: "t7" })] });
-  render(<Terminals team="shop" pollMs={1000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
+  render(<Terminals team="shop" pollMs={1000} onReview={onReview} onSelect={onSelect} />);
   await flush();
   await flush();
   const pane = within(screen.getByTestId("pane-idle-one"));
@@ -218,30 +206,24 @@ test("an idle agent with commits offers Review changes; busy or asking ones don'
     expect(within(screen.getByTestId(`pane-${role}`)).queryByText("Review changes")).toBeNull();
 });
 
-test("with no team running, work from a stopped team is still listed", async () => {
+test("agents with no terminal to show say so, and work waiting is still listed", async () => {
+  b.teamView.mockResolvedValue({ ...VIEW, panes: [] });
   b.reviewWaiting.mockResolvedValue([WAITING("builder-1"), WAITING("builder-2", "shop", 1)]);
-  render(<Terminals team={null} pollMs={1000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
+  render(<Terminals team="found" pollMs={1000} onReview={onReview} onSelect={onSelect} />);
   await flush();
+  expect(screen.getByText(/aren’t in terminals Assieme can reach/)).toBeInTheDocument();
   expect(screen.getByText("Ready to review from stopped teams")).toBeInTheDocument();
   expect(screen.getByText("shop, 1 change")).toBeInTheDocument();
   fireEvent.click(screen.getAllByRole("button", { name: "Review ›" })[1]);
   expect(onReview).toHaveBeenCalledWith("shop", "builder-2");
 });
 
-test("agents with no terminal to show say so, and work waiting is still listed", async () => {
+test("a failed waiting list doesn't break the page", async () => {
   b.teamView.mockResolvedValue({ ...VIEW, panes: [] });
-  b.reviewWaiting.mockResolvedValue([WAITING("builder-1")]);
-  render(<Terminals team="found" pollMs={1000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
+  b.reviewWaiting.mockRejectedValue(new Error("offline"));
+  render(<Terminals team="found" pollMs={1000} onReview={onReview} onSelect={onSelect} />);
   await flush();
   expect(screen.getByText(/aren’t in terminals Assieme can reach/)).toBeInTheDocument();
-  expect(screen.getByText("Ready to review from stopped teams")).toBeInTheDocument();
-});
-
-test("a failed waiting list doesn't break the page", async () => {
-  b.reviewWaiting.mockRejectedValue(new Error("offline"));
-  render(<Terminals team={null} pollMs={1000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
-  await flush();
-  expect(screen.getByText(/No team is running/)).toBeInTheDocument();
   expect(screen.queryByText("Ready to review from stopped teams")).toBeNull();
 });
 
@@ -254,7 +236,7 @@ test("finished work can be previewed from its pane, and a running or failed prev
     P({ role: "idle-three", address: "t8" })] });
   b.previewList.mockResolvedValue([PREVIEW("idle-two"), PREVIEW("idle-three", { state: "failed", url: null, reason: "It stopped." })]);
   b.previewStart.mockResolvedValue(PREVIEW("idle-one", { state: "starting", url: null }));
-  render(<Terminals team="shop" pollMs={1000} onNewTeam={() => {}} onReview={onReview} onSelect={onSelect} />);
+  render(<Terminals team="shop" pollMs={1000} onReview={onReview} onSelect={onSelect} />);
   await flush();
   await flush();
   fireEvent.click(within(screen.getByTestId("pane-idle-one")).getByRole("button", { name: "Preview" }));

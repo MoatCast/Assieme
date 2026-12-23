@@ -20,7 +20,7 @@ test("a drawn stage is placed as it is and a stage description goes through the 
   const { rerender } = render(<SetupPage stage={<i data-testid="drawn" />}>body</SetupPage>);
   expect(screen.getByTestId("drawn")).toBeInTheDocument();
   expect(document.querySelector("[data-slot='setup-stage']")).toBeNull();
-  rerender(<SetupPage stage={{ step: "ready", git: true, tools: {} }}>body</SetupPage>);
+  rerender(<SetupPage stage={{ step: "ready", tools: {} }}>body</SetupPage>);
   expect(document.querySelector("[data-slot='setup-stage']")).not.toBeNull();
 });
 
@@ -29,7 +29,7 @@ test("the stage's slot fills the page behind its parts, whichever stylesheet loa
     const style = document.createElement("style");
     style.textContent = css;
     document.head.append(style);
-    const { unmount } = render(<SetupPage stage={{ step: "ready", git: true, tools: {} }}>body</SetupPage>);
+    const { unmount } = render(<SetupPage stage={{ step: "ready", tools: {} }}>body</SetupPage>);
     expect(getComputedStyle(document.querySelector("[data-slot='setup-stage']")!).position).toBe("absolute");
     unmount();
     style.remove();

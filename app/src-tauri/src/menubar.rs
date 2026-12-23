@@ -1,5 +1,5 @@
-//! The menu bar icon, its panel window and Mac notifications. The brain decides everything (`menu.poll`, see
-//! `assieme/menubar.py`); this file only draws it and carries presses back.
+//! The menu bar icon, its panel window and Mac notifications. The brain decides everything (`menu.poll`);
+//! this file only draws it and carries presses back.
 use crate::{bridge, windows};
 use mac_usernotifications::{
     Action, AuthorizationStatus, Notification, NotificationSettingStatus,

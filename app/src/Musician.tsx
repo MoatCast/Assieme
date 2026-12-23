@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Instrument } from "./instruments";
+import { useReducedMotion } from "./motion";
 import { useMusicianMode } from "./musicianMode";
 import "./Musician.css";
 
@@ -22,18 +23,6 @@ const WORDS: Record<string, string> = { working: "working", asking: "needs you",
 /** "builder-2, violin, needs you": what a screen reader hears. The state words stay on screen beside the picture too. */
 export const musicianLabel = (role: string, instrument: Instrument, state: string) =>
   `${role}, ${NAMES[instrument] ?? instrument}, ${WORDS[state] ?? state}`;
-
-function useReducedMotion() {
-  const query = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
-  const [reduced, setReduced] = useState(!!query?.matches);
-  useEffect(() => {
-    if (!query?.addEventListener) return;
-    const on = (e: MediaQueryListEvent) => setReduced(e.matches);
-    query.addEventListener("change", on);
-    return () => query.removeEventListener("change", on);
-  }, [query]);
-  return reduced;
-}
 
 // The PixelLab sprites (art/band/states/final): 40 x 52, needs you 56 x 66 with the 40 x 52 window at (8, 14).
 const FILES = import.meta.glob<string>("./assets/musicians/*/*.png", { eager: true, query: "?url", import: "default" });
@@ -92,12 +81,11 @@ function useShown(el: Element | null) {
   return shown;
 }
 
-/** `scale`: whole-number scale of the 40 x 52 sprite (1 in list rows).
- *  `noDot`: with Musicians off, show nothing. */
-type Props = { instrument: Instrument; state: string; role: string; scale?: 1 | 2 | 3; noDot?: boolean };
+/** `noDot`: with Musicians off, show nothing. */
+type Props = { instrument: Instrument; state: string; role: string; noDot?: boolean };
 
 /** An agent as its musician, never smoothed and never shrunk. Needs you raises a hand above the row (56 x 66 at 1x). */
-export default function Musician({ instrument, state, role, scale = 1, noDot = false }: Props) {
+export default function Musician({ instrument, state, role, noDot = false }: Props) {
   const reduced = useReducedMotion();
   const mode = useMusicianMode();
   const pose = poseFor(state);
@@ -113,9 +101,9 @@ export default function Musician({ instrument, state, role, scale = 1, noDot = f
   const file = hand ? BOB[frame] : pose === "grey" ? "stopped" : pose === "rest" ? BREATH[frame] : `playing-${frame}`;
   return (
     <span ref={setEl} className={`musician sprite${pose === "grey" ? " stopped" : ""}${playing ? " playing" : ""}`} role="img" aria-label={label}
-      style={{ width: SPRITE_W * scale, height: SPRITE_H * scale }}>
-      <img src={sprite(name, file)} alt="" draggable={false} width={(hand ? HAND.w : SPRITE_W) * scale} height={(hand ? HAND.h : SPRITE_H) * scale}
-        style={hand ? { left: -HAND.x * scale, top: -HAND.y * scale } : undefined} />
+      style={{ width: SPRITE_W, height: SPRITE_H }}>
+      <img src={sprite(name, file)} alt="" draggable={false} width={hand ? HAND.w : SPRITE_W} height={hand ? HAND.h : SPRITE_H}
+        style={hand ? { left: -HAND.x, top: -HAND.y } : undefined} />
     </span>
   );
 }

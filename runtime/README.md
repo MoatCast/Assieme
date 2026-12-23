@@ -31,8 +31,6 @@ To type-check without Zig (nothing links):
 cd runtime && ZIG=$PWD/scripts/zig-stub.sh cargo check --all-targets
 ```
 
-The comparison with real `hc` is in `tests/test_runtime_side_by_side.py` at the repo root.
-
 ## What it adds to herdr-core
 
 | Addition | Call | State |

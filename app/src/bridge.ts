@@ -13,20 +13,9 @@ import { errorText } from "./format";
 export const call = <T>(method: string, params: object = {}, timeoutS?: number) =>
   invoke<T>("brain_call", { method, params, ...(timeoutS ? { timeoutS } : {}) });
 
-/** A call whose runtime or Tauri part has not landed yet. A screen hides the element that needs it rather than showing
- *  an error (plan 21 Dec, "Runtime that lands later"). */
-export class NotAvailableYet extends Error {
-  constructor(readonly method: string) { super(`Not available yet: ${method}`); }
-}
-
-/** The background service is installed separately and can be older than the app: it answers "no method" for an action
- *  it lacks; Tauri answers "Command … not found" for a command the app doesn't have yet. */
-export const isNotAvailableYet = (e: unknown): boolean =>
-  e instanceof NotAvailableYet || /^(no method |Not ported yet: |Not available yet: |Command \S+ not found)/.test(errorText(e));
-
-/** `invoke` for a Tauri command the Updates session adds: an app without it throws `NotAvailableYet`. */
-const soonInvoke = <T>(command: string, args?: Record<string, unknown>) =>
-  invoke<T>(command, args).catch((e) => { throw isNotAvailableYet(e) ? new NotAvailableYet(command) : e; });
+/** The brain can be older than the app, on a connected machine or before the service restarts: it answers "no method" for
+ *  an action it lacks. */
+export const isNotAvailableYet = (e: unknown): boolean => /^(no method |Not ported yet: )/.test(errorText(e));
 
 /** Ok/detail, as most changes answer. */
 /** `waiting`: the message waits for the person's unsent text in the agent's prompt; `detail` says so. */
@@ -69,7 +58,7 @@ export type TeamRow = {
 export type Snapshot = {
   at: string;
   /** An older service names only Claude Code and Codex. */
-  clis: Partial<Record<AgentKind, boolean>> & { asm: boolean; hc: boolean; herdr: boolean };
+  clis: Partial<Record<AgentKind, boolean>> & { asm: boolean };
   agents: Agent[];
   alerts: unknown[];
   queue: unknown[];
@@ -295,8 +284,7 @@ export const takeDraft = (id: string) => call<TeamDraft | null>("draft.take", { 
 export type HerdrTeam = { id: string; label: string; where: string; agents: number; running: boolean };
 
 /** herdr teams on this Mac that can be imported, and one of them (or `script:<path>`) as a New team draft. */
-/** unreadable: herdr is running but couldn't be read, in words; null when it was read or isn't running. */
-export const herdrFind = () => call<{ teams: HerdrTeam[]; unreadable?: string | null }>("herdr.find");
+export const herdrFind = () => call<{ teams: HerdrTeam[] }>("herdr.find");
 export const herdrImport = (source: string) => call<TeamDraft>("herdr.import", { source });
 /** Step 30: one row of "Bring your team over": a project from one tool. */
 /** `last_used`: when the person last worked in it in that tool, ISO (B3; "Recommended: used most recently, today"). */
@@ -524,15 +512,11 @@ export const teamMoveKind = (team: string, from: AgentKind) => call<Done>("team.
 /** Add agent with its first task and tools in one call. `note`: it was added, but its task isn't on the board, and why. */
 export const addAgentWith = (team: string, role: Partial<RoleDraft> & { kind: string }, task: string | null, tools: ToolChoice | null) =>
   call<{ team: string; note?: string }>("team.add_agent", { team, role: { ...role, ...tools }, task }, 120);
-/** Improve this team: Apply findings give rules with the agents' next turn; Review ones change nothing. `draft` is the
- *  herdr source that opens the same agents in New team; `copy` the rules to paste for an agent Assieme can't reach. */
-/** `action` (B4): the row's key, labelled by its consequence ("Bring into Assieme…", "Review the rule", "Add stop rules"). */
-export type Finding = { id: string; kind: "apply" | "review"; title: string; detail: string; restart: boolean; copy: string | null; draft: string | null; to: string[];
-  action?: string };
+/** Improve this team. `restart`: bringing the team into Assieme fixes it; `copy`: the rules to send or paste. `action` (B4):
+ *  the row's key, labelled by its consequence ("Bring into Assieme…", "Review the rule", "Add stop rules"). */
+export type Finding = { id: string; title: string; detail: string; restart: boolean; copy: string | null; to: string[]; action: string };
 export type Improvement = { team: string; found: boolean; findings: Finding[]; in_place: string[] };
 export const teamImprove = (team: string) => call<Improvement>("team.improve", { team }, 60);
-export const teamImproveApply = (team: string, ids: string[]) =>
-  call<{ ok: boolean; applied: { id: string; entry: string }[] }>("team.improve_apply", { team, ids });
 /** What Send now did: how many messages went in and when, where the person's unsent text is now (null: it was not
  *  moved), and what keeps the messages that still wait. */
 export type SentNow = { sent: number; at: string; text: "back" | "history" | "away" | null; detail: string };
@@ -1142,17 +1126,17 @@ export type UpdateState = {
   state: "idle" | "checking" | "downloading" | "ready" | "latest" | "failed";
   version: string | null; current: string; checked_at: string | null; error?: string | null;
 };
-export const updateState = () => soonInvoke<UpdateState>("update_state");
+export const updateState = () => invoke<UpdateState>("update_state");
 /** Check for updates…: answers with the state once the check (and a quiet download) has begun. */
-export const updateCheck = () => soonInvoke<UpdateState>("update_check");
+export const updateCheck = () => invoke<UpdateState>("update_check");
 /** Restart to update: installs the downloaded update and restarts Assieme; agents keep running. */
-export const updateRestart = () => soonInvoke<void>("update_restart");
+export const updateRestart = () => invoke<void>("update_restart");
 /** Every change of the update state, in every window. */
 export const onUpdateState = (run: (s: UpdateState) => void) => listen<UpdateState>("update-state", (e) => run(e.payload));
 /** What's new: GitHub releases of MoatCast/assieme, newest first; `date` ISO; `notes` markdown; `installed` marks the
  *  running version. */
 export type Release = { version: string; date: string; notes: string; installed: boolean };
-export const releaseNotes = () => soonInvoke<{ releases: Release[] }>("release_notes");
+export const releaseNotes = () => invoke<{ releases: Release[] }>("release_notes");
 /** Assieme › What's New in Assieme and Help › What's New. */
 export const onWhatsNew = (run: () => void) => mine("assieme-whats-new", () => run());
 /** Help › Getting started: shows the Getting started card again. */

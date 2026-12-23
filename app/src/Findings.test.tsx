@@ -301,8 +301,7 @@ test("useFindings: null while unknown, then the team's findings, read again ever
   r.rerender(<Probe team="other" />);
   expect(screen.getByRole("status").textContent).toBe("unknown");
   await act(() => vi.advanceTimersByTimeAsync(0));
-  const { NotAvailableYet } = await import("./bridge");
-  b.findingsList.mockRejectedValue(new NotAvailableYet("findings.list"));
+  b.findingsList.mockRejectedValue(new Error("no method findings.list"));
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(screen.getByRole("status").textContent).toBe("unknown");
   vi.useRealTimers();

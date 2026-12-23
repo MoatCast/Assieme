@@ -134,12 +134,6 @@ def fit(rows, names=NAMES, positive='stuck', negatives=('false alarm',), weights
     return model.fit(matrix(rows, names), y, **{f'{model.steps[-1][0]}__sample_weight': np.asarray(weights, dtype=float)[keep]})
 
 
-def _fit_old(rows):
-    """The pre-broad `fit`, kept only so a test proves the defaults of `fit` still give today's model."""
-    rows = usable(rows)
-    return pipeline().fit(matrix(rows), labels(rows))
-
-
 def crossfit(rows, groups):
     """Out-of-fold rows for groups 0..4 (model trained on the other four) and `final` (shipped model)."""
     rows = [r for r in usable(rows) if r['session'] in groups]

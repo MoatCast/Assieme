@@ -259,7 +259,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
         <div className="window-panel">
           {reviewPanel || (
             <div className="panel-start">
-              <Stage nodes={[]} />
+              <Stage />
               <div className={`panel-start-body${cutOff.length ? " panel-start-offer" : ""}`}>
                 {cutOff.length ? offer : <>
                   <h2>Start a team</h2>
@@ -320,7 +320,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
         <WindowPanel team={team} map={map} model={model} sel={sel} waiting={waiting} starting={starting} offline={offline}
           failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} full={full} setFull={setFull}
           answered={answered} delivery={delivery} boardKey={boardKey} marks={marks} refresh={refresh} onSelect={select} onReview={onReview}
-          onNewTeam={onNewTeam} onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => { showMerged(m); onMerged(m); refresh(); }}
+          onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => { showMerged(m); onMerged(m); refresh(); }}
           findings={findings} narrow={!!narrow} onAddTasks={onAddTasks} onOtherApps={onOtherApps} onMessage={message} focusTell={told ? telling.nonce : undefined} onRemoved={setNotice} />
       </div>
       {notice}

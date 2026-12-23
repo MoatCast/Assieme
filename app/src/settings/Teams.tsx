@@ -11,7 +11,7 @@ import { Head, Row } from "./parts";
 /** A team's musicians: each agent's own seat, as in the main window's list. */
 function TeamBand({ team, roles }: { team: string; roles: string[] }) {
   const band = useBand(team);
-  return roles.map((role, i) => <Musician key={`${role}${i}`} instrument={(band[role] ?? guessSeat(role)).musician} state="idle" role={role} scale={1} noDot />);
+  return roles.map((role, i) => <Musician key={`${role}${i}`} instrument={(band[role] ?? guessSeat(role)).musician} state="idle" role={role} noDot />);
 }
 
 /** One line for a team: where it started and who is on it. */

@@ -21,13 +21,12 @@ const show = async (map: TeamMap, over: Partial<Parameters<typeof TeamOverview>[
   await flush();
   return props;
 };
-const SETTINGS = (notice: boolean) => ({ fixes: { nudge: "auto", compact: "auto", tell: "auto", quiet: "auto" }, fixes_notice: notice, practices: {},
-  notify: { needs_you: true, stalls: true, finished: true }, show_commands: false, groups: {}, first_run_done: true });
+const SETTINGS = { fixes: { nudge: "auto", compact: "auto", tell: "auto", quiet: "auto" }, practices: {},
+  notify: { needs_you: true, stalls: true, finished: true }, show_commands: false, groups: {}, first_run_done: true };
 
 beforeEach(() => {
   vi.resetAllMocks();
-  b.getSettings.mockResolvedValue(SETTINGS(false));
-  b.setSetting.mockResolvedValue(SETTINGS(false));
+  b.getSettings.mockResolvedValue(SETTINGS);
   b.runFound.mockResolvedValue({ ok: true });
   b.teamTask.mockResolvedValue({ task: "Add retry with backoff" });
   b.teamTimeline.mockResolvedValue({ roles: [], handovers: [] });
@@ -122,17 +121,6 @@ test("while the team starts it says what Assieme will do", async () => {
   expect(screen.getByText("No problems yet")).toBeInTheDocument();
   expect(screen.getByText("Watching your agents")).toBeInTheDocument();
   expect(screen.getByText(/^When an agent makes no progress, repeats a refused command or fills its memory, Assieme fixes it on its own/)).toBeInTheDocument();
-});
-
-test("the one-time notice shows until OK", async () => {
-  b.getSettings.mockResolvedValue(SETTINGS(true));
-  const props = await show(MAP({ panes: [pane("a")] }));
-  expect(screen.getByText("Assieme now fixes problems on its own:")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Change in Settings › Fixes" }));
-  expect(props.onOpenFixes).toHaveBeenCalled();
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "OK" })); });
-  expect(b.setSetting).toHaveBeenCalledWith("fixes_notice", false);
-  expect(screen.queryByText("Assieme now fixes problems on its own:")).toBeNull();
 });
 
 test("a herdr team not handed over yet can be", async () => {

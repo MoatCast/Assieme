@@ -28,8 +28,6 @@ export type TestResult = Partial<MachineCheck> & {
 export const remoteHosts = () => call<{ ssh: Host[]; tailscale: Host[]; machines: Machine[] }>("remote.hosts");
 export const remoteMachines = () => call<Machine[]>("remote.machines");
 export const remoteCheck = (machine: string) => call<MachineCheck>("remote.check", { machine }, 40);
-/** Dialling a machine waits for ssh's own timeout (10 s) at most. */
-export const remoteTest = (target: string) => call<TestResult>("remote.test", { target }, 60);
 export const remoteSetup = (target: string) => call<{ job: SetupJob }>("remote.setup", { target });
 export const remoteJob = (target: string) => call<{ job: SetupJob | null }>("remote.job", { target });
 export const remoteConnect = (machine: string) => call<Machine>("remote.connect", { machine }, 30);

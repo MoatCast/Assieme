@@ -169,7 +169,6 @@ pub const METHOD_NAMES: &[&str] = &[
     "team.bring_in",
     "team.edit_draft",
     "team.improve",
-    "team.improve_apply",
     "team.improve_brief",
     "team.leave_stopped",
     "team.map",

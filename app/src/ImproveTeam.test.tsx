@@ -7,8 +7,8 @@ vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 import ImproveTeam from "./ImproveTeam";
 import { flush } from "./test/helpers";
 
-const finding = (id: string, kind: "apply" | "review", extra = {}) =>
-  ({ id, kind, title: `${id} title`, detail: `${id} detail`, restart: false, copy: null, draft: null, to: ["a"], ...extra });
+const finding = (id: string, extra = {}) =>
+  ({ id, title: `${id} title`, detail: `${id} detail`, restart: false, copy: null, to: ["a"], action: "Review", ...extra });
 const found = (name: string, agents = 2) => ({ name, kind: "found", agents });
 
 beforeEach(() => {
@@ -16,10 +16,8 @@ beforeEach(() => {
   b.listTeams.mockResolvedValue({ teams: [found("shop"), { name: "mine", kind: "assieme", agents: 3 }], found_agents: [] });
   b.teamImprove.mockResolvedValue({
     team: "shop", found: true, in_place: ["safe permissions"],
-    findings: [finding("practices", "apply"), finding("folder:a", "review", { restart: true })],
+    findings: [finding("practices", { action: "Add the team rules…" }), finding("folder:a", { restart: true })],
   });
-  b.teamImproveApply.mockImplementation(async (_t: string, ids: string[]) => ({ ok: true, applied: ids.map((id) => ({ id, entry: `e-${id}` })) }));
-  b.activityUndo.mockResolvedValue({ ok: true, detail: "" });
 });
 
 async function show() {
@@ -34,26 +32,11 @@ test("one team started outside Assieme opens straight away, with what is in plac
   expect(document.body.textContent).toContain("shop was started outside Assieme.");
   expect(document.body.textContent).toContain("found 2 improvements. Each applies at the agent’s next task, never mid-work.");
   screen.getByText("Already in place: safe permissions.");
-  screen.getByText("Rule changes can be undone in Activity.");
-  expect(screen.queryByRole("button", { name: /Apply \d improvements/ })).toBeNull();
-});
-
-test("Apply gives the rules, then Undo takes them back through Activity", async () => {
-  await show();
-  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-  await flush();
-  expect(b.teamImproveApply).toHaveBeenCalledWith("shop", ["practices"]);
-  screen.getByText("Applied");
-  expect(document.body.textContent).toContain("found 2 improvements; 1 is applied.");
-  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-  await flush();
-  expect(b.activityUndo).toHaveBeenCalledWith("e-practices");
-  screen.getByRole("button", { name: "Apply" });
 });
 
 test("a row's key is labelled with the action the runtime sends; Hide dismisses the row", async () => {
   b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: [],
-    findings: [finding("practices", "apply", { action: "Add the Mac rules" }), finding("other", "review")] });
+    findings: [finding("practices", { action: "Add the Mac rules" }), finding("other")] });
   await show();
   screen.getByRole("button", { name: "Add the Mac rules" });
   fireEvent.click(screen.getAllByRole("button", { name: "Hide" })[0]);
@@ -101,7 +84,7 @@ test("Bring in stops the old agents by default; the toggle turns that off", asyn
 test("the whole team comes in at once: every row that needs a restart is done", async () => {
   b.teamBringIn.mockResolvedValue({ team: "shop", agents: 2 });
   b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: [],
-    findings: ["folder:a", "folder:b"].map((id) => finding(id, "review", { restart: true, action: "Bring into Assieme…" })) });
+    findings: ["folder:a", "folder:b"].map((id) => finding(id, { restart: true, action: "Bring into Assieme…" })) });
   await show();
   fireEvent.click(screen.getAllByRole("button", { name: "Bring into Assieme…" })[0]);
   fireEvent.click(screen.getByRole("button", { name: "Bring 2 agents in" }));
@@ -129,22 +112,13 @@ test("a refused bring-in says why and keeps the sheet open", async () => {
   screen.getByRole("dialog", { name: "Bring shop into Assieme?" });
 });
 
-test("after one row is applied by hand and the rest are applied, the check repeats", async () => {
-  b.teamImprove.mockResolvedValueOnce({ team: "shop", found: true, in_place: [], findings: [finding("a", "apply"), finding("b", "apply")] });
-  await show();
-  fireEvent.click(screen.getAllByRole("button", { name: "Apply" })[0]);
-  await flush();
-  expect(b.teamImproveApply).toHaveBeenLastCalledWith("shop", ["a"]);
-  expect(screen.getAllByRole("button", { name: "Apply" })).toHaveLength(1);
-});
-
 test("rules for an agent Assieme can't reach: the first three, all of them on request, then Send", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.assign(navigator, { clipboard: { writeText } });
   b.agentHint.mockResolvedValue({});
   const copy = "assieme: your owner added these.\n- Rule one\n- Rule two\n- Rule three\n- Rule four";
   b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: [],
-    findings: [finding("practices", "review", { copy, to: ["reviewer"], action: "Add the team rules…" })] });
+    findings: [finding("practices", { copy, to: ["reviewer"], action: "Add the team rules…" })] });
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Add the team rules…" }));
   screen.getByRole("dialog", { name: /An agent doesn’t have the team rules/ });
@@ -205,7 +179,7 @@ test("with agents started outside Assieme hidden, it says so and can show them",
 test("rules that reach only some agents: it names them, and the next Send goes to the rest", async () => {
   const copy = "assieme: your owner added these.\n- Rule one";
   b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: [],
-    findings: [finding("practices", "review", { copy, to: ["a", "b", "c"], action: "Add the team rules…" })] });
+    findings: [finding("practices", { copy, to: ["a", "b", "c"], action: "Add the team rules…" })] });
   b.agentHint.mockImplementation(async (_t: string, role: string) => { if (role === "b") throw new Error("b isn't running."); return {}; });
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Add the team rules…" }));

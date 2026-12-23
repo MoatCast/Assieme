@@ -54,8 +54,3 @@ test("× and Escape close it at once; its mark says what happened", () => {
   fireEvent.keyDown(screen.getByRole("button", { name: "Close" }), { key: "Escape" });
   expect(done).toHaveBeenCalledTimes(2);
 });
-
-test("close={false} drops the ×", () => {
-  render(<Notice close={false} onDone={() => {}}>Updated to 0.5.0</Notice>);
-  expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
-});

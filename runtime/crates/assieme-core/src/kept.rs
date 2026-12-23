@@ -92,9 +92,7 @@ impl Core {
                 .filter(|p| std::path::Path::new(p).is_dir())
                 .or_else(|| std::path::Path::new(&t.cwd).is_dir().then_some(&t.cwd))
                 .cloned()
-                .unwrap_or_else(|| {
-                    env.get("HOME").or_else(|| env.get("USERPROFILE")).cloned().unwrap_or_else(|| "/".into())
-                });
+                .unwrap_or_else(|| env.get("HOME").cloned().unwrap_or_else(|| "/".into()));
             let (env, scope) = crate::api::terminal_env(&self, id, &cwd, env);
             t.scope = Some(scope);
             t.holder = Some(instance);

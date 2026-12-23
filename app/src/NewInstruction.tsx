@@ -20,7 +20,6 @@ function state(p: Pane, model: ListModel) {
 const cannotTell = (p: Pane) => !p.live || p.state === "exited" || p.reachable === false;
 
 export default function NewInstruction({ map, model, onMessage, onNewTask, onOtherApps }: {
-  team: string;
   map: TeamMap;
   model: ListModel;
   /** Open `role`'s page with typing in its "Tell …" field, or at its question. */

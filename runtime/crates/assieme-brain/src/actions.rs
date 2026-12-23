@@ -39,7 +39,6 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("team.run_found", "Lets Assieme apply automatic fixes on a team found in herdr, or takes that back.", &[("team", "team name"), ("on", "true or false")], true),
     ("team.band", "Shows the instrument each agent plays.", &[("team", "team name")], false),
     ("team.improve", "Checks a running team and lists improvements to its setup.", &[("team", "team name")], false),
-    ("team.improve_apply", "Applies chosen improvements to a team.", &[("team", "team name"), ("ids", "list of improvement ids")], true),
     ("team.edit_draft", "Changes a draft team as you describe it, or asks up to two questions back. Nothing is saved.", &[("project", "full path"), ("task", "the team's task"), ("roles", "the draft's roles"), ("words", "the change in plain words"), ("agent", "optional: claude or codex makes the change")], false),
     ("board.for_project", "Lists open cards earlier teams left in a project, to start a new team on.", &[("project", "full path")], false),
     ("team.improve_brief", "Drafts a better brief for one role.", &[("project", "full path"), ("role", "the role")], false),

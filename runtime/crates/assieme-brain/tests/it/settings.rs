@@ -19,7 +19,6 @@ fn settings_as_recorded() {
         let call = c["call"].as_array().unwrap();
         let mut got = match call[0].as_str().unwrap() {
             "load" => json!({"ok": settings::load(Some(&file))}),
-            "migrate" => json!({"ok": settings::migrate(Some(&file))}),
             _ => match settings::set_value(call[1].as_str().unwrap(), &call[2], Some(&file)) {
                 Ok(v) => json!({"ok": v}),
                 Err(e) => json!({"error": e.message}),

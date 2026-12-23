@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentKind } from "./bridge";
 import { useMusicianMode } from "./musicianMode";
-import { useInFront } from "./Stage";
+import { useInFront, useReducedMotion } from "./motion";
 import { box, frameMs, lightAt, sceneFromSlot, sizeFor, stageFor, UNCOVER_BEAT, walkIn, walkMs, type Layer, type SeatOnStage, type SetupScene, type Stage, type StageProps } from "./setupScene";
 import "./SetupStage.css";
 
@@ -17,18 +17,6 @@ const WIN = 2;          // window px per stage art px
 const TURN_MS = 300;    // a tool's player who has walked in stands before turning to the podium
 const DIP_MS = 900;     // the lights dip and come up (step 5's scene change, 5c's new seating)
 const BLINK_MS = 400;
-
-export function useReducedMotion() {
-  const query = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
-  const [reduced, setReduced] = useState(!!query?.matches);
-  useEffect(() => {
-    if (!query?.addEventListener) return;
-    const on = (e: MediaQueryListEvent) => setReduced(e.matches);
-    query.addEventListener("change", on);
-    return () => query.removeEventListener("change", on);
-  }, [query]);
-  return reduced;
-}
 
 /** The frame a layer shows: a once motion plays to its last frame and holds; a loop plays while it is the moving
  *  layer. Still (Reduce Motion, Musicians Still): a once motion shows its last frame, a loop its first. Paused (the

@@ -363,7 +363,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   // The change list names settings as the agents card's chips do.
   const describe: Describe = { label: (r) => agentLabel(r, models), level: (r) => r.level ?? defaultLevel(r),
     kind: (r) => (r.kind !== undefined ? r.kind : guessKind(r.name)) };
-  const edits = useDraftEdit({ team: { roles, why, chosen }, form, machine, installed, fit, defaults, describe, touched,
+  const edits = useDraftEdit({ team: { roles, why, chosen }, form, installed, fit, defaults, describe, touched,
     replace: (to) => { setRoles(to.roles); setWhy(to.why); setChosen(to.chosen); } });
   const { words, setWords, changing, changeError, report, changeTeam, editors, editor } = edits;
 
@@ -594,7 +594,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
                 <p className="team-why">{`${agentsCount(roles.length)} ${roles.length === 1 ? "is" : "are"} ready to bring over after you stop the team in ${tool}.`}</p>
               </div>
               <div className="team-roster">
-                <span className="roster-band">{roles.map((r, i) => <Musician key={r.name} instrument={seats[i].musician} state="idle" role={r.name} scale={1} noDot />)}</span>
+                <span className="roster-band">{roles.map((r, i) => <Musician key={r.name} instrument={seats[i].musician} state="idle" role={r.name} noDot />)}</span>
                 <span>{teamSummary(roles)}</span>
               </div>
               <div className="warn-note box" role="alert">

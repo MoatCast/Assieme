@@ -2,13 +2,13 @@
 // in the person's own words, and the containers its agents need.
 import { useEffect, useRef, useState } from "react";
 import {
-  checkProject, containerBuild, containerStatus, draftEdit, fieldOf, getSettings, suggestTeam, teamPresets, terminalState,
+  checkProject, containerBuild, containerStatus, draftEdit, fieldOf, getSettings, teamPresets, terminalState,
   type AgentKind, type ContainerState, type KindInfo, type ModelOptions, type PermissionTable, type Practices, type Preset,
   type ProjectCheck, type RoleDraft, type Settings, type TeamForm,
 } from "./bridge";
 import { errorText } from "./format";
 import { editReport, type Describe, type TeamChange } from "./newTeamSteps";
-import { checkProjectOn, suggestTeamOn } from "./remote";
+import { checkProjectOn } from "./remote";
 import { usePoll } from "./usePoll";
 
 /** The last team started, with the folder it worked in and its task. */
@@ -121,22 +121,20 @@ export function useProjectCheck(recheckMs: number) {
 
 /** Which agent changes a team in your own words, when both are installed: the one picked last. */
 const EDITOR_KEY = "assieme.team-editor";
-type Answers = { review: string; priority: string };
 
-/** The team changed in the person's own words or by the two questions, with what changed and Undo. `team` is the team on
+/** The team changed in the person's own words, with what changed and Undo. `team` is the team on
  *  screen; `replace` puts another in its place. */
-export function useDraftEdit({ team, replace, form, machine, installed, fit, defaults, describe, touched }: {
+export function useDraftEdit({ team, replace, form, installed, fit, defaults, describe, touched }: {
   team: { roles: RoleDraft[]; why: string; chosen: string };
   replace: (t: { roles: RoleDraft[]; why: string; chosen: string }) => void;
-  form: () => TeamForm; machine: string | null; installed: (readonly [AgentKind, string])[];
+  form: () => TeamForm; installed: (readonly [AgentKind, string])[];
   fit: (roles: RoleDraft[], d?: Settings["defaults"] | null) => RoleDraft[]; defaults: Settings["defaults"];
   describe: Describe; touched: () => void;
 }) {
   const [words, setWords] = useState("");
   const [changing, setChanging] = useState(false);
   const [changeError, setChangeError] = useState("");
-  const [report, setReport] = useState<{ changes: TeamChange[]; changed: string[]; by: string; undo: typeof team & { answers: Answers } } | null>(null);
-  const [answers, setAnswers] = useState<Answers>({ review: "", priority: "" });
+  const [report, setReport] = useState<{ changes: TeamChange[]; changed: string[]; by: string; undo: typeof team } | null>(null);
   const [editorPick, setEditorPick] = useState(() => localStorage.getItem(EDITOR_KEY));
   // Who changes the team in your own words: Claude Code or Codex, the one you picked last when both are installed.
   const editors = installed.filter(([id]) => id === "claude" || id === "codex");
@@ -147,7 +145,7 @@ export function useDraftEdit({ team, replace, form, machine, installed, fit, def
   const asked = useRef(0); // only the newest change may land
   /** Another team takes this one's place: the last change's report goes, and one still on its way is dropped. */
   const reset = () => { asked.current++; setChanging(false); setReport(null); };
-  const undoChange = () => { if (!report) return; const { answers: a, ...was } = report.undo; replace(was); setAnswers(a); setReport(null); };
+  const undoChange = () => { if (!report) return; replace(report.undo); setReport(null); };
 
   /** Runs one change of the team: what comes back replaces it, and the card says what changed. */
   const change = async (by: string, ask: () => Promise<{ roles: RoleDraft[]; why: string }>) => {
@@ -157,7 +155,7 @@ export function useDraftEdit({ team, replace, form, machine, installed, fit, def
     try {
       const { roles, why } = await ask();
       if (id !== asked.current) return;
-      setReport({ ...editReport(now.current.roles, roles, describe), by, undo: { ...now.current, answers } });
+      setReport({ ...editReport(now.current.roles, roles, describe), by, undo: now.current });
       replace({ roles, why, chosen: "" });
       touched();
     } catch (e) {
@@ -176,19 +174,7 @@ export function useDraftEdit({ team, replace, form, machine, installed, fit, def
       return { roles, why: d.why || team.why };
     });
   };
-  /** 5c's two questions: each answer asks for a team that fits, as Help me choose does. */
-  const answer = async (next: Answers) => {
-    setAnswers(next);
-    await change("Assieme", async () => {
-      const { project, task } = form();
-      const a = { project, size: task ? "" : "feature", review: next.review === "end" ? "end" : "every",
-        budget: next.priority === "fast" ? "fast" : "lean", ...(task ? { task } : {}) };
-      const s = await (machine ? suggestTeamOn(a, machine) : suggestTeam(a));
-      return { roles: fit(s.roles, defaults ?? null), why: s.why };
-    });
-  };
-
-  return { words, setWords, changing, changeError, report, reset, undoChange, changeTeam, answers, answer,
+  return { words, setWords, changing, changeError, report, reset, undoChange, changeTeam,
     editors, editor, pickEditor };
 }
 

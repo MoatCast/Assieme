@@ -385,14 +385,6 @@ def test_pooled_alarm_rows_weigh_as_much_as_points(monkeypatch):
         assert any('how' not in r for r in rows) and math.isclose(on_points, on_alarms)
 
 
-def test_today_s_fit_is_unchanged():
-    rows = fitted_rows(80) + [frow('u', None, 3.0, at=1.0), {**frow('st', 'stuck', 3.0, at=2.0), 'staged': True}]
-    a, b = stuck.fit(rows), stuck._fit_old(rows)
-    la, lb = a.named_steps['logisticregression'], b.named_steps['logisticregression']
-    assert np.array_equal(la.coef_, lb.coef_) and np.array_equal(la.intercept_, lb.intercept_)
-    assert la.coef_.shape == (1, 18)
-
-
 def test_repeated_splits_are_deterministic_and_exclude_final(monkeypatch):
     points, stretches = broad_world()
     fin = {'sess0', 'sess1'}

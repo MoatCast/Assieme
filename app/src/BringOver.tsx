@@ -149,7 +149,7 @@ export default function BringOver({ onClose, onImported, position, script: chose
                   // the whole row brings over; its key is the row's one Tab stop
                   <div className="bring-source" key={p.id} onClick={(e) => { if (!busy && !(e.target as HTMLElement).closest("button")) void open(p); }}>
                     <span className="bring-sprites">
-                      {SPRITES.slice(0, Math.min(p.count, p.count > 3 ? 2 : 3)).map((s, i) => <Musician key={i} instrument={s} state="idle" role={p.label} scale={1} noDot />)}
+                      {SPRITES.slice(0, Math.min(p.count, p.count > 3 ? 2 : 3)).map((s, i) => <Musician key={i} instrument={s} state="idle" role={p.label} noDot />)}
                       {p.count > 3 && <span className="bring-more">{`+${p.count - 2}`}</span>}
                     </span>
                     <span className="bring-text">
@@ -224,7 +224,7 @@ function Workspaces({ p, busy, error, position, onChange, onBack, onCancel, onCo
             return (
               <label className={`becomes-row${on ? "" : " out"}`} key={r.name}>
                 <Box on={on} onChange={() => toggle(r.name)} label={r.name} />
-                {on && <Musician instrument={SPRITES[(k - 1) % 2]} state="idle" role={r.name} scale={1} noDot />}
+                {on && <Musician instrument={SPRITES[(k - 1) % 2]} state="idle" role={r.name} noDot />}
                 <span className="becomes-text">
                   <b>{on ? <><code>{r.name}</code> becomes <code>{role.replace(/builder-\d+/, `builder-${k}`)}</code></> : <><code>{r.name}</code> left out</>}</b>
                   <span>{on ? rest.join(": ") : r.note.replace(/^Left out: /, "") || "Tick it to bring it anyway."}</span>
@@ -278,14 +278,14 @@ function Herdr({ h, busy, error, position, onChange, onBack, onCancel, onCheck, 
   const row = (r: RoleDraft, i: number) => (
     <label className="becomes-row" key={r.name}>
       <Box on={h.kept.includes(r.name)} onChange={() => toggle(r.name)} label={r.name} />
-      <Musician instrument={seats[i].musician} state="idle" role={r.name} scale={1} noDot />
+      <Musician instrument={seats[i].musician} state="idle" role={r.name} noDot />
       <span className="becomes-text"><b>{was(r) ? <><code>{was(r)}</code> becomes <code>{r.name}</code></> : <code>{r.name}</code>}</b><span>{runsAs(r)}</span></span>
     </label>
   );
   const line = (r: RoleDraft, i: number) => (
     <label className="becomes-line" key={r.name}>
       <Box on={h.kept.includes(r.name)} onChange={() => toggle(r.name)} label={r.name} />
-      <span className="becomes-line-avatar"><Musician instrument={seats[i].musician} state="idle" role={r.name} scale={1} noDot /></span>
+      <span className="becomes-line-avatar"><Musician instrument={seats[i].musician} state="idle" role={r.name} noDot /></span>
       <code>{r.name}</code>
       <span className="mute">{upperFirst(kindOf(r))}</span>
     </label>
@@ -316,7 +316,7 @@ function Herdr({ h, busy, error, position, onChange, onBack, onCancel, onCheck, 
               <Box on={restKept === rest.length} mixed={restKept > 0 && restKept < rest.length} label={`${rest.length} agents`} onChange={toggleRest} />
               <span className="becomes-text"><b>{`${agentsCount(rest.length)} keep their names`}</b>
                 <TextAction size="sm" onClick={() => onChange({ ...h, list: true })}>{`Choose agents (${rest.length})`}</TextAction></span>
-              <span className="becomes-strip">{rest.map((r, i) => <Musician key={r.name} instrument={seats[i + 1].musician} state="idle" role={r.name} scale={1} noDot />)}</span>
+              <span className="becomes-strip">{rest.map((r, i) => <Musician key={r.name} instrument={seats[i + 1].musician} state="idle" role={r.name} noDot />)}</span>
             </div>
           )}
           {rest.length > 0 && h.list && (<>

@@ -1141,7 +1141,7 @@ fn find_in(cfg: &Path, running: &BTreeSet<String>) -> Value {
             }));
         }
     }
-    json!({"teams": teams, "unreadable": null})
+    json!({"teams": teams})
 }
 
 /// The New team draft for one source from `find`, or `script:<path>`.

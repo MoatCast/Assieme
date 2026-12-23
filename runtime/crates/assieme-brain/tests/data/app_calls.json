@@ -392,13 +392,6 @@
   ]
  },
  {
-  "method": "team.improve_apply",
-  "keys": [
-   "ids",
-   "team"
-  ]
- },
- {
   "method": "team.leave_stopped",
   "keys": [
    "role",

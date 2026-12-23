@@ -14,7 +14,7 @@ const line = (spans: Record<string, Span[]>, handovers: Handover[] = []): Timeli
 const fix = (agent: string, outcome: "checking" | "fixed" | "still_stuck", at: string, over = {}) => fixRow(agent, outcome, at, { day: DAY, ...over });
 const idle = (role: string, over: Partial<Pane> = {}) => pane(role, { state: "idle", ...over });
 const score = (map: Partial<TeamMap>, timeline: Timeline, over: { now?: number; finished?: boolean; range?: Range } = {}) =>
-  scoreModel({ map: MAP(map), timeline, findings: [], now: t("14:32"), finished: false, range: "4h", ...over });
+  scoreModel({ map: MAP(map), timeline, now: t("14:32"), finished: false, range: "4h", ...over });
 
 // ---- times
 
@@ -53,7 +53,7 @@ test("a finished team's axis ends when its last agent finished", () => {
 
 test("after midnight a span that began yesterday starts at the axis' left edge", () => {
   const night = { panes: [pane("a"), pane("b", { state: "asking", since_s: 90 * 60 })], started_ms: t("22:00", "2026-12-22") };
-  const m = scoreModel({ map: MAP(night), findings: [], finished: false, range: "4h", now: t("01:00"), timeline: line({
+  const m = scoreModel({ map: MAP(night), finished: false, range: "4h", now: t("01:00"), timeline: line({
     a: [{ from: iso("23:40", "2026-12-22"), to: null, state: "busy" }], b: [{ from: iso("23:30", "2026-12-22"), to: null, state: "waiting" }],
   }) });
   expect(m.from).toBe(t("00:00"));

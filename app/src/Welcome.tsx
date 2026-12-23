@@ -3,8 +3,7 @@ import { AssiemeBadge } from "./ui";
 import SetupPage from "./SetupPage";
 import StageSlot from "./StageSlot";
 import { useMusicianMode } from "./musicianMode";
-import { useReducedMotion } from "./SetupStage";
-import { useInFront } from "./Stage";
+import { useInFront, useReducedMotion } from "./motion";
 import sceneGif from "./assets/setup-pictures/welcome-scene.gif";
 import sceneStill from "./assets/setup-pictures/welcome-scene.png";
 
@@ -32,7 +31,7 @@ export default function Welcome({ onContinue, onBringOver }: { onContinue: () =>
   const still = useReducedMotion() || mode === "still" || !front;
   const scene = mode === "off" ? undefined : `url(${still ? sceneStill : sceneGif})`;
   return (
-    <SetupPage stage={{ step: "welcome", git: false, tools: {} }} position="1 of 3 · Welcome" bodyClass="welcome-main"
+    <SetupPage stage={{ step: "welcome", tools: {} }} position="1 of 3 · Welcome" bodyClass="welcome-main"
       footer={<>
         <div className="notes">
           <p className="soft">You need Apple’s developer tools and one coding agent. Assieme sets up both.</p>
@@ -56,7 +55,7 @@ export default function Welcome({ onContinue, onBringOver }: { onContinue: () =>
         </div>
       </div>
       <div className="welcome-demo" aria-hidden="true" inert style={{ backgroundImage: scene }}>
-        <StageSlot step="welcome" git={false} tools={{}} />
+        <StageSlot step="welcome" tools={{}} />
         <div className="ask">
           <div className="who"><i /><span><code>planner</code> asking you for 12 min</span><span className="example">Example</span></div>
           <p>“Ship the retry change behind a flag, or straight to main?”</p>

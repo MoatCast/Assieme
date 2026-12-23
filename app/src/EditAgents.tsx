@@ -156,7 +156,7 @@ function AgentRow({ i, p }: { i: number; p: RowProps }) {
   const on = items?.length ? toolsOn(items, r) : 0;
   return (
     <div className="agent-row">
-      <Musician instrument={p.seats[i]?.musician ?? "violin"} state="idle" role={r.name} scale={1} noDot />
+      <Musician instrument={p.seats[i]?.musician ?? "violin"} state="idle" role={r.name} noDot />
       <div className="agent-main">
         <div className="agent-title">
           {r.name !== kind && <code className="agent-name">{r.name}</code>}
@@ -203,7 +203,7 @@ function CompactRow({ i, p }: { i: number; p: RowProps }) {
   const { r } = useAgent(i, p);
   return (<>
     <div className="agent-line">
-      <span className="agent-line-avatar"><Musician instrument={p.seats[i]?.musician ?? "violin"} state="idle" role={r.name} scale={1} noDot /></span>
+      <span className="agent-line-avatar"><Musician instrument={p.seats[i]?.musician ?? "violin"} state="idle" role={r.name} noDot /></span>
       <code className="agent-name">{r.name}</code>
       <RoleMenu i={i} p={p} />
       <AgentMenu i={i} p={p} />

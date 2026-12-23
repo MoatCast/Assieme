@@ -10,15 +10,7 @@ impl Brain {
         };
         let teams_dir = newteam::teams_dir;
         add("usage.today", Box::new(|b, _| Ok(b.usage_today())));
-        add("team.improve", Box::new(|b, p| improve::check(b, arg(p, "team")?, None, None, None)));
-        add(
-            "team.improve_apply",
-            Box::new(|b, p| {
-                let ids: Vec<String> =
-                    p["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
-                improve::apply(b, arg(p, "team")?, &ids, None, None, None)
-            }),
-        );
+        add("team.improve", Box::new(|b, p| Ok(improve::check(b, arg(p, "team")?))));
         add("team.view", Box::new(|b, p| b.view(arg(p, "team")?)));
         add("team.map", Box::new(|b, p| b.map(arg(p, "team")?)));
         add("agent.detail", Box::new(|b, p| b.detail(arg(p, "team")?, arg(p, "role")?)));

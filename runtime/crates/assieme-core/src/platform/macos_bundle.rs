@@ -93,10 +93,6 @@ impl Drop for Link {
     }
 }
 
-pub fn bundle_destination(dest: &Path) -> bool {
-    (unsafe { libc::geteuid() != 0 }) && std::env::var_os("HOME").is_some_and(|home| dest.starts_with(home))
-}
-
 fn executable_is_gone(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(libc::ESRCH) | Some(libc::ENOENT))
 }
@@ -348,30 +344,6 @@ pub fn installer_startup() -> bool {
     std::process::exit(0)
 }
 
-pub fn needs_bundle_update() -> bool {
-    std::env::current_exe().and_then(|p| p.canonicalize()).is_ok_and(|exe| {
-        bundle(&exe).is_none()
-            && !exe.ancestors().any(|p| p.extension().is_some_and(|e| e == "app"))
-            && bundle_destination(&exe)
-            && crate::client::installed_by().is_none()
-            && verify(&exe, false).is_ok()
-    })
-}
-
-pub fn legacy_notice(state: &Path) {
-    if needs_bundle_update() {
-        legacy_notice_once(state, &mut std::io::stderr());
-    }
-}
-
-fn legacy_notice_once(state: &Path, out: &mut impl std::io::Write) {
-    if super::private_dir(state).is_ok()
-        && std::fs::OpenOptions::new().write(true).create_new(true).open(state.join("bundle-upgrade-notice")).is_ok()
-    {
-        let _ = writeln!(out, "asm: run asm update to finish installing Assieme Core");
-    }
-}
-
 pub fn source_is_bundle(path: &Path) -> bool {
     bundle(path).is_some()
 }
@@ -379,18 +351,6 @@ pub fn source_is_bundle(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn the_legacy_notice_reaches_stderr_once_even_before_the_core_has_started() {
-        let root = std::env::temp_dir().join(format!("asm-notice-{}", super::super::random_hex()));
-        let state = root.join("state");
-        let mut out = Vec::new();
-        legacy_notice_once(&state, &mut out);
-        legacy_notice_once(&state, &mut out);
-        assert_eq!(out, b"asm: run asm update to finish installing Assieme Core\n");
-        assert!(state.join("bundle-upgrade-notice").is_file());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
     #[test]
     fn only_the_exact_bundle_executable_has_a_bundle_root() {
         assert_eq!(

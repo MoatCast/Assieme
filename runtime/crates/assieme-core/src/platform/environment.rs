@@ -48,9 +48,6 @@ pub(crate) fn restored_environment(
     let local = |key: &OsStr| {
         let paths = [
             "HOME",
-            "USERPROFILE",
-            "APPDATA",
-            "LOCALAPPDATA",
             "XDG_STATE_HOME",
             "XDG_CONFIG_HOME",
             "XDG_DATA_HOME",

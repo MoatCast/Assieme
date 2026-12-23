@@ -134,7 +134,12 @@ test("a set-up that fails says why in words, with Try again", async () => {
   r.remoteSetup.mockResolvedValue({ job: { target: "gpu-box", machine: "gpu-box", done: true,
     error: "Couldn't install Assieme on gpu-box: this machine needs curl to install uv",
     steps: [{ id: "runtime", state: "done" }, { id: "assieme", state: "failed" }, { id: "brain", state: "waiting" }] } });
-  render(<ConnectMachine onClose={() => {}} onUse={() => {}} setUp="gpu-box" />);
+  r.remoteTest.mockResolvedValueOnce({ result: "not_set_up", target: "gpu-box" });
+  render(<ConnectMachine onClose={() => {}} onUse={() => {}} />);
+  await flush();
+  fireEvent.click(screen.getByRole("radio", { name: /gpu-box/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Install and connect" }));
+  await flush();
   await flush();
   screen.getByText("Couldn’t install Assieme on gpu-box");
   screen.getByText("this machine needs curl to install uv");

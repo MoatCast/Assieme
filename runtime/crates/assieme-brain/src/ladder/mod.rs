@@ -1,4 +1,5 @@
-//! The intelligence ladder, in shadow mode: it logs what it would have flagged and acts on no agent.
+//! The intelligence ladder. While a rule's stage is shadow it only logs what it would have flagged; once live,
+//! `teammap::auto` carries out what the rule decides.
 //! Step 2, counting, reads the transcripts the brain already reads.
 
 pub mod blockers;

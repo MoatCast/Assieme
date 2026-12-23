@@ -23,7 +23,7 @@ import Unreachable from "./Unreachable";
 export const bare = (role: string): Pane => ({ role, agent: "claude", address: "", state: "working", since_s: null, detail: "", live: false, fix: null });
 
 export default function WindowPanel({ team, map, model, sel, waiting, starting, offline, failure, setFailure, failed, review, full, setFull,
-  answered, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTeam, onNewTask, onOpenFixes, onMerged,
+  answered, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTask, onOpenFixes, onMerged,
   findings, narrow, onAddTasks, onOtherApps, onMessage, focusTell, onRemoved }: {
   team: string; map: TeamMap; model: ListModel; sel: Selection | null; waiting: ReviewWaiting[]; starting: Starting[]; offline: boolean;
   failure: string; setFailure: (text: string) => void; failed: (e: unknown) => void;
@@ -35,7 +35,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   boardKey: number;
   marks: { on: string[]; toggle: (role: string) => void };
   refresh: () => void; onSelect: (s: Selection) => void; onReview: (team: string, role: string) => void;
-  onNewTeam: () => void; onNewTask: () => void; onOpenFixes: () => void;
+  onNewTask: () => void; onOpenFixes: () => void;
   onAddTasks?: (drafts: TaskDraft[]) => void; onOtherApps?: () => void;
   /** Select an agent with typing in its "Tell …" field, or at its question; `focusTell` says so to its panel. */
   onMessage: (role: string) => void; focusTell?: number;
@@ -109,11 +109,11 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           onSelectAgent={onSelectAgent} onSeeAll={() => onSelect({ kind: "view", view: "activity" })} />
       )}
       {view === "terminals" && (
-        <Terminals team={team} first={map} pollMs={3000} onNewTeam={onNewTeam} onReview={onReview} onSelect={onSelectAgent}
+        <Terminals team={team} first={map} pollMs={3000} onReview={onReview} onSelect={onSelectAgent}
           checking={Object.fromEntries(map.done.filter((r) => r.agent && r.outcome === "checking").reverse().map((r) => [r.agent!, r]))} />
       )}
       {view === "board" && (
-        <Board team={team} pollMs={5000} refreshKey={boardKey} roles={map.nodes.map((n) => n.role)} onNewTeam={onNewTeam} onNewTask={onNewTask}
+        <Board team={team} pollMs={5000} refreshKey={boardKey} roles={map.nodes.map((n) => n.role)} onNewTask={onNewTask}
           onOpenTerminal={onSelectAgent} onReview={onReview} />
       )}
       {view === "activity" && <Activity team={team} roles={map.nodes.map((n) => n.role)} />}

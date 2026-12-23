@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import ImproveTeam from "../ImproveTeam";
 import { ruleCount } from "../Practices";
-import { teamPresets, type Practices, type Settings as Values, type TeamDraft } from "../bridge";
+import { teamPresets, type Practices, type Settings as Values } from "../bridge";
 import { errorText } from "../format";
 import { Key, Spinner, TextAction, Toggle } from "../ui";
 import { Head, Row } from "./parts";
 
 /** Team rules: a switch per group and per rule, the Always on card beside them, the presets for bigger teams. */
-export function PracticesPane({ values, set, onValues, onDraft }: { values: Values; set: (k: string, v: unknown) => void; onValues: (v: Values) => void; onDraft: (d: TeamDraft) => void }) {
+export function PracticesPane({ values, set, onValues }: { values: Values; set: (k: string, v: unknown) => void; onValues: (v: Values) => void }) {
   const [practices, setPractices] = useState<Practices | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [improving, setImproving] = useState(false);
@@ -76,7 +76,7 @@ export function PracticesPane({ values, set, onValues, onDraft }: { values: Valu
           </div>
         </>
       )}
-      {improving && <ImproveTeam onClose={() => setImproving(false)} outside={values.show_found_teams === true} onValues={onValues} onDraft={onDraft} />}
+      {improving && <ImproveTeam onClose={() => setImproving(false)} outside={values.show_found_teams === true} onValues={onValues} />}
     </>
   );
 }

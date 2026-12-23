@@ -47,7 +47,7 @@ function Seat({ team, role, state }: { team: string; role: string; state: string
   const seat = band[role] ?? guessSeat(role);
   return (
     <span className="task-seat">
-      <Musician instrument={seat.musician} state={state} role={role} scale={1} noDot />
+      <Musician instrument={seat.musician} state={state} role={role} noDot />
       <span className="mono name">{role}</span>
     </span>
   );
@@ -254,14 +254,13 @@ function Task({ team, card, pv, digits, onChanged, onOpenTerminal, onReview, onM
 }
 
 /** The Board tab: what the team is doing, as cards the agents and the person move through four columns. */
-export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNewTeam, onNewTask, onOpenTerminal, onReview }: {
-  team: string | null;
+export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNewTask, onOpenTerminal, onReview }: {
+  team: string;
   pollMs?: number;
   /** Changes when a card was added from outside, so the board reads again at once. */
   refreshKey?: number;
   /** Who a card can be given to; the agents on the board when the window does not say. */
   roles?: string[];
-  onNewTeam: () => void;
   onNewTask: () => void;
   onOpenTerminal: (role: string) => void;
   onReview: (team: string, role: string) => void;
@@ -302,7 +301,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
 
   const refresh = useQueuedPoll(async (live) => {
     try {
-      const d = await boardGet(team!);
+      const d = await boardGet(team);
       if (live()) {
         setData(d);
         setOffline(false);
@@ -310,16 +309,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
     } catch (e) {
       if (live()) setOffline(brainGone(e));
     }
-  }, pollMs, [team, refreshKey], !!team);
+  }, pollMs, [team, refreshKey]);
 
-  if (!team) {
-    return (
-      <div className="team empty">
-        <p>No team is running. Start one from New team.</p>
-        <Key kind="primary" onClick={onNewTeam}>New team</Key>
-      </div>
-    );
-  }
   if (!data)
     return <div className="board">{offline ? <Offline team /> : <p className="board-loading"><Spinner label={null} />Loading the tasks…</p>}</div>;
 

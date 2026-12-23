@@ -59,7 +59,7 @@ Row E of the ladder: the record row F's reader trains on. It is rebuilt from log
 
 | What | Command |
 |---|---|
-| Build a log: every labelled moment of the owner's and the licensed public sessions, with its 15 counting features, its scrubbed window, its label and source, a salted repository id and the web sites fetched in its window (counts only are printed) | `asm cli ladder-trainlog build [--public NAME=DIR=LICENCE[=claude-code\|codex] …] [--signals …/watch.jsonl] [--claude-labels FILE] [--testset DIR] [--out DIR]` (builds go to `~/.local/state/assieme/ladder/trainlog/builds/<UTC stamp>/`: `trainlog.jsonl`, `manifest.json`; folders 0700, files 0600) |
+| Build a log: every labelled moment of the owner's and the licensed public sessions, with its 18 counting features, its scrubbed window, its label and source, a salted repository id and the web sites fetched in its window (counts only are printed) | `asm cli ladder-trainlog build [--public NAME=DIR=LICENCE[=claude-code\|codex] …] [--signals …/watch.jsonl] [--claude-labels FILE] [--testset DIR] [--out DIR]` (builds go to `~/.local/state/assieme/ladder/trainlog/builds/<UTC stamp>/`: `trainlog.jsonl`, `manifest.json`; folders 0700, files 0600) |
 | Freeze the private probe set (96 trigger windows and 4 controls) from `~/.local/state/assieme/ladder/probes/triggers.json`, which is never committed; the probes never leave this Mac | `asm cli ladder-trainlog probes` |
 | Send builds not yet copied to the PC with `sftp` over SSH (host `pc`, `BatchMode`, pinned host key); exit 75 and "waits" when the PC does not answer, exit 1 for a refusal | `asm cli ladder-trainlog copy [--host pc] [--after-owner-review STAMP]` |
 

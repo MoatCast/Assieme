@@ -31,7 +31,6 @@ button.score-row { cursor: pointer; }
 .score-row:focus-visible { outline-offset: -2px; outline-color: transparent; }
 .score-grid li:has(> .score-row:focus-visible)::after { content: ""; position: absolute; inset: 1px calc(var(--spacing-2) * -1); border-radius: var(--radius-sm); outline: 2px solid var(--color-focus); outline-offset: -2px; pointer-events: none; }
 .score-grid li.lit::before { content: ""; position: absolute; z-index: -1; inset: 1px calc(var(--spacing-2) * -1); border-radius: var(--radius-sm); background: var(--color-raised); }
-.score-row[aria-current] .role { font-weight: 600; }
 .score-row.assieme .role { color: var(--color-assieme); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .score-row.assieme .line { width: 100%; background: var(--color-assieme-border); }
 .score-more { min-height: var(--size-hit); padding: 0; color: var(--color-text); font-weight: 500; text-decoration: none; white-space: nowrap; }

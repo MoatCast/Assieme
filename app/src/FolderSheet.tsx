@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { folderPreview, folderSave, type FolderPreview } from "./bridge";
-import { folderPreviewOn, folderSaveOn } from "./remote";
 import useModal from "./useModal";
 import { errorText } from "./format";
 import { Key, TextAction } from "./ui";
@@ -14,7 +13,7 @@ const leftOut = (names: string[]) => names.slice(0, NAMES).join(", ") + more(nam
 
 /** Set up this folder (a first saved version) and Save them first (a new one): one sheet, since `folderSave`
  *  picks the right commit from the repository's state. Copy is from Paper "New team: set up folder" and the spec (section 2). */
-export default function FolderSheet({ project, onClose, onSaved, machine }: { project: string; onClose: () => void; onSaved: () => void; machine?: string }) {
+export default function FolderSheet({ project, onClose, onSaved }: { project: string; onClose: () => void; onSaved: () => void }) {
   const [preview, setPreview] = useState<FolderPreview | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -22,7 +21,7 @@ export default function FolderSheet({ project, onClose, onSaved, machine }: { pr
 
   const load = () => {
     setError("");
-    (machine ? folderPreviewOn(project, machine) : folderPreview(project)).then(setPreview, (e) => setError(errorText(e)));
+    folderPreview(project).then(setPreview, (e) => setError(errorText(e)));
   };
   useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -30,7 +29,7 @@ export default function FolderSheet({ project, onClose, onSaved, machine }: { pr
     setBusy(true);
     setError("");
     try {
-      await (machine ? folderSaveOn(project, machine) : folderSave(project));
+      await folderSave(project);
       onSaved();
     } catch (e) {
       setError(errorText(e));

@@ -2,7 +2,7 @@
 // the task and the day's tokens, how the team is doing or its result, the findings, Score or Flow, then what Assieme did
 // today (Paper "Main window", the "team overview" frames of 23 Dec).
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { getSettings, runFound, setSetting, teamTask, type FindingsData, type ReviewWaiting, type TeamMap } from "./bridge";
+import { getSettings, runFound, teamTask, type FindingsData, type ReviewWaiting, type TeamMap } from "./bridge";
 import DailyLimits, { earlyWarning } from "./DailyLimits";
 import FixRow from "./FixRow";
 import Flow from "./Flow";
@@ -87,8 +87,8 @@ function useView(): [View, (v: View) => void] {
 }
 
 /** The team over the day, as Score or Flow, from one reading of the timeline. */
-function TeamView({ team, map, model, findings, onSelect }: {
-  team: string; map: TeamMap; model: ListModel; findings: FindingsData | null; onSelect: (role: string) => void;
+function TeamView({ team, map, model, onSelect }: {
+  team: string; map: TeamMap; model: ListModel; onSelect: (role: string) => void;
 }) {
   const [view, setView] = useView();
   const day = useTimeline(team, map);
@@ -108,7 +108,7 @@ function TeamView({ team, map, model, findings, onSelect }: {
   const slot = (v: View) => ({ inert: v !== view, style: v === view ? undefined : { visibility: "hidden" as const } });
   return (
     <div className="overview-view" ref={box}>
-      <div {...slot("score")}><Score key={team} {...props} findings={findings?.findings ?? []} /></div>
+      <div {...slot("score")}><Score key={team} {...props} /></div>
       <div {...slot("flow")}><Flow key={team} {...props} /></div>
     </div>
   );
@@ -135,7 +135,6 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
   onRefresh: () => void;
   onOpenFixes: () => void;
 }) {
-  const [notice, setNotice] = useState(false);
   const [limits, setLimits] = useState(false);
   const [task, setTask] = useState<string | null>(null);
   const [fixesOn, setFixesOn] = useState(true);
@@ -146,17 +145,12 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
     setHandOverError("");
     getSettings().then((s) => {
       if (stopped || !s) return;
-      setNotice(!!s.fixes_notice);
       setFixesOn(Object.values(s.fixes ?? {}).some((m) => m !== "off"));
     }, () => {});
     teamTask(team).then((t) => !stopped && setTask(t.task || null), () => {}); // no brief: the task line leaves it out
     return () => { stopped = true; };
   }, [team]);
 
-  const dismiss = async () => {
-    setNotice(false);
-    await setSetting("fixes_notice", false).catch(() => {}); // it shows again next time: only a convenience
-  };
   const handOver = async () => {
     setHandOverError("");
     try {
@@ -189,15 +183,6 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
 
   return (
     <div className="overview">
-      {notice && (
-        <div className="overview-notice">
-          <AssiemeBadge />
-          <span className="grow"><b>Assieme now fixes problems on its own:</b> agents making no progress, full memory, refused commands. If a fix
-            doesn’t work, it pauses the agent and asks you. Each fix is listed below under What Assieme did today.</span>
-          <TextAction className="soft" onClick={onOpenFixes}>Change in Settings › Fixes</TextAction>
-          <Key size="sm" onClick={() => void dismiss()}>OK</Key>
-        </div>
-      )}
       {watchOnly && (
         <div className="overview-notice">
           <AssiemeBadge />
@@ -223,7 +208,7 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
               ) : map.spend ? <span>{tokens(map.spend.tokens)} tokens today</span> : null}
               <button type="button" className="overview-change" onClick={() => setLimits(true)}>Change…</button>
             </>}
-            <NewInstruction team={team} map={map} model={model} onMessage={onMessage} onNewTask={onNewTask} onOtherApps={onOtherApps} />
+            <NewInstruction map={map} model={model} onMessage={onMessage} onNewTask={onNewTask} onOtherApps={onOtherApps} />
           </div>
           {budget && team && earlyWarning(team, budget.used, cap, budget.warn_at) && <p className="overview-warning">{earlyWarning(team, budget.used, cap, budget.warn_at)}</p>}
         </div>
@@ -238,7 +223,7 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
         ? <ResultCard team={team} map={map} model={model} data={findings} waiting={waiting} onFindings={onFindings}
             onReview={(role) => onReview(team, role)} onTerminal={onSelectAgent} />
         : findings && <FindingsLine all={findings.findings} onOpen={onFindings} />}
-      {map.panes.length > 0 && <TeamView team={team} map={map} model={model} findings={findings} onSelect={onSelectAgent} />}
+      {map.panes.length > 0 && <TeamView team={team} map={map} model={model} onSelect={onSelectAgent} />}
       <section className="overview-did" data-testid="assieme-today" aria-label="What Assieme did today">
         <div className="overview-did-head">
           <AssiemeBadge />

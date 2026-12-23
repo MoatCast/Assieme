@@ -192,7 +192,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
           {field("Team", (
             <>
               <div className="team-agent">{saved ? <span>{[team.label, team.who].filter(Boolean).join(": ")}</span>
-                : <><Musician instrument={guessSeat(role).musician} state="idle" role={role} scale={1} noDot /><code>{role}</code><span>One agent</span></>}</div>
+                : <><Musician instrument={guessSeat(role).musician} state="idle" role={role} noDot /><code>{role}</code><span>One agent</span></>}</div>
               {!saved && (
                 <div className="team-settings">
                   {setting("Uses", <Dropdown size="inline" label="Uses" value={uses} onChange={setUses} options={usesOptions} />)}

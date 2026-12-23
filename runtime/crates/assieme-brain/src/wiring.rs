@@ -241,7 +241,6 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     table.extend(menubar::Menubar::handlers(menu));
     table.extend(setup::handlers(rt.clone()));
     table.extend(preview::Previews::handlers(previews.clone()));
-    table.extend(remote::Remotes::handlers(remotes.clone()));
     let mut table = remote::Remotes::wrap(remotes.clone(), table);
     table.extend(remote::remote_handlers()); // what a Mac's brain asks of this one
     // hook signals, never routed to another machine: `wrap` would look up the machines on every hook
@@ -266,7 +265,6 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     };
     let methods = fill(actions::handlers(fill(vec![])));
     bridge::start(methods.clone(), "127.0.0.1"); // container agents' team tools
-    let _ = settings::migrate(None); // a settings problem must not stop the brain
     crate::comeback::forget_look(); // its first look settles what was cut off meanwhile
     crate::panes::lost_answers(); // answers held when the brain last stopped never went
 
@@ -289,7 +287,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
             let _ = machine::tick(status::now_utc(), None);
         }),
     );
-    // The intelligence ladder acts on no agent, so it gets its own loop: its log reads and tree hashes never delay
+    // The intelligence ladder gets its own loop: its log reads and tree hashes never delay
     // notifications or the steps below.
     let shadow = shadow::Runner::with_nudges(Thresholds::default(), gate, outbox);
     let mut ladder = Loop::default();

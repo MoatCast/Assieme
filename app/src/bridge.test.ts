@@ -208,16 +208,6 @@ test("isNotAvailableYet also knows an older service's answer, and nothing else",
   expect(bridge.isNotAvailableYet(new Error("Couldn't reach the agent."))).toBe(false);
 });
 
-test("a call added by the 21 Dec plan throws NotAvailableYet while the service or the app lacks it", async () => {
-  invoke.mockRejectedValue("Command release_notes not found");
-  const e = await bridge.releaseNotes().catch((x: unknown) => x);
-  expect(e).toBeInstanceOf(bridge.NotAvailableYet);
-  expect(e).toMatchObject({ method: "release_notes" });
-  expect(bridge.isNotAvailableYet(new bridge.NotAvailableYet("x"))).toBe(true);
-  invoke.mockRejectedValue("The project folder isn't there.");
-  await expect(bridge.teamSetProject("t", "/p")).rejects.toBe("The project folder isn't there.");
-});
-
 test("the 21 Dec contract uses the brain's method names", async () => {
   invoke.mockResolvedValue({});
   const calls: [() => unknown, string, object, number?][] = [

@@ -156,7 +156,7 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
             return (
               <div key={a.role}>
                 <div className="sp-limit sp-gridded">
-                  <span className="face"><Musician instrument={seat.musician} state="idle" role={a.role} scale={1} noDot /></span>
+                  <span className="face"><Musician instrument={seat.musician} state="idle" role={a.role} noDot /></span>
                   <span className="who">{a.role}</span>
                   <span className="used">{tokens(a.used)} today</span>
                   <TextField aria-label={`${a.role}, in millions of tokens a day`} inputMode="decimal" value={typed[a.role] ?? ""} placeholder="No limit"

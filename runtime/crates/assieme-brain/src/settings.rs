@@ -63,7 +63,7 @@ pub fn ladder_on(st: &Value, rule: &str) -> bool {
 
 pub fn defaults() -> Value {
     json!({"fixes": {"nudge": "auto", "compact": "auto", "tell": "auto", "quiet": "auto"},
-           "fixes_notice": false, "fixes_version": 2, "run_found": {},
+           "run_found": {},
            "practices": {},
            "notify": {"needs_you": true, "stalls": true, "finished": true},
            "notify_paused_until": null,
@@ -121,8 +121,6 @@ fn clean(raw: &Map<String, Value>) -> Value {
     s["first_run_done"] = is_true("first_run_done");
     s["getting_started_done"] = json!(getting_started(raw.get("getting_started_done")));
     s["getting_started_hidden"] = is_true("getting_started_hidden");
-    s["fixes_notice"] = is_true("fixes_notice");
-    s["fixes_version"] = int(raw.get("fixes_version")).unwrap_or(json!(1)); // a file without it is from before 2
     s["run_found"] = dict(raw, "run_found").into_iter().filter(|(_, v)| *v == Value::Bool(true)).collect();
     // Keep Mac awake and Defaults for new teams: only once set, so older files read as before
     if let Some(ms) = int(raw.get("recent_cleared_ms")) {
@@ -290,7 +288,7 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
         "getting_started_done" => {
             sub.is_empty() && value.as_array().is_some_and(|a| a.len() == getting_started(Some(value)).len())
         }
-        "show_commands" | "show_found_teams" | "fixes_notice" | "first_run_done" | "getting_started_hidden" => {
+        "show_commands" | "show_found_teams" | "first_run_done" | "getting_started_hidden" => {
             sub.is_empty() && value.is_boolean()
         }
         "notify_paused_until" => sub.is_empty() && (value.is_null() || value.is_string()),
@@ -327,22 +325,6 @@ pub fn load(file: Option<&Path>) -> Value {
         Ok(None) => defaults(),
         Err(()) => last.get(&file).cloned().unwrap_or_else(cautious),
     }
-}
-
-/// Once, for an install from before fixes ran themselves: switch every fix to automatic and owe the notice.
-pub fn migrate(file: Option<&Path>) -> bool {
-    let _write = util::lock(&WRITE);
-    let file = file.map_or_else(path, Path::to_path_buf);
-    let Ok(Some(raw)) = read(&file) else { return false };
-    let mut s = clean(&raw);
-    if s["fixes_version"].as_f64().unwrap_or(0.0) >= 2.0 {
-        return false;
-    }
-    s["fixes"] = FIXES.iter().map(|&k| (k.to_string(), json!("auto"))).collect();
-    s["fixes_notice"] = json!(true);
-    s["fixes_version"] = json!(2);
-    // A failed write is a no.
-    crate::quiet::write_json(&file, &s).is_ok()
 }
 
 pub fn set_value(key: &str, value: &Value, file: Option<&Path>) -> Result<Value, BrainError> {

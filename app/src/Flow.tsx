@@ -16,7 +16,7 @@ const wide = typeof CanvasRenderingContext2D === "undefined" ? undefined : (word
 };
 
 /** How work moves between agents: a map for a small team, a list in numbered steps for a large one or a narrow window. */
-export default function Flow({ team, map, timeline, finished, now, selected = null, onSelect, switcher, problem }: ViewProps & { finished: boolean }) {
+export default function Flow({ team, map, timeline, finished, now, onSelect, switcher, problem }: ViewProps & { finished: boolean }) {
   const [ref, width] = useWidth();
   const id = useId();
   const m = flowModel({ map, timeline: timeline ?? { roles: [], handovers: [] }, now, finished });
@@ -32,7 +32,7 @@ export default function Flow({ team, map, timeline, finished, now, selected = nu
     return (
       <li key={a.role}>
         <button type="button" className={card ? `flow-card ${a.state.mark ?? ""}` : "flow-row"} aria-label={a.spoken} aria-describedby={said}
-          aria-current={selected === a.role || undefined} onClick={() => onSelect(a.role)} style={card && { left: card.x, top: card.y, width: card.w }}>
+          onClick={() => onSelect(a.role)} style={card && { left: card.x, top: card.y, width: card.w }}>
           {card ? <>
             <Face team={team} role={a.role} state={a.state.mark === "checking" ? "working" : states.get(a.role) ?? "idle"} />
             <span className="text">

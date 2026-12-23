@@ -24,6 +24,10 @@ OUT = os.path.join(ROOT, "app", "src", "assets", "setup-stage")
 GEN = os.path.join(ROOT, "app", "src", "setupScene.gen.json")
 STAGE_LIGHTS = ["work", "spot-wide", "full", "half"]
 EDGES = {"task": service.TEXT_EDGE, "team": 362}
+# Drawn, but no scene shows them (setupScene.ts), so the app doesn't ship them.
+UNUSED = re.compile(r"stage-(full-task|work-team)|conductor/baton-raised|[\w-]+/(kneel-open|sit-idle-\d|tune)"
+                    r"|props/(case-large|chair-folded|folder|mark|score|sheet-folded|work-light)"
+                    r"|stagehand/(at-board|crate|hold-sheet|set-chair-\d|carry-chairs)")
 
 
 def stage_backdrop(lights, edge):
@@ -78,6 +82,8 @@ def main():
     boxes = {}
     for lights in STAGE_LIGHTS:
         for name, edge in EDGES.items():
+            if UNUSED.fullmatch(f"stage-{lights}-{name}"):
+                continue
             stage_backdrop(lights, edge).save(os.path.join(OUT, f"stage-{lights}-{name}.png"))
     for dim, name in ((1.0, "lit"), (0.7, "dark")):
         backstage_backdrop(dim).save(os.path.join(OUT, f"backstage-{name}.png"))
@@ -87,13 +93,15 @@ def main():
             continue
         os.makedirs(os.path.join(OUT, who))
         for f in sorted(os.listdir(src)):
-            if not f.endswith(".png"):
+            if not f.endswith(".png") or UNUSED.fullmatch(f"{who}/{f[:-4]}"):
                 continue
             im = still.sprite(who, f[:-4])
             im.save(os.path.join(OUT, who, f))
             boxes[f"{who}/{f[:-4]}"] = [*im.size, *im.getbbox()]
     os.makedirs(os.path.join(OUT, "props"))
     for f in sorted(os.listdir(os.path.join(HERE, "props"))):
+        if UNUSED.fullmatch(f"props/{f[:-4]}"):
+            continue
         im = Image.open(os.path.join(HERE, "props", f)).convert("RGBA")
         im.save(os.path.join(OUT, "props", f))
         boxes[f"props/{f[:-4]}"] = [*im.size, *im.getbbox()]

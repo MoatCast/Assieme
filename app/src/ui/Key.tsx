@@ -3,10 +3,9 @@ import "./ui.css";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement>;
 
-/** Paper Key. One primary (ivory) key per place; brown beside it; `outline` is the quiet ring (Setup flow "Other
- *  teams"). md 36 px, sm 28, xs 24. Hover, pressed, focused and disabled come from CSS. */
+/** Paper Key. One primary (ivory) key per place; brown beside it. md 36 px, sm 28, xs 24. Hover, pressed, focused and disabled come from CSS. */
 export function Key({ kind = "secondary", size = "md", className = "", type = "button", ...rest }:
-  ButtonProps & { kind?: "primary" | "secondary" | "outline"; size?: "md" | "sm" | "xs" }) {
+  ButtonProps & { kind?: "primary" | "secondary"; size?: "md" | "sm" | "xs" }) {
   return <button type={type} className={`ui-key ui-key-${kind} ui-key-${size} ${className}`.trim()} {...rest} />;
 }
 

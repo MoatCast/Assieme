@@ -11,10 +11,8 @@
 .ui-key-primary { --edge-color: var(--color-key-edge); background: var(--color-key); color: var(--color-key-text); }
 .ui-key-secondary { background: var(--color-key-secondary); color: var(--color-text); }
 .ui-key-primary, .ui-key-secondary { box-shadow: 0 var(--edge) 0 var(--edge-color); }
-.ui-key-outline { background: none; color: var(--color-text); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 .ui-key-primary:hover:not(:disabled) { background: var(--color-key-hover); }
 .ui-key-secondary:hover:not(:disabled) { background: var(--color-key-secondary-hover); }
-.ui-key-outline:hover:not(:disabled) { background: var(--color-raised); }
 .ui-key:is(.ui-key-primary, .ui-key-secondary):active:not(:disabled) { box-shadow: 0 1px 0 var(--edge-color);
   padding-top: calc(var(--spacing-1) + var(--edge) - 1px); padding-bottom: calc(var(--spacing-1) - var(--edge) + 1px); }
 .ui-key-md:is(.ui-key-primary, .ui-key-secondary):active:not(:disabled) { padding-top: var(--spacing-2_5); padding-bottom: var(--spacing-1_5); }
@@ -198,7 +196,6 @@
 /* Paper TerminalFrame: dark and neutral in every mode. */
 .ui-terminal { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: clip; background: var(--color-terminal);
   border-radius: var(--radius-md); }
-.ui-terminal.focused { outline: 2px solid var(--color-focus); outline-offset: 2px; overflow: visible; }
 .ui-terminal-head { display: flex; align-items: center; gap: var(--spacing-3); min-height: 36px; box-sizing: border-box;
   padding: var(--spacing-1) var(--spacing-1) var(--spacing-1) var(--spacing-3); border-bottom: 1px solid var(--color-border);
   color: var(--color-terminal-dim); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }

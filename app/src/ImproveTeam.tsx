@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { activityUndo, agentHint, fieldOf, listTeams, setSetting, teamBringIn, teamImprove, teamImproveApply, type Finding, type Improvement, type Settings, type TeamDraft, type TeamListing } from "./bridge";
+import { agentHint, fieldOf, listTeams, setSetting, teamBringIn, teamImprove, type Finding, type Improvement, type Settings, type TeamListing } from "./bridge";
 import { CheckRow, Key, Sheet, StatusMark, TextAction, Toggle } from "./ui";
 import "./ImproveTeam.css";
 import { agentsCount, andList, errorText } from "./format";
@@ -10,10 +10,6 @@ const AGAIN = "The same agents start again in Assieme, each in its own copy and 
 function InPlace({ items }: { items: string[] }) {
   return items.length ? <CheckRow state="done">Already in place: {items.join(", ")}.</CheckRow> : null;
 }
-
-/** "found 4 improvements; 1 is applied" */
-const found = (n: number, applied: number) =>
-  `found ${n === 1 ? "1 improvement" : `${n} improvements`}${applied ? `; ${applied} ${applied === 1 ? "is" : "are"} applied` : ""}`;
 
 /** The row's detail when its key only explains: why it isn't applied here, and what to do instead. */
 function ReviewBox() {
@@ -109,15 +105,13 @@ function SendRules({ team, f, told, onTold, onClose, onSent }: {
 }
 
 /** Improve this team: a team started outside Assieme against the recommended setup. Paper "Improve this team: review open,
- *  one applied" and "Improve this team: states". Each row's key is labelled by what it does (`Finding.action`). `onDraft` is
- *  no longer used: a team is brought in with `team.bring_in`, not through New team. `outside`: Settings › Teams shows agents
+ *  one applied" and "Improve this team: states". Each row's key is labelled by what it does (`Finding.action`). `outside`: Settings › Teams shows agents
  *  started outside Assieme; while it doesn't, the service looks for none. */
-export default function ImproveTeam({ onClose, outside, onValues }: { onClose: () => void; outside: boolean; onValues: (v: Settings) => void; onDraft?: (d: TeamDraft) => void }) {
+export default function ImproveTeam({ onClose, outside, onValues }: { onClose: () => void; outside: boolean; onValues: (v: Settings) => void }) {
   const [teams, setTeams] = useState<TeamListing[] | null>(null);
   const [team, setTeam] = useState<string | null>(null);
   const [got, setGot] = useState<Improvement | null>(null);
-  const [applied, setApplied] = useState<Record<string, string>>({});
-  const [handled, setHandled] = useState<Record<string, string>>({}); // rows with no Undo: "Brought in", "Sent"
+  const [handled, setHandled] = useState<Record<string, string>>({}); // by finding: "Brought in", "Sent"
   const [open, setOpen] = useState<string[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
   const [bringing, setBringing] = useState<Finding | null>(null);
@@ -151,27 +145,9 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
     setBusy(false);
   };
 
-  const apply = async (f: Finding) => {
-    if (!team) return;
-    setBusy(true);
-    try {
-      const r = await teamImproveApply(team, [f.id]);
-      setApplied((a) => ({ ...a, ...Object.fromEntries(r.applied.map((x) => [x.id, x.entry])) }));
-      setError(r.applied.length < 1 ? "Some agents have stopped since, so some improvements were not applied." : "");
-    } catch (e) {
-      setError(String(e));
-    }
-    setBusy(false);
-  };
-  const undo = async (id: string) => {
-    const r = await activityUndo(applied[id]).catch((e) => ({ ok: false, detail: String(e) }));
-    if (r.ok) setApplied(({ [id]: _, ...rest }) => rest);
-    setError(r.ok ? "" : r.detail);
-  };
   const act = (f: Finding) => {
     if (f.copy) setRules(f);
     else if (f.restart) setBringing(f);
-    else if (f.kind === "apply") void apply(f);
     else setOpen((o) => (o.includes(f.id) ? o.filter((x) => x !== f.id) : [...o, f.id]));
   };
   const done = (fs: Finding[], how: string) => {
@@ -221,24 +197,21 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
     return (
       <Sheet title={<>No improvements to suggest for {named(got.team)}</>} onClose={onClose} size="sm" actions={<Key kind="primary" onClick={onClose}>Done</Key>}>
         <div className="improve-head">
-          {Object.keys(applied).length > 0 && <p className="mute">Checked after applying improvements.</p>}
           <p>This team already matches the recommended setup.</p>
         </div>
         <InPlace items={got.in_place} />
       </Sheet>
     );
 
-  const count = Object.keys(applied).length;
   return (
     <>
       <Sheet title={<>Improve {named(got.team)}</>} onClose={onClose} size="lg"
         actions={<>
-          <span className="improve-note">Rule changes can be undone in Activity.</span>
           <Key kind="primary" onClick={onClose}>Done</Key>
         </>}>
         <div className="improve-head">
           <p className="mute">{named(got.team)} was started outside Assieme.</p>
-          <p>Assieme compared your running team with the recommended setup and {found(got.findings.length, count)}. Each applies at the agent’s next task, never mid-work.</p>
+          <p>Assieme compared your running team with the recommended setup and found {got.findings.length === 1 ? "1 improvement" : `${got.findings.length} improvements`}. Each applies at the agent’s next task, never mid-work.</p>
         </div>
         <div className="improve-list">
           {got.findings.filter((f) => !hidden.includes(f.id)).map((f) => (
@@ -250,14 +223,11 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
                 {open.includes(f.id) && <div className="improve-review"><ReviewBox /></div>}
               </div>
               <div className="improve-side">
-                {applied[f.id] || handled[f.id] ? (
-                  <>
-                    <span className="improve-applied"><StatusMark state="done" /> {handled[f.id] ?? "Applied"}</span>
-                    {applied[f.id] && <TextAction size="sm" onClick={() => void undo(f.id)}>Undo</TextAction>}
-                  </>
+                {handled[f.id] ? (
+                  <span className="improve-applied"><StatusMark state="done" /> {handled[f.id]}</span>
                 ) : (
                   <>
-                    <Key kind="secondary" size="sm" disabled={busy} onClick={() => act(f)}>{f.action ?? (f.kind === "apply" ? "Apply" : "Review")}</Key>
+                    <Key kind="secondary" size="sm" onClick={() => act(f)}>{f.action}</Key>
                     <TextAction size="sm" onClick={() => setHidden((h) => [...h, f.id])}>Hide</TextAction>
                   </>
                 )}

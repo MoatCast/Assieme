@@ -157,8 +157,7 @@ fn a_queued_pause_is_pressed_when_every_fix_asks_first() {
     std::fs::create_dir_all(&state).unwrap();
     std::fs::write(
         state.join("settings.json"),
-        json!({"fixes": {"nudge": "ask", "compact": "ask", "tell": "ask", "quiet": "ask"}, "fixes_version": 2})
-            .to_string(),
+        json!({"fixes": {"nudge": "ask", "compact": "ask", "tell": "ask", "quiet": "ask"}}).to_string(),
     )
     .unwrap();
     let rows = json!([{"address": "w1", "state": "live", "cwd": s.dir.join("work").to_str().unwrap(),

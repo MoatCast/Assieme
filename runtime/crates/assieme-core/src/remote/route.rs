@@ -210,7 +210,6 @@ async fn forward_waiting(core: &Core, m: &Machine, method: &str, mut params: Val
                 record["output"] = crate::api::tail(text.as_str().unwrap_or_default().to_string(), id).into();
                 record
             }
-            "terminal.send" => json!({"status": r["status"], "turn": r["turn"], "wait": r}),
             _ => r,
         });
     }

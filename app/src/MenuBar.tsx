@@ -20,7 +20,7 @@ const Code = ({ children }: { children: ReactNode }) => <span className="mb-code
 
 function Face({ team, role, state }: { team: string; role: string; state: string }) {
   const seat = useBand(team)[role] ?? guessSeat(role);
-  return <span className="mb-face"><Musician instrument={seat.musician} state={state} role={role} scale={1} noDot /></span>;
+  return <span className="mb-face"><Musician instrument={seat.musician} state={state} role={role} noDot /></span>;
 }
 
 const clockAgo = (secondsAgo: number | null) => (secondsAgo === null ? "" : clock(new Date(Date.now() - secondsAgo * 1000)));

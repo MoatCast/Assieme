@@ -23,12 +23,11 @@ const clock = (s: number) => new Date(Date.now() - s * 1000).toLocaleTimeString(
 const needsYou = (p: Pane) => p.state === "asking" || p.state === "stuck";
 
 /** All terminals: every agent of one Assieme team, live, with what needs you on its tile. A tile selects its agent. */
-export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam, onReview, onSelect, checking = {} }: {
-  team: string | null;
+export default function Terminals({ team, first = null, pollMs = 3000, onReview, onSelect, checking = {} }: {
+  team: string;
   /** What the window already knows of the team, shown until this view's own answer. */
   first?: TeamView | null;
   pollMs?: number;
-  onNewTeam: () => void;
   onReview: (team: string, role: string) => void;
   /** Selects the agent in the list: its panel takes typing. */
   onSelect: (role: string) => void;
@@ -47,7 +46,6 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
   const pv = usePreviews(pollMs, onReview);
 
   useEffect(() => {
-    if (!team) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let busy = false;
@@ -106,14 +104,6 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
       ))}
     </section>
   );
-  if (!team)
-    return (
-      <div className="terminals empty">
-        <p>No team is running. Start one from New team.</p>
-        <Key kind="primary" onClick={onNewTeam}>New team</Key>
-        {waitingList}
-      </div>
-    );
   if (!view) return <div className="terminals">{offline && <Offline team />}</div>;
   if (!view.panes.length)
     return (

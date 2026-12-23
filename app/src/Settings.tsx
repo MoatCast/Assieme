@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import ChangeGroups from "./ChangeGroups";
 import Schedules from "./Schedules";
-import { getSettings, setSetting, type Settings as Values, type TeamDraft } from "./bridge";
+import { getSettings, setSetting, type Settings as Values } from "./bridge";
 import { Fixes } from "./settings/Fixes";
 import { General } from "./settings/General";
 import { Notifications } from "./settings/Notifications";
@@ -17,10 +17,8 @@ const SECTIONS = [
 type Section = (typeof SECTIONS)[number][0];
 
 /** Settings: the whole window, from the gear. */
-export default function Settings({ team, section: first, onClose, onOpenTeam = () => {}, onDraft = () => {} }: {
+export default function Settings({ team, section: first, onClose, onOpenTeam = () => {} }: {
   team: string | null; section?: string; onClose: () => void;
-  /** Improve this team's "Open in New team": the same agents as a New team draft. */
-  onDraft?: (d: TeamDraft) => void;
   /** A scheduled run's Open (its terminals) or Review (role's branch). */
   onOpenTeam?: (team: string, role: string | null) => void;
 }) {
@@ -62,7 +60,7 @@ export default function Settings({ team, section: first, onClose, onOpenTeam = (
           {error && <p className="set-error">{error}</p>}
           {section === "general" && <General values={values} onValues={setValues} />}
           {section === "fixes" && values && <Fixes values={values} set={set} team={team} />}
-          {section === "practices" && values && <PracticesPane values={values} set={set} onValues={setValues} onDraft={onDraft} />}
+          {section === "practices" && values && <PracticesPane values={values} set={set} onValues={setValues} />}
           {section === "notifications" && values && <Notifications values={values} set={set} />}
           {section === "teams" && <Teams values={values} onValues={setValues} onChangeGroups={() => setGrouping(true)} />}
           {section === "schedules" && <Schedules onOpen={onOpenTeam} />}

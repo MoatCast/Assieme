@@ -22,11 +22,10 @@ export function shortName(target: string) {
 export const installNote = (name: React.ReactNode) => <>It goes into <code>~/.local/bin</code> on {name} and needs no administrator password. You can close this; the install keeps going. To see the result, open Connect a machine… again and look under Connected machines.</>;
 
 /** Connect a machine: pick a host (SSH config, Tailscale or typed), test it, Assieme sets itself up there.
- *  From Paper "Main window: connect a machine (sheet)" and "action results (states)". `setUp` starts setting that target up. */
-export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }: {
+ *  From Paper "Main window: connect a machine (sheet)" and "action results (states)". */
+export default function ConnectMachine({ onClose, onUse, pollMs = 1000 }: {
   onClose: () => void;
   onUse: (machine: string) => void;
-  setUp?: string;
   pollMs?: number;
 }) {
   const [hosts, setHosts] = useState<{ ssh: Host[]; tailscale: Host[]; machines: Machine[] } | null>(null);
@@ -87,7 +86,6 @@ export default function ConnectMachine({ onClose, onUse, setUp, pollMs = 1000 }:
   };
   useEffect(() => {
     void look();
-    if (setUp) void setup(setUp);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Assieme isn't there yet: the next step is the install, as the sheet's footer says.

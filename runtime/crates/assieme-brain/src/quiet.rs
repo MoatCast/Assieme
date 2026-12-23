@@ -816,7 +816,6 @@ pub fn install() -> std::io::Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let dir = shim_dir();
     std::fs::create_dir_all(&dir)?;
-    let _ = std::fs::remove_file(dir.join("hc")); // the stand-in from before the switch would shadow the person's own herdr
     let exe = std::env::current_exe()?;
     // git runs the blocker for assieme-push-blocked:// remotes (see launch.BLOCK_PUSH)
     // Only `asm send` can be held: everything else goes from the shell straight to the real asm, which is the faster start.
@@ -1016,7 +1015,7 @@ pub fn shim_main(argv: &[String], cwd: Option<&str>, now: Option<Timestamp>) -> 
 }
 
 pub fn uninstall() {
-    for name in ["asm", "hc", BLOCKER] {
+    for name in ["asm", BLOCKER] {
         let _ = std::fs::remove_file(shim_dir().join(name));
     }
 }

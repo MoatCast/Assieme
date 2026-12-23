@@ -66,7 +66,7 @@ export default function ServiceScreen({ phase, longMs = LONG_MS }: { phase: "sta
       {details ? [details.reason, ...details.steps, details.log].filter(Boolean).join("\n") || "No details yet." : "Reading the details…"}
     </pre>
   );
-  const stage = { step: "service" as const, git: false, tools: {},
+  const stage = { step: "service" as const, tools: {},
     service: failed ? "failed" as const : long ? "longer" as const : "working" as const };
 
   if (!failed) {

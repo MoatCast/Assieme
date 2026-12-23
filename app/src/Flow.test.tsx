@@ -61,12 +61,11 @@ test("nine agents, or a width under the map's, show the list in numbered steps",
 
 test("both are an ordered list of steps with one button for each agent", async () => {
   for (const n of [8, 9]) {
-    const { view, onSelect } = await show({ map: MAP({ panes: roles(n).map((r) => pane(r)) }), timeline: line(n), selected: "a2" });
+    const { view, onSelect } = await show({ map: MAP({ panes: roles(n).map((r) => pane(r)) }), timeline: line(n) });
     const list = document.querySelector("ol")!;
     expect([...list.children].map((li) => within(li as HTMLElement).getAllByRole("button").length)).toEqual([1, n - 1]);
     expect([...list.children].map((li) => li.firstElementChild?.textContent)).toEqual(["Step 1", "Step 2"]);
     const a2 = screen.getByRole("button", { name: "a2, working since 09:00" });
-    expect(a2).toHaveAttribute("aria-current", "true");
     expect(a2).toHaveAccessibleDescription(/Has work from a0/);
     fireEvent.click(a2);
     expect(onSelect).toHaveBeenCalledWith("a2");

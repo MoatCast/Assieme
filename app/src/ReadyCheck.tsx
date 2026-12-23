@@ -75,7 +75,7 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
 
   return (
     <>
-      <SetupPage stage={{ step: "ready", git: !!git, tools: stageTools(status, sheet?.kind === "flow" ? sheet.agent : null) }} onBack={onBack} onCancel={onCancel}
+      <SetupPage stage={{ step: "ready", tools: stageTools(status, sheet?.kind === "flow" ? sheet.agent : null) }} onBack={onBack} onCancel={onCancel}
         position="2 of 3 · This Mac" bodyClass="setup-body" inert={!!sheet} refocus={status ? (none ? "choose" : "continue") : "loading"}
         footer={<>
           {none && <p className="reason">Continue needs a coding agent. Choose one above; Assieme installs it only when you say so.</p>}

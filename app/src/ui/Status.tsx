@@ -66,13 +66,11 @@ export function CheckRow({ state, children, detail, twoLine }: { state: Check; c
 /** Paper Notice: a short message after an action, its mark saying what happened. It goes by itself after 8 s, or 10 s
  *  with an `action` such as Undo (a TextAction sm); `ms` overrides that, 0 keeps it. The wait pauses while the pointer
  *  or keyboard focus is on it and starts again in full when they leave. × or Escape (focus on the notice) closes it. */
-export function Notice({ children, onDone, action, state = "done", close = true, ms }: {
+export function Notice({ children, onDone, action, state = "done", ms }: {
   children: ReactNode;
   onDone: () => void;
   action?: ReactNode;
   state?: "done" | "failed" | "note" | "needs";
-  /** Off only inside a frame that has its own close. */
-  close?: boolean;
   ms?: number;
 }) {
   const wait = ms ?? (action ? 10_000 : 8000);
@@ -97,17 +95,17 @@ export function Notice({ children, onDone, action, state = "done", close = true,
       <StatusMark state={state} />
       <div className="notice-text">{children}</div>
       {action}
-      {close && <IconButton icon="close" onClick={() => done.current()} />}
+      <IconButton icon="close" onClick={() => done.current()} />
     </div>
   );
 }
 
 /** The dark frame around a terminal: a header (title, `aside` such as "⌘L to leave", then `action`, a TextAction sm),
- *  the body, and `foot` under it. `focused`: typing goes to the terminal. */
-export function TerminalFrame({ title = "Terminal", aside, action, focused, foot, children }:
-  { title?: ReactNode; aside?: ReactNode; action?: ReactNode; focused?: boolean; foot?: ReactNode; children: ReactNode }) {
+ *  the body, and `foot` under it. */
+export function TerminalFrame({ title = "Terminal", aside, action, foot, children }:
+  { title?: ReactNode; aside?: ReactNode; action?: ReactNode; foot?: ReactNode; children: ReactNode }) {
   return (
-    <section className={`ui-terminal${focused ? " focused" : ""}`}>
+    <section className="ui-terminal">
       <header className="ui-terminal-head"><span className="title">{title}</span>{aside && <span className="aside">{aside}</span>}{action}</header>
       <div className="ui-terminal-body">{children}</div>
       {foot}

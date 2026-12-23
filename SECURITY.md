@@ -7,7 +7,7 @@ stage.
 [GitHub's private reporting](https://github.com/MoatCast/assieme/security/advisories/new) instead, and include the steps
 to reproduce it and what an attacker could do.
 
-Assieme is a work in progress with no stable release yet, so fixes go to the `main` branch only.
+Fixes go into the next release, which the app installs through its own update. Older releases are not patched.
 
 ## What to keep in mind
 

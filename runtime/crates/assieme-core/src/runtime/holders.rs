@@ -311,9 +311,7 @@ impl Core {
         let instance = welcome.instance.as_str();
         let handover = welcome.previous == "handover";
         // Records from before holders were tracked per terminal name one holder for all.
-        let legacy = st.reg.holder.clone();
-        let ours =
-            |t: &crate::terminals::Terminal| t.is_live() && t.holder.as_deref().or(legacy.as_deref()) == Some(instance);
+        let ours = |t: &crate::terminals::Terminal| t.is_live() && t.holder.as_deref() == Some(instance);
         let mut nudge = Vec::new();
         let mut exited = Vec::new();
         let mut adopted = Vec::new();

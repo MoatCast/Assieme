@@ -4,13 +4,13 @@ import { AnswerKeys, CheckRow, IconButton, Key, MenuButton, MenuDivider, MenuFol
 
 
 test("Key: primary and secondary, md, sm and xs, disabled; a button that never submits by accident", () => {
-  render(<><Key kind="primary">Go</Key><Key size="sm" disabled>Later</Key><Key kind="outline" size="xs">Copy</Key></>);
+  render(<><Key kind="primary">Go</Key><Key size="sm" disabled>Later</Key><Key size="xs">Copy</Key></>);
   const [go, later, copy] = screen.getAllByRole("button");
   expect(go.className).toBe("ui-key ui-key-primary ui-key-md");
   expect(go.getAttribute("type")).toBe("button");
   expect(later.className).toBe("ui-key ui-key-secondary ui-key-sm");
   expect((later as HTMLButtonElement)).toBeDisabled();
-  expect(copy.className).toBe("ui-key ui-key-outline ui-key-xs");
+  expect(copy.className).toBe("ui-key ui-key-secondary ui-key-xs");
 });
 
 test("TextAction: md by default, sm inside rows and notes", () => {

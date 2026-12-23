@@ -15,8 +15,8 @@ const BOARD = (cards: BoardCard[], over: Partial<BoardData> = {}): BoardData => 
 
 const open = async (data: BoardData, props: Partial<Parameters<typeof Board>[0]> = {}) => {
   b.boardGet.mockResolvedValue(data);
-  const calls = { term: vi.fn(), review: vi.fn(), neu: vi.fn(), task: vi.fn() };
-  const view = render(<Board team="shop" pollMs={100000} onNewTeam={calls.neu} onNewTask={calls.task} onOpenTerminal={calls.term} onReview={calls.review} {...props} />);
+  const calls = { term: vi.fn(), review: vi.fn(), task: vi.fn() };
+  const view = render(<Board team="shop" pollMs={100000} onNewTask={calls.task} onOpenTerminal={calls.term} onReview={calls.review} {...props} />);
   await flush();
   return { ...calls, ...view };
 };
@@ -138,14 +138,9 @@ test("a move or a removal held behind a question doesn't claim the agent knows y
   expect(screen.getByRole("status").textContent).toContain("Removed “task 2”. builder-1 is told after you answer its question.");
 });
 
-test("no team offers New team, and a new refresh key reads again", async () => {
-  const { neu, rerender, term, review, task } = await open(BOARD([]), { team: null });
-  fireEvent.click(screen.getByRole("button", { name: "New team" }));
-  expect(neu).toHaveBeenCalled();
-  expect(b.boardGet).not.toHaveBeenCalled();
-  rerender(<Board team="shop" pollMs={100000} onNewTeam={neu} onNewTask={task} onOpenTerminal={term} onReview={review} />);
-  await flush();
-  rerender(<Board team="shop" pollMs={100000} refreshKey={1} onNewTeam={neu} onNewTask={task} onOpenTerminal={term} onReview={review} />);
+test("a new refresh key reads again", async () => {
+  const { rerender, term, review, task } = await open(BOARD([]));
+  rerender(<Board team="shop" pollMs={100000} refreshKey={1} onNewTask={task} onOpenTerminal={term} onReview={review} />);
   await flush();
   expect(b.boardGet).toHaveBeenCalledTimes(2);
   expect(screen.getByText("No tasks yet")).toBeInTheDocument();
@@ -278,7 +273,7 @@ test("New task sits in the To do column's head", async () => {
 
 test("a second change restarts the toast, and a team switch clears it", async () => {
   b.boardMoveTell.mockResolvedValue({ told: "nobody" });
-  const { rerender, term, review, task, neu } = await open(BOARD([card("1", { status: "doing" })]));
+  const { rerender, term, review, task } = await open(BOARD([card("1", { status: "doing" })]));
   const more = () => fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
   more();
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Review/ }));
@@ -290,7 +285,7 @@ test("a second change restarts the toast, and a team switch clears it", async ()
   expect(screen.getByRole("status")).not.toBe(first); // a new toast, so its wait starts again
   expect(screen.getByRole("status").textContent).toContain("Moved to To do.");
   b.boardGet.mockResolvedValue({ ...BOARD([]), team: "other" });
-  rerender(<Board team="other" pollMs={100000} onNewTeam={neu} onNewTask={task} onOpenTerminal={term} onReview={review} />);
+  rerender(<Board team="other" pollMs={100000} onNewTask={task} onOpenTerminal={term} onReview={review} />);
   await flush();
   expect(screen.queryByRole("status")).toBeNull();
 });
@@ -418,7 +413,7 @@ test("a card's keys: ⌘1–⌘4 move it, ⌫ removes it, and a told agent's rem
 
 test("an empty board names its planner and offers + New task; it says so while it loads", async () => {
   b.boardGet.mockReturnValue(new Promise(() => {}));
-  const view = render(<Board team="shop" pollMs={100000} roles={["planner", "builder-1"]} onNewTeam={vi.fn()} onNewTask={vi.fn()} onOpenTerminal={vi.fn()} onReview={vi.fn()} />);
+  const view = render(<Board team="shop" pollMs={100000} roles={["planner", "builder-1"]} onNewTask={vi.fn()} onOpenTerminal={vi.fn()} onReview={vi.fn()} />);
   await flush();
   expect(screen.getByText("Loading the tasks…")).toBeInTheDocument();
   view.unmount();

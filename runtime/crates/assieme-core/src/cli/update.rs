@@ -55,11 +55,7 @@ pub(super) fn update(paths: &Paths, from: &std::path::Path, force: bool) -> Resu
         None => false,
     };
     let status = call(paths, "server.status", json!({}))?;
-    let human = format!(
-        "{shown}: {was} -> {now}; core running again (pid {}), terminals kept{}",
-        status["pid"],
-        crate::platform::privacy_upgrade_notice(&dest)
-    );
+    let human = format!("{shown}: {was} -> {now}; core running again (pid {}), terminals kept", status["pid"]);
     Ok(Out {
         json: json!({"path": shown, "was": was, "now": now, "restarted": restarted, "pid": status["pid"]}),
         human,
