@@ -1,5 +1,5 @@
 ---
-// One pixel scene: a still now, which scenes.ts replaces with the moving canvas. `wide` shows above 480 px and `phone` up to 480 px.
+// One pixel scene: a still now, which scenes.ts replaces with the moving canvas. `wide` shows from 768 px and `phone` below.
 interface Props { wide?: string; phone?: string; alt: string; eager?: boolean; class?: string }
 const { wide, phone, alt, eager, class: name } = Astro.props;
 const files = import.meta.glob<ImageMetadata>('../assets/scenes/*-still.webp', { eager: true, import: 'default' });
@@ -9,7 +9,7 @@ const size = (i: ImageMetadata | undefined, s: string) => (i ? `--${s}-w:${i.wid
 ---
 <div class:list={['scene', name, { 'wide-only': !p, 'phone-only': !w }]} style={size(w ?? p, 'w') + size(p ?? w, 'p')} data-wide={wide} data-phone={phone}>
   <picture>
-    {w && p && <source media="(max-width: 480px)" srcset={p.src} />}
+    {w && p && <source media="(max-width: 767px)" srcset={p.src} />}
     <img src={(w ?? p)!.src} alt={alt} loading={eager ? 'eager' : 'lazy'} fetchpriority={eager ? 'high' : undefined} />
   </picture>
 </div>
