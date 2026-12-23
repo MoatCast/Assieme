@@ -110,6 +110,8 @@ pub fn team_report(rows: &[Value], today: &[Session], now: Timestamp) -> Value {
 /// Today's sessions of a team's agents, each named by its role.
 pub(super) fn sessions_of(rows: &[Value], today: &[Session]) -> Vec<Session> {
     let alias = aliases(rows);
+    let at: BTreeMap<&str, &str> =
+        rows.iter().map(|r| (text(r, "address"), r["labels"][team::ROLE].as_str().unwrap_or(""))).collect();
     let mut by_cwd: BTreeMap<String, &String> = BTreeMap::new();
     for r in rows {
         if let (Some(c), Some(role)) = (real(r["cwd"].as_str()), alias.get(text(r, "address"))) {
@@ -122,10 +124,56 @@ pub(super) fn sessions_of(rows: &[Value], today: &[Session]) -> Vec<Session> {
             let role = by_cwd.get(&real(x.cwd.as_deref())?)?;
             let mut x = x.clone();
             x.agent = role.to_string();
-            x.turns.iter_mut().for_each(|t| t.sender = alias.get(&t.sender).unwrap_or(&t.sender).clone());
+            for t in &mut x.turns {
+                t.sender = alias.get(&t.sender).unwrap_or(&t.sender).clone();
+                t.from = at.get(t.from.as_str()).copied().unwrap_or("").to_string(); // two teams can each have a "builder"
+            }
             Some(x)
         })
         .collect()
+}
+
+/// The messages between a team's agents (`sessions_of` its rows) that led to work, as (from, to, when the receiver
+/// began), oldest first.
+pub(super) fn handovers(sessions: &[Session], roles: &BTreeSet<String>) -> Vec<(String, String, Timestamp)> {
+    let mut out: Vec<(String, String, Timestamp)> = sessions
+        .iter()
+        .filter(|x| roles.contains(&x.agent))
+        .flat_map(|x| x.turns.iter().map(move |t| (x, t)))
+        .filter(|(x, t)| t.calls > report::EMPTY_CALLS && t.from != x.agent && roles.contains(&t.from))
+        .filter_map(|(x, t)| Some((t.from.clone(), x.agent.clone(), t.ts?)))
+        .collect();
+    out.sort_by_key(|h| h.2);
+    out
+}
+
+/// Each agent's place in the order work moved: 1 plus the highest step that handed work to it. The first handover of
+/// each pair counts, unless it would close a circle.
+pub(super) fn steps(handovers: &[(String, String, Timestamp)], roles: &[String]) -> BTreeMap<String, usize> {
+    let mut before: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new(); // who hands work to each, directly or not
+    let mut kept: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for (from, to, _) in handovers {
+        let mut earlier = before.get(from.as_str()).cloned().unwrap_or_default();
+        earlier.insert(from);
+        if earlier.contains(to.as_str()) {
+            continue;
+        }
+        kept.insert((from, to));
+        before.entry(to).or_default();
+        for (role, its) in &mut before {
+            if *role == to || its.contains(to.as_str()) {
+                its.extend(&earlier);
+            }
+        }
+    }
+    let mut out: BTreeMap<String, usize> = roles.iter().map(|r| (r.clone(), 1)).collect();
+    for _ in roles {
+        for (from, to) in &kept {
+            let step = out.get(*from).map_or(1, |s| s + 1);
+            out.entry(to.to_string()).and_modify(|s| *s = step.max(*s));
+        }
+    }
+    out
 }
 
 /// Busy spans of one agent today: each turn from its start to its last call before the next turn, joined when
@@ -508,14 +556,16 @@ fn run_summary(team_name: &str, rows: &[Value], now: Timestamp) -> (Value, Vec<V
     let stopped = !rows.iter().any(|r| r["state"] == "live");
     let today_ms = local(now).start_of_day().map_or(0, |d| d.timestamp().as_millisecond());
     let last = last_row(&every, rows, stopped, today_ms);
-    let open_tasks = objects(&tasks::board(team_name), "cards").iter().filter(|c| c["status"] != "done").count();
+    let mut open_tasks = objects(&tasks::board(team_name), "cards");
+    open_tasks.retain(|c| c["status"] != "done");
     let run = json!({
         "stopped": stopped, "fixes_today": fixes_today,
         "last_at": last.map_or(Value::Null, |r| r["at"].clone()),
         "last_day": last.map_or(Value::Null, |r| r["day"].clone()),
         "running_min": if stopped { Value::Null } else { running_min(rows, now) },
         "started_ms": if stopped { None } else { started_ms(rows) },
-        "open_tasks": open_tasks, "run": if stopped && !rows.is_empty() { run_of(rows, &done, team_name) } else { Value::Null },
+        "open_tasks": open_tasks.len(), "own_task_open": open_tasks.iter().any(|c| c["own"] == true),
+        "run": if stopped && !rows.is_empty() { run_of(rows, &done, team_name) } else { Value::Null },
     });
     (run, done)
 }
@@ -535,7 +585,7 @@ pub(super) fn build(
     roster: &BTreeMap<String, Value>,
     plan_limits: &Value,
 ) -> Value {
-    let edits = |role: &str| roster.get(role).map(|r| r["checkout"] == "branch");
+    let edits = |role: &str| roster.get(role).map(|r| r["edits"] == true);
     let judged = panes::judged(rows, agents, &|role| edits(role) == Some(true));
     let agents = judged.as_deref().unwrap_or(agents);
     let v = panes::view(team_name, rows, agents, now, read, answers, st["show_commands"] == true);
@@ -547,6 +597,7 @@ pub(super) fn build(
     forget_removed(&mut pane_list, roster);
     for p in &mut pane_list {
         p["edits"] = json!(edits(text(p, "role"))); // null for an agent Assieme didn't start
+        p["kind"] = roster.get(text(p, "role")).map_or(Value::Null, |r| r["kind"].clone());
     }
     let mut strip = objects(&v, "strip");
     let mut nodes = nodes_of(&mut pane_list, rows, &alias, found, roster);
@@ -590,7 +641,8 @@ pub(super) fn build(
     let mut out = json!({
         "team": team_name, "found": found, "stopped": run["stopped"], "fixes_today": run["fixes_today"],
         "last_at": run["last_at"], "last_day": run["last_day"], "running_min": run["running_min"],
-        "started_ms": run["started_ms"], "open_tasks": run["open_tasks"], "run": run["run"],
+        "started_ms": run["started_ms"], "open_tasks": run["open_tasks"],
+        "own_task_open": run["own_task_open"], "run": run["run"],
         "title": title, "subtitle": sub, "budget": bud, "panes": pane_list, "strip": strip, "nodes": nodes, "edges": edges,
         "waits": waits, "groups": map_groups, "tips": tips, "done": done, "limits": plan_limits, "shares": shares, "spend": spend,
         "spend_ready": today.ready(),

@@ -67,6 +67,9 @@ struct Held {
 struct Note {
     from: String,
     text: String,
+    /// The Board cards it is about.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    cards: Vec<String>,
 }
 
 fn all() -> BTreeMap<String, Value> {
@@ -394,11 +397,32 @@ pub fn check(
 /// Keep a message for a paused agent. False when it isn't paused, so the caller sends it as usual; an error when the
 /// message can't be kept.
 pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> std::io::Result<bool> {
+    hold_task(team, role, sender, text, &[])
+}
+
+/// [`hold`] for a message about these cards of the team's board.
+pub fn hold_task(team: &str, role: &str, sender: &str, text: &str, cards: &[String]) -> std::io::Result<bool> {
     let _one = lock(&LOCK);
     let mut b = get(team);
     let Some(x) = b.paused.values_mut().find_map(|e| e.roles.get_mut(role)) else { return Ok(false) };
-    x.notes.push(Note { from: sender.into(), text: text.into() });
+    x.notes.push(Note { from: sender.into(), text: text.into(), cards: cards.into() });
     save(team, &b).map(|()| true)
+}
+
+/// Whether the message about this card waits in a pause.
+pub fn keeps_card(team: &str, card: &str) -> bool {
+    let b = get(team);
+    b.paused.values().flat_map(|p| p.roles.values()).flat_map(|x| &x.notes).any(|n| n.cards.iter().any(|c| c == card))
+}
+
+/// Takes back the message about this card of the team's board, or about any (None). False when none waits here.
+pub fn take_card(team: &str, card: Option<&str>) -> bool {
+    let _one = lock(&LOCK);
+    let mut b = get(team);
+    let before = b.clone();
+    let its = |n: &Note| n.cards.iter().any(|c| card.is_none_or(|card| card == c));
+    b.paused.values_mut().flat_map(|p| p.roles.values_mut()).for_each(|x| x.notes.retain(|n| !its(n)));
+    b != before && save(team, &b).is_ok()
 }
 
 /// Under the lock. Tells each agent of this pause to carry on, unless another limit still holds it.
@@ -439,8 +463,9 @@ fn carry_on(
                 .collect::<Vec<_>>()
                 .join("\n");
         }
-        let from = crate::quiet::Sender { name: "Assieme", caller: None };
-        if let Err(e) = crate::quiet::send_or_hold(rt, &x.address, &text, &from) {
+        let from = crate::quiet::Sender { name: crate::quiet::JOINED, caller: None };
+        let cards: Vec<String> = x.notes.iter().flat_map(|n| n.cards.clone()).collect();
+        if let Err(e) = crate::quiet::send_task(rt, &x.address, &text, &from, team, &cards) {
             // the message did not arrive: it stays paused, with its notes, under the same scope
             failed.push(format!(
                 "{role} didn't get the message, so it stays paused: {}",

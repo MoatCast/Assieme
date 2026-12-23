@@ -1,9 +1,10 @@
 //! The task board: what a team is doing, as cards in To do, Doing, Review and Done.
 //!
 //! A card's status is said, never guessed: an agent says it through the MCP server, the person moves the card, or the
-//! brain acts on a fact it has about the branch (merged, discarded, not merged yet). Kept in one small file, like
-//! reports, so it survives a brain restart.
-use crate::fixes::obj;
+//! brain acts on a fact it has about the branch (merged, discarded, not merged yet). Its `note` is its creator's; what
+//! its agent or Assieme says of it is `said`. Kept in one small file, like reports, so it survives a brain restart.
+use crate::budget;
+use crate::fixes::{self, obj};
 use crate::live::{self, Record};
 use crate::prelude::*;
 use crate::quiet;
@@ -13,7 +14,8 @@ use serde_json::json;
 
 const STATUSES: [&str; 4] = ["todo", "doing", "review", "done"];
 const MAX_TITLE: usize = 120;
-const MAX_NOTE: usize = 200;
+const MAX_NOTE: usize = 2000;
+const MAX_SAID: usize = 200;
 const MAX_CARDS: usize = 200;
 const MAX_SUGGESTED: usize = 6; // the Task page shows a row of chips
 static WRITE: Mutex<()> = Mutex::new(()); // the brain serves each call on its own thread
@@ -64,6 +66,38 @@ fn clip(text: &str, n: usize) -> String {
     words(text).join(" ").chars().take(n).collect()
 }
 
+/// The creator's notes, as typed: refused when too long, never cut.
+fn note_of(text: &str) -> Result<&str, BrainError> {
+    let note = text.trim();
+    if note.chars().count() > MAX_NOTE {
+        return Err(BrainError::new("Notes can have up to 2,000 characters."));
+    }
+    Ok(note)
+}
+
+/// Every status change. `finished_ms`: when the card's work was finished, so when it entered Review or Done.
+/// `closed_ms`, which only [`Board::r#move`] sets, ends with Done.
+fn set_status(c: &mut Value, status: &str, now: Option<Timestamp>) {
+    if c["status"] == status {
+        return;
+    }
+    let finished = |s: &Value| s == "review" || s == "done";
+    let was = finished(&c["status"]);
+    (c["status"], c["moved_ms"]) = (json!(status), json!(ms(now)));
+    if !finished(&c["status"]) {
+        drop_keys(c, &["finished_ms"]);
+    } else if !was {
+        c["finished_ms"] = json!(ms(now));
+    }
+    if status != "done" {
+        drop_keys(c, &["closed_ms"]);
+    }
+}
+
+fn drop_keys(c: &mut Value, keys: &[&str]) {
+    c.as_object_mut().into_iter().for_each(|o| keys.iter().for_each(|k| drop(o.remove(*k))));
+}
+
 /// "From this project's Board": open cards (To do and Doing) of every team that worked in `project`, newest first.
 pub fn for_project(project: &str, teams: &Path) -> Value {
     let want = quiet::real(project);
@@ -95,6 +129,8 @@ pub fn fresh(team: &str, task: &str) {
         .find(|((_, a), b)| ".!?".contains(*a) && b.is_whitespace())
         .map_or(line.len(), |((i, a), _)| i + a.len_utf8());
     let title: String = line[..end].trim_end_matches('.').chars().take(MAX_TITLE).collect();
+    // its cards are numbered from 1 again: a message that waits is about none of them
+    take_messages(team, None);
     let _ = edit(team, |b| {
         *b = json!({"title": title, "next": 1, "cards": []});
         Ok(())
@@ -103,7 +139,18 @@ pub fn fresh(team: &str, task: &str) {
 
 /// A new card.
 pub fn add(team: &str, title: &str, role: Option<&str>, by: &str, now: Option<Timestamp>) -> Result<Value, BrainError> {
-    let title = clip(title, MAX_TITLE);
+    add_noted(team, title, role, by, "", now)
+}
+
+fn add_noted(
+    team: &str,
+    title: &str,
+    role: Option<&str>,
+    by: &str,
+    note: &str,
+    now: Option<Timestamp>,
+) -> Result<Value, BrainError> {
+    let (title, note) = (clip(title, MAX_TITLE), note_of(note)?);
     if title.is_empty() {
         return Err(BrainError::new("Say what needs doing."));
     }
@@ -112,7 +159,7 @@ pub fn add(team: &str, title: &str, role: Option<&str>, by: &str, now: Option<Ti
             return Err(BrainError::new("This board is full. Remove some finished cards first."));
         }
         let c = json!({"id": b["next"].to_string(), "title": title, "role": role.filter(|r| !r.is_empty()), "status": "todo", "by": by,
-                       "note": "", "needs_you": false, "ms": ms(now), "moved_ms": ms(now)});
+                       "note": note, "said": "", "needs_you": false, "ms": ms(now), "moved_ms": ms(now)});
         b["next"] = json!(b["next"].as_i64().unwrap_or(1) + 1);
         b["cards"].as_array_mut().into_iter().for_each(|cards| cards.push(c.clone()));
         Ok(c)
@@ -120,7 +167,7 @@ pub fn add(team: &str, title: &str, role: Option<&str>, by: &str, now: Option<Ti
 }
 
 /// The team's task as its first card, for its lead to move: a team started again with the same task, whose card is
-/// still open, keeps that card instead of getting a second.
+/// still open, keeps that card instead of getting a second. `own` marks it as the team's own task.
 pub fn add_once(team: &str, title: &str, role: Option<&str>) -> Result<Value, BrainError> {
     let want = clip(title, MAX_TITLE);
     let open = board(team)["cards"]
@@ -129,7 +176,17 @@ pub fn add_once(team: &str, title: &str, role: Option<&str>) -> Result<Value, Br
         .flatten()
         .find(|c| c["title"] == want.as_str() && c["status"] != "done")
         .cloned();
-    open.map_or_else(|| add(team, title, role, "you", None), Ok)
+    open.map_or_else(
+        || {
+            let made = add(team, title, role, "you", None)?;
+            edit(team, |b| {
+                let c = card(b, s_of(&made, "id"))?;
+                c["own"] = json!(true);
+                Ok(c.clone())
+            })
+        },
+        Ok,
+    )
 }
 
 /// The agent's own part of a First task given to several agents at once ("…by your name: builder-1 wrap.js,
@@ -170,12 +227,12 @@ pub fn add_for(team: &str, task: &str, role: &str) -> Result<Value, BrainError> 
     shared.map_or_else(|| add(team, task, Some(role), "you", None), Ok)
 }
 
-/// Set a card's status. `note` None keeps the note it has.
+/// Set a card's status. `said` None keeps the line it has.
 pub fn r#move(
     team: &str,
     id: &str,
     status: &str,
-    note: Option<&str>,
+    said: Option<&str>,
     needs_you: bool,
     now: Option<Timestamp>,
 ) -> Result<Value, BrainError> {
@@ -184,15 +241,12 @@ pub fn r#move(
     }
     edit(team, |b| {
         let c = card(b, id)?;
-        if c["status"] != status {
-            c["moved_ms"] = json!(ms(now));
+        set_status(c, status, now);
+        c["needs_you"] = json!(needs_you);
+        if let Some(line) = said {
+            c["said"] = json!(clip(line, MAX_SAID));
         }
-        (c["status"], c["needs_you"]) = (json!(status), json!(needs_you));
-        if let Some(n) = note {
-            c["note"] = json!(clip(n, MAX_NOTE));
-        }
-        // said again since the merge: an undo no longer moves it
-        c.as_object_mut().into_iter().for_each(|o| ["was", "merge"].iter().for_each(|k| drop(o.remove(*k))));
+        drop_keys(c, &["was", "merge"]); // said again since the merge: an undo no longer moves it
         Ok(c.clone())
     })
 }
@@ -225,30 +279,36 @@ fn forget_undo(team: &str, id: &str) {
     });
 }
 
-/// Put the card back as it was before the person's last change to it: (the card now, the card it replaced, if any).
-fn restore(team: &str, id: &str, now: Option<Timestamp>) -> Result<(Value, Option<Value>), BrainError> {
+/// Put the card back as it was before the person's last change to it: (the card now, the card it replaced, if any,
+/// whether that change took back the message about it).
+fn restore(team: &str, id: &str, now: Option<Timestamp>) -> Result<(Value, Option<Value>, bool), BrainError> {
     edit(team, |b| {
         let id = id.trim().trim_start_matches('#');
         let kept = b["undo"].as_object_mut().and_then(|u| u.remove(id));
-        let Some(was) = kept.filter(|k| ms(now) - k["ms"].as_i64().unwrap_or(0) <= UNDO_MS).map(|k| k["card"].clone())
-        else {
+        let Some(kept) = kept.filter(|k| ms(now) - k["ms"].as_i64().unwrap_or(0) <= UNDO_MS) else {
             return Err(BrainError::new("This change can no longer be undone."));
         };
+        let mut was = kept["card"].clone();
         let cards = b["cards"].as_array_mut().ok_or_else(|| BrainError::new("This board is damaged."))?;
         let replaced = match cards.iter_mut().find(|c| c["id"] == id) {
-            Some(c) => Some(std::mem::replace(c, was.clone())),
+            Some(c) => {
+                if c["role"] == was["role"] && c["told_ms"].is_i64() {
+                    was["told_ms"] = c["told_ms"].clone(); // its agent got the message since
+                }
+                Some(std::mem::replace(c, was.clone()))
+            }
             None => {
                 cards.push(was.clone());
                 None
             }
         };
-        Ok((was, replaced))
+        Ok((was, replaced, kept["waited"] == true))
     })
 }
 
 /// Undo the person's last change to a card, within `UNDO_MS`.
 pub fn undo(team: &str, id: &str, now: Option<Timestamp>) -> Result<Value, BrainError> {
-    restore(team, id, now).map(|(was, _)| shown(&was))
+    restore(team, id, now).map(|(was, ..)| shown(&was))
 }
 
 /// The person's Edit…: a new title or note; None keeps it.
@@ -256,6 +316,7 @@ pub fn change(team: &str, id: &str, title: Option<&str>, note: Option<&str>) -> 
     if title.is_some_and(|t| clip(t, MAX_TITLE).is_empty()) {
         return Err(BrainError::new("Say what needs doing."));
     }
+    let note = note.map(note_of).transpose()?;
     undoable(team, id, || {
         edit(team, |b| {
             let c = card(b, id)?;
@@ -263,7 +324,7 @@ pub fn change(team: &str, id: &str, title: Option<&str>, note: Option<&str>) -> 
                 c["title"] = json!(clip(t, MAX_TITLE));
             }
             if let Some(n) = note {
-                c["note"] = json!(clip(n, MAX_NOTE));
+                c["note"] = json!(n);
             }
             Ok(shown(c))
         })
@@ -314,9 +375,10 @@ pub fn finishing(team: &str, role: &str, now: Option<Timestamp>) -> Option<Strin
 pub fn merged(team: &str, role: &str, base: &str, undo: &str, now: Option<Timestamp>) {
     fact(team, |c| {
         if c["role"] == role && (c["status"] == "doing" || c["status"] == "review") {
-            c["was"] = json!([c["status"], c["note"]]);
-            (c["merge"], c["status"], c["note"]) = (json!(undo), json!("done"), json!(format!("merged into {base}")));
-            (c["needs_you"], c["moved_ms"]) = (json!(false), json!(ms(now)));
+            c["was"] = json!([c["status"], c["said"]]);
+            (c["merge"], c["said"]) = (json!(undo), json!(format!("merged into {base}")));
+            c["needs_you"] = json!(false);
+            set_status(c, "done", now);
         }
     });
 }
@@ -324,27 +386,36 @@ pub fn merged(team: &str, role: &str, base: &str, undo: &str, now: Option<Timest
 pub fn unmerged(team: &str, undo: &str, now: Option<Timestamp>) {
     fact(team, |c| {
         if c["merge"] == undo && c["was"].is_array() {
-            (c["status"], c["note"]) = (c["was"][0].clone(), c["was"][1].clone());
-            c.as_object_mut().into_iter().for_each(|o| ["was", "merge"].iter().for_each(|k| drop(o.remove(*k))));
-            c["moved_ms"] = json!(ms(now));
+            let was = c["was"].take();
+            c["said"] = was[1].clone();
+            set_status(c, was[0].as_str().unwrap_or("review"), now);
+            drop_keys(c, &["was", "merge"]);
         }
     });
 }
 
-/// The agent finished after a commit made since its card was made or last moved: its To do and Doing cards are in
-/// Review, whether or not it said so (row 63). Whether one moved.
+/// The agent finished after a commit made since its card was made or last moved: that card is in Review, whether or not
+/// it said so (row 63). One commit finishes one card: its only open one, or its only one in Doing, unless another card
+/// of its was finished since the commit. Whether one moved.
 pub fn committed(team: &str, role: &str, commit_ms: i64, now: Option<Timestamp>) -> bool {
-    let open = |c: &Value| c["status"] == "todo" || c["status"] == "doing";
     edit(team, |b| {
-        let mut moved = false;
-        for c in b["cards"].as_array_mut().into_iter().flatten() {
-            if c["role"] == role && open(c) && c["moved_ms"].as_i64().unwrap_or(0) <= commit_ms {
-                (c["status"], c["note"], c["needs_you"], c["moved_ms"]) =
-                    (json!("review"), json!("Committed. Ready to review."), json!(false), json!(ms(now)));
-                moved = true;
-            }
+        let mut mine: Vec<&mut Value> =
+            b["cards"].as_array_mut().into_iter().flatten().filter(|c| c["role"] == role).collect();
+        // a commit's time is in whole seconds
+        if mine.iter().any(|c| c["finished_ms"].as_i64().is_some_and(|at| at / 1000 >= commit_ms / 1000)) {
+            return Ok(false);
         }
-        Ok(moved)
+        mine.retain(|c| c["status"] == "todo" || c["status"] == "doing");
+        if mine.len() > 1 {
+            mine.retain(|c| c["status"] == "doing");
+        }
+        let [c] = mine.as_mut_slice() else { return Ok(false) };
+        if c["moved_ms"].as_i64().unwrap_or(0) > commit_ms {
+            return Ok(false);
+        }
+        (c["said"], c["needs_you"]) = (json!("Committed. Ready to review."), json!(false));
+        set_status(c, "review", now);
+        Ok(true)
     })
     .unwrap_or(false)
 }
@@ -352,8 +423,8 @@ pub fn committed(team: &str, role: &str, commit_ms: i64, now: Option<Timestamp>)
 pub fn discarded(team: &str, role: &str, now: Option<Timestamp>) {
     fact(team, |c| {
         if c["role"] == role && (c["status"] == "doing" || c["status"] == "review") {
-            (c["status"], c["note"], c["needs_you"], c["moved_ms"]) =
-                (json!("todo"), json!("Its work was discarded."), json!(false), json!(ms(now)));
+            (c["said"], c["needs_you"]) = (json!("Its work was discarded."), json!(false));
+            set_status(c, "todo", now);
         }
     });
 }
@@ -363,12 +434,79 @@ fn shown(c: &Value) -> Value {
         .iter()
         .map(|k| (k.to_string(), c[*k].clone()))
         .collect();
+    out.insert("said".into(), json!(s_of(c, "said")));
     out.insert("moved_s".into(), json!(((ms(None) - c["moved_ms"].as_i64().unwrap_or(0)) / 1000).max(0)));
     Value::Object(out)
 }
 
 fn s_of<'a>(c: &'a Value, k: &str) -> &'a str {
     c[k].as_str().unwrap_or("")
+}
+
+/// What happened when the Board told an agent of a card, in the app's words.
+#[derive(serde::Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Told {
+    Now,
+    UnsentText,
+    Question,
+    Paused,
+    NotRunning,
+    Nobody,
+}
+
+/// What became of telling the card's agent, `live` or not. Only that it was told is kept (`told_ms`); until then it is
+/// where the message waits now, and one that waits nowhere, or for an agent that stopped, was not told.
+pub fn told(team: &str, c: &Value, live: bool) -> Told {
+    let Some(role) = c["role"].as_str().filter(|r| !r.is_empty()) else { return Told::Nobody };
+    if c["told_ms"].is_i64() {
+        return Told::Now;
+    }
+    if !live {
+        return Told::NotRunning;
+    }
+    let id = s_of(c, "id");
+    if budget::keeps_card(team, id) || fixes::keeps_card(team, role, id) {
+        return Told::Paused;
+    }
+    match quiet::of_card(team, id) {
+        Some(_) if budget::is_paused(team, role) || fixes::is_paused(team, role) => Told::Paused, // it goes there next
+        Some(n) if quiet::is_question(&n) => Told::Question,
+        Some(_) => Told::UnsentText,
+        None => Told::NotRunning,
+    }
+}
+
+/// The message about these cards went in: their agent is told.
+pub fn reached(team: &str, cards: &[impl AsRef<str>], now: Option<Timestamp>) {
+    if cards.is_empty() {
+        return;
+    }
+    fact(team, |c| {
+        if cards.iter().any(|id| c["id"] == id.as_ref()) {
+            c["told_ms"] = json!(ms(now));
+        }
+    });
+}
+
+/// Takes back what waits to tell an agent of this card, or of any (None), wherever it waits.
+fn take_messages(team: &str, id: Option<&str>) -> bool {
+    [quiet::take_card, budget::take_card, fixes::take_card].map(|take| take(team, id)).contains(&true)
+}
+
+/// Takes the message about this card back, if it still waits: its agent never gets it, and Undo sends it again.
+fn taken_back(team: &str, id: &str) -> bool {
+    let id = id.trim().trim_start_matches('#');
+    let got = take_messages(team, Some(id));
+    if got {
+        let _ = edit(team, |b| {
+            if b["undo"][id].is_object() {
+                b["undo"][id]["waited"] = json!(true);
+            }
+            Ok(())
+        });
+    }
+    got
 }
 
 const TOLD: &str = "New task, card {id} on the board: {title}\n\nCall set_task when you start it (doing) and when it is committed and ready to look at (review).";
@@ -445,26 +583,50 @@ impl Board {
         }
     }
 
-    /// Send a running agent `text` about a card. Whether it was told.
-    fn tell(&self, team: &str, role: Option<&str>, text: &str, why: &str) -> Result<bool, BrainError> {
-        let Some(role) = role.filter(|r| !r.is_empty()) else { return Ok(false) };
+    /// Send a running agent `text`: `card` when it tells the agent of that card. What happened.
+    fn tell(
+        &self,
+        team: &str,
+        role: Option<&str>,
+        text: &str,
+        why: &str,
+        card: Option<&str>,
+    ) -> Result<Told, BrainError> {
+        let Some(role) = role.filter(|r| !r.is_empty()) else { return Ok(Told::Nobody) };
         let built = self.brain.map(team)?;
         let pane = built["panes"].as_array().and_then(|ps| ps.iter().find(|p| p["role"] == role));
-        let Some(p) = pane.filter(|p| p["live"] == true && p["reachable"] != false) else { return Ok(false) };
+        let Some(p) = pane.filter(|p| p["live"] == true && p["reachable"] != false) else {
+            return Ok(Told::NotRunning);
+        };
+        let cards: Vec<String> = card.map(String::from).into_iter().collect();
         // a paused agent gets the note when it carries on; a prompt on screen could take the text as its answer
         let held = |r: std::io::Result<bool>| r.map_err(|e| BrainError::new(e.to_string()));
-        if held(crate::budget::hold(team, role, "you", text))? || held(crate::fixes::hold(team, role, "you", text))? {
-            return Ok(false);
+        if held(budget::hold_task(team, role, "you", text, &cards))?
+            || held(fixes::hold_task(team, role, "you", text, &cards))?
+        {
+            return Ok(Told::Paused);
         }
         let address = p["address"].as_str().unwrap_or("");
-        if crate::steer::check(team, role, address, &self.rt).is_err() {
-            return Ok(false);
-        }
+        let Ok(screen) = self.rt.read(address, 0) else { return Ok(Told::NotRunning) };
         let from = quiet::Sender { name: "the board", caller: None };
-        let detail = match quiet::send_or_hold(&self.rt, address, text, &from)? {
-            quiet::Went::Now(_) => String::new(),
-            quiet::Went::Held(_) => quiet::held_line(role),
+        let sent = if crate::prompts::prompt_on_screen(&screen) {
+            None
+        } else {
+            match quiet::send_task(&self.rt, address, text, &from, team, &cards) {
+                Err(e) if e.kind == "blocked" => None, // a question since the look at its screen
+                sent => Some(sent?),
+            }
         };
+        let told = match sent {
+            Some(quiet::Went::Now(_)) => Told::Now,
+            Some(quiet::Went::Held(id)) if quiet::waits_for_answer(&id) => Told::Question,
+            Some(quiet::Went::Held(_)) => Told::UnsentText,
+            None => {
+                quiet::hold_for_question(&self.rt, address, text, &from, card)?;
+                Told::Question
+            }
+        };
+        let detail = if told == Told::Now { String::new() } else { quiet::held_line(role) };
         live::record(Record {
             action: "send",
             agent: role,
@@ -474,40 +636,53 @@ impl Board {
             address: p["address"].as_str(),
             ..Default::default()
         });
-        Ok(true)
+        Ok(told)
     }
 
-    fn told_text(c: &Value) -> String {
-        TOLD.replace("{id}", c["id"].as_str().unwrap_or("")).replace("{title}", c["title"].as_str().unwrap_or(""))
+    /// Tell the card's agent of it, with its notes. Otherwise nobody would know.
+    fn tell_task(&self, team: &str, c: &Value) -> Result<Told, BrainError> {
+        let mut text = TOLD.replace("{id}", s_of(c, "id")).replace("{title}", s_of(c, "title"));
+        if !s_of(c, "note").is_empty() {
+            text = format!("{text}\n\nNotes: {}", s_of(c, "note"));
+        }
+        self.tell(team, c["role"].as_str(), &text, "You gave it a task on the board.", Some(s_of(c, "id")))
     }
 
-    /// The person's New task, with its notes. A card given to a running agent is also sent to it: otherwise nobody
-    /// would know.
+    /// Tell the card's agent to stop working on it, unless the message about it still waited: then it never knew.
+    fn tell_stop(&self, team: &str, c: &Value, text: &str, why: &str) -> Result<Told, BrainError> {
+        if taken_back(team, s_of(c, "id")) {
+            return Ok(Told::Nobody);
+        }
+        self.tell(team, c["role"].as_str(), text, why, None)
+    }
+
+    /// The person's New task, with its notes. A card given to a running agent is also sent to it.
     pub fn add(&self, team: &str, title: &str, role: Option<&str>, note: &str) -> Result<Value, BrainError> {
-        let role = role.filter(|r| !r.is_empty());
-        let mut c = add(team, title, role, "you", None)?;
-        if !note.trim().is_empty() {
-            c = edit(team, |b| {
-                let c = card(b, c["id"].as_str().unwrap_or(""))?;
-                c["note"] = json!(clip(note, MAX_NOTE));
-                Ok(c.clone())
-            })?;
-        }
-        let mut text = Self::told_text(&c);
-        if !note.trim().is_empty() {
-            text = format!("{text}\n\nNotes: {}", clip(note, MAX_NOTE));
-        }
-        let told = self.tell(team, role, &text, "You gave it a task on the board.")?;
-        Ok(json!({"card": shown(&c), "told": told}))
+        let c = add_noted(team, title, role, "you", note, None)?;
+        Ok(json!({"card": shown(&c), "told": self.tell_task(team, &c)?}))
     }
 
     /// The person moves a card. Moved to Done, its running agent is told to stop working on it.
     pub fn r#move(&self, team: &str, id: &str, status: &str) -> Result<Value, BrainError> {
-        let c = undoable(team, id, || r#move(team, id, status, None, false, None))?;
+        let was = card(&mut board(team), id)?.clone();
+        let c = undoable(team, id, || {
+            let c = r#move(team, id, status, None, false, None)?;
+            if status != "done" || was["status"] == "done" {
+                return Ok(c);
+            }
+            edit(team, |b| {
+                let c = card(b, id)?;
+                c["closed_ms"] = c["moved_ms"].clone();
+                Ok(c.clone())
+            })
+        })?;
         let mut out = shown(&c);
         let text = format!("Card {} was moved to Done: {}. Stop working on it.", s_of(&c, "id"), s_of(&c, "title"));
-        out["told"] =
-            json!(status == "done" && self.tell(team, c["role"].as_str(), &text, "You moved its task to Done.")?);
+        let told = match status {
+            "done" => self.tell_stop(team, &c, &text, "You moved its task to Done.")?,
+            _ => Told::Nobody,
+        };
+        out["told"] = json!(told);
         Ok(out)
     }
 
@@ -517,49 +692,67 @@ impl Board {
         let mut out = remove(team, id)?;
         let text =
             format!("Card {} was removed from the board: {}. Stop working on it.", s_of(&c, "id"), s_of(&c, "title"));
-        out["told"] =
-            json!(c["status"] != "done" && self.tell(team, c["role"].as_str(), &text, "You removed its task.")?);
+        let told = match s_of(&c, "status") {
+            "done" => {
+                taken_back(team, s_of(&c, "id"));
+                Told::Nobody
+            }
+            _ => self.tell_stop(team, &c, &text, "You removed its task.")?,
+        };
+        out["told"] = json!(told);
         Ok(out)
     }
 
     /// Give it to…: a running agent is sent the card; None takes it back to nobody.
     pub fn assign(&self, team: &str, id: &str, role: Option<&str>) -> Result<Value, BrainError> {
         let role = role.filter(|r| !r.is_empty());
-        let c = undoable(team, id, || {
+        undoable(team, id, || {
             edit(team, |b| {
-                let c = card(b, id)?;
-                c["role"] = json!(role);
-                Ok(c.clone())
+                card(b, id)?["role"] = json!(role);
+                Ok(())
             })
         })?;
+        taken_back(team, id); // from the agent that had it
+        let c = edit(team, |b| {
+            let c = card(b, id)?;
+            drop_keys(c, &["told_ms"]);
+            Ok(c.clone())
+        })?;
         let mut out = shown(&c);
-        out["told"] = json!(self.tell(team, role, &Self::told_text(&c), "You gave it a task on the board.")?);
+        out["told"] = json!(self.tell_task(team, &c)?);
         Ok(out)
     }
 
-    /// The toast's Undo. A card taken back out of Done: its running agent is told it is open again.
+    /// The toast's Undo. A card taken back out of Done: its running agent is told it is open again. One whose message
+    /// still waited when it was changed is told as a new task.
     pub fn undo(&self, team: &str, id: &str) -> Result<Value, BrainError> {
-        let (was, replaced) = restore(team, id, None)?;
-        let mut out = shown(&was);
-        let reopened = replaced.as_ref().is_some_and(|r| r["status"] == "done") && was["status"] != "done";
-        let text = format!(
-            "Card {} was moved back out of Done ({}): {}.",
-            s_of(&was, "id"),
-            s_of(&was, "status"),
-            s_of(&was, "title")
-        );
-        out["told"] =
-            json!(reopened && self.tell(team, was["role"].as_str(), &text, "You took its task back out of Done.")?);
+        let (was, replaced, waited) = restore(team, id, None)?;
         // Undo of Give it to…: the agent it was given to is told the card is no longer its.
-        let given = replaced.as_ref().and_then(|r| r["role"].as_str()).filter(|r| Some(*r) != was["role"].as_str());
+        let given = replaced.as_ref().filter(|r| r["role"].is_string() && r["role"] != was["role"]);
         if let Some(given) = given {
             let text = format!(
                 "Card {} was taken back: {}. It is no longer yours; stop working on it.",
                 s_of(&was, "id"),
                 s_of(&was, "title")
             );
-            self.tell(team, Some(given), &text, "You took the task back.")?;
+            self.tell_stop(team, given, &text, "You took the task back.")?;
         }
+        let mut out = shown(&was);
+        let reopened = replaced.as_ref().is_some_and(|r| r["status"] == "done") && was["status"] != "done";
+        let told = if waited {
+            self.tell_task(team, &was)?
+        } else if reopened {
+            let text = format!(
+                "Card {} was moved back out of Done ({}): {}.",
+                s_of(&was, "id"),
+                s_of(&was, "status"),
+                s_of(&was, "title")
+            );
+            self.tell(team, was["role"].as_str(), &text, "You took its task back out of Done.", None)?
+        } else {
+            Told::Nobody
+        };
+        out["told"] = json!(told);
         Ok(out)
     }
 

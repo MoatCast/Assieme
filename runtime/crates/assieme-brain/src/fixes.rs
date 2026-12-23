@@ -305,6 +305,11 @@ fn drop_queued(st: &mut Value, k: &str, x: &Value, why: &str, now: Timestamp, lo
 
 /// Keep a message for an agent paused after a fix. False when it isn't paused; an error when it can't be kept.
 pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> std::io::Result<bool> {
+    hold_task(team, role, sender, text, &[])
+}
+
+/// [`hold`] for a message about these cards of the team's board.
+pub fn hold_task(team: &str, role: &str, sender: &str, text: &str, cards: &[String]) -> std::io::Result<bool> {
     let _one = lock(&LOCK);
     let mut st = state();
     let Some(x) = paused(&mut st).get_mut(&format!("{team}/{role}")).filter(|x| x.is_object()) else {
@@ -313,8 +318,28 @@ pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> std::io::Result
     if !x["notes"].is_array() {
         x["notes"] = json!([]);
     }
-    x["notes"].as_array_mut().expect("set above").push(json!({"from": sender, "text": text}));
+    x["notes"].as_array_mut().expect("set above").push(quiet::about(json!({"from": sender, "text": text}), cards));
     save(&st).map(|()| true)
+}
+
+/// Whether the message about this card waits in a pause.
+pub fn keeps_card(team: &str, role: &str, card: &str) -> bool {
+    let notes = state()["paused"][format!("{team}/{role}")]["notes"].take();
+    notes.as_array().into_iter().flatten().any(|n| quiet::cards_of(n).iter().any(|c| c == card))
+}
+
+/// Takes back the message about this card of the team's board, or about any (None). False when none waits here.
+pub fn take_card(team: &str, card: Option<&str>) -> bool {
+    let _one = lock(&LOCK);
+    let mut st = state();
+    let before = paused(&mut st).clone();
+    let its = |n: &Value| quiet::cards_of(n).iter().any(|c| card.is_none_or(|card| card == c));
+    for (_, x) in paused(&mut st).iter_mut().filter(|(k, _)| k.split_once('/').is_some_and(|(t, _)| t == team)) {
+        if let Some(notes) = x["notes"].as_array_mut() {
+            notes.retain(|n| !its(n));
+        }
+    }
+    *paused(&mut st) != before && save(&st).is_ok()
 }
 
 /// The messages that waited, as one text to send, or none.
@@ -338,10 +363,14 @@ fn held(x: &Value) -> Vec<String> {
     }
 }
 
-fn send_all(rt: &Runtime, x: &Value, texts: &[String]) -> (bool, String) {
+/// Sends `first`, then the messages that waited in the pause `x`.
+fn send_all(rt: &Runtime, team: &str, x: &Value, first: Option<&str>) -> (bool, String) {
     let address = x["address"].as_str().unwrap_or("");
-    let from = crate::quiet::Sender { name: "Assieme", caller: None };
-    match texts.iter().try_for_each(|t| crate::quiet::send_or_hold(rt, address, t, &from).map(drop)) {
+    let from = quiet::Sender { name: quiet::JOINED, caller: None };
+    let cards: Vec<String> = x["notes"].as_array().into_iter().flatten().flat_map(quiet::cards_of).collect();
+    let send = |text: &str, cards: &[String]| quiet::send_task(rt, address, text, &from, team, cards).map(drop);
+    let sent = first.map_or(Ok(()), |t| send(t, &[])).and_then(|()| held(x).iter().try_for_each(|t| send(t, &cards)));
+    match sent {
         Ok(()) => (true, String::new()),
         Err(e) => (false, e.to_string().chars().take(120).collect()),
     }
@@ -368,7 +397,7 @@ pub fn resume(team: &str, role: &str, rt: &Runtime, log: Option<&Path>, now: Opt
         let _ = save(&st);
         x
     };
-    let (ok, mut detail) = send_all(rt, &x, &[vec![RESUME.to_string()], held(&x)].concat());
+    let (ok, mut detail) = send_all(rt, team, &x, Some(RESUME));
     if !ok {
         put_back(team, role, &x);
         detail = format!("{role} didn't get the message, so it stays paused: {detail}");
@@ -657,7 +686,7 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
     }
     for (team, role, x) in carried {
         // sent after the lock, as resume does
-        let (ok, detail) = send_all(rt, &x, &held(&x));
+        let (ok, detail) = send_all(rt, &team, &x, None);
         if !ok {
             put_back(&team, &role, &x); // the next look tries again, or logs that they were not delivered
             continue;
