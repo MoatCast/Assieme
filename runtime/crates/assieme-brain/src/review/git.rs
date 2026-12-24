@@ -385,6 +385,15 @@ pub(super) fn refused_files(edits: &[String], merging: &[String]) -> Vec<String>
     if same.is_empty() { edits.to_vec() } else { same }
 }
 
+/// The refusal for files the merge would write or commit that git ignores: no commit of them first, as they can hold
+/// passwords.
+pub(super) fn ignored_refusal(files: &[String]) -> String {
+    let named: Vec<String> = files.iter().map(|f| format!("`{f}`")).collect();
+    let them = if files.len() == 1 { "it" } else { "them" };
+    let named = util::and_list(&named, 3);
+    format!("This merge changes {named}, which git ignores in your project folder. Move {them}, then merge again.")
+}
+
 /// The refusal when every refused file still holds the uncommitted edits the team started from (assieme/start).
 pub(super) fn start_edits_refusal(files: &[String]) -> String {
     format!(

@@ -773,8 +773,9 @@ export const reviewUndo = (id: string) => call<{ role: string; base: string }>("
 export const reviewDiscard = (team: string, role: string, tip: string) =>
   call<DiscardResult>("review.discard", { team, role, tip }, 60);
 /** The project folder's uncommitted edits that keep a merge back (B1), for the review to watch. A merge with any of
- *  them is refused with an error naming the files; `review.get` carries the same list as `uncommitted`. */
-export const reviewFolderEdits = (team: string, role: string) => call<{ files: string[] }>("review.folder_edits", { team, role });
+ *  them is refused with an error naming the files; `review.get` carries the same list as `uncommitted`. `ignored`: those
+ *  of `files` git ignores, which a merge never takes, also not with `commit_edits`. */
+export const reviewFolderEdits = (team: string, role: string) => call<{ files: string[]; ignored: string[] }>("review.folder_edits", { team, role });
 /** Pushes the branch first, so it may take minutes on a slow connection. `base_pushed`: the branch the work started
  *  from, when origin lacked it and it was pushed too. Refused without `includeSaved` when it publishes `saved` files. */
 export const reviewPullRequest = (team: string, role: string, tip: string, includeSaved = false) =>

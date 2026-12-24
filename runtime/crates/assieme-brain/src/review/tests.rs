@@ -2531,7 +2531,7 @@ fn now(w: &World) -> (String, String, String) {
 fn a_merge_commits_the_listed_edits_and_one_undo_reverses_both() {
     let (w, files) = mine_and_work("both");
     let before = now(&w);
-    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "clashes": []}));
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "ignored": [], "clashes": []}));
     let done = w.merge_with(&files).unwrap();
     assert_eq!(done["committed"], json!(["README", "config.py"]));
     let log = sh(&w.project, &["log", "--first-parent", "--format=%s", "-2"]);
@@ -2592,13 +2592,163 @@ fn an_ignored_file_the_merge_would_write_is_an_edit() {
     std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\n").unwrap();
     std::fs::write(w.project.join(".env"), "KEY=mine\n").unwrap();
     let watched = w.review.folder_edits(&w.team, "dev").unwrap();
-    assert_eq!(watched, json!({"files": [".env"], "clashes": [{"file": ".env", "lines": [[1, 1]]}]}));
+    assert_eq!(watched, json!({"files": [".env"], "ignored": [".env"], "clashes": []}));
     let before = state(&w);
     w.merge().unwrap_err();
     let e = w.merge_with(&[".env".into()]).unwrap_err();
-    assert_eq!(e.message, "Your uncommitted edits and dev's work change the same lines in .env.");
+    assert_eq!(e.message, NOT_TAKEN);
     assert_eq!((state(&w), read(&w, ".env")), (before, "KEY=mine\n".into()));
     assert_eq!(sh(&w.project, &["for-each-ref", "refs/assieme/edits"]), "", "nor in a copy git keeps");
+}
+
+const NOT_TAKEN: &str =
+    "This merge changes `.env`, which git ignores in your project folder. Move it, then merge again.";
+
+/// Every object git holds in the project folder.
+fn objects(w: &World) -> String {
+    sh(&w.project, &["cat-file", "--batch-all-objects", "--batch-check"])
+}
+
+/// Refused forced or not, asked to commit `files` or not, with no file, index, ref or object changed.
+fn not_taken(w: &World, files: &[&str], says: &str) {
+    let all = |w: &World| (state(w), folder_bytes(&w.dev), sh(&w.project, &["for-each-ref"]), objects(w));
+    let files: Vec<String> = files.iter().map(|f| f.to_string()).collect();
+    let key = (w.project.display().to_string(), w.tip());
+    lock(&w.review.state).tests.insert(key, json!({"state": "good"}));
+    let before = all(w);
+    for force in [false, true] {
+        for commit in [&[][..], &files] {
+            let e = w.review.merged(&w.team, "dev", &w.tip(), force, commit).err().map(|e| e.message);
+            assert_eq!(e.as_deref(), Some(says), "force {force}, commit {commit:?}");
+            assert_eq!(all(w), before, "force {force}, commit {commit:?}");
+        }
+    }
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["ignored"], json!(files));
+}
+
+/// Files git ignores never reach a merge (owner, 24 Dec).
+#[test]
+fn a_merge_never_takes_a_file_git_ignores() {
+    for by in ["exclude", "gitignore", "global"] {
+        let w = world(&format!("not-taken-{by}"), false);
+        hide_assieme(&w);
+        also_ignored(&w, &[".env"], by);
+        not_taken(&w, &[".env"], NOT_TAKEN);
+    }
+    let w = world("not-taken-two", false);
+    hide_assieme(&w);
+    also_ignored(&w, &["a.env", "b.env"], "exclude");
+    let says = "This merge changes `a.env` and `b.env`, which git ignores in your project folder. Move them, then \
+                merge again.";
+    not_taken(&w, &["a.env", "b.env"], says);
+    let w = world("not-taken-four", false);
+    hide_assieme(&w);
+    also_ignored(&w, &["a.env", "b.env", "c.env", "d.env"], "exclude");
+    let says = "This merge changes `a.env`, `b.env`, `c.env` and 1 more, which git ignores in your project folder. \
+                Move them, then merge again.";
+    not_taken(&w, &["a.env", "b.env", "c.env", "d.env"], says);
+}
+
+/// With `* merge=union` two versions of a file never clash, so git took both.
+#[test]
+fn an_ignored_file_is_not_taken_when_git_joins_both_versions() {
+    let w = world("not-taken-union", false);
+    hide_assieme(&w);
+    commit(&w.project, ".gitattributes", "* merge=union\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    also_ignored(&w, &[".env"], "exclude");
+    not_taken(&w, &[".env"], NOT_TAKEN);
+}
+
+/// Saved for the team while git did not ignore it yet; `mine` is the person's copy now.
+fn saved_then_ignored(name: &str, mine: &str) -> World {
+    let w = world(name, false);
+    hide_assieme(&w);
+    std::fs::write(w.project.join("README"), "mine\n").unwrap();
+    std::fs::write(w.project.join("notes"), lines(60, &[])).unwrap();
+    crate::setup::folder_save(p(&w)).unwrap();
+    sh(&w.dev, &["reset", "-q", "--hard", "assieme/start"]); // as worktree::ensure starts the agent's copy
+    commit(&w.dev, "notes", &lines(60, &[(5, "dev")]));
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\nnotes\n").unwrap();
+    std::fs::write(w.project.join("notes"), mine).unwrap();
+    w
+}
+
+#[test]
+fn a_file_saved_for_the_team_and_then_ignored_is_not_taken() {
+    let w = saved_then_ignored("not-taken-saved", &lines(60, &[(50, "mine")]));
+    not_taken(&w, &["notes"], &NOT_TAKEN.replace(".env", "notes"));
+    let w = saved_then_ignored("not-taken-same", &lines(60, &[]));
+    not_taken(&w, &["notes"], &NOT_TAKEN.replace(".env", "notes"));
+}
+
+/// The merge also deleted the person's file here.
+#[test]
+fn an_ignored_file_main_stopped_tracking_is_not_taken() {
+    let w = world("not-taken-untracked", false);
+    hide_assieme(&w);
+    commit(&w.project, ".env", "KEY=mine\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    sh(&w.project, &["rm", "-q", "--cached", ".env"]);
+    sh(&w.project, &["commit", "-q", "-m", "stop tracking"]);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\n").unwrap();
+    sh(&w.dev, &["rm", "-q", ".env"]);
+    sh(&w.dev, &["commit", "-q", "-m", "delete"]);
+    not_taken(&w, &[".env"], NOT_TAKEN);
+    assert_eq!(read(&w, ".env"), "KEY=mine\n");
+}
+
+/// The person stopped tracking the file and has not committed that yet: committing their edits would add it again.
+#[test]
+fn an_ignored_file_taken_out_of_the_index_is_not_taken() {
+    let w = world("not-taken-staged", false);
+    hide_assieme(&w);
+    commit(&w.project, ".env", "KEY=old\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    commit(&w.dev, "new.py", "dev\n");
+    std::fs::write(w.project.join(".env"), "KEY=mine\n").unwrap();
+    sh(&w.project, &["rm", "-q", "--cached", ".env"]);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\n").unwrap();
+    not_taken(&w, &[".env"], NOT_TAKEN);
+}
+
+#[test]
+fn looking_never_copies_an_ignored_file_into_git() {
+    let (w, _) = same_lines_world("looking-env");
+    let clashes = w.review.folder_edits(&w.team, "dev").unwrap()["clashes"].clone();
+    assert_eq!(clashes[0]["file"], "retry.py");
+    also_ignored(&w, &[".env"], "exclude");
+    let blob = sh(&w.project, &["hash-object", ".env"]);
+    let looked = w.review.folder_edits(&w.team, "dev").unwrap();
+    assert!(!objects(&w).contains(&blob), "the person's .env is in git");
+    assert_eq!((&looked["ignored"], &looked["clashes"]), (&json!([".env"]), &clashes));
+    assert!(looked["files"].as_array().unwrap().contains(&json!(".env")), "{looked}");
+
+    // only the ignored file: no object at all
+    let w = world("looking-only", false);
+    hide_assieme(&w);
+    also_ignored(&w, &[".env"], "exclude");
+    let before = objects(&w);
+    let looked = w.review.folder_edits(&w.team, "dev").unwrap();
+    assert_eq!(looked, json!({"files": [".env"], "ignored": [".env"], "clashes": []}));
+    w.review.get(&w.team, "dev", false, false).unwrap();
+    assert_eq!(objects(&w), before);
+}
+
+/// A tracked file that matches a pattern is not ignored, and an untracked one without a pattern is the person's work.
+#[test]
+fn other_edits_are_still_committed_before_a_merge() {
+    let (w, mut files) = mine_and_work("still-taken");
+    commit(&w.dev, "notes", "both\n");
+    std::fs::write(w.project.join("notes"), "both\n").unwrap();
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\nREADME\n").unwrap();
+    files.push("notes".into());
+    let looked = w.review.folder_edits(&w.team, "dev").unwrap();
+    assert_eq!(looked, json!({"files": files, "ignored": [], "clashes": []}));
+    w.merge_with(&files).unwrap();
+    assert_eq!(["README", "config.py", "notes"].map(|f| read(&w, f)), ["mine\n", "mine too\n", "both\n"]);
+    assert_eq!(sh(&w.project, &["show", "main:README"]), "mine");
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
 }
 
 #[test]
@@ -2660,7 +2810,7 @@ fn saved_edits_and_later_ones_go_in_together() {
     sh(&w.project, &["add", "-N", "a.py"]);
     let before = (state(&w).0, w.main());
     let files = vec!["a.py".to_string()];
-    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "clashes": []}));
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "ignored": [], "clashes": []}));
     let done = w.merge_with(&files).unwrap();
     assert_eq!((done["committed"].clone(), sh(&w.project, &["status", "--porcelain"])), (json!(files), "".into()));
     assert_eq!((read(&w, "README"), read(&w, "a.py")), ("mine, then dev\n".into(), "later\n".into()));
@@ -2938,7 +3088,7 @@ fn edits_made_after_asking_are_committed_like_any_other() {
     settle(&w.dev, "retry.py", &lines(60, &resolved));
     edit_line(&w, "retry.py", 3, "mine, later");
     let before = now(&w);
-    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "clashes": []}));
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "ignored": [], "clashes": []}));
     let done = w.merge_with(&files).unwrap();
     let want = [&resolved[..], &[(3, "mine, later")]].concat();
     assert_eq!(read(&w, "retry.py"), lines(60, &want));
@@ -3368,7 +3518,7 @@ fn a_saved_line_the_person_took_out_stays_out() {
     std::fs::write(w.project.join("f"), lines(60, &[(50, "mine")])).unwrap();
     let before = state(&w);
     let files = vec!["f".to_string()];
-    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "clashes": []}));
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "ignored": [], "clashes": []}));
     let id = w.merge_with(&files).unwrap()["undo"].as_str().unwrap().to_string();
     assert_eq!(read(&w, "f"), lines(60, &[(50, "mine")]));
     assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");

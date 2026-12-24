@@ -63,6 +63,8 @@ pub(super) struct Plan {
     pub(super) saved: Vec<String>,
     /// The person's edits the merge waits for.
     pub(super) edits: Vec<String>,
+    /// Those of `edits` that git ignores: a merge never takes them (owner, 24 Dec).
+    pub(super) ignored: Vec<String>,
     /// The files the merge changes.
     pub(super) merging: Vec<String>,
 }
@@ -197,7 +199,11 @@ impl Review {
             Some(c) => folder_edits(c, &merging)
                 .ok_or_else(|| err(format!("Couldn't read your {base} checkout with git, so nothing was merged.")))?,
         };
-        let mut plan = Plan { edits, merging, ..Plan::default() };
+        let private = match &checkout {
+            Some(c) if !edits.is_empty() => ignored(c, &edits).map_err(err)?,
+            _ => vec![],
+        };
+        let mut plan = Plan { edits, merging, ignored: private, ..Plan::default() };
         let Some(Joined { commit: onto, brings }) = joined else { return Ok(plan) };
         if brings.is_empty() {
             // without it, a saved line the person took out would come back with no conflict to tell
@@ -206,11 +212,14 @@ impl Review {
             return Ok(plan);
         }
         if let Some(c) = checkout.filter(|_| !plan.edits.is_empty()) {
-            if plan.edits.iter().all(|e| brings.contains(e)) && holds(&c, base, &onto) {
+            if plan.ignored.is_empty() && plan.edits.iter().all(|e| brings.contains(e)) && holds(&c, base, &onto) {
                 (plan.onto, plan.edits) = (Some(onto), vec![]);
             } else {
                 // name what keeps it back, not the saved files that would be committed
-                let same = |e: &String| brings.contains(e) && same_as_commit(&c, &onto, std::slice::from_ref(e));
+                let same = |e: &String| {
+                    let unchanged = || same_as_commit(&c, &onto, std::slice::from_ref(e));
+                    brings.contains(e) && !plan.ignored.contains(e) && unchanged()
+                };
                 let since: Vec<String> = plan.edits.iter().filter(|e| !same(e)).cloned().collect();
                 if !since.is_empty() {
                     plan.edits = since;
@@ -224,12 +233,15 @@ impl Review {
     /// `review.folder_edits`: what the review watches while a merge is refused for the person's own edits.
     pub fn folder_edits(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
         let (project, base, branch, _) = self.worktree(team, role)?;
-        let edits = self.plan(&project, &base, &branch)?.edits;
-        let clashes = match checkout_of(&project, &base).filter(|_| !edits.is_empty()) {
-            Some(c) => compared(&project, &base, &c, &edits, &branch).map_err(err)?.1,
+        let Plan { edits, ignored, .. } = self.plan(&project, &base, &branch)?;
+        // to compare a file is to copy it into git: never one git ignores
+        let rest: Vec<String> = edits.iter().filter(|e| !ignored.contains(e)).cloned().collect();
+        let mut clashes = match checkout_of(&project, &base).filter(|_| !rest.is_empty()) {
+            Some(c) => compared(&project, &base, &c, &rest, &branch).map_err(err)?.1,
             None => vec![],
         };
-        Ok(json!({"files": edits, "clashes": clashes}))
+        clashes.retain(|c| !ignored.contains(&c.file));
+        Ok(json!({"files": edits, "ignored": ignored, "clashes": clashes}))
     }
 
     /// Commit the person's edits a merge waits for, when `listed` names exactly those; the commit and the one before
@@ -575,6 +587,9 @@ impl Review {
         let notes: BTreeSet<String> =
             self.notes(&project, role, &branch).iter().filter_map(|n| n["id"].as_str().map(String::from)).collect();
         let (clone, kept) = (worktree::is_clone(&path), self.kept(team).contains_key(role));
+        if !plan.ignored.is_empty() {
+            return Err(err(ignored_refusal(&plan.ignored)));
+        }
         // the person's own edits: never stashed, reset or merged over, whatever `force` says
         let committed = std::mem::take(&mut plan.edits);
         let mut own = None;
