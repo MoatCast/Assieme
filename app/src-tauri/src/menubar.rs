@@ -33,19 +33,25 @@ pub struct LastHidden(Mutex<Option<Instant>>);
 #[derive(Debug, PartialEq)]
 enum Press {
     Open,
+    /// A scheduled run's notification: Settings › Scheduled runs, not a team.
+    Schedules,
     Button(String),
     Mark(bool),
 }
 
 /// What a press on a notification means: "tap" is the notification itself, anything else a button's id.
 fn press_for(action: &str, event: &Value) -> Option<Press> {
+    let open = match event["view"].as_str() {
+        Some("schedules") => Press::Schedules,
+        _ => Press::Open,
+    };
     if action == "tap" {
-        return Some(Press::Open);
+        return Some(open);
     }
     let buttons = event["buttons"].as_array()?;
     let b = buttons.iter().find(|b| b["id"] == action)?;
     Some(match b["id"].as_str()? {
-        "open" => Press::Open,
+        "open" => open,
         "mark:useful" => Press::Mark(true),
         "mark:not_useful" => Press::Mark(false),
         id => Press::Button(id.to_string()),
@@ -97,6 +103,9 @@ fn on_press<R: Runtime>(app: &AppHandle<R>, action: &str, event: &Value) {
     match press_for(action, event) {
         Some(Press::Open) => {
             windows::open_window(app, team, role, view);
+        }
+        Some(Press::Schedules) => {
+            windows::send_to_team_window(app, "assieme-settings", "schedules");
         }
         Some(Press::Button(button)) => {
             let reply = bridge::call_at(
@@ -307,8 +316,8 @@ fn carry_out(app: &tauri::AppHandle, r: Request) {
         Request::Open { team, role, view } => {
             windows::open_window(app, team.as_deref(), role.as_deref(), view.as_deref());
         }
-        Request::Settings => windows::send_to_team_window(app, "assieme-settings"),
-        Request::NewTeam => windows::send_to_team_window(app, "assieme-new-team"),
+        Request::Settings => windows::send_to_team_window(app, "assieme-settings", ()),
+        Request::NewTeam => windows::send_to_team_window(app, "assieme-new-team", ()),
         // as "Stop agents and quit": the service and its agents stop, programs they left running too
         Request::Quit => {
             if quitting(|| crate::quit::stop_service(app)) {
@@ -534,6 +543,13 @@ mod tests {
     #[test]
     fn a_click_on_the_notification_opens() {
         assert_eq!(press_for("tap", &event()), Some(Press::Open));
+    }
+
+    #[test]
+    fn a_scheduled_runs_notification_opens_its_settings() {
+        let ev = json!({"view": "schedules", "buttons": [{"id": "open", "label": "Open"}]});
+        assert_eq!(press_for("tap", &ev), Some(Press::Schedules));
+        assert_eq!(press_for("open", &ev), Some(Press::Schedules));
     }
 
     #[test]

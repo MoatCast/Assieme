@@ -74,12 +74,16 @@ export type Snapshot = {
   draft?: string | null;
   /** Teams cut off with agents running, the last active first; absent from an older service. */
   cut_off?: CutOffTeam[];
+  /** Schedules that failed since the person last looked at them, newest first. */
+  failed_schedules?: { id: string; name: string }[];
 };
-/** An agent that was running when its team was cut off; `problem`: why it can't return, `fresh` if it can start anew. */
+/** An agent that was running when its team was cut off; `problem`: why it can't return, `fresh` if it can start anew, `why` its
+ *  kind, and `switch` for a copy left on another branch: the one it is on, the agent's own, and the commits there. */
 export type CutOffAgent = { role: string; was: "working" | "asking" | "waiting" | "paused"; then: "carry_on" | "wait" | "brief";
-  unsaved: boolean; problem: { text: string; fresh: boolean } | null };
-/** `live`: how many of the team's agents run. */
-export type CutOffTeam = { team: string; cause: "mac_restart" | "quit" | "unexpected"; live: number; agents: CutOffAgent[] };
+  unsaved: boolean; problem: { text: string; fresh: boolean;
+    why?: "conversation" | "branch" | "copy" | "start"; switch?: { now: string; own: string; commits: number } | null } | null };
+/** `live`: how many of the team's agents run. `stopped`: the person stopped the team, and an agent could not return. */
+export type CutOffTeam = { team: string; cause: "mac_restart" | "quit" | "unexpected" | "stopped"; live: number; agents: CutOffAgent[] };
 export type Starting = {
   team: string;
   project: string;
@@ -88,6 +92,8 @@ export type Starting = {
   /** Why the team didn't start, with the steps Assieme took (B3); absent while it starts or for an older service. */
   cause?: StartCause | null;
   roles: { role: string; state: string; detail: string }[];
+  /** When the start ended, epoch seconds. */
+  done_at?: number | null;
 };
 /** "Didn't start at 14:30": `at` is ISO. `project_missing`: the project folder isn't there ("Choose the folder…" calls
  *  `teamSetProject`); `other`: `error` says why. */
@@ -99,11 +105,19 @@ export type StartStep = { state: "done" | "failed" | "pending"; text: string };
 export const snapshot = () => call<Snapshot>("brain.snapshot");
 export type TeamListing = { name: string; kind: "assieme" | "found"; agents: number } & TeamListingMore;
 /** Fuller rows for `listTeams` (filled in B2; absent from an older service). */
-export type TeamListingMore = { need?: number; host?: string | null; roles?: string[]; asking?: string[] };
+export type TeamListingMore = { need?: number; host?: string | null; roles?: string[]; asking?: string[];
+  /** Changes to review. */
+  to_review?: number };
 export type FoundAgent = { name: string; cwd: string; group: string };
 export const listTeams = () => call<{ teams: TeamListing[]; found_agents: FoundAgent[] }>("teams.list");
 /** `task` is null when the team has no goal in its brief. */
-export type RecentTeam = { name: string; project: string; task: string | null; stopped_at: string; minutes: number; tasks_done: number };
+export type RecentTeam = { name: string; project: string; task: string | null; stopped_at: string; minutes: number; tasks_done: number;
+  /** Its agents can return to their conversations. */
+  bring_back?: boolean;
+  /** The agents that asked a question when it stopped. */
+  asks?: string[];
+  /** Problems Assieme fixed in its last run. */
+  fixed?: number };
 export const recentTeams = () => call<{ teams: RecentTeam[] }>("teams.recent");
 /** Clear history: the teams leave Recent teams; their copies, branches and changes stay. */
 export const clearRecentTeams = () => call<{ teams: RecentTeam[] }>("teams.clear_recent");
@@ -131,7 +145,8 @@ export async function teamsByMachine(): Promise<{ machines: MachineTeams[] }> {
 }
 export const runFound = (team: string, on: boolean) => call<{ ok: boolean }>("team.run_found", { team, on });
 /** Bring an agent started outside Assieme in: a new agent in its own copy, same task and conversation. */
-export const agentBringIn = (name: string) => call<{ team: string; role: string }>("agent.bring_in", { name }, 120);
+export const agentBringIn = (name: string) =>
+  call<{ team: string; role: string; old?: "stopped" | "kept" }>("agent.bring_in", { name }, 180);
 /** "Bring notes into Assieme?" (B3): every agent of a team found on this Mac starts again in Assieme, each in its own
  *  copy with the team rules; `stop_old` stops the old agents once the new ones start. */
 export const teamBringIn = (team: string, stop_old: boolean) =>
@@ -391,6 +406,12 @@ export type Pane = {
   since_s: number | null;
   detail: string;
   live: boolean;
+  /** The Board card that waits for the person: its title. */
+  holds?: string;
+  /** A reviewer: the agent whose changes it is reading. */
+  reading?: string;
+  /** Stopped, and its conversation can be picked up again. */
+  can_return?: boolean;
   paused_by_fix?: boolean;
   /** A fix set to Ask first (Settings › Fixes) for an agent that works or rests: it needs the person's answer. */
   asks_fix?: boolean;
@@ -414,7 +435,11 @@ export type Pane = {
   fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; who?: string; detail?: string; pause?: { at: string; of: string; reason?: "nudge" | "high_tokens" | "keeps_acting" };
     ask?: FixAsk;
     /** Why the person's last answer to it never arrived, once its hold ended. */
-    failed?: string | null } | null;
+    failed?: string | null;
+    /** On a pause at a daily limit: that limit, in tokens a day. */
+    limit?: number;
+    /** What still fails after Assieme's fix. */
+    why?: string } | null;
 };
 export type TeamView = { team: string; panes: Pane[]; strip: { role: string; text: string }[] };
 
@@ -454,6 +479,8 @@ export type TeamMap = {
   run?: { minutes: number; fixed: number; tasks_done: number; stopped_at: string } | null;
   /** The list's views: the board's open tasks and the time of the last Activity row. */
   open_tasks?: number;
+  /** The board's tasks: done, in Review, and all of them. */
+  tasks?: { done: number; review: number; total: number };
   /** The team's own task, its first card, is one of `open_tasks`. */
   own_task_open?: boolean;
   /** Minutes since the running team's first agent started; null once it stopped. */
@@ -501,8 +528,8 @@ export const teamSetProject = (team: string, project: string) =>
 
 /** Start a stopped team again with its saved agents; `task` replaces its task when given. */
 export const teamStartAgain = (team: string, task = "") => call<{ team: string }>("team.start_again", { team, task }, 120);
-/** Every agent of a team that was cut off returns to its own conversation; also Try again for one that couldn't. */
-export const teamBringBack = (team: string) => call<{ team: string }>("team.bring_back", { team }, 120);
+/** Every agent of a stopped or cut-off team returns to its own conversation, or only `role`; also Try again for one that couldn't. */
+export const teamBringBack = (team: string, role?: string) => call<{ team: string }>("team.bring_back", { team, role }, 120);
 /** One agent that can't return starts in a new conversation. */
 export const agentStartFresh = (team: string, role: string) => call<{ team: string }>("agent.start_fresh", { team, role }, 120);
 /** Takes the offer away, for the whole team or one agent; no copy, branch or file changes. */
@@ -546,6 +573,15 @@ export type AgentDetail = {
   recent: { at: string; text: string }[];
   wakers: { role: string; count: number }[];
   empty_wakes: number;
+  /** The settings the person can change, as they are now. */
+  brief?: string;
+  level?: string | null;
+  rules?: Rule[];
+  model?: string | null;
+  effort?: string | null;
+  project?: string;
+  /** A change that waits for the agent: whether it restarts, and whether in a new conversation. */
+  pending?: { restart: boolean; new_conversation: boolean } | null;
 };
 export const agentDetail = (team: string, role: string) => call<AgentDetail | null>("agent.detail", { team, role });
 /** What the agent works on (its board card and part) and, once finished, its own summary. */
@@ -558,6 +594,13 @@ export const agentHint = (team: string, role: string, text: string) => call<Done
 /** Stop one agent: its copy and changes stay, ready to review; its question closes. */
 export const agentStop = (team: string, role: string) => call<Done>("agent.stop", { team, role });
 export const agentRestart = (team: string, role: string) => call<Done>("agent.restart", { team, role });
+/** Only what the person changed. */
+export type RoleChange = Partial<{ brief: string; level: string; rules: Rule[]; agent: AgentKind; model: string | null;
+  effort: string | null; tools_off: string[]; tools_new: boolean; musician: string }>;
+/** Changes an agent of a team; `when`: now, at its next task, or at its next start. */
+export const agentSetRole = (team: string, role: string, change: RoleChange) =>
+  call<{ ok: boolean; id: string; when: "now" | "next_task" | "next_start"; new_conversation: boolean }>(
+    "agent.set_role", { team, role, ...change });
 export const agentRemove = (team: string, role: string) => call<Done>("agent.remove", { team, role });
 /** Sign in for an agent that failed to start; it starts by itself once signed in. Poll `signinOutcome(address)`. */
 export const agentSignin = (team: string, role: string) => call<{ address: string }>("agent.signin", { team, role });
@@ -610,12 +653,20 @@ export type ActivityRow = {
   outcome: "checking" | "fixed" | "still_stuck" | "stopped" | null;
   outcome_at: string | null;
   check_until: string | null;
-  measured: { minutes: number | null; what: string; tokens: number | null } | null;
+  measured: { minutes: number | null; what: string; tokens: number | null;
+    /** How full the agent's memory was, in percent. */
+    memory_pct?: number;
+    /** How often it tried the refused command. */
+    times?: number } | null;
   problem: string | null;
   /** The words a nudge sent (the panel's "Show the message Assieme sent"). */
   sent?: string | null;
   /** A held-notes row: the agent the notes are held for (the one Send now releases). */
   held_for?: string | null;
+  /** A held-notes row: who sent them, until when they are held ("14:20"), and how many. */
+  from?: string;
+  held_until?: string | null;
+  count?: number;
   team?: string | null;
   kind?: ActivityKind;
   /** B2: Undo stays until this time, ISO ("Undo until 14:28 tomorrow."). Null with `undo` set: until the agent reads it
@@ -633,6 +684,7 @@ export const activityList = (team: string | null, filter: ActivityFilter, agent:
 export const activityUndo = (id: string) => call<Done>("activity.undo", { id });
 /** Privacy › "Clear activity…" (B2): removes every row. */
 export const activityClear = () => call<{ ok: boolean }>("activity.clear");
+export const logsClear = () => call<{ ok: boolean }>("logs.clear");
 
 // ---- Limits
 /** A plan's limit: `used` in percent (null when the logs give none), `resets_at` in epoch seconds. */
@@ -655,7 +707,9 @@ export const budgetWarnAt = (team: string, percent: number | null) => call<TeamM
 // ---- Review
 /** A tests check may carry the command Assieme ran ("just check"), its counts, and `ask` when no command was found. */
 export type ReviewCheck = { id: string; state: "ok" | "bad" | "warn" | "running" | "none"; text: string; detail: string;
-  command?: string; passed?: number; failed?: number; ask?: boolean };
+  command?: string; passed?: number; failed?: number; ask?: boolean;
+  /** The first failing test. */
+  named?: string };
 export type ReviewNote = { id: string; author: string; file: string; line: number; text: string };
 export type ReviewData = {
   team: string;
@@ -681,6 +735,12 @@ export type ReviewData = {
   saved?: string[];
   /** The agent works in a container: a discard can't keep its unsaved edits. */
   container?: boolean;
+  /** Files the merge would conflict in. */
+  conflicts?: string[];
+  /** The agent's unsaved edits, or a merge it has not finished: what Merge must wait for. */
+  unsaved?: "ask" | "commit" | "finish" | "resolving" | null;
+  /** The reviewer that reads this change now. */
+  reading?: string | null;
 };
 /** "Assieme is running test_retry_jitter on main": `tests` names them; `failing` counts the ones that fail on the branch. */
 export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_tell"; tests: string[]; failing: number };
@@ -745,12 +805,14 @@ export type Cite = { row: number | null; file: string | null; line: number | nul
   command?: string | null };
 /** `working_tree` and `shared_files` come only in a note from git alone; `with` names the other agent. */
 export type Fact = { kind: "tests" | "outside_edits" | "skip_markers" | "working_tree" | "shared_files"; mark: Mark; state: string;
-  more: number; text: { files: string[] }; cites: Cite[]; passed?: number; total?: number; run?: TestCommand; with?: string };
+  more: number; text: { files: string[] }; cites: Cite[]; passed?: number; total?: number; run?: TestCommand; with?: string;
+  /** The person marked it as wrong. */
+  wrong?: boolean };
 /** The agent's "already failing on main" claim is not one of these: `ClaimCheck` (B1) carries it. */
 export type ClaimKind = "tests_pass" | "tests_added" | "builds" | "committed" | "file_changed" | "removed" | "lint_passes"
   | "working_tree_clean";
 export type CheckedClaim = { claim: { kind: ClaimKind; sentence: number; path?: string | null }; mark: Mark; row: number | null;
-  step?: number; at?: string | null; sentence_text: string };
+  step?: number; at?: string | null; sentence_text: string; wrong?: boolean };
 export type ReviewerNote = {
   state: "ready" | "working" | "not_found" | "in_container" | "moved";
   session: { started: string | null } | null;
@@ -765,6 +827,8 @@ export type ReviewerNote = {
   cap: number;
   /** A `not_found` note: why the steps are missing, and since when ("13:02") for `no_log`. */
   missing?: { why: "no_log" | "no_edits" | "copy_gone"; since: string | null };
+  /** The agent's closing message: its row, and when it was sent. */
+  message?: { row: number; at: string } | null;
 };
 /** The finished card's first line, from the evidence (reviewer/note.rs `headline`). */
 /** `claim_check` (B1): the same check as `ReviewData.claim_check`, for the finished card. */
@@ -780,8 +844,8 @@ export const reviewerNote = (team: string, role: string, tip: string, retry = fa
   call<ReviewerNote>("reviewer.note", { team, role, tip, retry });
 export const reviewerStep = (team: string, role: string, tip: string, row: number) =>
   call<ReviewerStep>("reviewer.step", { team, role, tip, row });
-export const reviewerWrong = (team: string, role: string, tip: string, line: Fact["kind"] | ClaimKind, mark: Mark, row: number | null) =>
-  call<Record<string, never>>("reviewer.wrong", { team, role, tip, line, mark, row });
+export const reviewerWrong = (team: string, role: string, tip: string, line: Fact["kind"] | ClaimKind, mark: Mark, row: number | null, undo = false) =>
+  call<Record<string, never>>("reviewer.wrong", { team, role, tip, line, mark, row, ...(undo ? { undo } : {}) });
 // The team says whose service answers: a team on another machine is checked there, with that machine's own choice.
 /** Probes model servers on that machine and the paired computer, so it can take a few seconds. */
 export const reviewerSources = (team: string) => call<{ sources: ReviewerSource[] }>("reviewer.sources", { team }, 30);
@@ -802,6 +866,8 @@ export type Preview = {
   port?: number | null;
   reason?: string;
   output?: string;
+  /** Seconds since it began to start. */
+  for_s?: number;
   fix?: "install" | "retry" | "command" | null;
   /** The install command "Install and try again" runs, named on screen because it downloads. */
   install?: string | null;
@@ -830,6 +896,8 @@ export type BoardCard = {
   /** The latest line from its agent, or from Assieme. */
   said: string;
   needs_you: boolean;
+  /** The team's own first task. */
+  own?: boolean;
   moved_s: number;
   /** Doing: what its agent is up to right now. */
   agent?: Pick<Pane, "role" | "state" | "since_s" | "detail" | "fix" | "reachable"> | null;
@@ -915,6 +983,8 @@ export const scheduleSave = (form: ScheduleForm) =>
   call<Schedule[]>("schedule.save", form, 60);
 export const schedulePause = (id: string, paused: boolean) => call<Schedule[]>("schedule.pause", { id, paused });
 export const scheduleRemove = (id: string) => call<Schedule[]>("schedule.remove", { id });
+/** The person looked at the failed runs: the mark goes away. */
+export const scheduleSeen = () => call<{ ok: boolean }>("schedule.seen");
 export const scheduleStop = (id: string) => call<Schedule[]>("schedule.stop", { id });
 /** Try again now starts the team, which creates its worktrees first. */
 export const scheduleRunNow = (id: string) =>
@@ -987,6 +1057,8 @@ export type Settings = {
   getting_started_done?: GettingStartedStep[];
   /** B4: Hide; Help › Getting started sets it back to false. */
   getting_started_hidden?: boolean;
+  /** Who checks agents' claims, the Claude plan's checks a day, and until when the question stays away. */
+  reviewer?: { source: ReviewerSource | { kind: "none" }; plan_cap: number; not_now_until?: string };
 };
 export type GettingStartedStep = "first_team" | "review" | "board" | "rules" | "steer" | "agent_window" | "folders";
 export type FolderEntry = { team: string } | { folder: string; open: boolean; teams: string[] };
@@ -1065,7 +1137,8 @@ export const windowIsCurrent = () => invoke<boolean>("window_is_current");
 /** The menu bar or a notification asks a window to show an agent. */
 export const onOpen = (run: (r: OpenRequest) => void) => mine<OpenRequest>("assieme-open", (e) => run(e.payload));
 /** Settings… (⌘,) in the app menu. */
-export const onOpenSettings = (run: () => void) => mine("assieme-settings", () => run());
+export const onOpenSettings = (run: (section?: "schedules") => void) =>
+  mine("assieme-settings", (e) => run(e.payload === "schedules" ? e.payload : undefined));
 /** New Team (⌘N) in the File menu. */
 export const onNewTeam = (run: () => void) => mine("assieme-new-team", () => run());
 /** This page listens for the events above: a session's request to open a view can come to it now. */
@@ -1081,6 +1154,7 @@ export const notificationsResume = () => call<MenuState>("notifications.resume")
 export const notificationsOff = () => invoke<boolean>("notifications_off");
 export const notificationsAsk = () => invoke<boolean>("notifications_ask");
 export const notificationSettingsOpen = () => invoke<void>("notification_settings_open");
+export const loginItemsOpen = () => invoke<void>("login_items_open");
 
 /** The quit question is drawn in the panel's own window: `open` makes the window sheet-sized, false hides the panel. */
 export const quitSheet = (open: boolean) => invoke<void>("quit_sheet", { open });

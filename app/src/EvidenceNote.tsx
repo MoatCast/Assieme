@@ -161,7 +161,7 @@ function claimCite(c: CheckedClaim, onShowStep: Open["onShowStep"]): ReactNode {
 
 /** The port names `Source::name` gives (sources.rs). */
 const SERVERS: Record<string, string> = { "1234": "LM Studio", "11434": "Ollama", "8080": "llama.cpp", "1337": "Jan" };
-function sourceText(s: ReviewerSource, cap: number): [string, string] {
+export function sourceText(s: ReviewerSource, cap: number): [string, string] {
   if (s.kind === "claude") return ["Your Claude plan", `One call per review opened, up to ${cap} a day`];
   if (s.kind === "paired") return ["Your paired computer", `${s.model} · no cost`];
   const port = s.base.replace(/\/$/, "").split(":").pop() ?? "";

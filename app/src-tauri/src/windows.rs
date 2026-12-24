@@ -261,9 +261,13 @@ pub fn target_label<R: Runtime>(
 
 /// A menu command for the team window: Settings, New Team, the palette or a stop. The menus and a session's request
 /// both come here.
-pub fn send_to_team_window<R: Runtime>(app: &AppHandle<R>, event: &str) {
+pub fn send_to_team_window<R: Runtime>(
+    app: &AppHandle<R>,
+    event: &str,
+    payload: impl serde::Serialize + Clone,
+) {
     if let Some(label) = open_window(app, None, None, None) {
-        let _ = app.emit_to(label.as_str(), event, ());
+        let _ = app.emit_to(label.as_str(), event, payload);
     }
 }
 

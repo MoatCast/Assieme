@@ -285,6 +285,33 @@ test("menu commands reach one window", async () => {
   expect(any).not.toHaveBeenCalled();
 });
 
+test("Settings opens at Scheduled runs only when asked", async () => {
+  const run = vi.fn();
+  await bridge.onOpenSettings(run);
+  const press = (own.mock.calls[own.mock.calls.length - 1] as unknown as [string, (e: { payload: unknown }) => void])[1];
+  press({ payload: "schedules" });
+  expect(run).toHaveBeenLastCalledWith("schedules");
+  for (const payload of [null, "general"]) {
+    press({ payload });
+    expect(run).toHaveBeenLastCalledWith(undefined);
+  }
+});
+
+test("a role change sends only what changed", async () => {
+  invoke.mockResolvedValue({ ok: true, id: "c1", when: "now", new_conversation: false });
+  await bridge.agentSetRole("shop", "planner", { level: "safe" });
+  expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "agent.set_role", params: { team: "shop", role: "planner", level: "safe" } });
+});
+
+test("a team comes back whole, or one agent of it", async () => {
+  invoke.mockResolvedValue({ team: "shop" });
+  const sent = () => JSON.parse(JSON.stringify(invoke.mock.calls[invoke.mock.calls.length - 1][1])).params;
+  await bridge.teamBringBack("shop");
+  expect(sent()).toEqual({ team: "shop" });
+  await bridge.teamBringBack("shop", "planner");
+  expect(sent()).toEqual({ team: "shop", role: "planner" });
+});
+
 test("a terminal is taken only when asked, and its window hears where it shows", async () => {
   invoke.mockResolvedValue(7);
   await bridge.openTerminal("t3", 100, 30, false, () => {}, () => {});

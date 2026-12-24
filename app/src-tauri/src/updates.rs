@@ -464,7 +464,7 @@ pub fn update_seen(app: AppHandle) {
 /// Help › What's New, the Assieme menu's item, and the panel's "What's new": the change log in a window of its own.
 #[tauri::command]
 pub fn update_whats_new(app: AppHandle) {
-    crate::windows::send_to_team_window(&app, "assieme-whats-new");
+    crate::windows::send_to_team_window(&app, "assieme-whats-new", ());
 }
 
 #[derive(Serialize, PartialEq, Debug)]

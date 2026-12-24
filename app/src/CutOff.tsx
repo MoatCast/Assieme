@@ -5,7 +5,8 @@ import { agentsCount, errorText } from "./format";
 import { Key, TextAction } from "./ui";
 import "./CutOff.css";
 
-const CAUSE = { mac_restart: "stopped when your Mac restarted.", quit: "stopped when you quit Assieme.", unexpected: "stopped unexpectedly." };
+const CAUSE = { mac_restart: "stopped when your Mac restarted.", quit: "stopped when you quit Assieme.", unexpected: "stopped unexpectedly.",
+  stopped: "didn’t come back." };
 const WAS = { asking: "Was asking you", working: "Was working", waiting: "Was waiting for work", paused: "Was paused" };
 
 function will({ was, then, unsaved }: CutOffAgent) {
