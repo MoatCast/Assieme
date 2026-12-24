@@ -641,3 +641,37 @@ fn a_restart_does_not_hold_up_the_loop() {
     crate::comeback::soon("the restart", || !rows("restart").is_empty());
     assert_eq!(started(&l.core).len(), 1);
 }
+
+/// Brought back a moment ago: a restart now would lose the message that tells it to carry on.
+#[test]
+fn an_agent_that_still_has_to_be_told_to_carry_on_is_left_alone() {
+    let k = three();
+    let l = live(&k, &[("lead", "idle")]);
+    l.change(&k, "lead", json!({"level": "read-only"})).unwrap();
+    let (session, sock) = (&l.rt.session, &l.rt.sock);
+    let owed = json!({"session": session, "sock": sock, "address": LEAD, "folder": k.teams.join("shop"),
+        "role": "lead", "task": null, "goal": false, "cont": false, "trusted": true, "since_ms": ms(), "sent": false,
+        "text": "Carry on from where you were."});
+    let pending = quiet::state_dir().join("briefs/.pending/pending.json");
+    quiet::write_json(&pending, &json!({format!("{session}|{}|{LEAD}", sock.display()): owed})).unwrap();
+    brain_of(&k, &l.rt).give_settings();
+    l.untouched("its message to carry on has not gone in");
+    quiet::write_json(&pending, &json!({})).unwrap();
+    l.step(&k);
+    assert_eq!(started(&l.core).len(), 1, "once it has the message");
+}
+
+#[test]
+fn a_change_while_the_agent_restarts_is_refused() {
+    let k = three();
+    let l = live(&k, &[("lead", "idle")]);
+    l.change(&k, "lead", json!({"level": "read-only"})).unwrap();
+    let file = k.teams.join("shop/changed.json");
+    let mut waits = quiet::read_json(&file, Value::Null);
+    waits[0]["ending"] = json!(ms());
+    quiet::write_json(&file, &waits).unwrap();
+    let before = files(&k);
+    let e = l.change(&k, "lead", json!({"level": "trusted"})).unwrap_err();
+    assert_eq!(e, "lead is starting with its changed settings. Try again in a moment.");
+    assert_eq!(files(&k), before);
+}

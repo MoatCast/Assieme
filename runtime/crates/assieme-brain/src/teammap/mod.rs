@@ -1008,7 +1008,14 @@ impl Brain {
                 return Ok(false);
             }
         }
-        let (alone, shared) = old_agents(&crate::bringover::running_agents(), from);
+        // Both lists must have the folder: this one knows whole command lines, the other also programs whose name only
+        // begins like an agent's.
+        let running = status::running_cwds()
+            .map(|all| all.iter().filter_map(|c| real(Some(c.as_str()))).collect::<BTreeSet<String>>());
+        let procs = crate::bringover::running_agents();
+        let (seen, unseen): (Vec<_>, Vec<_>) =
+            from.iter().cloned().partition(|(_, f)| running.as_ref().is_some_and(|all| all.contains(f)));
+        let (alone, shared) = old_agents(&procs, &seen);
         let alone: BTreeSet<i32> = alone.into_iter().collect();
         let mut stopped = end_all(&alone);
         if !stopped {
@@ -1019,13 +1026,12 @@ impl Brain {
             let which = if shared == 1 { "1 old agent".to_string() } else { format!("{shared} old agents") };
             let why = "Other agents run in the same folder, so Assieme can't tell which ones to stop. Stop the old ones in their own terminals.";
             kept(&which, why);
-        } else if stopped && alone.len() < from.iter().collect::<BTreeSet<_>>().len() {
-            // no program of that kind was found in its folder: it has ended by itself, unless one still runs there
-            let running = status::running_cwds();
-            let there = |f: &str| {
-                running.as_ref().is_none_or(|all| all.iter().any(|c| real(Some(c.as_str())).as_deref() == Some(f)))
+        } else if stopped {
+            // neither list has the folder: the session has ended by itself
+            let unsure = |old: &(String, String)| {
+                running.is_none() || old_agents(&procs, std::slice::from_ref(old)) != (vec![], 0)
             };
-            if from.iter().any(|(_, f)| there(f)) {
+            if alone.len() < seen.iter().collect::<BTreeSet<_>>().len() || unseen.iter().any(unsure) {
                 stopped = false;
                 kept(
                     agents,
@@ -2432,6 +2438,49 @@ mod bring_in_tests {
         assert_eq!(o.bring_in(true).unwrap()["old"], "stopped");
         let line = "`.env` and `secrets.py` stay in the old folder of `builder`.";
         assert!(titles().iter().any(|t| t == line), "{:?}", titles());
+    }
+
+    impl Outside {
+        /// Another program running in `proj`: `name`, a link to a file named `file`.
+        fn also_runs(&mut self, name: &str, file: &str) {
+            let dir = self.tmp.0.join("other bin");
+            std::fs::create_dir_all(dir.join("versions")).unwrap();
+            let (link, real) = (dir.join(name), dir.join("versions").join(file));
+            let source = self.tmp.0.join("own/claude.c");
+            assert!(Command::new("cc").arg("-o").arg(&real).arg(source).status().unwrap().success());
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            let mut sh = Command::new("sh");
+            sh.args(["-c", "\"$0\" >/dev/null 2>&1 & echo $!"]).arg(&link).current_dir(&self.project);
+            self.pids.push(out(&mut sh).parse().unwrap());
+        }
+    }
+
+    /// Claude Code's own installer makes `claude` a link to a file named after its version, and macOS names the
+    /// program after that file.
+    #[test]
+    fn a_session_of_claude_codes_own_installer_is_stopped() {
+        let mut o = outside(0);
+        o.also_runs("claude", "2.1.99");
+        assert_eq!(o.bring_in(true).unwrap()["old"], "stopped", "{:?}", titles());
+        assert_eq!(o.alive(), [false]);
+    }
+
+    #[test]
+    fn two_sessions_of_different_installers_are_kept() {
+        let mut o = outside(1);
+        o.also_runs("claude", "2.1.99");
+        assert_eq!(o.bring_in(true).unwrap()["old"], "kept");
+        assert_eq!(o.alive(), [true, true]);
+        assert!(titles().iter().any(|t| t.starts_with("Kept 1 old agent")), "{:?}", titles());
+    }
+
+    /// The session has ended by itself, and a program whose name only begins the same runs in its folder.
+    #[test]
+    fn a_program_with_a_longer_name_is_not_stopped() {
+        let mut o = outside(0);
+        o.also_runs("claude-monitor", "claude-monitor");
+        assert_eq!(o.bring_in(true).unwrap()["old"], "kept");
+        assert_eq!(o.alive(), [true]);
     }
 
     /// A running team's records hold every start of it: only the one of the agent that was added counts.
