@@ -2490,6 +2490,36 @@ fn an_undo_from_activity_passes_on_what_it_kept_and_what_clashed() {
     unsafe { std::env::remove_var("XDG_STATE_HOME") };
 }
 
+/// A discard takes its task back to To do, a finding's own from Done too; its Undo in Activity puts them back.
+#[test]
+fn undo_of_a_discard_puts_its_tasks_back() {
+    let _env = lock(&testkit::ENV);
+    let w = world("discard-board", false);
+    // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    commit(&w.dev, "work.txt", "done\n");
+    let found = json!({"title": "Slow", "priority": "high", "file": "README", "line": 1, "explanation": "It is."});
+    crate::findings::report(&w.team, "critic", &[w.dev.to_str().unwrap()], &found, None).unwrap();
+    let add = || tasks::add(&w.team, "Fix: Slow", Some("dev"), "you", None);
+    crate::findings::link(&w.team, 1, add).unwrap();
+    add().unwrap();
+    tasks::r#move(&w.team, "1", "done", None, false, None).unwrap();
+    tasks::r#move(&w.team, "2", "done", None, false, None).unwrap();
+    let states = || {
+        let cards = tasks::board(&w.team)["cards"].clone();
+        [0, 1].map(|i| cards[i]["status"].as_str().unwrap().to_string())
+    };
+    let id = w.review.discard(&w.team, "dev", &w.tip()).unwrap()["undo"].as_str().unwrap().to_string();
+    assert_eq!(states(), ["todo", "done"], "only a finding's task leaves Done");
+    let mut again = Review::new(w.review.rt.clone(), w.review.teams.clone());
+    again.log = w.review.log.clone();
+    crate::activity::register_merge(Arc::new(again));
+    let undone = crate::activity::undo(&id, &w.review.rt, w.review.log.as_deref(), None);
+    assert_eq!(undone, json!({"ok": true, "detail": ""}));
+    assert_eq!(states(), ["done", "done"]);
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
 #[test]
 fn show_line_opens_only_a_tracked_file_of_the_project() {
     let _env = lock(&testkit::ENV);

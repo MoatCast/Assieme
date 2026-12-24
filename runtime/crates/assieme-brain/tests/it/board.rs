@@ -56,7 +56,7 @@ fn a_card_keeps_the_persons_note_beside_what_is_said() {
     said("merged into main");
     tasks::unmerged("t", "m1", None);
     said("Committed. Ready to review.");
-    tasks::discarded("t", "builder", None);
+    tasks::discarded("t", "builder", None, &[], None);
     said("Its work was discarded.");
     let listed = b.tasks("t3").unwrap();
     assert_eq!(listed["tasks"][0]["note"], "Cap at 6 s", "an agent reads the notes too: {listed}");
@@ -92,7 +92,7 @@ fn a_card_knows_when_its_work_was_finished() {
     tasks::merged("t", "builder", "main", "m1", at(later + 1000));
     assert_eq!(card(&id)["finished_ms"], later, "kept from Review to Done");
     tasks::unmerged("t", "m1", None);
-    tasks::discarded("t", "builder", None);
+    tasks::discarded("t", "builder", None, &[], None);
     assert!(card(&id).get("finished_ms").is_none(), "{}", card(&id));
     tasks::r#move("t", &id, "done", None, false, at(later)).unwrap();
     assert_eq!(card(&id)["finished_ms"], later);
@@ -259,7 +259,7 @@ fn the_first_task_starts_in_doing() {
     let cards = b.get("t").unwrap()["cards"].clone();
     assert_eq!((&cards[0]["own"], cards[1].get("own")), (&json!(true), None), "{cards}");
     // discarded, so back in To do: starting the team again leaves it where it is
-    tasks::discarded("t", "builder", None);
+    tasks::discarded("t", "builder", None, &[], None);
     let again = tasks::add_once("t", "Add a subtract function", Some("builder"), true).unwrap();
     assert_eq!((&again["id"], &again["status"]), (&own["id"], &json!("todo")));
 }

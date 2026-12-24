@@ -433,6 +433,7 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<Value, BrainError> {
         "discard" => {
             let review = lock(&MERGES).clone();
             review.ok_or_else(|| BrainError::new("This can't be undone."))?.undo_discard(&e["restore"])?;
+            crate::tasks::undiscarded(s("team"), s("id"), None);
         }
         _ => return Err(BrainError::new("This can't be undone.")),
     }

@@ -6,7 +6,7 @@ use crate::prelude::*;
 use crate::server::Handler;
 use crate::team::{ROLE, TEAM};
 use crate::util::{self, lock};
-use crate::{adapters, agenttools, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
+use crate::{adapters, agenttools, findings, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;

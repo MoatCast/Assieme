@@ -698,7 +698,7 @@ impl Review {
 
     pub fn discard(&self, team: &str, role: &str, tip: &str) -> Result<Value, ReviewError> {
         let out = self.discarded(team, role, tip)?;
-        tasks::discarded(team, role, None);
+        tasks::discarded(team, role, out["undo"].as_str(), &findings::cards(team), None);
         Ok(out)
     }
 
