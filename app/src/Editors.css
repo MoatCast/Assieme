@@ -11,9 +11,9 @@
 .editor-head.stacked { flex-direction: column; align-items: stretch; }
 .editor-title { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .editor-where { font-size: var(--text-xs); line-height: 16px; color: var(--color-text-mute); }
-.editor-title h2 { margin: 0; font-size: var(--text-xl); font-weight: 700; line-height: var(--leading-heading); letter-spacing: -0.02em; color: var(--color-text); }
-.editor-switch { display: flex; padding: 2px; background: var(--color-ground); border-radius: var(--radius-key-sm); }
-.editor-switch button { padding: 4px 10px; border: 0; background: none; border-radius: var(--radius-key-sm); font-size: var(--text-xs); line-height: 16px; color: var(--color-text-soft); cursor: pointer; }
+.editor-title h2 { margin: 0; font-size: var(--text-xl); font-weight: 700; line-height: var(--leading-heading); color: var(--color-text); }
+.editor-switch { display: flex; padding: 2px; background: var(--color-ground); border-radius: var(--radius-sm); }
+.editor-switch button { padding: 4px 10px; border: 0; background: none; border-radius: var(--radius-sm); font-size: var(--text-xs); line-height: 16px; color: var(--color-text-soft); cursor: pointer; }
 .editor-switch button.on { background: var(--color-raised); color: var(--color-text); font-weight: 500;
   box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 
@@ -30,7 +30,7 @@
 .editor-text { flex: 1; min-height: 120px; padding: 12px 14px; border-radius: var(--radius-panel); resize: none; font-size: var(--text-sm); line-height: 20px; }
 .editor-input:focus, .editor-text:focus { outline: 2px solid var(--color-focus); outline-offset: -1px; }
 .editor-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.editor-chip { padding: 5px 11px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-key-sm); background: none;
+.editor-chip { padding: 5px 11px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: none;
   font-size: var(--text-sm); line-height: 16px; color: var(--color-text-soft); cursor: pointer; }
 .editor-chip.on { background: var(--color-text); border-color: var(--color-text); color: var(--color-key-text); font-weight: 500; }
 .editor-link { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 0; border: 0; background: none;
@@ -43,12 +43,12 @@
 .brief-side { width: 260px; flex-shrink: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; padding: 20px 22px;
   background: var(--color-ground); border-left: 1px solid var(--color-border); overflow: auto; }
 .owned { display: flex; flex-wrap: wrap; gap: 6px; }
-.owned-file { display: inline-flex; align-items: center; gap: 2px; padding: 0 0 0 8px; background: var(--color-ground); border-radius: var(--radius-key-sm);
+.owned-file { display: inline-flex; align-items: center; gap: 2px; padding: 0 0 0 8px; background: var(--color-ground); border-radius: var(--radius-sm);
   font-size: var(--text-xs); line-height: 16px; color: var(--color-text); }
 .brief-side .owned-file { background: var(--color-surface); }
-.owned-add { padding: 3px 8px; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-key-sm); background: none;
+.owned-add { padding: 3px 8px; border: 1px dashed var(--color-border-strong); border-radius: var(--radius-sm); background: none;
   font-size: var(--text-xs); line-height: 16px; color: var(--color-text-mute); cursor: pointer; }
-.owned-input { width: 100%; box-sizing: border-box; padding: 3px 8px; border: 1px solid var(--color-control-edge); border-radius: var(--radius-key-sm);
+.owned-input { width: 100%; box-sizing: border-box; padding: 3px 8px; border: 1px solid var(--color-control-edge); border-radius: var(--radius-sm);
   background: var(--color-surface); color: var(--color-text); font-family: var(--font-code); font-size: var(--text-xs); line-height: 16px; }
 .editor-tip { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--color-assieme-tint);
   border-radius: var(--radius-panel); font-size: var(--text-xs); line-height: 17px; color: var(--color-text-soft); }

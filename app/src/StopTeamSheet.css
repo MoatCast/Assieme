@@ -1,2 +1,2 @@
 /* The lines of "One team didn't stop" (Paper "Menu bar: stop all teams"). */
-.stop-all { display: flex; flex-direction: column; gap: var(--spacing-3_5); }
+.stop-all { display: flex; flex-direction: column; gap: var(--spacing-3); }

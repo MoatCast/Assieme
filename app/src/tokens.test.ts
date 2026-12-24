@@ -3,7 +3,7 @@ import css from "./tokens.css?raw";
 
 const files = import.meta.glob<string>("./**/*.{css,ts,tsx}", { query: "?raw", import: "default", eager: true });
 
-// Paper file "Assieme", look A: get_tokens on 21 Dec 2026, token hash 771b9157. Update both sides when Paper changes.
+// Paper file "Assieme", look A: get_tokens on 24 Dec 2026, token hash 4f698b7c. Update both sides when Paper changes.
 const PAPER: Record<string, string> = {
   "--color-ground": "#17130F", "--color-surface": "#211B16", "--color-raised": "#2D251E", "--color-border": "#3A3027",
   "--color-border-strong": "#4E4136", "--color-text": "#F1E7D6", "--color-text-soft": "#BFB2A0", "--color-text-mute": "#A39582",
@@ -17,14 +17,15 @@ const PAPER: Record<string, string> = {
   "--color-diff-del-text": "#F2A593", "--color-scrim": "#0B0907CC", "--color-control-edge": "#806F5E",
   "--color-key-hover": "#FFF8EC", "--color-key-secondary-hover": "#5A4739",
   "--font-ui": '"Instrument Sans"', "--font-code": '"IBM Plex Mono"',
-  "--text-xs": "12px", "--text-sm": "14px", "--text-lg": "18px", "--text-xl": "22px",
+  "--text-xs": "12px", "--text-sm": "14px", "--text-lg": "18px", "--text-xl": "22px", "--text-display": "34px",
   "--leading-xs": "16px", "--leading-body": "20px", "--leading-lg": "24px", "--leading-heading": "28px", "--leading-code": "18px",
+  "--leading-display": "38px",
   "--spacing-0_5": "2px", "--spacing-1": "4px", "--spacing-1_5": "6px", "--spacing-2": "8px", "--spacing-2_5": "10px",
-  "--spacing-3": "12px", "--spacing-3_5": "14px", "--spacing-4": "16px", "--spacing-4_5": "18px", "--spacing-5": "20px",
+  "--spacing-3": "12px", "--spacing-4": "16px", "--spacing-5": "20px",
   "--spacing-6": "24px", "--spacing-7": "28px", "--spacing-8": "32px", "--spacing-10": "40px",
   "--size-hit": "24px", "--size-bar": "52px", "--size-sheet": "440px", "--size-side-panel": "460px",
   "--size-sheet-md": "560px", "--size-sheet-lg": "720px",
-  "--radius-xs": "4px", "--radius-sm": "6px", "--radius-key-sm": "7px", "--radius-row": "8px", "--radius-key": "8px",
+  "--radius-xs": "4px", "--radius-sm": "6px", "--radius-row": "8px", "--radius-key": "8px",
   "--radius-md": "10px", "--radius-window": "12px", "--radius-card": "12px", "--radius-panel": "14px",
 };
 
@@ -49,6 +50,12 @@ test("no file uses a token that tokens.css doesn't declare", () => {
     .flatMap((f) => [...files[f].matchAll(/var\((--(?:color|text|leading|spacing|size|radius|font|shadow|key)-[\w-]+)/g)].map((m) => `${f}: ${m[1]}`));
   expect(used.length).toBeGreaterThan(100);
   expect(used.filter((u) => !declared(u.split(": ")[1]))).toEqual([]);
+});
+
+test("no_file_uses_a_dropped_token", () => {
+  const css = Object.keys(files).filter((f) => f.endsWith(".css"));
+  expect(css.length).toBeGreaterThan(20);
+  expect(css.filter((f) => /--spacing-3_5|--spacing-4_5|--radius-key-sm/.test(files[f]))).toEqual([]);
 });
 
 test("no .btn- class: keys and text actions come from ui/Key", () => {

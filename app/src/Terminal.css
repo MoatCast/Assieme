@@ -13,8 +13,8 @@
   font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 /* ⌘F (Paper "Terminal: find bar, ⌘F"): over the output, so the agent's terminal keeps its size. */
 .terminal-past { position: absolute; inset: 0; overflow: hidden; }
-.terminal-find { position: absolute; top: var(--spacing-2); right: var(--spacing-3_5); box-sizing: border-box; width: 332px;
-  max-width: calc(100% - 2 * var(--spacing-3_5)); display: flex; align-items: center; gap: var(--spacing-1);
+.terminal-find { position: absolute; top: var(--spacing-2); right: var(--spacing-3); box-sizing: border-box; width: 332px;
+  max-width: calc(100% - 2 * var(--spacing-3)); display: flex; align-items: center; gap: var(--spacing-1);
   padding: var(--spacing-1) var(--spacing-1) var(--spacing-1) var(--spacing-3); border-radius: var(--radius-row);
   background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-control-edge); }
 .terminal-find input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--color-text);

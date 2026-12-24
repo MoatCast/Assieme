@@ -33,7 +33,7 @@
 .setup-foot .reason { flex: 1; margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .setup-foot .keys { display: flex; align-items: center; gap: var(--spacing-3); flex-shrink: 0; }
 
-.setup h1, .setup h2 { margin: 0; font-weight: 500; letter-spacing: -0.01em; }
+.setup h1, .setup h2 { margin: 0; font-weight: 500; }
 .setup-title { font-size: var(--text-xl); line-height: var(--leading-heading); color: var(--color-text); }
 .setup-lede { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .setup .setup-head { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2); }
@@ -59,11 +59,11 @@
 /* Welcome (1): the text, then the example scene. */
 .welcome-main { flex: 1; min-height: 0; display: flex; align-items: center; gap: var(--spacing-10); padding-left: var(--spacing-10); }
 .welcome-text { display: flex; flex-direction: column; gap: var(--spacing-5); flex: 1; min-width: 0; }
-.welcome-text h1 { font-size: 34px; line-height: 38px; } /* Paper writes 34 px literally here; it is the one place it is used */
+.welcome-text h1 { font-size: var(--text-display); line-height: var(--leading-display); }
 .welcome-text h1 span { color: var(--color-text-mute); }
 .welcome-features { display: flex; gap: var(--spacing-6); margin-top: var(--spacing-2); }
 .welcome-group { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.welcome-group h2 { padding-bottom: var(--spacing-2); color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); letter-spacing: 0; }
+.welcome-group h2 { padding-bottom: var(--spacing-2); color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .welcome-feature { display: flex; flex-direction: column; gap: var(--spacing-0_5); padding-block: var(--spacing-2); border-top: 1px solid var(--color-border); }
 .welcome-feature:last-child { border-bottom: 1px solid var(--color-border); }
 .welcome-feature b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -77,7 +77,7 @@
 .welcome-demo .ask .who i { width: 8px; height: 8px; background: var(--color-needs-you); }
 .welcome-demo .ask .who code { font: 500 var(--text-sm)/var(--leading-body) var(--font-code); }
 .welcome-demo .ask .who .example { flex: 1; text-align: right; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.welcome-demo .ask p { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); letter-spacing: -0.01em; }
+.welcome-demo .ask p { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
 .welcome-demo .ask .keys { display: flex; gap: var(--spacing-2); padding-top: var(--spacing-0_5); }
 .welcome-demo .fix { position: absolute; right: 24px; top: 236px; display: flex; align-items: center; gap: var(--spacing-2); box-sizing: border-box;
   padding: var(--spacing-1_5) var(--spacing-3) var(--spacing-1_5) var(--spacing-2); background: var(--color-raised); border-radius: var(--radius-card);

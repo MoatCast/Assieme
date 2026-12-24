@@ -191,7 +191,7 @@
 .review .evidence-source:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .review .evidence-source > span { display: flex; flex-direction: column; }
 .review .evidence-source-cost { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.review .evidence-radio { flex-shrink: 0; width: 14px; height: 14px; margin-top: var(--spacing-0_5); box-sizing: border-box; border-radius: var(--radius-key-sm); /* half of 14 px: a circle, as .cm-radio */
+.review .evidence-radio { flex-shrink: 0; width: 14px; height: 14px; margin-top: var(--spacing-0_5); box-sizing: border-box; border-radius: var(--radius-sm); /* half of 14 px: a circle, as .cm-radio */
   box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 .review .evidence-source.on .evidence-radio { box-shadow: var(--color-assieme) 0 0 0 4px inset; }
 .review .evidence-choice-actions { display: flex; align-items: center; gap: var(--spacing-3); }
@@ -221,10 +221,10 @@
 .review .note.away .note-actions .ui-text-action:first-child { color: var(--color-text); }
 
 /* A view a check links to: conflicts, a comparison, unsaved changes. */
-.review .view-head { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3_5) var(--spacing-5); border-bottom: 1px solid var(--color-border); }
+.review .view-head { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3) var(--spacing-5); border-bottom: 1px solid var(--color-border); }
 .review .view-head strong { font-weight: 600; }
 /* A step a note's citation opened, from Paper "a step opened from the evidence note (row D, 8 Dec)". */
-.review .step-head { display: flex; align-items: center; gap: var(--spacing-2_5); padding: var(--spacing-3_5) var(--spacing-6) var(--spacing-3) var(--spacing-5);
+.review .step-head { display: flex; align-items: center; gap: var(--spacing-2_5); padding: var(--spacing-3) var(--spacing-6) var(--spacing-3) var(--spacing-5);
   border-bottom: 1px solid var(--color-border); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .review .step-head strong { font-weight: 600; }
 .review .step-back { padding: 0; border: 0; background: none; cursor: pointer; color: var(--color-text-soft); font: inherit; }
@@ -236,7 +236,7 @@
 .review .step-title { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .review .step-title h2 { color: var(--color-text); font: 600 var(--text-lg)/var(--leading-lg) var(--font-ui); }
 .review .step-title code { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-code); white-space: pre-wrap; }
-.review .step-output { margin: 0; padding: var(--spacing-4) var(--spacing-4_5); overflow-x: auto; border-radius: var(--radius-card); background: var(--color-terminal);
+.review .step-output { margin: 0; padding: var(--spacing-4) var(--spacing-4); overflow-x: auto; border-radius: var(--radius-card); background: var(--color-terminal);
   color: var(--color-terminal-text); font: var(--text-xs)/var(--leading-body) var(--font-code); white-space: pre; }
 .review .step-missing { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .review .step-foot { margin: 0; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }

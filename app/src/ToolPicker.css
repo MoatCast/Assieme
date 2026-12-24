@@ -19,7 +19,7 @@
 .modal.tools .tools-heading { font-size: var(--text-sm); line-height: 16px; color: var(--color-text-soft); }
 .modal.tools .tools-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .modal.tools .tools-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; font: inherit; font-size: var(--text-sm);
-  line-height: 16px; border-radius: var(--radius-key-sm); border: 1px solid transparent; background: none; cursor: pointer; }
+  line-height: 16px; border-radius: var(--radius-sm); border: 1px solid transparent; background: none; cursor: pointer; }
 .modal.tools .tools-chip.on { padding-left: 10px; font-weight: 500; color: var(--color-text); border-color: var(--color-text);
   background: var(--color-raised); }
 .modal.tools .tools-chip.on svg { color: var(--color-text); }

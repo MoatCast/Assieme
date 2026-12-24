@@ -27,7 +27,7 @@
 .card-who.assieme { color: var(--color-assieme); }
 .card-who.finished { color: var(--color-working); }
 .card-dot { flex-shrink: 0; width: 8px; height: 8px; background: var(--color-needs-you); }
-.card-big { color: var(--color-text); font-size: var(--text-xl); font-weight: 500; letter-spacing: -0.01em; line-height: var(--leading-heading); }
+.card-big { color: var(--color-text); font-size: var(--text-xl); font-weight: 500; line-height: var(--leading-heading); }
 .panel-card .card-sub { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: 20px; }
 .panel-card code, .panel-said code, .card-result code { font-family: var(--font-code); }
 .panel-card .card-buttons { display: flex; align-items: center; gap: var(--spacing-3); flex-wrap: wrap; padding-top: var(--spacing-0_5); }

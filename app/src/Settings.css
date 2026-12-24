@@ -20,7 +20,7 @@
 .settings-sheet > * { flex-shrink: 0; }
 .set-page { display: flex; flex-direction: column; gap: var(--spacing-6); }
 .set-head { display: flex; flex-direction: column; gap: var(--spacing-2); }
-.set-head h1 { margin: 0; font-size: var(--text-xl); font-weight: 500; letter-spacing: -0.01em; line-height: var(--leading-heading); color: var(--color-text); }
+.set-head h1 { margin: 0; font-size: var(--text-xl); font-weight: 500; line-height: var(--leading-heading); color: var(--color-text); }
 .set-head p { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 .set-list { display: flex; flex-direction: column; border-top: 1px solid var(--color-border); border-bottom: 1px solid var(--color-border); }
 .set-list > * + * { border-top: 1px solid var(--color-border); }

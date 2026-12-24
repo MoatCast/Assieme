@@ -18,7 +18,7 @@
   padding: var(--spacing-6) var(--spacing-4); border-right: 1px solid var(--color-border); }
 .findings[data-narrow] .findings-list { width: 100%; border-right: 0; }
 .findings-count { display: flex; flex-direction: column; gap: var(--spacing-1); padding-inline: var(--spacing-3); }
-.findings-count h2, .finding-about h3 { font-size: var(--text-xl); font-weight: 500; letter-spacing: -0.01em; line-height: var(--leading-heading); }
+.findings-count h2, .finding-about h3 { font-size: var(--text-xl); font-weight: 500; line-height: var(--leading-heading); }
 .findings-count p { color: var(--color-text-soft); }
 .findings-list ul { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .findings-list li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--spacing-1) var(--spacing-3); padding: var(--spacing-3); border-radius: var(--radius-row); }

@@ -18,11 +18,11 @@
 .cm-host code { flex-shrink: 0; width: 110px; font: var(--text-sm)/var(--leading-body) var(--font-code); color: var(--color-text); }
 .cm-host.off code { color: var(--color-text-mute); }
 .cm-host span { flex: 1; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.cm-radio { flex-shrink: 0; width: 14px; height: 14px; box-sizing: border-box; border-radius: var(--radius-key-sm); box-shadow: var(--color-control-edge) 0 0 0 1.5px inset; }
+.cm-radio { flex-shrink: 0; width: 14px; height: 14px; box-sizing: border-box; border-radius: var(--radius-sm); box-shadow: var(--color-control-edge) 0 0 0 1.5px inset; }
 .cm-radio.hidden { visibility: hidden; }
 .on > .cm-radio { box-shadow: var(--color-text) 0 0 0 4px inset; }
 .cm-host:focus-visible, .cm-choice:focus-visible, .cm-group:focus-visible, .cm-input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.cm-hand { display: flex; flex-direction: column; gap: var(--spacing-2_5); padding: var(--spacing-3) 0 var(--spacing-3_5); }
+.cm-hand { display: flex; flex-direction: column; gap: var(--spacing-2_5); padding: var(--spacing-3) 0 var(--spacing-3); }
 .cm-choice { display: flex; align-items: center; gap: var(--spacing-3); min-height: var(--size-hit); padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
 .cm-input:disabled { opacity: 0.6; }
 .cm-hand b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -42,7 +42,7 @@
 .cm-line .ui-text-action { display: inline; min-height: 0; padding: 0; font: inherit; color: inherit; text-decoration: underline; }
 .cm-line.ok .ui-text-action { color: var(--color-text); }
 .cm-detail { margin: 0; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-body) var(--font-code); }
-.cm-row-actions { display: flex; align-items: center; gap: var(--spacing-3_5); padding-top: var(--spacing-1_5); }
+.cm-row-actions { display: flex; align-items: center; gap: var(--spacing-3); padding-top: var(--spacing-1_5); }
 
 /* Paper "Connect a machine: the host key and the install" (19 Dec): the title with its ×, a fingerprint or command box,
    and the install's steps. */

@@ -9,7 +9,7 @@
 .result-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--spacing-3) var(--spacing-6); }
 .result-words { display: flex; flex: 1 1 240px; flex-direction: column; gap: var(--spacing-1); min-width: 0; }
 .result-finished { color: var(--color-working); font-weight: 600; }
-.result h3 { font-size: var(--text-xl); font-weight: 500; letter-spacing: -0.01em; line-height: var(--leading-heading); }
+.result h3 { font-size: var(--text-xl); font-weight: 500; line-height: var(--leading-heading); }
 .result-keys { display: flex; flex-wrap: wrap; gap: var(--spacing-3); }
 .result-summary { display: flex; gap: var(--spacing-4); padding-top: var(--spacing-2_5); border-top: 1px solid var(--color-border-strong); }
 .result-summary code { flex-shrink: 0; }

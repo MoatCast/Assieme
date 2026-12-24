@@ -15,9 +15,9 @@
 .cut-off-keys { display: flex; align-items: center; gap: var(--spacing-3); }
 
 /* The first team, in full, where no team runs. */
-.cut-off-full { display: flex; flex-direction: column; gap: var(--spacing-3_5); width: 100%; max-width: 720px; }
+.cut-off-full { display: flex; flex-direction: column; gap: var(--spacing-3); width: 100%; max-width: 720px; }
 .cut-off-team { --cut-off-line: var(--color-border); display: flex; flex-direction: column; gap: var(--spacing-2); }
-.cut-off-team h2 { color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); letter-spacing: -0.02em; }
+.cut-off-team h2 { color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); }
 .cut-off-team > p { color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .cut-off-team ul { margin-top: var(--spacing-2); }
 .cut-off-team .cut-off-keys { padding: var(--spacing-3) 0 var(--spacing-1); }

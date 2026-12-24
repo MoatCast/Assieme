@@ -29,7 +29,7 @@ html.menu-window, html.menu-window body { background: transparent; overflow: hid
 .mb-service { color: var(--color-note-text); }
 /* The quit sheet is drawn in the panel's own window, which Rust has made as big as the sheet and centred; no scrim over a see-through window. */
 .menu-window .ui-scrim { background: transparent; }
-.mb-quit { display: flex; flex-direction: column; gap: var(--spacing-3_5); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.mb-quit { display: flex; flex-direction: column; gap: var(--spacing-3); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .mb-quit p { margin: 0; }
 .mb-update { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-2) var(--spacing-3); }
 .mb-update-text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }

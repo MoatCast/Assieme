@@ -47,9 +47,11 @@ labels, "→" inside buttons, or rows of identical rounded cards.
 | `--text-sm` 14 | Default | Rows, menus, body text, keys, text actions, menu notes, field messages |
 | `--text-lg` 18 | Titles | Sheet and panel titles |
 | `--text-xl` 22 | The question an agent asks | Question cards, verdict lines |
+| `--text-display` 34 | The first words a new person reads | The Welcome title only |
 
 Line heights are `--leading-*`: `xs` 16 for 12 px text, `body` 20 for 14 px text, `lg` 24 for 18 px titles, `heading` 28
-for 22 px, and `code` 18 for terminal lines only. Use the one the frame shows, never a new number.
+for 22 px, `display` 38 for the 34 px title, and `code` 18 for terminal lines only. Use the one the frame shows, never a
+new number. Titles have no letter-spacing.
 Weights: 400 for text, 500 for agent names and titles, 600 for keys and labels, 700 only in the A badge.
 
 ## Space, size and shape
@@ -60,7 +62,7 @@ Weights: 400 for text, 500 for agent names and titles, 600 for keys and labels, 
   `--size-side-panel` 460, and the three sheet widths `--size-sheet` 440 (sm: a question with keys; also notices),
   `--size-sheet-md` 560 (a form) and `--size-sheet-lg` 720 (a list or a preview).
 - Radii: `--radius-xs` 4 (A badge, checkbox, small segments), `--radius-sm` 6 (small keys, segments, chips, icon
-  buttons), `--radius-key-sm` 7 (kept by Paper, no current use), `--radius-row` 8 (rows, menu items, fields, text
+  buttons), `--radius-row` 8 (rows, menu items, fields, text
   actions), `--radius-key` 8 (keys), `--radius-md` 10 (terminal), `--radius-card` 12 (cards, menus, notices),
   `--radius-panel` 14 (the panel, sheets, side panels). `--radius-window` 12 is the window frame.
 - Sizes Paper writes as plain numbers inside its components stay plain numbers in `app/src/ui/` (menu widths 312 and

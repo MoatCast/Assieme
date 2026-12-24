@@ -1,7 +1,7 @@
 /* Paper "More windows 3": the panel on the window's ground, from the top bar down. */
 .agent-window { display: flex; flex-direction: column; height: 100vh; background: var(--color-ground); }
 .agent-window > .panel-loading { display: flex; align-items: center; gap: var(--spacing-2); margin: auto; color: var(--color-text-soft); font-size: var(--text-sm); }
-.agent-window .panel-offline, .agent-window .panel-away { margin: var(--spacing-3_5) var(--spacing-6) 0; }
+.agent-window .panel-offline, .agent-window .panel-away { margin: var(--spacing-3) var(--spacing-6) 0; }
 .agent-window > .panel-said { margin-top: var(--spacing-3); }
 .agent-left { align-items: center; justify-content: center; gap: var(--spacing-4); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .agent-left p { margin: 0; }
