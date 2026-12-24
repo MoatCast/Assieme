@@ -1,11 +1,11 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { AgentDetail as Detail } from "./bridge";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
-import AgentDetail from "./AgentDetail";
+import AgentDetail, { leaveDetails } from "./AgentDetail";
 import { forgetBand } from "./band";
 
 const D = (over: Partial<Detail> = {}): Detail => ({
@@ -527,4 +527,73 @@ test("a held Enter presses no key twice", async () => {
   expect(fireEvent.keyDown(save, { key: "Enter" })).toBe(true);
   await click("Edit…");
   expect(fireEvent.keyDown(screen.getByRole("textbox", { name: "Instructions" }), { key: "Enter", repeat: true })).toBe(true);
+});
+
+const away = { team: "other", role: null, review: false };
+
+test("a link to another place asks before dropping a change, and goes on only after Discard", async () => {
+  const calls = await open(D());
+  const go = vi.fn();
+  act(() => leaveDetails(away, go));
+  expect(go).toHaveBeenCalledTimes(1); // no change: at once
+  await choose(/^Permissions /, "Safe");
+  act(() => leaveDetails({ team: "shop", role: "planner", review: false }, go));
+  expect([go.mock.calls.length, question()]).toEqual([2, null]); // the same agent: these details stay open
+  for (const to of [away, { team: "shop", role: "builder-1", review: false }, { team: "shop", role: "planner", review: true }]) {
+    act(() => leaveDetails(to, go));
+    expect(question()).not.toBeNull();
+    await click("Keep editing");
+  }
+  expect(go).toHaveBeenCalledTimes(2);
+  await click("Cancel"); // the person's own way out goes nowhere else, even after a link that was refused
+  await click("Discard");
+  expect([calls.close.mock.calls.length, go.mock.calls.length]).toEqual([1, 2]);
+  act(() => leaveDetails(away, go));
+  await click("Discard");
+  expect([calls.close.mock.calls.length, go.mock.calls.length]).toEqual([2, 3]);
+  for (const write of writes()) expect(write).not.toHaveBeenCalled();
+});
+
+test("a link that comes while Save is on its way waits for it, and is dropped when it is refused", async () => {
+  await open(D());
+  await choose(/^Permissions /, "Safe");
+  let end = { ok: (_: object) => {}, no: (_: Error) => {} };
+  b.agentSetRole.mockImplementation(() => new Promise((ok, no) => { end = { ok, no }; }));
+  const go = vi.fn();
+  await click("Save");
+  act(() => leaveDetails(away, go));
+  expect([question(), go.mock.calls.length]).toEqual([null, 0]);
+  await act(async () => end.no(new Error("The team file is damaged.")));
+  await click("Save");
+  await act(async () => end.ok({ ok: true, id: "x", when: "next_task", new_conversation: false }));
+  expect(go).not.toHaveBeenCalled(); // the refusal was shown, so the person stays here
+  cleanup();
+  await open(D());
+  await choose(/^Permissions /, "Safe");
+  await click("Save");
+  act(() => leaveDetails(away, go));
+  await act(async () => end.ok({ ok: true, id: "x", when: "next_task", new_conversation: false }));
+  expect(go).toHaveBeenCalledTimes(1);
+});
+
+test("in the agent's own window, ⌘W asks while there are changes, and Discard closes the window", async () => {
+  let close = () => {};
+  const off = vi.fn();
+  b.onWindowClose.mockImplementation(async (run: () => void) => { close = run; return off; });
+  b.windowDestroy.mockResolvedValue(undefined);
+  b.agentDetail.mockResolvedValue(D());
+  render(<AgentDetail team="shop" role="planner" alone pollMs={100000} onClose={vi.fn()} onChanged={vi.fn()} />);
+  await flush();
+  await flush();
+  expect(b.onWindowClose).not.toHaveBeenCalled(); // without a change the window closes as always
+  await choose(/^Permissions /, "Safe");
+  act(() => close());
+  expect(question()).not.toBeNull();
+  await click("Keep editing");
+  expect(b.windowDestroy).not.toHaveBeenCalled();
+  act(() => close());
+  await click("Discard");
+  expect(b.windowDestroy).toHaveBeenCalledTimes(1);
+  await choose(/^Permissions /, "Read only");
+  expect(off).toHaveBeenCalled(); // put back: ⌘W is free again
 });

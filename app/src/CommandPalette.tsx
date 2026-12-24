@@ -1,16 +1,18 @@
 // The ⌘K palette (Paper "Main window: command palette, plan limits"): answers, agents and actions, filtered by what is
 // typed, moved through with ↑↓, opened with Return, closed with Escape.
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Row } from "./listModel";
 import { withCode } from "./ui";
 import "./CommandPalette.css";
 
 export type PaletteAgent = { row: Row; key: string | null };
-export type PaletteAction = { label: string; key?: string; run(): void };
+/** `label`: names in backticks. `asks`: the question an answer belongs to, drawn once above its answers. */
+export type PaletteAction = { label: string; asks?: string; key?: string; run(): void };
+const plain = (s = "") => s.replace(/`/g, "");
 
 export default function CommandPalette({ agents, actions, answers = [], onAgent, onClose }: {
   agents: PaletteAgent[];
-  /** Open questions, e.g. "planner: 1 Behind a flag"; running one sends that answer. */
+  /** Open questions, e.g. "`planner`: 1 Behind a flag"; running one sends that answer. */
   answers?: PaletteAction[];
   actions: PaletteAction[];
   onAgent: (role: string) => void;
@@ -32,7 +34,7 @@ export default function CommandPalette({ agents, actions, answers = [], onAgent,
   const found = useMemo(() => {
     const has = (...s: string[]) => !q || s.some((x) => x.toLowerCase().includes(q));
     const a = agents.filter((x) => has(x.row.role, x.row.line)).sort((x, y) => x.row.role.localeCompare(y.row.role));
-    return { answers: answers.filter((x) => has(x.label)), agents: a, actions: actions.filter((x) => has(x.label)) };
+    return { answers: answers.filter((x) => has(plain(x.label), plain(x.asks))), agents: a, actions: actions.filter((x) => has(plain(x.label))) };
   }, [agents, actions, answers, q]);
   const all: (() => void)[] = [...found.answers.map((x) => x.run), ...found.agents.map((x) => () => onAgent(x.row.role)), ...found.actions.map((x) => x.run)];
   const active = Math.min(at, Math.max(0, all.length - 1));
@@ -76,7 +78,10 @@ export default function CommandPalette({ agents, actions, answers = [], onAgent,
         <div className="palette-results" role="listbox" id={`${id}-list`} aria-label="Answers, agents and actions">
           {nA > 0 && <div className="palette-label" role="presentation">Answers</div>}
           {found.answers.map((x, i) => (
-            <div key={x.label} {...option(i)}><span className="palette-action">{x.label}</span></div>
+            <Fragment key={x.label}>
+              {x.asks && x.asks !== found.answers[i - 1]?.asks && <div className="palette-asks" role="presentation">{withCode(x.asks)}</div>}
+              <div {...option(i)} aria-description={x.asks && plain(x.asks)}><span className="palette-action">{withCode(x.label)}</span></div>
+            </Fragment>
           ))}
           {found.agents.length > 0 && <div className="palette-label" role="presentation">Agents</div>}
           {found.agents.map((x, i) => (
@@ -89,7 +94,7 @@ export default function CommandPalette({ agents, actions, answers = [], onAgent,
           {found.actions.length > 0 && <div className="palette-label" role="presentation">Actions</div>}
           {found.actions.map((x, j) => (
             <div key={x.label} {...option(nA + found.agents.length + j)}>
-              <span className="palette-action">{x.label}</span>
+              <span className="palette-action">{withCode(x.label)}</span>
               {x.key && <span className="palette-hint">{x.key}</span>}
             </div>
           ))}

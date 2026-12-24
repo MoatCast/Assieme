@@ -2,7 +2,7 @@
 // the task and how far it is, one card for what needs the person or the result, the findings, then Score or Flow with
 // what Assieme did today.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { getSettings, runFound, setSetting, teamTask, type CutOffTeam, type FindingsData, type ReviewWaiting, type TeamMap } from "./bridge";
+import { getSettings, runFound, setSetting, type CutOffTeam, type FindingsData, type ReviewWaiting, type TeamMap } from "./bridge";
 import DailyLimits, { earlyWarning } from "./DailyLimits";
 import Flow from "./Flow";
 import { bare, isGroup, STARTING, teamFinished, type ListModel, type Row } from "./listModel";
@@ -15,6 +15,7 @@ import "./TeamOverview.css";
 import type { Answer } from "./answers";
 import { clock, errorText, plural, tokens } from "./format";
 import { scoreModel, when } from "./teamView";
+import { useTask } from "./useTask";
 import { useTeamCard } from "./useTeamCard";
 
 const flat = (items: ListModel["working"]): Row[] => items.flatMap((x) => (isGroup(x) ? x.rows : [x]));
@@ -92,13 +93,7 @@ function TaskHeader({ team, map, starting, ended, action, onLimits }: {
   ended?: number | null;
   action: React.ReactNode; onLimits: () => void;
 }) {
-  const [task, setTask] = useState<string | null>(null);
-  useEffect(() => {
-    let stopped = false;
-    setTask(null);
-    teamTask(team).then((t) => !stopped && setTask(t.task || null), () => {}); // no brief: the team's name stands there
-    return () => { stopped = true; };
-  }, [team]);
+  const task = useTask(team);
   const now = Date.now();
   const { tasks: t, budget, running_min: ran } = map;
   const start = map.started_ms ?? (ran == null ? null : now - ran * 60_000); // the brain's start: now minus whole minutes drifts

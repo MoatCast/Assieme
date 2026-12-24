@@ -30,7 +30,7 @@ test("one team started outside Assieme opens straight away, with what is in plac
   await show();
   expect(b.teamImprove).toHaveBeenCalledWith("shop");
   expect(document.body.textContent).toContain("shop was started outside Assieme.");
-  expect(document.body.textContent).toContain("found 2 improvements. Each applies at the agent’s next task, never mid-work.");
+  expect(document.body.textContent).toContain("found 2 improvements. Each applies at the agent’s next task unless its row says otherwise.");
   screen.getByText("Already in place: safe permissions.");
 });
 
@@ -138,10 +138,13 @@ test("rules for an agent Assieme can't reach: the first three, all of them on re
 });
 
 test("several teams: choose one first", async () => {
-  b.listTeams.mockResolvedValue({ teams: [found("shop"), found("docs", 1)], found_agents: [] });
+  b.listTeams.mockResolvedValue({ teams: [found("shop"), found("docs", 1)], found_agents: [["builder", "shop"], ["reviewer", "shop"], ["writer", "docs"]].map(([name, group]) => ({ name, group, cwd: "/p" })) });
   await show();
   expect(b.teamImprove).not.toHaveBeenCalled();
   screen.getByText("1 agent");
+  const row = screen.getByText("shop").closest<HTMLElement>(".improve-team")!;
+  expect(within(row).getAllByRole("img").map((i) => i.getAttribute("aria-label")!.split(/\W/)[0])).toEqual(["builder", "reviewer"]);
+  screen.getByRole("button", { name: "Close" });
   fireEvent.click(screen.getAllByRole("button", { name: "Check this team" })[1]);
   await flush();
   expect(b.teamImprove).toHaveBeenCalledWith("docs");
@@ -187,7 +190,7 @@ test("rules that reach only some agents: it names them, and the next Send goes t
   fireEvent.click(screen.getByRole("button", { name: "Send to 3 agents" }));
   await flush();
   expect(screen.getByRole("alert").textContent).toBe("Sent to a and c. Not sent to b: b isn't running.");
-  fireEvent.click(within(screen.getByRole("dialog", { name: /team rules/ })).getByRole("button", { name: "Hide" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: /team rules/ })).getByRole("button", { name: "Not now" }));
   fireEvent.click(screen.getByRole("button", { name: "Add the team rules…" })); // opened again, it still knows
   b.agentHint.mockClear();
   b.agentHint.mockResolvedValue({});
@@ -195,4 +198,29 @@ test("rules that reach only some agents: it names them, and the next Send goes t
   await flush();
   expect(b.agentHint.mock.calls).toEqual([["shop", "b", copy]]);
   screen.getByText("Sent");
+});
+
+test("an applied row counts in the line above, and has no Undo", async () => {
+  b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: [],
+    findings: [finding("practices", { copy: "- Rule one", to: ["reviewer"], action: "Add the team rules…" }), finding("other")] });
+  b.agentHint.mockResolvedValue({});
+  await show();
+  fireEvent.click(screen.getByRole("button", { name: "Add the team rules…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send to reviewer" }));
+  await flush();
+  expect(document.body.textContent).toContain("found 2 improvements; 1 is applied. Each applies");
+  screen.getByText("Sent");
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  expect(document.body.textContent).not.toContain("can be undone");
+});
+
+test("a team checked again after the improvements says none is left", async () => {
+  b.teamBringIn.mockResolvedValue({ team: "shop", agents: 2 });
+  await show();
+  fireEvent.click(screen.getByRole("button", { name: "Review" }));
+  b.teamImprove.mockResolvedValue({ team: "shop", found: false, in_place: [], findings: [] });
+  fireEvent.click(screen.getByRole("button", { name: "Bring 2 agents in" }));
+  await flush();
+  screen.getByRole("dialog", { name: "No improvements to suggest for shop" });
+  screen.getByText("Checked after applying improvements.");
 });

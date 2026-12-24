@@ -4,6 +4,8 @@ import type { Snapshot } from "./bridge";
 import { b } from "./test/bridgeMock";
 
 const snap = vi.hoisted(() => ({ current: null as Snapshot | null, report: null as ((s: Snapshot) => void) | null }));
+const leave = vi.hoisted(() => ({ hold: false, held: null as (() => void) | null, to: null as object | null })); // the question has its own tests
+vi.mock("./AgentDetail", () => ({ leaveDetails: (to: object, go: () => void) => { leave.to = to; if (leave.hold) leave.held = go; else go(); } }));
 vi.mock("./FirstRun", async () => {
   const { useEffect } = await import("react");
   return {
@@ -19,7 +21,7 @@ vi.mock("./FirstRun", async () => {
 vi.mock("./Window", () => ({
   default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onAddTasks, onOtherApps, onHelp, onMerged, onDiscarded }: {
     team: string | null; opening: string | null; cutOff: { team: string }[]; onCutOffStarted: (t: string) => void; open: { role: string | null; view: string | null } | null; boardKey: number;
-    onNewTeam: () => void; onNewTask: () => void; onAddTasks: (d: object[]) => void; onOtherApps: () => void; onHelp?: () => void; onMerged: (m: object) => void; onDiscarded: (t: string, r?: object) => void;
+    onNewTeam: () => void; onNewTask: () => void; onAddTasks: (d: object[]) => void; onOtherApps: () => void; onHelp?: () => void; onMerged: (m: object, of: string) => void; onDiscarded: (t: string, r: object | undefined, of: string) => void;
   }) => (
     <div>
       <span>window for {team ?? "none"}</span>{opening && <span>opening {opening}</span>}<span>read {boardKey}</span>{open?.role && <span>selected {open.role}</span>}
@@ -30,11 +32,12 @@ vi.mock("./Window", () => ({
       <button type="button" onClick={onOtherApps}>other apps</button>
       <button type="button" onClick={onHelp}>help getting started</button>
       <button type="button" onClick={() => onAddTasks([{ finding: 1, title: "Fix: sign-in", notes: "", by: "b", confirmedBy: null }])}>add finding task</button>
-      <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: null, undo: "u1", undo_until: new Date(new Date().setHours(38, 32, 0, 0)).toISOString() })}>merge</button>
-      <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: "Couldn't clean up its copy: locked", undo: "u2" })}>merge, archive fails</button>
-      <button type="button" onClick={() => onMerged({ role: "tester", base: "main", problem: null, undo: "u3", committed: ["retry.py"] })}>merge, edits committed</button>
-      <button type="button" onClick={() => onDiscarded("Discarded builder-1's work.")}>discard</button>
-      <button type="button" onClick={() => onDiscarded("Discarded builder-1’s work. Undo stays in Activity until tomorrow, 14:32.", { role: "builder-1", problem: null, undo: "a7" })}>discard, undo kept</button>
+      <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: null, undo: "u1", undo_until: new Date(new Date().setHours(38, 32, 0, 0)).toISOString() }, team ?? "")}>merge</button>
+      <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: "Couldn't clean up its copy: locked", undo: "u2" }, team ?? "")}>merge, archive fails</button>
+      <button type="button" onClick={() => onMerged({ role: "tester", base: "main", problem: null, undo: "u3", committed: ["retry.py"] }, team ?? "")}>merge, edits committed</button>
+      <button type="button" onClick={() => onDiscarded("Discarded builder-1's work.", undefined, team ?? "")}>discard</button>
+      <button type="button" onClick={() => onDiscarded("Discarded builder-1’s work. Undo stays in Activity until tomorrow, 14:32.", { role: "builder-1", problem: null, undo: "a7" }, team ?? "")}>discard, undo kept</button>
+      <button type="button" onClick={() => onMerged({ role: "writer", base: "main", problem: null, undo: "u9", committed: ["a.md"] }, "stopped-team")}>merge a stopped team's work</button>
     </div>
   ),
 }));
@@ -1265,4 +1268,34 @@ test("Help › Getting started closes Settings, which would cover its card, and 
   act(() => newTeamAsked());
   help();
   expect(screen.getByText("new team screen")).toBeInTheDocument();
+});
+
+test("an undo acts on the team whose work it was, not on the one shown", async () => {
+  b.reviewUndo.mockResolvedValue({ role: "writer", base: "main", clashes: [{ file: "a.md", lines: [[3, 4]] }] });
+  b.reviewShowLine.mockResolvedValue({});
+  await openReview();
+  fireEvent.click(screen.getByRole("button", { name: "merge a stopped team's work" }));
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Show the lines" }));
+  await act(async () => {});
+  expect(b.reviewShowLine).toHaveBeenCalledWith("stopped-team", "a.md", 3);
+});
+
+test("a merge refused after its review was left is said here, until it is closed", async () => {
+  await openReview();
+  act(() => { window.dispatchEvent(new CustomEvent("assieme-merge-refused", { detail: "`tester` was not merged. main has moved on." })); });
+  expect(screen.getByTestId("notice").textContent).toBe("tester was not merged. main has moved on.");
+});
+
+test("a notification waits for the answer about unsaved changes", async () => {
+  await openReview();
+  leave.hold = true;
+  onTestFinished(() => { leave.hold = false; leave.held = null; });
+  act(() => opened({ team: "alpha", role: "a", view: null }));
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
+  expect(leave.to).toEqual({ team: "alpha", role: "a", review: false });
+  act(() => leave.held!());
+  expect(screen.getByText("window for alpha")).toBeInTheDocument();
+  expect(screen.getByText("selected a")).toBeInTheDocument();
 });

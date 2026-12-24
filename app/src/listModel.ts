@@ -126,7 +126,8 @@ export const agentFinished = (m: ListModel, role: string) => finishedRows(m.done
 export const teamFinished = (m: ListModel) => !m.stopped && !m.starting && !m.failed && !m.needs.length && !m.working.length && finishedRows(m.done).length > 0;
 
 export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Starting[], fixedRecently: Record<string, string>,
-  now: Date = new Date(), findings: TeamFinding[] = [], narrow = false, cut?: CutOffTeam): ListModel {
+  now: Date = new Date(), findings: TeamFinding[] = [], narrow = false, cut?: CutOffTeam,
+  /** When this window merged an agent's work: role → "HH:MM". */ merged: Record<string, string> = {}): ListModel {
   const openFindings = findings.filter(isOpen);
   /** A finished agent's part in the open findings: what it found, else what it confirmed. */
   const findingsLine = (role: string) => {
@@ -203,7 +204,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
       // a stopped agent of a running team stays, seated, so it can be started again (bug 18); outside agents can't be
       const n = review.get(p.role) ?? null; // its commits still wait for review after it stops
       if (!map.stopped && p.reachable !== false) {
-        const r = n ? reviewRow(p.role, n) : { line: "Stopped" };
+        const r = n ? reviewRow(p.role, n) : { line: merged[p.role] ? `Merged at ${merged[p.role]}` : "Stopped" };
         done.push(row(p.role, "done", r.line, n ? "ink" : "mute", "done", { ...r, pose: "exited", review: n || null }));
       }
       continue;

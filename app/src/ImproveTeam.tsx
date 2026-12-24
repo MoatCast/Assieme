@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { agentHint, fieldOf, listTeams, setSetting, teamBringIn, teamImprove, type Finding, type FoundAgent, type Improvement, type Settings, type TeamListing } from "./bridge";
 import { CheckRow, Key, Sheet, StatusMark, TextAction } from "./ui";
+import { guessSeat } from "./band";
+import Musician from "./Musician";
 import { names } from "./StopTeamSheet";
 import "./ImproveTeam.css";
 import { agentsCount, andList, errorText } from "./format";
@@ -84,7 +86,7 @@ function SendRules({ team, f, told, onTold, onClose, onSent }: {
       title={<>{who.length > 1 ? "Some agents don’t have the team rules" : "An agent doesn’t have the team rules"}
         <span className="improve-sub"><code>{andList(who)}</code> in <code>{team}</code> started outside Assieme and {who.length > 1 ? "don’t" : "doesn’t"} have the team rules.</span></>}
       actions={<>
-        <TextAction size="sm" className="improve-left" onClick={onClose}>Hide</TextAction>
+        <TextAction onClick={onClose}>Not now</TextAction>
         <Key onClick={() => void navigator.clipboard.writeText(f.copy!).then(() => setCopied(true))}>{copied ? "Copied" : "Copy the rules"}</Key>
         {who.length > 0 && <Key kind="primary" disabled={busy} onClick={() => void send()}>{who.length === 1 ? `Send to ${who[0]}` : `Send to ${who.length} agents`}</Key>}
       </>}>
@@ -146,23 +148,29 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
     else if (f.restart) setBringing(f);
     else setOpen((o) => (o.includes(f.id) ? o.filter((x) => x !== f.id) : [...o, f.id]));
   };
+  const [again, setAgain] = useState(false); // checked after an improvement, and none is left
   const done = (fs: Finding[], how: string) => {
+    void teamImprove(got!.team).then((r) => { if (!r.findings.length) { setGot(r); setAgain(true); } }, () => {}); // the rows stay as they are
     setHandled((h) => ({ ...h, ...Object.fromEntries(fs.map((f) => [f.id, how])) }));
     setBringing(null);
     setRules(null);
   };
 
+  const applied = got?.findings.filter((f) => handled[f.id]).length ?? 0;
+  const rolesOf = (t: string) => agents.filter((a) => a.group === t).map((a) => a.name);
   const err = error && <p className="improve-error" role="alert">{error}</p>;
   const named = (t: string) => <code>{t}</code>;
 
   if (teams && !team)
     return teams.length ? (
-      <Sheet title="Choose a team" onClose={onClose} size="sm" actions={<TextAction onClick={onClose}>Cancel</TextAction>}>
+      <Sheet title="Choose a team" onClose={onClose} size="md" close actions={<TextAction onClick={onClose}>Cancel</TextAction>}>
         <p>Teams started outside Assieme can be checked for ways to improve their setup.</p>
         <div className="improve-teams">
           {teams.map((t) => (
             <div className="improve-team" key={t.name}>
-              <span className="grow"><b>{t.name}</b><small>{agentsCount(t.agents)}</small></span>
+              <span className="grow"><b>{t.name}</b><span className="improve-band">
+                {rolesOf(t.name).map((r) => <span key={r} className="improve-face"><Musician instrument={guessSeat(r).musician} role={r} state="idle" noDot /></span>)}
+                <small>{agentsCount(t.agents)}</small></span></span>
               <Key size="sm" onClick={() => check(t.name)}>Check this team</Key>
             </div>
           ))}
@@ -176,7 +184,7 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
         {err}
       </Sheet>
     ) : (
-      <Sheet title="Choose a team" onClose={onClose} size="sm" actions={<Key kind="primary" onClick={onClose}>Done</Key>}>
+      <Sheet title="Choose a team" onClose={onClose} size="md" close actions={<Key kind="primary" onClick={onClose}>Done</Key>}>
         <p>No teams started outside Assieme are running on this Mac. A team appears here while its agents are running.</p>
       </Sheet>
     );
@@ -193,6 +201,7 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
     return (
       <Sheet title={<>No improvements to suggest for {named(got.team)}</>} onClose={onClose} size="sm" actions={<Key kind="primary" onClick={onClose}>Done</Key>}>
         <div className="improve-head">
+          {again && <p className="mute">Checked after applying improvements.</p>}
           <p>This team already matches the recommended setup.</p>
         </div>
         <InPlace items={got.in_place} />
@@ -207,7 +216,7 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
         </>}>
         <div className="improve-head">
           <p className="mute">{named(got.team)} was started outside Assieme.</p>
-          <p>Assieme compared your running team with the recommended setup and found {got.findings.length === 1 ? "1 improvement" : `${got.findings.length} improvements`}. Each applies at the agent’s next task, never mid-work.</p>
+          <p>Assieme compared your running team with the recommended setup and found {got.findings.length === 1 ? "1 improvement" : `${got.findings.length} improvements`}{applied > 0 && `; ${applied} ${applied === 1 ? "is" : "are"} applied`}. Each applies at the agent’s next task unless its row says otherwise.</p>
         </div>
         <div className="improve-list">
           {got.findings.filter((f) => !hidden.includes(f.id)).map((f) => (
@@ -236,7 +245,7 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
       </Sheet>
       {bringing && ( // the whole team comes in, so no other row may bring it in again
         <BringIn team={got.team} agents={teams?.find((t) => t.name === got.team)?.agents ?? bringing.to.length}
-          roles={agents.filter((a) => a.group === got.team).map((a) => a.name)}
+          roles={rolesOf(got.team)}
           onKeep={() => setBringing(null)} onBrought={() => done(got.findings.filter((f) => f.restart), "Brought in")} />
       )}
       {rules && <SendRules team={got.team} f={rules} told={told[rules.id] ?? []} onTold={(roles) => setTold((t) => ({ ...t, [rules.id]: roles }))}

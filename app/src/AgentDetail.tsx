@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { agentDetail, agentSetRole, agentTools, improveBrief, setupStatus, teamMap, teamPresets, type AgentDetail as Detail,
+import { useCallback, useEffect, useRef, useState } from "react";
+import { agentDetail, agentSetRole, agentTools, improveBrief, onWindowClose, setupStatus, teamMap, teamPresets, windowDestroy, type AgentDetail as Detail,
   type AgentKind, type AgentTools, type Level, type MapNode, type RoleChange, type RoleDraft, type SetupStatus,
   type ToolChoice } from "./bridge";
 import AgentKindPicker from "./AgentKindPicker";
@@ -109,10 +109,21 @@ function InstructionsSheet({ role, project, asker, onDone, onClose }: {
   );
 }
 
+/** The open agent details, while they hold changes that aren't saved. */
+let unsavedAt: { team: string; role: string; ask: (go: () => void) => void } | null = null;
+/** `go` opens another place, such as from a notification: at once, or after "Discard" where that would drop unsaved changes. */
+export function leaveDetails(to: { team: string; role: string | null; review: boolean }, go: () => void) {
+  const stays = !!unsavedAt && to.team === unsavedAt.team && (!to.role || (to.role === unsavedAt.role && !to.review));
+  if (unsavedAt && !stays) unsavedAt.ask(go);
+  else go();
+}
+
 /** Paper "Agent details": everything that can be changed about one agent, kept as a draft until Save. */
-export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChanged }: {
+export default function AgentDetail({ team, role, alone = false, pollMs = 5000, onClose, onChanged }: {
   team: string;
   role: string;
+  /** In the agent's own window, whose ⌘W and close button ask too. */
+  alone?: boolean;
   pollMs?: number;
   onClose: () => void;
   onChanged: () => void;
@@ -217,16 +228,34 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
       if (draft.musician) forgetBand(team);
       onChanged();
       onClose();
+      next.current?.();
     } catch (e) {
       setError(errorText(e));
+      next.current = null;
       sending.current = false;
       setSaving(false);
     }
   };
 
+  const next = useRef<(() => void) | null>(null); // where the person goes on to, after Discard or the Save on its way
+  const ask = useCallback((go: () => void) => {
+    next.current = go;
+    if (!sending.current) setLeaving(true);
+  }, []);
+  useEffect(() => {
+    if (!dirty) return;
+    const mine = unsavedAt = { team, role, ask };
+    const off = alone ? onWindowClose(() => ask(() => void windowDestroy())) : null;
+    return () => {
+      if (unsavedAt === mine) unsavedAt = null;
+      void off?.then((f) => f());
+    };
+  }, [dirty, team, role, alone, ask]);
+
   /** Cancel, × and Escape all leave through here. */
   const leave = () => {
     if (sending.current) return; // while Save is on its way the panel stays, so a refusal is seen
+    next.current = null;
     if (dirty) setLeaving(true);
     else onClose();
   };
@@ -397,7 +426,7 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
       {installing && <InstallSheet agent={installing} start="install" status={setup.status} onClose={() => setInstalling(null)} />}
       {leaving && (
         <Sheet title={<>Discard your changes to <code>{role}</code>?</>} onClose={() => setLeaving(false)} actions={<>
-          <Key onClick={onClose}>Discard</Key>
+          <Key onClick={() => { onClose(); next.current?.(); }}>Discard</Key>
           <Key kind="primary" onClick={() => setLeaving(false)}>Keep editing</Key>
         </>}>
           <p>{unsaved(draft)}</p>

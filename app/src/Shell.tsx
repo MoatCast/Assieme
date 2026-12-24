@@ -5,10 +5,11 @@ import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder,
 import { useMenuReorder } from "./useMenuReorder";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
+import { leaveDetails } from "./AgentDetail";
 import ConnectMachine from "./ConnectMachine";
 import { Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote, Notice, StatusMark, TextAction, withCode } from "./ui";
 import { UpdateNotice, UpdatedNotice } from "./UpdateNotice";
-import { UndoClashSheet, undoneText } from "./useMerge";
+import { onLateRefusal, UndoClashSheet, undoneText } from "./useMerge";
 import { useUpdateState } from "./updates";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
@@ -21,7 +22,7 @@ import StopTeamSheet, { assiemeTeams, StopAllSheet } from "./StopTeamSheet";
 import TeamBrief from "./TeamBrief";
 import Window from "./Window";
 import { tickStep } from "./GettingStarted";
-import type { OpenLink } from "./useWindowSelection";
+import type { OpenLink, Undone } from "./useWindowSelection";
 import "./Shell.css";
 import { agentsCount, andList, clock, errorText, plural } from "./format";
 import { usePoll } from "./usePoll";
@@ -131,9 +132,11 @@ export default function Shell() {
   const onSnapshot = useCallback((s: Snapshot) => { setSnap(s); setAwaiting(false); }, []);
   const [merged, setMerged] = useState<(MergeResult & { team: string }) | null>(null);
   const [clash, setClash] = useState<{ team: string; role: string; clashes: Clash[] } | null>(null); // an undo that newer edits stopped
-  const [undone, setUndone] = useState<{ role: string; nonce: number } | null>(null);
-  const [discarded, setDiscarded] = useState<{ text: string; role: string; undo: string } | null>(null);
+  const [undone, setUndone] = useState<Undone | null>(null);
+  const [discarded, setDiscarded] = useState<{ text: string; team: string; role: string; undo: string } | null>(null);
   const [notice, setNotice] = useState("");
+  const [refused, setRefused] = useState(""); // a merge that was refused after the person left its review
+  useEffect(() => onLateRefusal(setRefused), []);
   const [left, setLeft] = useState<{ team: string; run?: RecentTeam } | null>(null); // the team just stopped while another runs
   const [draft, setDraft] = useState<TeamDraft | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -204,17 +207,21 @@ export default function Shell() {
   // Findings belong to their team: the panel filled in from them doesn't follow the window to another one.
   useEffect(() => setCards((c) => (c?.away || c?.drafts.some((d) => d.finding !== undefined) ? null : c)), [team]);
 
+  /** Another place, from outside the window: the team switches, and the window then selects the agent, or opens its review in the
+   *  panel. Settings closes first, as it would cover the question about unsaved changes. */
+  const goTo = (t: string, role: string | null, review: boolean) => {
+    setSettings(false);
+    leaveDetails({ team: t, role, review: review && !!role }, () => {
+      setPicked(t);
+      setOpen({ team: t, role, view: review && role ? "review" : null, nonce: Date.now() });
+      setTab("window");
+    });
+  };
   useEffect(() => {
     const asked = onOpenSettings((section) => openSettings(section));
     const newTeam = onNewTeam(() => { setSettings(false); setCreating(true); });
     const palette = onPalette(() => setPaletteKey((n) => n + 1));
-    const stop = onOpen(({ team: t, role, view }) => {
-      setPicked(t);
-      setSettings(false);
-      // The team switches; the window then selects the agent, or opens its review in the panel (Review Focus 5).
-      setOpen({ team: t, role, view: view === "review" && role ? "review" : null, nonce: Date.now() });
-      setTab("window");
-    });
+    const stop = onOpen(({ team: t, role, view }) => goTo(t, role, view === "review"));
     void Promise.all([stop, asked, newTeam]).then(() => pageReady()).catch(() => {});
     return () => { void stop.then((off) => off()); void asked.then((off) => off()); void newTeam.then((off) => off()); void palette.then((off) => off()); };
   }, []);
@@ -278,7 +285,7 @@ export default function Shell() {
       const r = await run();
       if (r?.clashes?.length) return setClash({ team: of, role, clashes: r.clashes }); // the merge still stands
       setNotice(undoneText(role, r?.kept));
-      setUndone((u) => ({ role, nonce: (u?.nonce ?? 0) + 1 }));
+      setUndone((u) => ({ team: of, role, nonce: (u?.nonce ?? 0) + 1 }));
     } catch (e) {
       setNotice(errorText(e));
     }
@@ -287,9 +294,9 @@ export default function Shell() {
     setMerged(null);
     void bringBack(m.role, m.team, () => reviewUndo(m.undo));
   };
-  const undoDiscard = (d: { role: string; undo: string }) => {
+  const undoDiscard = (d: { team: string; role: string; undo: string }) => {
     setDiscarded(null);
-    void bringBack(d.role, team ?? "", () => activityUndo(d.undo));
+    void bringBack(d.role, d.team, () => activityUndo(d.undo));
   };
 
   /** Paper "After stopping checkout-service": the window moves to a team that keeps running and says what stopped. With none, it
@@ -487,7 +494,7 @@ export default function Shell() {
           <Window team={team} opening={opening} cutOff={team ? cutOff.filter((t) => t.live) : cutOff} onCutOffStarted={startedTeam} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
             onNewTeam={() => setCreating(true)} onNewTask={() => setCards({ drafts: [] })} onAddTasks={(drafts) => setCards({ drafts })}
             onOtherApps={() => openSettings("apps")}
-            onMerged={(m) => { setNotice(""); setMerged({ ...m, team: team ?? "" }); void tickStep("review"); }} onDiscarded={(text, r) => { setNotice(""); setDiscarded(r?.undo ? { text, role: r.role, undo: r.undo } : null); if (!r?.undo) setNotice(text); }} undone={undone}
+            onMerged={(m, of) => { setNotice(""); setMerged({ ...m, team: of }); void tickStep("review"); }} onDiscarded={(text, r, of) => { setNotice(""); setDiscarded(r?.undo ? { text, team: of, role: r.role, undo: r.undo } : null); if (!r?.undo) setNotice(text); }} undone={undone}
             onOpenFixes={() => openSettings("fixes")}
             onSettings={() => openSettings()}
             onHelp={() => setSettings(false)}
@@ -520,6 +527,7 @@ export default function Shell() {
           Notifications are off, so Assieme can’t tell you when an agent needs you.
         </Notice>
       )}
+      {refused && <Notice key={refused} ms={0} state="failed" onDone={() => setRefused("")}>{withCode(refused)}</Notice>}
       {notice && <Notice key={notice} ms={8000} onDone={() => setNotice("")}>{withCode(notice)}</Notice>}
       {clash && <UndoClashSheet {...clash} onClose={() => setClash(null)} />}
       {creating && (
@@ -551,12 +559,7 @@ export default function Shell() {
       )}
       {settings && (
         <Settings key={settingsAt.asked} team={team} section={settingsAt.section} onClose={() => setSettings(false)}
-          onOpenTeam={(t, role) => {
-            setSettings(false);
-            setPicked(t);
-            setOpen({ team: t, role, view: role ? "review" : null, nonce: Date.now() });
-            setTab("window");
-          }} />
+          onOpenTeam={(t, role) => goTo(t, role, true)} />
       )}
     </div>
   );

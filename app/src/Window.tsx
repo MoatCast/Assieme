@@ -20,11 +20,12 @@ import { listModel, teamFinished, type ListModel } from "./listModel";
 import { useMarks } from "./marks";
 import { useTeamMap } from "./useTeamMap";
 import { useWindowKeys } from "./useWindowKeys";
-import { rows, useWindowSelection, type OpenLink } from "./useWindowSelection";
+import { rows, useWindowSelection, type OpenLink, type Undone } from "./useWindowSelection";
 import GettingStarted, { tickStep } from "./GettingStarted";
 import "./Window.css";
 import "./WindowPanels.css";
-import { dayKey, errorText, plural } from "./format";
+import type { Past } from "./FinishedCard";
+import { clock, dayKey, errorText, plural } from "./format";
 
 const FIXED_SHOWS_MIN = 10;
 
@@ -98,11 +99,11 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   paletteKey?: number;
   onNewTeam: () => void;
   onNewTask: () => void;
-  /** A merge from the panel's review: the app-wide notice with Undo. */
-  onMerged: (m: MergeResult) => void;
+  /** A merge from the panel's review: the app-wide notice with Undo. `of`: whose work it was, also with no team shown. */
+  onMerged: (m: MergeResult, of: string) => void;
   /** A merge was undone (bug 59): its agent's change is back to review. */
-  undone?: { role: string; nonce: number } | null;
-  onDiscarded: (text: string, result?: DiscardResult) => void;
+  undone?: Undone | null;
+  onDiscarded: (text: string, result: DiscardResult | undefined, of: string) => void;
   /** Settings › Fixes, from Team overview's one-time notice. */
   onOpenFixes?: () => void;
   /** ⌘, and the palette's Settings. */
@@ -139,6 +140,15 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   // about a task removed on the Findings page: held here, so it stays while the person goes elsewhere
   const [notice, setNotice] = useState<ReactNode>(null);
 
+  // Paper "Merge order": what this window merged, and what Next left for later, in the order they were passed.
+  const [passed, setPassed] = useState<{ team: string; role: string; merged?: string }[]>([]);
+  const pass = (team: string, role: string, merged?: string) => setPassed((all) => {
+    const i = all.findIndex((p) => p.team === team && p.role === role);
+    return i < 0 ? [...all, { team, role, merged }] : all.map((p, j) => (j === i ? { ...p, merged } : p));
+  });
+  const unpass = (team: string, role: string) => setPassed((all) => all.filter((p) => p.team !== team || p.role !== role));
+  const mergedAt = Object.fromEntries(passed.filter((p) => p.team === team && p.merged).map((p) => [p.role, p.merged!]));
+
   const findings = useFindings(team ?? "");
   const now = new Date();
   const recent = map ? fixedRecently(map, dismissed, now) : {};
@@ -154,10 +164,24 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
     return agents.length ? { ...kept!, agents } : offered;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offered, runs.join(" "), team]);
-  const model = useMemo(() => map && listModel(map, waiting, starting, recent, new Date(), findings?.findings, !!narrow, cut),
+  const model = useMemo(() => map && listModel(map, waiting, starting, recent, new Date(), findings?.findings, !!narrow, cut, mergedAt),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [map, waiting, starting, JSON.stringify(recent), findings, narrow, cut]);
+    [map, waiting, starting, JSON.stringify(recent), findings, narrow, cut, passed, team]);
   const { sel, select: show, reviewing, review: onReview, closeReview, showMerged } = useWindowSelection({ model, team, open, waiting, undone, refresh });
+  useEffect(() => { if (undone) unpass(undone.team ?? team ?? "", undone.role); }, [undone]); // eslint-disable-line react-hooks/exhaustive-deps -- once an undo
+  const merged = (m: MergeResult, of: string) => {
+    showMerged(m, of);
+    pass(of, m.role, clock(new Date()));
+    onMerged(m, of);
+    refresh();
+  };
+  // Merged work that waits again, after an undo or more work, is a change like the others; work left for later is until it goes.
+  const past = passed.flatMap((p): Past[] => {
+    if (p.team !== team || !p.merged !== !!model?.order.some((s) => s.roles.includes(p.role))) return [];
+    const tests = waiting.find((w) => w.team === team && w.role === p.role)?.tests;
+    const why = tests?.state !== "bad" ? "" : tests.failed ? `: ${plural(tests.failed, "test")} failed` : ": tests failed";
+    return [{ role: p.role, text: p.merged ? `Merged at ${p.merged}` : `Left for later${why}` }];
+  });
 
   const select = (s: Selection) => {
     if (!team) return;
@@ -220,18 +244,18 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   const actions: PaletteAction[] = [
     ...(team ? [{ label: "Go to what needs you", key: "⌘J", run: nextNeeds }] : []),
     ...(team && onAddAgent && !map?.stopped ? [{ label: "Add a builder to this team", run: onAddAgent }] : []),
-    { label: "New team", key: "⌘N", run: onNewTeam },
+    { label: "New team…", key: "⌘N", run: onNewTeam },
     ...(toReview ? [{ label: "Review changes", key: "⌘⌥R", run: reviewNow }] : []),
     ...(sendHeld ? [{ label: "Send held messages", key: "⌘⇧M", run: sendHeld }] : []),
     ...(mark ? [{ label: isMarked ? `Remove the mark from ${selectedRole}` : `Mark ${selectedRole} for follow-up`, key: "⌘⇧L", run: mark }] : []),
-    ...(team && onStopTeam && !map?.stopped ? [{ label: "Stop team…", key: "⌘.", run: onStopTeam }] : []),
+    ...(team && onStopTeam && !map?.stopped ? [{ label: `Stop \`${team}\`…`, run: onStopTeam }] : []),
     ...(team ? VIEWS.map((v) => ({ label: v.label, key: v.key, run: () => goView(v.view) })) : []),
     { label: "Settings", key: "⌘,", run: onSettings },
   ];
-  // Answers: each open question's options, "planner: 1 Behind a flag".
+  // Answers: each open question, then its options, "planner: 1 Behind a flag".
   const options: PaletteAction[] = (map?.panes ?? []).filter((p) => p.state === "asking" && p.fix).flatMap((p) =>
     p.fix!.buttons.filter((b) => b.kind === "answer" || b.kind === "menu").map((b, i) => ({
-      label: `${p.role}: ${i + 1} ${b.label}`,
+      label: `\`${p.role}\`: ${i + 1} ${b.label}`, asks: `\`${p.role}\` asks: ${p.fix!.text}`,
       run: () => {
         goAgent(p.role);
         void paneAct({ team: team!, role: p.role, fix: p.fix!.id, button: b.id }).then((r) => {
@@ -250,8 +274,8 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   const reviewPanel = reviewing && (
     <Review key={`${reviewing.team}/${reviewing.role}`} team={reviewing.team} role={reviewing.role}
       from={sel?.kind === "agent" ? sel.role : reviewing.role} onBack={closeReview}
-      onMerged={(m) => { showMerged(m); onMerged(m); refresh(); }}
-      onDiscarded={(text, result) => { closeReview(); onDiscarded(text, result); refresh(); }} />
+      onMerged={(m) => merged(m, reviewing.team)}
+      onDiscarded={(text, result) => { closeReview(); unpass(reviewing.team, reviewing.role); onDiscarded(text, result, reviewing.team); refresh(); }} />
   );
 
   const offer = <CutOff teams={cutOff.filter((t) => t !== offered)} full={!team} onStarted={onCutOffStarted} />;
@@ -300,13 +324,13 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   const startingNow = model.starting;
   const finished = teamFinished(model);
   const openFindings = findings?.findings.filter(isOpen).length ?? 0;
-  // a finished team's own task, its first card, is no longer open work
-  const openTasks = (map.open_tasks ?? 0) - (finished && map.own_task_open ? 1 : 0);
+  // the team's own task, its first card, is what the whole team does, not one of the Board's
+  const openTasks = (map.open_tasks ?? 0) - (map.own_task_open ? 1 : 0);
   const views: Record<View, string> = {
-    // "No problems yet" only while nobody needs you, or it contradicts the list beside it
-    overview: model.failed ? "Not started" : startingNow ? "Starting" : watchOnly ? "Watching only" : fixed && !(finished && openFindings) ? `${fixed} fixed today` : openFindings ? plural(openFindings, "finding") : model.needs.length ? "" : "No problems yet",
-    terminals: model.failed ? "None running" : startingNow ? `${map.nodes.length} starting` : watchOnly ? "0 in Assieme" : live ? `${live} running` : "",
-    board: openTasks ? plural(openTasks, "open task") : startingNow ? "No tasks yet" : "No open tasks",
+    overview: model.failed ? "Not started" : startingNow ? "Starting" : watchOnly ? "Watching only" : openFindings ? plural(openFindings, "finding")
+      : fixed ? `${fixed} fixed today` : findings && !findings.findings.length ? "No findings yet" : "",
+    terminals: model.failed ? "None running" : startingNow ? `${map.nodes.length} starting` : watchOnly ? "0 in Assieme" : live ? `${live} ${finished ? "open" : "running"}` : "None running",
+    board: openTasks ? plural(openTasks, "open task") : "No open tasks",
     activity: lastActivity(map.last_at, map.last_day),
   };
   const tokensToday = map.spend && (map.budget?.allowed ?? map.budget?.limit) ? { used: map.spend.tokens, limit: map.budget!.allowed ?? map.budget!.limit } : null;
@@ -331,7 +355,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
         <WindowPanel team={team} map={map} model={model} sel={sel} waiting={waiting} starting={starting} answeredAt={answeredAt} offline={offline}
           failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} full={full} setFull={setFull}
           answers={answers} onAnswer={onAnswer} delivery={delivery} boardKey={boardKey} marks={marks} refresh={refresh} onSelect={select} onReview={onReview}
-          onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => { showMerged(m); onMerged(m); refresh(); }}
+          onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => merged(m, team)} past={past} onPass={(role) => pass(team, role)}
           findings={findings} cut={cut} narrow={!!narrow} onAddTasks={onAddTasks} onOtherApps={onOtherApps} onMessage={message} focusTell={told ? telling.nonce : undefined} onRemoved={setNotice} />
       </div>
       {notice}

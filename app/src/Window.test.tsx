@@ -251,6 +251,18 @@ test("the palette's Answers send an open question's option with one Return", asy
   expect(screen.getByTestId("panel-agent").textContent).toBe("planner");
 });
 
+test("the palette says what an agent asks, and names the team to stop without a shortcut", async () => {
+  b.teamMap.mockResolvedValue(ASKING);
+  const onStopTeam = vi.fn();
+  render(<Window team="shop" starting={[]} open={null} onNewTeam={vi.fn()} onNewTask={vi.fn()} onMerged={vi.fn()} onDiscarded={vi.fn()} onStopTeam={onStopTeam} pollMs={100000} />);
+  await flush();
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  expect([...document.querySelectorAll(".palette-asks")].map((e) => e.textContent)).toEqual(["planner asks: Flag or main?", "builder-4 asks: Go?"]);
+  const texts = screen.getAllByRole("option").map((o) => o.textContent);
+  expect(texts).toContain("New team…⌘N");
+  expect(texts).toContain("Stop shop…");
+});
+
 test("⌘⌥1–4 open the views", async () => {
   await show(ASKING);
   fireEvent.keyDown(window, { key: "¡", code: "Digit3", metaKey: true, altKey: true });
@@ -394,7 +406,7 @@ test("Review opens in the panel; Back returns to the agent; a merge closes it", 
   expect(screen.getByTestId("panel-agent").textContent).toContain("tester");
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   fireEvent.click(screen.getByRole("button", { name: "merge" }));
-  expect(props.onMerged).toHaveBeenCalled();
+  expect(props.onMerged).toHaveBeenCalledWith(expect.objectContaining({ role: "tester" }), "shop");
   expect(screen.queryByTestId("panel-review")).toBeNull();
 });
 
@@ -858,6 +870,7 @@ test("a whole team that didn't start: the card says why, Choose the folder… se
   b.pickFolder.mockResolvedValue("/Users/me/code/checkout");
   b.teamSetProject.mockResolvedValue({ team: "shop" });
   b.teamStartAgain.mockResolvedValue({ team: "shop" });
+  b.teamTask.mockResolvedValue({ task: "Find security problems in the sign-in code" });
   render(<Window team="shop" starting={[start]} open={null} onNewTeam={vi.fn()} onNewTask={vi.fn()} onMerged={vi.fn()} onDiscarded={vi.fn()} pollMs={100000} />);
   await flush();
   expect(screen.getAllByText("Not started")).toHaveLength(2); // the group, and the overview view's count
@@ -867,6 +880,11 @@ test("a whole team that didn't start: the card says why, Choose the folder… se
   expect(within(card).getByText("The project folder isn’t there.")).toBeInTheDocument();
   expect(within(card).getByText(/^~\/code\/checkout-service was moved, renamed/)).toBeInTheDocument();
   expect(screen.getByRole("list", { name: "What Assieme did" }).querySelectorAll(".ui-mark")).toHaveLength(3);
+  expect(screen.getByRole("heading", { level: 2, name: "Find security problems in the sign-in code" })).toBeInTheDocument();
+  expect(screen.getByText("2 agents, not started")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "+ New instruction" })).toBeDisabled();
+  expect(screen.getByRole("heading", { name: "What Assieme did" })).toBeInTheDocument();
+  expect([...screen.getByRole("list", { name: "What Assieme did" }).querySelectorAll("time")].map((t) => t.textContent)).toEqual(["14:30", "14:30", "14:30"]);
   expect(within(card).getByRole("button", { name: "Choose the folder…" }).className).toContain("primary");
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Choose the folder…" })); });
   expect(b.teamSetProject).toHaveBeenCalledWith("shop", "/Users/me/code/checkout");
@@ -914,11 +932,20 @@ test("a finished team: findings in the list and in Team overview's count, and it
   expect(viewCount("Board")).toBe("No open tasks");
 });
 
-test("without open findings Team overview's count stays the fixes, and a running team keeps its task", async () => {
+test("without open findings Team overview's count is the fixes, and the team's own task never counts on the Board", async () => {
   b.findingsList.mockResolvedValue({ findings: [], files_changed: false });
   await show(MAP({ ...FINISHED, panes: [pane("builder"), pane("reviewer", { state: "idle" })] }));
   expect(viewCount("Team overview")).toBe("2 fixed today");
-  expect(viewCount("Board")).toBe("1 open task");
+  expect(viewCount("Board")).toBe("No open tasks");
+});
+
+test("the counts beside the views before there is anything to count, and once the team has finished", async () => {
+  b.findingsList.mockResolvedValue({ findings: [], files_changed: false });
+  const asking = await show(MAP({ panes: [pane("planner", { state: "asking", since_s: 60, fix: Q("Go?") }), pane("builder")], open_tasks: 3, own_task_open: true }));
+  expect(["Team overview", "All terminals", "Board"].map(viewCount)).toEqual(["No findings yet", "2 running", "2 open tasks"]);
+  asking.unmount();
+  await show(FINISHED);
+  expect(viewCount("All terminals")).toBe("2 open");
 });
 
 test("a team at work again after its task is done has no open tasks, not none yet", async () => {
@@ -1059,14 +1086,14 @@ test("a finished agent's View findings opens Findings", async () => {
   expect(screen.getByRole("heading", { level: 2, name: "4 findings" })).toBeInTheDocument();
 });
 
-test("a team at work: Team overview's count is its open findings, unless Assieme fixed problems today", async () => {
+test("a team at work: Team overview's count is its open findings, also when Assieme fixed problems today", async () => {
   b.findingsList.mockResolvedValue({ findings: FOUR, files_changed: false });
   const panes = [pane("builder"), pane("reviewer", { state: "idle" })];
   const { unmount } = await show(MAP({ panes }));
   expect(viewCount("Team overview")).toBe("4 findings");
   unmount();
   await show(MAP({ panes, fixes_today: { fixed: 2, checking: 0 } }));
-  expect(viewCount("Team overview")).toBe("2 fixed today");
+  expect(viewCount("Team overview")).toBe("4 findings");
 });
 
 test("a team whose data can't be read says why instead of opening without end", async () => {
@@ -1143,4 +1170,71 @@ test("an answer given on Team overview shows as sent, with Undo, in the agent's 
   await flush();
   expect(document.querySelector(".overview-card")).toBeNull(); // and the other way round
   expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+});
+
+/** Three finished agents whose work waits, with the real agent panel, so the merge order can be read. */
+const waitsFor = (...roles: string[]) => roles.map((role) => ({ team: "shop", project: "/p", role, branch: role, ahead: 1,
+  tests: { state: role === "docs" ? "bad" : "ok", failed: role === "docs" ? 2 : 0 } }));
+async function queueOf(...roles: string[]) {
+  real.on = true;
+  b.reviewWaiting.mockResolvedValue(waitsFor(...roles));
+  b.agentWork.mockResolvedValue({ task: null, part: null, summary: null, finished_at: "14:24" });
+  b.getSettings.mockResolvedValue({ fixes: {} });
+  b.teamTask.mockResolvedValue({ task: null });
+  b.teamTimeline.mockResolvedValue({ roles: [], handovers: [] });
+  const shown = await show(MAP({ panes: ["tester", "docs", "api"].map((r) => pane(r, { state: "idle" })) }));
+  fireEvent.click(screen.getByRole("button", { name: "Review in order ›" }));
+  await flush();
+  return shown;
+}
+const queueRows = () => [...document.querySelectorAll(".queue-one, .queue-set .queue-role")].map((e) => e.textContent);
+const inPanel = () => document.querySelector(".queue-role[aria-current], [aria-current='step']")?.textContent;
+
+test("the merge order keeps what Next left for later, with its failed tests, and what was merged", async () => {
+  const { rerender, props } = await queueOf("tester", "docs", "api");
+  const at = async (role: string) => { while (!inPanel()?.includes(role)) { fireEvent.click(screen.getByRole("button", { name: "Next ›" })); await flush(); } };
+  await at("docs");
+  fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
+  await flush();
+  expect(queueRows().find((r) => r!.includes("docs"))).toContain("Left for later: 2 tests failed");
+  // the one now open is merged from its review: it stays in the order, with the time
+  const open = inPanel()!.includes("api") ? "api" : "tester";
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  await flush();
+  b.reviewWaiting.mockResolvedValue(waitsFor(...["tester", "docs", "api"].filter((r) => r !== open)));
+  fireEvent.click(screen.getByRole("button", { name: "merge" }));
+  await flush();
+  rerender(<Window {...props} pollMs={100001} />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: /^docs,/ }));
+  await flush();
+  expect(queueRows().find((r) => r!.includes(open))).toMatch(/Merged at \d\d:\d\d/);
+  // undone: it waits again, in its place, with no word about the merge
+  b.reviewWaiting.mockResolvedValue(waitsFor("tester", "docs", "api"));
+  rerender(<Window {...props} pollMs={100002} undone={{ team: "shop", role: open, nonce: 1 }} />);
+  await flush();
+  expect(queueRows().join()).not.toContain("Merged at");
+  expect(queueRows().some((r) => r!.includes(open))).toBe(true);
+});
+
+test("a merge that answers after the person opened another agent leaves that agent open", async () => {
+  b.reviewWaiting.mockResolvedValue([{ team: "shop", project: "/p", role: "tester", branch: "b", ahead: 1 }]);
+  const { props } = await show(MAP({ panes: [pane("tester", { state: "idle" }), pane("docs", { state: "idle" }), pane("api")] }));
+  fireEvent.click(screen.getByRole("button", { name: /^tester,/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const answer = screen.getByRole("button", { name: "merge" });
+  const late = Object.entries(answer).find(([k]) => k.startsWith("__reactProps"))![1] as { onClick: () => void };
+  fireEvent.click(screen.getByRole("button", { name: /^api,/ }));
+  expect(screen.getByTestId("panel-agent").textContent).toBe("api");
+  act(() => late.onClick());
+  expect(props.onMerged).toHaveBeenCalledWith(expect.objectContaining({ role: "tester" }), "shop");
+  expect(screen.getByTestId("panel-agent").textContent).toBe("api");
+});
+
+test("another team's undo leaves what is open here", async () => {
+  const { rerender, props } = await show(QUIET);
+  fireEvent.click(screen.getByRole("button", { name: /^builder-1,/ }));
+  rerender(<Window {...props} undone={{ team: "docs-site", role: "tester", nonce: 1 }} />);
+  await flush();
+  expect(screen.getByTestId("panel-agent").textContent).toBe("builder-1");
 });

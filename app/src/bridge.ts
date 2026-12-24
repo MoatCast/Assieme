@@ -1189,6 +1189,9 @@ export const agentDrag = (team: string, role: string) => invoke<void>("agent_dra
 export const agentDrop = (keep: boolean) => invoke<void>("agent_drop", { keep });
 /** Closes the window this page is in. */
 export const windowClose = () => getCurrentWindow().close();
+/** While this listens, ⌘W and the close button only ask: the window stays until `windowDestroy`. */
+export const onWindowClose = (run: () => void) => mine("tauri://close-requested", () => run());
+export const windowDestroy = () => getCurrentWindow().destroy();
 /** True for the team window used last: an assistant's draft opens there only. */
 export const windowIsCurrent = () => invoke<boolean>("window_is_current");
 /** The menu bar or a notification asks a window to show an agent. */
