@@ -43,6 +43,22 @@ pub(super) fn run(checkout: &str, args: &[&str], env: &[(&str, &OsStr)], input: 
     }
 }
 
+/// Tell git again what is on the disk: `reset --keep`, `reset --merge` and `read-tree -u` refuse a file saved again with
+/// the same content. A lock another git holds for a moment is waited for; the next step tells of any other failure.
+pub(super) fn refresh(checkout: &str) {
+    again(&|| run(checkout, &["update-index", "-q", "--refresh"], &[], vec![], REVIEW_GIT_TIMEOUT).code != 128);
+}
+
+/// Try `f` for up to a second.
+fn again(f: &dyn Fn() -> bool) {
+    for _ in 0..10 {
+        if f() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn names(out: &str) -> impl Iterator<Item = &str> {
     out.split('\0').filter(|f| !f.is_empty())
 }
@@ -239,25 +255,14 @@ pub(super) fn carry(
     // them, and then they would show as edits
     let marks = git(&["ls-files", "-v", "-z"])?;
     // the index as if the edits were committed: git now sees a file changed since then, and refuses to write over it
-    let ready = git(&["read-tree", &mine]).map(|_| {
-        run(checkout, &["update-index", "-q", "--refresh"], &[], vec![], REVIEW_GIT_TIMEOUT); // the next step tells
-    });
+    let ready = git(&["read-tree", &mine]).map(|_| refresh(checkout));
     let moved = ready.and_then(|()| step(&["read-tree", "-m", "-u", &mine, &result], vec![], TESTS_TIMEOUT));
     if let Err(e) = moved {
         let _ = std::fs::copy(&was, Path::new(checkout).join(index.trim()));
         return Err(format!("{e}\nYour edits from before are kept in git as {kept}."));
     }
     point()?;
-    // the branch has moved: from here on a failure only leaves edits staged or hidden files showing. A lock another
-    // git holds for a moment is waited for
-    let again = |f: &dyn Fn() -> bool| {
-        for _ in 0..10 {
-            if f() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    };
+    // the branch has moved: from here on a failure only leaves edits staged or hidden files showing
     again(&|| git(&["reset", "--quiet"]).is_ok());
     let there: HashSet<String> = names(&git(&["ls-files", "-z"]).unwrap_or_default()).map(String::from).collect();
     let hide = |mark: &str, is: fn(char) -> bool| {

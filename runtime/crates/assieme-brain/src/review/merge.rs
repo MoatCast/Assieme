@@ -362,6 +362,7 @@ impl Review {
                 }
                 // a hook that failed or was stopped before the commit leaves the merge's files staged and no MERGE_HEAD;
                 // `reset --merge` clears them, and only a checkout that was clean has none of the person's own to lose
+                refresh(&checkout); // a hook may have saved the merge's files again
                 let cleared = if merging(&checkout) {
                     Some(git(&checkout, &["merge", "--abort"]))
                 } else {
@@ -641,6 +642,7 @@ impl Review {
             let edits = self.can_go_back(checkout, base, &rec.new, back)?;
             can_write(checkout, &rec.new, back).map_err(failed)?;
             // enough while no edited file is in the merge; it changes no file when it refuses
+            refresh(checkout);
             let r = run(checkout, &["reset", "--keep", back], &[], vec![], TESTS_TIMEOUT);
             if !r.ok() {
                 // with other edits now, it stopped while writing: those are not the person's to carry
@@ -772,6 +774,7 @@ impl Review {
                 return Err(err(format!("Its branch is back, but its copy didn't come back: {}", r.err.trim())));
             }
             if let Some(u) = unsaved {
+                refresh(path); // a post-checkout hook may have saved files again
                 // the kept tree into the copy, then the index back to the branch: the edits are unsaved again
                 if !(git(path, &["read-tree", "-m", "-u", u]).ok() && git(path, &["reset", "-q"]).ok()) {
                     return Err(err(format!(
