@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useState } from "react";
-import { activityList, heldSendNow, listTeams, type ActivityRow } from "./bridge";
+import { activityList, heldSendNow, listTeams, reviewRemove, windowOpen, type ActivityRow } from "./bridge";
 import { didText } from "./FixRow";
 import { clock, dayKey, errorText, tokens, upperFirst } from "./format";
 import { UndoButton } from "./UndoButton";
-import { AssiemeBadge, Key, MenuButton, MenuHeading, MenuItem, Segmented, StatusMark, withCode } from "./ui";
+import { AssiemeBadge, Key, MenuButton, MenuHeading, MenuItem, Segmented, Sheet, StatusMark, TextAction, withCode } from "./ui";
 import "./Activity.css";
 import { usePoll } from "./usePoll";
 
@@ -32,11 +32,48 @@ export function untilText(iso: string, now = new Date()) {
 /** The row's second line: why, then how long Undo stays (an answer: until its agent reads it) or why it has ended. */
 function detailOf(r: ActivityRow) {
   if (r.undo_ended) {
-    const revert = r.kind === "merge" ? "Revert it by hand from main." : r.reason;
-    return { text: `${revert} Undo has ended: ${r.undo_ended}`.trim(), note: r.kind === "merge" || r.kind === "discard" };
+    const reason = r.kind === "merge" ? "" : r.reason;
+    return { text: `${reason} Undo has ended: ${r.undo_ended}`.trim(), note: r.kind === "merge" || r.kind === "discard" };
   }
   const left = r.undo_until ? (r.undo && r.undo.label !== "Undo" ? `You can stop it here until ${untilText(r.undo_until)}.` : `Undo until ${untilText(r.undo_until)}.`) : r.undo && r.kind === "answer" && r.agent ? `Undo until ${r.agent} reads it.` : "";
   return { text: [r.reason, left].filter(Boolean).join(" "), note: false };
+}
+
+/** Whose work a merge row names, what it was and the branch it went into, out of its title. */
+function mergeOf(title: string) {
+  const [, role, work, base] = /^You merged (\S+?)['’]s (.+) into (\S+)$/.exec(title) ?? [];
+  return { role, work, base: base ?? "main" };
+}
+
+/** Asks before an agent is started to take a merge out, whose Undo has ended. */
+function RemoveSheet({ row, onClose, onStarted }: { row: ActivityRow; onClose: () => void; onStarted: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const { role, work, base } = mergeOf(row.title);
+  const why = (row.undo_ended ?? "").replace(/\.$/, "");
+  const lead = /later merges? change/.test(why) ? "Later merges changed the same files" : why.replace(/^this /, "This ");
+  const start = async () => {
+    setBusy(true);
+    setProblem("");
+    try {
+      await reviewRemove(row.id!);
+      onStarted();
+    } catch (e) {
+      setProblem(errorText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Sheet title={<>Remove {work && work !== "work" ? work : role ? <><code>{role}</code>’s work</> : "this merge"} from <code>{base}</code>?</>}
+      onClose={() => { if (!busy) onClose(); }}
+      actions={<>
+        <TextAction disabled={busy} onClick={onClose}>Cancel</TextAction>
+        <Key kind="primary" disabled={busy} onClick={() => void start()}>Start an agent to remove it</Key>
+      </>}>
+      <p>{withAgent(lead, why.startsWith(`${base} `) ? base : role ?? null)}, so an agent has to take this change out and keep the later work. It works in its own copy and uses tokens from the team’s daily limit. You review and merge the result.</p>
+      {problem && <p role="alert">{withCode(problem)}</p>}
+    </Sheet>
+  );
 }
 
 /** Assieme's own fixes: the problem as measured → what it did, then the outcome. */
@@ -62,6 +99,16 @@ function Tag({ row }: { row: ActivityRow }) {
 }
 
 function Lines({ row }: { row: ActivityRow }) {
+  if (row.removing)
+    return (
+      <>
+        <span className="activity-title">{withAgent(row.title, row.agent)}</span>
+        <span className="activity-sub activity-removing">
+          <StatusMark state="checking" />
+          <span><code>{row.removing}</code> is removing it in its own copy. You review the result before it reaches <code>{mergeOf(row.title).base}</code>.</span>
+        </span>
+      </>
+    );
   if (!isFix(row)) {
     const { text, note } = detailOf(row);
     return (
@@ -93,6 +140,7 @@ export default function Activity({ team, pollMs = 10000, roles: given }: { team:
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [tick, setTick] = useState(0);
   const [listed, setListed] = useState<string[]>([]);
+  const [removing, setRemoving] = useState<ActivityRow | null>(null); // the merge "Remove it from main…" asks about
 
   useEffect(() => {
     setAgent(null);
@@ -164,7 +212,9 @@ export default function Activity({ team, pollMs = 10000, roles: given }: { team:
                   {r.id && notes[r.id] && <span className="activity-sub activity-note">{withCode(notes[r.id])}</span>}
                 </div>
                 <div className="activity-actions">
-                  {r.held_for && team && <Key size="sm" onClick={() => void sendNow(r)}>Send now</Key>}
+                  {r.held_for && team && <Key size="sm" onClick={() => void sendNow(r)}>Deliver now, keep my text</Key>}
+                  {r.remove && !r.removing && r.id && <TextAction size="sm" onClick={() => setRemoving(r)}>Remove it from {mergeOf(r.title).base}…</TextAction>}
+                  {r.removing && <TextAction size="sm" onClick={() => void windowOpen({ team: r.team ?? team ?? undefined, role: r.removing!, view: "terminals" })}>Open {r.removing} ›</TextAction>}
                   {r.undo && r.id && <UndoButton row={r} onDone={() => setTick((t) => t + 1)} onNote={(text) => note(r, text)} />}
                 </div>
               </div>
@@ -172,6 +222,7 @@ export default function Activity({ team, pollMs = 10000, roles: given }: { team:
           </Fragment>
         ))}
       </div>
+      {removing && <RemoveSheet row={removing} onClose={() => setRemoving(null)} onStarted={() => { setRemoving(null); setTick((t) => t + 1); }} />}
     </div>
   );
 }

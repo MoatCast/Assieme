@@ -100,7 +100,7 @@ test("Assieme's fixes are fix rows, with their outcome as icon and words", async
 test("Send now on a held row sends the held messages and says how many", async () => {
   b.heldSendNow.mockResolvedValue({ sent: 12 });
   await open([row("q", { by: "auto", action: "quiet", agent: "reviewer", held_for: "planner", outcome: "fixed", undo: { label: "Stop" } })]);
-  fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+  fireEvent.click(screen.getByRole("button", { name: "Deliver now, keep my text" }));
   await act(async () => {});
   expect(b.heldSendNow).toHaveBeenCalledWith("shop", "planner");
   expect(screen.getByText("12 held messages sent.")).toBeInTheDocument();
@@ -109,7 +109,7 @@ test("Send now on a held row sends the held messages and says how many", async (
 test("Send now on a held row says what keeps the messages", async () => {
   b.heldSendNow.mockResolvedValue({ sent: 0, at: "14:32", text: null, detail: "Answer `planner`'s question first." });
   await open([row("q", { by: "auto", action: "quiet", agent: "reviewer", held_for: "planner", outcome: "fixed", undo: { label: "Stop" } })]);
-  fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+  fireEvent.click(screen.getByRole("button", { name: "Deliver now, keep my text" }));
   await act(async () => {});
   expect(document.body.textContent).toContain("Answer planner's question first.");
   expect(document.body.textContent).not.toContain("0 held messages");
@@ -118,7 +118,7 @@ test("Send now on a held row says what keeps the messages", async () => {
 test("a refusal that arrives as plain text, as the app's bridge sends it, is shown as it is", async () => {
   b.heldSendNow.mockRejectedValue("no method held.send_now");
   await open([row("1", { action: "quiet", by: "auto", agent: "planner", held_for: "planner" })]);
-  fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+  fireEvent.click(screen.getByRole("button", { name: "Deliver now, keep my text" }));
   await act(async () => {});
   expect(screen.getByText("no method held.send_now")).toBeInTheDocument();
 });
@@ -172,7 +172,7 @@ test("a row whose Undo has ended says why and has no button", async () => {
     row("m", { kind: "merge", reason: "4 files changed.", undo_ended: "2 later merges change the same files." }),
   ]);
   expect(screen.getByText("Saved to the team brief as a decision. Undo has ended: builder-1 read it at 11:41.")).toBeInTheDocument();
-  expect(screen.getByText("Revert it by hand from main. Undo has ended: 2 later merges change the same files.")).toBeInTheDocument();
+  expect(screen.getByText("Undo has ended: 2 later merges change the same files.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
@@ -184,4 +184,70 @@ test("an added agent says how long Stop stays, and the branch of a merge reads a
   expect(screen.getByText("Because 1 You can stop it here until 23:59 today.")).toBeInTheDocument();
   expect([...screen.getByTestId("row-2").querySelectorAll("code")].map((c) => c.textContent)).toEqual(["builder", "main"]);
   expect([...screen.getByTestId("row-3").querySelectorAll("code")].map((c) => c.textContent)).toEqual(["builder"]);
+});
+
+const MERGED = (over: Partial<ActivityRow> = {}) => row("m", { kind: "merge", action: "merge", agent: "tester", team: "shop",
+  title: "You merged tester's “Flaky test cleanup” into main", reason: "Its copy was cleaned up.",
+  undo_ended: "2 later merges change the same files.", remove: true, removing: null, ...over });
+
+test("a merge whose Undo has ended asks first, then an agent removes it and the row follows", async () => {
+  await open([MERGED()]);
+  fireEvent.click(screen.getByRole("button", { name: "Remove it from main…" }));
+  const sheet = screen.getByRole("dialog");
+  expect(sheet.querySelector("h2")!.textContent).toBe("Remove “Flaky test cleanup” from main?");
+  expect(sheet.textContent).toContain("Later merges changed the same files, so an agent has to take this change out and keep the later work. It works in its own copy and uses tokens from the team’s daily limit. You review and merge the result.");
+  expect(b.reviewRemove).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Remove it from main…" }));
+  b.reviewRemove.mockResolvedValue({ role: "builder-4" });
+  b.activityList.mockResolvedValue({ rows: [MERGED({ remove: false, removing: "builder-4" })] });
+  fireEvent.click(screen.getByRole("button", { name: "Start an agent to remove it" }));
+  await act(async () => {});
+  expect(b.reviewRemove).toHaveBeenCalledWith("m");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByTestId("row-m").textContent).toContain("builder-4 is removing it in its own copy. You review the result before it reaches main.");
+  expect(screen.getByTestId("row-m").textContent).not.toContain("Undo has ended");
+  fireEvent.click(screen.getByRole("button", { name: "Open builder-4 ›" }));
+  expect(b.windowOpen).toHaveBeenCalledWith({ team: "shop", role: "builder-4", view: "terminals" });
+});
+
+test("a refused removal stays on the sheet with why, and the sheet names the reason Undo ended", async () => {
+  b.reviewRemove.mockRejectedValue("Your project folder is on `fix-login`, which doesn't have this merge. Switch it to `main`, then try again.");
+  await open([MERGED({ undo_ended: "this merge has already been pushed.", title: "You merged tester's work into main" })]);
+  fireEvent.click(screen.getByRole("button", { name: "Remove it from main…" }));
+  const sheet = screen.getByRole("dialog");
+  expect(sheet.querySelector("h2")!.textContent).toBe("Remove tester’s work from main?");
+  expect(sheet.textContent).toContain("This merge has already been pushed, so an agent has to take this change out");
+  fireEvent.click(screen.getByRole("button", { name: "Start an agent to remove it" }));
+  await act(async () => {});
+  expect(screen.getByRole("alert").textContent).toBe("Your project folder is on fix-login, which doesn't have this merge. Switch it to main, then try again.");
+  expect(screen.getByRole("button", { name: "Start an agent to remove it" })).toBeEnabled();
+});
+
+test("a team that isn’t running gets no removal to start", async () => {
+  await open([MERGED({ remove: false })]);
+  expect(screen.queryByRole("button", { name: /^Remove it from/ })).toBeNull();
+});
+
+test("an Undo that newer edits stop opens the sheet and doesn't say it was undone", async () => {
+  b.activityUndo.mockResolvedValue({ ok: false, detail: "Not undone.", clashes: [{ file: "retry.py", lines: [[41, 48]] }] });
+  b.reviewShowLine.mockResolvedValue({});
+  await open([MERGED({ undo: { label: "Undo" }, undo_ended: null, remove: false })]);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await act(async () => {});
+  screen.getByRole("dialog", { name: "Not undone: your edits change the same lines" });
+  expect(document.body.textContent).not.toContain("Undone.");
+  fireEvent.click(screen.getByRole("button", { name: "Show the lines" }));
+  await act(async () => {});
+  expect(b.reviewShowLine).toHaveBeenCalledWith("shop", "retry.py", 41);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("an undone merge says the work is back, and which edits were kept, as the window does", async () => {
+  b.activityUndo.mockResolvedValue({ ok: true, detail: "", kept: ["retry.py"] });
+  await open([MERGED({ undo: { label: "Undo" }, undo_ended: null, remove: false })]);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await act(async () => {});
+  expect(screen.getByTestId("row-m").textContent).toContain("Undone. tester’s work is back, ready to review. Your edits in retry.py are kept.");
 });

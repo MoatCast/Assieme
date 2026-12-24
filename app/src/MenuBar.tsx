@@ -9,7 +9,7 @@ import { HeldLine } from "./MessageWaiting";
 import Musician from "./Musician";
 import StopTeamSheet, { assiemeTeams, StopAllSheet } from "./StopTeamSheet";
 import { useUpdateState, updateCheck, updateRestart, whatsNewInMain } from "./updates";
-import { Key, MenuDivider, MenuItem, MenuNote, Sheet, StatusMark, TextAction } from "./ui";
+import { Key, MenuDivider, MenuItem, MenuNote, Sheet, StatusMark, TextAction, withCode } from "./ui";
 import "./tokens.css";
 import "./MenuBar.css";
 import { clock, errorText, tokens } from "./format";
@@ -35,6 +35,7 @@ function Item({ team, item, press }: { team: string; item: MenuItemData; press: 
         <Face team={team} role={item.role} state={item.state} />
         <div className="mb-card-body">
           <div className="mb-label"><StatusMark state="needs" /><span><Code>{item.role}</Code> paused{item.since_s !== null && ` at ${clockAgo(item.since_s)}`}</span></div>
+          {item.text && <div>{withCode(item.text)}</div>}
           <div>{buttons.map((b) => <TextAction key={b.id} size="sm" onClick={() => press(team, item, b)}>{b.label}{b.id === "hint" && " ›"}</TextAction>)}</div>
         </div>
       </div>
@@ -62,7 +63,7 @@ function Team({ team, press }: { team: MenuTeam; press: Press }) {
     <>
       <div className="mb-head">
         <Code>{team.name}</Code>
-        <span className="mb-mute mb-grow">{team.where}</span>
+        <span className="mb-mute mb-grow">{team.where !== "This Mac" && team.where}</span>
         <span className="mb-need">{team.need} need{team.need === 1 ? "s" : ""} you</span>
       </div>
       {team.items.map((i) => <Item key={i.role} team={team.name} item={i} press={press} />)}
@@ -72,7 +73,7 @@ function Team({ team, press }: { team: MenuTeam; press: Press }) {
 
 /** A team nobody waits on: a row with its name in code and what it is doing; `where` under it for another machine. */
 function QuietTeam({ team, agents }: { team: MenuTeam; agents: number | undefined }) {
-  const hint = team.review ? `${team.review} to review` : agents !== undefined ? `${agents} agent${agents === 1 ? "" : "s"} working` : "all quiet";
+  const hint = team.review ? `${team.review} change${team.review === 1 ? "" : "s"} to review` : agents !== undefined ? `${agents} agent${agents === 1 ? "" : "s"} working` : "all quiet";
   const away = team.where !== "This Mac";
   return <MenuItem mono hint={hint} detail={away ? `On ${team.where}` : undefined} onSelect={() => void windowOpen({ team: team.name })}>{team.name}</MenuItem>;
 }
@@ -351,8 +352,8 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
           <div className="mb-sent">
             <StatusMark state="done" />
             <div className="mb-grow">
-              <div>Sent to {sent.role}: “{sent.text}”</div>
-              <div className="mb-mute">Undo until {sent.role} reads it</div>
+              <div>Sent to <Code>{sent.role}</Code>: “{sent.text}”</div>
+              <div className="mb-mute">Undo until <Code>{sent.role}</Code> reads it</div>
             </div>
             <TextAction size="sm" onClick={() => void undoSent()}>Undo</TextAction>
           </div>
@@ -366,12 +367,13 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
           <Key size="sm" disabled={starting} onClick={() => void startService()}>Start the service</Key>
         </div>
       )}
+      {off && <MenuNote>Your agents keep running, but no fixes or notifications reach you until it starts.</MenuNote>}
       {needy.map((t) => <Team key={t.name} team={t} press={press} />)}
       {checking.map((r) => (
         <div className="mb-checking" key={r.id ?? r.agent}>
           {r.team && <Face team={r.team} role={r.agent!} state="checking" />}
           <Code>{r.agent}</Code>
-          <span className="mb-assieme"><StatusMark state="checking" /> Assieme is checking</span>
+          <span className="mb-assieme"><StatusMark state="checking" /> Assieme is helping it</span>
         </div>
       ))}
       {topGroup && teamsGroup && <MenuDivider />}

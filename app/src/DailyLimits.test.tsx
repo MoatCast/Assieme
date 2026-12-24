@@ -39,6 +39,11 @@ test("shows plan use, saves \"Tell me at\", and warns when a limit is below toda
   b.budgetWarnAt.mockResolvedValue({});
   render(<DailyLimits team="shop" budget={{ ...BUDGET, limit: 10e6, warn_at: 80 }} onClose={vi.fn()} />);
   await act(async () => {});
+  screen.getByText("The team limit pauses every agent");
+  screen.getByRole("radio", { name: "Pause and ask me" });
+  fireEvent.click(screen.getByRole("radio", { name: "Keep going and tell me" }));
+  expect(screen.queryByText("The team limit pauses every agent")).toBeNull(); // it only tells then
+  fireEvent.click(screen.getByRole("radio", { name: "Pause and ask me" }));
   screen.getByText("Claude plan");
   screen.getByText("72% used");
   screen.getByText("41% used");

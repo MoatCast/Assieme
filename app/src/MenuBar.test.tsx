@@ -59,7 +59,7 @@ test("a team with nobody waiting but changes ready to review says so instead of 
     { name: "docs-site", where: "This Mac", need: 0, items: [], review: 0 }] });
   render(<MenuBar />);
   await flush();
-  expect(screen.getByRole("menuitem", { name: /^flow-demo\s*7 to review$/ })).toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: /^flow-demo\s*7 changes to review$/ })).toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: /^docs-site\s*all quiet$/ })).toBeInTheDocument();
 });
 
@@ -140,6 +140,7 @@ test("no teams, and no service, both still offer the way in", async () => {
   render(<MenuBar />);
   await flush();
   expect(screen.getByText("Assieme’s background service isn’t running.")).toBeInTheDocument();
+  expect(screen.getByText("Your agents keep running, but no fixes or notifications reach you until it starts.")).toBeInTheDocument();
   expect(screen.getByText("Open Assieme")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Start the service" }));
   await flush();
@@ -307,7 +308,8 @@ test("what Assieme is checking, a paused agent and a team on another machine eac
     { role: "builder-1", state: "idle", since_s: 60, text: "", says: "", fix: "f3", buttons: [{ id: "hint", label: "Give it a hint", kind: "reply" }] }] }] });
   render(<MenuBar />);
   await flush();
-  expect(screen.getByText("Assieme is checking")).toBeInTheDocument();
+  expect(screen.getByText("Assieme is helping it")).toBeInTheDocument();
+  expect(screen.queryByText("This Mac")).toBeNull(); // named only for another machine
   expect(screen.getByText("Give it a hint ›")).toBeInTheDocument();
   expect(screen.getByText("Today: 4.2M tokens, Assieme fixed 2 problems")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("menuitem", { name: /^ml-pipeline\s*On gpu-box\s*2 agents working$/ }));
@@ -448,12 +450,14 @@ test("an answer sent from the panel says so and can be undone until the agent re
   await flush();
   fireEvent.click(screen.getByText("Behind a flag"));
   await flush();
-  expect(screen.getByText("Sent to planner: “Behind a flag”")).toBeInTheDocument();
-  expect(screen.getByText("Undo until planner reads it")).toBeInTheDocument();
+  const sent = document.querySelector(".mb-sent")!;
+  expect(sent.textContent).toContain("Sent to planner: “Behind a flag”");
+  expect(sent.textContent).toContain("Undo until planner reads it");
+  expect([...sent.querySelectorAll("code, .mb-code")].map((c) => c.textContent)).toEqual(["planner", "planner"]);
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await flush();
   expect(b.answerUndo).toHaveBeenCalledWith("h1");
-  expect(screen.queryByText("Sent to planner: “Behind a flag”")).toBeNull();
+  expect(document.querySelector(".mb-sent")).toBeNull();
 });
 
 test("a team whose agent doesn’t exit within 10 seconds says so, and Force stop ends it", async () => {
@@ -547,4 +551,14 @@ test("only menu items sit inside a menu: cards, keys and notes stay ordinary con
   expect(menus.length).toBeGreaterThan(0);
   for (const m of menus) expect(m.querySelectorAll("button:not([role^='menuitem'])")).toHaveLength(0);
   expect(screen.getByRole("button", { name: "Turn on" }).closest("[role='menu']")).toBeNull();
+});
+
+test("an agent paused after a failed fix says what still fails above Give it a hint", async () => {
+  b.menuState.mockResolvedValue({ ...STATE, count: 1, teams: [{ name: "checkout-service", where: "gpu-box", need: 1, items: [
+    { role: "builder-3", state: "idle", since_s: 60, text: "`test_retry_backoff` still fails.", says: "", fix: "f3", buttons: [{ id: "hint", label: "Give it a hint", kind: "reply" }] }] }] });
+  render(<MenuBar />);
+  await flush();
+  const card = document.querySelector(".mb-card")!;
+  expect(card.textContent).toContain("test_retry_backoff still fails.Give it a hint ›");
+  expect(screen.getByText("gpu-box")).toBeInTheDocument();
 });

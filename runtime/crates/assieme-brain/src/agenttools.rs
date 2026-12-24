@@ -342,7 +342,11 @@ pub(crate) fn shown(teams: &Path, team_name: &str, role_name: &str, row: Option<
         .into_iter()
         .filter(|(k, _)| ["brief", "level", "rules", "model", "effort"].contains(&k.as_str()))
         .collect();
-    out.extend([("project".to_string(), json!(tm.project)), ("pending".to_string(), json!(pending))]);
+    out.extend([
+        ("project".to_string(), json!(tm.project)),
+        ("owns".to_string(), json!(r.owns)), // read only: set_role doesn't change it
+        ("pending".to_string(), json!(pending)),
+    ]);
     Some(out)
 }
 

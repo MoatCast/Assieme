@@ -264,12 +264,20 @@ fn unreachable(to: Reach, why: &str) -> RpcError {
     RpcError::new("unreachable", format!("cannot reach {target}: {why}"), hint)
 }
 
-/// ssh refused us a login only a person can give (code, password, key).
-fn wants_login(err: &str) -> bool {
+/// What ssh said when it refused us a login only a person can give (code, password, key), from its own words on.
+fn wants_login(err: &str) -> Option<&str> {
     // Too many keys offered (sshd's MaxAuthTries) fails auth the same way; retrying fast gets banned.
-    err.contains("Too many authentication failures")
-        || err.contains("Permission denied")
-            && ["publickey", "keyboard-interactive", "password"].iter().any(|k| err.contains(k))
+    const TOO_MANY: &str = "Too many authentication failures";
+    const DENIED: &str = "Permission denied";
+    let refused = err.contains(TOO_MANY)
+        || err.contains(DENIED) && ["publickey", "keyboard-interactive", "password"].iter().any(|k| err.contains(k));
+    if !refused {
+        return None;
+    }
+    // ssh's verdict comes last: an earlier line may be a key file it couldn't read
+    let line = err.lines().rfind(|l| l.contains(TOO_MANY) || l.contains(DENIED))?;
+    let at = line.find(DENIED).or_else(|| line.find(TOO_MANY))?;
+    Some(line[at..].trim_end())
 }
 
 /// An open pipe to the core there, past its hello.
@@ -340,10 +348,10 @@ pub async fn dial(
                     format!("in a terminal, `{}` offers to copy this asm there", to.add()),
                 ));
             }
-            if wants_login(&err) {
+            if let Some(said) = wants_login(&err) {
                 return Err(RpcError::new(
                     "needs_login",
-                    format!("{target} wants a login typed by a person (a password or a code)"),
+                    format!("{target} wants a login typed by a person (a password or a code): {said}"),
                     format!("run `{}` in a terminal", to.add()),
                 ));
             }
@@ -550,6 +558,15 @@ mod tests {
 
     fn here() -> String {
         format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
+    }
+
+    #[test]
+    fn a_refused_login_keeps_sshs_verdict() {
+        let err = "Load key \"k\": Permission denied\r\ndev@box: Permission denied (publickey,password).\r\n";
+        assert_eq!(wants_login(err), Some("Permission denied (publickey,password)."));
+        let many = "Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures\nDisconnected\n";
+        assert_eq!(wants_login(many), Some("Too many authentication failures"));
+        assert_eq!(wants_login("ssh: connect to host box port 22: Connection refused"), None);
     }
 
     /// A bundle-shaped tree: `Contents/MacOS/assieme-core`, with the Linux x86_64 build beside it when `linux`.
