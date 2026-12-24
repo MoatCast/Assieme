@@ -6,13 +6,12 @@ import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agen
   type ActivityRow, type AgentDetail as Detail, type AgentWork, type CutOffTeam, type HeldAnswer, type Limit, type MergeResult, type Pane, type ReviewWaiting, type SigninOutcome, type WaitFor } from "./bridge";
 import AgentDetail, { Recent } from "./AgentDetail";
 import { AgentPanelMenu } from "./AgentPanelMenu";
-import FinishedCard from "./FinishedCard";
+import FinishedCard, { type ReviewQueue } from "./FinishedCard";
 import { TellField, useUnsent, type Reply, type Sent } from "./FixButtons";
 import { HeldLine, MessageWaiting, type Delivery } from "./MessageWaiting";
 import { NeedsCard, ReturnCard, UsageCard } from "./NeedsCards";
 import FixRow from "./FixRow";
 import { startsOnce } from "./listModel";
-import type { Step } from "./mergeOrder";
 import { kindName } from "./kinds";
 import { host, usePreviews } from "./Preview";
 import Terminal from "./Terminal";
@@ -141,7 +140,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   /** "Deliver now, keep my text", shared with ⌘⇧M. */
   delivery: Delivery;
   /** The team's changes to review in merge order, and how to open another of them. */
-  queue?: { order: Step[]; onSelect: (role: string) => void };
+  queue?: ReviewQueue;
   /** The person's follow-up mark on this agent. */
   mark?: { on: boolean; toggle: () => void };
   /** The narrow window's "Assieme: 1 ›": Activity, where Assieme's work on it is listed. */
@@ -252,7 +251,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     const at = work?.finished_at ?? (pane.since_s != null ? clock(new Date(Date.now() - pane.since_s * 1000)) : null);
     return (
       <FinishedCard team={team} role={role} at={at} ahead={n} tip={review?.tip} summary={work?.summary ?? null}
-        preview={p?.state === "running" ? `Preview running at ${host(p)}` : ""} onReview={() => onReview(team, role)} onMerged={onMerged} queue={queue} onFindings={onFindings}
+        preview={p?.state === "running" ? `Preview running at ${host(p)}` : p?.state === "failed" ? "The preview didn’t start" : ""}
+        tone={p?.state === "failed" ? "note" : "neutral"} onReview={() => onReview(team, role)} onMerged={onMerged} queue={queue} onFindings={onFindings}
         keys={<>
           {!p && n > 0 && <Key disabled={pv.busy} onClick={() => pv.start(team, role)}>Start preview</Key>}
           {p?.state === "running" && <Key onClick={() => p.url && openLink(p.url)}>Open preview</Key>}
