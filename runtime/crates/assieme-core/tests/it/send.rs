@@ -206,6 +206,41 @@ fn a_send_waits_for_the_person_to_send_or_clear_their_draft() {
     }
 }
 
+/// Whether the list says a person's unsent text is in the prompt of `t`; None when it doesn't say.
+fn listed_draft(s: &Session, t: &str) -> Option<bool> {
+    let list = s.connect().call(1, "terminal.list", json!({}));
+    list["result"]["terminals"].as_array().unwrap().iter().find(|r| r["address"] == t).unwrap()["draft"].as_bool()
+}
+
+#[test]
+fn the_list_says_when_a_prompt_holds_unsent_text() {
+    let s = session();
+    let t = s.json(&["run", "--bg", "sh", "-c", BYTES])["address"].as_str().unwrap().to_string();
+    let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
+    assert_eq!(listed_draft(&s, &t), Some(false), "before a key is pressed");
+    for end in [b"\r".as_slice(), b"\x7f\x7f\x7f"] {
+        press(&s, &t, &mut person, b"hey");
+        assert_eq!(listed_draft(&s, &t), Some(true));
+        press(&s, &t, &mut person, end);
+        wait_until(&format!("the prompt free after {end:?}"), || listed_draft(&s, &t) == Some(false));
+    }
+}
+
+/// A message that has just gone in: the agent's hooks have not said yet that it works.
+#[test]
+fn the_list_calls_no_prompt_free_while_a_message_goes_in() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    a.typed(&s, &mut person, b"\r", "sent");
+    assert_eq!(listed_draft(&s, &a.t), Some(true), "the person's Enter");
+    wait_until("the prompt free again", || listed_draft(&s, &a.t) == Some(false));
+    let sender = sending(&s, &[&a.t, "ZZ"]);
+    wait_until("a message seen going in", || listed_draft(&s, &a.t) == Some(true));
+    sender.join().unwrap();
+}
+
 #[test]
 fn planned_restart_keeps_the_draft() {
     let s = session();

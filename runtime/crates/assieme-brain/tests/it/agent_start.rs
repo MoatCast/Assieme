@@ -127,7 +127,7 @@ fn a_refused_key_does_not_stop_a_returning_agent() {
     let tm = load(&k.teams);
     let back =
         team::Back { role: tm.roles[0].clone(), cwd: tm.project.clone(), first: team::First::Say("Carry on.".into()) };
-    let got = team::start_back(&tm, &rt, "1", &[back], &|_| {});
+    let got = team::start_back(&tm, &rt, "1", 0, &[back], &|_| {});
     waits_for_text(&core, &rt, "t-new", &got);
     assert!(team::owes_message(&rt, "t-new"));
 }

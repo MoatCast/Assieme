@@ -28,7 +28,7 @@ fn world() -> World {
     World { _env: env, t, rt }
 }
 
-fn ms() -> i64 {
+pub(crate) fn ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
 
@@ -107,7 +107,7 @@ fn codex_log(logs: &Path, folder: &str, id: &str, source: Value) {
 }
 
 /// The recorded entry, cut off or not.
-fn entry(role: &str) -> Value {
+pub(crate) fn entry(role: &str) -> Value {
     let file = quiet::state_dir().join("conversations.json");
     quiet::read_json(&file, Value::Null)["teams"]["shop"]["roles"][role].clone()
 }
@@ -228,7 +228,7 @@ fn a_look_that_began_earlier_changes_no_returned_agent() {
 fn a_look_during_a_bring_back_leaves_the_agent_cut() {
     let w = world();
     w.cut("a", "a", &[dead("lead", "t1", "server_stop")]);
-    let guard = comeback::bringing("shop", &["lead".into()]);
+    let guard = comeback::bringing("shop", &["lead".into()]).unwrap();
     w.look("a", &[alive("lead", "t9")]);
     w.look("a", &[dead("lead", "t9", "exited")]);
     let run = comeback::run_of("shop").unwrap();
@@ -423,7 +423,7 @@ fn view(address: &str, state: &str) -> Value {
 }
 
 /// The lead paused by a fix, with one message held for it, and by a daily limit.
-fn pause_lead(since: i64) {
+pub(crate) fn pause_lead(since: i64) {
     let notes = json!([{"from": "builder", "text": "Ready for review"}]);
     let fix = json!({"at": quiet::stamp(at(since)), "of": "n1", "address": "t1", "stopped": true, "notes": notes,
                      "measured": {}, "reason": "nudge"});
@@ -566,7 +566,7 @@ const THREE: &str = "[[role]]\nname = \"lead\"\nagent = \"claude\"\njob = \"lead
                      [[role]]\nname = \"builder\"\nagent = \"claude\"\njob = \"builds\"\nparent = \"lead\"\n\n\
                      [[role]]\nname = \"codexer\"\nagent = \"codex\"\njob = \"builds\"\nparent = \"lead\"\n";
 
-fn three() -> Kit {
+pub(crate) fn three() -> Kit {
     kit_with(THREE, &[("lead", "Lead."), ("builder", "Build."), ("codexer", "Build.")], &["claude", "codex", "gemini"])
 }
 
@@ -588,13 +588,13 @@ fn say(text: &str) -> First {
 }
 
 /// Every `terminal.run`'s arguments, as one line each.
-fn started(core: &testkit::FakeCore) -> Vec<String> {
+pub(crate) fn started(core: &testkit::FakeCore) -> Vec<String> {
     let words =
         |p: &Value| p["argv"].as_array().unwrap().iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
     core.calls("terminal.run").iter().map(words).collect()
 }
 
-fn soon(what: &str, ready: impl FnMut() -> bool) {
+pub(crate) fn soon(what: &str, ready: impl FnMut() -> bool) {
     testkit::wait_until(what, Duration::from_secs(20), ready);
 }
 
@@ -612,7 +612,7 @@ fn each_agent_resumes_by_its_own_id() {
     own_addresses(&core);
     let tm = load(&k.teams);
     let backs = [back(&tm, "lead", Some("id-1"), First::Quiet), back(&tm, "codexer", Some("id-2"), First::Quiet)];
-    let got = team::start_back(&tm, &rt, "77", &backs, &|_| {});
+    let got = team::start_back(&tm, &rt, "77", 0, &backs, &|_| {});
     assert!(got.iter().all(|s| s.state == "running"), "{got:?}");
     let argv = started(&core);
     assert!(argv[0].contains("--resume id-1") && !argv[0].contains("--continue"), "{}", argv[0]);
@@ -635,7 +635,7 @@ fn messages_go_only_after_every_agent_has_started() {
         back(&tm, "codexer", Some("id-3"), say("Carry on, codexer.")),
     ];
     // the brain's loop runs meanwhile, and one agent takes its time
-    team::start_back(&tm, &rt, "77", &backs, &|s| {
+    team::start_back(&tm, &rt, "77", 0, &backs, &|s| {
         team::rearm();
         std::thread::sleep(Duration::from_secs(if s.role == "lead" { 4 } else { 0 }));
     });
@@ -657,7 +657,7 @@ fn a_message_waits_behind_a_prompt_that_is_the_persons() {
     let (core, rt) = core(&k, vec![], "");
     core.answer("terminal.read", json!({"text": REVIEW}));
     let tm = load(&k.teams);
-    let got = team::start_back(&tm, &rt, "77", &[back(&tm, "codexer", Some("id-3"), say("Carry on."))], &|_| {});
+    let got = team::start_back(&tm, &rt, "77", 0, &[back(&tm, "codexer", Some("id-3"), say("Carry on."))], &|_| {});
     assert_eq!(got[0].state, "needs-you");
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(texts_to(&core, "t-new"), Vec::<String>::new());
@@ -673,7 +673,7 @@ fn a_waiting_agent_behind_a_prompt_gets_no_brief() {
     let (core, rt) = core(&k, vec![], "");
     core.answer("terminal.read", json!({"text": REVIEW}));
     let tm = load(&k.teams);
-    team::start_back(&tm, &rt, "77", &[back(&tm, "codexer", Some("id-3"), First::Quiet)], &|_| {});
+    team::start_back(&tm, &rt, "77", 0, &[back(&tm, "codexer", Some("id-3"), First::Quiet)], &|_| {});
     assert_eq!(team::pending_brief(&rt, "t-new"), None, "its brief would be sent once the prompt is answered");
 }
 
@@ -695,7 +695,7 @@ fn one_agent_that_fails_does_not_stop_the_others() {
     let tm = load(&k.teams);
     let backs = ["lead", "builder", "codexer"].map(|r| back(&tm, r, Some("id"), First::Quiet));
     let seen = std::cell::RefCell::new(vec![]);
-    let got = team::start_back(&tm, &rt, "77", &backs, &|s| seen.borrow_mut().push(s.state.clone()));
+    let got = team::start_back(&tm, &rt, "77", 0, &backs, &|s| seen.borrow_mut().push(s.state.clone()));
     assert_eq!(got.iter().map(|s| s.state.as_str()).collect::<Vec<_>>(), ["running", "failed", "running"]);
     assert_eq!(*seen.borrow(), ["running", "failed", "running"]);
 }
@@ -708,7 +708,7 @@ fn unsaved_changes_are_kept_and_the_brief_sent_for_a_fresh_start() {
     let copy = back(&tm, "builder", None, First::Quiet).cwd;
     std::fs::write(Path::new(&copy).join("half-done.txt"), "work\n").unwrap();
     let first = First::Brief(Some("Look at the copy first.".into()));
-    team::start_back(&tm, &rt, "77", &[back(&tm, "builder", None, first)], &|_| {});
+    team::start_back(&tm, &rt, "77", 0, &[back(&tm, "builder", None, first)], &|_| {});
     soon("its brief", || !texts_to(&core, "t-new").is_empty());
     let brief = texts_to(&core, "t-new").join("\n");
     assert!(brief.contains("Your assieme tools") && brief.contains("Look at the copy first."), "{brief}");
@@ -777,17 +777,17 @@ fn a_missing_read_only_copy_is_made_again() {
 }
 
 /// Where the agents' own logs are, as the brain looks for them.
-fn logs(k: &Kit) -> (PathBuf, PathBuf) {
+pub(crate) fn logs(k: &Kit) -> (PathBuf, PathBuf) {
     (k.t.home().join(".claude/projects"), k.t.home().join(".codex/sessions"))
 }
 
 /// The folder of one agent's copy, made when it isn't there.
-fn copy_of(k: &Kit, role: &str) -> String {
+pub(crate) fn copy_of(k: &Kit, role: &str) -> String {
     back(&load(&k.teams), role, None, First::Quiet).cwd
 }
 
 /// One look at `rows` in boot `boot`, as listed at `at`, its live agents in the states given.
-fn look_in(k: &Kit, rt: &Runtime, at: i64, boot: &str, rows: &[Value], states: &[(&str, &str)]) {
+pub(crate) fn look_in(k: &Kit, rt: &Runtime, at: i64, boot: &str, rows: &[Value], states: &[(&str, &str)]) {
     let pane = |r: &Value| {
         let l = &r["labels"];
         let state = states.iter().find(|(role, _)| l["assieme.role"] == *role).map_or("idle", |s| s.1);
@@ -821,8 +821,8 @@ fn end_all(rows: &[Value]) -> Vec<Value> {
     rows.iter().map(end).collect()
 }
 
-/// The team cut off by a Mac restart: its agents as (role, state), each in conversation `id-<role>`, with its log.
-fn cut_team(k: &Kit, rt: &Runtime, agents: &[(&str, &str)]) {
+/// The team as it runs: its agents as (role, state), each in conversation `id-<role>`, with its log.
+fn run_team(k: &Kit, rt: &Runtime, agents: &[(&str, &str)]) -> Vec<Value> {
     let (claude, codex) = logs(k);
     let rows: Vec<Value> =
         agents.iter().map(|(r, _)| in_copy(k, r, &format!("t-old-{r}"), &format!("id-{r}"))).collect();
@@ -835,12 +835,55 @@ fn cut_team(k: &Kit, rt: &Runtime, agents: &[(&str, &str)]) {
         }
     }
     look_in(k, rt, ms(), "a", &rows, agents);
+    rows
+}
+
+/// [`run_team`], cut off by a Mac restart.
+fn cut_team(k: &Kit, rt: &Runtime, agents: &[(&str, &str)]) {
+    let rows = run_team(k, rt, agents);
     comeback::forget_look();
     look_in(k, rt, ms(), "b", &end_all(&rows), &[]);
     assert_eq!(comeback::run_of("shop").unwrap().cause, Some(Cause::MacRestart));
 }
 
-fn starter(k: &Kit, rt: &Runtime) -> Starter {
+/// The rows as the core lists them once Assieme has stopped them.
+fn killed(rows: &[Value]) -> Vec<Value> {
+    let end = |r: &Value| {
+        let mut r = r.clone();
+        (r["state"], r["reason"]) = (json!("finished"), json!("killed"));
+        r
+    };
+    rows.iter().map(end).collect()
+}
+
+/// [`run_team`], which the core lists as running.
+pub(crate) fn listed_team(k: &Kit, core: &testkit::FakeCore, rt: &Runtime, agents: &[(&str, &str)]) -> Vec<Value> {
+    let rows = run_team(k, rt, agents);
+    core.answer("terminal.list", json!({ "terminals": rows }));
+    rows
+}
+
+/// The team, stopped by hand: its rows as listed from then on, after two looks at them.
+fn stopped_team(k: &Kit, core: &testkit::FakeCore, rt: &Runtime, agents: &[(&str, &str)]) -> Vec<Value> {
+    let gone = killed(&listed_team(k, core, rt, agents));
+    assert_eq!(team::stop(rt, "shop").unwrap(), agents.len());
+    core.answer("terminal.list", json!({ "terminals": gone }));
+    look_in(k, rt, ms() + 1, "a", &gone, &[]);
+    look_in(k, rt, ms() + 2, "a", &gone, &[]);
+    gone
+}
+
+pub(crate) fn brain_of(k: &Kit, rt: &Runtime) -> assieme_brain::teammap::Brain {
+    use std::sync::Arc;
+    let (claude, codex) = logs(k);
+    let answers = Arc::new(assieme_brain::answers::Answers::new());
+    assieme_brain::teammap::Brain::new(claude, codex, rt.clone(), Arc::new(starter(k, rt)), answers)
+}
+
+const STOPPED: &str = "You were stopped by the person while you were working. Carry on from where you were. If you were \
+                       waiting for an answer, ask again.";
+
+pub(crate) fn starter(k: &Kit, rt: &Runtime) -> Starter {
     Starter::new(rt.clone(), k.teams.clone(), Box::new(BTreeSet::new))
 }
 
@@ -852,12 +895,12 @@ fn offered(s: &Starter, role: &str) -> Value {
 }
 
 /// The brain's own folder of teams is this kit's.
-fn own_teams(k: &Kit) {
+pub(crate) fn own_teams(k: &Kit) {
     std::fs::create_dir_all(quiet::state_dir()).unwrap();
     std::os::unix::fs::symlink(&k.teams, quiet::state_dir().join("teams")).unwrap();
 }
 
-fn no_message_waits() {
+pub(crate) fn no_message_waits() {
     soon("the messages", || {
         quiet::read_json(&quiet::state_dir().join("briefs/.pending/pending.json"), json!({})) == json!({})
     });
@@ -944,7 +987,7 @@ fn an_agent_that_ends_right_after_its_return_gets_a_row() {
     (short["state"], short["reason"]) = (json!("finished"), json!("exited"));
     look_in(&k, &rt, ms() + 1, "b", &[short], &[]);
     let text = "lead ended right after it returned: No conversation found with session ID: id-lead";
-    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "fresh": true}));
+    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "why": "start", "fresh": true}));
     assert_eq!(s.records(), Vec::<Value>::new(), "the offer shows it, not the start");
     assert_eq!(brought_back(), Vec::<Value>::new());
 }
@@ -963,7 +1006,7 @@ fn a_look_while_an_agent_returns_keeps_its_row_when_it_then_ends() {
     core.answer("terminal.get", json!({"state": "finished"}));
     agent_start::wait_done(&s);
     let text = "lead ended right after it returned: No conversation found with session ID: id-lead";
-    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "fresh": true}));
+    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "why": "start", "fresh": true}));
 }
 
 #[test]
@@ -1078,6 +1121,8 @@ fn stopping_a_partly_returned_team_withdraws_its_offer() {
     core.answer("terminal.list", json!({"terminals": [in_copy(&k, "lead", "t-new", "id-lead")]}));
     team::stop(&rt, "shop").unwrap();
     assert!(s.cut_off().is_empty());
+    let run = comeback::run_of("shop").unwrap();
+    assert!(run.roles.len() == 2 && run.roles.values().all(|e| e.cut.as_deref() == Some("stopped")), "{run:?}");
 }
 
 #[test]
@@ -1108,7 +1153,11 @@ fn a_copy_on_another_branch_is_its_own_row_and_the_rest_return() {
     s.bring_back("shop").unwrap();
     agent_start::wait_done(&s);
     let text = "builder's copy is on the branch mine. Switch it back to assieme/shop/builder, then try again.";
-    assert_eq!(offered(&s, "builder")["problem"], json!({"text": text, "fresh": false}));
+    let to = |now: &str| json!({"now": now, "own": "assieme/shop/builder", "commits": 0});
+    assert_eq!(
+        offered(&s, "builder")["problem"],
+        json!({"text": text, "why": "branch", "fresh": false, "switch": to("mine")})
+    );
     assert_eq!((started(&core).len(), &s.cut_off()[0]["live"]), (1, &json!(1)));
     assert!(brought_back()[0].to_string().contains("Back: lead. Not back: builder."), "{:?}", brought_back());
 
@@ -1116,6 +1165,7 @@ fn a_copy_on_another_branch_is_its_own_row_and_the_rest_return() {
     s.bring_back("shop").unwrap();
     let text = "builder's copy is on no branch. Switch it back to assieme/shop/builder, then try again.";
     assert_eq!(offered(&s, "builder")["problem"]["text"], text);
+    assert_eq!(offered(&s, "builder")["problem"]["switch"], to(""));
     assert_eq!(started(&core).len(), 1);
 
     git(&copy, &["switch", "-q", "assieme/shop/builder"]);
@@ -1139,7 +1189,7 @@ fn an_unknown_conversation_never_starts_a_new_one() {
     let s = starter(&k, &rt);
     s.bring_back("shop").unwrap();
     let text = "lead can't go back to its conversation: it was not found.";
-    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "fresh": true}));
+    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "why": "conversation", "fresh": true}));
     assert!(started(&core).is_empty() && s.records().is_empty());
 }
 
@@ -1154,7 +1204,7 @@ fn an_agent_without_a_known_conversation_says_so() {
     let s = starter(&k, &rt);
     s.bring_back("shop").unwrap();
     let text = "lead can't go back to its conversation: Assieme doesn't know which one it was.";
-    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "fresh": true}));
+    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "why": "conversation", "fresh": true}));
     assert!(started(&core).is_empty());
 }
 
@@ -1189,7 +1239,7 @@ fn start_it_fresh_after_the_copy_is_gone() {
     let s = starter(&k, &rt);
     s.bring_back("shop").unwrap();
     let text = "builder's copy of the project is gone.";
-    assert_eq!(offered(&s, "builder")["problem"], json!({"text": text, "fresh": true}));
+    assert_eq!(offered(&s, "builder")["problem"], json!({"text": text, "why": "copy", "fresh": true}));
     assert!(!copy.exists() && started(&core).is_empty(), "made again without a click");
     s.start_fresh("shop", "builder").unwrap();
     agent_start::wait_done(&s);
@@ -1289,6 +1339,7 @@ fn leaving_it_stopped_moves_the_team_to_recent_teams() {
     leave(json!({"team": "shop"}));
     assert!(starter.cut_off().is_empty());
     assert_eq!(brain.recent()["teams"][0]["name"], "shop");
+    assert_eq!(brain.recent()["teams"][0]["bring_back"], true);
     leave(json!({"team": "shop"})); // no offer: no error
 }
 
@@ -1321,4 +1372,563 @@ fn an_agent_taken_out_of_the_team_is_withdrawn() {
     agent_start::wait_done(&s);
     assert_eq!(started(&core).len(), 1);
     assert!(s.cut_off().is_empty());
+}
+
+#[test]
+fn a_stopped_team_keeps_its_conversations_and_is_not_offered() {
+    let k = three();
+    own_teams(&k);
+    let (core, rt) = core(&k, vec![], "");
+    let mut rows = run_team(&k, &rt, &[]);
+    for role in ["lead", "builder"] {
+        let mut r = in_copy(&k, role, &format!("t-old-{role}"), &format!("id-{role}"));
+        r["created_ms"] = json!(ms() - 600_000);
+        rows.push(r);
+    }
+    look_in(&k, &rt, ms(), "a", &rows, &[("lead", "asking")]);
+    core.answer("terminal.list", json!({ "terminals": rows }));
+    for team in ["shop", "shop", "other"] {
+        let team = Some(team);
+        assieme_brain::live::record(assieme_brain::live::Record {
+            action: "quiet",
+            team,
+            by: "assieme",
+            ..Default::default()
+        });
+    }
+    let brain = brain_of(&k, &rt);
+    assert_eq!(brain.stop("shop", false).unwrap(), json!({"stopped": 2, "running": []}));
+    let mut gone = killed(&rows);
+    gone.iter_mut().for_each(|r| r["status_ms"] = json!(ms() + 1000));
+    core.answer("terminal.list", json!({ "terminals": gone }));
+    look_in(&k, &rt, ms() + 1, "a", &gone, &[]);
+    look_in(&k, &rt, ms() + 2, "a", &gone, &[]);
+
+    let s = starter(&k, &rt);
+    assert_eq!(s.cut_off(), Vec::<Value>::new());
+    let run = comeback::run_of("shop").unwrap();
+    assert_eq!((run.roles.len(), run.cause), (2, None), "a stop by hand is no crash");
+    assert_eq!(run.roles["lead"].session.as_deref(), Some("id-lead"));
+    let recent = brain.recent()["teams"][0].clone();
+    assert_eq!((&recent["bring_back"], &recent["asks"], &recent["fixed"]), (&json!(true), &json!(["lead"]), &json!(2)));
+
+    // also once the brain has started again, after a restart of the Mac
+    comeback::forget_look();
+    look_in(&k, &rt, ms() + 3, "b", &[], &[]);
+    look_in(&k, &rt, ms() + 4, "b", &[], &[]);
+    assert_eq!((s.cut_off(), comeback::run_of("shop").unwrap().roles.len()), (vec![], 2));
+}
+
+#[test]
+fn a_team_without_a_record_cannot_be_brought_back() {
+    let k = three();
+    own_teams(&k);
+    let (_core, rt) = core(&k, vec![], "");
+    let recent = brain_of(&k, &rt).recent()["teams"][0].clone();
+    assert_eq!((&recent["bring_back"], &recent["asks"], &recent["fixed"]), (&json!(false), &json!([]), &json!(0)));
+}
+
+#[test]
+fn bringing_a_stopped_team_back_resumes_each_conversation() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    own_addresses(&core);
+    stopped_team(&k, &core, &rt, &[("lead", "asking"), ("builder", "idle"), ("codexer", "idle")]);
+    let s = starter(&k, &rt);
+    assert_eq!(s.bring_back("shop").unwrap(), json!({"team": "shop"}));
+    agent_start::wait_done(&s);
+    no_message_waits();
+    let argv = started(&core);
+    assert_eq!(argv.len(), 3, "{argv:?}");
+    for id in ["--resume id-lead", "--resume id-builder", "resume id-codexer"] {
+        assert!(argv.iter().any(|a| a.contains(id)), "{id}: {argv:?}");
+    }
+    let sent = core.calls("terminal.send");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let text = sent[0]["text"].as_str().unwrap();
+    assert!(sent[0]["terminal"] == "t-new-1" && text == STOPPED, "{sent:?}");
+    assert!(comeback::run_of("shop").is_none());
+    let rows = brought_back();
+    assert_eq!((rows.len(), &rows[0]["title"]), (1, &json!("You brought shop back")));
+}
+
+#[test]
+fn one_stopped_agent_returns_alone() {
+    let k = three();
+    own_teams(&k);
+    let (core, rt) = core(&k, vec![], "");
+    let rows = listed_team(&k, &core, &rt, &[("lead", "working"), ("builder", "idle"), ("codexer", "idle")]);
+    let brain = brain_of(&k, &rt);
+    for (i, role) in ["lead", "builder"].into_iter().enumerate() {
+        brain.stop_agent("shop", role).unwrap();
+        let now = [killed(&rows[..=i]), rows[i + 1..].to_vec()].concat();
+        core.answer("terminal.list", json!({ "terminals": now }));
+    }
+    let panes = brain.map("shop").unwrap()["panes"].as_array().unwrap().clone();
+    let can = |role: &str| panes.iter().find(|p| p["role"] == role).unwrap()["can_return"].clone();
+    assert_eq!((can("lead"), can("codexer")), (json!(true), Value::Null));
+
+    let s = starter(&k, &rt);
+    s.return_to("shop", Some("lead"), false).unwrap();
+    agent_start::wait_done(&s);
+    no_message_waits();
+    let argv = started(&core);
+    assert!(argv.len() == 1 && argv[0].contains("--resume id-lead"), "{argv:?}");
+    assert_eq!(core.calls("terminal.run")[0]["labels"][team::RUN], "77", "it joins its team's run");
+    assert_eq!(core.calls("terminal.kill"), [json!({"terminal": "t-old-lead"}), json!({"terminal": "t-old-builder"})]);
+    assert_eq!((&entry("builder")["cut"], &entry("codexer")["address"]), (&json!("stopped"), &json!("t-old-codexer")));
+    assert_eq!(brought_back()[0]["title"], "You brought lead back");
+}
+
+#[test]
+fn an_agent_stopped_by_hand_stays_out_of_a_restart_offer() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    own_addresses(&core);
+    let rows = run_team(&k, &rt, &[("lead", "working"), ("builder", "idle"), ("codexer", "idle")]);
+    rt.stop("t-old-lead").unwrap();
+    comeback::forget_look();
+    look_in(&k, &rt, ms(), "b", &[killed(&rows[..1]), end_all(&rows[1..])].concat(), &[]);
+    let s = starter(&k, &rt);
+    let offer = s.cut_off()[0].clone();
+    let names: Vec<&str> = offer["agents"].as_array().unwrap().iter().map(|a| a["role"].as_str().unwrap()).collect();
+    assert_eq!(
+        (names, &offer["cause"], &offer["live"]),
+        (vec!["builder", "codexer"], &json!("mac_restart"), &json!(0))
+    );
+    s.bring_back("shop").unwrap();
+    agent_start::wait_done(&s);
+    assert_eq!(started(&core).len(), 2);
+    assert_eq!(entry("lead")["cut"], "stopped");
+    assert!(s.cut_off().is_empty());
+}
+
+#[test]
+fn messages_to_a_stopped_agent_do_not_wait_for_it() {
+    let w = world();
+    let _core = testkit::FakeCore::start(&w.t.0.join("core.sock"), [("terminal.kill", json!({}))].into());
+    let log = w.t.0.join("actions.jsonl");
+    w.cut("a", "a", &[dead("lead", "t1", "stopped_by_restart")]);
+    comeback::returned("shop", "lead", "t1", 1000, None); // also one that returned a moment ago
+    pause_lead(ms());
+    let began = ms();
+    w.rt.stop("t1").unwrap();
+    assert_eq!(entry("lead")["cut"], "stopped");
+    assert!(!comeback::holds("shop", "lead", began - 60_000));
+    assert!(!comeback::holds_note(&json!({"to": "t1"}), began - 60_000));
+    let gone = view("t1", "exited");
+    fixes::check_outcomes(std::slice::from_ref(&gone), &w.rt, Some(&log), None);
+    budget::check("shop", &gone, &w.rt, at(ms()), None, Some(&log));
+    assert!(!fixes::is_paused("shop", "lead") && !budget::is_paused("shop", "lead"));
+}
+
+#[test]
+fn a_look_during_the_stop_keeps_the_record() {
+    let w = world();
+    let core = testkit::FakeCore::start(&w.t.0.join("core.sock"), [].into());
+    w.look("a", &[alive("lead", "t1")]);
+    let (claude, codex, rt) = (w.claude(), w.codex(), w.rt.clone());
+    core.answer_each("terminal.kill", move |_, _| {
+        let (dirs, now) = (Dirs { claude: &claude, codex: &codex }, Now { ms: ms(), boot: Some("a") });
+        comeback::look(&rt, &[dead("lead", "t1", "killed")], &BTreeMap::new(), &BTreeSet::new(), &dirs, &now);
+        json!({})
+    });
+    w.rt.stop("t1").unwrap();
+    assert_eq!(entry("lead")["cut"], "stopped");
+}
+
+/// Stop pressed while an agent returns: its new terminal has ended before the return is recorded.
+#[test]
+fn a_stop_while_an_agent_returns_keeps_its_conversation() {
+    let w = world();
+    let _core = testkit::FakeCore::start(&w.t.0.join("core.sock"), [("terminal.kill", json!({}))].into());
+    w.cut("a", "a", &[dead("lead", "t1", "server_stop")]);
+    w.rt.stop("t9").unwrap();
+    comeback::returned("shop", "lead", "t9", 1000, Some("id-lead".into()));
+    w.look_at(ms() + 1, "a", &[dead("lead", "t9", "killed")], "idle", &[]);
+    assert_eq!((&entry("lead")["cut"], &entry("lead")["session"]), (&json!("stopped"), &json!("id-lead")));
+}
+
+#[test]
+fn a_stopped_agent_that_cannot_return_says_why() {
+    let k = three();
+    own_teams(&k);
+    let (core, rt) = core(&k, vec![], "");
+    stopped_team(&k, &core, &rt, &[("lead", "idle")]);
+    let (claude, _) = logs(&k);
+    std::fs::remove_dir_all(claude).unwrap();
+    let s = starter(&k, &rt);
+    s.bring_back("shop").unwrap();
+    let offer = s.cut_off()[0].clone();
+    assert_eq!((&offer["cause"], &offer["agents"][0]["role"]), (&json!("stopped"), &json!("lead")));
+    assert_eq!(offer["agents"][0]["problem"]["fresh"], true);
+    let brain = brain_of(&k, &rt);
+    assert_eq!(brain.recent()["teams"], json!([]), "offered, and in Recent teams too");
+    comeback::leave("shop", Some("lead"));
+    assert!(s.cut_off().is_empty());
+    assert_eq!((&entry("lead")["problem"], &entry("lead")["cut"]), (&Value::Null, &json!("stopped")));
+    assert_eq!(brain.recent()["teams"][0]["name"], "shop");
+    assert!(started(&core).is_empty());
+}
+
+#[test]
+fn a_new_cut_waits_for_its_cause() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    let rows = run_team(&k, &rt, &[("lead", "idle"), ("builder", "idle")]);
+    rt.stop("t-old-lead").unwrap();
+    let mut gone = [killed(&rows[..1]), rows[1..].to_vec()].concat();
+    look_in(&k, &rt, ms() + 1, "a", &gone, &[]);
+    (gone[1]["state"], gone[1]["reason"]) = (json!("finished"), json!("server_stop"));
+    look_in(&k, &rt, ms() + 2, "a", &gone, &[]);
+    let s = starter(&k, &rt);
+    assert_eq!((s.cut_off(), &entry("builder")["cut"]), (vec![], &json!("server_stop")));
+    for role in [None, Some("builder")] {
+        assert_eq!(s.return_to("shop", role, false).unwrap_err().message, "shop has no agents to bring back.");
+    }
+    assert!(started(&core).is_empty());
+    look_in(&k, &rt, ms() + 3, "a", &gone, &[]);
+    let offer = s.cut_off()[0].clone();
+    assert_eq!((&offer["cause"], offer["agents"].as_array().unwrap().len()), (&json!("quit"), 1));
+}
+
+#[test]
+fn a_team_stopped_after_a_restart_is_not_told_the_mac_restarted() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    cut_team(&k, &rt, &[("lead", "working")]);
+    comeback::returned("shop", "lead", "t-back", 1000, Some("id-lead".into()));
+    let live = [in_copy(&k, "lead", "t-back", "id-lead")];
+    look_in(&k, &rt, ms() + 1, "b", &live, &[("lead", "working")]);
+    core.answer("terminal.list", json!({ "terminals": live }));
+    team::stop(&rt, "shop").unwrap();
+    core.answer("terminal.list", json!({ "terminals": killed(&live) }));
+    let s = starter(&k, &rt);
+    s.bring_back("shop").unwrap();
+    agent_start::wait_done(&s);
+    no_message_waits();
+    assert!(texts_to(&core, "t-new")[0].starts_with(STOPPED), "{:?}", texts_to(&core, "t-new"));
+    assert_eq!(brought_back()[0]["title"], "You brought shop back");
+}
+
+#[test]
+fn undoing_a_start_leaves_no_record() {
+    let k = three();
+    own_teams(&k);
+    let (core, rt) = core(&k, vec![], "");
+    listed_team(&k, &core, &rt, &[("lead", "idle")]);
+    let extra = json!({"title": "Brought over shop from herdr", "adopted": []}).as_object().unwrap().clone();
+    let row = assieme_brain::live::Record { action: "bringover", team: Some("shop"), extra, ..Default::default() };
+    let id = assieme_brain::live::record(row)["id"].as_str().unwrap().to_string();
+    assert_eq!(activity::undo(&id, &rt, None, None)["ok"], true);
+    assert_eq!(core.calls("terminal.kill").len(), 1);
+    assert_eq!(entry("lead"), Value::Null);
+}
+
+#[test]
+fn start_fresh_after_a_stop_keeps_unsaved_edits() {
+    for one in [false, true] {
+        let k = three();
+        let (core, rt) = core(&k, vec![], "");
+        listed_team(&k, &core, &rt, &[("lead", "idle")]);
+        let work = Path::new(&copy_of(&k, "lead")).join("half-done.txt");
+        std::fs::write(&work, "work\n").unwrap();
+        team::stop(&rt, "shop").unwrap();
+        core.answer("terminal.list", json!({"terminals": []}));
+        assert_eq!(entry("lead")["unsaved"], true);
+        let s = starter(&k, &rt);
+        if one { s.start_fresh("shop", "lead") } else { s.start_again("shop", "") }.unwrap();
+        agent_start::wait_done(&s);
+        soon("its brief", || !texts_to(&core, "t-new").is_empty());
+        assert!(!started(&core)[0].contains("--resume"), "{:?}", started(&core));
+        assert_eq!(std::fs::read_to_string(&work).unwrap(), "work\n");
+    }
+}
+
+#[test]
+fn leaving_it_stopped_can_still_bring_it_back() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    cut_team(&k, &rt, &[("lead", "working")]);
+    comeback::leave("shop", None);
+    let s = starter(&k, &rt);
+    assert!(s.cut_off().is_empty());
+    s.bring_back("shop").unwrap();
+    agent_start::wait_done(&s);
+    no_message_waits();
+    assert!(started(&core)[0].contains("--resume id-lead"), "{:?}", started(&core));
+    assert!(texts_to(&core, "t-new")[0].starts_with(STOPPED), "{:?}", texts_to(&core, "t-new"));
+}
+
+/// An older version's record of a problem, without its kind.
+#[test]
+fn a_problem_saved_without_its_kind_keeps_the_record() {
+    let w = world();
+    w.cut("a", "a", &[dead("lead", "t1", "server_stop")]);
+    let file = quiet::state_dir().join("conversations.json");
+    let mut rec = quiet::read_json(&file, Value::Null);
+    rec["teams"]["shop"]["roles"]["lead"]["problem"] = json!({"text": "It ended.", "fresh": true});
+    quiet::write_json(&file, &rec).unwrap();
+    assert_eq!(comeback::run_of("shop").unwrap().roles["lead"].problem.as_ref().unwrap().text, "It ended.");
+}
+
+/// A cut-off team whose builder's copy has `notes.txt` (9 lines) on its own branch and is on a new branch `mine`.
+fn on_mine(k: &Kit, rt: &Runtime) -> (Starter, PathBuf) {
+    cut_team(k, rt, &[("builder", "idle")]);
+    let copy = PathBuf::from(copy_of(k, "builder"));
+    write_notes(&copy, "1", "9");
+    git(&copy, &["add", "notes.txt"]);
+    git(&copy, &["commit", "-q", "-m", "notes"]);
+    git(&copy, &["switch", "-q", "-c", "mine"]);
+    (starter(k, rt), copy)
+}
+
+fn write_notes(copy: &Path, first: &str, last: &str) {
+    std::fs::write(copy.join("notes.txt"), format!("{first}\n2\n3\n4\n5\n6\n7\n8\n{last}\n")).unwrap();
+}
+
+/// Every file of a copy with its bytes, its branch, its commit and what git says of it.
+fn all_of(copy: &Path) -> (Vec<(PathBuf, Vec<u8>)>, String) {
+    let mut files: Vec<_> = std::fs::read_dir(copy)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .filter(|p| p.is_file())
+        .map(|p| (p.clone(), std::fs::read(p).unwrap()))
+        .collect();
+    files.sort();
+    let git = |args: &[&str]| git(copy, args);
+    (
+        files,
+        [git(&["branch", "--show-current"]), git(&["rev-parse", "HEAD"]), git(&["status", "--porcelain"])].join("|"),
+    )
+}
+
+const OWN: &str = "assieme/shop/builder";
+
+#[test]
+fn switching_back_keeps_unsaved_edits_and_starts_the_agent() {
+    // in the second round `mine` changed the edited file too, so git alone refuses the switch
+    for committed in [false, true] {
+        let k = three();
+        let (core, rt) = core(&k, vec![], "");
+        let (s, copy) = on_mine(&k, &rt);
+        if committed {
+            write_notes(&copy, "one", "9");
+            git(&copy, &["commit", "-q", "-am", "first line"]);
+        }
+        write_notes(&copy, if committed { "one" } else { "1" }, "nine");
+        std::fs::write(copy.join("new.txt"), "new\n").unwrap();
+        s.bring_back("shop").unwrap();
+        assert_eq!(offered(&s, "builder")["problem"]["switch"]["commits"], i32::from(committed));
+        assert_eq!(s.switch_back("shop", "builder").unwrap(), json!({"team": "shop"}));
+        agent_start::wait_done(&s);
+        assert_eq!(git(&copy, &["branch", "--show-current"]), OWN);
+        assert_eq!(std::fs::read_to_string(copy.join("notes.txt")).unwrap(), "1\n2\n3\n4\n5\n6\n7\n8\nnine\n");
+        assert_eq!(std::fs::read_to_string(copy.join("new.txt")).unwrap(), "new\n");
+        assert_eq!(git(&copy, &["diff", "--name-only"]), "notes.txt", "its edit is uncommitted, as it was");
+        assert!(started(&core)[0].contains("--resume id-builder"), "{:?}", started(&core));
+        assert!(s.cut_off().is_empty());
+        assert_eq!(brought_back()[0]["title"], "You brought builder back after your Mac restarted");
+    }
+}
+
+#[test]
+fn switching_back_with_the_same_lines_changes_no_file() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    let (s, copy) = on_mine(&k, &rt);
+    write_notes(&copy, "one", "9");
+    git(&copy, &["commit", "-q", "-am", "first line"]);
+    write_notes(&copy, "uno", "9");
+    let before = all_of(&copy);
+    let text = "`builder`'s uncommitted edits change the same lines on both branches (`notes.txt`, line 1), so its copy \
+                stays on `mine`.";
+    assert_eq!(s.switch_back("shop", "builder").unwrap_err().message, text);
+    assert_eq!(all_of(&copy), before);
+    assert!(started(&core).is_empty());
+}
+
+#[test]
+fn a_copy_in_the_middle_of_a_merge_or_rebase_is_not_switched() {
+    for marker in ["MERGE_HEAD", "rebase-merge"] {
+        let k = three();
+        let (core, rt) = core(&k, vec![], "");
+        let (s, copy) = on_mine(&k, &rt);
+        std::fs::write(copy.join("more.txt"), "more\n").unwrap();
+        git(&copy, &["add", "more.txt"]);
+        git(&copy, &["commit", "-q", "-m", "more"]);
+        if marker == "MERGE_HEAD" {
+            git(&copy, &["switch", "-q", "-c", "other", "HEAD~1"]);
+            git(&copy, &["merge", "-q", "--no-commit", "--no-ff", "mine"]);
+        } else {
+            let mut rebase = std::process::Command::new("git");
+            rebase.arg("-C").arg(&copy).args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+            assert!(!rebase.args(["rebase", "-q", "--exec", "false", "HEAD~1"]).output().unwrap().status.success());
+        }
+        let before = all_of(&copy);
+        let text = "`builder`'s copy is in the middle of a merge or rebase. Ask it to finish that first.";
+        assert_eq!(s.switch_back("shop", "builder").unwrap_err().message, text, "{marker}");
+        assert_eq!(all_of(&copy), before, "{marker}");
+        let at = git(&copy, &["rev-parse", "--absolute-git-dir"]);
+        assert!(Path::new(&at).join(marker).exists(), "{marker}");
+        assert!(started(&core).is_empty());
+    }
+}
+
+#[test]
+fn commits_on_the_other_branch_are_counted_and_stay() {
+    for on_branch in [true, false] {
+        let k = three();
+        let (_core, rt) = core(&k, vec![], "");
+        let (s, copy) = on_mine(&k, &rt);
+        if !on_branch {
+            git(&copy, &["switch", "-q", "--detach"]);
+        }
+        for i in ["a", "b"] {
+            write_notes(&copy, i, "9");
+            git(&copy, &["commit", "-q", "-am", i]);
+        }
+        let tip = git(&copy, &["rev-parse", "HEAD"]);
+        s.bring_back("shop").unwrap();
+        let want = json!({"now": if on_branch { "mine" } else { "" }, "own": OWN, "commits": 2});
+        assert_eq!(offered(&s, "builder")["problem"]["switch"], want);
+        s.switch_back("shop", "builder").unwrap();
+        agent_start::wait_done(&s);
+        assert_eq!(git(&copy, &["branch", "--show-current"]), OWN);
+        let place = if on_branch { "refs/heads/mine" } else { "refs/assieme/unsaved/shop/builder/" };
+        assert_eq!(git(&copy, &["for-each-ref", "--format=%(objectname)", place]), tip);
+    }
+}
+
+/// The two versions of a file staged and edited since, and a file git ignores that the branch has: neither is lost.
+#[test]
+fn switching_back_never_loses_a_version_of_a_file() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    let (s, copy) = on_mine(&k, &rt);
+    write_notes(&copy, "staged", "9");
+    git(&copy, &["add", "notes.txt"]);
+    write_notes(&copy, "later", "9");
+    let before = all_of(&copy);
+    let text = "`notes.txt` has a staged version that differs from the file. Commit or unstage it, then try again.";
+    assert_eq!(s.switch_back("shop", "builder").unwrap_err().message, text);
+    assert_eq!(all_of(&copy), before);
+
+    git(&copy, &["reset", "-q", "--hard"]);
+    git(&copy, &["rm", "-q", "notes.txt"]);
+    std::fs::write(copy.join(".gitignore"), "notes.txt\n").unwrap();
+    git(&copy, &["add", ".gitignore"]);
+    git(&copy, &["commit", "-q", "-m", "ignore"]);
+    std::fs::write(copy.join("notes.txt"), "secret\n").unwrap();
+    let before = all_of(&copy);
+    let text = "`notes.txt` in `builder`'s copy is in the way. Move it, then try again.";
+    assert_eq!(s.switch_back("shop", "builder").unwrap_err().message, text);
+    assert_eq!(all_of(&copy), before);
+    assert!(started(&core).is_empty());
+}
+
+/// Agents of the same name share a folder, whatever their team.
+#[test]
+fn a_copy_another_agent_runs_in_is_not_switched() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    let (s, copy) = on_mine(&k, &rt);
+    let mut other = in_copy(&k, "lead", "t-other", "");
+    (other["cwd"], other["labels"]["assieme.team"]) = (json!(copy), json!("other"));
+    core.answer("terminal.list", json!({"terminals": [other]}));
+    let before = all_of(&copy);
+    let text = "An agent is running in `builder`'s copy. Stop it first, then try again.";
+    assert_eq!(s.switch_back("shop", "builder").unwrap_err().message, text);
+    assert_eq!(all_of(&copy), before);
+}
+
+/// The person has the agent's branch checked out in a folder of their own: two folders never share one branch.
+#[test]
+fn a_branch_checked_out_elsewhere_is_not_taken() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    let (s, copy) = on_mine(&k, &rt);
+    git(&copy, &["worktree", "add", "-q", k.t.0.join("elsewhere").to_str().unwrap(), OWN]);
+    write_notes(&copy, "1", "nine");
+    let before = all_of(&copy);
+    assert!(s.switch_back("shop", "builder").is_err());
+    assert_eq!(all_of(&copy), before);
+    assert!(started(&core).is_empty());
+}
+
+/// The core gave no clear answer, or the brain died, before the stop was recorded; the terminal ended all the same.
+#[test]
+fn a_stop_that_was_not_confirmed_is_still_the_persons() {
+    for (after, first) in
+        [(vec![dead("lead", "t1", "killed")], false), (vec![dead("lead", "t1", "killed")], true), (vec![], true)]
+    {
+        let w = world();
+        let core = testkit::FakeCore::start(&w.t.0.join("core.sock"), [].into());
+        core.refuse("terminal.kill", "unavailable", "t1 has not stopped yet");
+        w.look("a", &[alive("lead", "t1")]);
+        assert!(w.rt.stop("t1").is_err());
+        if first {
+            comeback::forget_look();
+        }
+        w.look_at(ms() + 1, "a", &after, "idle", &[]);
+        w.look_at(ms() + 2, "a", &after, "idle", &[]);
+        assert_eq!(entry("lead")["cut"], "stopped", "{after:?} {first}");
+        assert_eq!(comeback::run_of("shop").unwrap().cause, None, "offered as a crash");
+    }
+}
+
+/// The stop failed and the agent worked on: what ends it later is no stop.
+#[test]
+fn a_failed_stop_hides_no_later_crash() {
+    let w = world();
+    let core = testkit::FakeCore::start(&w.t.0.join("core.sock"), [].into());
+    core.refuse("terminal.kill", "unavailable", "t1 has not stopped yet");
+    w.look("a", &[alive("lead", "t1")]);
+    assert!(w.rt.stop("t1").is_err());
+    w.look_at(ms() + 61_000, "a", &[alive("lead", "t1")], "working", &[]);
+    for at in [62_000, 63_000] {
+        w.look_at(ms() + at, "a", &[dead("lead", "t1", "holder_lost")], "idle", &[]);
+    }
+    assert_eq!(entry("lead")["cut"], "holder_lost");
+    assert_eq!(comeback::run_of("shop").unwrap().cause, Some(Cause::Unexpected));
+}
+
+#[test]
+fn one_agent_that_does_not_stop_keeps_no_other_running() {
+    for gently in [false, true] {
+        let k = three();
+        let (core, rt) = core(&k, vec![], "");
+        listed_team(&k, &core, &rt, &[("lead", "idle"), ("builder", "idle"), ("codexer", "idle")]);
+        core.refuse_for("t-old-lead", "terminal.kill", "unavailable", "t-old-lead has not stopped yet");
+        let failed =
+            if gently { team::stop_gently(&rt, "shop", 0.1).is_err() } else { team::stop(&rt, "shop").is_err() };
+        assert!(failed, "the person is told");
+        assert_eq!((&entry("builder")["cut"], &entry("codexer")["cut"]), (&json!("stopped"), &json!("stopped")));
+        assert_eq!(entry("lead")["cut"], Value::Null, "it runs");
+    }
+}
+
+/// Stop team pressed while its agents return one after another.
+#[test]
+fn a_team_stopped_while_it_returns_starts_no_more_agents() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    own_addresses(&core);
+    cut_team(&k, &rt, &[("lead", "idle"), ("builder", "idle"), ("codexer", "idle")]);
+    core.answer_each("terminal.run", |n, _| {
+        comeback::stop_asked("shop"); // what Stop team does: at this moment no terminal of it is listed yet
+        comeback::leave("shop", None);
+        json!({"address": format!("t-new-{n}")})
+    });
+    let s = starter(&k, &rt);
+    s.bring_back("shop").unwrap();
+    agent_start::wait_done(&s);
+    assert_eq!(started(&core).len(), 1, "{:?}", started(&core));
+    assert_eq!(core.calls("terminal.kill"), [json!({"terminal": "t-new-1"})]);
+    for role in ["lead", "builder", "codexer"] {
+        let e = entry(role);
+        assert_eq!((&e["cut"], &e["problem"]), (&json!("stopped"), &Value::Null), "{role}");
+        assert_eq!(e["session"], format!("id-{role}"));
+    }
+    assert!(s.cut_off().is_empty() && brought_back().is_empty());
 }

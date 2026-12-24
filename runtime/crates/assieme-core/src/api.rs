@@ -4,8 +4,9 @@
 //! own files.
 
 use crate::holder_proto as proto;
+use crate::input::{Way, way};
 use crate::rpc::{RpcError, methods};
-use crate::runtime::{Core, now_ms};
+use crate::runtime::{Core, State, now_ms};
 use crate::terminals::{NewTerminal, Public, Terminal};
 use crate::wait::{WaitResult, WaitSpec};
 use serde_json::json;
@@ -289,6 +290,11 @@ async fn templates_list(core: Ctx<'_>, _: Empty) -> Result<TemplatesResult, RpcE
     Ok(TemplatesResult { templates: crate::templates::list(&core.paths) })
 }
 
+fn listed(st: &State, t: &Terminal) -> Listed {
+    let draft = t.is_live() && way(st, t, Duration::ZERO) != Way::Clear;
+    Listed { terminal: Public(t.clone()), draft }
+}
+
 async fn terminal_list(core: Ctx<'_>, p: ListParams) -> Result<ListResult, RpcError> {
     // Asked from another machine: only ours. Two machines that added each
     // other would otherwise ask each other back until the timeout.
@@ -304,7 +310,7 @@ async fn terminal_list(core: Ctx<'_>, p: ListParams) -> Result<ListResult, RpcEr
             .collect();
         let hidden = if p.all { 0 } else { matching.iter().filter(|t| !t.is_live()).count() };
         let terminals: Vec<serde_json::Value> =
-            matching.into_iter().filter(|t| p.all || t.is_live()).cloned().map(|t| json!(Public(t))).collect();
+            matching.into_iter().filter(|t| p.all || t.is_live()).map(|t| json!(listed(&st, t))).collect();
         let machines = if afar { Vec::new() } else { st.machines.clone() };
         (terminals, hidden, machines)
     };

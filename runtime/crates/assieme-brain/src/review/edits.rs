@@ -5,9 +5,9 @@ use std::ffi::OsStr;
 
 /// A file both sides changed, and the lines of the person's version that differ; no lines for a binary or deleted file.
 #[derive(Serialize, Clone, Debug, PartialEq)]
-pub(super) struct Clash {
-    pub(super) file: String,
-    pub(super) lines: Vec<(u32, u32)>,
+pub(crate) struct Clash {
+    pub(crate) file: String,
+    pub(crate) lines: Vec<(u32, u32)>,
 }
 
 /// Why the person's edits were not committed: git's or the check's words, and the listed files the check changed.
@@ -70,7 +70,7 @@ fn literal(files: &[String]) -> Vec<u8> {
 }
 
 /// The files with a staged version that differs from the file itself; one of the two would be lost.
-pub(super) fn two_versions(checkout: &str, files: &[String]) -> Result<Vec<String>, String> {
+pub(crate) fn two_versions(checkout: &str, files: &[String]) -> Result<Vec<String>, String> {
     let r = git(checkout, &STATUS);
     if !r.ok() {
         return Err(r.err.trim().to_string());
@@ -238,7 +238,7 @@ fn clash_lines(diff: &str) -> Vec<(u32, u32)> {
 /// Take the checkout's files from commit `from` to `to` and keep its uncommitted edits, now unstaged. `point` moves the
 /// branch or HEAD, after the files; the edits are kept in git as `kept` first. With a clash, no file, index or branch
 /// has changed. Ask `two_versions` and `untracked` first: neither a second version nor a file in the way is looked for.
-pub(super) fn carry(
+pub(crate) fn carry(
     checkout: &str,
     from: &str,
     to: &str,

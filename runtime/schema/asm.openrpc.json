@@ -3900,7 +3900,16 @@
           "terminals": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Terminal"
+              "properties": {
+                "draft": {
+                  "description": "A person's unsent text is in the prompt, or a message is just going in.",
+                  "type": "boolean"
+                }
+              },
+              "$ref": "#/components/schemas/Terminal",
+              "required": [
+                "draft"
+              ]
             },
             "description": "This machine's terminals, then each connected machine's (`machine/t7`)."
           },

@@ -28,6 +28,7 @@ mod runtime_start;
 mod schedule_open;
 mod screen_readers;
 mod server;
+mod set_role;
 mod settings;
 #[path = "../testkit/mod.rs"]
 mod testkit;
