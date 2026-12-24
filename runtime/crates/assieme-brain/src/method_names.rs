@@ -185,6 +185,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "team.start_again",
     "team.stop",
     "team.suggest",
+    "team.switch_back",
     "team.timeline",
     "team.view",
     "teams.clear_recent",

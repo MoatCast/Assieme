@@ -1,9 +1,9 @@
 //! Bringing back a team that was cut off or stopped: each agent in its own conversation, or fresh in its own copy.
 use super::start::{Shared, container_ready, fill, finish, record};
 use super::*;
-use crate::comeback::{self, Cause, Dirs, Entry, Problem, Run};
+use crate::comeback::{self, Cause, Dirs, Entry, Problem, Run, Switch, Why};
 use crate::team::{Back, First};
-use crate::{brief, budget, fixes, panes};
+use crate::{brief, budget, fixes, panes, review, util};
 
 const FRESH: &str = "This copy may hold work from an earlier conversation that can't be opened any more. Read `git status` \
                      and `git log` to see where it got to, then finish the task in your brief.";
@@ -41,36 +41,137 @@ fn plan(team: &str, role: &str, e: &Entry) -> (&'static str, &'static str) {
     (was, then)
 }
 
-fn kept(text: String) -> Problem {
-    Problem { text, fresh: false }
+fn kept(why: Why, text: String) -> Problem {
+    Problem { text, why, ..Problem::default() }
+}
+
+fn fresh(why: Why, text: String) -> Problem {
+    Problem { text, why, fresh: true, switch: None }
+}
+
+/// The branch the copy is on (empty for none) and the agent's own, when they differ and its own matters.
+fn elsewhere(tm: &Team, role: &Role, folder: &str) -> Option<(String, String)> {
+    // a folder brought over without a branch may be on any
+    let any =
+        role.worktree.as_deref().is_some_and(|w| !w.is_empty()) && role.branch.as_deref().unwrap_or("").is_empty();
+    if role.checkout == "read-only" || role.container || any {
+        return None;
+    }
+    let (now, own) = (worktree::run(folder, &["branch", "--show-current"]).out, worktree::branch_of(tm, role));
+    (now != own).then_some((now, own))
+}
+
+/// The offer to switch the copy back, while the agent's own branch is there.
+fn switch(tm: &Team, folder: &str, now: String, own: String) -> Option<Switch> {
+    let branch = format!("refs/heads/{own}");
+    if !worktree::run(folder, &["rev-parse", "--verify", "--quiet", &branch]).ok {
+        return None;
+    }
+    // the project's own commits are not the agent's: a copy left on `develop`, say
+    let base = worktree::run(&tm.project, &["rev-parse", "--verify", "--quiet", worktree::base(&tm.project)]).out;
+    let commits = worktree::run(folder, &["rev-list", "--count", "HEAD", "--not", &branch, &base]).out;
+    Some(Switch { now, own, commits: commits.parse().unwrap_or(0) })
+}
+
+/// Lets one switch run at a time: a second click finds the copy on its branch.
+static SWITCHING: Mutex<()> = Mutex::new(());
+
+/// Where a clash is: "`retry.py`, lines 4 to 6".
+fn place(c: &review::Clash) -> String {
+    let lines: Vec<String> =
+        c.lines.iter().map(|(a, b)| if a == b { a.to_string() } else { format!("{a} to {b}") }).collect();
+    let word = if matches!(c.lines[..], [(a, b)] if a == b) { "line" } else { "lines" };
+    let at = if lines.is_empty() { String::new() } else { format!(", {word} {}", util::and_list(&lines, 5)) };
+    format!("`{}`{at}", c.file)
+}
+
+/// Puts the agent's copy back on its own branch, with its uncommitted edits. Refused, it has changed no file.
+fn switch_copy(team: &str, role: &str, folder: &str, now: &str, own: &str) -> Result<(), BrainError> {
+    let copy = format!("`{role}`'s copy");
+    let failed = |detail: String| BrainError {
+        message: format!("Assieme couldn't switch {copy} back to `{own}`."),
+        detail: Some(detail),
+    };
+    let unread = || failed("git could not list the files.".into());
+    if review::unfinished(folder) {
+        let text = format!("{copy} is in the middle of a merge or rebase. Ask it to finish that first.");
+        return Err(BrainError::new(text));
+    }
+    let edits = review::folder_edits(folder, &[]).ok_or_else(unread)?;
+    let staged = review::two_versions(folder, &edits).map_err(failed)?;
+    if !staged.is_empty() {
+        return Err(BrainError::new(review::staged_refusal(&staged, "try")));
+    }
+    // files git doesn't track, also those it ignores and would write over without a word
+    let branch = format!("refs/heads/{own}");
+    let new = ["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", "HEAD", &branch];
+    let new = worktree::git(folder, &new).ok().filter(|o| o.status.success()).ok_or_else(unread)?;
+    let new = String::from_utf8_lossy(&new.stdout).into_owned();
+    let new: Vec<String> = new.split('\0').filter(|f| !f.is_empty()).map(String::from).collect();
+    let in_way = review::untracked(folder, &new).ok_or_else(unread)?;
+    if !in_way.is_empty() {
+        let (is, it) = if in_way.len() == 1 { ("is", "it") } else { ("are", "them") };
+        let named: Vec<String> = in_way.iter().map(|f| format!("`{f}`")).collect();
+        let named = util::and_list(&named, 3);
+        return Err(BrainError::new(format!("{named} in {copy} {is} in the way. Move {it}, then try again.")));
+    }
+    let keep = || format!("refs/assieme/unsaved/{team}/{role}/{}", uuid::Uuid::new_v4().simple());
+    let head = worktree::run(folder, &["rev-parse", "HEAD"]).out;
+    if now.is_empty() {
+        let r = worktree::run(folder, &["update-ref", &keep(), &head]); // no branch has its commits
+        if !r.ok {
+            return Err(failed(r.err));
+        }
+    }
+    let args = ["switch", "--quiet", "--no-guess", own];
+    let english = [("LC_ALL", std::ffi::OsStr::new("C"))];
+    let said = match worktree::within(folder, &args, &english, std::time::Duration::from_secs(60)) {
+        Ok(o) => String::from_utf8_lossy(&o.stderr).trim().to_string(),
+        Err(e) => e.to_string(),
+    };
+    // asked, as a hook of the person's can fail after the switch was made
+    let back = || worktree::run(folder, &["branch", "--show-current"]).out == own;
+    if back() {
+        return Ok(());
+    }
+    if !said.contains("Your local changes") {
+        return Err(failed(said)); // its branch is checked out in another folder, say
+    }
+    let point = || {
+        let r = worktree::run(folder, &["symbolic-ref", "-m", "switched back by Assieme", "HEAD", &branch]);
+        if r.ok { Ok(()) } else { Err(r.err) }
+    };
+    let clashes = review::carry(folder, &head, &branch, &keep(), &point).map_err(failed)?;
+    if !clashes.is_empty() {
+        let places: Vec<String> = clashes.iter().take(3).map(place).collect();
+        let on = if now.is_empty() { "on no branch".into() } else { format!("on `{now}`") };
+        return Err(BrainError::new(format!(
+            "`{role}`'s uncommitted edits change the same lines on both branches ({}), so its copy stays {on}.",
+            places.join("; ")
+        )));
+    }
+    if back() { Ok(()) } else { Err(failed(said)) }
 }
 
 /// The agent's copy, ready to start in with its changes. `again`: one that is gone is made again.
 fn copy_of(tm: &Team, role: &Role, folder: &str, again: bool) -> Result<String, Problem> {
     let one = std::slice::from_ref(role);
     if !launch::missing_clis(one).is_empty() {
-        return Err(kept(format!("{} isn't installed.", launch::name_of(&role.agent))));
+        return Err(kept(Why::Start, format!("{} isn't installed.", launch::name_of(&role.agent))));
     }
-    container_ready(one).map_err(|e| kept(e.message))?;
-    let fresh = |text| Problem { text, fresh: true };
+    container_ready(one).map_err(|e| kept(Why::Start, e.message))?;
     if !Path::new(folder).is_dir() {
         if !again {
-            return Err(fresh(format!("{}'s copy of the project is gone.", role.name)));
+            return Err(fresh(Why::Copy, format!("{}'s copy of the project is gone.", role.name)));
         }
-        return worktree::check_out_again(tm, role).map_err(|e| fresh(e.message));
+        return worktree::check_out_again(tm, role).map_err(|e| fresh(Why::Copy, e.message));
     }
-    // a folder brought over without a branch may be on any
-    let any =
-        role.worktree.as_deref().is_some_and(|w| !w.is_empty()) && role.branch.as_deref().unwrap_or("").is_empty();
-    if role.checkout != "read-only" && !role.container && !any {
-        let (now, own) = (worktree::run(folder, &["branch", "--show-current"]).out, worktree::branch_of(tm, role));
-        if now != own {
-            let there = if now.is_empty() { "no branch".into() } else { format!("the branch {now}") };
-            let name = &role.name;
-            return Err(kept(format!("{name}'s copy is on {there}. Switch it back to {own}, then try again.")));
-        }
+    if let Some((now, own)) = elsewhere(tm, role, folder) {
+        let there = if now.is_empty() { "no branch".into() } else { format!("the branch {now}") };
+        let text = format!("{}'s copy is on {there}. Switch it back to {own}, then try again.", role.name);
+        return Err(Problem { switch: switch(tm, folder, now, own), ..kept(Why::Branch, text) });
     }
-    worktree::ensure(tm, role).map_err(|e| kept(e.message))
+    worktree::ensure(tm, role).map_err(|e| kept(Why::Copy, e.message))
 }
 
 /// The agent as it returns, or why it can't.
@@ -89,10 +190,8 @@ fn ready(tm: &Team, role: &Role, e: &Entry, cause: Option<Cause>, dirs: &Dirs) -
             Some("it was not found.".into())
         };
         if let Some(why) = why {
-            return Err(Problem {
-                text: format!("{} can't go back to its conversation: {why}", role.name),
-                fresh: true,
-            });
+            let text = format!("{} can't go back to its conversation: {why}", role.name);
+            return Err(fresh(Why::Conversation, text));
         }
     }
     // a container sends no signals, so its agent takes the latest conversation in its copy
@@ -168,6 +267,27 @@ impl Starter {
     /// One agent that can't return starts in a new conversation, in its copy as it is.
     pub fn start_fresh(&self, team: &str, role: &str) -> Result<Value, BrainError> {
         self.return_to(team, Some(role), true)
+    }
+
+    /// Puts the copy of an agent that couldn't return back on the agent's own branch, then returns the agent.
+    pub fn switch_back(&self, team: &str, role: &str) -> Result<Value, BrainError> {
+        let _one = lock(&SWITCHING);
+        let run = comeback::run_of(team).filter(|_| !self.starting(team)).unwrap_or_default();
+        if let Some(e) = run.roles.get(role).filter(|e| run.returns(e) && Path::new(&e.folder).is_dir()) {
+            let tm = preset::load(&team_folder(&self.teams, team)?, true)?;
+            let own = tm.roles.iter().find(|r| r.name == role);
+            if let Some((now, own)) = own.and_then(|r| elsewhere(&tm, r, &e.folder)) {
+                // the folder's name has no team in it: another team's agent of this name may be at work there
+                let here = worktree::real(&e.folder);
+                let inside = |r: &Value| r["cwd"].as_str().is_some_and(|c| worktree::real(c).starts_with(&here));
+                if self.rt.list(&BTreeMap::new(), false)?.iter().any(|r| r["state"] == "live" && inside(r)) {
+                    let text = format!("An agent is running in `{role}`'s copy. Stop it first, then try again.");
+                    return Err(BrainError::new(text));
+                }
+                switch_copy(team, role, &e.folder, &now, &own)?;
+            }
+        }
+        self.return_to(team, Some(role), false)
     }
 
     /// `only`: this agent; `fresh`: in a new conversation.
@@ -254,11 +374,11 @@ fn return_all(rt: &Runtime, tm: &Team, run: &str, backs: &[Back], rec: &Shared, 
     let lists = std::cell::RefCell::new((vec![], absent));
     team::start_back(tm, rt, run, backs, &|s| {
         let problem = match s.state.as_str() {
-            "failed" => Some(kept(s.note.clone())),
+            "failed" => Some(kept(Why::Start, s.note.clone())),
             "exited" => {
                 let last = s.note.lines().rev().map(str::trim).find(|l| !l.is_empty());
                 let said = last.map_or(".".into(), |l| format!(": {l}"));
-                Some(Problem { text: format!("{} ended right after it returned{said}", s.role), fresh: true })
+                Some(fresh(Why::Start, format!("{} ended right after it returned{said}", s.role)))
             }
             _ => None, // its terminal is there, also when it asks the person first
         };

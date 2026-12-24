@@ -31,12 +31,38 @@ pub enum Cause {
     Unexpected,
 }
 
-/// Why an agent couldn't return.
+/// What kept an agent from returning.
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    Conversation,
+    Branch,
+    Copy,
+    #[default]
+    Start,
+}
+
+/// A copy left on another branch, which Assieme can put back on the agent's own.
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub struct Switch {
+    /// Empty on no branch.
+    pub now: String,
+    pub own: String,
+    /// The commits made there, which stay.
+    pub commits: u32,
+}
+
+/// Why an agent couldn't return. Every field has a default: a record that can't be read loses each conversation in it.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
 pub struct Problem {
     pub text: String,
+    pub why: Why,
     /// Start it fresh helps; else Try again.
     pub fresh: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch: Option<Switch>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]

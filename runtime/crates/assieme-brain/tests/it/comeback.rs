@@ -986,7 +986,7 @@ fn an_agent_that_ends_right_after_its_return_gets_a_row() {
     (short["state"], short["reason"]) = (json!("finished"), json!("exited"));
     look_in(&k, &rt, ms() + 1, "b", &[short], &[]);
     let text = "lead ended right after it returned: No conversation found with session ID: id-lead";
-    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "fresh": true}));
+    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "why": "start", "fresh": true}));
     assert_eq!(s.records(), Vec::<Value>::new(), "the offer shows it, not the start");
     assert_eq!(brought_back(), Vec::<Value>::new());
 }
@@ -1005,7 +1005,7 @@ fn a_look_while_an_agent_returns_keeps_its_row_when_it_then_ends() {
     core.answer("terminal.get", json!({"state": "finished"}));
     agent_start::wait_done(&s);
     let text = "lead ended right after it returned: No conversation found with session ID: id-lead";
-    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "fresh": true}));
+    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "why": "start", "fresh": true}));
 }
 
 #[test]
@@ -1152,7 +1152,11 @@ fn a_copy_on_another_branch_is_its_own_row_and_the_rest_return() {
     s.bring_back("shop").unwrap();
     agent_start::wait_done(&s);
     let text = "builder's copy is on the branch mine. Switch it back to assieme/shop/builder, then try again.";
-    assert_eq!(offered(&s, "builder")["problem"], json!({"text": text, "fresh": false}));
+    let to = |now: &str| json!({"now": now, "own": "assieme/shop/builder", "commits": 0});
+    assert_eq!(
+        offered(&s, "builder")["problem"],
+        json!({"text": text, "why": "branch", "fresh": false, "switch": to("mine")})
+    );
     assert_eq!((started(&core).len(), &s.cut_off()[0]["live"]), (1, &json!(1)));
     assert!(brought_back()[0].to_string().contains("Back: lead. Not back: builder."), "{:?}", brought_back());
 
@@ -1160,6 +1164,7 @@ fn a_copy_on_another_branch_is_its_own_row_and_the_rest_return() {
     s.bring_back("shop").unwrap();
     let text = "builder's copy is on no branch. Switch it back to assieme/shop/builder, then try again.";
     assert_eq!(offered(&s, "builder")["problem"]["text"], text);
+    assert_eq!(offered(&s, "builder")["problem"]["switch"], to(""));
     assert_eq!(started(&core).len(), 1);
 
     git(&copy, &["switch", "-q", "assieme/shop/builder"]);
@@ -1183,7 +1188,7 @@ fn an_unknown_conversation_never_starts_a_new_one() {
     let s = starter(&k, &rt);
     s.bring_back("shop").unwrap();
     let text = "lead can't go back to its conversation: it was not found.";
-    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "fresh": true}));
+    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "why": "conversation", "fresh": true}));
     assert!(started(&core).is_empty() && s.records().is_empty());
 }
 
@@ -1198,7 +1203,7 @@ fn an_agent_without_a_known_conversation_says_so() {
     let s = starter(&k, &rt);
     s.bring_back("shop").unwrap();
     let text = "lead can't go back to its conversation: Assieme doesn't know which one it was.";
-    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "fresh": true}));
+    assert_eq!(offered(&s, "lead")["problem"], json!({"text": text, "why": "conversation", "fresh": true}));
     assert!(started(&core).is_empty());
 }
 
@@ -1233,7 +1238,7 @@ fn start_it_fresh_after_the_copy_is_gone() {
     let s = starter(&k, &rt);
     s.bring_back("shop").unwrap();
     let text = "builder's copy of the project is gone.";
-    assert_eq!(offered(&s, "builder")["problem"], json!({"text": text, "fresh": true}));
+    assert_eq!(offered(&s, "builder")["problem"], json!({"text": text, "why": "copy", "fresh": true}));
     assert!(!copy.exists() && started(&core).is_empty(), "made again without a click");
     s.start_fresh("shop", "builder").unwrap();
     agent_start::wait_done(&s);
@@ -1652,4 +1657,200 @@ fn leaving_it_stopped_can_still_bring_it_back() {
     no_message_waits();
     assert!(started(&core)[0].contains("--resume id-lead"), "{:?}", started(&core));
     assert!(texts_to(&core, "t-new")[0].starts_with(STOPPED), "{:?}", texts_to(&core, "t-new"));
+}
+
+/// An older version's record of a problem, without its kind.
+#[test]
+fn a_problem_saved_without_its_kind_keeps_the_record() {
+    let w = world();
+    w.cut("a", "a", &[dead("lead", "t1", "server_stop")]);
+    let file = quiet::state_dir().join("conversations.json");
+    let mut rec = quiet::read_json(&file, Value::Null);
+    rec["teams"]["shop"]["roles"]["lead"]["problem"] = json!({"text": "It ended.", "fresh": true});
+    quiet::write_json(&file, &rec).unwrap();
+    assert_eq!(comeback::run_of("shop").unwrap().roles["lead"].problem.as_ref().unwrap().text, "It ended.");
+}
+
+/// A cut-off team whose builder's copy has `notes.txt` (9 lines) on its own branch and is on a new branch `mine`.
+fn on_mine(k: &Kit, rt: &Runtime) -> (Starter, PathBuf) {
+    cut_team(k, rt, &[("builder", "idle")]);
+    let copy = PathBuf::from(copy_of(k, "builder"));
+    write_notes(&copy, "1", "9");
+    git(&copy, &["add", "notes.txt"]);
+    git(&copy, &["commit", "-q", "-m", "notes"]);
+    git(&copy, &["switch", "-q", "-c", "mine"]);
+    (starter(k, rt), copy)
+}
+
+fn write_notes(copy: &Path, first: &str, last: &str) {
+    std::fs::write(copy.join("notes.txt"), format!("{first}\n2\n3\n4\n5\n6\n7\n8\n{last}\n")).unwrap();
+}
+
+/// Every file of a copy with its bytes, its branch, its commit and what git says of it.
+fn all_of(copy: &Path) -> (Vec<(PathBuf, Vec<u8>)>, String) {
+    let mut files: Vec<_> = std::fs::read_dir(copy)
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .filter(|p| p.is_file())
+        .map(|p| (p.clone(), std::fs::read(p).unwrap()))
+        .collect();
+    files.sort();
+    let git = |args: &[&str]| git(copy, args);
+    (
+        files,
+        [git(&["branch", "--show-current"]), git(&["rev-parse", "HEAD"]), git(&["status", "--porcelain"])].join("|"),
+    )
+}
+
+const OWN: &str = "assieme/shop/builder";
+
+#[test]
+fn switching_back_keeps_unsaved_edits_and_starts_the_agent() {
+    // in the second round `mine` changed the edited file too, so git alone refuses the switch
+    for committed in [false, true] {
+        let k = three();
+        let (core, rt) = core(&k, vec![], "");
+        let (s, copy) = on_mine(&k, &rt);
+        if committed {
+            write_notes(&copy, "one", "9");
+            git(&copy, &["commit", "-q", "-am", "first line"]);
+        }
+        write_notes(&copy, if committed { "one" } else { "1" }, "nine");
+        std::fs::write(copy.join("new.txt"), "new\n").unwrap();
+        s.bring_back("shop").unwrap();
+        assert_eq!(offered(&s, "builder")["problem"]["switch"]["commits"], i32::from(committed));
+        assert_eq!(s.switch_back("shop", "builder").unwrap(), json!({"team": "shop"}));
+        agent_start::wait_done(&s);
+        assert_eq!(git(&copy, &["branch", "--show-current"]), OWN);
+        assert_eq!(std::fs::read_to_string(copy.join("notes.txt")).unwrap(), "1\n2\n3\n4\n5\n6\n7\n8\nnine\n");
+        assert_eq!(std::fs::read_to_string(copy.join("new.txt")).unwrap(), "new\n");
+        assert_eq!(git(&copy, &["diff", "--name-only"]), "notes.txt", "its edit is uncommitted, as it was");
+        assert!(started(&core)[0].contains("--resume id-builder"), "{:?}", started(&core));
+        assert!(s.cut_off().is_empty());
+        assert_eq!(brought_back()[0]["title"], "You brought builder back after your Mac restarted");
+    }
+}
+
+#[test]
+fn switching_back_with_the_same_lines_changes_no_file() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    let (s, copy) = on_mine(&k, &rt);
+    write_notes(&copy, "one", "9");
+    git(&copy, &["commit", "-q", "-am", "first line"]);
+    write_notes(&copy, "uno", "9");
+    let before = all_of(&copy);
+    let text = "`builder`'s uncommitted edits change the same lines on both branches (`notes.txt`, line 1), so its copy \
+                stays on `mine`.";
+    assert_eq!(s.switch_back("shop", "builder").unwrap_err().message, text);
+    assert_eq!(all_of(&copy), before);
+    assert!(started(&core).is_empty());
+}
+
+#[test]
+fn a_copy_in_the_middle_of_a_merge_or_rebase_is_not_switched() {
+    for marker in ["MERGE_HEAD", "rebase-merge"] {
+        let k = three();
+        let (core, rt) = core(&k, vec![], "");
+        let (s, copy) = on_mine(&k, &rt);
+        std::fs::write(copy.join("more.txt"), "more\n").unwrap();
+        git(&copy, &["add", "more.txt"]);
+        git(&copy, &["commit", "-q", "-m", "more"]);
+        if marker == "MERGE_HEAD" {
+            git(&copy, &["switch", "-q", "-c", "other", "HEAD~1"]);
+            git(&copy, &["merge", "-q", "--no-commit", "--no-ff", "mine"]);
+        } else {
+            let mut rebase = std::process::Command::new("git");
+            rebase.arg("-C").arg(&copy).args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+            assert!(!rebase.args(["rebase", "-q", "--exec", "false", "HEAD~1"]).output().unwrap().status.success());
+        }
+        let before = all_of(&copy);
+        let text = "`builder`'s copy is in the middle of a merge or rebase. Ask it to finish that first.";
+        assert_eq!(s.switch_back("shop", "builder").unwrap_err().message, text, "{marker}");
+        assert_eq!(all_of(&copy), before, "{marker}");
+        let at = git(&copy, &["rev-parse", "--absolute-git-dir"]);
+        assert!(Path::new(&at).join(marker).exists(), "{marker}");
+        assert!(started(&core).is_empty());
+    }
+}
+
+#[test]
+fn commits_on_the_other_branch_are_counted_and_stay() {
+    for on_branch in [true, false] {
+        let k = three();
+        let (_core, rt) = core(&k, vec![], "");
+        let (s, copy) = on_mine(&k, &rt);
+        if !on_branch {
+            git(&copy, &["switch", "-q", "--detach"]);
+        }
+        for i in ["a", "b"] {
+            write_notes(&copy, i, "9");
+            git(&copy, &["commit", "-q", "-am", i]);
+        }
+        let tip = git(&copy, &["rev-parse", "HEAD"]);
+        s.bring_back("shop").unwrap();
+        let want = json!({"now": if on_branch { "mine" } else { "" }, "own": OWN, "commits": 2});
+        assert_eq!(offered(&s, "builder")["problem"]["switch"], want);
+        s.switch_back("shop", "builder").unwrap();
+        agent_start::wait_done(&s);
+        assert_eq!(git(&copy, &["branch", "--show-current"]), OWN);
+        let place = if on_branch { "refs/heads/mine" } else { "refs/assieme/unsaved/shop/builder/" };
+        assert_eq!(git(&copy, &["for-each-ref", "--format=%(objectname)", place]), tip);
+    }
+}
+
+/// The two versions of a file staged and edited since, and a file git ignores that the branch has: neither is lost.
+#[test]
+fn switching_back_never_loses_a_version_of_a_file() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    let (s, copy) = on_mine(&k, &rt);
+    write_notes(&copy, "staged", "9");
+    git(&copy, &["add", "notes.txt"]);
+    write_notes(&copy, "later", "9");
+    let before = all_of(&copy);
+    let text = "`notes.txt` has a staged version that differs from the file. Commit or unstage it, then try again.";
+    assert_eq!(s.switch_back("shop", "builder").unwrap_err().message, text);
+    assert_eq!(all_of(&copy), before);
+
+    git(&copy, &["reset", "-q", "--hard"]);
+    git(&copy, &["rm", "-q", "notes.txt"]);
+    std::fs::write(copy.join(".gitignore"), "notes.txt\n").unwrap();
+    git(&copy, &["add", ".gitignore"]);
+    git(&copy, &["commit", "-q", "-m", "ignore"]);
+    std::fs::write(copy.join("notes.txt"), "secret\n").unwrap();
+    let before = all_of(&copy);
+    let text = "`notes.txt` in `builder`'s copy is in the way. Move it, then try again.";
+    assert_eq!(s.switch_back("shop", "builder").unwrap_err().message, text);
+    assert_eq!(all_of(&copy), before);
+    assert!(started(&core).is_empty());
+}
+
+/// Agents of the same name share a folder, whatever their team.
+#[test]
+fn a_copy_another_agent_runs_in_is_not_switched() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    let (s, copy) = on_mine(&k, &rt);
+    let mut other = in_copy(&k, "lead", "t-other", "");
+    (other["cwd"], other["labels"]["assieme.team"]) = (json!(copy), json!("other"));
+    core.answer("terminal.list", json!({"terminals": [other]}));
+    let before = all_of(&copy);
+    let text = "An agent is running in `builder`'s copy. Stop it first, then try again.";
+    assert_eq!(s.switch_back("shop", "builder").unwrap_err().message, text);
+    assert_eq!(all_of(&copy), before);
+}
+
+/// The person has the agent's branch checked out in a folder of their own: two folders never share one branch.
+#[test]
+fn a_branch_checked_out_elsewhere_is_not_taken() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    let (s, copy) = on_mine(&k, &rt);
+    git(&copy, &["worktree", "add", "-q", k.t.0.join("elsewhere").to_str().unwrap(), OWN]);
+    write_notes(&copy, "1", "nine");
+    let before = all_of(&copy);
+    assert!(s.switch_back("shop", "builder").is_err());
+    assert_eq!(all_of(&copy), before);
+    assert!(started(&core).is_empty());
 }
