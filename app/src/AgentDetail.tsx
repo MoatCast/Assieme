@@ -181,9 +181,9 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
   const pickModel = (m: string | null) => {
     if (m === model) return;
     set("model", m, m === base.model);
-    // the effort stays when the new model offers it, as in setup's menu
+    // the effort stays when the new model offers it; one dropped for a model that lacks it returns with the saved model
     const offered = cli?.models.find((x) => x.id === m)?.efforts ?? cli?.efforts ?? [];
-    const next = m === base.model ? base.effort : effort && !offered.includes(effort) ? null : effort;
+    const next = effort && !offered.includes(effort) ? null : effort ?? (m === base.model ? base.effort : null);
     set("effort", next, next === base.effort);
   };
 
@@ -239,8 +239,12 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
     : <>Changes reach <code>{role}</code> at its next task, never mid-work.</>;
 
   return (
-    // a held Escape would open and close the question in turn
-    <div className="ad-keys" onKeyDownCapture={(e) => { if (e.key === "Escape" && e.repeat) e.stopPropagation(); }}>
+    // a held Escape would open and close the question in turn; a held Enter would land on the key that gets focus back
+    <div className="ad-keys" onKeyDownCapture={(e) => {
+      if (!e.repeat) return;
+      if (e.key === "Escape") e.stopPropagation();
+      else if (e.key === "Enter" && (e.target as HTMLElement).closest("button")) e.preventDefault();
+    }}>
       <SidePanel title={<span className="mono">{role}</span>} subtitle={d ? [kindName(d.cli), d.job].filter(Boolean).join(": ") : undefined}
         icon={d && playing ? <Musician instrument={playing} state={d.state} role={role} noDot /> : undefined}
         changed={dirty} onClose={leave}
@@ -370,7 +374,7 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
       </SidePanel>
       {open === "brief" && (
         <InstructionsSheet role={asRole} project={d?.project ?? ""} asker={asker} onClose={() => setOpen(null)}
-          onDone={(text) => { set("brief", text, text === (d?.brief ?? "")); setOpen(null); }} />
+          onDone={(text) => { set("brief", text, text.trim() === (d?.brief ?? "").trim()); setOpen(null); }} />
       )}
       {open === "rules" && presets?.permissions && (
         <PermissionsEditor role={asRole} project={d?.project ?? ""} table={presets.permissions} asker={asker}
