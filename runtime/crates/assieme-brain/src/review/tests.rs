@@ -1119,6 +1119,10 @@ fn merges_and_undoes_with_main_checked_out_or_not() {
         assert!(logged.lines().any(|l| l.contains(uid) && l.contains("\"restore\"")), "the row carries `restore`");
         // a brain restart: the record survives only in the logged row, which undo reads back
         lock(&w.review.state).undos.clear();
+        // and a busy day's rows after it
+        let log = w.review.log.as_ref().unwrap();
+        let more = json!({"id": "x", "action": "answer", "agent": "dev"}).to_string() + "\n";
+        std::fs::write(log, logged.clone() + &more.repeat(600)).unwrap();
         sh(&w.project, &["update-ref", "refs/remotes/origin/main", &before]); // pushed before, not since
 
         let (out, team) = w.review.undone(uid).unwrap();
@@ -3860,4 +3864,105 @@ fn other_edits_are_still_sent_to_an_agent() {
     for file in ["notes", "retry.py"] {
         assert_eq!(sh(&w.dev, &["show", &format!("MERGE_HEAD:{file}")]), read(&w, file).trim_end());
     }
+}
+
+/// The person ticked `.env` and the folder `conf` for this team; dev has both, and its own .gitignore takes them back in.
+fn ticked(name: &str) -> World {
+    let w = world(name, false);
+    hide_assieme(&w);
+    std::fs::create_dir(w.project.join("conf")).unwrap();
+    commit(&w.project, "conf/shared", "tracked\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    let team = w._tmp.0.join("teams").join(name).join("team.toml");
+    let role = "\n[[role]]\nname = \"dev\"\nagent = \"claude\"\nprivate_files = [\".env\", \"conf/\"]\n";
+    std::fs::write(&team, std::fs::read_to_string(&team).unwrap() + role).unwrap();
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\nconf/key\n").unwrap();
+    for dir in [&w.project, &w.dev] {
+        std::fs::write(dir.join(".env"), "KEY=mine\n").unwrap();
+        std::fs::write(dir.join("conf/key"), "SECRET=mine\n").unwrap();
+    }
+    std::fs::write(w.dev.join(".gitignore"), "!.env\n!conf/key\n").unwrap();
+    w
+}
+
+fn holds_private(w: &World) -> bool {
+    let all = objects(w);
+    [".env", "conf/key"].iter().any(|f| all.contains(&sh(&w.project, &["hash-object", f])))
+}
+
+/// An agent's own .gitignore can take a ticked private file back in; no step of Assieme's puts it in git all the same.
+#[test]
+fn a_ticked_private_file_reaches_no_commit_of_assiemes() {
+    let w = ticked("ticked-commit");
+    let before = (w.tip(), folder_bytes(&w.dev));
+    let e = w.review.commit_unsaved(&w.team, "dev", &w.tip()).unwrap_err();
+    let says = "`.env` and `conf/key` are private files you ticked for this team, and `dev`'s copy no longer ignores \
+                them. Ask `dev` to ignore them again, then try again.";
+    assert_eq!((e.message.as_str(), holds_private(&w)), (says, false));
+    assert_eq!((w.tip(), folder_bytes(&w.dev)), before);
+
+    // a discard keeps the agent's own edits and leaves the private files out
+    std::fs::write(w.dev.join("conf/shared"), "dev\n").unwrap();
+    let out = w.review.discarded(&w.team, "dev", &w.tip()).unwrap();
+    assert_eq!(out["problem"], Value::Null, "{out}");
+    let kept = sh(&w.project, &["for-each-ref", "--format=%(refname)", "refs/assieme/unsaved"]);
+    let files = sh(&w.project, &["ls-tree", "-r", "--name-only", &kept]);
+    assert_eq!(files, ".gitignore\nREADME\nconf/shared");
+    assert_eq!(sh(&w.project, &["show", &format!("{kept}:conf/shared")]), "dev");
+    assert!(!holds_private(&w));
+}
+
+#[test]
+fn work_that_holds_a_ticked_private_file_is_neither_merged_nor_pushed() {
+    let w = ticked("ticked-push");
+    let origin = w._tmp.0.join("origin.git");
+    sh(&w.project, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    sh(&w.project, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    sh(&w.dev, &["add", ".env"]);
+    sh(&w.dev, &["commit", "-q", "-m", "env"]);
+    sh(&w.dev, &["rm", "-q", "--cached", ".env"]); // still in the commit before
+    std::fs::remove_file(w.dev.join(".gitignore")).unwrap();
+    commit(&w.dev, "conf/shared", "dev\n");
+    std::fs::remove_file(w.project.join(".env")).unwrap(); // the person moved it away
+    let main = w.main();
+    let says = |then: &str| {
+        format!(
+            "`dev` committed `.env`, a private file you ticked for this team. Ask `dev` to take it out of its commits, \
+             then {then} again."
+        )
+    };
+    let key = (w.project.display().to_string(), w.tip());
+    lock(&w.review.state).tests.insert(key, json!({"state": "good"}));
+    for force in [false, true] {
+        let e = w.review.merged(&w.team, "dev", &w.tip(), force, &[]).err().map(|e| e.message);
+        assert_eq!(e, Some(says("merge")), "force {force}");
+    }
+    let e = w.review.pull_request(&w.team, "dev", &w.tip(), true).err().map(|e| e.message);
+    assert_eq!((e, sh(&origin, &["for-each-ref"])), (Some(says("open the pull request")), String::new()));
+    assert_eq!(w.main(), main);
+
+    // the tracked file of the ticked folder is ordinary work
+    sh(&w.dev, &["reset", "-q", "--hard", "main"]);
+    commit(&w.dev, "conf/shared", "dev\n");
+    w.merge().unwrap();
+    assert_eq!(sh(&w.project, &["show", "main:conf/shared"]), "dev");
+}
+
+/// git does not say whether it ignores a file behind a link to a folder: such a file waits as any other edit does.
+#[test]
+fn a_folder_link_where_the_merge_writes_is_an_ordinary_edit() {
+    let w = world("behind-link", false);
+    hide_assieme(&w);
+    let elsewhere = w._tmp.0.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("x"), "mine\n").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, w.project.join("data")).unwrap();
+    std::fs::create_dir(w.dev.join("data")).unwrap();
+    commit(&w.dev, "data/x", "dev\n");
+    let before = state(&w);
+    let e = w.merge().unwrap_err();
+    assert!(e.message.contains("uncommitted edits in your folder. Merge from the review"), "{}", e.message);
+    let uncommitted = w.review.get(&w.team, "dev", false, false).unwrap()["uncommitted"].clone();
+    assert!(uncommitted.as_array().unwrap().contains(&json!("data")), "{uncommitted}");
+    assert_eq!((state(&w), std::fs::read_to_string(elsewhere.join("x")).unwrap()), (before, "mine\n".into()));
 }

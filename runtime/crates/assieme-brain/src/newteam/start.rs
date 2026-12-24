@@ -488,7 +488,7 @@ impl Starter {
         let added = tm.roles.iter().find(|r| r.name == name).unwrap_or(&new);
         if let Err(e) = worktree::ensure_prepared(&tm, added, prepare) {
             let _ = forget_role(&folder, &name);
-            return Err(NewTeamError::new("start", e.message));
+            return Err(e.into());
         }
         // the start looks at the copy again: what was prepared in it is no one's unsaved work
         tm.roles.iter_mut().filter(|r| r.name == name).for_each(|r| r.keep_changes = true);

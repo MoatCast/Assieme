@@ -388,7 +388,8 @@ pub enum Removal {
 }
 
 /// From the newest `remove-merge` entry about `merge`: its agent is at it until its work is merged into the same
-/// branch, discarded, or the agent is removed from the team. A Stop leaves its copy and its work.
+/// branch, discarded, or the agent is removed from the team, also by the Undo of its own "Added" row. Another Stop
+/// leaves it in the team.
 pub fn removal(merge: &Value, entries: &[Value], undone: &BTreeSet<String>) -> Removal {
     let started = |e: &Value| e["action"] == "remove-merge" && e["of"] == merge["id"];
     let Some(at) = entries.iter().rposition(started) else { return Removal::Open };
@@ -396,9 +397,11 @@ pub fn removal(merge: &Value, entries: &[Value], undone: &BTreeSet<String>) -> R
     let its = |e: &&Value| {
         e["agent"] == start["agent"] && e["team"] == start["team"] && ok(e) && !undone.contains(text(e, "id"))
     };
+    let added = |id: &Value| entries.iter().any(|e| e["action"] == "add_agent" && e["id"] == *id);
     let ended = entries[at + 1..].iter().filter(its).find_map(|e| match text(e, "action") {
         "merge" if e["restore"]["base"] == merge["restore"]["base"] => Some(Removal::Done),
         "merge" | "discard" => Some(Removal::Open),
+        "undo" if added(&e["of"]) => Some(Removal::Open),
         "stop_agent" if text(e, "reason").starts_with("You removed it from the team.") => Some(Removal::Open),
         _ => None,
     });
@@ -704,6 +707,10 @@ mod tests {
         assert_eq!(of(&[by("d", "discard", json!({"ok": false}))]), on());
         assert_eq!(of(&[stopped("You removed it from the team. Its branch and files stay.")]), Removal::Open);
         assert_eq!(of(&[stopped("You stopped it. Its copy and changes stay, ready to review.")]), on());
+        // Stop on the row "Added builder-4" takes it out of the team, and logs only that Undo
+        let added = by("a", "add_agent", json!({}));
+        assert_eq!(of(&[added.clone(), by("u", "undo", json!({"of": "a"}))]), Removal::Open);
+        assert_eq!(of(&[added, by("q", "quiet", json!({})), by("u", "undo", json!({"of": "q"}))]), on());
         let other = json!({"id": "d", "action": "discard", "team": "other", "agent": "builder-4"});
         assert_eq!(of(&[other]), on(), "another team's");
         let next = json!({"id": "r2", "action": "remove-merge", "of": "m", "team": "t", "agent": "builder-5"});

@@ -371,7 +371,9 @@ impl Review {
         // shortcut: not a container agent's, as git never adds files in a copy a container wrote; keep those once a
         // safe way to read them exists
         if let Some(keep) = discard.filter(|_| !worktree::is_clone(path) && dirty(path))
-            && let Err(e) = keep_unsaved(project, path, keep)
+            && let base = self.base(project, branch).unwrap_or(tip.into())
+            && let Err(e) =
+                keep_unsaved(project, path, keep, &private(project, &self.ticked(name), &base, changed_in(path)))
         {
             return Some(format!("Couldn't keep its unsaved changes, so its copy was left in place: {e}"));
         }
@@ -587,6 +589,7 @@ impl Review {
         let notes: BTreeSet<String> =
             self.notes(&project, role, &branch).iter().filter_map(|n| n["id"].as_str().map(String::from)).collect();
         let (clone, kept) = (worktree::is_clone(&path), self.kept(team).contains_key(role));
+        self.no_private(team, role, [&project, &base, expected], "merge")?;
         if !plan.ignored.is_empty() {
             return Err(err(ignored_refusal(&plan.ignored)));
         }
@@ -773,7 +776,7 @@ impl Review {
     pub(super) fn undone(&self, id: &str) -> Result<(Value, String), ReviewError> {
         let _op = lock(&self.lock);
         if !lock(&self.state).undos.contains_key(id)
-            && let Some(row) = live::recent_actions(self.log.as_deref(), 500).into_iter().find(|r| r["id"] == id)
+            && let Some(row) = live::recent_actions(self.log.as_deref(), 0).into_iter().find(|r| r["id"] == id)
         {
             self.remember(id, &row["restore"]); // after a brain restart the record is only in the Activity log
         }
@@ -978,6 +981,7 @@ impl Review {
                 util::and_list(&saved, 3)
             )));
         }
+        self.no_private(team, role, [&project, &base, tip], "open the pull request")?;
         // a password prompt would hang the brain
         let env: Vec<(String, String)> = crate::runtime::clean_env(&std::env::vars().collect())
             .into_iter()

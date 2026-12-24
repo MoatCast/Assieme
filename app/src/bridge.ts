@@ -774,8 +774,9 @@ export const reviewDiscard = (team: string, role: string, tip: string) =>
   call<DiscardResult>("review.discard", { team, role, tip }, 60);
 /** The project folder's uncommitted edits that keep a merge back (B1), for the review to watch. A merge with any of
  *  them is refused with an error naming the files; `review.get` carries the same list as `uncommitted`. `ignored`: those
- *  of `files` git ignores, which a merge never takes, also not with `commit_edits`. */
-export const reviewFolderEdits = (team: string, role: string) => call<{ files: string[]; ignored: string[] }>("review.folder_edits", { team, role });
+ *  of `files` git ignores, which a merge never takes, also not with `commit_edits`. `clashes`: the lines of the others
+ *  that the agent changed too. */
+export const reviewFolderEdits = (team: string, role: string) => call<{ files: string[]; ignored: string[]; clashes: { file: string; lines: [number, number][] }[] }>("review.folder_edits", { team, role });
 /** Pushes the branch first, so it may take minutes on a slow connection. `base_pushed`: the branch the work started
  *  from, when origin lacked it and it was pushed too. Refused without `includeSaved` when it publishes `saved` files. */
 export const reviewPullRequest = (team: string, role: string, tip: string, includeSaved = false) =>
@@ -840,8 +841,8 @@ export type ReviewerNote = {
   cap: number;
   /** A `not_found` note: why the steps are missing, and since when ("13:02") for `no_log`. */
   missing?: { why: "no_log" | "no_edits" | "copy_gone"; since: string | null };
-  /** The agent's closing message: its row, and when it was sent. */
-  message?: { row: number; at: string } | null;
+  /** The agent's closing message: its row, and when it was sent (null when its log has no time for it). */
+  message?: { row: number; at: string | null } | null;
 };
 /** The finished card's first line, from the evidence (reviewer/note.rs `headline`). */
 /** `claim_check` (B1): the same check as `ReviewData.claim_check`, for the finished card. */
@@ -850,7 +851,7 @@ export type Headline = { tip: string; committed: string; uncommitted: boolean; l
   claim_check?: ClaimCheck | null };
 export const reviewerHeadline = (team: string, role: string) => call<Headline>("reviewer.headline", { team, role });
 export type ReviewerSource = { kind: "claude" } | { kind: "server"; base: string; model: string } | { kind: "paired"; model: string };
-/** `{}` when the row is not a call. */
+/** The agent's message, whole, for a row that is one (`title: "message"`); `{}` for any other row that is not a call. */
 export type ReviewerStep = { title?: string; command?: string; at?: string | null; output?: string };
 /** `retry` asks again after a check that failed or found the model server not answering. */
 export const reviewerNote = (team: string, role: string, tip: string, retry = false) =>

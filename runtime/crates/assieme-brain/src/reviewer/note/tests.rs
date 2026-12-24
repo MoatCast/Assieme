@@ -409,7 +409,7 @@ fn a_mark_survives_reopening_and_can_be_undone() {
     mark(&fact["kind"], &fact["mark"], &row, true);
     mark(&fact["kind"], &fact["mark"], &row, true);
     let (facts, claims, _) = wrong();
-    assert_eq!((facts, claims), (vec![f.clone(); 3], vec![t.clone()]));
+    assert_eq!((facts, claims), (vec![f; 3], vec![t.clone()]));
     let of_fact = lines().into_iter().filter(|l| l["line"] == fact["kind"]).collect::<Vec<_>>();
     assert_eq!(of_fact.iter().map(|l| l.get("undone")).collect::<Vec<_>>(), [None, Some(&t)]);
     mark(&fact["kind"], &fact["mark"], &row, false);

@@ -239,9 +239,11 @@ fn an_agent_starts_with_what_was_prepared_in_its_copy() {
     let no = starter.add_agent_with("shop", &role, &|path| {
         assert!(Path::new(path).join(".git").exists());
         std::fs::write(Path::new(path).join("half.txt"), "x").unwrap();
-        Err(assieme_brain::server::BrainError::new("Not now."))
+        let detail = Some("git revert\nfatal: x".into());
+        Err(assieme_brain::server::BrainError { message: "Not now.".into(), detail })
     });
-    assert_eq!(no.unwrap_err().message, "Not now.");
+    let no = no.unwrap_err();
+    assert_eq!((&*no.message, &*no.detail), ("Not now.", "git revert\nfatal: x"), "git's own words stay");
     assert!(!copy.exists() && load(&k.teams).roles.iter().all(|r| r.name != "builder-3"));
     assert!(core.calls("terminal.run").is_empty());
     starter

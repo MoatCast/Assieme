@@ -195,6 +195,42 @@ impl Review {
         }
     }
 
+    /// The private files the person ticked for the team, also while the rest of its team.toml can't be used.
+    fn ticked(&self, team: &str) -> Vec<String> {
+        let all = newteam::team_folder(&self.teams, team).ok().and_then(|f| team_file(&f));
+        let Some(all) = all else { return vec![] };
+        let roles = all.get("role").and_then(|r| r.as_array()).into_iter().flatten();
+        let files = roles.filter_map(|r| r.get("private_files")?.as_array()).flatten();
+        files.filter_map(|f| f.as_str()).map(String::from).collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// Refuses work with a private file the person ticked in any of its commits, also one taken out again since: a
+    /// merge and a push bring them all. `then`: what the person asked for.
+    fn no_private(&self, team: &str, role: &str, at: [&str; 3], then: &str) -> Result<(), ReviewError> {
+        let ([project, base, tip], ticked) = (at, self.ticked(team));
+        if ticked.is_empty() {
+            return Ok(());
+        }
+        let range = format!("{base}..{tip}");
+        let log = ["log", "-m", "-z", "--format=", "--name-only", "--no-renames", "--diff-filter=d", &range, "--"];
+        let brought = git(project, &log);
+        if !brought.ok() {
+            return Err(err(format!("Couldn't read {role}'s commits: {}", brought.err.trim())));
+        }
+        let files = brought.out.split('\0').map(|f| f.trim_start_matches('\n')).filter(|f| !f.is_empty());
+        let private = private(project, &ticked, base, files.map(String::from).collect());
+        if private.is_empty() {
+            return Ok(());
+        }
+        let named: Vec<String> = private.iter().map(|f| format!("`{f}`")).collect();
+        let (a, it) = if named.len() == 1 { ("a private file", "it") } else { ("private files", "them") };
+        Err(err(format!(
+            "`{role}` committed {}, {a} you ticked for this team. Ask `{role}` to take {it} out of its commits, then \
+             {then} again.",
+            util::and_list(&named, 3)
+        )))
+    }
+
     fn project(&self, name: &str) -> Result<String, ReviewError> {
         if !newteam::valid_team_name(name) {
             return Err(err(format!("{name} is not a team name.")));
@@ -685,6 +721,18 @@ impl Review {
         }
         if status(&path) != Some(true) {
             return Err(err(format!("{role} has no uncommitted edits.")));
+        }
+        let base = self.base(&project, &branch)?;
+        let private = private(&project, &self.ticked(team), &base, changed_in(&path));
+        if !private.is_empty() {
+            let named: Vec<String> = private.iter().map(|f| format!("`{f}`")).collect();
+            let (are, them) =
+                if named.len() == 1 { ("is a private file", "it") } else { ("are private files", "them") };
+            return Err(err(format!(
+                "{} {are} you ticked for this team, and `{role}`'s copy no longer ignores {them}. Ask `{role}` to \
+                 ignore {them} again, then try again.",
+                util::and_list(&named, 3)
+            )));
         }
         commit_all(&path, "Uncommitted edits, committed by Assieme").map_err(|detail| ReviewError {
             message: format!("Git could not commit {role}'s edits. Its copy is unchanged."),
