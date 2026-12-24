@@ -2,6 +2,7 @@
 // typed, moved through with ↑↓, opened with Return, closed with Escape.
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Row } from "./listModel";
+import { withCode } from "./ui";
 import "./CommandPalette.css";
 
 export type PaletteAgent = { row: Row; key: string | null };
@@ -81,7 +82,7 @@ export default function CommandPalette({ agents, actions, answers = [], onAgent,
           {found.agents.map((x, i) => (
             <div key={x.row.role} {...option(nA + i)}>
               <span className="palette-name">{x.row.role}</span>
-              <span className={x.row.tone === "assieme" ? "palette-line assieme" : "palette-line"}>{x.row.line}</span>
+              <span className={x.row.tone === "assieme" ? "palette-line assieme" : "palette-line"}>{withCode(x.row.line)}</span>
               {x.key && <span className="palette-hint">{x.key}</span>}
             </div>
           ))}

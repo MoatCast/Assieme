@@ -5,18 +5,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { agentWork, answerUndo, type CutOffAgent, type CutOffTeam, type HeldAnswer, type Pane, type TeamMap } from "./bridge";
 import { faced, useSettling } from "./FixButtons";
 import { clock, dayKey, errorText, sentence } from "./format";
-import type { ListModel, Row } from "./listModel";
+import { missing, type ListModel, type Row } from "./listModel";
 import { HeldLine } from "./MessageWaiting";
 import { groupOf, NeedsCard, ReturnCard } from "./NeedsCards";
 import { Key, Notice, QuestionCard, TextAction } from "./ui";
 import { usePoll } from "./usePoll";
 
 /** `gone`: it didn't come back; else its row under Needs you. `held`: its answer waits for the person's unsent text. */
-type Stop = { role: string; row?: Row; pane?: Pane; gone?: CutOffAgent; held?: boolean };
-
-/** The agents that didn't come back; one whose terminal runs again is newer than the list. */
-export const missing = (cut: CutOffTeam | undefined, panes: Pane[]) =>
-  (cut?.agents ?? []).filter((a) => !panes.some((p) => p.role === a.role && p.live));
+type Stop = { role: string; row: Row; pane?: Pane; gone?: CutOffAgent; held?: boolean };
 
 /** One card speaks for both: agents stopped by one cause, or paused by the team's limit. */
 const shares = (a: Pane, b: Pane, panes: Pane[]) =>
@@ -47,12 +43,13 @@ export function useTeamCard({ team, map, model, cut, watchOnly, onMessage, onCha
 
   const queue: Stop[] = [];
   if (!model.stale) { // away: how its agents are isn't known, and no answer reaches them
-    for (const gone of missing(cut, map.panes)) queue.push({ role: gone.role, gone });
+    const away = missing(cut, map.panes);
     for (const row of model.needs) {
+      const gone = away.find((a) => a.role === row.role);
       const pane = map.panes.find((p) => p.role === row.role);
-      const answered = !!pane?.fix && given[id(row.role)] === pane.fix.id && !pane.fix.failed;
-      if ((answered && !pane.waiting) || queue.some((q) => q.role === row.role || (q.pane && pane && shares(q.pane, pane, map.panes)))) continue;
-      queue.push({ role: row.role, row, pane, held: answered });
+      const answered = !gone && !!pane?.fix && given[id(row.role)] === pane.fix.id && !pane.fix.failed;
+      if ((answered && !pane.waiting) || (!gone && queue.some((q) => !q.gone && q.pane && pane && shares(q.pane, pane, map.panes)))) continue;
+      queue.push({ role: row.role, row, pane, gone, held: answered });
     }
   }
   // The card on screen stays while its agent waits, also when another turns out to have waited longer.
@@ -96,7 +93,7 @@ export function useTeamCard({ team, map, model, cut, watchOnly, onMessage, onCha
 
   const { role, row, gone } = stop;
   const after = queue.length > 1 ? queue[(at + 1) % queue.length] : null;
-  const wait = after?.row?.right && after.row.right !== "now" ? `, ${after.row.right}` : "";
+  const wait = after?.row.right && after.row.right !== "now" ? `, ${after.row.right}` : "";
   const end = after && (
     <button type="button" className="overview-next" onClick={() => { moved.current = true; setShown(id(after.role)); }}>Next: <code>{after.role}</code>{wait} ›</button>
   );
@@ -116,7 +113,7 @@ export function useTeamCard({ team, map, model, cut, watchOnly, onMessage, onCha
               }}
               onHinted={(h) => (h.waiting ? open() : answered())} />
           : <QuestionCard testId="card" tone="needs" label={`\`${role}\` needs you`} end={end}
-              question={pane?.state === "asking" && pane.fix ? `“${pane.fix.text}”` : sentence(row!.line)}
+              question={pane?.state === "asking" && pane.fix ? `“${pane.fix.text}”` : sentence(row.line)}
               actions={<Key kind="primary" onClick={open}>Open {role}</Key>}>{stop.held && <HeldLine />}</QuestionCard>}
       </div>
     ),

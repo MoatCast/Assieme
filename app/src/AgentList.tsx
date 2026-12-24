@@ -1,11 +1,11 @@
-// The list (Paper "Main window: agent selected (A)", node "List"): heading, Needs you / Working / Done with each agent's
+// The list (Paper "Main window: agent selected (A)", node "List"): Needs you / Working / Done with each agent's
 // musician, then the views pinned under a rule. A big team nests its agents in groups ("big team with groups").
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { guessSeat, useBand } from "./band";
 import Musician from "./Musician";
 import { isGroup, type Group, type ListModel, type Row } from "./listModel";
 import { Flag } from "./marks";
-import { AssiemeBadge, IconButton, Spinner, StatusMark } from "./ui";
+import { IconButton, Spinner, StatusMark, withCode } from "./ui";
 import { useAgentDrag } from "./useAgentDrag";
 import { rows } from "./useWindowSelection";
 import "./AgentList.css";
@@ -33,12 +33,6 @@ function Face({ team, row }: { team?: string | null; row: Row }) {
   );
 }
 
-/** Keeps the last word and the › together, so the chevron never wraps onto a line of its own. */
-function NoOrphan({ text }: { text: string }) {
-  const at = text.lastIndexOf(" ", text.length - 3);
-  return at < 0 ? <>{text}</> : <>{text.slice(0, at + 1)}<span className="nowrap">{text.slice(at + 1)}</span></>;
-}
-
 /** The person's follow-up marks, and how to open the next marked agent. */
 type Marks = { on: string[]; toggle: (role: string) => void; next: () => void };
 
@@ -51,7 +45,7 @@ function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | nu
     : row.spinner ? <span className="row-mark"><Spinner label={null} /></span>
     : row.line === "Starting…" ? <span className="row-mark"><Spinner kind="pending" label={null} /></span> : null;
   return (
-    <div className={marked ? "list-item marked" : "list-item"}>
+    <div className={marked ? "list-item marked" : "list-item"} style={{ "--name": row.role.length } as CSSProperties}>
       <button type="button" className={cls.filter(Boolean).join(" ")} aria-label={marked ? `${row.spoken}, marked for follow-up` : row.spoken} aria-current={selected ? "true" : undefined}
         data-entry={`agent:${row.role}`} onClick={() => onSelect({ kind: "agent", role: row.role })}>
         <Face team={team} row={row} />
@@ -59,10 +53,9 @@ function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | nu
           <span className="row-name" title={row.role}>{row.role}</span>
           {/* a findings line is drawn by the button over this empty line: a button can't sit inside another */}
           {row.findings ? <span className="row-line" aria-hidden="true">&nbsp;</span>
-            : <span className={`row-line ${row.tone}`}>{row.tone === "fixed" && <StatusMark state="done" />}{row.line}{row.share && <> · <span className="row-share">{row.share}</span></>}</span>}
+            : <span className={`row-line ${row.tone}`}>{row.tone === "fixed" ? <StatusMark state="done" /> : row.tone === "limit" && <StatusMark state="limit" />}{withCode(row.line)}{row.share && <> · <span className="row-share">{withCode(row.share)}</span></>}</span>}
         </span>
         {trailing}
-        {(marked || !trailing) && <span className="row-mark" />}
       </button>
       {row.findings && (
         <button type="button" className="row-findings" aria-label={`${row.role}, ${row.findings}. Open Findings`}
@@ -72,7 +65,7 @@ function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | nu
           {row.line}
         </button>
       )}
-      {/* beside the row's button, over the column kept for it; the keyboard has ⌘⇧L, so Tab doesn't stop here */}
+      {/* after the name, which is inside the row's button; the keyboard has ⌘⇧L, so Tab doesn't stop here */}
       {marks && (
         <IconButton icon="flag" className="row-flag" on={marked} tabIndex={-1} aria-label={`Mark ${row.role} for follow-up`} onClick={() => marks.toggle(row.role)} />
       )}
@@ -82,7 +75,7 @@ function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | nu
 
 function GroupRows({ team, group, selected, marks, onSelect }: { team?: string | null; group: Group; selected: Selection; marks?: Marks; onSelect: (s: Selection) => void }) {
   const [open, setOpen] = useState(group.open);
-  const [lead, ...rest] = group.summary.split(" · ");
+  const parts = group.summary.split(" · ");
   const hidden = open ? 0 : group.rows.filter((r) => marks?.on.includes(r.role)).length; // marked agents the closed group hides
   return (
     <>
@@ -93,10 +86,10 @@ function GroupRows({ team, group, selected, marks, onSelect }: { team?: string |
             strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button>
         <span className="group-name">{group.name}</span>
-        <span className="group-summary">
-          {group.fixing ? <>{rest.join(" · ")}{rest.length ? " · " : ""}<span className="assieme">{lead}</span></> : group.summary}
-        </span>
         {hidden > 0 && <Flag on />}
+        <span className="group-summary">
+          {group.fixing ? <>{parts.slice(0, -1).map((p) => `${p} · `)}<span className="assieme">{parts[parts.length - 1]}</span></> : group.summary}
+        </span>
       </div>
       {open && group.rows.map((r) => <AgentRow key={r.role} team={team} row={r} marks={marks} selected={isAgent(selected, r.role)} onSelect={onSelect} />)}
     </>
@@ -108,12 +101,12 @@ const isAgent = (s: Selection, role: string) => s.kind === "agent" && s.role ===
 function Section({ team, label, cls, items, selected, marks, onSelect, at, action }: {
   team?: string | null; label: string; cls: string; items: (Row | Group)[]; selected: Selection; marks?: Marks; onSelect: (s: Selection) => void;
   at?: React.Ref<HTMLDivElement>;
-  action?: ReactNode; // beside the label: "Review in order ›"
+  action?: ReactNode; // beside the label: "2 marked ›", "Review in order ›"
 }) {
   if (!items.length) return null;
   return (
     <div className={`list-section ${cls}`} ref={at}>
-      {action ? <div className="list-label-row"><div className="list-label">{label}</div>{action}</div> : <div className="list-label">{label}</div>}
+      <div className="list-label-row"><div className="list-label">{label}</div>{action}</div>
       {items.map((x) => isGroup(x)
         ? <GroupRows key={`g:${x.name}`} team={team} group={x} marks={marks} selected={selected} onSelect={onSelect} />
         : <AgentRow key={x.role} team={team} row={x} marks={marks} selected={isAgent(selected, x.role)} onSelect={onSelect} />)}
@@ -121,15 +114,16 @@ function Section({ team, label, cls, items, selected, marks, onSelect, at, actio
   );
 }
 
-/** "Updated 40 s ago": the age of the view, shown once the brain is 10 seconds late with a newer one. */
-function Updated({ at }: { at: number }) {
+/** "Updated 40 s ago": the age of the view, once the brain is 10 seconds late with a newer one, in place of the plan's
+ *  use: that is as old, and one line at most stands above the agents. */
+function Updated({ at, children }: { at?: number; children?: ReactNode }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
-  const s = Math.floor((now - at) / 1000);
-  return s < 10 ? null : <div className="list-updated">Updated {s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`} ago</div>;
+  const s = at === undefined ? 0 : Math.floor((now - at) / 1000);
+  return s < 10 ? <>{children}</> : <div className="list-updated">Updated {s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`} ago</div>;
 }
 
 /** How long rows keep their places after the pointer last moved over them. */
@@ -175,12 +169,12 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
   selected: Selection;
   /** Above the views: the Getting started card. */
   start?: ReactNode;
-  /** The views' counts; none when no team runs (the list is its heading alone). */
+  /** The views' counts; none when no team runs. */
   views?: Record<View, string>;
   marks?: Marks;
   /** ⌘⌥1–4 beside the views instead of their counts while ⌘ and ⌥ are held (Paper "keyboard focus order"). */
   onSelect: (s: Selection) => void;
-  /** Under the heading: the plan limits. */
+  /** Above the agents: a plan near its limit. */
   children?: ReactNode;
   /** In place of the sections: Recent teams when no team runs. */
   empty?: ReactNode;
@@ -214,39 +208,22 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
 
   const d = doneSummary(shown.done);
   const marked = rows(shown).filter((r) => marks?.on.includes(r.role)).length;
+  const next = marked > 0 && <button type="button" className="list-label-action" onClick={marks!.next}>{marked} marked ›</button>;
+  const first = [shown.notStarted, shown.needs, shown.working, shown.done].find((x) => x.length); // the first label has the count
   return (
     <nav className={model.stale ? "agent-list stale" : "agent-list"} aria-label="Agents">
-      <div className="list-heading">
-        <div className="list-verdict">{model.verdict}</div>
-        {(model.counts || marked > 0) && (
-          <div className="list-counts">{model.counts}
-            {marked > 0 && <>{model.counts && " · "}<button type="button" onClick={marks!.next}>{marked} marked ›</button></>}</div>
-        )}
-        {model.assieme && (
-          <div className="list-assieme">
-            <AssiemeBadge />
-            <span className="list-assieme-lines">
-              {model.assieme.endsWith("›")
-                ? <button type="button" onClick={() => onSelect({ kind: "view", view: "overview" })}><NoOrphan text={model.assieme} /></button>
-                : <span className="said">{model.assieme}</span>}
-              {model.note && <span className="list-assieme-note">{model.note}</span>}
-            </span>
-          </div>
-        )}
-        {answeredAt !== undefined && <Updated at={answeredAt} />}
-        {children}
-      </div>
+      <Updated at={answeredAt}>{children}</Updated>
       {empty ?? (
         <Dragging.Provider value={dragging}>
         <div className="agent-sections" ref={sections} data-testid="agent-sections" {...drag}
           onPointerMove={(e) => { hold(); drag.onPointerMove(e); }} onPointerLeave={release}>
-          <Section team={team} label="Not started" cls="" items={shown.notStarted ?? []} marks={marks} selected={selected} onSelect={onSelect} />
-          <Section team={team} label="Needs you" cls="needs" items={shown.needs} marks={marks} selected={selected} onSelect={onSelect} />
-          <Section team={team} label="Working" cls="" items={shown.working} marks={marks} selected={selected} onSelect={onSelect} />
+          <Section team={team} label="Not started" cls="" items={shown.notStarted} action={first === shown.notStarted && next} marks={marks} selected={selected} onSelect={onSelect} />
+          <Section team={team} label="Needs you" cls="needs" items={shown.needs} action={first === shown.needs && next} marks={marks} selected={selected} onSelect={onSelect} />
+          <Section team={team} label="Working" cls="" items={shown.working} action={first === shown.working && next} marks={marks} selected={selected} onSelect={onSelect} />
           <Section team={team} label={shown.toReview > 1 ? `To review · ${shown.toReview}` : shown.toReview ? "To review" : "Done"} cls="" items={shown.done} marks={marks} selected={selected}
-            onSelect={onSelect} at={doneAt} action={shown.order.flatMap((s) => s.roles).length > 1 && (
+            onSelect={onSelect} at={doneAt} action={<>{first === shown.done && next}{shown.order.flatMap((s) => s.roles).length > 1 && (
               <button type="button" className="list-label-action" onClick={() => onSelect({ kind: "agent", role: shown.order[0].roles[0] })}>Review in order ›</button>
-            )} />
+            )}</>} />
         </div>
         </Dragging.Provider>
       )}

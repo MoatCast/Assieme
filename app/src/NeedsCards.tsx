@@ -7,7 +7,7 @@ import { didText } from "./FixRow";
 import { HeldLine } from "./MessageWaiting";
 import { kindName } from "./kinds";
 import { AnswerKeys, AssiemeBadge, CheckRow, Key, QuestionCard, Spinner, StatusMark, TextAction, withCode } from "./ui";
-import { andList, clock, errorText, sentence, upperFirst } from "./format";
+import { andList, clock, errorText, lowerFirst, sentence, upperFirst } from "./format";
 
 const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 const word = (n: number) => WORDS[n] ?? String(n);
@@ -55,7 +55,7 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
   );
   if (pause)
     return (
-      <QuestionCard testId="card" tone="needs" badge={<AssiemeBadge />} label={pausedBy(pause)} end={end} question={fix.text}
+      <QuestionCard testId="card" tone="needs" badge={<AssiemeBadge />} label={place === "team" ? `${code(role)} was ${lowerFirst(pausedBy(pause))}` : pausedBy(pause)} end={end} question={fix.text}
         actions={buttons(onOpenFixes && pause.reason && pause.reason !== "nudge" && <TextAction onClick={onOpenFixes}>Change this rule</TextAction>)}>
         {fix.detail && <p className="card-sub">{withCode(fix.detail)}</p>}
       </QuestionCard>

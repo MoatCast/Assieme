@@ -10,7 +10,6 @@ import Stage from "./Stage";
 import { Key, Sheet, Spinner, TextAction } from "./ui";
 import Offline from "./Offline";
 import PlanBars from "./PlanBars";
-import { awayTitle } from "./Unreachable";
 import Review from "./Review";
 import { useFindings } from "./Findings";
 import { isOpen } from "./findingText";
@@ -139,13 +138,11 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   const findings = useFindings(team ?? "");
   const now = new Date();
   const recent = map ? fixedRecently(map, dismissed, now) : {};
-  const model = useMemo(() => {
-    if (!map) return null;
-    const m = listModel(map, waiting, starting, recent, new Date(), findings?.findings, !!narrow);
-    return map.unreachable ? { ...m, verdict: awayTitle(map.unreachable).title } : m;
-  },
+  // This team runs again: its agents that didn't come back have their own rows and cards, not a strip.
+  const cut = cutOff.find((t) => t.team === team && t.live);
+  const model = useMemo(() => map && listModel(map, waiting, starting, recent, new Date(), findings?.findings, !!narrow, cut),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [map, waiting, starting, JSON.stringify(recent), findings, narrow]);
+    [map, waiting, starting, JSON.stringify(recent), findings, narrow, cut]);
   const { sel, select: show, reviewing, review: onReview, closeReview, showMerged } = useWindowSelection({ model, team, open, waiting, undone, refresh });
 
   const select = (s: Selection) => {
@@ -191,9 +188,6 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
     back.forEach((t) => tried.current.delete(t.team));
     setSaid(back.flatMap((t) => t.agents.filter((a) => a.problem).map(reason)).join(" "));
   }, [cutOff]);
-  // This team runs again: its agents that didn't come back have their own cards, not a strip.
-  const cut = cutOff.find((t) => t.team === team && t.live);
-
   const selectedRole = sel?.kind === "agent" ? sel.role : null;
   const toReview = team ? waiting.find((w) => w.team === team && w.role === selectedRole) ?? waiting.find((w) => w.team === team) ?? null : null;
   const reviewNow = () => toReview && onReview(toReview.team, toReview.role);
@@ -250,7 +244,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   // Keyed, and in every state: VoiceOver speaks only a line that was there before its words.
   const spoken = <div key="said" role="status" aria-live="polite" className="sr-only">{said}</div>;
   if (!team && !opening) {
-    const empty: ListModel = { verdict: "No team is running", counts: "", assieme: null, note: "", starting: false, stopped: true, needs: [], working: [], done: [], stale: false, toReview: 0, order: [], failed: null, notStarted: [] };
+    const empty: ListModel = { starting: false, stopped: true, needs: [], working: [], done: [], stale: false, toReview: 0, order: [], failed: null, notStarted: [] };
     // Keyed so it's read again when an offer goes: Leave it stopped moves the team there.
     const recent = <RecentTeams key={cutOff.map((t) => t.team).join("\n")} />;
     return (
@@ -334,9 +328,9 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
 }
 
 /** Whether the rows, at 56 px each and 34 px a section label, still fit above the Getting started card: the rest of the
- *  column (heading, card, views, top bar) takes 640 px. */
+ *  column (card, views, top bar) takes 540 px. */
 const crowded = (m: ListModel, height: number) =>
-  rows(m).length * 56 + [m.needs, m.working, m.done].filter((s) => s.length).length * 34 > height - 640;
+  rows(m).length * 56 + [m.needs, m.working, m.done].filter((s) => s.length).length * 34 > height - 540;
 
 /** Recent teams when none runs (Paper "no team running"): each with Start again. */
 function RecentTeams() {

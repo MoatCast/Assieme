@@ -14,7 +14,7 @@ import { button, flush } from "./test/helpers";
 
 const node = (role: string) => ({ role, state: "working" as const, since_s: 60, agent: "claude" as const, parent: null, group: null });
 const show = async (map: TeamMap, over: Partial<Parameters<typeof TeamOverview>[0]> = {}) => {
-  const props = { team: "shop", map, model: listModel(map, over.waiting ?? [], [], {}), cut: undefined, onFailed: vi.fn(), findings: null, waiting: [], onSelectAgent: vi.fn(), onMessage: vi.fn(),
+  const props = { team: "shop", map, model: listModel(map, over.waiting ?? [], [], {}, new Date(), [], false, over.cut), cut: undefined, onFailed: vi.fn(), findings: null, waiting: [], onSelectAgent: vi.fn(), onMessage: vi.fn(),
     onFindings: vi.fn(), onNewTask: vi.fn(), onOtherApps: vi.fn(), onSeeAll: vi.fn(), onReview: vi.fn(), onRefresh: vi.fn(), onOpenFixes: vi.fn(), ...over };
   const view = render(<TeamOverview {...props} />);
   await flush();

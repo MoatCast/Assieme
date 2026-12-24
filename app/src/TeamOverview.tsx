@@ -207,7 +207,7 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
         <div className="overview-notice">
           <AssiemeBadge />
           <div className="grow"><b>Assieme now fixes problems on its own:</b> agents making no progress, full memory, refused commands. If a fix doesn’t work, it pauses the agent and asks you. Each fix is listed below.
-            <div><TextAction onClick={onOpenFixes}>Change in Settings › Fixes</TextAction></div></div>
+            <div><TextAction align="start" onClick={onOpenFixes}>Change in Settings › Fixes</TextAction></div></div>
           <Key size="sm" onClick={() => { setNotice(false); void setSetting("fixes_notice", false).catch(() => {}); }}>Close notice</Key>
         </div>
       )}

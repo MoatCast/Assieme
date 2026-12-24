@@ -398,12 +398,11 @@ test("Review opens in the panel; Back returns to the agent; a merge closes it", 
   expect(screen.queryByTestId("panel-review")).toBeNull();
 });
 
-test("no team running: the heading alone, Recent teams with Start again, and the panel offers to start one", async () => {
+test("no team running: Recent teams with Start again, and the panel offers to start one", async () => {
   b.reviewWaiting.mockResolvedValue([{ team: "website", project: "/w", role: "docs-writer", branch: "b", ahead: 2 }]);
   b.recentTeams.mockResolvedValue({ teams: [{ name: "shop", project: "/p", task: null, stopped_at: "12:40", minutes: 192, tasks_done: 3 }] });
   b.teamStartAgain.mockResolvedValue({ team: "shop" });
   const { props } = await show(MAP(), null);
-  expect(screen.getByText("No team is running")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Team overview/ })).toBeNull(); // no views without a team
   expect(screen.getByText("Recent teams")).toBeInTheDocument();
   expect(screen.getByText("Stopped at 12:40 with 3 tasks done.")).toBeInTheDocument();
@@ -538,10 +537,10 @@ test("another team runs: the offer is a strip above its panel, also while its ma
 
 test("without a team, one just started is opening, not an empty window", async () => {
   const { props, rerender } = await show(ASKING, null);
-  expect(screen.getByText("No team is running")).toBeInTheDocument();
+  expect(screen.getByText("Start a team")).toBeInTheDocument();
   rerender(<Window {...props} opening="shop" cutOff={[CUT]} />);
   expect(screen.getByText("Opening shop…")).toBeInTheDocument();
-  expect(screen.queryByText("No team is running")).toBeNull();
+  expect(screen.queryByText("Start a team")).toBeNull();
   expect(screen.queryByRole("button", { name: "Bring the team back" })).toBeNull(); // it is the one coming back
   rerender(<Window {...props} team="shop" />);
   await flush();
@@ -580,11 +579,10 @@ test("a stopped team's Start again that fails shows why in the panel", async () 
   expect(screen.getByRole("alert").textContent).toBe("The project folder was moved.");
 });
 
-test("a stopped team: the run in the heading, and the panel says when it stopped", async () => {
+test("a stopped team: the panel says when it stopped, and its run once", async () => {
   await show(MAP({ stopped: true, panes: [pane("a", { state: "exited" }), pane("b", { state: "exited" })],
     run: { minutes: 192, fixed: 4, tasks_done: 3, stopped_at: "12:40" } }));
-  expect(screen.getByText("The team has stopped")).toBeInTheDocument();
-  expect(screen.getAllByText("Ran 3 h 12 min · Assieme fixed 4 problems · 3 tasks done")).toHaveLength(2); // the heading and the panel
+  expect(screen.getByText("Ran 3 h 12 min · Assieme fixed 4 problems · 3 tasks done")).toBeInTheDocument();
   expect(screen.getByText("All 2 agents stopped at 12:40.")).toBeInTheDocument();
   b.teamStartAgain.mockResolvedValue({ team: "shop" });
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again" })); });
@@ -607,7 +605,7 @@ test("a stopped team lists its own work waiting in the agents' copies, with Revi
 test("an unreachable machine keeps the rows, hollow, and says when it went", async () => {
   const away = { name: "Mac mini", target: "mini", state: "unreachable" as const, since_ms: new Date(2026, 10, 20, 14, 2).getTime() };
   await show(MAP({ unreachable: away, panes: [pane("a"), pane("b", { state: "idle" })] }));
-  expect(screen.getByText("Can’t reach Mac mini")).toBeInTheDocument();
+  expect(screen.getByText("Reconnecting to Mac mini…")).toBeInTheDocument();
   expect(document.querySelector(".agent-list.stale")).toBeTruthy(); // every row hollow
   expect(document.querySelectorAll(".agent-list .list-row.agent")).toHaveLength(2);
   expect(screen.getByText("Since 14:02. Assieme keeps trying and reconnects as soon as Mac mini is back. You can answer and make changes when it is back.")).toBeInTheDocument();
@@ -823,7 +821,6 @@ test("a whole team that didn't start: the card says why, Choose the folder… se
   b.teamStartAgain.mockResolvedValue({ team: "shop" });
   render(<Window team="shop" starting={[start]} open={null} onNewTeam={vi.fn()} onNewTask={vi.fn()} onMerged={vi.fn()} onDiscarded={vi.fn()} pollMs={100000} />);
   await flush();
-  expect(screen.getByText("The team didn’t start")).toBeInTheDocument();
   expect(screen.getAllByText("Not started")).toHaveLength(2); // the group, and the overview view's count
   expect(screen.getByText("None running")).toBeInTheDocument();
   const card = screen.getByTestId("card");
@@ -867,7 +864,7 @@ test("at 750 × 800 (Paper's narrow window): a 264 px list, long names end in �
 
 const FINISHED = MAP({ panes: [pane("builder", { state: "idle" }), pane("reviewer", { state: "idle" })], open_tasks: 1, own_task_open: true,
   fixes_today: { fixed: 2, checking: 0 } });
-const viewCount = (name: string) => screen.getByRole("button", { name: new RegExp(name) }).querySelector(".view-count")?.textContent;
+const viewCount = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) }).querySelector(".view-count")?.textContent;
 
 test("a finished team: findings in the list and in Team overview's count, and its own task off the Board's", async () => {
   b.findingsList.mockResolvedValue({ findings: FOUR, files_changed: false });
@@ -1001,6 +998,7 @@ test("an agent that didn't come back has its card on Team overview and in its ow
   await flush();
   expect([...document.querySelectorAll(".cut-off h2")].map((x) => x.textContent)).toEqual(["1 agent in other didn’t come back."]);
   expect(document.querySelector(".overview-card")!.textContent).toContain("reviewer didn’t come back after the restart");
+  expect(document.querySelector("[data-entry='agent:reviewer']")!.getAttribute("aria-label")).toBe("reviewer, needs you, its conversation was not found");
   fireEvent.click(document.querySelector<HTMLElement>("[data-entry='agent:reviewer']")!);
   await flush();
   expect(document.querySelector(".agent-panel [data-card]")!.textContent).toContain("reviewer didn’t come back after the restart");
@@ -1051,4 +1049,14 @@ test("a stopped team's Start again says Starting… and can't be pressed twice",
   expect(b.teamStartAgain).toHaveBeenCalledTimes(1);
   await act(async () => started({ team: "shop" }));
   expect(screen.getByRole("button", { name: "Start again" })).toBeEnabled();
+});
+
+test("an agent that didn't come back and has no terminal still has its row and its card", async () => {
+  overviewReads();
+  const { props, rerender } = await show(MAP({ panes: [pane("builder")] }));
+  rerender(<Window {...props} cutOff={[{ ...CUT, team: "shop", live: 1, agents: [{ ...CUT.agents[0], role: "tester", problem: null }] }]} />);
+  await flush();
+  fireEvent.click(document.querySelector<HTMLElement>("[data-entry='agent:tester']")!);
+  await flush();
+  expect(document.querySelector(".agent-panel [data-card]")!.textContent).toContain("tester didn’t come back after the restart");
 });

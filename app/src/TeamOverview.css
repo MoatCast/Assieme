@@ -6,7 +6,6 @@
   box-shadow: inset 0 0 0 1px var(--color-assieme-border); color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .overview-notice .overview-error { display: block; color: var(--color-needs-you-text); }
 .overview-notice b { color: var(--color-text); font-weight: 600; }
-.overview-notice .ui-text-action { margin-left: calc(var(--spacing-1) * -1); }
 .overview-notice:has(b) { align-items: flex-start; }
 /* the key goes under the text where there is no room beside it */
 .overview-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3) var(--spacing-6); flex-shrink: 0;
