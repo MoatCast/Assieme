@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { expect, test, vi } from "vitest";
 import { Breadcrumb, IconButton, PanelHeader, Radio } from ".";
 
@@ -40,4 +41,17 @@ test("Radio: native radios with one name, so the platform moves between them; ch
 test("Radio: without words beside it, its aria-label names it", () => {
   render(<Radio name="row" checked={false} onChange={() => {}} aria-label="Finding 2" />);
   expect(screen.getByRole("radio", { name: "Finding 2" })).toBeTruthy();
+});
+
+test("Radio: choosing in one group leaves a group with another name as it was", () => {
+  const Group = ({ name }: { name: string }) => {
+    const [at, setAt] = useState("a");
+    return <div role="radiogroup" aria-label={name}>
+      {["a", "b"].map((v) => <Radio key={v} name={name} checked={at === v} onChange={() => setAt(v)}>{`${name} ${v}`}</Radio>)}
+    </div>;
+  };
+  render(<><Group name="who" /><Group name="where" /></>);
+  fireEvent.click(screen.getByRole("radio", { name: "where b" }));
+  const on = (name: string) => (screen.getByRole("radio", { name }) as HTMLInputElement).checked;
+  expect(["who a", "who b", "where a", "where b"].map(on)).toEqual([true, false, false, true]);
 });
