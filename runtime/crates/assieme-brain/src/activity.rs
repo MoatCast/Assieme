@@ -289,7 +289,7 @@ pub fn list_rows_of(
         });
         let held = e["pair"][2].as_str().filter(|_| action == "quiet");
         let names = held.and_then(held_names);
-        rows.push(json!({
+        let mut row = json!({
             "id": e["id"], "at": at.as_ref().map_or(String::new(), |t| t.strftime("%H:%M").to_string()),
             "day": at.as_ref().map_or(String::new(), |t| t.strftime("%Y-%m-%d").to_string()),
             "title": told(title(e), by), "reason": reason, "by": by, "ok": ok(e), "agent": e["agent"], "action": e["action"],
@@ -302,7 +302,13 @@ pub fn list_rows_of(
             "held_until": held.map_or(Value::Null, |_| hhmm(delivered(e, &entries[i + 1..]))),
             "count": e["count"],
             "kind": match action { "finished" | "merge" | "discard" => action, "menu" | "answer" => "answer", _ => "fix" },
-        }));
+        });
+        for k in ["from", "count"] {
+            if row[k].is_null() {
+                row.as_object_mut().unwrap().remove(k); // the app's type has them present or absent, never null
+            }
+        }
+        rows.push(row);
     }
     json!({"rows": rows})
 }
@@ -702,7 +708,8 @@ mod tests {
         );
         write(&log, &[before]);
         let other = &list_rows(Some("t"), "all", Some(&log), Some(ts("2026-12-21T15:00:00Z")))["rows"][0];
-        assert!(other.get("held_until").is_none_or(Value::is_null) && other["from"].is_null(), "{other}");
+        assert!(other.get("held_until").is_none_or(Value::is_null) && other.get("from").is_none(), "{other}");
+        assert!(other.get("count").is_none(), "{other}");
     }
 
     /// A start's rows keep how many agents or rules they are about.

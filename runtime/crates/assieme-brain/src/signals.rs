@@ -363,10 +363,15 @@ mod tests {
         // added while it clears: each signal is in the new file, or was deleted with the ones before it
         let adding = std::thread::spawn({
             let store = store.clone();
-            move || (0..500).map(|_| store.add(sig("t2"))).last().unwrap()
+            move || {
+                for _ in 0..500 {
+                    store.add(sig("t2"));
+                }
+            }
         });
         store.clear().unwrap();
-        let last = adding.join().unwrap().max(store.add(sig("t3")));
+        adding.join().unwrap();
+        let last = store.add(sig("t3"));
         let seqs: Vec<u64> = kept(&at("signals.jsonl")).iter().map(|s| s.seq).collect();
         assert_eq!(seqs, (seqs[0]..=last).collect::<Vec<_>>());
         Signals::default().clear().unwrap(); // no file: nothing to delete
