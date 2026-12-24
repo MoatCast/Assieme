@@ -52,7 +52,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("agent.stop", "Stops one agent. Its conversation, copy and changes stay, ready to review; team.bring_back returns it.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("fix.stop", "Stops Assieme's fix on one agent; the agent is left as it is.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("agent.hint", "Gives a paused or stuck agent a hint in your words and lets it carry on.", &[("team", "team name"), ("role", "agent name in the team"), ("text", "the hint")], true),
-    ("agent.bring_in", "Brings an agent started outside Assieme in: a new agent in its own copy with the same conversation.", &[("name", "the agent's name as teams.list shows it")], true),
+    ("agent.bring_in", "Brings an agent started outside Assieme in: a new agent in its own copy with the same conversation and unsaved edits.", &[("name", "the agent's name as teams.list shows it"), ("stop_old", "true stops the old session once the new agent runs; otherwise it keeps running")], true),
     ("agent.work", "Shows what an agent works on and, once it finished, its summary.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("agent.tools", "Lists the skills and MCP servers an agent has on and off.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("agent.set_tools", "Turns an agent’s skills and MCP servers on or off.", &[("team", "team name"), ("role", "agent name in the team"), ("tools_off", "list of ids turned off"), ("tools_new", "true to add newly installed ones")], true),

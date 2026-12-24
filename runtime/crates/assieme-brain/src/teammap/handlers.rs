@@ -156,7 +156,7 @@ impl Brain {
             }),
         );
         add("agent.hint", Box::new(|b, p| b.hint(arg(p, "team")?, arg(p, "role")?, arg(p, "text")?)));
-        add("agent.bring_in", Box::new(|b, p| b.bring_in(arg(p, "name")?)));
+        add("agent.bring_in", Box::new(|b, p| b.bring_in(arg(p, "name")?, p["stop_old"] == true)));
         add("team.timeline", Box::new(|b, p| b.timeline(arg(p, "team")?)));
         add("held.send_now", Box::new(|b, p| b.send_held(arg(p, "team")?, arg(p, "role")?)));
         add(
