@@ -86,7 +86,7 @@ const ROLE_KEYS: [&str; 21] = [
     "rules",
 ];
 
-const NEEDS_SAVE: &str =
+pub(crate) const NEEDS_SAVE: &str =
     "This folder has no saved version yet. Agents work from a saved version of your project, so it needs one.";
 
 const TOO_LARGE: &str = "This folder is very large. Choose the folder for just this project.";
@@ -372,7 +372,8 @@ pub fn project_check(path: &str) -> Value {
             _ => json!({"ok": false, "reason": NEEDS_SAVE, "setup": true}),
         };
     }
-    match setup::uncommitted(&path) {
+    // every unsaved file, also one saved for an earlier team: each start includes them again
+    match setup::folder_preview(&path).map(|p| p["files"].as_u64().unwrap_or(0)) {
         Err(SetupError::TooLarge(_)) => too_large,
         // shown as the folder's problem; nothing is offered to save
         Err(SetupError::Unfinished(u)) => json!({"ok": false, "reason": u.0}),

@@ -295,23 +295,11 @@ fn install_tools() -> Value {
 
 // --- turning a folder into a project ---------------------------------------------------------------------------------
 
-/// What Set up this folder leaves out of the first version, by name.
-const EXCLUDE: [&str; 14] = [
-    ".env",
-    ".env.*",
-    "*.pem",
-    "*.key",
-    "*.p12",
-    "id_rsa*",
-    "id_ed25519*",
-    "credentials*",
-    "secrets*",
-    "node_modules",
-    ".venv",
-    "venv",
-    "__pycache__",
-    ".DS_Store",
-];
+/// What a save leaves out because it looks private, by name. The person can tick these for the agents' copies.
+const PRIVATE: [&str; 9] =
+    [".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", "credentials*", "secrets*"];
+/// What a save leaves out because it was built, downloaded or made by the Mac.
+const BUILT: [&str; 5] = ["node_modules", ".venv", "venv", "__pycache__", ".DS_Store"];
 const MAX_FILES: usize = 20000;
 const LIST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Add and commit may run the person's hooks; just under the app's own 120 s.
@@ -322,6 +310,20 @@ pub(crate) const UNFINISHED: [&str; 6] =
 const ASSIEME_DIR: &str = ".assieme";
 pub(crate) const FIRST_MESSAGE: &str = "First version, saved by Assieme";
 pub(crate) const BEFORE_TEAM_MESSAGE: &str = "Saved by Assieme before starting a team";
+
+fn exclude() -> impl Iterator<Item = &'static str> {
+    PRIVATE.into_iter().chain(BUILT)
+}
+
+/// Whether the file or folder at `path` has a private name, as git matches the patterns on a Mac: in any case.
+fn looks_private(path: &str) -> bool {
+    let name = crate::util::file_name(path).to_lowercase();
+    PRIVATE.iter().any(|p| match (p.strip_prefix('*'), p.strip_suffix('*')) {
+        (Some(end), _) => name.ends_with(end),
+        (_, Some(start)) => name.starts_with(start),
+        _ => name == *p,
+    })
+}
 
 fn real(path: &str) -> String {
     crate::quiet::real(&expanduser(path))
@@ -440,7 +442,7 @@ fn plan(project: &str) -> Result<Plan, SetupError> {
             )));
         }
     }
-    let exclude: Vec<&str> = EXCLUDE.iter().flat_map(|p| ["-x", p]).collect();
+    let exclude: Vec<&str> = exclude().flat_map(|p| ["-x", p]).collect();
     let scratch = tempfile::tempdir().map_err(|e| SetupError::failed(e.to_string()))?;
     let tmp = scratch.path().to_string_lossy().into_owned();
     let (where_, tracked): (Vec<String>, Vec<String>) = if in_repo {
@@ -471,26 +473,11 @@ fn plan(project: &str) -> Result<Plan, SetupError> {
 
 pub fn folder_preview(project: &str) -> Result<Value, SetupError> {
     let plan = plan(&expanduser(project))?;
+    let private: Vec<_> = plan.left_out.iter().filter(|p| looks_private(p)).collect();
     Ok(
         json!({"files": plan.files.len(), "sample": plan.files.iter().take(500).collect::<Vec<_>>(), "left_out": plan.left_out,
-              "empty": plan.files.is_empty(), "first": plan.first}),
+              "private": private, "empty": plan.files.is_empty(), "first": plan.first}),
     )
-}
-
-/// How many files differ from what new copies start from (`worktree::base`): what Save them first is offered for.
-pub fn uncommitted(project: &str) -> Result<usize, SetupError> {
-    let plan = plan(project)?;
-    if crate::worktree::base(project) != crate::worktree::START {
-        return Ok(plan.files.len());
-    }
-    // the save as an index of its own, outside the folder, compared with the files as they are now
-    let scratch = tempfile::tempdir().map_err(|e| SetupError::failed(e.to_string()))?;
-    let index = scratch.path().join("index").to_string_lossy().into_owned();
-    let env = [("GIT_INDEX_FILE", index.as_str())];
-    git_with(project, &["read-tree", crate::worktree::START], LIST_TIMEOUT, None, &env)?;
-    let mut args = vec!["ls-files", "-m", "-o", "--exclude-standard", "-x", ".assieme/", "-z"];
-    args.extend(EXCLUDE.iter().flat_map(|p| ["-x", p]));
-    Ok(names(&git_with(project, &args, LIST_TIMEOUT, None, &env)?.0).into_iter().collect::<BTreeSet<_>>().len())
 }
 
 fn add_exclusions(project: &str) -> Result<(), SetupError> {
@@ -499,7 +486,7 @@ fn add_exclusions(project: &str) -> Result<(), SetupError> {
     let path = if Path::new(&path).is_absolute() { PathBuf::from(path) } else { Path::new(project).join(path) };
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let have: Vec<&str> = text.lines().collect();
-    let wanted = EXCLUDE.iter().copied().chain([".assieme/"]);
+    let wanted = exclude().chain([".assieme/"]);
     let missing: Vec<&str> = wanted.filter(|p| !have.contains(p)).collect();
     if !missing.is_empty() {
         let io = |e: std::io::Error| SetupError::failed(e.to_string());
@@ -544,8 +531,18 @@ pub(crate) fn configured(project: &str, key: &str) -> bool {
 /// `assieme/start` (21 Dec): the person's branch, index and files stay as they are, and new copies start from it
 /// (`worktree::base`). Safe to repeat after a failure.
 pub fn folder_save(project: &str) -> Result<Value, SetupError> {
+    folder_save_without(project, &[])
+}
+
+/// [`folder_save`] without these files; without any file left, as [`folder_leave_out`].
+pub fn folder_save_without(project: &str, without: &[String]) -> Result<Value, SetupError> {
     let project = expanduser(project);
-    let plan = plan(&project)?; // refuses a too-broad folder even if the app already checked
+    let mut plan = plan(&project)?; // refuses a too-broad folder even if the app already checked
+    let had = !plan.files.is_empty();
+    plan.files.retain(|f| !without.contains(f));
+    if had && plan.files.is_empty() {
+        return folder_leave_out(&project);
+    }
     if !plan.first && plan.files.is_empty() && crate::worktree::base(&project) != crate::worktree::START {
         return Ok(json!({"ok": true})); // nothing a save would commit, and no earlier save to replace
     }
@@ -586,6 +583,17 @@ pub fn folder_save(project: &str) -> Result<Value, SetupError> {
     let _ = std::fs::remove_file(&index);
     read(&project, &["update-ref", &format!("refs/heads/{}", crate::worktree::START), &saved?])?;
     Ok(json!({"ok": true, "branch": crate::worktree::START}))
+}
+
+/// New copies start from the last saved version, without the folder's unsaved files: an earlier save on `assieme/start`
+/// goes. Copies already made keep theirs, as their own branches hold it.
+pub fn folder_leave_out(project: &str) -> Result<Value, SetupError> {
+    let project = expanduser(project);
+    if !has_commits(&project)? {
+        return Err(SetupError::failed(crate::newteam::NEEDS_SAVE));
+    }
+    read(&project, &["update-ref", "-d", &format!("refs/heads/{}", crate::worktree::START)])?;
+    Ok(json!({"ok": true}))
 }
 
 fn folder_create(path: &str) -> Result<Value, SetupError> {
@@ -831,7 +839,15 @@ pub fn handlers(rt: Runtime) -> Handlers {
         ("setup.signin_outcome", |r, p| Ok(signin_outcome(r, arg(p, "agent")?, arg(p, "address")?))),
         ("setup.install_tools", |_, _| Ok(install_tools())),
         ("setup.folder_preview", |_, p| Ok(folder_preview(arg(p, "project")?)?)),
-        ("setup.folder_save", |_, p| Ok(folder_save(arg(p, "project")?)?)),
+        ("setup.folder_save", |_, p| {
+            let project = arg(p, "project")?;
+            if p["leave_out"] == true {
+                return Ok(folder_leave_out(project)?);
+            }
+            let files = p["without"].as_array().into_iter().flatten();
+            let without: Vec<String> = files.filter_map(|f| f.as_str().map(String::from)).collect();
+            Ok(folder_save_without(project, &without)?)
+        }),
         ("setup.folder_create", |_, p| Ok(folder_create(arg(p, "path")?)?)),
         ("container.status", |_, p| Ok(container_status(arg(p, "agent")?)?)),
         ("container.build", |r, p| Ok(container_build(r, arg(p, "agent")?)?)),

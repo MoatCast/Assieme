@@ -136,7 +136,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("setup.status", "Shows which agents are installed and signed in on this Mac.", &[], false),
     ("setup.commands", "Lists the install and sign-in commands for each kind of agent.", &[], false),
     ("setup.folder_preview", "Shows what turning a folder into a project would create.", &[("project", "full path")], false),
-    ("setup.folder_save", "Turns a folder into a git project for a team.", &[("project", "full path")], true),
+    ("setup.folder_save", "Saves a folder's unsaved files for a team, turning it into a git project first if it isn't one. The person's branch and files stay as they are.", &[("project", "full path"), ("without", "optional list of files to leave out"), ("leave_out", "true leaves every unsaved file out: agents start from the last saved version")], true),
     ("setup.folder_create", "Creates a new project folder.", &[("path", "full path")], true),
     ("container.status", "Shows whether an agent kind’s container is built.", &[("agent", "agent kind")], false),
     ("container.build", "Builds the container an agent kind runs in.", &[("agent", "agent kind")], true),
