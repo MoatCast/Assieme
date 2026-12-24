@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { countLine, sorted, taskDraft } from "./findingText";
-import { at, check, finding, FOUR } from "./test/fixtures/findings";
+import { countLine, discardLine, sorted, taskDraft, unmergedFixes } from "./findingText";
+import { at, check, finding, FOUR, task } from "./test/fixtures/findings";
 
 const NOTES = "auth/login.py, line 42. High priority. The sign-in endpoint checks every password it receives and never slows down or locks "
   + "the account. Someone can try passwords until one works. Found by builder";
@@ -41,4 +41,21 @@ test("the count line counts open findings only", () => {
   expect(countLine(FOUR)).toBe("4 findings · 2 high priority");
   expect(countLine([FOUR[2], finding({ id: 5, state: "fixed" }), finding({ id: 6, state: "ignored" })])).toBe("1 finding");
   expect(countLine([])).toBe("No findings");
+});
+
+const fix = (id: number, over = {}) => finding({ id, state: "fixed", task: task({ status: "done" }), ...over });
+
+test("unmerged fixes are the fixed ones of those agents that are not on the main branch", () => {
+  const all = [fix(1), fix(2, { task: task({ merged: true }) }), fix(3, { task: task({ role: "tester" }) }), fix(4, { task: null }),
+    finding({ id: 5, task: task() })];
+  expect(unmergedFixes(all, ["builder"]).map((f) => f.id)).toEqual([1]);
+});
+
+test("discarding says which findings open again", () => {
+  const low = fix(3, { priority: "low" });
+  expect(discardLine([])).toBe("");
+  expect(discardLine([fix(1), fix(2)])).toBe("2 high priority findings are fixed in this work. They open again if you discard it.");
+  expect(discardLine([fix(1)])).toBe("1 high priority finding is fixed in this work. It opens again if you discard it.");
+  expect(discardLine([fix(1), fix(2), low])).toBe("3 findings are fixed in this work, 2 of them high priority. They open again if you discard it.");
+  expect(discardLine([low])).toBe("1 finding is fixed in this work. It opens again if you discard it.");
 });

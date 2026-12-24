@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import type { BoardCard, BoardData } from "./bridge";
+import type { BoardCard, BoardData, Pane, ReviewWaiting } from "./bridge";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import Board, { cardState } from "./Board";
+import { finding, task } from "./test/fixtures/findings";
 import { flush } from "./test/helpers";
 
 const card = (id: string, over: Partial<BoardCard> = {}): BoardCard => ({
@@ -16,7 +17,7 @@ const BOARD = (cards: BoardCard[], over: Partial<BoardData> = {}): BoardData => 
 const open = async (data: BoardData, props: Partial<Parameters<typeof Board>[0]> = {}) => {
   b.boardGet.mockResolvedValue(data);
   const calls = { term: vi.fn(), review: vi.fn(), task: vi.fn() };
-  const view = render(<Board team="shop" pollMs={100000} onNewTask={calls.task} onOpenTerminal={calls.term} onReview={calls.review} {...props} />);
+  const view = render(<Board team="shop" pollMs={100000} helping={[]} onNewTask={calls.task} onOpenTerminal={calls.term} onReview={calls.review} {...props} />);
   await flush();
   return { ...calls, ...view };
 };
@@ -26,6 +27,95 @@ beforeEach(() => {
   vi.resetAllMocks();
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
   b.previewList.mockResolvedValue([]);
+});
+
+const BRANCH = { ahead: 2, files: 1, add: 4, del: 2, tests: null, notes: [] };
+
+test("Done for work that isn't merged says so in its menu and notice", async () => {
+  b.boardMoveTell.mockResolvedValue({ told: "now" });
+  const { review } = await open(BOARD([card("1", { status: "doing", branch: BRANCH }), card("2", { status: "doing", branch: { ...BRANCH, ahead: 0 } })]));
+  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  expect(screen.getByRole("menuitemradio", { name: /^Done/ }).textContent).toContain("builder-1 is told the task is done. Its changes are not merged.");
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
+  await flush();
+  const status = () => screen.getByRole("status");
+  expect(status().textContent).toContain("Moved to Done. builder-1’s changes are not merged.");
+  expect(within(status()).getByRole("button", { name: "Move back" })).toBeInTheDocument();
+  fireEvent.click(within(status()).getByRole("button", { name: "Review changes" }));
+  expect(review).toHaveBeenCalledWith("shop", "builder-1");
+  fireEvent.click(screen.getByRole("button", { name: "More for task 2" })); // all merged: today's notice
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
+  await flush();
+  expect(status().textContent).toContain("Moved to Done. builder-1 was told the task is done.");
+  expect(within(status()).queryByRole("button", { name: "Review changes" })).toBeNull();
+});
+
+test("two chosen cards with work that isn't merged say so before and after the move", async () => {
+  b.boardMoveTell.mockResolvedValue({ told: "now" });
+  await open(BOARD([card("1", { role: "builder-3", status: "doing", branch: BRANCH }), card("2", { status: "doing", branch: BRANCH })]));
+  for (const id of ["1", "2"]) fireEvent.click(screen.getByTestId(`task-${id}`), { metaKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
+  const done = screen.getByRole("menuitemradio", { name: /^Done/ });
+  expect(done.textContent).toContain("builder-3 and builder-1 are told their tasks are done. Their changes are not merged.");
+  fireEvent.click(done);
+  await flush();
+  expect(screen.getByRole("status").textContent).toContain("Moved 2 tasks to Done. Their changes are not merged.");
+});
+
+test("a move held behind a question, of work that isn't merged, says both", async () => {
+  b.boardMoveTell.mockResolvedValue({ told: "question" });
+  await open(BOARD([card("1", { status: "doing", branch: BRANCH })]));
+  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
+  await flush();
+  expect(screen.getByRole("status").textContent).toContain("Moved to Done. builder-1 is told after you answer its question. Its changes are not merged.");
+});
+
+test("the planner's own card says it plans, the head leaves it out, and in Done it counts what it made", async () => {
+  const own = { own: true, role: "planner", by: "you", status: "doing" as const,
+    agent: { role: "planner", state: "working" as const, since_s: 120, detail: "", fix: null, reachable: true } };
+  const made = ["2", "3", "4", "5", "6", "7"].map((id) => card(id, id === "7" ? { status: "done", moved_s: 60 } : {}));
+  const view = await open(BOARD([card("1", own), ...made]));
+  expect(screen.getByTestId("task-1").textContent).toContain("Planning for 2 min. Its tasks appear here as it adds them.");
+  expect(screen.getByText(/6 tasks/).textContent).toBe("6 tasks planned by planner, 1 done");
+  view.unmount();
+  await open(BOARD([card("1", { ...own, status: "done", agent: null, moved_s: 3 * 3600 }), ...made]));
+  expect(screen.getByTestId("task-1").textContent).toContain("6 tasks made 3 hours ago");
+});
+
+test("a doing card counts minutes below an hour and names the time from then; a paused one resumes at its agent", async () => {
+  const agent = (over: object) => ({ role: "builder-1", state: "working" as const, since_s: 120, detail: "", fix: null, reachable: true, ...over });
+  const pause = { id: "p", text: "No progress.", buttons: [{ id: "resume", label: "Resume", kind: "action" as const }], pause: { at: "14:12", of: "x" } };
+  const { term } = await open(BOARD([
+    card("1", { status: "doing", agent: agent({}) }),
+    card("2", { status: "doing", agent: agent({ since_s: 7200 }) }),
+    card("3", { status: "doing", agent: agent({ state: "stuck", fix: pause }) }),
+    card("4", { status: "review", said: "Committed. Ready to review.", branch: BRANCH }),
+    card("5", { status: "done", said: "merged into main", moved_s: 7200 }),
+  ]));
+  expect(screen.getByTestId("task-1").textContent).toContain("Working for 2 min");
+  expect(screen.getByTestId("task-2").textContent).toMatch(/Working since \d\d:\d\d/);
+  const paused = screen.getByTestId("task-3");
+  expect(paused.textContent).toContain("Paused at 14:12. The task waits until builder-1 resumes.");
+  expect(paused.className).not.toContain("needs");
+  expect(within(paused).queryByRole("button", { name: "Resume" })).toBeNull(); // the card's own buttons are at the agent
+  fireEvent.click(within(paused).getByRole("button", { name: "Resume builder-1" }));
+  expect(term).toHaveBeenCalledWith("builder-1");
+  expect(screen.getByTestId("task-4").textContent).not.toContain("Ready to review");
+  expect(screen.getByTestId("task-5").textContent).toMatch(/Merged at \d\d:\d\d/);
+});
+
+test("Assieme helping, and a running preview with a still mark", async () => {
+  b.previewList.mockResolvedValue([PREVIEW("builder-1")]);
+  await open(BOARD([
+    card("1", { status: "doing", agent: { role: "builder-1", state: "stuck", since_s: 60, detail: "", fix: null, reachable: true } }),
+    card("2", { status: "review", branch: BRANCH }),
+  ]), { helping: ["builder-1"] });
+  expect(screen.getByTestId("task-1").textContent).toContain("Assieme is helping it");
+  expect(screen.getByTestId("task-1").textContent).not.toContain("seems stuck");
+  const preview = screen.getByTestId("task-2");
+  expect(preview.textContent).toContain("Preview running at localhost:5175");
+  expect(preview.querySelector(".ui-spinner")).toBeNull();
 });
 
 test("cards sit in their columns, with the head counting them", async () => {
@@ -40,7 +130,7 @@ test("cards sit in their columns, with the head counting them", async () => {
   expect(column("Doing").getByText("task 2")).toBeTruthy();
   expect(column("Done").getByText("212 tests pass · 9 min ago")).toBeTruthy();
   expect(screen.queryByText(/see retry\.py/)).toBeNull(); // a done card keeps to what happened
-  expect(column("Review").getByText(/No work to review yet/)).toBeTruthy();
+  expect(column("Review").queryByText(/No work to review yet/)).toBeNull(); // Paper leaves an empty column empty
 });
 
 test("a doing card shows its agent, and its fix when the agent needs you", async () => {
@@ -87,7 +177,7 @@ test("a card waiting for the person says so, and a fresh merge stands out", asyn
     card("5", { role: null, needs_you: true, note: "see retry.py" }),
   ]));
   expect(screen.getByTestId("task-1").querySelector(".task-waits")?.textContent).toBe("Waiting for your answer on the flag");
-  expect(screen.getByTestId("task-2").textContent).toContain("merged into main · just now");
+  expect(screen.getByTestId("task-2").textContent).toMatch(/Merged at \d\d:\d\d/);
   expect(screen.getByTestId("task-2").className).toContain("merged");
   expect(screen.getByTestId("task-3").className).not.toContain("merged");
   expect(screen.getByTestId("task-4").className).not.toContain("merged");
@@ -140,7 +230,7 @@ test("a move or a removal held behind a question doesn't claim the agent knows y
 
 test("a new refresh key reads again", async () => {
   const { rerender, term, review, task } = await open(BOARD([]));
-  rerender(<Board team="shop" pollMs={100000} refreshKey={1} onNewTask={task} onOpenTerminal={term} onReview={review} />);
+  rerender(<Board team="shop" pollMs={100000} helping={[]} refreshKey={1} onNewTask={task} onOpenTerminal={term} onReview={review} />);
   await flush();
   expect(b.boardGet).toHaveBeenCalledTimes(2);
   expect(screen.getByText("No tasks yet")).toBeInTheDocument();
@@ -156,7 +246,7 @@ test("a card's menu moves it to another column, or removes it, and each change c
   expect(screen.queryByRole("menu")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
   const menu = within(screen.getByRole("menu"));
-  expect(menu.getAllByRole("menuitemradio").map((i) => (i.getAttribute("aria-checked") === "true" ? "✓" : "") + i.textContent)).toEqual(["To do⌘1", "✓Doing⌘2", "Review⌘3", "Done builder-1 is told the task is done⌘4"]);
+  expect(menu.getAllByRole("menuitemradio").map((i) => (i.getAttribute("aria-checked") === "true" ? "✓" : "") + i.textContent)).toEqual(["To do⌘1", "✓Doing⌘2", "Review⌘3", "Done builder-1 is told the task is done.⌘4"]);
   expect((menu.getByRole("menuitemradio", { name: /^Doing/ }) as HTMLButtonElement)).toBeDisabled();
   fireEvent.click(menu.getByRole("menuitemradio", { name: /^Review/ }));
   await flush();
@@ -233,6 +323,32 @@ test("Give it to… hands a card to an agent; Edit… changes its words", async 
   expect(b.boardEdit).toHaveBeenCalledWith("shop", "1", { title: "Renamed", note: "" });
 });
 
+test("Give it to… says what each agent does, and who only reads", async () => {
+  const pane = (role: string, over: object) => ({ role, state: "working" as const, edits: true, fix: null, ...over }) as Pane;
+  await open(BOARD([card("1", { role: null, by: "you" })]), { roles: ["builder-1", "builder-2", "reviewer"],
+    panes: [pane("builder-1", {}), pane("builder-2", { state: "idle" }), pane("reviewer", { edits: false })],
+    waiting: [{ team: "shop", role: "builder-2" } as ReviewWaiting] });
+  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Give it to/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Give it to Not assigned yet" }));
+  expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent))
+    .toEqual(["Not assigned yet", "builder-1Working", "builder-2To review", "reviewerOnly reads"]);
+});
+
+test("Give it to… doesn't offer a task made from a finding to an agent that only reads", async () => {
+  await open(BOARD([card("1", { role: null, by: "you" })]), { roles: ["builder-1", "reviewer"],
+    panes: [{ role: "reviewer", state: "idle", edits: false, fix: null } as Pane], findings: [finding({ task: task({ id: "1", role: null }) })] });
+  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Give it to/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Give it to Not assigned yet" }));
+  const reader = screen.getByRole("menuitemradio", { name: /reviewer/ });
+  expect(reader.textContent).toBe("reviewer Only reads");
+  fireEvent.click(reader);
+  fireEvent.click(screen.getByRole("button", { name: "Give it" }));
+  await flush();
+  expect(b.boardAssign).not.toHaveBeenCalledWith("shop", "1", "reviewer");
+});
+
 const PREVIEW = (role: string, more: object = {}) => ({ team: "shop", role, project: "checkout", state: "running", command: "npm run dev",
   url: "http://localhost:5175", port: 5175, reason: "", output: "", fix: null, ...more });
 
@@ -285,7 +401,7 @@ test("a second change restarts the toast, and a team switch clears it", async ()
   expect(screen.getByRole("status")).not.toBe(first); // a new toast, so its wait starts again
   expect(screen.getByRole("status").textContent).toContain("Moved to To do.");
   b.boardGet.mockResolvedValue({ ...BOARD([]), team: "other" });
-  rerender(<Board team="other" pollMs={100000} onNewTask={task} onOpenTerminal={term} onReview={review} />);
+  rerender(<Board team="other" pollMs={100000} helping={[]} onNewTask={task} onOpenTerminal={term} onReview={review} />);
   await flush();
   expect(screen.queryByRole("status")).toBeNull();
 });
@@ -373,7 +489,7 @@ test("dragging a card to Done shows where it lands and who is told, then moves i
   fireEvent.pointerMove(columns, at(700));
   expect(task).toHaveClass("dragging");
   expect(lifted()).toHaveAttribute("aria-hidden", "true");
-  expect(done.querySelector(".board-drop")!.textContent).toBe("builder-1 is told the task is done");
+  expect(done.querySelector(".board-drop")!.textContent).toBe("builder-1 is told the task is done.");
   fireEvent.keyDown(window, { key: "Escape" });
   expect(lifted()).toBeNull();
   fireEvent.pointerUp(columns, at(700));
@@ -411,15 +527,15 @@ test("a card's keys: ⌘1–⌘4 move it, ⌫ removes it, and a told agent's rem
   expect(b.boardUndo).toHaveBeenCalledWith("shop", "1");
 });
 
-test("an empty board names its planner and offers + New task; it says so while it loads", async () => {
+test("an empty board, with or without a planner, offers + New task; it says so while it loads", async () => {
   b.boardGet.mockReturnValue(new Promise(() => {}));
-  const view = render(<Board team="shop" pollMs={100000} roles={["planner", "builder-1"]} onNewTask={vi.fn()} onOpenTerminal={vi.fn()} onReview={vi.fn()} />);
+  const view = render(<Board team="shop" pollMs={100000} helping={[]} roles={["planner", "builder-1"]} onNewTask={vi.fn()} onOpenTerminal={vi.fn()} onReview={vi.fn()} />);
   await flush();
   expect(screen.getByText("Loading the tasks…")).toBeInTheDocument();
   view.unmount();
   const { task } = await open(BOARD([]), { roles: ["planner", "builder-1"] });
   expect(screen.getByRole("heading", { name: "No tasks yet" })).toBeInTheDocument();
-  expect(screen.getByText(/adds tasks here/).textContent).toBe("planner adds tasks here when it plans the work. You can add one yourself.");
+  expect(screen.getByText("Tasks you add appear here, and any agent can take one.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "+ New task" }));
   expect(task).toHaveBeenCalled();
 });
@@ -503,4 +619,78 @@ test("undoing several moves takes back every card it can, says how many, and off
   await undo();
   expect(b.boardUndo.mock.calls.slice(3)).toEqual([["shop", "2"]]);
   expect(screen.getByRole("status").textContent).toContain("Undone.");
+});
+
+test("a Review card without commits keeps its agent's sentence", async () => {
+  await open(BOARD([card("1", { status: "review", said: "No change needed.", branch: { ...BRANCH, ahead: 0, files: 0, add: 0, del: 0 } })]));
+  expect(screen.getByTestId("task-1").textContent).toContain("No change needed.");
+});
+
+test("an agent that asks while Assieme's help is still on the map is shown with its numbered answers", async () => {
+  const agent = { role: "builder-1", state: "asking" as const, since_s: 5, detail: "", reachable: true,
+    fix: { id: "f", text: "Go?", buttons: [{ id: "yes", label: "Yes", kind: "answer" as const }] } };
+  await open(BOARD([card("1", { status: "doing", agent })]), { helping: ["builder-1"] });
+  const asking = screen.getByTestId("task-1");
+  expect(asking.textContent).not.toContain("Assieme is helping it");
+  expect(within(asking).getByRole("button", { name: "Yes" })).toHaveAttribute("aria-keyshortcuts", "1");
+});
+
+test("an unassigned card's own line comes before Not assigned yet", async () => {
+  await open(BOARD([card("1", { role: null, note: "see retry.py" })]));
+  const text = screen.getByTestId("task-1").textContent!;
+  expect(text).toContain("see retry.py");
+  expect(text.indexOf("see retry.py")).toBeLessThan(text.indexOf("Not assigned yet"));
+});
+
+test("moving two cards that stops partway still says the moved work isn't merged", async () => {
+  b.boardMoveTell.mockResolvedValueOnce({ told: "now" }).mockRejectedValue(new Error("No task 2 on this board."));
+  await open(BOARD([card("1", { status: "doing", branch: BRANCH }), card("2", { status: "doing" })]));
+  for (const id of ["1", "2"]) fireEvent.click(screen.getByTestId(`task-${id}`), { metaKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
+  await flush();
+  expect(screen.getByRole("status").textContent).toContain("Moved 1 of 2 tasks to Done. No task 2 on this board. Its changes are not merged.");
+});
+
+test("the drop place of work that isn't merged says so", async () => {
+  await open(BOARD([card("1", { status: "doing", branch: BRANCH })]));
+  const cols = ["todo", "doing", "review", "done"];
+  const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const i = cols.indexOf(this.dataset.column ?? "");
+    return new DOMRect(i < 0 ? 0 : i * 200, 0, 200, i < 0 ? 100 : 600);
+  });
+  const task = screen.getByTestId("task-1"), columns = task.closest(".board-columns")!;
+  const at = (x: number) => ({ clientX: x, clientY: 50, pointerId: 1, button: 0 });
+  fireEvent.pointerDown(task, at(250));
+  fireEvent.pointerMove(columns, at(700));
+  expect(document.querySelector(".board-drop")!.textContent).toBe("builder-1 is told the task is done. Its changes are not merged.");
+  fireEvent.keyDown(window, { key: "Escape" });
+  spy.mockRestore();
+});
+
+test("the times are counted back from now, and a pause at the daily limit says so", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 24, 15, 6));
+  try {
+    const agent = { role: "builder-1", state: "working" as const, since_s: 7200, detail: "", fix: null, reachable: true };
+    const spent = { id: "b", text: "Limit reached.", buttons: [], budget: {} };
+    await open(BOARD([
+      card("1", { status: "doing", agent }),
+      card("2", { status: "done", said: "merged into main", moved_s: 7440 }),
+      card("3", { status: "doing", agent: { ...agent, state: "stuck", fix: spent as never } }),
+    ]));
+    expect(screen.getByTestId("task-1").textContent).toContain("Working since 13:06");
+    expect(screen.getByTestId("task-2").textContent).toContain("Merged at 13:02");
+    expect(screen.getByTestId("task-3").textContent).toContain("Paused at the daily limit");
+  } finally { vi.useRealTimers(); }
+});
+
+test("number keys skip a paused card and one Assieme is helping", async () => {
+  const fix = (role: string, over = {}) => ({ id: `fix-${role}`, text: "Go?", buttons: [{ id: "yes", label: "Yes", kind: "answer" as const }], ...over });
+  const stall = (id: string, role: string, over = {}) => card(id, { status: "doing", role,
+    agent: { role, state: "stuck", since_s: 5, detail: "", reachable: true, fix: fix(role, over) } });
+  await open(BOARD([stall("1", "builder-1", { pause: { at: "14:12", of: "x" } }), stall("2", "builder-2"), stall("3", "builder-3")]),
+    { helping: ["builder-2"] });
+  expect(screen.getAllByRole("button", { name: "Yes" }).map((k) => k.getAttribute("aria-keyshortcuts"))).toEqual(["1"]);
+  expect(within(screen.getByTestId("task-3")).getByRole("button", { name: "Yes" })).toHaveAttribute("aria-keyshortcuts", "1");
 });

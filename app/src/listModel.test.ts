@@ -1,10 +1,35 @@
 import { expect, test } from "vitest";
-import { failedStart, isGroup, listModel, teamFinished, type Group, type Row } from "./listModel";
+import { failedStart, isGroup, listModel, stateWord, teamFinished, type Group, type Row } from "./listModel";
 import { finding, FOUR } from "./test/fixtures/findings";
 import { MAP, Q, fixRow, pane, starting, waitingFor } from "./test/fixtures/window";
 
 const AT_1426 = new Date(2026, 10, 20, 14, 26);
 const model = (...a: Parameters<typeof listModel>) => listModel(a[0], a[1], a[2], a[3], a[4] ?? AT_1426);
+
+test("stateWord: one word or two per agent, the first that fits", () => {
+  const word = (over: Parameters<typeof pane>[1], helping = false, review = false) => stateWord(pane("builder", over), helping, review);
+  const fix = { id: "f", text: "", buttons: [] };
+  expect(word({ state: "stuck" }, true, true)).toBe("Assieme is helping it");
+  expect(word({ state: "asking", paused_by_fix: true })).toBe("Paused");
+  expect(word({ state: "asking", fix: { ...fix, budget: "*" } })).toBe("Paused");
+  expect(word({ state: "asking" }, false, true)).toBe("Asking you");
+  expect(word({ state: "stuck" }, false, true)).toBe("No progress");
+  expect(word({ state: "at-limit" }, false, true)).toBe("Waiting for a limit");
+  expect(word({ state: "working" }, false, true)).toBe("To review");
+  expect(word({ state: "working" })).toBe("Working");
+  expect(word({ state: "exited" })).toBe("Stopped");
+  expect(word({ state: "idle" })).toBe("Finished");
+});
+
+test("stateWord says what the list says of work waiting and of a missing brief", () => {
+  const word = (over: Parameters<typeof pane>[1], review = false) => stateWord(pane("builder", over), false, review);
+  expect(word({ state: "waiting" })).toBe("Has work waiting");
+  expect(word({ state: "waiting" }, true)).toBe("To review");
+  expect(word({ state: "waiting", briefed: false })).toBe("Has work waiting"); // as the list, which says it first
+  expect(word({ state: "idle", briefed: false })).toBe("Hasn’t had its brief");
+  expect(word({ state: "working", briefed: false })).toBe("Working");
+  expect(word({ state: "exited", briefed: false })).toBe("Stopped");
+});
 
 test("an asking agent needs you, with how long it has waited", () => {
   const m = model(MAP({ panes: [pane("planner", { state: "asking", since_s: 720, fix: Q("Flag or main?") })] }), [], [], {});

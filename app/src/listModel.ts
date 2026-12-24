@@ -65,6 +65,20 @@ function short(q: string) {
   return first.length > 40 ? `${first.slice(0, 39).trimEnd()}…` : first;
 }
 
+/** What an agent is doing, in a few words, for "Give it to" and the Board. `review`: it has changes to review. */
+export function stateWord(p: Pane, helping: boolean, review: boolean): string {
+  if (helping) return "Assieme is helping it";
+  if (p.paused_by_fix || p.fix?.budget) return "Paused";
+  if (p.state === "asking") return "Asking you";
+  if (p.state === "stuck") return "No progress";
+  if (p.state === "at-limit") return "Waiting for a limit";
+  if (review) return "To review";
+  if (p.state === "working") return "Working";
+  if (p.state === "waiting") return "Has work waiting"; // as needsLine
+  if (p.state === "exited") return "Stopped";
+  return p.briefed === false ? "Hasn’t had its brief" : "Finished";
+}
+
 /** `review`: commits waiting for the person's review; that work stays under Done (decision D2). */
 function needsLine(p: Pane, review: boolean): string | null {
   if (p.fix?.budget) return "Paused at the daily limit";
