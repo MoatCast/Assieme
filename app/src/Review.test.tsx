@@ -694,6 +694,51 @@ test("the same lines: after asking, the review says it was sent", async () => {
   expect(screen.getByText("Sent to builder-1.")).toBeInTheDocument();
 });
 
+test.each([["at once", false], ["when its prompt is empty", true]])("the same lines: the merge has begun in its copy, so the agent told %s is not called stopped", async (_, waiting) => {
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [{ file: "retry.py", lines: [[41, 48]] }] });
+  b.reviewResolve.mockResolvedValue({ restarted: false, waiting });
+  await open();
+  await click("Merge into main");
+  b.reviewGet.mockResolvedValue(withChecks({ checks: DIRTY, unsaved: "finish" }));
+  await click("Ask builder-1 to resolve it");
+  expect(footLine()).toBe("builder-1 is resolving the conflict…");
+  expect(mergeKey()).toBeDisabled();
+});
+
+test("a commit question that is open waits for a claim check that starts", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [FAILING[0], OK[1], OK[2]] as ReviewData["checks"] }));
+  b.reviewFolderEdits.mockResolvedValue({ files: ["README"], ignored: [], clashes: [] });
+  await open();
+  await click("Merge into main");
+  await click("Merge anyway");
+  expect(screen.getByRole("button", { name: "Commit my edits and merge" })).toBeEnabled();
+  b.reviewGet.mockResolvedValue(withChecks({ claim_check: { state: "pending", tests: ["t"], failing: 1 }, checks: [FAILING[0], OK[1], OK[2]] as ReviewData["checks"] }));
+  await later();
+  expect(screen.getByRole("button", { name: "Commit my edits and merge" })).toBeDisabled();
+});
+
+test("the card of a failed commit goes once the folder has no edits left", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ uncommitted: ["retry.py"] }));
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [] });
+  b.reviewMerge.mockRejectedValue("Your edits could not be committed.\n\nDetails:\nruff: E501");
+  await open();
+  await click("Merge into main");
+  await click("Commit my edits and merge");
+  await later();
+  expect(screen.getByText("Not merged: your edits could not be committed")).toBeInTheDocument();
+  b.reviewGet.mockResolvedValue(withChecks({ uncommitted: [] }));
+  await later();
+  expect(screen.queryByText("Not merged: your edits could not be committed")).toBeNull();
+});
+
+test("a refusal shows its names in the code face, not between backticks", async () => {
+  b.reviewMerge.mockRejectedValue("This merge changes `.env`, which git ignores in your project folder. Move it, then merge again.");
+  await open();
+  await click("Merge into main");
+  expect(document.querySelector(".refused")!.textContent).toBe("This merge changes .env, which git ignores in your project folder. Move it, then merge again.");
+  expect(document.querySelector(".refused code")!.textContent).toBe(".env");
+});
+
 test("a refusal for the edits the team started from is shown as the service words it", async () => {
   const words = "README still has the uncommitted edits this team started from. Commit them in your folder, then merge again.";
   b.reviewMerge.mockRejectedValue(words);
@@ -739,6 +784,37 @@ test("the agent's uncommitted edits: Merge waits, and one key asks the agent to 
   expect(within(foot).getByRole("button", { name: "Ask builder-1 to commit them" })).toBeEnabled();
 });
 
+test("an agent never seen at work on the request gives the key back after a minute", async () => {
+  b.reviewGet.mockImplementation(async () => withChecks({ checks: DIRTY, unsaved: "ask" })); // each look is a new answer
+  await open();
+  fireEvent.click(within(document.querySelector(".review-foot") as HTMLElement).getByRole("button", { name: "Ask builder-1 to commit them" }));
+  await flush();
+  for (let i = 0; i < 10; i++) await later();
+  expect(footLine()).toBe("builder-1 is committing its edits…");
+  for (let i = 0; i < 3; i++) await later();
+  expect(footLine()).toBe("builder-1 has uncommitted edits, which this merge would leave out.");
+  expect(mergeKey()).toBeDisabled();
+});
+
+test("a look that began before the request, or before a newer look, changes nothing", async () => {
+  const before = withChecks({ checks: [...OK.slice(0, 1), FAILING[1], OK[2]] as ReviewData["checks"] });
+  b.reviewGet.mockResolvedValue(before);
+  await open();
+  let old = (_: ReviewData) => {};
+  b.reviewGet.mockReturnValueOnce(new Promise((ok) => { old = ok; }));
+  await later(); // this look is still out
+  await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+  b.reviewGet.mockResolvedValue(withChecks({ checks: DIRTY, unsaved: "finish" }));
+  const foot = document.querySelector(".review-foot") as HTMLElement;
+  fireEvent.click(within(foot).getByRole("button", { name: "Ask builder-1 to resolve it" }));
+  await flush();
+  expect(footLine()).toBe("builder-1 is resolving the conflict…");
+  old(withChecks({ notes: [] })); // it read the copy when it was clean
+  await flush();
+  expect(footLine()).toBe("builder-1 is resolving the conflict…");
+  expect(mergeKey()).toBeDisabled();
+});
+
 test("a request to commit that is held says so, and the key stays", async () => {
   b.reviewAsk.mockResolvedValue({ restarted: false, waiting: true });
   b.reviewGet.mockResolvedValue(withChecks({ checks: DIRTY, unsaved: "ask" }));
@@ -758,6 +834,10 @@ test("a stopped agent's edits: Assieme commits them on the person's key, and Mer
   expect(mergeKey()).toBeDisabled();
   await click("Commit its edits");
   expect(b.reviewCommitUnsaved).toHaveBeenCalledWith("shop", "builder-1", "abc");
+  expect(mergeKey()).toBeDisabled();
+  b.reviewGet.mockResolvedValue(withChecks({ tip: "def", notes: [] }));
+  await later();
+  expect(mergeKey()).toBeEnabled();
   expect(b.reviewMerge).not.toHaveBeenCalled();
 });
 
@@ -885,6 +965,14 @@ test("the narrow review folds the evidence and the preview", () => narrowly(asyn
   expect(screen.getByText("Check what agents say against what they did?")).toBeVisible();
   expect(preview.open).toBe(false);
   expect(document.querySelector(".review-foot")!.textContent).not.toContain("Discard");
+}));
+
+test("the narrow review opens the preview's section when it did not start", () => narrowly(async () => {
+  b.previewList.mockResolvedValue([{ team: "shop", role: "builder-1", project: "/p", state: "failed", url: null, reason: "npm run dev stopped." }] as never);
+  await open();
+  const fold = [...document.querySelectorAll("details")].slice(-1)[0];
+  expect(fold.querySelector("summary")!.textContent).toBe("Preview ›");
+  expect(fold.open).toBe(true);
 }));
 
 test("an older service says so plainly, not \"no method\"", async () => {

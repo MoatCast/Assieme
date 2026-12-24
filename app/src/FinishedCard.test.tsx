@@ -202,6 +202,17 @@ test("a change with uncommitted edits has no Merge on the card, also when its cl
   expect(screen.queryByRole("button", { name: /^Merge/ })).toBeNull();
 });
 
+test("a refusal on the card shows names in the code face, and git's own words under Details", async () => {
+  b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, tests: null,
+    claim_check: { state: "matches", tests: ["test_retry_jitter"], failing: 1 } });
+  b.reviewMerge.mockRejectedValue("This merge changes `.env`.\n\nDetails:\nfatal: x");
+  await show({ onMerged: vi.fn() });
+  fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
+  await flush();
+  expect(screen.getByRole("alert").textContent).toBe("This merge changes .env. Details");
+  expect(screen.getByRole("alert").querySelector("code")!.textContent).toBe(".env");
+});
+
 test("its Merge asks for the person's uncommitted edits first, and says so when their commit fails", async () => {
   b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, tests: null,
     claim_check: { state: "matches", tests: ["test_retry_jitter"], failing: 1 } });
@@ -212,6 +223,7 @@ test("its Merge asks for the person's uncommitted edits first, and says so when 
   fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
   await flush();
   expect(screen.getByRole("dialog", { name: "Commit your edits before merging?" })).toBeInTheDocument();
+  expect(screen.getByRole("dialog").textContent).toContain("Assieme can commit them for you, then merge"); // the card doesn't know the branch
   expect(b.reviewMerge).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Commit my edits and merge" }));
   await flush();

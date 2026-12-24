@@ -5,7 +5,7 @@ import { HELD } from "./MessageWaiting";
 import { Key, QuestionCard, Spinner, StatusMark, TextAction, type CardTone } from "./ui";
 import "./FinishedCard.css";
 import { errorText, plural } from "./format";
-import { MergeFailed, useMerge } from "./useMerge";
+import { MergeFailed, Refusal, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
 
 /** About two lines of the card's words at its narrowest. */
@@ -129,9 +129,8 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
   const [asking, setAsking] = useState(false);
   const [askedTip, setAskedTip] = useState(""); // the commit the agent was asked to fix
   const claim = headline?.claim_check ?? null;
-  // shortcut: says "main" whatever the base branch is called; `Headline` has no base yet.
   const sent = (r: { waiting?: boolean }) => setNote({ text: r.waiting ? HELD : `Sent to ${role}.` });
-  const m = useMerge({ team, role, base: "main", onMerged: (r) => onMerged?.(r),
+  const m = useMerge({ team, role, off: !!headline && (headline.uncommitted || claim?.state !== "matches"), onMerged: (r) => onMerged?.(r),
     onAsked: (r) => sent(r), onProblem: (e) => setNote({ text: errorText(e), bad: true }) });
   const askToFix = async (h: Headline) => {
     setNote(null);
@@ -183,7 +182,7 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
           </>}>
           {quote && words && <p className={`finished-words${more ? " open" : ""}`}>{said}</p>}
           {claim && <ClaimLine check={claim} />}
-          {note && <p className={note.bad ? "card-note" : "card-sub"} role={note.bad ? "alert" : "status"}>{note.text}</p>}
+          {note && (note.bad ? <div className="card-note" role="alert"><Refusal text={note.text} /></div> : <p className="card-sub" role="status">{note.text}</p>)}
           {m.failed && <MergeFailed failed={m.failed} />}
         </QuestionCard>
       </div>

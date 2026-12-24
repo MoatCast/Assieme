@@ -12,10 +12,10 @@ const onAsked = vi.fn();
 const onProblem = vi.fn();
 const DONE = { role: "tester", base: "main", problem: null, undo: "u1" };
 
-function Host({ role, base, force }: { role: string; base: string; force: boolean }) {
-  const m = useMerge({ team: "shop", role, base, onMerged, onAsked, onProblem });
+function Host({ role, base, force, off }: { role: string; base?: string; force?: boolean; off?: boolean }) {
+  const m = useMerge({ team: "shop", role, base, off, onMerged, onAsked, onProblem });
   return <>
-    <button type="button" disabled={m.busy} onClick={() => void m.merge("tip1", force)}>Start</button>
+    <button type="button" disabled={m.busy} onClick={() => void m.merge("tip1", !!force)}>Start</button>
     {m.failed && <MergeFailed failed={m.failed} />}
     {m.sheet}
   </>;
@@ -24,8 +24,8 @@ const click = async (name: string) => {
   fireEvent.click(button(name));
   await flush();
 };
-const mergeWith = async (p: { role: string; base: string; force?: boolean }) => {
-  render(<Host force={false} {...p} />);
+const mergeWith = async (p: { role: string; base?: string; force?: boolean; off?: boolean }) => {
+  render(<Host {...p} />);
   await click("Start");
 };
 const text = (node: React.ReactNode) => {
@@ -76,6 +76,39 @@ test("Escape closes the sheet, and no edit is committed", async () => {
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(b.reviewMerge).not.toHaveBeenCalled();
+});
+
+test("the question starts on Not now, so an Enter that is held or pressed twice never commits the person's edits", async () => {
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [] });
+  await mergeWith({ role: "tester", base: "main" });
+  expect(button("Not now")).toHaveFocus();
+  expect(fireEvent.keyDown(button("Not now"), { key: "Enter", repeat: true })).toBe(false); // the key still held from Merge does not answer it
+  expect(fireEvent.keyDown(button("Not now"), { key: "Enter" })).toBe(true);
+  b.reviewMerge.mockRejectedValueOnce("Your edits changed since. Look at the list again.");
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py", "new.py"], ignored: [], clashes: [] });
+  button("Commit my edits and merge").focus();
+  await click("Commit my edits and merge");
+  expect(screen.getByRole("dialog").textContent).toContain("Your edits changed, so the list is new.");
+  expect(button("Not now")).toHaveFocus(); // a new list is a new question
+});
+
+test("the same lines: that question starts on Not now too", async () => {
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [{ file: "retry.py", lines: [[41, 48]] }] });
+  await mergeWith({ role: "tester", base: "main" });
+  expect(button("Not now")).toHaveFocus();
+});
+
+test("a merge that must wait while the question is open turns its key off", async () => {
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [] });
+  await mergeWith({ role: "tester", base: "main", force: true, off: true });
+  expect(button("Commit my edits and merge")).toBeDisabled();
+  expect(button("Not now")).toBeEnabled();
+});
+
+test("a place that does not know the branch does not name one", async () => {
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [] });
+  await mergeWith({ role: "tester" });
+  expect(screen.getByRole("dialog").textContent).toContain("Assieme can commit them for you, then merge tester’s work.");
 });
 
 test("the same lines: neither step, and the agent can be asked", async () => {

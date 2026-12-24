@@ -5,7 +5,6 @@ import {
   reviewNote, reviewPullRequest, reviewUnsaved, reviewerStep,
   type DiscardResult, type MergeResult, type ReviewCheck, type ReviewData, type ReviewView,
 } from "./bridge";
-import Details, { splitDetail } from "./Details";
 import { called, EvidenceNote, evidenceRows, useNote, type Evidence } from "./EvidenceNote";
 import { discardLine, unmergedFixes } from "./findingText";
 import { HELD } from "./MessageWaiting";
@@ -15,13 +14,10 @@ import { TestQuestion, testsSub } from "./ReviewTests";
 import { AssiemeBadge, Breadcrumb, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, StatusMark, TextAction, TextField, type Mark } from "./ui";
 import "./Review.css";
 import { andList, clock, errorText, NOT_YET, plural } from "./format";
-import { fileList, MergeFailed, undoUntil, undoWhen, useMerge } from "./useMerge";
+import { fileList, MergeFailed, Refusal, undoUntil, undoWhen, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
 
-const Refused = ({ text }: { text: string }) => {
-  const { message, detail } = splitDetail(text);
-  return <div className="refused">{message} <Details text={detail} /></div>;
-};
+const Refused = ({ text }: { text: string }) => <div className="refused"><Refusal text={text} /></div>;
 const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : errorText(e));
 
 /** Paper's StatusMark for each check; the label is what a screen reader says before the check's words. */
@@ -153,7 +149,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [cited, setCited] = useState<{ file: string; line: number } | null>(null); // the diff line a note's citation opened
   const [proof, setProof] = useState<string | null>(null); // the evidence row whose proof shows in the main pane
   const [narrow, setNarrow] = useState(false);
-  const [handed, setHanded] = useState<"asked" | "working" | null>(null); // the agent was asked to commit, finish or resolve
+  const [handed, setHanded] = useState<{ working: boolean; at: number } | null>(null); // the agent was asked to commit, finish or resolve
   const [reopened, setReopened] = useState(false); // the choice of who checks claims, from the menu
   const [unfolded, setUnfolded] = useState(false); // narrow: the evidence is
   const [all, setAll] = useState(false); // every file is listed
@@ -175,10 +171,13 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
 
   useEffect(() => { if (dialog === "ask") document.getElementById("review-request")?.focus(); }, [dialog]); // after Sheet's own focus
 
-  const refresh = usePoll(async (live) => {
+  const since = useRef(0); // a look that began before this is out of date
+  const look = usePoll(async (live) => {
+    const began = Date.now();
     try {
       const d = await reviewGet(team, role, !loaded.current);
-      if (live()) {
+      if (live() && began >= since.current) {
+        since.current = began;
         if (!loaded.current) setProblem(""); // an action's refusal stays; only a failed first load clears here
         loaded.current = true;
         setData(d);
@@ -188,11 +187,14 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       if (live() && !loaded.current) setProblem(words(e)); // later blips: the last good view stays
     }
   }, pollMs, [team, role]);
+  /** Looks again after a change; a look already out read the time before it. */
+  const refresh = () => { since.current = Date.now(); look(); };
 
-  // Handed to the agent: over once its copy is clean, or once it has worked and stopped with the edits still there.
+  // Handed to the agent: over once its copy is clean, or once it has worked and stopped with the edits still there. An agent that
+  // was never seen at work (done between two looks, or at a question) gives the key back after a minute.
   useEffect(() => {
     setHanded((was) => !was || !data?.unsaved || data.unsaved === "commit" ? null
-      : data.agent.working ? "working" : was === "working" ? null : was);
+      : data.agent.working ? { ...was, working: true } : was.working || since.current - was.at > 60_000 ? null : was);
   }, [data]);
 
   useEffect(() => {
@@ -221,8 +223,18 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     setSent(r.waiting ? HELD : r.restarted ? `${role} started again with your request.` : `Sent to ${role}.`);
     refresh();
   };
-  const m = useMerge({ team, role, base: data?.base ?? "", onMerged, onAsked: asked, onProblem: (e) => { setProblem(words(e)); refresh(); } });
+  /** The agent is to commit, finish or resolve. `begun`: Assieme has started the merge in its copy, so the agent did not
+   *  stop halfway through one, also while the message is held. */
+  const handOver = (r: { restarted: boolean; waiting?: boolean }, begun: boolean) => {
+    if (!r.waiting || begun) setHanded({ working: false, at: Date.now() });
+    asked(r);
+  };
+  // whether Merge must wait depends on the copy alone, not on what the footer's sentence counts
+  const mustWait = !!data && footer(data, { comments: 0, edits: [], until: "", asked: !!handed }).mergeOff;
+  const m = useMerge({ team, role, base: data?.base, off: mustWait, onMerged, onAsked: (r) => handOver(r, true), onProblem: (e) => { setProblem(words(e)); refresh(); } });
   const busy = acting || m.busy;
+  const { clear } = m;
+  useEffect(() => { if (data?.uncommitted?.length === 0) clear(); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps -- its card is about edits that are gone
 
   // Paper "Main window: review in the panel": back to the agent, then the task.
   const crumbs = (
@@ -271,11 +283,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const askTests = () => askFor(testCheck?.detail
     ? `${testCheck.text}. ${testCheck.command ? `Assieme ran \`${testCheck.command}\`, and its` : "The"} output ends with:\n\n${testCheck.detail}\n\nPlease fix this and commit.`
     : `${testCheck?.text}. Please fix this and commit.`);
-  const hand = (ask: () => Promise<{ restarted: boolean; waiting?: boolean }>) => act(async () => {
-    const r = await ask();
-    if (!r.waiting) setHanded("asked");
-    asked(r);
-  });
+  const hand = (ask: () => Promise<{ restarted: boolean; waiting?: boolean }>, begun = false) => act(async () => handOver(await ask(), begun));
   const show = (get: () => Promise<ReviewView>) => act(async () => { setView(await get()); setProof(null); });
   const back = () => { setView(null); setProof(null); };
   const pick = (path: string) => { back(); setCited(null); setPicked(path); };
@@ -312,7 +320,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const failing = testCheck?.failed ?? 0;
   const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} in this copy` : "The tests fail in this copy";
   const foot = footer(data, { comments: open, edits: data.uncommitted ?? [], until, asked: !!handed });
-  const resolve = () => void hand(() => reviewResolve(team, role));
+  const resolve = () => void hand(() => reviewResolve(team, role), true);
   const commit = () => void (data.unsaved === "commit" ? act(async () => { await reviewCommitUnsaved(team, role, data.tip); refresh(); })
     : hand(() => reviewAsk(team, role, COMMIT)));
   const ivory = (text: string, onClick: () => void) => <Key kind="primary" disabled={busy} onClick={onClick}>{text}</Key>;
@@ -409,7 +417,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
             <div className="strip-checks">{claims}{checks}{comments}</div>
             {m.failed && <MergeFailed failed={m.failed} />}
             {evidence && <Fold title={<>What <code>{role}</code> did</>} open={unfolded} onOpen={setUnfolded}>{evidence}</Fold>}
-            <Fold title="Preview"><PreviewGroup team={team} role={role} pv={pv} /></Fold>
+            <Fold title="Preview" open={pv.of(team, role)?.state === "failed" || undefined}><PreviewGroup team={team} role={role} pv={pv} /></Fold>
             <div className="strip-files" role="group" aria-label="Files">
               {data.files.map((f) => (
                 <button key={f.path} type="button" className={`file-chip${f === file ? " on" : ""}`} aria-current={f === file} title={f.path}

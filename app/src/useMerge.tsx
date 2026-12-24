@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { isNotAvailableYet, reviewFolderEdits, reviewMerge, reviewResolve, reviewShowLine, type Clash, type MergeResult } from "./bridge";
-import { splitDetail } from "./Details";
+import Details, { splitDetail } from "./Details";
 import { andList, clock, errorText, upperFirst } from "./format";
 import { InlineNote, Key, Sheet, TextAction, withCode } from "./ui";
 import "./useMerge.css";
@@ -73,14 +73,23 @@ export function MergeFailed({ failed }: { failed: MergeFailure }) {
   );
 }
 
+/** The service's refusal: its sentence with names in the code face, and git's own words under Details. */
+export function Refusal({ text }: { text: string }) {
+  const { message, detail } = splitDetail(text);
+  return <>{withCode(message)}{detail && <> <Details text={detail} /></>}</>;
+}
+
 type Ask = { clashes: Clash[] } | { files: string[]; tip: string; force: boolean; again: boolean };
 
 /** Merges one agent's work. It reads the person's uncommitted edits first: with some it asks to commit them, and with
  *  the same lines changed on both sides it offers to ask the agent instead. `onProblem` gets every other refusal. */
-export function useMerge({ team, role, base, onMerged, onAsked, onProblem }: {
+export function useMerge({ team, role, base, off = false, onMerged, onAsked, onProblem }: {
   team: string;
   role: string;
-  base: string;
+  /** The branch it merges into; left out where the screen does not know it, and then no sentence names one. */
+  base?: string;
+  /** The merge must wait: an open question can't start it either. */
+  off?: boolean;
   onMerged: (m: MergeResult) => void;
   /** The agent was asked to fit its work around the person's version. */
   onAsked: (r: { restarted: boolean; waiting?: boolean }) => void;
@@ -136,7 +145,12 @@ export function useMerge({ team, role, base, onMerged, onAsked, onProblem }: {
   });
 
   const close = () => !busy && setAsk(null);
-  const notNow = <TextAction disabled={busy} onClick={close}>Not now</TextAction>;
+  // The sheet opens on its ivory key, which here commits the person's files: a held or double Enter on Merge would answer
+  // a question nobody read. So each question starts on "Not now", which ignores a key that is still held.
+  const no = useRef<HTMLSpanElement>(null);
+  useEffect(() => { if (ask && !busy) no.current?.querySelector("button")?.focus(); }, [ask, busy]);
+  const held = (e: KeyboardEvent) => { if (e.repeat && e.key !== "Tab") e.preventDefault(); };
+  const notNow = <span ref={no} className="merge-no"><TextAction disabled={busy} onKeyDown={held} onClick={close}>Not now</TextAction></span>;
   const sheet = ask && ("clashes" in ask ? (
     <Sheet title={<>You and <code>{role}</code> changed the same lines</>} onClose={close}
       actions={<>{notNow}<Key kind="primary" disabled={busy} onClick={() => void resolve()}>Ask {role} to resolve it</Key></>}>
@@ -144,12 +158,12 @@ export function useMerge({ team, role, base, onMerged, onAsked, onProblem }: {
     </Sheet>
   ) : (
     <Sheet title="Commit your edits before merging?" onClose={close}
-      actions={<>{notNow}<Key kind="primary" disabled={busy} onClick={() => void commit(ask)}>Commit my edits and merge</Key></>}>
+      actions={<>{notNow}<Key kind="primary" disabled={busy || off} onClick={() => void commit(ask)}>Commit my edits and merge</Key></>}>
       {ask.again && <p>Your edits changed, so the list is new.</p>}
-      <p>Your edits in {fileList(ask.files)} aren’t saved to git yet. Assieme can commit them to <code>{base}</code> for you, then merge <code>{role}</code>’s work. Your files stay as they are. You can undo both steps until {undoUntil()}.</p>
+      <p>Your edits in {fileList(ask.files)} aren’t saved to git yet. Assieme can commit them{base && <> to <code>{base}</code></>} for you, then merge <code>{role}</code>’s work. Your files stay as they are. You can undo both steps until {undoUntil()}.</p>
     </Sheet>
   ));
-  return { merge: (tip: string, force: boolean) => act(() => look(tip, force, false)), sheet, busy, failed };
+  return { merge: (tip: string, force: boolean) => act(() => look(tip, force, false)), sheet, busy, failed, clear: () => setFailed(null) };
 }
 
 /** An undo of a merge stopped because the person has since edited the lines it would change. */

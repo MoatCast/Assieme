@@ -40,3 +40,6 @@ button.queue-role { cursor: pointer; }
 .finished-claim .ok { color: var(--color-working); }
 .finished-claim .bad { color: var(--color-needs-you-text); }
 .finished-claim .ui-spinner { flex-shrink: 0; margin-top: 3px; }
+.finished .card-note .link { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+.finished .card-note .link:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.finished .card-note .detail { margin: var(--spacing-1) 0 0; font: var(--text-xs)/var(--leading-xs) var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; }
