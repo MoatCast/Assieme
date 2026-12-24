@@ -30,3 +30,4 @@
 .ad-note { flex: 1; min-width: 0; margin: 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .ad-note.failed { color: var(--color-needs-you-text); }
 .ad-improve { display: flex; gap: var(--spacing-3); margin-top: var(--spacing-2); }
+.ad-keys { display: contents; }

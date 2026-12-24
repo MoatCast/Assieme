@@ -79,14 +79,84 @@ test("Save sends what changed, once", async () => {
   expect(calls.close).toHaveBeenCalled();
 });
 
-test("Cancel, × and Escape send no change", async () => {
+const question = () => screen.queryByRole("dialog", { name: "Discard your changes to planner?" });
+const panel = () => screen.getByRole("dialog", { name: "planner" });
+const escape = async (on: HTMLElement, repeat = false) => {
+  fireEvent.keyDown(on, { key: "Escape", repeat });
+  await flush();
+};
+
+test("Cancel, × and Escape each ask before dropping a change, and Discard sends none", async () => {
   const calls = await open(D());
   await choose(/^Permissions /, "Safe");
+  for (const way of [() => click("Cancel"), () => click("Close"), () => escape(panel())]) {
+    await way();
+    expect(question()).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Keep editing" })).toHaveFocus();
+    await click("Keep editing");
+    expect(question()).toBeNull();
+  }
   await click("Cancel");
-  await click("Close");
-  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-  expect(calls.close).toHaveBeenCalledTimes(3);
+  await escape(question()!); // Escape keeps editing, and stays in the question
+  expect(question()).toBeNull();
+  expect(calls.close).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: /^Permissions / })).toHaveTextContent("Safe");
+  await click("Cancel");
+  await click("Discard");
+  expect(calls.close).toHaveBeenCalledTimes(1);
   for (const write of writes()) expect(write).not.toHaveBeenCalled();
+});
+
+test("with no change, or one put back, leaving doesn’t ask", async () => {
+  const calls = await open(D());
+  await click("Cancel");
+  await choose(/^Permissions /, "Safe");
+  await choose(/^Permissions /, "Read only");
+  await click("Close");
+  await escape(panel());
+  expect(question()).toBeNull();
+  expect(calls.close).toHaveBeenCalledTimes(3);
+});
+
+test("a held Escape doesn’t open and close the question in turn", async () => {
+  await open(D());
+  await choose(/^Permissions /, "Safe");
+  await escape(panel());
+  await escape(question()!, true);
+  expect(question()).not.toBeNull();
+  await escape(question()!);
+  await escape(panel(), true);
+  expect(question()).toBeNull();
+});
+
+test("the question names what changed", async () => {
+  await two();
+  await open(D());
+  const asks = async (line: string) => {
+    await click("Cancel");
+    expect(question()).toHaveTextContent(line);
+    await click("Keep editing");
+  };
+  await pickModel("Sonnet");
+  await asks("You changed its model and haven’t saved it.");
+  await openStrip();
+  await click("Violin");
+  await asks("You changed its model and instrument and haven’t saved them.");
+  await choose(/^Permissions /, "Safe");
+  await asks("You changed its permissions, model and instrument and haven’t saved them.");
+});
+
+test("one plural name is “them”, and another coding agent stands for its model", async () => {
+  await open(D());
+  await choose(/^Permissions /, "Safe");
+  await click("Cancel");
+  expect(question()).toHaveTextContent("You changed its permissions and haven’t saved them.");
+  await click("Keep editing");
+  await choose(/^Permissions /, "Read only");
+  await click("Agent: Claude Code");
+  await click(/^Codex/, "menuitemradio");
+  await click("Cancel");
+  expect(question()).toHaveTextContent("You changed its coding agent and haven’t saved it.");
 });
 
 test("Save with nothing changed only closes; a choice put back is no change", async () => {
@@ -162,6 +232,7 @@ test("Cancel, × and Escape don’t close while Save is on its way, so a refusal
   await act(async () => refuse(new Error("not installed: codex")));
   expect(screen.getByRole("alert")).toHaveTextContent("not installed: codex");
   await click("Cancel");
+  await click("Discard");
   expect(calls.close).toHaveBeenCalled();
 });
 
@@ -304,4 +375,24 @@ test("Musicians Off: no instrument choice and no picture", async () => {
   await open(D({ state: "stuck" }));
   expect(screen.queryByText("Instrument:")).toBeNull();
   expect(screen.queryByRole("img", { hidden: true, name: /^planner, / })).toBeNull();
+});
+
+const two = async () => {
+  const presets = await b.teamPresets("shop");
+  b.teamPresets.mockResolvedValue({ ...presets, models: { ...presets.models,
+    claude: { models: [{ id: "opus", label: "Opus", efforts: ["high"] }, { id: "sonnet", label: "Sonnet", efforts: ["high"] }], efforts: ["high"] } } });
+};
+const pickModel = async (label: string) => {
+  await click("Agent: Claude Code");
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Model/ }));
+  await flush();
+  await click(label, "menuitemradio");
+};
+
+test("a model that offers the same thinking effort keeps it", async () => {
+  await two();
+  await open(D());
+  await pickModel("Sonnet");
+  await click("Save");
+  expect(b.agentSetRole).toHaveBeenCalledWith("shop", "planner", { model: "sonnet" });
 });
