@@ -1742,12 +1742,10 @@ pub(crate) mod tests {
 
     /// Claude Code's log of a turn that left `npm test` silent in the background for 25 minutes.
     fn hung() -> Vec<Value> {
-        // its CPU is read from every process on this Mac: no other run of the same command may count as this one
-        let command = format!("npm test -- hung-{}", std::process::id());
         vec![
             json!({"type": "user", "timestamp": ago(1530), "cwd": "$CWD", "message": {"content": "Run the tests."}}),
             json!({"type": "assistant", "timestamp": ago(1520), "message": {"stop_reason": "tool_use", "content": [
-                {"type": "tool_use", "id": "u1", "name": "Bash", "input": {"command": command, "run_in_background": true}}]}}),
+                {"type": "tool_use", "id": "u1", "name": "Bash", "input": {"command": "npm test", "run_in_background": true}}]}}),
             json!({"type": "user", "timestamp": ago(1519), "toolUseResult": {"backgroundTaskId": "bk1", "backgroundOutputPath": ""},
                 "message": {"content": [{"type": "tool_result", "tool_use_id": "u1", "content": "Running in the background"}]}}),
             json!({"type": "assistant", "timestamp": ago(1510), "message": {"stop_reason": "end_turn", "content": [
