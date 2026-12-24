@@ -8,8 +8,25 @@ import { errorText } from "./format";
 import { HeldLine } from "./MessageWaiting";
 
 
-/** How long answers that arrive late stay dead to clicks and digits. */
+/** How long answers that arrive late, or replace others, stay dead to clicks and digits. */
 export const LATE_MS = 600;
+
+type Faced = Pick<Pane, "role" | "fix"> & Partial<Pick<Pane, "state" | "key">>;
+/** A problem, not a question: its text counts minutes ("silent 25 min"), and with it the fix's id. */
+const ticks = (p: Faced) => !!p.state && p.state !== "asking";
+/** What the person faces, for `useSettling`: another question or problem is another value, a later minute is not. */
+export const faced = (p: Faced) => !p.fix ? "" : ticks(p) ? JSON.stringify([p.role, p.key, p.fix.buttons.map((b) => b.label)]) : p.fix.id;
+
+/** True for a moment after what is on screen (`now`, see `faced`; "" for none) took another one's place: a key pressed
+ *  for the last one must not answer it unseen. */
+export function useSettling(now: string) {
+  const [ready, setReady] = useState(now);
+  useEffect(() => {
+    const t = setTimeout(() => setReady(now), LATE_MS);
+    return () => clearTimeout(t);
+  }, [now]);
+  return ready !== "" && ready !== now;
+}
 
 /** A reply to a stuck agent: the draft (null: no field open) and when the last one went. The panel holds it, so the
  *  words stay when the card under them changes. */
@@ -45,9 +62,12 @@ export function useUnsent(team: string, role: string, field: "tell" | "reply" | 
 export const takesDigits = (fix: Pane["fix"]) =>
   !!fix && (fix.ask ?? "question") === "question" && fix.buttons.some((b) => b.kind !== "reply" && b.kind !== "deny");
 
-export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onHinted, replyHere, keys = true }: {
+/** A permission or sandbox request: its answers weigh the same, and no digit gives one (Paper, 23 Dec). */
+export const equalKeys = (fix: Pane["fix"]) => fix?.ask === "permission" || fix?.ask === "sandbox";
+
+export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onHinted, replyHere, keys = true, faded, disabled = false }: {
   team: string;
-  pane: Pick<Pane, "role" | "fix" | "reachable">;
+  pane: Faced & Pick<Pane, "reachable">;
   /** Write a reply opens a field here (a stuck agent: no question on screen to answer in its terminal). */
   replyHere?: Reply;
   onChanged: () => void;
@@ -60,6 +80,10 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   onHinted?: (s: Sent) => void;
   /** Digits 1, 2… answer; false where another question on screen owns them. */
   keys?: boolean;
+  /** Typing goes to the terminal, which gets the digits: the numbers are dimmed. */
+  faded?: boolean;
+  /** No answer goes yet: the card has just taken another one's place. */
+  disabled?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [pressed, setPressed] = useState<string | null>(null);
@@ -70,20 +94,16 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   const buttons = fix?.buttons ?? [];
   const done = !!fix && pressed === fix.id && !fix.failed; // an answer that never arrived can be given again
   const reply = buttons.find((b) => b.kind === "reply" && b.id !== "hint");
-  const answers = buttons.filter((b) => (b.kind !== "reply" || b.id === "hint") && b.kind !== "deny");
-  // a permission or sandbox request's "Don't allow" sits on the right, apart from the answers (Paper, 20 Dec)
-  const deny = buttons.find((b) => b.kind === "deny");
+  const deny = buttons.filter((b) => b.kind === "deny"); // last of the answers, whatever order they came in
+  const answers = [...buttons.filter((b) => (b.kind !== "reply" || b.id === "hint") && b.kind !== "deny"), ...deny];
   // Answers that arrive after the card (the model suggests them a few seconds late) go after the buttons already there, and
   // answer nothing for a moment, so a click aimed at Write a reply never lands on one (bug 68).
-  const arrivedWith = useRef(answers.length);
-  const late = arrivedWith.current === 0 && answers.length > 0;
-  const [settling, setSettling] = useState(late);
-  useEffect(() => {
-    if (!late) return;
-    setSettling(true);
-    const t = setTimeout(() => setSettling(false), LATE_MS);
-    return () => clearTimeout(t);
-  }, [late]);
+  // Per question, by its text, as the id also changes when answers join it; per problem, by its key.
+  const about = ticks(pane) ? pane.key : fix?.text;
+  const [first, setFirst] = useState({ about, count: answers.length });
+  if (first.about !== about) setFirst({ about, count: answers.length });
+  const late = first.count === 0 && answers.length > 0;
+  const settling = useSettling(fix ? `${faced(pane)}/${late}` : "") || disabled;
 
   const press = async (b: PaneButton) => {
     if (b.id === "hint") return setHint("");
@@ -109,31 +129,32 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
     return <ReplyField team={team} role={pane.role} draft={hint} restored={restored} onDraft={setHint} onCancel={() => setHint(null)} onSent={(s) => { setHint(null); onHinted?.(s); onChanged(); }} />;
   if (replyHere && replyHere.draft !== null) return <AgentReply team={team} role={pane.role} replyHere={replyHere} />;
 
-  const rec = answers.findIndex((b) => b.recommended); // the agent's, or the next step Assieme recommends: the one ivory key
+  const rec = equalKeys(fix) ? -1 : answers.findIndex((b) => b.recommended || b.id === "hint"); // the agent's, or the next step Assieme recommends: the one ivory key
   const keysEl = answers.length > 0 && (
-    <AnswerKeys answers={answers.map((b) => (b.id === "hint" ? "Give it a hint" : b.label))} keys={keys}
+    <AnswerKeys answers={answers.map((b) => (b.id === "hint" ? "Give it a hint" : b.label))} keys={keys && !deny.length} faded={faded}
       ask={fix?.ask ?? "question"} recommended={rec >= 0 ? rec : undefined}
       disabled={pending || done || settling} onAnswer={(i) => void press(answers[i])} />
   );
   return (
     <>
-      {replyHere?.last && <ReplySent {...replyHere.last} />}
+      {replyHere?.last && <ReplySent {...replyHere.last} role={pane.role} />}
       {held && pressed === fix?.id && <HeldLine />}
       {(note || fix?.failed) && <p className="card-note" role="alert">{note || fix?.failed}</p>}
       <div className="card-buttons">
         {!late && keysEl}
-        {(reply || (pane.reachable !== false && !answers.some((b) => b.id === "hint"))) && (
+        {!fix?.budget && (reply || (pane.reachable !== false && !answers.some((b) => b.id === "hint"))) && (
           <TextAction className="reply" onClick={() => (replyHere ? replyHere.setDraft("") : onOpenTerminal(pane.role))}>Write a reply</TextAction>
         )}
         {late && keysEl}
-        {deny && <><span className="grow" /><TextAction disabled={pending || done} onClick={() => void press(deny)}>{deny.label}</TextAction></>}
-        {!deny && more}
+        {!deny.length && more}
       </div>
     </>
   );
 }
 
-export const ReplySent = ({ at, waiting }: Sent) => (waiting ? <HeldLine /> : <p className="reply-sent" role="status"><StatusMark state="done" />Sent your reply at {at}.</p>);
+/** `role`: the agent was stuck, so the reply set it going again. */
+export const ReplySent = ({ at, waiting, role }: Sent & { role?: string }) => (waiting ? <HeldLine />
+  : <p className="reply-sent" role="status"><StatusMark state="done" /><span>Sent your reply at {at}.{role && <> <code>{role}</code> is working again</>}</span></p>);
 
 export const AgentReply = ({ team, role, replyHere: r }: { team: string; role: string; replyHere: Reply }) => (
   <ReplyField reply team={team} role={role} draft={r.draft ?? ""} restored={r.restored} onDraft={r.setDraft} onCancel={() => r.setDraft(null)} onSent={r.sent} />

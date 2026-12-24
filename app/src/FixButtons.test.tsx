@@ -29,6 +29,32 @@ test("answers that arrive after the card go after Write a reply and send nothing
   expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder", fix: "q1", button: "b1" });
 });
 
+test("a question that replaces another one takes no answer for a moment: the key was meant for the last one", async () => {
+  const ask = (id: string, text: string, buttons = [...answers, reply]) => ({ ...fixWith(buttons), fix: { id, text, buttons } });
+  const { rerender } = render(draw(ask("q1", "Rerun?")));
+  rerender(draw(ask("q2", "Delete the old table?")));
+  const yes = screen.getByRole("button", { name: /Yes, rerun it/ });
+  await act(async () => { fireEvent.keyDown(window, { key: "1" }); fireEvent.click(yes); });
+  expect(b.paneAct).not.toHaveBeenCalled();
+  await act(async () => { vi.advanceTimersByTime(LATE_MS + 10); });
+  await act(async () => { fireEvent.keyDown(window, { key: "1" }); });
+  expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "builder", fix: "q2", button: "b1" }]]);
+  // the next question comes without answers, which follow under a new id: after Write a reply, as on a first card
+  rerender(draw(ask("q3", "Which port?", [reply])));
+  const write = screen.getByRole("button", { name: "Write a reply" });
+  await act(async () => { vi.advanceTimersByTime(LATE_MS + 10); });
+  rerender(draw(ask("q3+", "Which port?")));
+  const late = screen.getByRole("button", { name: /Yes, rerun it/ });
+  expect(write.compareDocumentPosition(late) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(late).toBeDisabled();
+});
+
+test("Don’t allow takes the digits off a card, also when the kind of question isn't known", async () => {
+  render(draw(fixWith([answers[0], reply, { id: "deny", label: "Don’t allow", kind: "deny" }])));
+  await act(async () => { fireEvent.keyDown(window, { key: "1" }); fireEvent.keyDown(window, { key: "2" }); });
+  expect(b.paneAct).not.toHaveBeenCalled();
+});
+
 test("answers that came with the card answer at once, and sit before Write a reply", async () => {
   render(draw(fixWith([...answers, reply])));
   const yes = screen.getByRole("button", { name: /Yes, rerun it/ });
@@ -91,4 +117,17 @@ test("a nudge behind unsent text says it is held, once", async () => {
   expect(button).toBeDisabled();
   rerender(draw({ ...fixWith([nudge, reply]), fix: { id: "q2", text: "Another", buttons: [nudge, reply] } }));
   expect(screen.queryByText(HELD)).toBeNull(); // another problem: the line was about the last one
+});
+
+test("a permission request: two brown keys side by side, then the reply, and no number", async () => {
+  const p = fixWith([{ id: "allow", label: "Allow once", kind: "answer", recommended: true }, reply, { id: "deny", label: "Don’t allow", kind: "deny" }]);
+  render(draw({ ...p, fix: { ...p.fix!, ask: "permission" } }));
+  const keys = screen.getAllByRole("button");
+  expect(keys.map((x) => x.textContent)).toEqual(["Allow once", "Don’t allow", "Write a reply"]);
+  expect(keys[1].className).toBe(keys[0].className);
+  expect(keys[0].className).not.toContain("primary");
+  await act(async () => { fireEvent.keyDown(window, { key: "1" }); fireEvent.keyDown(window, { key: "2" }); });
+  expect(b.paneAct).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(keys[1]); });
+  expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder", fix: "q1", button: "deny" });
 });

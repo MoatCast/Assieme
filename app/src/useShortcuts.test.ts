@@ -41,3 +41,13 @@ test("⌘⇧L marks the agent, also from the terminal, and no longer goes back t
   expect(h.mark).toHaveBeenCalledTimes(1);
   expect(h.list).not.toHaveBeenCalled();
 });
+
+test("a focused radio takes no text, so ⌘1 to ⌘9 still open agents", () => {
+  const h = handlers();
+  renderHook(() => useShortcuts(h));
+  const radio = document.body.appendChild(document.createElement("input"));
+  radio.type = "radio";
+  radio.focus();
+  fireEvent.keyDown(radio, { key: "2", code: "Digit2", metaKey: true });
+  expect(h.agent).toHaveBeenCalledWith(1);
+});

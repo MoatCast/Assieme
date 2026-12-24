@@ -534,6 +534,8 @@ export const teamStartAgain = (team: string, task = "") => call<{ team: string }
 export const teamBringBack = (team: string, role?: string) => call<{ team: string }>("team.bring_back", { team, role }, 120);
 /** One agent that can't return starts in a new conversation. */
 export const agentStartFresh = (team: string, role: string) => call<{ team: string }>("agent.start_fresh", { team, role }, 120);
+/** An agent's copy goes back to the agent's own branch with its unsaved edits, and the agent returns to its conversation. */
+export const teamSwitchBack = (team: string, role: string) => call<{ team: string }>("team.switch_back", { team, role }, 120);
 /** Takes the offer away, for the whole team or one agent; no copy, branch or file changes. */
 export const teamLeaveStopped = (team: string, role: string | null = null) => call<unknown>("team.leave_stopped", { team, role });
 /** Moves the remaining work of a team's agents of one kind to Claude Code, each in its own copy. */
@@ -546,7 +548,7 @@ export const addAgentWith = (team: string, role: Partial<RoleDraft> & { kind: st
 export type Finding = { id: string; title: string; detail: string; restart: boolean; copy: string | null; to: string[]; action: string };
 export type Improvement = { team: string; found: boolean; findings: Finding[]; in_place: string[] };
 export const teamImprove = (team: string) => call<Improvement>("team.improve", { team }, 60);
-/** What Send now did: how many messages went in and when, where the person's unsent text is now (null: it was not
+/** What "Deliver now, keep my text" and Send now did: how many messages went in and when, where the person's unsent text is now (null: it was not
  *  moved), and what keeps the messages that still wait. */
 export type SentNow = { sent: number; at: string; text: "back" | "history" | "away" | null; detail: string };
 /** Deliver what is held for an agent now, with the person's unsent text set aside. */

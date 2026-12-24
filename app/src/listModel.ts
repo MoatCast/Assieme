@@ -76,16 +76,17 @@ function needsLine(p: Pane, review: boolean): string | null {
   return null;
 }
 
-/** Why this agent's start failed, or null (a whole start that failed names every agent in it). */
-export function failedStart(starting: Starting[], team: string, role: string, panes: Pane[]): { reason: string } | null {
+/** Why this agent's start failed and when ("14:30", null from an older service), or null (a whole start that failed names every agent in it). */
+export function failedStart(starting: Starting[], team: string, role: string, panes: Pane[]): { reason: string; at: string | null } | null {
   for (const s of starting) {
     if (s.team !== team) continue;
+    const at = s.done_at ? clock(new Date(s.done_at * 1000)) : null;
     const r = s.roles.find((x) => x.role === role);
     if (!r) continue;
     const live = panes.some((p) => p.role === role && p.state !== "exited");
     if (live) return null; // it came up, even if the start failed for another agent
-    if (s.error) return { reason: s.error };
-    if (s.done && UNSETTLED.includes(r.state)) return { reason: r.detail || "It didn't come up." };
+    if (s.error) return { reason: s.error, at };
+    if (s.done && UNSETTLED.includes(r.state)) return { reason: r.detail || "It didn't come up.", at };
   }
   return null;
 }
