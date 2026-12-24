@@ -247,7 +247,7 @@ impl Starter {
             // anything here would otherwise vanish with the thread
             let run = || -> Result<(), BrainError> {
                 if made > 0 {
-                    started(&tm.name, "start_copies", copies_title(&tm.project, made)); // Start again uses the old ones
+                    started(&tm.name, "start_copies", copies_title(&tm.project, made), made); // Start again uses the old ones
                 }
                 setup_scripts(&rec, &tm, &fresh);
                 // this start made these copies: a change in one is the setup script's, not work to save first
@@ -263,8 +263,8 @@ impl Starter {
                 }
                 let rules = preset::rules_on(&tm.practices).len();
                 if rules > 0 && results.iter().any(|s| s.address.is_some()) {
-                    let rules = if rules == 1 { "1 team rule".into() } else { format!("the {rules} team rules") };
-                    started(&tm.name, "start_rules", format!("Added {rules} to each agent’s instructions"));
+                    let which = if rules == 1 { "1 team rule".into() } else { format!("the {rules} team rules") };
+                    started(&tm.name, "start_rules", format!("Added {which} to each agent’s instructions"), rules);
                 }
                 Ok(())
             };
@@ -534,12 +534,13 @@ pub(super) fn finish(rec: &Shared, outcome: std::thread::Result<Result<(), Brain
 }
 
 /// What a new team's start did, for "What Assieme did today" and Activity.
-fn started(team: &str, action: &str, title: String) {
+/// `count`: how many agents or rules it is about.
+fn started(team: &str, action: &str, title: String, count: usize) {
     crate::live::record(crate::live::Record {
         action,
         team: Some(team),
         by: "auto",
-        extra: crate::fixes::obj(json!({"title": title})),
+        extra: crate::fixes::obj(json!({"title": title, "count": count})),
         ..Default::default()
     });
 }

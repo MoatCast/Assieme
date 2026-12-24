@@ -386,6 +386,7 @@ impl Brain {
             let Some(p) = p.as_object_mut() else { continue };
             p.remove("turn_by");
             p.remove("refused");
+            p.remove("memory_pct");
             p.remove("off");
             p.remove("turn_at");
             p.remove("turn_from_agent");

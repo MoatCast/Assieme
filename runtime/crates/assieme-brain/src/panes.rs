@@ -545,6 +545,7 @@ pub fn view(
             "role": role, "agent": kind, "address": address, "state": state, "since_s": since(r, a, state, now),
             "detail": "", "live": state != EXITED, "fix": null, "command": null,
             "memory_full": a.is_some_and(|a| status::memory_limit(a).is_some_and(|l| a.context as f64 > l as f64 * memory_full)),
+            "memory_pct": a.and_then(memory_pct), // brain-only: what a compact row says
             // for fixes::check_outcomes only: Brain::map strips it, as a label can hold command arguments
             "refused": refusals,
             "turn_at": a.and_then(|a| a.turn_start).map(stamp), // brain-only too
@@ -810,6 +811,12 @@ pub fn view(
     }
     strip.sort_by_key(|x| NEEDS_YOU.iter().position(|u| x["state"] == *u));
     json!({"team": team_name, "panes": out, "strip": strip})
+}
+
+/// How full an agent's memory is, in percent; None when its limit isn't known.
+pub(crate) fn memory_pct(a: &Agent) -> Option<i64> {
+    let limit = status::memory_limit(a).filter(|_| a.context != 0)?;
+    Some((100.0 * a.context as f64 / limit as f64).round().min(100.0) as i64)
 }
 
 /// Carry out one button, only if it is still on the pane right now (the person may have answered in the terminal

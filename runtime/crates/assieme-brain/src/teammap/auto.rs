@@ -163,10 +163,7 @@ pub(super) fn detail_of(
     let a = matched.get(p["address"].as_str().unwrap_or_default()).or_else(|| {
         agents.iter().filter(|a| here.is_none() && a.cwd.is_some() && a.name == role).max_by_key(|a| a.last)
     });
-    let memory = a.filter(|a| a.context != 0).and_then(|a| {
-        let pct = (100.0 * a.context as f64 / status::memory_limit(a)? as f64).round().min(100.0) as i64;
-        Some(json!({"pct": pct, "amber": pct > 75}))
-    });
+    let memory = a.and_then(panes::memory_pct).map(|pct| json!({"pct": pct, "amber": pct > 75}));
     let asking = p["fix"]["ask"] == "permission";
     let recent = a.map_or(vec![], |a| status::recent_actions(&a.path, &a.source, show_commands, 4, asking));
     let empty_wakes: i64 =
@@ -235,10 +232,17 @@ pub(super) fn run_automatic(
                     Err(e) => (false, e.message.chars().take(120).collect()), // a failed fix is a row in Activity, and the others still run
                 };
                 let (now_t, start_t) = tokens.get(&(name.clone(), role.to_string())).copied().unwrap_or_default();
+                let mut measured = fixes::measure(&p, now_t, start_t);
+                if let Some(pct) = p["memory_pct"].as_i64().filter(|_| action == "compact") {
+                    measured["memory_pct"] = json!(pct);
+                }
+                if let Some(times) = fixes::refused_times(sent) {
+                    measured["times"] = json!(times);
+                }
                 let mut extra = Map::from_iter([
                     ("problem".into(), json!(key)),
                     ("refused".into(), json!(fixes::refused_command(sent))),
-                    ("measured".into(), fixes::measure(&p, now_t, start_t)),
+                    ("measured".into(), measured),
                     ("check_until".into(), json!(fixes::check_until(now))),
                 ]);
                 if action == "nudge" {
@@ -483,6 +487,38 @@ mod tests {
         core.answer("terminal.send", json!({}));
         assert_eq!(tick().len(), 1, "the next tick tries again");
         assert_eq!(core.calls("terminal.send").len(), 2);
+    }
+
+    /// One automatic fix by `action`, with `extra` on the pane: its row's `measured`.
+    fn measured(action: &str, send: &str, extra: Value) -> Value {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let sock = tmp.0.join("core.sock");
+        let core = FakeCore::start(&sock, Default::default());
+        core.answer("terminal.send", json!({}));
+        let mut pane = json!({"role": "dev", "agent": "claude", "address": "t7", "since_s": 600, "fix": {"text": "x",
+            "buttons": [{"id": "b", "kind": "action", "action": action, "send": send}]}});
+        pane.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let views = BTreeMap::from([("shop".to_string(), json!({"panes": [pane]}))]);
+        let st = json!({"fixes": {action: "auto"}});
+        run_automatic(&views, &st, &Runtime::new("t", Some(sock)), status::now_utc(), &Tokens::new());
+        crate::activity::list_rows(Some("shop"), "auto", None, None)["rows"][0]["measured"].clone()
+    }
+
+    #[test]
+    fn a_compact_row_keeps_the_memory_share() {
+        let full = json!({"memory_full": true, "memory_pct": 88});
+        assert_eq!(measured("compact", "/compact", full.clone())["memory_pct"], 88);
+        assert!(measured("tell", "Try another way", full).get("memory_pct").is_none(), "not what this fix is about");
+    }
+
+    #[test]
+    fn a_refused_command_row_keeps_its_count() {
+        let sent = "assieme: `git push` has been refused 3 times by a rule. Do not retry it.";
+        assert_eq!(measured("tell", sent, json!({}))["times"], 3);
+        assert!(measured("tell", "Try another way", json!({})).get("times").is_none());
     }
 
     /// Settings › Fixes › Ask first: "Assieme asks you before it acts". What an agent that still runs has is asked too,

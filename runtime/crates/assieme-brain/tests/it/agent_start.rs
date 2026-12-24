@@ -663,6 +663,27 @@ fn activity_offers_stop_only_on_an_added_agent_that_still_runs() {
     assert_eq!(assieme_brain::activity::without_stopped(rows.clone(), &gone), rows, "no answer changes no row");
 }
 
+/// "Gave 2 agents their own copy", "Added the 24 team rules": the rows keep the numbers.
+#[test]
+fn a_start_keeps_how_many_agents_and_rules_it_was_about() {
+    let k = kit("", &[]);
+    let (_core, rt) = core(&k, vec![], "");
+    let starter = Starter::new(rt, k.teams.clone(), Box::new(BTreeSet::new));
+    let role = |name: &str| json!({"name": name, "agent": "claude", "job": "builds", "brief": "Build."});
+    let project = k.t.0.join("proj");
+    let practices = json!({"messages": true});
+    let roles = [role("builder"), role("builder-2")];
+    starter.start(project.to_str().unwrap(), "", &roles, &practices, Some("fresh"), None, &[]).unwrap();
+    testkit::wait_until("the start", Duration::from_secs(20), || starter.records()[0]["done"] == true);
+    let rows = assieme_brain::activity::list_rows(Some("fresh"), "auto", None, None);
+    let count = |action: &str| {
+        rows["rows"].as_array().unwrap().iter().find(|r| r["action"] == action).map(|r| r["count"].clone())
+    };
+    assert_eq!(count("start_copies"), Some(json!(2)), "{rows}");
+    let rules = assieme_brain::preset::rules_on(practices.as_object().unwrap()).len();
+    assert_eq!(count("start_rules"), Some(json!(rules)), "{rows}");
+}
+
 /// What the team's setup script writes in the copies this start made doesn't stop the start; the same files found in
 /// a copy at a later start could be anyone's, so that start is refused.
 #[test]
