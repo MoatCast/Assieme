@@ -21,6 +21,7 @@
   overflow-wrap: anywhere; }
 .overview-note h3 { margin: 0; color: var(--color-text); font-size: var(--text-lg); font-weight: 500; line-height: var(--leading-lg); }
 .overview-note p { margin: var(--spacing-0_5) 0 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
+.overview-place { flex-shrink: 0; box-sizing: border-box; min-height: 44px; margin: 0; padding: calc(var(--spacing-3) - 1px) var(--spacing-7) var(--spacing-3); border-bottom: 1px solid var(--color-border); color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .overview-view { display: grid; flex-shrink: 0; }
 .overview-view > div { grid-area: 1 / 1; min-width: 0; }
 .limit-bar { display: flex; width: 140px; height: 6px; flex-shrink: 0; overflow: clip; border-radius: var(--radius-xs); background: var(--color-border); }

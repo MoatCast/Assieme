@@ -6,7 +6,7 @@ import { getSettings, runFound, teamTask, type FindingsData, type ReviewWaiting,
 import DailyLimits, { earlyWarning } from "./DailyLimits";
 import Flow from "./Flow";
 import { dayKey, sentence, tokens } from "./format";
-import { isGroup, teamFinished, type ListModel, type Row } from "./listModel";
+import { bare, isGroup, STARTING, teamFinished, type ListModel, type Row } from "./listModel";
 import NewInstruction from "./NewInstruction";
 import ResultCard, { FindingsLine } from "./ResultCard";
 import Score, { type ViewProps } from "./Score";
@@ -87,7 +87,7 @@ function useView(): [View, (v: View) => void] {
 /** The team over the day, as Score or Flow, from one reading of the timeline. */
 function TeamView({ team, map, model, ...rest }: {
   team: string; map: TeamMap; model: ListModel;
-} & Pick<ViewProps, "onSelect" | "fixesOn" | "onActivity" | "onOpenFixes">) {
+} & Pick<ViewProps, "onSelect" | "starting" | "watch" | "fixesOn" | "onActivity" | "onOpenFixes">) {
   const [view, setView] = useView();
   const day = useTimeline(team, map);
   // The control sits in the view it changes: focus follows it into the next one.
@@ -112,7 +112,7 @@ function TeamView({ team, map, model, ...rest }: {
   );
 }
 
-export default function TeamOverview({ team, map, model, findings, waiting, starting = false, onSelectAgent, onMessage, onFindings, onNewTask, onOtherApps,
+export default function TeamOverview({ team, map, model, findings, waiting, starting = false, answeredAt = Date.now(), onSelectAgent, onMessage, onFindings, onNewTask, onOtherApps,
   onSeeAll, onReview, onRefresh, onOpenFixes }: {
   team: string;
   map: TeamMap;
@@ -122,6 +122,8 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
   waiting: ReviewWaiting[];
   /** Every agent still starting (Paper "team starting"). */
   starting?: boolean;
+  /** When the brain last answered. */
+  answeredAt?: number;
   onSelectAgent: (role: string) => void;
   /** Open an agent with typing in its "Tell …" field, or at its question. */
   onMessage: (role: string) => void;
@@ -168,6 +170,13 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
   const otherTeams = [...new Set(others.map((w) => w.team))];
   const watchOnly = map.found && !map.run_by_assieme;
   const finished = teamFinished(model);
+  // An agent that starts has no terminal yet: it stands in the views from the first moment, in the team's own order.
+  const startingRoles = flat(model.working).filter((r) => r.line === STARTING).map((r) => r.role);
+  const order = map.nodes.map((n) => n.role);
+  const agents = [...map.panes, ...startingRoles.filter((r) => !map.panes.some((p) => p.role === r)).map(bare)];
+  if (startingRoles.length) agents.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
+  const watch = finished || watchOnly || !fixesOn ? null
+    : { quiet: !model.needs.length && !model.stale && !live.some((p) => p.state === "at-limit"), checkedAt: clock(new Date(answeredAt)) };
   const note = finished || starting || model.stale ? null : teamNote(map, model); // away: how it is doing isn't known
 
   return (
@@ -211,8 +220,9 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
       {finished
         ? <ResultCard team={team} map={map} model={model} data={findings} waiting={waiting} onFindings={onFindings}
             onReview={(role) => onReview(team, role)} onTerminal={onSelectAgent} />
-        : findings && <FindingsLine all={findings.findings} onOpen={onFindings} />}
-      {map.panes.length > 0 && <TeamView team={team} map={map} model={model} onSelect={onSelectAgent} fixesOn={fixesOn}
+        : findings?.findings.length ? <FindingsLine all={findings.findings} onOpen={onFindings} />
+        : (starting || findings) && <p className="overview-place">{starting ? "Each agent’s line begins when it starts work." : "Questions and findings from your agents appear here"}</p>}
+      {agents.length > 0 && <TeamView team={team} map={{ ...map, panes: agents }} model={model} starting={startingRoles} watch={watch} onSelect={onSelectAgent} fixesOn={fixesOn}
         onActivity={onSeeAll} onOpenFixes={watchOnly ? undefined : onOpenFixes} />}
       {others.length > 0 && (
         <div className="overview-others">

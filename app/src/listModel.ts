@@ -38,6 +38,11 @@ export type ListModel = {
   order: Step[];             // the merge order of the changes to review
 };
 
+/** The line of an agent that is still starting. */
+export const STARTING = "Starting…";
+/** An agent with no terminal yet (still starting) still has a place in the views and a panel. */
+export const bare = (role: string): Pane => ({ role, agent: "claude", address: "", state: "working", since_s: null, detail: "", live: false, fix: null });
+
 export const isGroup = (x: Row | Group): x is Group => "rows" in x;
 
 /** A starting agent has settled when its state is none of these (as the Team tab read it). */
@@ -237,7 +242,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     }
   }
   for (const s of here) for (const r of s.roles)
-    if (!s.done && !s.error && !waits.has(r.role) && !up(r) && !needs.some((x) => x.role === r.role)) working.push(row(r.role, "working", "Starting…", "mute", "working", { pose: "idle", spinner: false }));
+    if (!s.done && !s.error && !waits.has(r.role) && !up(r) && !needs.some((x) => x.role === r.role)) working.push(row(r.role, "working", STARTING, "mute", "working", { pose: "idle", spinner: false }));
   for (const w of toStart) working.push(row(w.role, "working", startsOnce(w.for), "mute", "working", { pose: "idle" }));
   needs.sort((a, b) => b.waited - a.waited);
   // changes to review first, in the order they finished; the rest keep their places after them
@@ -254,7 +259,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const failed = map.done.filter((r) => r.outcome === "still_stuck" && r.day === dayKey(now)).length;
   const limited = working.filter((r) => r.tone === "limit").length;
   // at rest until another agent's work or its brief comes: not counted as working
-  const resting = working.filter((r) => r.pose === "idle" && r.dot === "working" && r.line !== "Starting…").length;
+  const resting = working.filter((r) => r.pose === "idle" && r.dot === "working" && r.line !== STARTING).length;
   const busyNow = working.length - limited - resting;
   const startingNow = here.some((s) => !s.done && !s.error) && map.panes.every((p) => p.state === "exited" || startingRoles.has(p.role));
   const n = needs.length;

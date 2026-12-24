@@ -19,6 +19,7 @@
 .view-state .words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view-state.needs { color: var(--color-needs-you-text); }
 .view-state.checking { color: var(--color-assieme); }
+.view-state.faint { color: var(--color-text-mute); }
 
 .score.team-view .view-legend:has(+ .ui-seg + .ui-seg) { column-gap: var(--spacing-2); }
 .score-room { padding-bottom: var(--leading-xs); } /* the axis */
@@ -33,6 +34,11 @@ button.score-row { cursor: pointer; }
 .score-grid li.lit::before { content: ""; position: absolute; z-index: -1; inset: 1px calc(var(--spacing-2) * -1); border-radius: var(--radius-sm); background: var(--color-raised); }
 .score-row.assieme .role { color: var(--color-assieme); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .score-row.assieme .line { width: 100%; background: var(--color-assieme-border); }
+/* An older fix: 24 px to point at around its dot, which is drawn with the others. Where two are close the later one is on top. */
+.score-track .older { position: absolute; z-index: 2; top: 50%; width: var(--size-hit); height: var(--size-hit); padding: 0; border: 0; border-radius: 50%; background: none; transform: translate(-50%, -50%); }
+.older-note { position: absolute; z-index: 4; bottom: calc(50% + var(--spacing-4)); box-sizing: border-box; width: 236px; padding: var(--spacing-1) var(--spacing-3) var(--spacing-2) !important; border: 1px solid var(--color-border-strong); border-radius: var(--radius-row);
+  background: var(--color-raised); pointer-events: none; }
+.older-note .fix-note-item { flex: none; border-top: 0; }
 .score-more { min-height: var(--size-hit); padding: 0; color: var(--color-text); font-weight: 500; text-decoration: none; white-space: nowrap; }
 .score-more:hover { text-decoration: underline; }
 
@@ -76,10 +82,13 @@ button.score-row { cursor: pointer; }
 /* Narrow: the last hour, with each state under its agent's name so that the marks keep their room. */
 .score.narrow { --view-name: 168px; --view-state: 0px; }
 .team-view.narrow .view-head { flex-wrap: wrap; }
-.team-view.narrow .view-legend { order: 1; width: 100%; }
-.score.narrow .score-row { grid-template: 1fr 1fr / var(--view-name) minmax(0, 1fr); }
-.score.narrow .view-name { align-self: end; }
-.score.narrow .score-row .view-state { grid-area: 2 / 1; align-self: start; font-size: var(--text-xs); line-height: var(--leading-xs); }
+.team-view.narrow .view-legend { order: 1; align-items: center; width: 100%; min-height: var(--spacing-8); }
+/* the mark stands left of the name and its state, in the middle of the row */
+.score.narrow .score-row { position: relative; grid-template: 1fr 1fr / var(--view-name) minmax(0, 1fr); }
+.score.narrow .view-name { align-self: end; box-sizing: border-box; padding-left: var(--spacing-6); }
+.score.narrow .view-face.badge { position: absolute; left: 0; top: 50%; width: 16px; transform: translateY(-50%); }
+.score.narrow .score-row .view-state { grid-area: 2 / 1; align-self: start; padding-left: var(--spacing-6); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.score.narrow .view-state .slot { position: absolute; left: var(--spacing-0_5); top: 50%; transform: translateY(-50%); }
 .score.narrow .score-row .score-track { grid-area: 1 / 2 / 3 / 3; }
 .score.narrow .score-under, .score.narrow .score-over { right: 0; }
 .score.narrow .score-axis { padding-right: 0; }

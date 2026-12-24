@@ -4,8 +4,8 @@ import type { TeamMap, Timeline } from "./bridge";
 import { clock } from "./format";
 import type { Instrument } from "./instruments";
 import Musician, { poseFor } from "./Musician";
-import { FixNotes } from "./FixNotes";
-import { COLUMN_GAP, NAMES, STATES, atWhen, details, gaps, latest, lineEnd, scoreModel, ticks, type Bar, type MarkState, type Range, type ScoreRow } from "./teamView";
+import { FixNotes, Note, said } from "./FixNotes";
+import { COLUMN_GAP, NAMES, STATES, atWhen, details, gaps, assiemeWords, lineEnd, scoreModel, teamNotes, ticks, type FixNote, type Bar, type MarkState, type Range, type ScoreRow, type Watch } from "./teamView";
 import { AssiemeBadge, Segmented, StatusMark, TextAction } from "./ui";
 import "./Score.css";
 
@@ -21,6 +21,10 @@ export type ViewProps = {
   switcher?: ReactNode;
   /** Why the timeline couldn't be read; what was read before stays. */
   problem?: string | null;
+  /** The agents still starting. */
+  starting?: string[];
+  /** null when Assieme doesn't watch: a finished team, one it doesn't run, fixes switched off. */
+  watch?: Watch | null;
   fixesOn?: boolean;
   onActivity: () => void;
   /** The fixes' settings; absent on a team Assieme only watches. */
@@ -55,30 +59,30 @@ export function Face({ team, role, state }: { team: string; role: string; state:
   return <span className="view-face"><span style={{ left, top }}><Musician instrument={musician} role={role} state={state} /></span></span>;
 }
 
-export function StateWords({ mark, words }: { mark: MarkState; words: string }) {
-  return <span className={`view-state${mark ? ` ${mark}` : ""}`}><span className="slot">{mark && <StatusMark state={mark} />}</span><span className="words">{words}</span></span>;
+export function StateWords({ mark, words, faint }: { mark: MarkState; words: string; faint?: boolean }) {
+  return <span className={`view-state${mark ? ` ${mark}` : ""}${faint ? " faint" : ""}`}><span className="slot">{mark && <StatusMark state={mark} />}</span><span className="words">{words}</span></span>;
 }
 
 /** The frame both views stand in: as high as its content; the page scrolls. */
-export function ViewFrame({ title, legend, tools, body, className, refTo }: { title: string; legend: ReactNode; tools?: ReactNode; body: ReactNode; className: string; refTo: React.Ref<HTMLElement> }) {
+export function ViewFrame({ title, legend, tools, body, className, refTo, style }: { title: string; legend: ReactNode; tools?: ReactNode; body: ReactNode; className: string; refTo: React.Ref<HTMLElement>; style?: CSSProperties }) {
   return (
-    <section ref={refTo} className={`team-view ${className}`} aria-label={title}>
+    <section ref={refTo} className={`team-view ${className}`} aria-label={title} style={style}>
       <div className="view-head"><h3>{title}</h3><div className="view-legend" aria-hidden="true">{legend}</div>{tools}</div>
       <div className="view-body">{body}</div>
     </section>
   );
 }
 
-/** What stands above, or in place of, the view: a problem, the logs still being read, or that there is no activity. */
-export function ViewNote({ problem, reading, empty }: { problem?: string | null; reading: boolean; empty: string | null }) {
-  const text = problem || (reading ? "Reading today’s logs…" : empty);
+/** What stands above, or in place of, the view: a problem, or the logs still being read. */
+export function ViewNote({ problem, reading }: { problem?: string | null; reading: boolean }) {
+  const text = problem || (reading && "Reading today’s logs…");
   return text ? <p className="view-note" role={problem ? "alert" : undefined}>{text}</p> : null;
 }
 
 const LEGEND: Record<Bar["kind"], string> = { working: "Working", no_progress: "No progress", waiting: "Waiting for you" };
 
 /** Each agent over time: what it did today, when it waited or made no progress, and where Assieme helped. */
-export default function Score({ team, map, timeline, finished, now, onSelect, switcher, problem, fixesOn, onActivity, onOpenFixes }: ViewProps & { finished: boolean }) {
+export default function Score({ team, map, timeline, finished, now, onSelect, switcher, problem, starting = [], watch = null, fixesOn, onActivity, onOpenFixes }: ViewProps & { finished: boolean }) {
   const [ref, width] = useWidth();
   const narrow = width > 0 && width < NARROW;
   const [chosen, setChosen] = useState<Range>("4h");
@@ -86,17 +90,18 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
   const [pointed, setPointed] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const list = useRef<HTMLUListElement>(null);
-  const day = scoreModel({ map, timeline: timeline ?? { roles: [], handovers: [] }, now, finished, range: "day" });
-  const m = scoreModel({ map, timeline: timeline ?? { roles: [], handovers: [] }, now, finished, range: narrow ? "hour" : chosen });
+  const day = scoreModel({ map, timeline: timeline ?? { roles: [], handovers: [] }, now, finished, starting, range: "day" });
+  const m = scoreModel({ map, timeline: timeline ?? { roles: [], handovers: [] }, now, finished, starting, range: narrow ? "hour" : chosen });
 
   const folded = open ? [] : m.folded;
   const rows = open ? [...m.rows, ...m.folded] : m.rows;
   const firstFolded = useRef(0);
   useEffect(() => { if (open) list.current?.children[firstFolded.current]?.querySelector("button")?.focus(); }, [open]); // the key that opened them is gone
 
-  const reading = !timeline || timeline.ready === false;
+  const reading = m.begun && (!timeline || timeline.ready === false); // an agent that starts has no log yet
   const active = [...day.rows, ...day.folded].some((r) => r.bars.length) || day.helps.length > 0;
-  const running = m.to === now;
+  const drawn = !m.begun || (!!timeline && (active || !reading));
+  const running = m.begun && m.to === now;
   const height = narrow ? 40 : 32;
   const track = Math.max(0, (width || 892) - (narrow ? NARROW_NAMES + COLUMN_GAP : NAMES + STATES + 2 * COLUMN_GAP));
   const left: Place = (t) => Math.round(((t - m.from) / (m.to - m.from)) * track); // the one place of a time on the track
@@ -110,30 +115,37 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
   const handovers = [...rows, ...folded].flatMap((r) => r.received.map((x) => ({ from: x.from, to: r.role, at: x.at })))
     .filter((h) => seen(h.at) && lit && (h.from === lit || h.to === lit) && (indexOf(h.from) >= 0 || indexOf(h.to) >= 0)).sort((a, b) => a.at - b.at);
   const edge = (narrow ? 0.25 : 0.12) * (m.to - m.from); // a label nearer to an end would run into the end's own
-  const round = ticks(m.from, m.to, narrow ? 2 : 4).filter((t) => t > m.from + edge && t < m.to - edge);
-  const { fixed = 0, checking = 0 } = map.fixes_today ?? {};
-  const counted = [fixed && `${fixed} fixed`, checking && `${checking} checking`].filter(Boolean).join(", ");
-  const { notes, more } = latest(m.helps);
+  const round = (m.begun ? ticks(m.from, m.to, narrow ? 2 : 4) : []).filter((t) => t > m.from + edge && t < m.to - edge);
+  const { notes, more } = teamNotes(map, now, watch);
+  /** Where a note's dot stands; the team's start can be a minute before its first agent's. Null: before the time shown. */
+  const noteAt = (n: FixNote) => {
+    if (n.kind === "watching") return running ? track - 0.5 : null;
+    const at = n.kind === "setup" ? Math.max(n.at, day.from) : n.at;
+    return seen(at) ? dotAt(at) : null;
+  };
+  const setup = notes.find((n) => n.kind === "setup");
+  const setupX = setup ? noteAt(setup) : null;
+  const older = helps.filter((h) => !notes.some((n) => n.id === h.id));
   const kinds = new Set(rows.flatMap((r) => r.bars.map((b) => b.kind)));
   const lastDone = Math.max(...day.folded.flatMap((r) => r.bars.map((b) => b.to)));
   let labelled = -Infinity; // shortcut: a folded agent's name is left out where it would cover the one before, stack them if it is missed
 
   const legend = <>
-    {(["working", "no_progress", "waiting"] as const).filter((k) => kinds.has(k)).map((k) => <span key={k}><i className={`score-mark ${k}`} />{LEGEND[k]}</span>)}
+    {(["working", "no_progress", "waiting"] as const).filter((k) => kinds.has(k) || (k === "working" && !kinds.size)).map((k) => <span key={k}><i className={`score-mark ${k}`} />{LEGEND[k]}</span>)}
     {rows.some((r) => r.received.some((x) => seen(x.at))) && <span><i className="score-mark received" />Work received</span>}
-    {helps.length > 0 && <span><i className="score-mark helped" />Assieme helped</span>}
+    {(helps.length > 0 || setupX !== null) && <span><i className="score-mark helped" />Assieme helped</span>}
   </>;
 
   const body = <>
-    <ViewNote problem={problem} reading={reading} empty={timeline && !active ? "No activity recorded today" : null} />
-    {reading && !active && !problem && <div className="score-room" style={{ height: assieme * height }} />}{/* the note takes the last row's place: the page stays still when the rows come */}
-    {timeline && active && (
+    <ViewNote problem={problem} reading={reading} />
+    {!drawn && !problem && <div className="score-room" style={{ height: assieme * height }} />}{/* the note takes the last row's place: the page stays still when the rows come */}
+    {drawn && (
       <div className="score-grid" style={{ "--score-row": `${height}px` } as CSSProperties}>
         <div className="score-axis" aria-hidden="true">
           <span className="score-track">
             <span>{clock(new Date(m.from))}</span>
             {round.map((t) => <span key={t} className="at" style={{ left: left(t) }}>{clock(new Date(t))}</span>)}
-            <span className={running ? "end now" : "end"}>{running ? "Now" : clock(new Date(m.to))}</span>
+            {m.begun && <span className={running ? "end now" : "end"}>{running ? "Now" : clock(new Date(m.to))}</span>}
           </span>
         </div>
         <ul ref={list}>
@@ -164,14 +176,15 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
             </li>
           )}
           <li className="score-row assieme">
-            <span className="view-name">{!narrow && <span className="view-face badge" aria-hidden="true"><AssiemeBadge /></span>}<span className="role">Assieme</span></span>
-            <span className="score-track"><i className="line" /></span>
-            <StateWords mark={null} words={counted || (m.helps.length ? `Last helped ${atWhen(m.helps[m.helps.length - 1].at, now)}` : "No agent needed help")} />
+            <span className="view-name"><span className="view-face badge" aria-hidden="true"><AssiemeBadge /></span><span className="role">Assieme</span></span>
+            <span className="score-track"><i className="line" />{older.map((h) => <OlderDot key={h.id} note={h} x={dotAt(h.at)} track={track} />)}</span>
+            <StateWords mark={null} words={assiemeWords(map, now, finished, starting)} />
           </li>
         </ul>
         <div className="score-under" aria-hidden="true">{round.map((t) => <i key={t} style={{ left: left(t) }} />)}</div>
         <div className="score-over" aria-hidden="true">
           {running && <i className="now" />}
+          {setupX !== null && <i className="dot own" style={{ left: setupX, top: middle(assieme) }} />}
           {helps.map((h, i) => {
             const row = indexOf(h.role);
             return (
@@ -207,9 +220,26 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
     {switcher}
   </>;
   return <>
-    <ViewFrame refTo={ref} className={`score${narrow ? " narrow" : ""}`} title="Today, agent by agent" legend={timeline && active ? legend : null} tools={tools} body={body} />
-    <FixNotes notes={notes} more={more} xs={timeline && active ? notes.map((n) => (seen(n.at) ? dotAt(n.at) : null)) : undefined} trackWidth={track} stacked={narrow}
+    <ViewFrame refTo={ref} className={`score${narrow ? " narrow" : ""}`} title="Today, agent by agent" legend={drawn ? legend : null} tools={tools} body={body} />
+    <FixNotes notes={notes} more={more} xs={drawn ? notes.map(noteAt) : undefined} trackWidth={track} stacked={narrow}
       fixesOn={fixesOn} onActivity={onActivity} onOpenFixes={onOpenFixes} />
+  </>;
+}
+
+/** A fix with no note under the view: its dot says it, on pointing and with the keyboard. */
+function OlderDot({ note, x, track }: { note: FixNote; x: number; track: number }) {
+  const [pointed, setPointed] = useState(false);
+  const [focused, setFocused] = useState(false);
+  return <>
+    <button type="button" className="older" style={{ left: x }} aria-label={said(note)} onMouseEnter={() => setPointed(true)} onMouseLeave={() => setPointed(false)}
+      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || !(pointed || focused)) return;
+        e.stopPropagation(); // the first Escape only closes the note
+        setPointed(false);
+        setFocused(false);
+      }} />
+    {(pointed || focused) && <ul className="older-note" aria-hidden="true" style={{ left: Math.max(0, Math.min(x - 118, track - 236)) }}><Note note={note} /></ul>}
   </>;
 }
 

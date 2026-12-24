@@ -9,9 +9,11 @@
 .fix-notes ul { position: relative; display: flex; flex: 1; gap: var(--spacing-5); min-width: 0; margin: 0; padding: 0; list-style: none; }
 .fix-note-item { display: flex; flex: 1 1 0; flex-direction: column; box-sizing: border-box; min-width: 0; padding-top: var(--spacing-2); border-top: 1px solid var(--color-assieme-border);
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.fix-note-item.setup, .fix-note-item.fix:only-child { flex: 0 0 236px; }
 .fix-note-item .who { display: flex; align-items: baseline; gap: var(--spacing-2); color: var(--color-text-mute); }
 .fix-note-item .who code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); }
 .fix-note-item .why { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.fix-note-item .who b { flex-shrink: 0; color: var(--color-text); font-weight: 400; }
 .fix-note-item code { font-family: var(--font-code); }
 .fix-note-item .result { display: flex; align-items: center; gap: var(--spacing-1_5); padding-top: var(--spacing-1); }
 .fix-note-item .result.checking { color: var(--color-assieme); }
@@ -19,7 +21,10 @@
 /* From the middle of Assieme's line, 16 px above this block, down to the notes. */
 .fix-lines { position: absolute; top: calc(var(--spacing-4) * -1); left: calc(var(--spacing-7) + 132px + var(--spacing-3)); width: calc(100% - 2 * var(--spacing-7) - 132px - var(--spacing-3)); pointer-events: none; }
 .fix-lines path { fill: none; stroke: var(--color-assieme-border); }
+/* Flow's own row of Assieme stands lower than the Score's: with less space here the notes keep their place. */
+.flow:not(.narrow) + .fix-notes:not(.bare) { height: 97px; padding-top: var(--spacing-1); }
 /* Narrow: one below the other, the newest first. */
-.fix-notes.stacked { flex-direction: column-reverse; justify-content: flex-end; height: auto; }
+.fix-notes.stacked { flex-direction: column-reverse; justify-content: flex-end; height: auto; padding-top: var(--spacing-1); padding-bottom: var(--spacing-4); }
+.fix-notes.stacked .fix-note-item { flex: none; }
 .fix-notes.stacked ul { flex-direction: column; gap: var(--spacing-4); }
 .fix-notes.stacked .fix-links { flex-direction: row; gap: var(--spacing-5); width: auto; }

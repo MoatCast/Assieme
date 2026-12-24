@@ -317,7 +317,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
       </div>
       <div ref={panel} className="window-panel">
         {offer}
-        <WindowPanel team={team} map={map} model={model} sel={sel} waiting={waiting} starting={starting} offline={offline}
+        <WindowPanel team={team} map={map} model={model} sel={sel} waiting={waiting} starting={starting} answeredAt={answeredAt} offline={offline}
           failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} full={full} setFull={setFull}
           answered={answered} delivery={delivery} boardKey={boardKey} marks={marks} refresh={refresh} onSelect={select} onReview={onReview}
           onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => { showMerged(m); onMerged(m); refresh(); }}

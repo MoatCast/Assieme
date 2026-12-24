@@ -1,5 +1,5 @@
 // The window's right side: what the selected row shows, with the review and the notices above it.
-import { pickFolder, teamSetProject, teamStartAgain, type FindingsData, type MergeResult, type Pane, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
+import { pickFolder, teamSetProject, teamStartAgain, type FindingsData, type MergeResult, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import Activity from "./Activity";
 import type { Selection } from "./AgentList";
 import AgentPanel from "./AgentPanel";
@@ -11,7 +11,7 @@ import { helpedRoles } from "./NewTask";
 import { clock, dayKey, errorText } from "./format";
 import { shortPath } from "./ProjectStep";
 import { isOpen } from "./findingText";
-import { agentFinished, failedStart, ran, type ListModel } from "./listModel";
+import { agentFinished, bare, failedStart, ran, type ListModel } from "./listModel";
 import Offline from "./Offline";
 import TeamOverview from "./TeamOverview";
 import type { Delivery } from "./MessageWaiting";
@@ -20,13 +20,10 @@ import { Key, Spinner, StatusMark, TextAction, withCode } from "./ui";
 import { useState, type ReactNode } from "react";
 import Unreachable from "./Unreachable";
 
-/** A row with no pane yet (an agent still starting) still opens a panel. */
-export const bare = (role: string): Pane => ({ role, agent: "claude", address: "", state: "working", since_s: null, detail: "", live: false, fix: null });
-
-export default function WindowPanel({ team, map, model, sel, waiting, starting, offline, failure, setFailure, failed, review, full, setFull,
+export default function WindowPanel({ team, map, model, sel, waiting, starting, answeredAt, offline, failure, setFailure, failed, review, full, setFull,
   answered, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTask, onOpenFixes, onMerged,
   findings, narrow, onAddTasks, onOtherApps, onMessage, focusTell, onRemoved }: {
-  team: string; map: TeamMap; model: ListModel; sel: Selection | null; waiting: ReviewWaiting[]; starting: Starting[]; offline: boolean;
+  team: string; map: TeamMap; model: ListModel; sel: Selection | null; waiting: ReviewWaiting[]; starting: Starting[]; answeredAt?: number; offline: boolean;
   failure: string; setFailure: (text: string) => void; failed: (e: unknown) => void;
   /** The open review, which takes the place of the selected row. */
   review: React.ReactNode;
@@ -104,7 +101,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
         </div>
       )}
       {view === "overview" && !model.stopped && !model.failed && (
-        <TeamOverview team={team} map={map} model={model} findings={findings} waiting={waiting} starting={model.starting}
+        <TeamOverview team={team} map={map} model={model} findings={findings} waiting={waiting} starting={model.starting} answeredAt={answeredAt}
           onMessage={onMessage} onFindings={onFindings} onNewTask={onNewTask} onOtherApps={() => onOtherApps?.()}
           onRefresh={refresh} onReview={onReview} onOpenFixes={onOpenFixes}
           onSelectAgent={onSelectAgent} onSeeAll={() => onSelect({ kind: "view", view: "activity" })} />

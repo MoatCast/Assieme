@@ -1,10 +1,14 @@
 import { useId, type CSSProperties } from "react";
 import { Face, StateWords, ViewFrame, ViewNote, useWidth, type ViewProps } from "./Score";
-import { flowLayout, flowModel, type FlowAgent, type FlowMap } from "./teamView";
-import { StatusMark } from "./ui";
+import { FixNotes } from "./FixNotes";
+import { assiemeWords, flowLayout, flowModel, teamNotes, type FlowAgent, type FlowMap } from "./teamView";
+import { AssiemeBadge, StatusMark } from "./ui";
 import "./Flow.css";
 
 const LIST_BELOW = 560;
+/** The Score of as many agents, so that switching keeps the notes in their place: its head and times, a row for each agent
+ *  and Assieme's, and the 12 px its notes stand lower. */
+const SCORE_HEIGHT = (agents: number) => 56 + 32 * (agents + 1) + 12;
 
 let pen: CanvasRenderingContext2D | null = null;
 /** The width of a card's line of words in the font it is drawn in; undefined where there is no canvas (tests). */
@@ -16,13 +20,13 @@ const wide = typeof CanvasRenderingContext2D === "undefined" ? undefined : (word
 };
 
 /** How work moves between agents: a map for a small team, a list in numbered steps for a large one or a narrow window. */
-export default function Flow({ team, map, timeline, finished, now, onSelect, switcher, problem }: ViewProps & { finished: boolean }) {
+export default function Flow({ team, map, timeline, finished, now, onSelect, switcher, problem, starting, watch = null, fixesOn, onActivity, onOpenFixes }: ViewProps & { finished: boolean }) {
   const [ref, width] = useWidth();
   const id = useId();
-  const m = flowModel({ map, timeline: timeline ?? { roles: [], handovers: [] }, now, finished });
+  const m = flowModel({ map, timeline: timeline ?? { roles: [], handovers: [] }, now, finished, starting });
   const any = m.lines.length > 0;
   const narrow = width > 0 && width < LIST_BELOW;
-  const drawn = any && !narrow ? flowLayout(m, width || 892, now, wide) : null;
+  const drawn = !narrow ? flowLayout(m, width || 892, now, wide) : null;
   const states = new Map(map.panes.map((p) => [p.role, p.state]));
 
   const agent = (a: FlowAgent, n: string) => {
@@ -57,15 +61,24 @@ export default function Flow({ team, map, timeline, finished, now, onSelect, swi
     <li key={s.step}><span className={drawn ? "sr-only" : "step"}>Step {s.step}</span><ul>{s.agents.map((a, k) => agent(a, `${i}-${k}`))}</ul></li>
   ));
 
-  const reading = !timeline || timeline.ready === false;
+  const early = !!starting?.length && map.panes.every((p) => starting.includes(p.role)); // an agent that starts has no log yet
+  const reading = !early && (!timeline || timeline.ready === false);
   const body = <>
-    <ViewNote problem={problem} reading={reading} empty={timeline && !any ? "No work handed over today" : null} />
-    {any && (drawn
+    <ViewNote problem={problem} reading={reading} />
+    {(any || early || !reading) && (drawn
       ? <div className="flow-map" style={{ width: drawn.width, height: drawn.height } as CSSProperties}><Lines drawn={drawn} id={id} /><ol>{steps}</ol></div>
       : <ol className="flow-list">{steps}</ol>)}
+    <div className="flow-assieme">
+      <span className="view-name"><span className="view-face badge" aria-hidden="true"><AssiemeBadge /></span><span className="role">Assieme</span></span>
+      <StateWords mark={null} words={assiemeWords(map, now, finished, starting)} />
+    </div>
   </>;
-  const legend = drawn && <span><svg width="20" height="10" viewBox="0 0 20 10"><path className="flow-line" d="M1 5h17M14 1l4 4-4 4" /></svg>Work handed over, and when</span>;
-  return <ViewFrame refTo={ref} className={`flow${narrow ? " narrow" : ""}`} title="How work moves through the team" legend={legend} tools={switcher} body={body} />;
+  const legend = drawn && any && <span><svg width="20" height="10" viewBox="0 0 20 10"><path className="flow-line" d="M1 5h17M14 1l4 4-4 4" /></svg>Work handed over, and when</span>;
+  const { notes, more } = teamNotes(map, now, watch);
+  return <>
+    <ViewFrame refTo={ref} className={`flow${narrow ? " narrow" : ""}`} title="How work moves through the team" legend={legend} tools={switcher} body={body} style={drawn ? { minHeight: SCORE_HEIGHT(map.panes.length) } : undefined} />
+    <FixNotes notes={notes} more={more} stacked={narrow} fixesOn={fixesOn} onActivity={onActivity} onOpenFixes={onOpenFixes} />
+  </>;
 }
 
 /** The lines and their times. A screen reader has them in each agent's own words. */

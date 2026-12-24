@@ -81,6 +81,34 @@ test("what Assieme did stands under the view, once: at most three notes, the lin
   } finally { vi.useRealTimers(); }
 });
 
+const chosen = () => within(document.querySelector<HTMLElement>(".overview-view > :not([inert])")!);
+
+test("a starting team shows every agent, in the team's order, and says when their lines begin", async () => {
+  const early = MAP({ panes: [pane("b")], nodes: [node("a"), node("b")] });
+  await show(early, { starting: true, model: listModel(early, [], [starting([{ role: "a", state: "starting" }, { role: "b", state: "starting" }])], {}) });
+  expect(screen.getByText("Each agent’s line begins when it starts work.")).toBeInTheDocument();
+  expect([...document.querySelectorAll("button.score-row")].map((x) => x.getAttribute("aria-label"))).toEqual(["a, starting…", "b, starting…"]);
+});
+
+test("a team without findings says where they appear; no problems is claimed only while no agent waits or is stuck", async () => {
+  const NONE = { findings: [], files_changed: false };
+  await show(MAP({ panes: [pane("a"), pane("b")] }), { findings: NONE, answeredAt: new Date(2026, 11, 23, 14, 31).getTime() });
+  expect(screen.getByText("Questions and findings from your agents appear here")).toBeInTheDocument();
+  expect(chosen().getByText("No problems, checked at 14:31")).toBeInTheDocument();
+  for (const p of [pane("b", { state: "asking" }), pane("b", { state: "stuck" }), pane("b", { state: "idle", paused_by_fix: true }), pane("b", { state: "at-limit" })]) {
+    cleanup();
+    await show(MAP({ panes: [pane("a"), p] }), { findings: NONE });
+    expect(screen.queryByText(/No problems/)).toBeNull();
+  }
+});
+
+test("with the fixes off Assieme doesn't say that it fixes problems", async () => {
+  b.getSettings.mockResolvedValue({ ...SETTINGS, fixes: { nudge: "off", compact: "off", tell: "off", quiet: "off" } });
+  await show(MAP({ panes: [pane("a")] }));
+  expect(screen.queryByText(/Assieme fixes it/)).toBeNull();
+  expect(chosen().getByRole("button", { name: "Automatic fixes: off ›" })).toBeInTheDocument();
+});
+
 test("a herdr team not handed over yet can be", async () => {
   const props = await show(MAP({ found: true, run_by_assieme: false, panes: [pane("a")] }));
   expect(screen.getByText("Assieme only watches this team. Let it run the team to fix problems on its own.")).toBeInTheDocument();
