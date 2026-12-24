@@ -222,8 +222,23 @@ fn the_list_says_when_a_prompt_holds_unsent_text() {
         press(&s, &t, &mut person, b"hey");
         assert_eq!(listed_draft(&s, &t), Some(true));
         press(&s, &t, &mut person, end);
-        assert_eq!(listed_draft(&s, &t), Some(false), "after {end:?}");
+        wait_until(&format!("the prompt free after {end:?}"), || listed_draft(&s, &t) == Some(false));
     }
+}
+
+/// A message that has just gone in: the agent's hooks have not said yet that it works.
+#[test]
+fn the_list_calls_no_prompt_free_while_a_message_goes_in() {
+    let s = agents();
+    let mut a = agent(&s, "claude", "hint");
+    let mut person = a.person(&s);
+    a.typed(&s, &mut person, b"x", "one_letter");
+    a.typed(&s, &mut person, b"\r", "sent");
+    assert_eq!(listed_draft(&s, &a.t), Some(true), "the person's Enter");
+    wait_until("the prompt free again", || listed_draft(&s, &a.t) == Some(false));
+    let sender = sending(&s, &[&a.t, "ZZ"]);
+    wait_until("a message seen going in", || listed_draft(&s, &a.t) == Some(true));
+    sender.join().unwrap();
 }
 
 #[test]

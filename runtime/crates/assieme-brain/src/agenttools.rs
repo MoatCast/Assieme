@@ -249,6 +249,8 @@ fn apply(
         None => comeback::known(team_name, role_name).map(|(_, e)| (e.address, e.created_ms, e.folder)),
     };
     let saved = settings(&r);
+    // it ends by itself, and none of its agents is started again
+    let scheduled = crate::schedule::load().iter().any(|s| s["team"] == team_name);
     let waits = newteam::changed(&folder).into_iter().find(|x| x.role == role_name);
     if waits.as_ref().is_some_and(|x| x.ending > 0) {
         return Err(BrainError::new(format!(
@@ -262,10 +264,16 @@ fn apply(
         None => saved,
     };
     newteam::rewrite_role(&folder, role_name, &change)?;
-    let finish = || -> Result<(bool, bool), BrainError> {
+    let finish = || -> Result<(bool, &'static str), BrainError> {
         let saved = settings(&role_of(teams, team_name, role_name, false)?.2);
-        let (new, brief) = (restarts(&was, &saved).1, to_tell(&was, &saved));
-        let Some((address, created_ms, cwd)) = &place else { return Ok((false, false)) };
+        let ((restart, new), brief) = (restarts(&was, &saved), to_tell(&was, &saved));
+        let waits = was != saved && !(scheduled && restart);
+        let when = match live {
+            Some(_) if waits => "next_task",
+            Some(_) if was == saved => "now",
+            _ => "next_start",
+        };
+        let Some((address, created_ms, cwd)) = &place else { return Ok((false, when)) };
         // one that doesn't run is told once it is back
         tell(rt, address, cwd, brief.filter(|_| live.is_some()))?;
         let x = Changed {
@@ -275,20 +283,15 @@ fn apply(
             was: was.clone(),
             ..Changed::default()
         };
-        newteam::set_changed(&folder, role_name, (was != saved).then_some(x))?;
-        Ok((new, was != saved))
+        newteam::set_changed(&folder, role_name, waits.then_some(x))?;
+        Ok((new, when))
     };
-    let (new_conversation, waits) = match finish() {
+    let (new_conversation, when) = match finish() {
         Ok(got) => got,
         Err(e) => {
             newteam::rewrite_role(&folder, role_name, &old)?;
             return Err(e);
         }
-    };
-    let when = match live {
-        None => "next_start",
-        Some(_) if waits => "next_task",
-        Some(_) => "now",
     };
     Ok(Some(Applied { old, when, new_conversation }))
 }
@@ -449,6 +452,9 @@ pub fn restart(teams: &Path, rt: &Runtime, team_name: &str, role_name: &str) -> 
         }
         worktree::ensure(&tm, role)?;
     }
+    let Some(guard) = comeback::bringing(team_name, &[role_name.to_string()]) else {
+        return Err(BrainError::new(format!("{role_name} is starting. Try again once it runs.")));
+    };
     for row in mine.iter().filter(|r| r["state"] == "live") {
         let _ = rt.kill(row["address"].as_str().unwrap_or(""));
     }
@@ -464,6 +470,7 @@ pub fn restart(teams: &Path, rt: &Runtime, team_name: &str, role_name: &str) -> 
     let before = addresses(mine);
     let (rt, team_name, role_name) = (rt.clone(), team_name.to_string(), role_name.to_string());
     std::thread::spawn(move || {
+        let _guard = guard; // until it has started
         match team::start(&tm, None, &rt, &|_| true, Some(&role_name)) {
             Ok(started) => notes_follow(&rt, &team_name, &before, &started),
             // a failed start is a row in Activity, not a crash of the brain
@@ -538,6 +545,9 @@ pub fn move_kind(teams: &Path, rt: &Runtime, team_name: &str, from: &str) -> Res
         worktree::ensure(&tm, &Role { agent: "claude".into(), keep_changes: true, ..(*r).clone() })?;
     }
     let names: Vec<String> = moving.iter().map(|r| r.name.clone()).collect();
+    let Some(guard) = comeback::bringing(team_name, &names) else {
+        return Err(BrainError::new(format!("{team_name} is starting. Try again once it runs.")));
+    };
     let change = json!({"agent": "claude", "model": null, "effort": null});
     for name in &names {
         newteam::rewrite_role(&folder, name, change.as_object().expect("an object"))?;
@@ -565,6 +575,7 @@ pub fn move_kind(teams: &Path, rt: &Runtime, team_name: &str, from: &str) -> Res
         names.iter().map(|name| addresses(rows.iter().filter(|r| r["labels"][team::ROLE] == name.as_str()))).collect();
     let (rt, team_name) = (rt.clone(), team_name.to_string());
     std::thread::spawn(move || {
+        let _guard = guard; // until they have started
         for (name, before) in names.iter().zip(&before) {
             match team::start(&tm, Some(CARRY_ON), &rt, &|_| true, Some(name)) {
                 Ok(started) => notes_follow(&rt, &team_name, before, &started),

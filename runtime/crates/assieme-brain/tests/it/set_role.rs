@@ -7,7 +7,7 @@ use crate::comeback::{
 };
 use crate::testkit::FakeCore;
 use assieme_brain::runtime::Runtime;
-use assieme_brain::{activity, agenttools, brief, newteam, quiet};
+use assieme_brain::{activity, agenttools, brief, comeback, newteam, quiet};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -541,4 +541,103 @@ fn a_change_keeps_the_agents_that_wait_for_a_sign_in() {
     quiet::write_json(&file, &waits).unwrap();
     l.change(&k, "lead", json!({"level": "read-only"})).unwrap();
     assert_eq!(quiet::read_json(&file, Value::Null), waits);
+}
+
+/// A server goes on until it is stopped, and would end with the terminal.
+#[test]
+fn an_agent_with_a_server_in_the_background_is_left_alone() {
+    let k = three();
+    let l = live(&k, &[("lead", "idle")]);
+    let started = json!({"type": "user", "timestamp": ago(79),
+        "toolUseResult": {"backgroundTaskId": "bk1", "backgroundOutputPath": ""},
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "u1", "content": "Running"}]}});
+    let call = calls(80, json!({"command": "npm run dev", "run_in_background": true}));
+    log(&k, "id-lead.jsonl", &[asked(&k, 90), call, started, ended(60)]);
+    l.change(&k, "lead", json!({"level": "read-only"})).unwrap();
+    l.step(&k);
+    l.untouched("its server runs");
+}
+
+/// A scheduled run ends by itself and no agent of it is started again: its settings are for the next run.
+#[test]
+fn an_agent_of_a_scheduled_run_gets_its_settings_at_the_next_run() {
+    let k = three();
+    let l = live(&k, &[("lead", "idle")]);
+    quiet::write_json(&quiet::path(&["schedules.json"]), &json!([{"id": "s1", "team": "shop"}])).unwrap();
+    assert_eq!(when(&l.change(&k, "lead", json!({"level": "read-only"})).unwrap()), ("next_start", false));
+    assert_eq!(l.detail(&k, "lead")["pending"], Value::Null);
+    l.step(&k);
+    l.untouched("a scheduled run");
+    let got = l.change(&k, "lead", json!({"brief": "Lead in short steps."})).unwrap();
+    assert_eq!(when(&got), ("next_task", false), "new instructions need no restart");
+    assert_eq!(told(LEAD).len(), 1);
+}
+
+/// Stop team pressed after the old terminal has ended and before the new one is up, or while that one comes up.
+#[test]
+fn a_team_stopped_during_a_restart_stays_stopped() {
+    for during in ["terminal.kill", "terminal.label"] {
+        let k = three();
+        let l = live(&k, &[("lead", "idle")]);
+        l.change(&k, "lead", json!({"level": "read-only"})).unwrap();
+        let all = l.rows.clone();
+        l.core.answer_each(during, move |_, p| {
+            for r in all.lock().unwrap().iter_mut().filter(|r| r["address"] == p["terminal"]) {
+                (r["state"], r["reason"]) = (json!("finished"), json!("killed"));
+            }
+            comeback::stop_asked("shop");
+            json!({})
+        });
+        l.step(&k);
+        let live = l.rows.lock().unwrap().iter().filter(|r| r["state"] == "live").count();
+        assert_eq!(live, 0, "{during}: runs in a stopped team");
+        let e = entry("lead");
+        assert_eq!((&e["cut"], &e["session"], &e["problem"]), (&json!("stopped"), &json!("id-lead"), &Value::Null));
+        assert!(rows("restart").is_empty(), "{during}: {:?}", rows("restart"));
+        // it has its new settings once it is brought back
+        let s = starter(&k, &l.rt);
+        s.return_to("shop", None, false).unwrap();
+        crate::agent_start::wait_done(&s);
+        assert!(started(&l.core).last().unwrap().contains("--resume id-lead"));
+    }
+}
+
+/// Two starts of one agent would put two programs in one copy.
+#[test]
+fn an_agent_is_never_started_twice_at_once() {
+    let k = three();
+    let l = live(&k, &[("lead", "idle")]);
+    l.change(&k, "lead", json!({"level": "read-only"})).unwrap();
+    let starts = comeback::bringing("shop", &["lead".into()]).unwrap();
+    let e = agenttools::restart(&k.teams, &l.rt, "shop", "lead").unwrap_err();
+    assert_eq!(e.message, "lead is starting. Try again once it runs.");
+    l.step(&k);
+    l.untouched("another start of it runs");
+    drop(starts);
+    l.step(&k);
+    assert_eq!(started(&l.core).len(), 1);
+}
+
+/// A start can take a minute, and the brain's loop also sends messages and watches daily limits.
+#[test]
+fn a_restart_does_not_hold_up_the_loop() {
+    let k = three();
+    let l = live(&k, &[("lead", "idle")]);
+    l.change(&k, "lead", json!({"level": "read-only"})).unwrap();
+    let (all, wait) = (l.rows.clone(), std::time::Duration::from_millis(1500));
+    l.core.answer_each("terminal.run", move |n, p| {
+        std::thread::sleep(wait);
+        let address = format!("t-new-{n}");
+        all.lock().unwrap().push(json!({"address": address, "state": "live", "created_ms": 5000 + n,
+            "cwd": p["cwd"], "labels": p["labels"], "argv": p["argv"], "status": {"state": "idle"},
+            "report_ms": 1000, "draft": false}));
+        json!({ "address": address })
+    });
+    let brain = Arc::new(brain_of(&k, &l.rt));
+    let began = std::time::Instant::now();
+    brain.give_settings_aside();
+    brain.give_settings_aside();
+    assert!(began.elapsed() < wait, "the loop waited {:?}", began.elapsed());
+    crate::comeback::soon("the restart", || !rows("restart").is_empty());
+    assert_eq!(started(&l.core).len(), 1);
 }

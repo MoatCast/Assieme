@@ -279,7 +279,13 @@ impl Runtime {
     /// Like [`Runtime::kill`], for an agent the person stops: it can still return to its conversation.
     pub fn stop(&self, t: &str) -> Result<(), RuntimeError> {
         let _stopping = crate::comeback::stopping(t);
-        self.call("terminal.kill", json!({"terminal": t}))?;
+        crate::comeback::stop_begins(t);
+        if let Err(e) = self.call("terminal.kill", json!({"terminal": t})) {
+            // no clear answer: its terminal may have ended all the same
+            if !self.get(t).is_ok_and(|r| r["state"] == "finished") {
+                return Err(e);
+            }
+        }
         crate::comeback::stopped(t);
         Ok(())
     }

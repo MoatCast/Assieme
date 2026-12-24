@@ -20,6 +20,9 @@ fn carry_on(stopped: bool, cause: Option<Cause>) -> String {
         Some(Cause::Quit) => "Assieme was closed while you were working.",
         _ => "Your terminal stopped unexpectedly while you were working.",
     };
+    if stopped {
+        return format!("{first} Carry on from where you were. If you were waiting for an answer, ask again.");
+    }
     format!(
         "{first} Commands that were running have ended. Check what was finished, then carry on. If you were waiting \
          for an answer, ask again."
@@ -328,7 +331,7 @@ impl Starter {
 
     /// `only`: this agent; `fresh`: in a new conversation.
     pub fn return_to(&self, team: &str, only: Option<&str>, fresh: bool) -> Result<Value, BrainError> {
-        let started = Ok(json!({"team": team}));
+        let (started, since) = (Ok(json!({"team": team})), Timestamp::now().as_millisecond());
         if self.starting(team) {
             return started; // the second click
         }
@@ -347,7 +350,9 @@ impl Starter {
             Err(_) if self.starting(team) => return started,
             Err(e) => return Err(e.into()),
         };
-        let guard = comeback::bringing(team, &roles);
+        let Some(guard) = comeback::bringing(team, &roles) else {
+            return Err(BrainError::new(format!("{} is starting. Try again once it runs.", only.unwrap_or(team))));
+        };
         // read again now that no other start of it can run: a click that came first may have brought them back
         let Some(run) = comeback::run_of(team) else { return started };
         let (tm, with) = as_saved(&folder)?; // no change of an agent that doesn't run is saved from here on
@@ -392,7 +397,7 @@ impl Starter {
         let rt = self.rt.clone();
         std::thread::spawn(move || {
             let work = || {
-                return_all(&rt, &tm, &run.run, &backs, &with, &rec, absent, title);
+                return_all(&rt, &tm, (&run.run, since), &backs, &with, &rec, absent, title);
                 Ok(())
             };
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
@@ -424,7 +429,8 @@ impl Starter {
             return;
         }
         let _reserved = Reserved(self, tm.project);
-        let _guard = comeback::bringing(team, &[role.to_string()]);
+        let Some(_guard) = comeback::bringing(team, &[role.to_string()]) else { return };
+        let since = Timestamp::now().as_millisecond();
         let Some((run, e)) = known().filter(|(_, e)| e.briefed) else { return }; // not looked at yet
         let Ok((tm, with)) = as_saved(&folder) else { return };
         let (Some(r), Some(now)) = (tm.roles.iter().find(|r| r.name == role), with.get(role)) else { return };
@@ -477,27 +483,26 @@ impl Starter {
             }
         }
         if !ended && self.rt.stop(&x.address).is_err() {
-            // no clear answer: its terminal may have ended all the same
-            match self.rt.get(&x.address) {
-                Ok(t) if t["state"] == "finished" => comeback::stopped(&x.address),
-                _ => return drop(set_changed(&folder, role, Some(x.clone()))),
-            }
+            return drop(set_changed(&folder, role, Some(x.clone())));
         }
-        team::start_back(&tm, &self.rt, &run, std::slice::from_ref(&back), &|s| match came_back(
+        team::start_back(&tm, &self.rt, &run, since, std::slice::from_ref(&back), &|s| match came_back(
             &self.rt, &tm, &back, &with, s,
         ) {
             Err(p) => stays_stopped(p),
-            Ok(()) if new => {
+            // the person stopped the team: it has these settings once it is brought back
+            Ok(false) => drop(set_changed(&folder, role, Some(Changed { ending: 0, ..x.clone() }))),
+            Ok(true) if new => {
                 row(false, "It has its changed settings, in a new conversation. Its copy and changes stay.")
             }
-            Ok(()) => row(false, "It has its changed settings, in the same conversation."),
+            Ok(true) => row(false, "It has its changed settings, in the same conversation."),
         });
     }
 }
 
-/// Records that the agent runs again, or says why it doesn't.
-fn came_back(rt: &Runtime, tm: &Team, b: &Back, with: &Settings, s: &team::Started) -> Result<(), Problem> {
+/// Records that the agent runs again, or says why it doesn't. Ok(false): the person stopped the team meanwhile.
+fn came_back(rt: &Runtime, tm: &Team, b: &Back, with: &Settings, s: &team::Started) -> Result<bool, Problem> {
     match s.state.as_str() {
+        "stopped" => return Ok(false),
         "failed" => return Err(kept(Why::Start, s.note.clone())),
         "exited" => {
             let last = s.note.lines().rev().map(str::trim).find(|l| !l.is_empty());
@@ -520,7 +525,7 @@ fn came_back(rt: &Runtime, tm: &Team, b: &Back, with: &Settings, s: &team::Start
     if let Some(with) = with.get(&s.role) {
         agenttools::started(&tm.folder, rt, &s.role, (address, created, &b.cwd), with, before.as_ref());
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Starts them, keeps the record and the offer's rows up to date, and writes the Activity row.
@@ -528,7 +533,7 @@ fn came_back(rt: &Runtime, tm: &Team, b: &Back, with: &Settings, s: &team::Start
 fn return_all(
     rt: &Runtime,
     tm: &Team,
-    run: &str,
+    (run, since): (&str, i64),
     backs: &[Back],
     with: &Settings,
     rec: &Shared,
@@ -536,15 +541,18 @@ fn return_all(
     title: String,
 ) {
     let lists = std::cell::RefCell::new((vec![], absent));
-    team::start_back(tm, rt, run, backs, &|s| {
+    team::start_back(tm, rt, run, since, backs, &|s| {
         let Some(b) = backs.iter().find(|b| b.role.name == s.role) else { return };
-        if let Err(problem) = came_back(rt, tm, b, with, s) {
-            // the offer shows it
+        let back = came_back(rt, tm, b, with, s);
+        if back != Ok(true) {
             let mut r = lock(rec);
             r["roles"].as_array_mut().into_iter().for_each(|all| all.retain(|x| x["role"] != s.role.as_str()));
             drop(r);
-            comeback::set_problem(&tm.name, &s.role, Some(problem));
-            lists.borrow_mut().1.push(s.role.clone());
+            if let Err(problem) = back {
+                // the offer shows it
+                comeback::set_problem(&tm.name, &s.role, Some(problem));
+                lists.borrow_mut().1.push(s.role.clone());
+            }
             return;
         }
         fill(rec, std::slice::from_ref(s));

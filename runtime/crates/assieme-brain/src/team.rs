@@ -95,17 +95,28 @@ pub fn status(rt: &Runtime, name: Option<&str>) -> Result<Vec<Value>, RuntimeErr
 
 /// Stop a team's live terminals. Returns how many.
 pub fn stop(rt: &Runtime, name: &str) -> Result<usize, RuntimeError> {
+    crate::comeback::stop_asked(name); // before the list: an agent that starts after it isn't in there
     let live: Vec<String> = status(rt, Some(name))?
         .iter()
         .filter(|r| r["state"] == "live")
         .filter_map(|r| r["address"].as_str().map(String::from))
         .collect();
-    for a in &live {
-        rt.stop(a)?;
-    }
-    crate::bridge::revoke(&live);
+    let ended = stop_all(rt, live)?;
     crate::comeback::leave(name, None);
-    Ok(live.len())
+    Ok(ended)
+}
+
+/// Stops each of these terminals, also after one that fails, whose error is the answer.
+fn stop_all(rt: &Runtime, addresses: Vec<String>) -> Result<usize, RuntimeError> {
+    let (mut ended, mut failed) = (vec![], None);
+    for a in addresses {
+        match rt.stop(&a) {
+            Ok(()) => ended.push(a),
+            Err(e) => failed = failed.or(Some(e)),
+        }
+    }
+    crate::bridge::revoke(&ended);
+    failed.map_or(Ok(ended.len()), Err)
 }
 
 /// How long Stop waits for a working agent to finish its step (21 Dec: "didn't exit within 10 seconds").
@@ -115,6 +126,7 @@ pub const STOP_WAIT_S: f64 = 10.0;
 /// at once; one still working after that keeps running and is named in the answer, for Force stop. Returns (how many
 /// stopped, the roles still running).
 pub fn stop_gently(rt: &Runtime, name: &str, wait_s: f64) -> Result<(usize, Vec<String>), RuntimeError> {
+    crate::comeback::stop_asked(name); // as in `stop`
     let working = |r: &Value| r["status"] == crate::status::WORKING;
     let live: Vec<Value> = status(rt, Some(name))?.into_iter().filter(|r| r["state"] == "live").collect();
     let busy: Vec<&str> = live.iter().filter(|r| working(r)).filter_map(|r| r["address"].as_str()).collect();
@@ -124,21 +136,20 @@ pub fn stop_gently(rt: &Runtime, name: &str, wait_s: f64) -> Result<(usize, Vec<
         }
     });
     let now: Vec<Value> = if busy.is_empty() { live } else { status(rt, Some(name))? };
-    let (mut ended, mut running) = (vec![], vec![]);
+    let (mut ending, mut running) = (vec![], vec![]);
     for r in now.iter().filter(|r| r["state"] == "live") {
         let address = r["address"].as_str().unwrap_or_default().to_string();
         if working(r) {
             running.push(r["role"].as_str().unwrap_or(&address).to_string());
         } else {
-            rt.stop(&address)?;
-            ended.push(address);
+            ending.push(address);
         }
     }
-    crate::bridge::revoke(&ended);
+    let ended = stop_all(rt, ending)?;
     if running.is_empty() {
         crate::comeback::leave(name, None);
     }
-    Ok((ended.len(), running))
+    Ok((ended, running))
 }
 
 /// All the core accepts in a name.
@@ -950,7 +961,16 @@ impl Later {
 
 /// Starts each agent in order in the team's `run`, calls `on` after each, and lets their messages go once all have
 /// started, so none writes to a teammate that isn't back yet. One that fails is its own row and does not stop the rest.
-pub fn start_back(tm: &Team, rt: &Runtime, run: &str, back: &[Back], on: &dyn Fn(&Started)) -> Vec<Started> {
+/// Once the person has stopped the team after `since` (ms), no agent starts any more: its state is "stopped".
+pub fn start_back(
+    tm: &Team,
+    rt: &Runtime,
+    run: &str,
+    since: i64,
+    back: &[Back],
+    on: &dyn Fn(&Started),
+) -> Vec<Started> {
+    let stopped = || crate::comeback::stopped_since(&tm.name, since);
     let rows = status(rt, Some(&tm.name)).unwrap_or_default();
     let mut addresses: BTreeMap<String, String> = rows
         .iter()
@@ -963,7 +983,14 @@ pub fn start_back(tm: &Team, rt: &Runtime, run: &str, back: &[Back], on: &dyn Fn
     for Back { role, cwd, first } in back {
         let parent = role.parent.as_ref().and_then(|p| addresses.get(p)).cloned();
         let mut go = || -> Result<Started, BrainError> {
+            if stopped() {
+                return Ok(started(&role.name, None, "stopped", ""));
+            }
             let t = launch_role(tm, rt, role, true, parent.as_deref(), cwd, run)?;
+            if stopped() {
+                rt.stop(&t)?; // the stop may have listed the terminals before this one
+                return Ok(started(&role.name, None, "stopped", ""));
+            }
             match first {
                 First::Quiet => mark_briefed(rt, &t, &later.0, &key(rt, &t)),
                 First::Brief(task) => later.add(rt, &t, tm, role, task.as_deref(), None),
@@ -976,7 +1003,10 @@ pub fn start_back(tm: &Team, rt: &Runtime, run: &str, back: &[Back], on: &dyn Fn
             wait_for_program(role);
             s = go();
         }
-        let s = s.unwrap_or_else(|e| started(&role.name, None, "failed", &plain_start_error(&e.message)));
+        let mut s = s.unwrap_or_else(|e| started(&role.name, None, "failed", &plain_start_error(&e.message)));
+        if ["failed", "exited"].contains(&s.state.as_str()) && stopped() {
+            s = started(&role.name, None, "stopped", "");
+        }
         if let Some(a) = &s.address {
             addresses.insert(role.name.clone(), a.clone());
         }

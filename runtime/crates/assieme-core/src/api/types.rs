@@ -383,7 +383,7 @@ fn listed(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
     row.insert(
         "properties".into(),
         serde_json::json!({"draft": {
-            "description": "A person's unsent text is in the prompt: `terminal.send` refuses with `draft`.",
+            "description": "A person's unsent text is in the prompt, or a message is just going in.",
             "type": "boolean"
         }}),
     );

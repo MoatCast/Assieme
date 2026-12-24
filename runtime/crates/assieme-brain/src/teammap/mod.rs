@@ -137,13 +137,21 @@ struct Saved {
     top: String,
     since: std::time::SystemTime,
     state: String,
+    /// The files a save leaves out, as they may hold passwords or keys.
+    private: Vec<String>,
 }
 
 impl Saved {
     fn save(top: &str) -> Result<Saved, BrainError> {
         let since = std::time::SystemTime::now();
+        let left = crate::setup::folder_preview(top)?["left_out"].take();
         crate::setup::folder_save(top)?;
-        Ok(Saved { top: top.into(), since, state: Self::state(top) })
+        // tools make these again, and no edit of the person's is in them
+        let made = ["node_modules", ".venv", "venv", "__pycache__", ".DS_Store"];
+        let private = |p: &&str| p.rsplit('/').next().is_some_and(|name| !made.contains(&name));
+        let left = left.as_array().into_iter().flatten().filter_map(Value::as_str);
+        let private = left.filter(private).map(String::from).collect();
+        Ok(Saved { top: top.into(), since, state: Self::state(top), private })
     }
 
     /// The folder's commit and its unsaved files.
@@ -251,6 +259,8 @@ pub struct Brain {
     unanswered: Mutex<BTreeMap<(String, String), (String, String)>>,
     /// team -> its agents with changes to review; None until the review list was first asked for
     to_review: Mutex<Option<BTreeMap<String, usize>>>,
+    /// Changed settings are being given now.
+    giving: std::sync::atomic::AtomicBool,
 }
 
 /// The logs are read up to 5 s late: what a turn left running in the background shows only then.
@@ -290,6 +300,7 @@ impl Brain {
             whole: Mutex::default(),
             unanswered: Mutex::default(),
             to_review: Mutex::default(),
+            giving: Default::default(),
         }
     }
 
@@ -531,7 +542,20 @@ impl Brain {
         Ok(d)
     }
 
-    /// The loop's step: each agent whose settings changed starts again with them once it is between two tasks.
+    /// The loop's step: [`Brain::give_settings`] in its own thread, as a start can take a minute; one at a time.
+    pub fn give_settings_aside(self: &Arc<Self>) {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.giving.swap(true, SeqCst) {
+            return;
+        }
+        let brain = self.clone();
+        std::thread::spawn(move || {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| brain.give_settings()));
+            brain.giving.store(false, SeqCst);
+        });
+    }
+
+    /// Each agent whose settings changed starts again with them once it is between two tasks.
     pub fn give_settings(&self) {
         for team in self.starter.with_changes() {
             let labels = BTreeMap::from([(team::TEAM.to_string(), team.clone())]);
@@ -541,7 +565,17 @@ impl Brain {
             if waits.is_empty() {
                 continue;
             }
-            let built = self.built(&team, now).0;
+            let (built, _, agents) = self.built(&team, now);
+            // a server too: it would end with the terminal.
+            // shortcut: Claude Code's only, as Codex's log doesn't say when a command it left running ends; read Codex's
+            // once it does
+            let leaves = |p: &Value, r: &Value| {
+                let since = r["created_ms"].as_i64().unwrap_or(0);
+                agents
+                    .iter()
+                    .filter(|a| p["session_id"] == status::session_id(a))
+                    .any(|a| a.background.iter().any(|b| b.at.as_millisecond() >= since))
+            };
             for x in &waits {
                 let of = |rows: &[Value]| rows.iter().find(|r| r["address"] == x.address.as_str()).cloned();
                 let (row, pane) =
@@ -553,7 +587,10 @@ impl Brain {
                         && !fixes::is_paused(&team, &x.role)
                         && !budget::is_paused(&team, &x.role)
                 };
-                let free = row.as_ref().zip(pane).is_some_and(|(r, p)| rests(r) && between_tasks(&p, r, now));
+                let free = row
+                    .as_ref()
+                    .zip(pane)
+                    .is_some_and(|(r, p)| rests(r) && between_tasks(&p, r, now) && !leaves(&p, r));
                 let still = || {
                     let same = |r: &Value| {
                         ["created_ms", "status", "report_ms"]
@@ -996,8 +1033,16 @@ impl Brain {
                 );
             }
         }
+        let named: Vec<String> = roles.iter().map(|r| format!("`{r}`")).collect();
+        if !saved.private.is_empty() {
+            let files: Vec<String> = saved.private.iter().map(|f| format!("`{f}`")).collect();
+            let stay = if files.len() == 1 { "stays" } else { "stay" };
+            let title =
+                format!("{} {stay} in the old folder of {}.", util::and_list(&files, 3), util::and_list(&named, 3));
+            let why = "Files that may hold passwords or keys are not saved in git. Copy them over yourself if the new agent needs them.";
+            row("bring_in_late", &title, why);
+        }
         if saved.changed() {
-            let named: Vec<String> = roles.iter().map(|r| format!("`{r}`")).collect();
             let its = if named.len() == 1 { "its" } else { "their" };
             let title = format!("Edits {} made after the move stay in {its} old folder.", util::and_list(&named, 3));
             row("bring_in_late", &title, "Copy them over yourself if the new agent needs them.");
@@ -2110,6 +2155,7 @@ fn start_settled(
 ) -> Result<(), NotSettled> {
     // a running team has a record for each agent added to it
     let ours = |r: &Value| r["team"] == team && objects(r, "roles").iter().any(|x| roles.contains(&text(x, "role")));
+    let asks = |x: &Value| x["state"] == "needs-you" && roles.contains(&text(x, "role"));
     for n in 0..tries {
         match records().into_iter().rfind(ours) {
             None => {
@@ -2117,6 +2163,10 @@ fn start_settled(
                 return Err(NotSettled::Unknown(why));
             }
             Some(r) if r["done"] == true && newteam::start_failed(&r) => return Err(NotSettled::Failed),
+            Some(r) if objects(&r, "roles").iter().any(asks) => {
+                let why = "A new agent has a question for you first, so the old agents keep running.";
+                return Err(NotSettled::Unknown(why));
+            }
             Some(r) if r["done"] == true => return Ok(()),
             Some(_) if n + 1 < tries => std::thread::sleep(pause),
             Some(_) => {}
@@ -2358,6 +2408,30 @@ mod bring_in_tests {
             o.brain.starter.records().iter().all(|r| r["done"] == true)
         });
         assert_eq!(o.alive(), [true]);
+    }
+
+    /// It asks to sign in, about a long conversation or for a review of its hooks: it may never get to work.
+    #[test]
+    fn the_old_session_stays_while_the_new_one_only_asks() {
+        let o = outside(1);
+        o.core.answer("terminal.get", json!({"state": "live", "status": {"state": "blocked"}}));
+        assert_eq!(o.bring_in(true).unwrap()["old"], "kept");
+        assert_eq!(o.alive(), [true]);
+        let why = |r: &Value| text(r, "reason").contains("has a question for you first");
+        assert!(live::recent_actions(None, 0).iter().any(why), "{:?}", live::recent_actions(None, 0));
+    }
+
+    #[test]
+    fn files_that_may_hold_passwords_are_named() {
+        let o = outside(1);
+        for f in [".env", "secrets.py"] {
+            std::fs::write(o.project.join(f), "x\n").unwrap();
+        }
+        std::fs::create_dir(o.project.join("node_modules")).unwrap();
+        std::fs::write(o.project.join("node_modules/a.js"), "x\n").unwrap();
+        assert_eq!(o.bring_in(true).unwrap()["old"], "stopped");
+        let line = "`.env` and `secrets.py` stay in the old folder of `builder`.";
+        assert!(titles().iter().any(|t| t == line), "{:?}", titles());
     }
 
     /// A running team's records hold every start of it: only the one of the agent that was added counts.

@@ -291,7 +291,7 @@ async fn templates_list(core: Ctx<'_>, _: Empty) -> Result<TemplatesResult, RpcE
 }
 
 fn listed(st: &State, t: &Terminal) -> Listed {
-    let draft = t.is_live() && way(st, t, Duration::ZERO) == Way::Draft;
+    let draft = t.is_live() && way(st, t, Duration::ZERO) != Way::Clear;
     Listed { terminal: Public(t.clone()), draft }
 }
 

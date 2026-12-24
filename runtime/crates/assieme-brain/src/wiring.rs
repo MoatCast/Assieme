@@ -327,7 +327,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
             }
         }),
     );
-    steps.step("settings", Box::new(move || changer.give_settings()));
+    steps.step("settings", Box::new(move || changer.give_settings_aside()));
     steps.step("previews", Box::new(move || previews.sweep()));
     let w = watching;
     steps.step("remotes", Box::new(move || remotes.tick(w())));

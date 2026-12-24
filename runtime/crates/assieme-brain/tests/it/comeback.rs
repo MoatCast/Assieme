@@ -228,7 +228,7 @@ fn a_look_that_began_earlier_changes_no_returned_agent() {
 fn a_look_during_a_bring_back_leaves_the_agent_cut() {
     let w = world();
     w.cut("a", "a", &[dead("lead", "t1", "server_stop")]);
-    let guard = comeback::bringing("shop", &["lead".into()]);
+    let guard = comeback::bringing("shop", &["lead".into()]).unwrap();
     w.look("a", &[alive("lead", "t9")]);
     w.look("a", &[dead("lead", "t9", "exited")]);
     let run = comeback::run_of("shop").unwrap();
@@ -612,7 +612,7 @@ fn each_agent_resumes_by_its_own_id() {
     own_addresses(&core);
     let tm = load(&k.teams);
     let backs = [back(&tm, "lead", Some("id-1"), First::Quiet), back(&tm, "codexer", Some("id-2"), First::Quiet)];
-    let got = team::start_back(&tm, &rt, "77", &backs, &|_| {});
+    let got = team::start_back(&tm, &rt, "77", 0, &backs, &|_| {});
     assert!(got.iter().all(|s| s.state == "running"), "{got:?}");
     let argv = started(&core);
     assert!(argv[0].contains("--resume id-1") && !argv[0].contains("--continue"), "{}", argv[0]);
@@ -635,7 +635,7 @@ fn messages_go_only_after_every_agent_has_started() {
         back(&tm, "codexer", Some("id-3"), say("Carry on, codexer.")),
     ];
     // the brain's loop runs meanwhile, and one agent takes its time
-    team::start_back(&tm, &rt, "77", &backs, &|s| {
+    team::start_back(&tm, &rt, "77", 0, &backs, &|s| {
         team::rearm();
         std::thread::sleep(Duration::from_secs(if s.role == "lead" { 4 } else { 0 }));
     });
@@ -657,7 +657,7 @@ fn a_message_waits_behind_a_prompt_that_is_the_persons() {
     let (core, rt) = core(&k, vec![], "");
     core.answer("terminal.read", json!({"text": REVIEW}));
     let tm = load(&k.teams);
-    let got = team::start_back(&tm, &rt, "77", &[back(&tm, "codexer", Some("id-3"), say("Carry on."))], &|_| {});
+    let got = team::start_back(&tm, &rt, "77", 0, &[back(&tm, "codexer", Some("id-3"), say("Carry on."))], &|_| {});
     assert_eq!(got[0].state, "needs-you");
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(texts_to(&core, "t-new"), Vec::<String>::new());
@@ -673,7 +673,7 @@ fn a_waiting_agent_behind_a_prompt_gets_no_brief() {
     let (core, rt) = core(&k, vec![], "");
     core.answer("terminal.read", json!({"text": REVIEW}));
     let tm = load(&k.teams);
-    team::start_back(&tm, &rt, "77", &[back(&tm, "codexer", Some("id-3"), First::Quiet)], &|_| {});
+    team::start_back(&tm, &rt, "77", 0, &[back(&tm, "codexer", Some("id-3"), First::Quiet)], &|_| {});
     assert_eq!(team::pending_brief(&rt, "t-new"), None, "its brief would be sent once the prompt is answered");
 }
 
@@ -695,7 +695,7 @@ fn one_agent_that_fails_does_not_stop_the_others() {
     let tm = load(&k.teams);
     let backs = ["lead", "builder", "codexer"].map(|r| back(&tm, r, Some("id"), First::Quiet));
     let seen = std::cell::RefCell::new(vec![]);
-    let got = team::start_back(&tm, &rt, "77", &backs, &|s| seen.borrow_mut().push(s.state.clone()));
+    let got = team::start_back(&tm, &rt, "77", 0, &backs, &|s| seen.borrow_mut().push(s.state.clone()));
     assert_eq!(got.iter().map(|s| s.state.as_str()).collect::<Vec<_>>(), ["running", "failed", "running"]);
     assert_eq!(*seen.borrow(), ["running", "failed", "running"]);
 }
@@ -708,7 +708,7 @@ fn unsaved_changes_are_kept_and_the_brief_sent_for_a_fresh_start() {
     let copy = back(&tm, "builder", None, First::Quiet).cwd;
     std::fs::write(Path::new(&copy).join("half-done.txt"), "work\n").unwrap();
     let first = First::Brief(Some("Look at the copy first.".into()));
-    team::start_back(&tm, &rt, "77", &[back(&tm, "builder", None, first)], &|_| {});
+    team::start_back(&tm, &rt, "77", 0, &[back(&tm, "builder", None, first)], &|_| {});
     soon("its brief", || !texts_to(&core, "t-new").is_empty());
     let brief = texts_to(&core, "t-new").join("\n");
     assert!(brief.contains("Your assieme tools") && brief.contains("Look at the copy first."), "{brief}");
@@ -880,7 +880,8 @@ pub(crate) fn brain_of(k: &Kit, rt: &Runtime) -> assieme_brain::teammap::Brain {
     assieme_brain::teammap::Brain::new(claude, codex, rt.clone(), Arc::new(starter(k, rt)), answers)
 }
 
-const STOPPED: &str = "You were stopped by the person while you were working. ";
+const STOPPED: &str = "You were stopped by the person while you were working. Carry on from where you were. If you were \
+                       waiting for an answer, ask again.";
 
 pub(crate) fn starter(k: &Kit, rt: &Runtime) -> Starter {
     Starter::new(rt.clone(), k.teams.clone(), Box::new(BTreeSet::new))
@@ -1445,7 +1446,7 @@ fn bringing_a_stopped_team_back_resumes_each_conversation() {
     let sent = core.calls("terminal.send");
     assert_eq!(sent.len(), 1, "{sent:?}");
     let text = sent[0]["text"].as_str().unwrap();
-    assert!(sent[0]["terminal"] == "t-new-1" && text.starts_with(STOPPED) && text.contains("ask again"), "{sent:?}");
+    assert!(sent[0]["terminal"] == "t-new-1" && text == STOPPED, "{sent:?}");
     assert!(comeback::run_of("shop").is_none());
     let rows = brought_back();
     assert_eq!((rows.len(), &rows[0]["title"]), (1, &json!("You brought shop back")));
@@ -1853,4 +1854,81 @@ fn a_branch_checked_out_elsewhere_is_not_taken() {
     assert!(s.switch_back("shop", "builder").is_err());
     assert_eq!(all_of(&copy), before);
     assert!(started(&core).is_empty());
+}
+
+/// The core gave no clear answer, or the brain died, before the stop was recorded; the terminal ended all the same.
+#[test]
+fn a_stop_that_was_not_confirmed_is_still_the_persons() {
+    for (after, first) in
+        [(vec![dead("lead", "t1", "killed")], false), (vec![dead("lead", "t1", "killed")], true), (vec![], true)]
+    {
+        let w = world();
+        let core = testkit::FakeCore::start(&w.t.0.join("core.sock"), [].into());
+        core.refuse("terminal.kill", "unavailable", "t1 has not stopped yet");
+        w.look("a", &[alive("lead", "t1")]);
+        assert!(w.rt.stop("t1").is_err());
+        if first {
+            comeback::forget_look();
+        }
+        w.look_at(ms() + 1, "a", &after, "idle", &[]);
+        w.look_at(ms() + 2, "a", &after, "idle", &[]);
+        assert_eq!(entry("lead")["cut"], "stopped", "{after:?} {first}");
+        assert_eq!(comeback::run_of("shop").unwrap().cause, None, "offered as a crash");
+    }
+}
+
+/// The stop failed and the agent worked on: what ends it later is no stop.
+#[test]
+fn a_failed_stop_hides_no_later_crash() {
+    let w = world();
+    let core = testkit::FakeCore::start(&w.t.0.join("core.sock"), [].into());
+    core.refuse("terminal.kill", "unavailable", "t1 has not stopped yet");
+    w.look("a", &[alive("lead", "t1")]);
+    assert!(w.rt.stop("t1").is_err());
+    w.look_at(ms() + 61_000, "a", &[alive("lead", "t1")], "working", &[]);
+    for at in [62_000, 63_000] {
+        w.look_at(ms() + at, "a", &[dead("lead", "t1", "holder_lost")], "idle", &[]);
+    }
+    assert_eq!(entry("lead")["cut"], "holder_lost");
+    assert_eq!(comeback::run_of("shop").unwrap().cause, Some(Cause::Unexpected));
+}
+
+#[test]
+fn one_agent_that_does_not_stop_keeps_no_other_running() {
+    for gently in [false, true] {
+        let k = three();
+        let (core, rt) = core(&k, vec![], "");
+        listed_team(&k, &core, &rt, &[("lead", "idle"), ("builder", "idle"), ("codexer", "idle")]);
+        core.refuse_for("t-old-lead", "terminal.kill", "unavailable", "t-old-lead has not stopped yet");
+        let failed =
+            if gently { team::stop_gently(&rt, "shop", 0.1).is_err() } else { team::stop(&rt, "shop").is_err() };
+        assert!(failed, "the person is told");
+        assert_eq!((&entry("builder")["cut"], &entry("codexer")["cut"]), (&json!("stopped"), &json!("stopped")));
+        assert_eq!(entry("lead")["cut"], Value::Null, "it runs");
+    }
+}
+
+/// Stop team pressed while its agents return one after another.
+#[test]
+fn a_team_stopped_while_it_returns_starts_no_more_agents() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    own_addresses(&core);
+    cut_team(&k, &rt, &[("lead", "idle"), ("builder", "idle"), ("codexer", "idle")]);
+    core.answer_each("terminal.run", |n, _| {
+        comeback::stop_asked("shop"); // what Stop team does: at this moment no terminal of it is listed yet
+        comeback::leave("shop", None);
+        json!({"address": format!("t-new-{n}")})
+    });
+    let s = starter(&k, &rt);
+    s.bring_back("shop").unwrap();
+    agent_start::wait_done(&s);
+    assert_eq!(started(&core).len(), 1, "{:?}", started(&core));
+    assert_eq!(core.calls("terminal.kill"), [json!({"terminal": "t-new-1"})]);
+    for role in ["lead", "builder", "codexer"] {
+        let e = entry(role);
+        assert_eq!((&e["cut"], &e["problem"]), (&json!("stopped"), &Value::Null), "{role}");
+        assert_eq!(e["session"], format!("id-{role}"));
+    }
+    assert!(s.cut_off().is_empty() && brought_back().is_empty());
 }

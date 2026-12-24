@@ -10,7 +10,7 @@ use crate::util::{lock, text};
 use crate::{adapters, fixes, ladder, quiet, team, worktree};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 const DAY_MS: i64 = 86_400_000;
@@ -86,6 +86,8 @@ pub struct Entry {
     pub unsaved: bool,
     /// When it last returned, or last failed to; 0: never.
     pub back_ms: i64,
+    /// When the person's stop began, until its end is seen: this brain may die or get no answer in between. 0: none.
+    pub stop_ms: i64,
 }
 
 impl Entry {
@@ -134,6 +136,8 @@ struct Record {
     prompts: BTreeMap<String, Vec<(u64, String)>>,
     /// Terminals Assieme stopped in the last day: a list read before the stop still has them live.
     ended: Vec<(String, i64)>,
+    /// When the person last stopped each team, for a day: also from the command line, a process of its own.
+    stops: BTreeMap<String, i64>,
 }
 
 /// Where Claude Code and Codex keep their logs.
@@ -150,8 +154,10 @@ pub struct Now<'a> {
 
 /// The brain has started and has not looked yet: an agent that isn't live may have been cut off.
 static UNSEEN: AtomicBool = AtomicBool::new(false);
-/// (team, role) being brought back now.
-static BRINGING: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+/// (team, role) being started again now, and by which [`Bringing`].
+static BRINGING: Mutex<BTreeMap<(String, String), u64>> = Mutex::new(BTreeMap::new());
+/// A stop that failed: an agent that still runs this long after it was not stopped.
+const STOP_MS: i64 = 60_000;
 /// (terminal, conversation) that stayed without a log of the agent's own: each search walks all Codex logs.
 static REFUSED: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
 
@@ -230,6 +236,9 @@ impl Seen<'_> {
         }
         if self.session.is_some() {
             e.session = self.session.clone();
+        }
+        if now - e.stop_ms > STOP_MS {
+            e.stop_ms = 0;
         }
     }
 }
@@ -313,11 +322,14 @@ fn decide(
     let (bringing, stopping) = (lock(&BRINGING).clone(), lock(&STOPPING).clone());
     // this list is older than what was done to these, or is being done
     let kept = |team: &str, role: &str, e: &Entry| {
-        e.back_ms >= now.ms || bringing.contains(&(team.to_string(), role.to_string())) || stopping.contains(&e.address)
+        e.back_ms >= now.ms
+            || bringing.contains_key(&(team.to_string(), role.to_string()))
+            || stopping.contains(&e.address)
     };
     let (mut cut, mut found) = (vec![], vec![]);
     rec.teams.retain(|t, _| !scheduled.contains(t));
     rec.ended.retain(|(_, at)| now.ms - at < DAY_MS);
+    rec.stops.retain(|_, at| now.ms - *at < DAY_MS);
     rec.prompts.retain(|a, p| {
         rows.iter().any(|r| r["address"] == a.as_str())
             || p.last().is_some_and(|(at, _)| now.ms - (*at as i64) < DAY_MS)
@@ -349,6 +361,11 @@ fn decide(
         r.roles.retain(|role, e| {
             let runs = live.iter().any(|(_, s)| s.team == team && s.role == role && s.is(e));
             if e.cut.is_some() || runs || kept(team, role, e) {
+                return true;
+            }
+            if e.stop_ms > 0 {
+                e.cut = Some(STOPPED.into());
+                cut.push((team.clone(), role.clone(), e.folder.clone()));
                 return true;
             }
             let row = rows.iter().find(|r| r["address"] == e.address.as_str() && r["created_ms"] == e.created_ms);
@@ -443,6 +460,23 @@ impl Drop for Stopping {
     }
 }
 
+/// The person's stop of the agent in this terminal begins.
+pub(crate) fn stop_begins(address: &str) {
+    update(|rec| {
+        let all = rec.teams.values_mut().flat_map(|r| r.roles.values_mut());
+        all.filter(|e| e.address == address && e.cut.is_none()).for_each(|e| e.stop_ms = clock());
+    });
+}
+
+/// The person stops this team: none of its agents that is about to start again may do so.
+pub fn stop_asked(team: &str) {
+    update(|rec| rec.stops.insert(team.into(), clock()));
+}
+
+pub(crate) fn stopped_since(team: &str, ms: i64) -> bool {
+    read().stops.get(team).is_some_and(|at| *at > ms)
+}
+
 /// Whether the end of the terminal at an address, at that time (ms), is Assieme's doing and not a crash.
 pub(crate) fn stopped_by_assieme() -> impl Fn(&str, i64) -> bool {
     let now = lock(&STOPPING).clone(); // before the record: one that has gone from here is in it
@@ -505,20 +539,26 @@ pub fn withdraw(team: &str, role: Option<&str>) {
     });
 }
 
-/// Agents being brought back: no look changes their entries until each is `returned`, gets its problem, or this drops.
-pub struct Bringing(Vec<(String, String)>);
+/// Agents being started again: no look changes their entries until each is `returned`, gets its problem, or this drops.
+pub struct Bringing(u64);
 
 impl Drop for Bringing {
     fn drop(&mut self) {
-        let mut all = lock(&BRINGING);
-        all.retain(|k| !self.0.contains(k));
+        lock(&BRINGING).retain(|_, id| *id != self.0);
     }
 }
 
-pub fn bringing(team: &str, roles: &[String]) -> Bringing {
+/// None while another start of one of these agents runs: two would put two programs in one copy.
+pub fn bringing(team: &str, roles: &[String]) -> Option<Bringing> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let keys: Vec<(String, String)> = roles.iter().map(|r| (team.to_string(), r.clone())).collect();
-    lock(&BRINGING).extend(keys.iter().cloned());
-    Bringing(keys)
+    let mut all = lock(&BRINGING);
+    if keys.iter().any(|k| all.contains_key(k)) {
+        return None;
+    }
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    all.extend(keys.into_iter().map(|k| (k, id)));
+    Some(Bringing(id))
 }
 
 /// The agent runs again at `address`, in conversation `session` (None: a new one, not known yet), with its pause and
@@ -535,7 +575,7 @@ pub fn returned(team: &str, role: &str, address: &str, created_ms: u64, session:
         if let Some(e) = entry(rec, team, role) {
             let cut = stopped.then(|| STOPPED.into());
             (e.cut, e.problem, e.address, e.created_ms) = (cut, None, address.into(), created_ms);
-            (e.back_ms, e.session) = (clock(), session);
+            (e.back_ms, e.session, e.stop_ms) = (clock(), session, 0);
         }
     });
     lock(&BRINGING).remove(&(team.into(), role.into()));
