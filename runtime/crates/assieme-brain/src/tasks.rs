@@ -18,6 +18,8 @@ const MAX_TITLE: usize = 120;
 const MAX_NOTE: usize = 2000;
 const MAX_SAID: usize = 200;
 const MAX_CARDS: usize = 200;
+/// How the line a merge writes on a card starts; the Board reads "Merged at …" from it.
+const MERGED_INTO: &str = "merged into ";
 const SETTLED_S: i64 = 30; // a finished agent's result can still be on its way to a teammate
 const MAX_SUGGESTED: usize = 6; // the Task page shows a row of chips
 static WRITE: Mutex<()> = Mutex::new(()); // the brain serves each call on its own thread
@@ -386,9 +388,6 @@ pub fn finishing(team: &str, role: &str, now: Option<Timestamp>) -> Option<Strin
 
 /// Review merged this agent's branch: its cards in Doing and Review are done. `undo` names the merge, also on its cards
 /// that were in Done already.
-/// How the line a merge writes on a card starts; the Board reads "Merged at …" from it.
-const MERGED_INTO: &str = "merged into ";
-
 pub fn merged(team: &str, role: &str, base: &str, undo: &str, now: Option<Timestamp>) {
     fact(team, |c| {
         if c["role"] == role && (c["status"] == "doing" || c["status"] == "review") {

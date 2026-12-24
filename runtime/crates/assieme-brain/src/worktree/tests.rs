@@ -582,3 +582,57 @@ fn a_private_file_that_cannot_stay_private_stops_the_start() {
         }
     }
 }
+
+/// A copy Assieme prepared for an agent's first task is no one's unsaved work, until that task was handed out or
+/// anyone changed a file in it.
+#[test]
+fn a_prepared_copy_is_used_again_only_as_it_was_left() {
+    let (_d, p) = repo();
+    std::fs::write(format!("{p}/f"), "one\n").unwrap();
+    inside(&p, &["add", "f"]);
+    inside(&p, &["commit", "-q", "-m", "f"]);
+    let told = role("builder");
+    let waits = Role { brief: format!("Build.\n\n{}Go on.", crate::team::FIRST_TASK), ..told.clone() };
+    let tm = Team { roles: vec![waits.clone()], ..team(&p) };
+    ensure_prepared(&tm, &waits, &|copy| {
+        std::fs::write(format!("{copy}/f"), "two\n").unwrap();
+        inside(copy, &["add", "f"]);
+        std::fs::write(format!("{copy}/new"), "half\n").unwrap();
+        Ok(())
+    })
+    .unwrap();
+    let copy = folder(&tm, &waits);
+    let refused = |r: &Role| ensure(&tm, r).err().is_some_and(|e| e.message.contains("aren't saved yet"));
+    assert_eq!(ensure(&tm, &waits).unwrap(), copy);
+    assert!(refused(&told), "its task was handed out: the changes may be its own");
+    for (file, text) in [("f", "three\n"), ("new", "whole\n"), ("more", "x\n")] {
+        let was = std::fs::read(format!("{copy}/{file}")).ok();
+        std::fs::write(format!("{copy}/{file}"), text).unwrap();
+        assert!(refused(&waits), "{file}");
+        match was {
+            Some(was) => std::fs::write(format!("{copy}/{file}"), was).unwrap(),
+            None => std::fs::remove_file(format!("{copy}/{file}")).unwrap(),
+        }
+        assert!(!refused(&waits), "{file} is as it was");
+    }
+    inside(&copy, &["add", "new"]);
+    assert!(refused(&waits), "staged");
+    inside(&copy, &["reset", "-q", "--", "new"]);
+    assert!(!refused(&waits));
+    inside(&copy, &["commit", "-q", "-m", "work"]);
+    assert!(refused(&waits), "committed, with `new` left");
+}
+
+/// A ticked folder is copied file by file: a link in it that leads out of the project stops the start.
+#[test]
+fn a_link_out_of_the_project_in_a_ticked_folder_is_refused() {
+    let (d, p) = repo();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("id"), "s").unwrap();
+    std::fs::create_dir(d.path().join("secrets")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("id"), d.path().join("secrets/id")).unwrap();
+    let r = Role { private_files: vec!["secrets".into()], ..role("builder") };
+    let e = ensure(&Team { roles: vec![r.clone()], ..team(&p) }, &r).unwrap_err();
+    assert!(e.message.starts_with("secrets/id leads out of this project"), "{e}");
+    assert!(!Path::new(&folder(&team(&p), &r)).exists());
+}

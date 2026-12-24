@@ -546,7 +546,7 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
             ));
         }
         let st = run(&path, &["status", "--porcelain"]);
-        if !st.ok || (!st.out.is_empty() && !role.keep_changes) {
+        if !st.ok || (!st.out.is_empty() && !role.keep_changes && !as_prepared(role, &path)) {
             return Err(WorktreeError::new(
                 format!(
                     "{}'s copy has changes that aren't saved yet. Save or remove them, then start again.",
@@ -628,7 +628,51 @@ fn unmake(project: &str, path: &str, branch: Option<&String>) {
     }
 }
 
+/// The note in a copy's git folder of what `ensure_prepared` left changed in it.
+fn prepared_note(copy: &str) -> Option<PathBuf> {
+    let dir = run(copy, &["rev-parse", "--absolute-git-dir"]);
+    dir.ok.then(|| Path::new(&dir.out).join("assieme-prepared"))
+}
+
+/// The commit a copy is at, what is staged in it, and the content of each changed file and each new one, as one hash.
+fn changes_in(copy: &str) -> Option<String> {
+    use sha1::{Digest, Sha1};
+    // `--branch`: its line comes first, so no file's line loses its leading space
+    let status = ["status", "--porcelain=v1", "-z", "--branch", "--no-renames", "--untracked-files=all"];
+    let (status, index, head) = (run(copy, &status), run(copy, &["ls-files", "-s"]), run(copy, &["rev-parse", "HEAD"]));
+    if ![&status, &index, &head].iter().all(|r| r.ok) {
+        return None;
+    }
+    let reverting = run(copy, &["rev-parse", "--verify", "--quiet", "REVERT_HEAD"]).out;
+    let mut all = Sha1::new();
+    for part in [&head.out, &reverting, &index.out] {
+        all.update(format!("{part}\0"));
+    }
+    for line in status.out.split('\0').skip(1).filter(|l| !l.is_empty()) {
+        let path = Path::new(copy).join(line.get(3..)?);
+        let held = match std::fs::symlink_metadata(&path) {
+            Err(_) => "gone".into(),
+            Ok(m) if m.is_symlink() => std::fs::read_link(&path).ok()?.to_string_lossy().into_owned().into_bytes(),
+            Ok(m) if m.is_dir() => return None, // a repository of its own: what is in it can't be told
+            Ok(_) => std::fs::read(&path).ok()?,
+        };
+        all.update(format!("{line}\0{}\0", held.len()));
+        all.update(held);
+    }
+    Some(util::hex(&all.finalize()))
+}
+
+/// Whether the changes in a copy are only what `ensure_prepared` left for the agent's first task, and no agent was
+/// handed that task yet (its brief drops it then).
+fn as_prepared(role: &Role, copy: &str) -> bool {
+    let noted = || std::fs::read_to_string(prepared_note(copy)?).ok();
+    !role.container
+        && role.brief.contains(crate::team::FIRST_TASK)
+        && noted().is_some_and(|n| changes_in(copy).as_ref() == Some(&n))
+}
+
 /// `ensure` for an agent added to the team, then `prepare` in its copy: when that fails, a copy made here goes again.
+/// What it leaves changed there is noted, so that a start that fails can be tried again.
 pub(crate) fn ensure_prepared(
     team: &Team,
     role: &Role,
@@ -640,7 +684,14 @@ pub(crate) fn ensure_prepared(
         if made {
             unmake(&team.project, &path, Some(&format!("assieme/{}/{}", team.name, role.name)));
         }
-    })
+    })?;
+    if !role.container
+        && !run(&path, &["status", "--porcelain"]).out.is_empty()
+        && let (Some(note), Some(changes)) = (prepared_note(&path), changes_in(&path))
+    {
+        let _ = std::fs::write(note, changes); // without it the next start refuses the copy, as any with changes
+    }
+    Ok(())
 }
 
 /// Whether a copy or branch of this name is left from an agent that was removed: a new agent would go on in it.

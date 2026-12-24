@@ -77,6 +77,10 @@ fn private_files_are_named_apart_from_built_ones() {
     put(&root, &["keys/a.pem", "secrets/deep/s", "x/node_modules/c.key", ".env.local", ".venv/credentials.json"]);
     let preview = folder_preview(root.to_str().unwrap()).unwrap();
     assert_eq!(preview["private"], json!([".env", ".env.local", "keys/a.pem", "secrets"]));
+    for name in [".ENV", "keys/A.PEM", "Secrets", "app/ID_RSA.old"] {
+        assert!(looks_private(name), "{name}: a Mac's file names have no case of their own");
+    }
+    assert!(!looks_private("app/environment"));
 }
 
 /// A save commits the listed files only, leaves secrets out, and a merge in progress changes nothing. Since 21 Dec it

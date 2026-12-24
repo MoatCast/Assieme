@@ -106,6 +106,28 @@ pub(super) fn ignored(checkout: &str, files: &[String]) -> Result<Vec<String>, S
     }
 }
 
+/// Those of `merging` that git would write over without a word in the project folder once the person switches it back to
+/// `base`: ignored and untracked there, and not in `base` yet. None when the folder has `base` checked out (`checkout`).
+pub(super) fn ignored_away(
+    project: &str,
+    base: &str,
+    checkout: Option<&str>,
+    merging: &[String],
+) -> Result<Vec<String>, String> {
+    let top = git(project, &["rev-parse", "--show-toplevel"]).out;
+    let top = top.trim_end_matches('\n');
+    if merging.is_empty() || top.is_empty() || checkout == Some(top) {
+        return Ok(vec![]);
+    }
+    let has = git(top, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", base]);
+    if !has.ok() {
+        return Err(has.err.trim().to_string());
+    }
+    let has: HashSet<&str> = names(&has.out).collect();
+    let new: Vec<String> = merging.iter().filter(|f| !has.contains(f.as_str())).cloned().collect();
+    ignored(top, &untracked(top, &new).ok_or("git could not list the files.")?)
+}
+
 /// Those of `files`, named from the top of the repository, that are private files the person ticked for the team
 /// (`ticked`): their project folder ignores them and `base` doesn't have them. An agent's own .gitignore has no say.
 pub(super) fn private(project: &str, ticked: &[String], base: &str, mut files: Vec<String>) -> Vec<String> {

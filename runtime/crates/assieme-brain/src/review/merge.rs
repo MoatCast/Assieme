@@ -194,15 +194,23 @@ impl Review {
         let has_them = joined.as_ref().filter(|j| j.brings.is_empty());
         let merging = merge_files(project, has_them.map_or(base, |j| &j.commit), commit);
         let checkout = checkout_of(project, base);
-        let edits = match &checkout {
+        let mut edits = match &checkout {
             None => vec![],
             Some(c) => folder_edits(c, &merging)
                 .ok_or_else(|| err(format!("Couldn't read your {base} checkout with git, so nothing was merged.")))?,
         };
-        let private = match &checkout {
+        let mut private = match &checkout {
             Some(c) if !edits.is_empty() => ignored(c, &edits).map_err(err)?,
             _ => vec![],
         };
+        for file in ignored_away(project, base, checkout.as_deref(), &merging).map_err(err)? {
+            for list in [&mut edits, &mut private] {
+                if !list.contains(&file) {
+                    list.push(file.clone());
+                    list.sort();
+                }
+            }
+        }
         let mut plan = Plan { edits, merging, ignored: private, ..Plan::default() };
         let Some(Joined { commit: onto, brings }) = joined else { return Ok(plan) };
         if brings.is_empty() {

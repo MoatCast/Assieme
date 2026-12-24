@@ -1538,6 +1538,15 @@ pub fn call_main(method: &str, sock: Option<&Path>) -> i32 {
 mod tests {
     use super::*;
 
+    /// The machine keeps its own ids: what its Activity row is called here has the machine's name in front.
+    #[test]
+    fn an_id_goes_to_its_machine_without_the_name() {
+        for method in ["review.remove", "activity.undo"] {
+            assert_eq!(strip(method, &json!({"id": "mini/a1", "team": "mini/x"}), "mini")["id"], "a1", "{method}");
+        }
+        assert_eq!(strip("review.get", &json!({"id": "mini/a1"}), "mini")["id"], "mini/a1");
+    }
+
     /// `parse_ssh` on the recorded cases in `tests/data/ssh_hosts.json`.
     #[test]
     fn ssh_hosts_as_recorded() {
