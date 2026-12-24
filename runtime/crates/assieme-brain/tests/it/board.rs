@@ -13,7 +13,7 @@ use std::sync::Arc;
 fn board(t: &testkit::Temp) -> tasks::Board {
     t.set_env();
     let rt = Runtime::new("t", Some(t.0.join("core.sock")));
-    let teams = t.0.join("teams");
+    let teams = assieme_brain::newteam::teams_dir();
     let starter = Arc::new(Starter::new(rt.clone(), teams.clone(), Box::new(Default::default)));
     let (claude, codex) = (t.0.join("claude"), t.0.join("codex"));
     let brain = Arc::new(Brain::new(claude, codex, rt.clone(), starter, Arc::new(Answers::new())));
@@ -181,9 +181,10 @@ fn edit_and_remove_can_be_undone_once() {
     assert_eq!(got["cards"], serde_json::json!([{"id": id, "title": "Retry backoff", "team": "t"}]));
 
     // A started team's task: one card for its lead, kept when the team starts again with the same task
-    let first = tasks::add_once("new", "Add a subtract function", Some("builder")).unwrap();
-    assert_eq!((&first["role"], &first["status"]), (&"builder".into(), &"todo".into()));
-    assert_eq!(tasks::add_once("new", "Add a subtract function", Some("builder")).unwrap()["id"], first["id"]);
+    let once = || tasks::add_once("new", "Add a subtract function", Some("builder"), true).unwrap();
+    let first = once();
+    assert_eq!(first["role"], "builder");
+    assert_eq!(once()["id"], first["id"]);
     assert_eq!(tasks::board("new")["cards"].as_array().unwrap().len(), 1);
 
     // Row 63: Add agent with one first task for several agents: each card holds that agent's own part
@@ -219,7 +220,7 @@ fn edit_and_remove_can_be_undone_once() {
 fn a_read_only_agents_task_is_done_once_its_team_has_finished() {
     let t = testkit::Temp::new();
     t.set_env();
-    let own = tasks::add_once("t", "Review the sign-in code", Some("reviewer")).unwrap();
+    let own = tasks::add_once("t", "Review the sign-in code", Some("reviewer"), true).unwrap();
     let id = own["id"].as_str().unwrap();
     let made = own["moved_ms"].as_i64().unwrap();
     let pane =
@@ -233,16 +234,84 @@ fn a_read_only_agents_task_is_done_once_its_team_has_finished() {
         p
     };
     let idle = || pane("reviewer", "idle", false);
-    assert_eq!(look(&[idle(), pane("builder", "working", true)], 300), "todo", "a teammate still works");
-    assert_eq!(look(&[idle()], 30), "todo", "last active before it had the task");
+    assert_eq!(look(&[idle(), pane("builder", "working", true)], 300), "doing", "a teammate still works");
+    assert_eq!(look(&[idle()], 30), "doing", "last active before it had the task");
     let just = with(pane("builder", "idle", true), "since_s", json!(5));
-    assert_eq!(look(&[idle(), just], 300), "todo", "its result can still be on its way to a teammate");
-    assert_eq!(look(&[with(idle(), "briefed", json!(false))], 300), "todo", "not started on it");
-    assert_eq!(look(&[with(idle(), "paused_by_fix", json!(true))], 300), "todo");
-    assert_eq!(look(&[with(idle(), "waiting", json!({"notes": []}))], 300), "todo", "a message still waits for it");
-    assert_eq!(look(&[pane("reviewer", "exited", false)], 300), "todo", "stopped before it finished");
-    assert_eq!(look(&[pane("reviewer", "idle", true)], 300), "todo", "its commit finishes it");
+    assert_eq!(look(&[idle(), just], 300), "doing", "its result can still be on its way to a teammate");
+    assert_eq!(look(&[with(idle(), "briefed", json!(false))], 300), "doing", "not started on it");
+    assert_eq!(look(&[with(idle(), "paused_by_fix", json!(true))], 300), "doing");
+    assert_eq!(look(&[with(idle(), "waiting", json!({"notes": []}))], 300), "doing", "a message still waits for it");
+    assert_eq!(look(&[pane("reviewer", "exited", false)], 300), "doing", "stopped before it finished");
+    assert_eq!(look(&[pane("reviewer", "idle", true)], 300), "doing", "its commit finishes it");
     assert_eq!(look(&[idle(), pane("builder", "idle", true)], 300), "done");
     let c = card(id);
     assert_eq!((&c["said"], &c["needs_you"]), (&json!("Finished. No changes to review."), &json!(false)));
+}
+
+/// Its agent starts with it, so nobody has to say so.
+#[test]
+fn the_first_task_starts_in_doing() {
+    let t = testkit::Temp::new();
+    let b = board(&t);
+    let own = tasks::add_once("t", "Add a subtract function", Some("builder"), true).unwrap();
+    assert_eq!((&own["role"], &own["status"]), (&json!("builder"), &json!("doing")));
+    b.add("t", "Write the docs", None, "").unwrap();
+    let cards = b.get("t").unwrap()["cards"].clone();
+    assert_eq!((&cards[0]["own"], cards[1].get("own")), (&json!(true), None), "{cards}");
+    // discarded, so back in To do: starting the team again leaves it where it is
+    tasks::discarded("t", "builder", None);
+    let again = tasks::add_once("t", "Add a subtract function", Some("builder"), true).unwrap();
+    assert_eq!((&again["id"], &again["status"]), (&own["id"], &json!("todo")));
+}
+
+/// A saved team "t" of a builder and a reviewer that only reads, in a project of its own.
+fn team_of_two(t: &testkit::Temp) -> std::path::PathBuf {
+    let project = t.git_repo("proj");
+    let role = |name: &str, checkout: &str| json!({"name": name, "agent": "claude", "job": name, "kind": name, "checkout": checkout});
+    let (roles, teams) =
+        ([role("builder", "branch"), role("reviewer", "read-only")], assieme_brain::newteam::teams_dir());
+    assieme_brain::newteam::save(project.to_str().unwrap(), &roles, &Default::default(), "t", &teams, None).unwrap();
+    project
+}
+
+#[test]
+fn a_doing_card_has_its_branch() {
+    let t = testkit::Temp::new();
+    let b = board(&t);
+    let project = team_of_two(&t);
+    let id = noted(&b);
+    let branch = || b.get("t").unwrap()["cards"][0]["branch"].clone();
+    assert_eq!(branch(), Value::Null, "nothing committed");
+    let git = |args: &[&str]| {
+        let user = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        let done = std::process::Command::new("git").arg("-C").arg(&project).args(user).args(args).status().unwrap();
+        assert!(done.success(), "git {args:?}");
+    };
+    git(&["checkout", "-q", "-b", "assieme/t/builder"]);
+    std::fs::write(project.join("retry.rs"), "fn retry() {}\n").unwrap();
+    git(&["add", "retry.rs"]);
+    git(&["commit", "-qm", "Retry"]);
+    git(&["checkout", "-q", "-"]);
+    let got = branch();
+    assert_eq!((&got["ahead"], &got["files"]), (&json!(1), &json!(1)), "{got}");
+    assert_eq!(card(&id)["status"], "doing", "its agent hasn't finished");
+    b.add("t", "Not started", Some("builder"), "").unwrap();
+    assert!(b.get("t").unwrap()["cards"][1].get("branch").is_none(), "To do");
+}
+
+/// Only a finding needs an agent that edits; a task the person writes can be reading.
+#[test]
+fn a_finding_is_not_given_to_a_reader() {
+    let t = testkit::Temp::new();
+    let b = board(&t);
+    let project = team_of_two(&t);
+    std::fs::write(project.join("login.rs"), "log(password)\n").unwrap();
+    let found = json!({"title": "The password is logged", "priority": "high", "file": "login.rs", "line": 1,
+                       "explanation": "Anyone who reads the log has it."});
+    assieme_brain::findings::report("t", "reviewer", &[project.to_str().unwrap()], &found, None).unwrap();
+    let add = |role: &str, finding: Value| b.add_new("t", "Hide the password", Some(role), "", &finding);
+    assert_eq!(add("reviewer", json!(1)).unwrap_err().message, "reviewer only reads, so it can't fix this.");
+    assert!(tasks::board("t")["cards"].as_array().unwrap().is_empty(), "no task was made");
+    assert!(add("reviewer", Value::Null).is_ok(), "a written task still goes to it");
+    assert!(add("builder", json!(1)).is_ok());
 }

@@ -148,11 +148,9 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
             crate::findings::fresh(&team_name); // and its findings
             if !p.task.trim().is_empty() {
                 // its task as the first card, for its lead to move (start added one; the fresh board dropped it)
-                let lead = roles
-                    .iter()
-                    .find(|r| r["parent"].as_str().is_none_or(str::is_empty))
-                    .and_then(|r| r["name"].as_str());
-                let _ = tasks::add_once(&team_name, p.task.trim(), lead);
+                let lead = roles.iter().find(|r| r["parent"].as_str().is_none_or(str::is_empty));
+                let starts = lead.is_some_and(|r| !r["wait_for"].is_object());
+                let _ = tasks::add_once(&team_name, p.task.trim(), lead.and_then(|r| r["name"].as_str()), starts);
             }
             if let Some(o) = &p.origin {
                 let origin = json!({"tool": o.tool, "label": o.label});

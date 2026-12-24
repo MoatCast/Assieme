@@ -231,7 +231,7 @@ impl Item {
         let project = Path::new(&self.project).file_name().map(|n| n.to_string_lossy().into_owned());
         json!({"team": self.team, "role": self.role, "project": project, "state": self.state,
                "command": self.command, "url": self.url, "port": self.shown_port, "reason": self.reason,
-               "output": self.output, "fix": self.fix,
+               "output": self.output, "fix": self.fix, "for_s": self.started.elapsed().as_secs(),
                "install": if self.fix == Some("install") { install_command(&self.path) } else { None }})
     }
 }
@@ -622,7 +622,7 @@ mod tests {
             child,
             pgid: Some(pgid),
             log: "/var/tmp/no-such-log".into(),
-            started: Instant::now(),
+            started: Instant::now() - Duration::from_secs(14),
             installed: false,
             timeout: Duration::ZERO,
             state: "starting",
@@ -634,7 +634,7 @@ mod tests {
             lost: None,
             team_live: false,
         };
-        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(item.view()["for_s"], 14, "how long it has been starting");
         assert!(Previews::update(&mut item));
         assert_eq!((item.state, item.fix, item.pgid), ("failed", Some("command"), None));
         assert!(item.reason.contains("didn't open a port"), "{}", item.reason);

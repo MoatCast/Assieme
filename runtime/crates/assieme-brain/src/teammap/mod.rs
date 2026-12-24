@@ -1847,7 +1847,7 @@ mod saved_team_tests {
     fn the_map_counts_done_review_and_all_tasks() {
         let _env = lock(&ENV);
         let (brain, _core, _tmp) = saved(&[("planner", "live")]);
-        tasks::add_once("crew", "Retry backoff for payments", Some("planner")).unwrap();
+        tasks::add_once("crew", "Retry backoff for payments", Some("planner"), true).unwrap();
         let built = brain.map("crew").unwrap();
         assert!(built.get("tasks").is_none(), "the team's own card alone counts none: {built}");
         for (title, status) in [("Backoff", "done"), ("Tests", "review"), ("Metrics", "todo"), ("Docs", "doing")] {
@@ -1903,7 +1903,7 @@ mod saved_team_tests {
     fn the_teams_own_open_task_is_told_apart() {
         let _env = lock(&ENV);
         let (brain, _core, _tmp) = saved(&[("reviewer", "finished")]);
-        let own = tasks::add_once("crew", "Review the sign-in code", Some("reviewer")).unwrap();
+        let own = tasks::add_once("crew", "Review the sign-in code", Some("reviewer"), true).unwrap();
         let built = brain.map("crew").unwrap();
         assert_eq!((&built["open_tasks"], &built["own_task_open"]), (&json!(1), &json!(true)), "{built}");
         tasks::add("crew", "Fix the timeout", None, "you", None).unwrap();

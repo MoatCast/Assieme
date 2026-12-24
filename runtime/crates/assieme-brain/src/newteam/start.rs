@@ -220,8 +220,8 @@ impl Starter {
             // the lead moves its task's card on the Board; without one it had no card to move (L8). One that waits for
             // a sign-in is not in `tm`.
             let lead = roles.iter().find(|r| str_of(r, "parent").is_none_or(str::is_empty));
-            let lead = lead.and_then(|r| str_of(r, "name"));
-            let _ = crate::tasks::add_once(&name, task.trim(), lead);
+            let starts = lead.is_some_and(|r| !r["wait_for"].is_object());
+            let _ = crate::tasks::add_once(&name, task.trim(), lead.and_then(|r| str_of(r, "name")), starts);
         }
         let rec = record(&name, &project, &tm.roles.iter().map(|r| r.name.as_str()).collect::<Vec<_>>());
         for w in &waits {

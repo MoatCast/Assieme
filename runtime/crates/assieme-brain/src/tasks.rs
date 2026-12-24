@@ -1,7 +1,8 @@
 //! The task board: what a team is doing, as cards in To do, Doing, Review and Done.
 //!
 //! A card's status is said, never guessed: an agent says it through the MCP server, the person moves the card, or the
-//! brain acts on a fact it has about the branch (merged, discarded, not merged yet). Its `note` is its creator's; what
+//! brain acts on a fact it has about the branch (merged, discarded, not merged yet). One exception: the team's own first
+//! card starts in Doing, as its agent starts with it. Its `note` is its creator's; what
 //! its agent or Assieme says of it is `said`. Kept in one small file, like reports, so it survives a brain restart.
 use crate::fixes::{self, obj};
 use crate::live::{self, Record};
@@ -168,8 +169,9 @@ fn add_noted(
 }
 
 /// The team's task as its first card, for its lead to move: a team started again with the same task, whose card is
-/// still open, keeps that card instead of getting a second. `own` marks it as the team's own task.
-pub fn add_once(team: &str, title: &str, role: Option<&str>) -> Result<Value, BrainError> {
+/// still open, keeps that card instead of getting a second. `own` marks it as the team's own task. `doing`: its lead
+/// starts on it now; one that waits for a sign-in or Docker has it in To do.
+pub fn add_once(team: &str, title: &str, role: Option<&str>, doing: bool) -> Result<Value, BrainError> {
     let want = clip(title, MAX_TITLE);
     let open = board(team)["cards"]
         .as_array()
@@ -183,6 +185,9 @@ pub fn add_once(team: &str, title: &str, role: Option<&str>) -> Result<Value, Br
             edit(team, |b| {
                 let c = card(b, s_of(&made, "id"))?;
                 c["own"] = json!(true);
+                if doing {
+                    set_status(c, "doing", None);
+                }
                 Ok(c.clone())
             })
         },
@@ -467,6 +472,9 @@ fn shown(c: &Value) -> Value {
         .collect();
     out.insert("said".into(), json!(s_of(c, "said")));
     out.insert("moved_s".into(), json!(((ms(None) - c["moved_ms"].as_i64().unwrap_or(0)) / 1000).max(0)));
+    if c["own"] == true {
+        out.insert("own".into(), json!(true));
+    }
     Value::Object(out)
 }
 
@@ -574,6 +582,9 @@ impl Board {
         let panes = built["panes"].as_array().cloned().unwrap_or_default();
         self.finished_to_review(team, &panes);
         let b = board(team);
+        let doing = |c: &Value| c["status"] == "doing" && !s_of(c, "role").is_empty();
+        let any_doing = b["cards"].as_array().is_some_and(|cards| cards.iter().any(doing));
+        let waiting = if any_doing { self.reviews.waiting() } else { vec![] };
         let cards: Vec<Value> = b["cards"]
             .as_array()
             .into_iter()
@@ -589,14 +600,33 @@ impl Board {
                             .collect::<BTreeMap<_, _>>()
                     );
                 }
-                if c["status"] == "review" && c["role"].as_str().is_some_and(|r| !r.is_empty()) {
-                    c["branch"] = json!(self.reviews.card(team, c["role"].as_str().unwrap_or("")));
+                if let Some(role) = c["role"].as_str().filter(|r| !r.is_empty()).map(String::from) {
+                    if c["status"] == "review" {
+                        c["branch"] = json!(self.reviews.card(team, &role));
+                    } else if c["status"] == "doing" {
+                        let row = waiting.iter().find(|w| w["team"] == team && w["role"] == role.as_str());
+                        c["branch"] = json!(row.and_then(|w| self.doing_branch(team, &role, w)));
+                    }
                 }
                 c
             })
             .collect();
         Ok(json!({"team": team, "title": b["title"], "cards": cards, "spend": built["spend"],
                   "spend_ready": built.get("spend_ready").unwrap_or(&json!(true))}))
+    }
+
+    /// `Review::card` of an agent still at work, read again only once `row`, its line in the review list, has changed: ten
+    /// reads take over a second, and the Board asks every 5 s. shortcut: `tests` and `notes` can be as old as its last
+    /// commit; read them as Review does if a card in Doing ever shows them.
+    fn doing_branch(&self, team: &str, role: &str, row: &Value) -> Option<Value> {
+        static READ: Mutex<BTreeMap<(String, String), (Value, Value)>> = Mutex::new(BTreeMap::new());
+        let key = (team.to_string(), role.to_string());
+        let kept = lock(&READ).get(&key).filter(|(seen, _)| seen == row).map(|(_, branch)| branch.clone());
+        kept.or_else(|| {
+            let branch = self.reviews.card(team, role)?;
+            lock(&READ).insert(key, (row.clone(), branch.clone()));
+            Some(branch)
+        })
     }
 
     /// Cards of agents that committed and finished go to Review, as their branch shows (row 63); those of read-only
@@ -722,6 +752,10 @@ impl Board {
         note: &str,
         finding: &Value,
     ) -> Result<Value, BrainError> {
+        let reads = |r: &&str| crate::newteam::roster(team, None).get(*r).is_some_and(|x| x["edits"] == false);
+        if let Some(r) = role.filter(|_| !finding.is_null()).filter(reads) {
+            return Err(BrainError::new(format!("{r} only reads, so it can't fix this.")));
+        }
         let add = || add_noted(team, title, role, "you", note, None);
         let c = match finding {
             Value::Null => add(),
