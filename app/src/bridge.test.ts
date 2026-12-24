@@ -218,6 +218,13 @@ test("the 21 Dec contract uses the brain's method names", async () => {
     [() => bridge.reviewFolderEdits("t", "r"), "review.folder_edits", { team: "t", role: "r" }],
     [() => bridge.remoteTrustHost("box", "SHA256:x"), "remote.trust_host", { target: "box", fingerprint: "SHA256:x" }, 30],
     [() => bridge.installProgress("a1"), "setup.install_progress", { address: "a1" }],
+    [() => bridge.agentBringIn("t5"), "agent.bring_in", { name: "t5" }, 180],
+    [() => bridge.logsClear(), "logs.clear", {}],
+    [() => bridge.scheduleSeen(), "schedule.seen", {}],
+    [() => bridge.reviewerWrong("t", "r", "abc", "tests_pass", "matches", 80), "reviewer.wrong",
+      { team: "t", role: "r", tip: "abc", line: "tests_pass", mark: "matches", row: 80 }],
+    [() => bridge.reviewerWrong("t", "r", "abc", "tests_pass", "matches", 80, true), "reviewer.wrong",
+      { team: "t", role: "r", tip: "abc", line: "tests_pass", mark: "matches", row: 80, undo: true }],
   ];
   for (const [call, method, params, timeoutS] of calls) {
     await call();
@@ -260,6 +267,8 @@ test("the setup and settings calls use the brain's method names", async () => {
     params: { team: "t", role: { ...role, tools_off: ["x"], tools_new: false }, task: "Fix it" }, timeoutS: 120 });
   await bridge.diagnostics();
   expect(invoke).toHaveBeenLastCalledWith("diagnostics");
+  await bridge.loginItemsOpen();
+  expect(invoke).toHaveBeenLastCalledWith("login_items_open");
 });
 
 test("a drop is reported in the page's own points, zoomed or not, and only once it lands", async () => {

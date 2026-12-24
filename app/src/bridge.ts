@@ -78,7 +78,7 @@ export type Snapshot = {
   failed_schedules?: { id: string; name: string }[];
 };
 /** An agent that was running when its team was cut off; `problem`: why it can't return, `fresh` if it can start anew, `why` its
- *  kind, and `switch` for a copy left on another branch: the one it is on, the agent's own, and the commits there. */
+ *  kind, and `switch` for a copy left on another branch: the one it is on ("" for none), the agent's own, and the commits there. */
 export type CutOffAgent = { role: string; was: "working" | "asking" | "waiting" | "paused"; then: "carry_on" | "wait" | "brief";
   unsaved: boolean; problem: { text: string; fresh: boolean;
     why?: "conversation" | "branch" | "copy" | "start"; switch?: { now: string; own: string; commits: number } | null } | null };
@@ -106,7 +106,7 @@ export const snapshot = () => call<Snapshot>("brain.snapshot");
 export type TeamListing = { name: string; kind: "assieme" | "found"; agents: number } & TeamListingMore;
 /** Fuller rows for `listTeams` (filled in B2; absent from an older service). */
 export type TeamListingMore = { need?: number; host?: string | null; roles?: string[]; asking?: string[];
-  /** Changes to review. */
+  /** Agents with changes to review. */
   to_review?: number };
 export type FoundAgent = { name: string; cwd: string; group: string };
 export const listTeams = () => call<{ teams: TeamListing[]; found_agents: FoundAgent[] }>("teams.list");
@@ -479,7 +479,8 @@ export type TeamMap = {
   run?: { minutes: number; fixed: number; tasks_done: number; stopped_at: string } | null;
   /** The list's views: the board's open tasks and the time of the last Activity row. */
   open_tasks?: number;
-  /** The board's tasks: done, in Review, and all of them. */
+  /** The board's tasks without the team's own first card, which `open_tasks` does count: done, in Review, and all. Absent when
+   *  there are no others. */
   tasks?: { done: number; review: number; total: number };
   /** The team's own task, its first card, is one of `open_tasks`. */
   own_task_open?: boolean;
@@ -528,7 +529,8 @@ export const teamSetProject = (team: string, project: string) =>
 
 /** Start a stopped team again with its saved agents; `task` replaces its task when given. */
 export const teamStartAgain = (team: string, task = "") => call<{ team: string }>("team.start_again", { team, task }, 120);
-/** Every agent of a stopped or cut-off team returns to its own conversation, or only `role`; also Try again for one that couldn't. */
+/** The agents of a stopped or cut-off team return to their conversations, or only `role`; also Try again for one that couldn't.
+ *  After a restart or crash, an agent the person had stopped stays stopped unless `role` names it. */
 export const teamBringBack = (team: string, role?: string) => call<{ team: string }>("team.bring_back", { team, role }, 120);
 /** One agent that can't return starts in a new conversation. */
 export const agentStartFresh = (team: string, role: string) => call<{ team: string }>("agent.start_fresh", { team, role }, 120);
@@ -663,9 +665,11 @@ export type ActivityRow = {
   sent?: string | null;
   /** A held-notes row: the agent the notes are held for (the one Send now releases). */
   held_for?: string | null;
-  /** A held-notes row: who sent them, until when they are held ("14:20"), and how many. */
+  /** A held-notes row: who sent them. */
   from?: string;
+  /** A held-notes row: when they were delivered ("13:58"); null while they are still held. */
   held_until?: string | null;
+  /** A `start_copies` row: how many agents. A `start_rules` row: how many rules are on. */
   count?: number;
   team?: string | null;
   kind?: ActivityKind;
@@ -737,7 +741,9 @@ export type ReviewData = {
   container?: boolean;
   /** Files the merge would conflict in. */
   conflicts?: string[];
-  /** The agent's unsaved edits, or a merge it has not finished: what Merge must wait for. */
+  /** What to do about the agent's uncommitted edits. `ask`: it runs, or is in a container; `commit`: it has stopped;
+   *  `resolving` and `finish`: an unfinished merge, while it works and while it doesn't. Null does not mean clean: the
+   *  `uncommitted` check decides whether Merge is off. */
   unsaved?: "ask" | "commit" | "finish" | "resolving" | null;
   /** The reviewer that reads this change now. */
   reading?: string | null;
@@ -1032,7 +1038,8 @@ export const folderCreate = (path: string) => call<{ path: string }>("setup.fold
 export type FixMode = "ask" | "auto" | "off";
 export type Settings = {
   fixes: Record<"nudge" | "compact" | "tell" | "quiet", FixMode>;
-  fixes_notice: boolean;
+  /** True until the person closes the notice about automatic fixes; absent from an older service. */
+  fixes_notice?: boolean;
   practices: Record<string, boolean>;
   notify: { needs_you: boolean; stalls: boolean; finished: boolean };
   show_commands: boolean;
