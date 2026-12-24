@@ -26,7 +26,7 @@ const builds = new Map<AgentKind, string>();
 
 /** The state of containers under Add agent's switch, Paper "Add agent" › "Container line states". `action` names what is
  *  unavailable meanwhile. onReady: whether an agent can start in one now. onTurnOff: "Turn off the container" beside
- *  "How to get Docker", the way out when Docker is missing. */
+ *  "Install Docker Desktop…", the way out when Docker is missing. */
 export function ContainerLine({ agent, onReady, onTurnOff, action, pollMs = 3000 }: { agent: AgentKind; onReady?: (ready: boolean) => void; onTurnOff?: () => void; action?: string; pollMs?: number }) {
   const [state, setState] = useState<ContainerState | null>(null);
   const [build, setBuild] = useState(() => builds.get(agent) ?? null); // the build terminal while it runs
@@ -71,9 +71,9 @@ export function ContainerLine({ agent, onReady, onTurnOff, action, pollMs = 3000
     <div className="sp-container">
       {!state.tool ? (
         <>
-          <span>Containers need Docker, and it isn’t on this Mac.{" "}
-            <TextAction onClick={() => void openLink(GET_DOCKER)}>How to get Docker</TextAction>
-            {onTurnOff && <> · <TextAction onClick={onTurnOff}>Turn off the container</TextAction></>}</span>
+          <span>Containers need Docker Desktop, and it isn’t installed on this Mac.{" "}
+            {onTurnOff && <><TextAction onClick={onTurnOff}>Turn off the container</TextAction> · </>}
+            <TextAction onClick={() => void openLink(GET_DOCKER)}>Install Docker Desktop…</TextAction></span>
           {unavailable("Docker missing", " until Docker is installed or the container is turned off.")}
         </>
       ) : !state.running ? (

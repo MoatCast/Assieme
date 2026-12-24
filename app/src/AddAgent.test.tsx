@@ -88,7 +88,9 @@ test("Cursor keeps its sign-in in the Keychain, so sharing isn't offered; no Doc
   fireEvent.click(screen.getByRole("switch", { name: "Run in a container" }));
   await act(async () => {});
   expect(screen.queryByRole("switch", { name: /sign-in/ })).toBeNull();
-  expect(screen.getByText(/Containers need Docker, and it isn’t on this Mac\./)).toBeInTheDocument();
+  const line = screen.getByText(/^Containers need Docker Desktop/);
+  expect(line.textContent).toBe("Containers need Docker Desktop, and it isn’t installed on this Mac. Turn off the container · Install Docker Desktop…");
+  screen.getByText("Your choices stay for the next Add agent in this team.");
 });
 
 test("Claude Code in a container is never offered a shared sign-in", async () => {

@@ -34,12 +34,6 @@
 .row-error .link { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 .row-error .detail { margin: var(--spacing-1) 0 0; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-code); overflow-wrap: anywhere; }
 .row-error-keys { display: flex; gap: var(--spacing-2); margin-top: var(--spacing-2); }
-.warn-note { margin: 0; width: 640px; max-width: 100%; box-sizing: border-box; padding: var(--spacing-2_5) var(--spacing-3);
-  border-radius: var(--radius-sm); background: var(--color-needs-you-tint); box-shadow: var(--color-needs-you-border) 0 0 0 1px inset;
-  color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.warn-note.box { display: flex; align-items: center; gap: var(--spacing-3); }
-.warn-note.box > span { flex: 1; }
-.warn-note .ui-text-action { min-height: 0; padding: 0; color: inherit; font-size: inherit; }
 
 /* 4 Task: the field with its chips and Continue, then starters. */
 .composer { display: flex; flex-direction: column; gap: var(--spacing-6); width: 640px; box-sizing: border-box;

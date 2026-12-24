@@ -293,7 +293,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
               )}
             </div>
           </div>
-          <p className="sp-hint">The coding agent, model, effort and who it reports to stay for the next Add agent in this team.</p>
+          <p className="sp-hint">Your choices stay for the next Add agent in this team.</p>
           {problem && (
             <div className="sp-error" role="alert">
               {problem.failed.map(([why, who]) => (

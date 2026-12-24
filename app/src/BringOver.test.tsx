@@ -85,6 +85,8 @@ test("a herdr team shows what it becomes; untick its agents and only the kept on
   fireEvent.click(screen.getByRole("button", { name: "Choose agents (2)" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "builder-2" }));
   screen.getByText("1 of 2 chosen");
+  screen.getByText("2 agents keep their names"); // the heading stays above the list
+  screen.getByRole("button", { name: "Hide list" });
   expect(screen.getAllByRole("checkbox", { name: "2 agents" })[0]).toHaveAttribute("aria-checked", "mixed");
   fireEvent.click(screen.getByRole("button", { name: "Continue to Team and start" })); // Continue stays on while herdr runs
   expect(onImported.mock.calls[0][0].roles.map((r: { name: string }) => r.name)).toEqual(["lead", "builder-1"]);
@@ -108,7 +110,7 @@ test("what it becomes: ticks follow the person, builders renumber, scripts are e
   fireEvent.click(screen.getByRole("button", { name: "Bring over" }));
   await flush();
   screen.getByText("Claude Code, Opus: 4 commits not merged");
-  screen.getByText("Tick it to bring it anyway.", { exact: false });
+  screen.getByText("No new changes in its copy. Tick it to bring it anyway.");
   fireEvent.click(screen.getByRole("checkbox", { name: "tokyo" }));
   screen.getByText("builder-1");  // lisbon is now the first builder
   fireEvent.click(screen.getByRole("checkbox", { name: "npm ci" }));
@@ -181,7 +183,13 @@ test("scripts: setup on, cleanup off until read, and Show script shows what each
   screen.getByText(/before a copy is archived\. Off until you read it\./);
   fireEvent.click(screen.getAllByRole("button", { name: "Show script" })[1]);
   screen.getByText("rm -rf tmp");
-  screen.getByText(/2 agents will start at the Safe level/);
+  const block = (title: string) => screen.getByText(title).parentElement!.textContent;
+  expect(block("How they start")).toBe("How they start2 agents start at the Safe level: each edits files and runs tests in its own copy, and you merge changes. You can change the level for each agent on Team and start.");
+  expect(block("What doesn’t carry over")).toBe("What doesn’t carry overEnvironment variables.");
+  fireEvent.click(screen.getByRole("checkbox", { name: "tokyo" }));
+  expect(block("How they start")).toContain("1 agent starts at the Safe level: it edits files and runs tests in its own copy, and you merge changes.");
+  fireEvent.click(screen.getByRole("checkbox", { name: "lisbon" }));
+  expect(screen.queryByText("How they start")).toBeNull(); // nobody starts
 });
 
 test("herdr: renamed lead, agents left out, a shared folder, and Check again clears the running note (Paper 6b)", async () => {
@@ -194,12 +202,15 @@ test("herdr: renamed lead, agents left out, a shared folder, and Check again cle
   await open();
   fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[1]);
   await flush();
-  screen.getByText(/The task comes from lead’s first message: “Add a cart”\./);
+  expect(document.querySelector(".setup-head p")!.textContent).toContain("The task comes from lead’s first message: “Add a cart”.");
   expect([...document.querySelectorAll(".becomes-text b")].map((x) => x.textContent)).toContain("lead becomes planner");
-  screen.getByText("Claude Code, Opus, high effort");
+  screen.getByText("Claude Code, Opus, High");
   screen.getByText("Bringing over a Gemini CLI agent’s memory isn’t supported yet.");
   expect(screen.getByRole("checkbox", { name: "helper" })).toBeDisabled();
-  screen.getByText(/builder-2 and builder-3 worked in the shared shop-api folder in herdr, so Assieme gives each a fresh copy/);
+  const block = (title: string) => screen.getByText(title).parentElement!.textContent;
+  expect(block("How they start")).toBe("How they start2 agents start at the Safe level: each edits files and runs tests in its own copy. You can change the level on Team and start. " +
+    "The planner is read-only. builder-2 and builder-3 shared the shop-api folder in herdr, so each gets a fresh copy; the other agents keep their copies.");
+  expect(block("What doesn’t carry over")).toBe("What doesn’t carry overEnvironment variables and per-agent settings from herdr.");
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));
   await flush();
   expect(screen.queryByRole("alert")).toBeNull();
@@ -247,4 +258,36 @@ test("herdr: Back during a check doesn't open the page again", async () => {
   fireEvent.click(screen.getByRole("button", { name: "‹ Back" }));
   await stopped();
   expect(screen.getByRole("heading", { name: "Bring your team over" })).toBeInTheDocument();
+});
+
+test("herdr: who only reads, and the reviewers stay available (Paper 6b)", async () => {
+  const role = (name: string, kind: string, checkout = "branch") => ({ name, kind, agent: "claude" as const, job: "", checkout: checkout as "branch", parent: null, brief: "" });
+  b.herdrImport.mockResolvedValue({ ...DRAFT, from: "herdr", label: "shop-api", roles: [role("planner", "planner", "read-only"), role("builder-1", "builder"),
+    ...["reviewer-1", "reviewer-2", "reviewer-3"].map((n) => role(n, "reviewer", "read-only"))] });
+  await open();
+  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[1]);
+  await flush();
+  const starts = () => screen.getByText("How they start").parentElement!.textContent;
+  expect(starts()).toContain("1 agent starts at the Safe level: it edits files and runs tests in its own copy.");
+  expect(starts()).toContain("The planner and 3 reviewers are read-only; the reviewers stay available for work.");
+  fireEvent.click(screen.getByRole("checkbox", { name: "planner" }));
+  expect(starts()).toContain("3 reviewers are read-only and stay available for work.");
+  fireEvent.click(screen.getByRole("button", { name: "Choose agents (4)" }));
+  for (const n of ["builder-1", "reviewer-2", "reviewer-3"]) fireEvent.click(screen.getByRole("checkbox", { name: n }));
+  expect(starts()).toBe("How they startThe reviewer is read-only and stays available for work.");
+});
+
+test("a tick list is one Tab stop: Up and Down move it, and it comes back to the box left last", async () => {
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: "Bring over" }));
+  await flush();
+  const box = (name: string) => screen.getByRole("checkbox", { name });
+  const stops = () => ["tokyo", "lisbon", "osaka"].map((n) => box(n).tabIndex);
+  expect(stops()).toEqual([0, -1, -1]);
+  box("tokyo").focus();
+  fireEvent.keyDown(box("tokyo"), { key: "ArrowDown" });
+  expect(document.activeElement).toBe(box("lisbon"));
+  expect(stops()).toEqual([-1, 0, -1]);
+  fireEvent.click(box("lisbon")); // drawn again: the stop stays
+  expect(stops()).toEqual([-1, 0, -1]);
 });

@@ -1163,3 +1163,32 @@ test("several agents of kinds Assieme can't watch are named together", async () 
   await toTeam();
   expect(sideText()).toContain("except builder and reviewer: it can’t tell when Antigravity and Gemini CLI are stuck.");
 });
+
+test("⌘Return starts the team from any field, with the name being typed", async () => {
+  await open();
+  await toTeam();
+  fireEvent.keyDown(screen.getByLabelText("Change the team in your own words"), { key: "Enter", metaKey: true });
+  await flush();
+  expect(b.draftEdit).not.toHaveBeenCalled();
+  expect(b.startTeam).toHaveBeenCalledTimes(1);
+  cleanup();
+  localStorage.clear();
+  await open();
+  await toTeam();
+  fireEvent.click(button("Rename team"));
+  const field = screen.getByLabelText("Team name");
+  field.focus();
+  fireEvent.change(field, { target: { value: "crew" } });
+  fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+  await flush();
+  expect(sent().name).toBe("crew");
+});
+
+test("⌘Return in the task field continues, and not without a task", async () => {
+  await open();
+  fireEvent.keyDown(screen.getByLabelText("Task"), { key: "Enter", metaKey: true });
+  screen.getByLabelText("Task");
+  fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
+  fireEvent.keyDown(screen.getByLabelText("Task"), { key: "Enter", metaKey: true });
+  button("Start 2 agents");
+});

@@ -91,7 +91,7 @@
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .sp-step button:disabled { color: var(--color-text-mute); cursor: default; }
 .sp-step button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.sp-step output { padding: 0 var(--spacing-1_5); color: var(--color-text); font-family: var(--font-code); }
+.sp-step output { padding: 0 var(--spacing-1_5); color: var(--color-text); }
 /* Container states under the switch (Paper "Add agent: container states"). */
 .sp-container { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-3); border-radius: var(--radius-row);
   background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }

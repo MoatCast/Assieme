@@ -21,7 +21,7 @@
 
 .becomes-list { display: flex; flex-direction: column; width: 640px; border-top: 1px solid var(--color-border); }
 .becomes-row { display: flex; align-items: center; gap: var(--spacing-3); padding: 7px 0; border-bottom: 1px solid var(--color-border); cursor: pointer; }
-.becomes-row.head { cursor: default; }
+.becomes-row.group { cursor: default; }
 .becomes-text { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; color: var(--color-text-soft);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .becomes-text b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -42,11 +42,12 @@
 .becomes-script .grow { flex: 1; }
 .becomes-script-text { margin: 0 var(--spacing-4) var(--spacing-2); padding: var(--spacing-2) var(--spacing-3); overflow: auto; max-height: 260px;
   border-radius: var(--radius-row); background: var(--color-surface); color: var(--color-text); font: var(--text-xs)/var(--leading-code) var(--font-code); }
-.becomes-row.head { gap: var(--spacing-3); }
 .becomes-line { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-1) 0; cursor: pointer;
   color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .becomes-line .mute { color: var(--color-text-mute); }
 /* one-line rows draw the 40 x 52 musician at half size, as Team and start's grouped rows do */
 .becomes-line-avatar { flex-shrink: 0; zoom: 0.5; }
-.becomes-cleared { display: flex; align-items: center; gap: var(--spacing-2); width: 640px; margin: 0; color: var(--color-text-soft);
-  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.becomes-note { width: 640px; }
+.becomes-player { display: flex; flex-shrink: 0; }
+.becomes-player.off { opacity: 0.5; }
+.becomes-choose { display: flex; align-items: center; gap: var(--spacing-2); }
