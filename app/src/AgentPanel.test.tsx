@@ -1046,3 +1046,17 @@ test("a stop that answers after the agent has exited is said once", async () => 
   await act(async () => done({ ok: true, detail: "" }));
   expect(screen.getAllByText(/stopped\./)).toHaveLength(1);
 });
+
+test("coming back to an outside agent that is being brought in shows it still starting, and asks the service only once", async () => {
+  let done = (_: object) => {};
+  b.agentBringIn.mockReturnValue(new Promise((r) => { done = r; }));
+  const { unmount } = await show(pane("builder", { reachable: false }), { watchOnly: true });
+  fireEvent.click(screen.getByRole("button", { name: "Bring it into Assieme" }));
+  unmount();
+  await show(pane("builder", { reachable: false }), { watchOnly: true });
+  expect(screen.getByTestId("card").textContent).toContain("Starting builder in Assieme…");
+  expect(screen.queryByRole("button", { name: "Bring it into Assieme" })).toBeNull();
+  await act(async () => done({ team: "shop", role: "builder", old: "stopped" }));
+  expect(screen.getByTestId("card").textContent).toContain("builder runs in Assieme, and its Terminal session has stopped");
+  expect(b.agentBringIn).toHaveBeenCalledTimes(1);
+});

@@ -69,6 +69,9 @@ function SignIn({ team, pane, onChanged }: { team: string; pane: Pane; onChanged
   );
 }
 
+/** Agents being brought in, by name: the service would start a second one if it was asked again meanwhile. */
+const bringing = new Map<string, ReturnType<typeof agentBringIn>>();
+
 /** Paper "agent started outside Assieme": Assieme only watches it; Bring it into Assieme starts it in its own copy. */
 function OutsideCard({ pane, onChanged, onNotice }: { pane: Pane; onChanged: () => void; onNotice?: (notice: ReactNode) => void }) {
   const [state, setState] = useState<"idle" | "busy" | "done">("idle");
@@ -85,13 +88,17 @@ function OutsideCard({ pane, onChanged, onNotice }: { pane: Pane; onChanged: () 
   left.current = () => { if (kept) tell("note", kept); };
   useEffect(() => {
     gone.current = false;
+    if (bringing.has(pane.role)) void bring(); // the person came back to it
     return () => { gone.current = true; left.current(); };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once a card
   const bring = async () => {
     setState("busy");
     setError("");
     try {
-      const got = await agentBringIn(pane.role);
+      const name = pane.role;
+      const call = bringing.get(name) ?? agentBringIn(name).finally(() => bringing.delete(name));
+      bringing.set(name, call);
+      const got = await call;
       if (gone.current && got.old === "kept") tell("note", keptText(got.role));
       setNow(got);
       setState("done");
