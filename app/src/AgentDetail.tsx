@@ -83,7 +83,7 @@ function InstructionsSheet({ role, project, asker, onDone, onClose }: {
       <TextAction onClick={onClose}>Cancel</TextAction>
       <Key kind="primary" onClick={() => (text.trim() ? onDone(text) : setError("Every agent needs a brief."))}>Done</Key>
     </>}>
-      <TextField lines={8} aria-label="Instructions" value={text} onChange={setText} error={error || null} />
+      <TextField lines={8} aria-label="Instructions" readOnly={asking} value={text} onChange={setText} error={error || null} />
       <div className="ad-improve">
         <TextAction size="sm" align="start" disabled={asking} onClick={() => void improve()}>
           {asking ? `Asking ${asker}…` : `Improve this brief with ${asker === "Codex" ? "Codex" : "Claude"}`}
@@ -139,8 +139,10 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
   }, [team, role]);
 
   const saved = d?.project !== undefined; // an agent brought in from outside has no saved settings
-  const agent: AgentKind = draft.agent ?? d?.cli ?? "claude";
-  const other = !!draft.agent && draft.agent !== d?.cli;
+  // the saved one, which `agent.tools` answers: a change that waits leaves the old one running as `d.cli`
+  const savedAgent = tools?.agent ?? d?.cli;
+  const agent: AgentKind = draft.agent ?? savedAgent ?? "claude";
+  const other = !!draft.agent && draft.agent !== savedAgent;
   const base = draft.agent ? { model: null, effort: null } : { model: d?.model ?? null, effort: d?.effort ?? null };
   const model = draft.model !== undefined ? draft.model : base.model;
   const effort = draft.effort !== undefined ? draft.effort : base.effort;
@@ -158,7 +160,7 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
   // another coding agent has its own models and tools, so what was picked for the last one goes
   const pickAgent = (k: AgentKind) => {
     if (k === agent) return;
-    setDraft(({ agent: _a, model: _m, effort: _e, tools_off: _o, tools_new: _n, ...rest }) => (k === d?.cli ? rest : { ...rest, agent: k }));
+    setDraft(({ agent: _a, model: _m, effort: _e, tools_off: _o, tools_new: _n, ...rest }) => (k === savedAgent ? rest : { ...rest, agent: k }));
   };
   const pickModel = (m: string | null) => {
     if (m === model) return;
@@ -180,7 +182,7 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
   };
 
   const asRole: RoleDraft = {
-    name: role, agent, job: d?.job ?? "", checkout: level === "read-only" ? "read-only" : "branch",
+    name: role, agent, job: d?.job ?? "", checkout: d?.level === "read-only" ? "read-only" : "branch",
     parent: nodes.find((n) => n.role === role)?.parent ?? null, brief, level: level as Level | null, rules, owns: d?.owns,
   };
 
@@ -203,7 +205,9 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
   };
 
   /** Cancel, × and Escape all leave through here: the question about an unsaved change goes here. */
-  const leave = () => onClose();
+  const leave = () => {
+    if (!sending.current) onClose(); // while Save is on its way the panel stays, so a refusal is seen
+  };
 
   const playing = seat && mode !== "off" ? ((draft.musician as Instrument | undefined) ?? seat.musician) : null;
   const nameOf = (m: Instrument) => PLAYS.find(([x]) => x === m)?.[1] ?? m;
@@ -217,7 +221,7 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
       <SidePanel title={<span className="mono">{role}</span>} subtitle={d ? [kindName(d.cli), d.job].filter(Boolean).join(": ") : undefined}
         icon={d && playing ? <Musician instrument={playing} state={d.state} role={role} noDot /> : undefined}
         changed={dirty} onClose={leave}
-        footer={<>
+        footer={d && !saved ? undefined : <>
           {error
             ? <p className="ad-note failed" role="alert"><StatusMark state="failed" inLine /> {error}</p>
             : <p className="ad-note">{note}</p>}

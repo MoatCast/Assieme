@@ -45,7 +45,9 @@ function ClearActivity({ onClose }: { onClose: () => void }) {
   );
 }
 
-const sourceKey = (s: ReviewerSource | { kind: "none" }) => (s.kind === "server" ? `server ${s.base}` : s.kind);
+/** A server, or the paired computer, is listed once per model it serves. */
+const sourceKey = (s: ReviewerSource | { kind: "none" }) =>
+  s.kind === "server" ? `server ${s.base} ${s.model}` : s.kind === "paired" ? `paired ${s.model}` : s.kind;
 
 /** Who lists the claims in an agent's last message. Saved by choosing, for this Mac. */
 function ClaimCheck({ reviewer }: { reviewer: Values["reviewer"] }) {
@@ -81,7 +83,11 @@ function ClaimCheck({ reviewer }: { reviewer: Values["reviewer"] }) {
     <>
       <Row title="Check what agents say" sub="A model lists each claim in an agent’s last message, and Assieme checks it against the agent’s steps.">
         <Dropdown size="inline" label="Check what agents say" value={sourceKey(chosen)} onChange={(v) => void choose(v)}
-          options={[...listed.map((s) => ({ value: sourceKey(s), label: sourceText(s, cap)[0] })), { value: "none", label: "Off" }]} />
+          options={[...listed.map((s) => {
+            const [label, detail] = sourceText(s, cap);
+            const twice = listed.filter((x) => sourceText(x, cap)[0] === label).length > 1; // only then is the model needed
+            return { value: sourceKey(s), label, detail: twice ? detail : undefined };
+          }), { value: "none", label: "Off" }]} />
       </Row>
       {error && <p className="set-error">{error}</p>}
     </>

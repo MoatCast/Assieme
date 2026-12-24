@@ -140,6 +140,48 @@ test("another coding agent says before Save that it starts a new conversation, a
   expect(b.agentSetRole).toHaveBeenCalledWith("shop", "planner", { agent: "codex" });
 });
 
+test("a saved change of coding agent that waits shows the new agent, and can be put back", async () => {
+  b.agentTools.mockResolvedValue({ items, notices: [], value: { tools_off: [], tools_new: true }, suggested: [], role_kind: "planner", agent: "codex" });
+  await open(D({ model: null, effort: null, pending: { restart: true, new_conversation: true } })); // still running Claude Code
+  await click("Agent: Codex");
+  await click(/^Claude Code/, "menuitemradio");
+  await click("Save");
+  expect(b.agentSetRole).toHaveBeenCalledWith("shop", "planner", { agent: "claude" });
+});
+
+test("Cancel, × and Escape don’t close while Save is on its way, so a refusal is seen", async () => {
+  let refuse!: (e: Error) => void;
+  b.agentSetRole.mockReturnValue(new Promise((_, no) => { refuse = no; }));
+  const calls = await open(D());
+  await choose(/^Permissions /, "Safe");
+  await click("Save");
+  await click("Cancel");
+  await click("Close");
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(calls.close).not.toHaveBeenCalled();
+  await act(async () => refuse(new Error("not installed: codex")));
+  expect(screen.getByRole("alert")).toHaveTextContent("not installed: codex");
+  await click("Cancel");
+  expect(calls.close).toHaveBeenCalled();
+});
+
+test("instructions can’t be typed over while Improve runs", async () => {
+  b.improveBrief.mockReturnValue(new Promise(() => {}));
+  await open(D());
+  await click("Edit…");
+  const box = screen.getByRole("textbox", { name: "Instructions" });
+  expect(box).not.toHaveAttribute("readonly");
+  await click(/^Improve this brief/);
+  expect(box).toHaveAttribute("readonly");
+});
+
+test("the recommended level comes from the saved one, not the one just picked", async () => {
+  await open(D({ level: "safe" }));
+  await choose(/^Permissions /, "Read only");
+  await choose(/^Permissions /, "Your own rules…");
+  expect(screen.getByRole("radio", { name: /recommended/ })).toHaveAccessibleName(/^Safe/);
+});
+
 test("tools: what is turned off waits for Save", async () => {
   await open(D());
   fireEvent.click(within(screen.getByRole("heading", { name: "Tools" }).closest("section")!).getByRole("button", { name: "Change…" }));
@@ -231,6 +273,9 @@ test("an agent without a saved team shows only Memory and Who messages it", asyn
   await open(outside({ memory: { pct: 40, amber: false } }));
   expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Memory", "Who messages it"]);
   expect(screen.queryByText("Instrument:")).toBeNull();
+  // nothing to change, so no promise that a change will reach it
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(screen.queryByText(/^Changes reach/)).toBeNull();
 });
 
 test("instruments: names on pointing and focus; another agent's is dimmed and can still be chosen", async () => {

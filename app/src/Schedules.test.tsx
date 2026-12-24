@@ -283,6 +283,14 @@ test("without any saved team, Saved team is disabled and says why", async () => 
   expect(screen.getByTitle("You have no saved team yet")).toHaveTextContent("Saved team");
 });
 
+test("before the teams have loaded, Saved team doesn’t say there is none", async () => {
+  b.scheduleList.mockReturnValue(new Promise(() => {}));
+  render(<Schedules onOpen={vi.fn()} />);
+  await flush();
+  await click("New schedule");
+  expect(screen.queryByTitle("You have no saved team yet")).toBeNull();
+});
+
 test("opening the page marks the runs that didn't start as seen, once", async () => {
   vi.useFakeTimers();
   try {

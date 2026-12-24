@@ -198,7 +198,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
             <>
               <Segmented<"one" | "saved"> label="One agent or a saved team" value={teamKind} onChange={setTeamKind}
                 options={[{ value: "one", label: "One agent" },
-                  { value: "saved", disabled: noSaved, label: noSaved ? <span title="You have no saved team yet">Saved team</span> : "Saved team" }]} />
+                  { value: "saved", disabled: noSaved, label: noSaved && teams.length ? <span title="You have no saved team yet">Saved team</span> : "Saved team" }]} />
               {teamKind === "one" ? (
                 <>
                   <div className="team-agent"><Musician instrument={guessSeat(role).musician} state="idle" role={role} noDot /><code>{role}</code></div>

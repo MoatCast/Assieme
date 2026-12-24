@@ -300,6 +300,18 @@ test("Privacy: the saved source shows while the servers are still being asked; a
   expect(claims()).toHaveTextContent("LM Studio on this Mac");
 });
 
+test("Privacy: two models on one server are two choices, and the one clicked is saved", async () => {
+  const other = { ...LM, model: "llama" };
+  b.reviewerSources.mockResolvedValue({ sources: [LM, other] });
+  b.reviewerChoose.mockResolvedValue({ source: other });
+  await open("Privacy");
+  fireEvent.click(claims());
+  source("LM Studio on this Mac qwen · no cost");
+  fireEvent.click(source("LM Studio on this Mac llama · no cost"));
+  await flush();
+  expect(b.reviewerChoose).toHaveBeenCalledWith("", other);
+});
+
 test("Privacy: Delete logs asks, and the ivory key keeps them", async () => {
   b.logsClear.mockResolvedValue({ ok: true });
   await open("Privacy");
