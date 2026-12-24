@@ -318,3 +318,42 @@ fn a_finding_is_not_given_to_a_reader() {
     assert!(add("reviewer", Value::Null).is_ok(), "a written task still goes to it");
     assert!(add("builder", json!(1)).is_ok());
 }
+
+/// The Board writes "Merged at …" by the line of a merge, so no later turn of the card may keep it.
+#[test]
+fn a_reopened_card_no_longer_says_it_was_merged() {
+    let t = testkit::Temp::new();
+    let b = board(&t);
+    let id = noted(&b);
+    tasks::merged("t", "builder", "main", "m1", None);
+    let was = card(&id);
+    b.r#move("t", &id, "doing").unwrap();
+    assert_eq!((&card(&id)["said"], &card(&id)["merge"]), (&json!(""), &Value::Null));
+    b.undo("t", &id).unwrap();
+    assert_eq!((&card(&id)["said"], &card(&id)["merge"]), (&was["said"], &json!("m1")), "the person's Undo");
+    b.r#move("t", &id, "doing").unwrap();
+    b.r#move("t", &id, "done").unwrap();
+    assert_eq!((&card(&id)["status"], &card(&id)["said"]), (&json!("done"), &json!("")), "done by hand");
+
+    // a line the agent wrote stays, also when its card's work was merged
+    b.task_set("t3", &id, "done", "Backoff caps at 6 s", false).unwrap();
+    tasks::merged("t", "builder", "main", "m2", None);
+    b.r#move("t", &id, "doing").unwrap();
+    assert_eq!(card(&id)["said"], "Backoff caps at 6 s");
+}
+
+/// Discarded, done again and merged: the old discard's Undo no longer touches what the merge's Undo needs.
+#[test]
+fn undoing_an_old_discard_leaves_a_later_merge_its_undo() {
+    let t = testkit::Temp::new();
+    let b = board(&t);
+    let id = noted(&b);
+    tasks::discarded("t", "builder", Some("d1"), &[], None);
+    let later = Timestamp::now().as_millisecond() + 5000;
+    assert!(tasks::committed("t", "builder", later, at(later)));
+    tasks::merged("t", "builder", "main", "m1", None);
+    tasks::undiscarded("t", "d1", None);
+    assert_eq!(card(&id)["status"], "done");
+    tasks::unmerged("t", "m1", None);
+    assert_eq!((&card(&id)["status"], &card(&id)["said"]), (&json!("review"), &json!("Committed. Ready to review.")));
+}

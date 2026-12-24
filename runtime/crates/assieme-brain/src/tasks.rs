@@ -254,8 +254,11 @@ pub fn r#move(
             c["said"] = json!(clip(line, MAX_SAID));
         }
         drop_keys(c, &["was", "discard"]); // said again since the merge or discard: an undo no longer moves it
-        if !stays_done {
+        if !stays_done && !c["merge"].is_null() {
             drop_keys(c, &["merge"]); // more work on it, that no merge has yet
+            if said.is_none() && s_of(c, "said").starts_with(MERGED_INTO) {
+                c["said"] = json!("");
+            }
         }
         Ok(c.clone())
     })
@@ -383,12 +386,16 @@ pub fn finishing(team: &str, role: &str, now: Option<Timestamp>) -> Option<Strin
 
 /// Review merged this agent's branch: its cards in Doing and Review are done. `undo` names the merge, also on its cards
 /// that were in Done already.
+/// How the line a merge writes on a card starts; the Board reads "Merged at …" from it.
+const MERGED_INTO: &str = "merged into ";
+
 pub fn merged(team: &str, role: &str, base: &str, undo: &str, now: Option<Timestamp>) {
     fact(team, |c| {
         if c["role"] == role && (c["status"] == "doing" || c["status"] == "review") {
             c["was"] = json!([c["status"], c["said"]]);
-            (c["merge"], c["said"]) = (json!(undo), json!(format!("merged into {base}")));
+            (c["merge"], c["said"]) = (json!(undo), json!(format!("{MERGED_INTO}{base}")));
             c["needs_you"] = json!(false);
+            drop_keys(c, &["discard"]); // `was` is this merge's now
             set_status(c, "done", now);
         } else if c["role"] == role && c["status"] == "done" && c["merge"].is_null() {
             c["merge"] = json!(undo);
