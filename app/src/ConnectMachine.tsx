@@ -259,8 +259,8 @@ export default function ConnectMachine({ onClose, onUse, pollMs = 1000 }: {
     }
     // `why` is what ssh said. Its list names every way in the server offers: the key is the cause only when no password or code is one.
     const person = r === "needs_login" || r === "new_host_key";
-    // what another program said: shown as text, without its own name and with one full stop
-    const said = (result.why ?? "").replace(/^ssh: /, "").trim().replace(/\.+$/, "");
+    // only ssh's own words, which it starts with its name (the other reasons are Assieme's): shown as text, with one full stop
+    const said = result.why?.startsWith("ssh: ") ? result.why.slice(5).trim().replace(/\.+$/, "") : "";
     if (!person) return ends("unreachable", marked("failed", <>{code} couldn’t be reached</>),
       <>
         <p>There was no answer from {result.target.replace(/^ssh:\/\//, "").replace(/^.*@/, "").replace(/:\d+$/, "")}. Check the address, then try again.</p>

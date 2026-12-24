@@ -240,6 +240,9 @@ test.each([
   ["ssh: connect to host 10.0.4.12 port 22: Operation timed out", "SSH’s reason: connect to host 10.0.4.12 port 22: Operation timed out."],
   ["ssh: Could not resolve hostname build-sever: nodename nor servname provided, or not known.",
     "SSH’s reason: Could not resolve hostname build-sever: nodename nor servname provided, or not known."],
+  // Assieme's own words, not ssh's, and a line with no prefix: no paragraph
+  ["no answer within 20 s", null],
+  ["Assieme’s runtime did not answer machine.add within 30 s", null],
   ["", null],
 ])("a machine that can’t be reached says what SSH said (%j)", async (why, line) => {
   render(<ConnectMachine onClose={() => {}} onUse={() => {}} />);
