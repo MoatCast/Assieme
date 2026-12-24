@@ -106,7 +106,7 @@ export const snapshot = () => call<Snapshot>("brain.snapshot");
 export type TeamListing = { name: string; kind: "assieme" | "found"; agents: number } & TeamListingMore;
 /** Fuller rows for `listTeams` (filled in B2; absent from an older service). */
 export type TeamListingMore = { need?: number; host?: string | null; roles?: string[]; asking?: string[];
-  /** Agents with changes to review. */
+  /** Its changes to review, one for each agent with commits main doesn't have. */
   to_review?: number };
 export type FoundAgent = { name: string; cwd: string; group: string };
 export const listTeams = () => call<{ teams: TeamListing[]; found_agents: FoundAgent[] }>("teams.list");
@@ -144,13 +144,14 @@ export async function teamsByMachine(): Promise<{ machines: MachineTeams[] }> {
   };
 }
 export const runFound = (team: string, on: boolean) => call<{ ok: boolean }>("team.run_found", { team, on });
-/** Bring an agent started outside Assieme in: a new agent in its own copy, same task and conversation. */
+/** Bring an agent started outside Assieme in: a new agent in its own copy, same task, conversation and unsaved edits. Its old
+ *  session stops once the new agent runs; `old` says whether it did, and is absent from an older service. */
 export const agentBringIn = (name: string) =>
-  call<{ team: string; role: string; old?: "stopped" | "kept" }>("agent.bring_in", { name }, 180);
+  call<{ team: string; role: string; old?: "stopped" | "kept" }>("agent.bring_in", { name, stop_old: true }, 180);
 /** "Bring notes into Assieme?" (B3): every agent of a team found on this Mac starts again in Assieme, each in its own
- *  copy with the team rules; `stop_old` stops the old agents once the new ones start. */
-export const teamBringIn = (team: string, stop_old: boolean) =>
-  call<{ team: string; agents: number }>("team.bring_in", { team, stop_old }, 180);
+ *  copy with the team rules, and each old session stops once its new agent runs. */
+export const teamBringIn = (team: string) =>
+  call<{ team: string; agents: number }>("team.bring_in", { team, stop_old: true }, 180);
 
 /** Recent folders and git repositories in the home folder (B3), newest first; `last_used` ISO, null when never used
  *  with Assieme. The Ready check, the project menu (4c) and Task (4e). */
@@ -602,7 +603,7 @@ export const agentWork = (team: string, role: string) => call<AgentWork>("agent.
 /** Give a paused agent a hint in the person's words and resume it. `at` is HH:MM. */
 export const agentHint = (team: string, role: string, text: string) => call<Done & { at: string }>("agent.hint", { team, role, text }, 40);
 
-/** Stop one agent: its copy and changes stay, ready to review; its question closes. */
+/** Stop one agent: its copy, changes, conversation and question stay until `teamBringBack` names it. */
 export const agentStop = (team: string, role: string) => call<Done>("agent.stop", { team, role });
 export const agentRestart = (team: string, role: string) => call<Done>("agent.restart", { team, role });
 /** Only what the person changed. */
@@ -1184,6 +1185,9 @@ export const agentDrag = (team: string, role: string) => invoke<void>("agent_dra
 export const agentDrop = (keep: boolean) => invoke<void>("agent_drop", { keep });
 /** Closes the window this page is in. */
 export const windowClose = () => getCurrentWindow().close();
+/** While this listens, ⌘W and the close button only ask: the window stays until `windowDestroy`. */
+export const onWindowClose = (run: () => void) => mine("tauri://close-requested", () => run());
+export const windowDestroy = () => getCurrentWindow().destroy();
 /** True for the team window used last: an assistant's draft opens there only. */
 export const windowIsCurrent = () => invoke<boolean>("window_is_current");
 /** The menu bar or a notification asks a window to show an agent. */

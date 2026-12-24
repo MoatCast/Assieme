@@ -15,10 +15,11 @@ const FakePanel = vi.hoisted(() => ({ team, pane, fixes, onReview, onFullSize, d
   <><MessageWaiting pane={pane} delivery={delivery} />{real.card && <div className="agent-panel"><div className="panel-usage"><div data-card><div className="ui-card-actions"><button type="button">Move remaining work</button></div></div></div><div data-card><button type="button">Next: tester ›</button><div className="ui-card-actions"><button type="button">Behind a flag</button></div></div></div>}<div data-testid="panel-agent" data-fixes={fixes.length}>{pane.role}<div data-terminal tabIndex={-1} data-testid="term" /></div>
     <button type="button" onClick={() => onReview(team, pane.role)}>Review changes</button>
     <button type="button" onClick={() => onFullSize(true)}>Open full size</button></>));
-vi.mock("./Review", () => ({ default: ({ team, role, from, onBack, onMerged }: { team: string; role: string; from: string; onBack: () => void; onMerged: (m: object) => void }) => (
+vi.mock("./Review", () => ({ default: ({ team, role, from, onBack, onMerged, onDiscarded }: { team: string; role: string; from: string; onBack: () => void; onMerged: (m: object) => void; onDiscarded: (t: string) => void }) => (
   <div data-testid="panel-review" data-team={team}>review of {role} from {from}
     <button type="button" onClick={onBack}>back</button>
-    <button type="button" onClick={() => onMerged({ role, base: "main", problem: null, undo: "u1" })}>merge</button></div>) }));
+    <button type="button" onClick={() => onMerged({ role, base: "main", problem: null, undo: "u1" })}>merge</button>
+    <button type="button" onClick={() => onDiscarded("Discarded.")}>discard</button></div>) }));
 vi.mock("./TeamOverview", async (actual) => { const Real = (await actual<typeof import("./TeamOverview")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <div data-testid="panel-overview" /> }; });
 vi.mock("./Terminals", () => ({ default: () => <div data-testid="panel-terminals" /> }));
 vi.mock("./Board", async (actual) => { const Real = (await actual<typeof import("./Board")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <div data-testid="panel-board" /> }; });
@@ -251,6 +252,18 @@ test("the palette's Answers send an open question's option with one Return", asy
   expect(screen.getByTestId("panel-agent").textContent).toBe("planner");
 });
 
+test("the palette says what an agent asks, and names the team to stop without a shortcut", async () => {
+  b.teamMap.mockResolvedValue(ASKING);
+  const onStopTeam = vi.fn();
+  render(<Window team="shop" starting={[]} open={null} onNewTeam={vi.fn()} onNewTask={vi.fn()} onMerged={vi.fn()} onDiscarded={vi.fn()} onStopTeam={onStopTeam} pollMs={100000} />);
+  await flush();
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  expect([...document.querySelectorAll(".palette-asks")].map((e) => e.textContent)).toEqual(["planner asks: Flag or main?", "builder-4 asks: Go?"]);
+  const texts = screen.getAllByRole("option").map((o) => o.textContent);
+  expect(texts).toContain("New team…⌘N");
+  expect(texts).toContain("Stop shop…");
+});
+
 test("⌘⌥1–4 open the views", async () => {
   await show(ASKING);
   fireEvent.keyDown(window, { key: "¡", code: "Digit3", metaKey: true, altKey: true });
@@ -394,11 +407,11 @@ test("Review opens in the panel; Back returns to the agent; a merge closes it", 
   expect(screen.getByTestId("panel-agent").textContent).toContain("tester");
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   fireEvent.click(screen.getByRole("button", { name: "merge" }));
-  expect(props.onMerged).toHaveBeenCalled();
+  expect(props.onMerged).toHaveBeenCalledWith(expect.objectContaining({ role: "tester" }), "shop");
   expect(screen.queryByTestId("panel-review")).toBeNull();
 });
 
-test("no team running: Recent teams with Start again, and the panel offers to start one", async () => {
+test("no team running: a team stopped before the update has only Start fresh, and the panel offers to start one", async () => {
   b.reviewWaiting.mockResolvedValue([{ team: "website", project: "/w", role: "docs-writer", branch: "b", ahead: 2 }]);
   b.recentTeams.mockResolvedValue({ teams: [{ name: "shop", project: "/p", task: null, stopped_at: "12:40", minutes: 192, tasks_done: 3 }] });
   b.teamStartAgain.mockResolvedValue({ team: "shop" });
@@ -406,8 +419,10 @@ test("no team running: Recent teams with Start again, and the panel offers to st
   expect(screen.queryByRole("button", { name: /Team overview/ })).toBeNull(); // no views without a team
   expect(screen.getByText("Recent teams")).toBeInTheDocument();
   expect(screen.getByText("Stopped at 12:40 with 3 tasks done.")).toBeInTheDocument();
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again ›" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start fresh" })); });
   expect(b.teamStartAgain).toHaveBeenCalledWith("shop");
+  expect(screen.queryByRole("button", { name: "Bring back" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "More for shop" })).toBeNull();
   expect(screen.getByRole("heading", { name: "Start a team" })).toBeInTheDocument();
   expect(screen.getByText(/fixes\s+problems on its own while they work\.$/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "New team" }));
@@ -547,36 +562,73 @@ test("without a team, one just started is opening, not an empty window", async (
   expect(screen.queryByText("Opening shop…")).toBeNull();
 });
 
-test("Recent teams: Clear history asks first; Keep the list keeps it, Clear history empties it", async () => {
+test("Recent teams: Clear recent teams asks first; Keep the list keeps it, Clear recent teams empties it", async () => {
   b.recentTeams.mockResolvedValue({ teams: [{ name: "shop", project: "/p", task: null, stopped_at: "12:40", minutes: 5, tasks_done: 1 },
     { name: "docs", project: "/d", task: null, stopped_at: "09:10 on 28 Nov", minutes: 5, tasks_done: 0 }] });
   b.clearRecentTeams.mockResolvedValue({ teams: [] });
   await show(MAP(), null);
-  fireEvent.click(screen.getByRole("button", { name: "Clear history" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear recent teams" }));
   screen.getByText("The 2 teams leave this list. Their copies, branches and changes to review stay.");
   fireEvent.click(screen.getByRole("button", { name: "Keep the list" }));
   expect(b.clearRecentTeams).not.toHaveBeenCalled();
   expect(screen.getByText("Stopped at 09:10 on 28 Nov.")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Clear history" }));
-  await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear history" })); });
+  fireEvent.click(screen.getByRole("button", { name: "Clear recent teams" }));
+  await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear recent teams" })); });
   expect(b.clearRecentTeams).toHaveBeenCalled();
   expect(screen.queryByText("Recent teams")).toBeNull();
 });
 
-test("Recent teams: a Start again that fails says why", async () => {
+test("Recent teams: a Start fresh that fails says why", async () => {
   b.recentTeams.mockResolvedValue({ teams: [{ name: "shop", project: "/p", task: null, stopped_at: "12:40", minutes: 5, tasks_done: 1 }] });
   b.teamStartAgain.mockRejectedValue(new Error("Not available yet."));
   await show(MAP(), null);
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again ›" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start fresh" })); });
   expect(screen.getByRole("alert").textContent).toBe("Not available yet.");
   expect(screen.getByText("Stopped at 12:40 with 1 task done.")).toBeInTheDocument();
 });
 
-test("a stopped team's Start again that fails shows why in the panel", async () => {
+test("a stopped team's Start fresh that fails shows why in the panel", async () => {
   await show(MAP({ stopped: true, panes: [pane("a", { state: "exited" })], run: { minutes: 5, fixed: 0, tasks_done: 0, stopped_at: "12:40" } }));
   b.teamStartAgain.mockRejectedValue(new Error("The project folder was moved."));
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start fresh" })); });
   expect(screen.getByRole("alert").textContent).toBe("The project folder was moved.");
+});
+
+const RECENT = (over: object) => ({ name: "shop", project: "/p", task: null, stopped_at: "14:40", minutes: 5, tasks_done: 1, bring_back: true, ...over });
+test("Recent teams: Bring back returns a team, Start fresh is in its menu, and its row says what waits and what was fixed", async () => {
+  b.recentTeams.mockResolvedValue({ teams: [RECENT({ asks: ["planner"], fixed: 2 }), RECENT({ name: "docs", asks: ["a", "b"], fixed: 1 }), RECENT({ name: "api" })] });
+  b.teamBringBack.mockResolvedValue({ team: "shop" });
+  b.teamStartAgain.mockResolvedValue({ team: "shop" });
+  const { props, rerender } = await show(MAP(), null);
+  const onCutOffStarted = vi.fn();
+  rerender(<Window {...props} onCutOffStarted={onCutOffStarted} />);
+  const rows = () => [...document.querySelectorAll<HTMLElement>(".recent-team")];
+  expect(rows()[0].textContent).toContain("Stopped at 14:40 with 1 task done.planner will ask its question againAAssieme fixed 2 problems");
+  expect(rows()[1].textContent).toContain("a and b will ask their questions againAAssieme fixed 1 problem");
+  expect(rows()[2].textContent).not.toMatch(/again|fixed/);
+  await act(async () => { fireEvent.click(within(rows()[0]).getByRole("button", { name: "Bring back" })); });
+  expect(b.teamBringBack).toHaveBeenCalledExactlyOnceWith("shop");
+  expect(onCutOffStarted).toHaveBeenCalledExactlyOnceWith("shop");
+  fireEvent.click(screen.getByRole("button", { name: "More for shop" }));
+  expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Bring back Agents return to their conversations and edits", "Start fresh The same team and task, with new conversations"]);
+  await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Start fresh/ })); });
+  expect(b.teamStartAgain).toHaveBeenCalledExactlyOnceWith("shop");
+  // a team that starts is no longer a recent one
+  rerender(<Window {...props} starting={[{ team: "shop", project: "/p", roles: [], error: null, done: false }]} />);
+  expect(rows().map((r) => r.querySelector("code")!.textContent)).toEqual(["docs", "api"]);
+});
+
+test("a stopped team that can return: Bring back is the key, Start fresh is in ···", async () => {
+  await show(MAP({ stopped: true, panes: [pane("a", { state: "exited", can_return: true }), pane("b", { state: "exited" })], run: { minutes: 5, fixed: 0, tasks_done: 0, stopped_at: "12:40" } }));
+  b.teamBringBack.mockResolvedValue({ team: "shop" });
+  b.teamStartAgain.mockResolvedValue({ team: "shop" });
+  expect(screen.queryByRole("button", { name: "Start fresh" })).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Bring back" })); });
+  expect(b.teamBringBack).toHaveBeenCalledExactlyOnceWith("shop");
+  expect(b.teamStartAgain).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "More for shop" }));
+  await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Start fresh/ })); });
+  expect(b.teamStartAgain).toHaveBeenCalledExactlyOnceWith("shop");
 });
 
 test("a stopped team: the panel says when it stopped, and its run once", async () => {
@@ -585,7 +637,7 @@ test("a stopped team: the panel says when it stopped, and its run once", async (
   expect(screen.getByText("Ran 3 h 12 min · Assieme fixed 4 problems · 3 tasks done")).toBeInTheDocument();
   expect(screen.getByText("All 2 agents stopped at 12:40.")).toBeInTheDocument();
   b.teamStartAgain.mockResolvedValue({ team: "shop" });
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start fresh" })); });
   expect(b.teamStartAgain).toHaveBeenCalledWith("shop");
   fireEvent.click(screen.getByRole("button", { name: "Open Activity" }));
   expect(screen.getByTestId("panel-activity")).toBeInTheDocument();
@@ -819,6 +871,7 @@ test("a whole team that didn't start: the card says why, Choose the folder… se
   b.pickFolder.mockResolvedValue("/Users/me/code/checkout");
   b.teamSetProject.mockResolvedValue({ team: "shop" });
   b.teamStartAgain.mockResolvedValue({ team: "shop" });
+  b.teamTask.mockResolvedValue({ task: "Find security problems in the sign-in code" });
   render(<Window team="shop" starting={[start]} open={null} onNewTeam={vi.fn()} onNewTask={vi.fn()} onMerged={vi.fn()} onDiscarded={vi.fn()} pollMs={100000} />);
   await flush();
   expect(screen.getAllByText("Not started")).toHaveLength(2); // the group, and the overview view's count
@@ -828,6 +881,11 @@ test("a whole team that didn't start: the card says why, Choose the folder… se
   expect(within(card).getByText("The project folder isn’t there.")).toBeInTheDocument();
   expect(within(card).getByText(/^~\/code\/checkout-service was moved, renamed/)).toBeInTheDocument();
   expect(screen.getByRole("list", { name: "What Assieme did" }).querySelectorAll(".ui-mark")).toHaveLength(3);
+  expect(screen.getByRole("heading", { level: 2, name: "Find security problems in the sign-in code" })).toBeInTheDocument();
+  expect(screen.getByText("2 agents, not started")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "+ New instruction" })).toBeDisabled();
+  expect(screen.getByRole("heading", { name: "What Assieme did" })).toBeInTheDocument();
+  expect([...screen.getByRole("list", { name: "What Assieme did" }).querySelectorAll("time")].map((t) => t.textContent)).toEqual(["14:30", "14:30", "14:30"]);
   expect(within(card).getByRole("button", { name: "Choose the folder…" }).className).toContain("primary");
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Choose the folder…" })); });
   expect(b.teamSetProject).toHaveBeenCalledWith("shop", "/Users/me/code/checkout");
@@ -875,11 +933,26 @@ test("a finished team: findings in the list and in Team overview's count, and it
   expect(viewCount("Board")).toBe("No open tasks");
 });
 
-test("without open findings Team overview's count stays the fixes, and a running team keeps its task", async () => {
+test("without open findings Team overview's count is the fixes, and the team's own task never counts on the Board", async () => {
   b.findingsList.mockResolvedValue({ findings: [], files_changed: false });
   await show(MAP({ ...FINISHED, panes: [pane("builder"), pane("reviewer", { state: "idle" })] }));
   expect(viewCount("Team overview")).toBe("2 fixed today");
-  expect(viewCount("Board")).toBe("1 open task");
+  expect(viewCount("Board")).toBe("No open tasks");
+});
+
+test("with only closed findings and no fixes, Team overview has no count: findings were reported", async () => {
+  b.findingsList.mockResolvedValue({ findings: [{ ...FOUR[0], state: "fixed" }], files_changed: false });
+  await show(QUIET);
+  expect(viewCount("Team overview")).toBe("");
+});
+
+test("the counts beside the views before there is anything to count, and once the team has finished", async () => {
+  b.findingsList.mockResolvedValue({ findings: [], files_changed: false });
+  const asking = await show(MAP({ panes: [pane("planner", { state: "asking", since_s: 60, fix: Q("Go?") }), pane("builder")], open_tasks: 3, own_task_open: true }));
+  expect(["Team overview", "All terminals", "Board"].map(viewCount)).toEqual(["No findings yet", "2 running", "2 open tasks"]);
+  asking.unmount();
+  await show(FINISHED);
+  expect(viewCount("All terminals")).toBe("2 open");
 });
 
 test("a team at work again after its task is done has no open tasks, not none yet", async () => {
@@ -1020,14 +1093,14 @@ test("a finished agent's View findings opens Findings", async () => {
   expect(screen.getByRole("heading", { level: 2, name: "4 findings" })).toBeInTheDocument();
 });
 
-test("a team at work: Team overview's count is its open findings, unless Assieme fixed problems today", async () => {
+test("a team at work: Team overview's count is its open findings, also when Assieme fixed problems today", async () => {
   b.findingsList.mockResolvedValue({ findings: FOUR, files_changed: false });
   const panes = [pane("builder"), pane("reviewer", { state: "idle" })];
   const { unmount } = await show(MAP({ panes }));
   expect(viewCount("Team overview")).toBe("4 findings");
   unmount();
   await show(MAP({ panes, fixes_today: { fixed: 2, checking: 0 } }));
-  expect(viewCount("Team overview")).toBe("2 fixed today");
+  expect(viewCount("Team overview")).toBe("4 findings");
 });
 
 test("a team whose data can't be read says why instead of opening without end", async () => {
@@ -1038,17 +1111,17 @@ test("a team whose data can't be read says why instead of opening without end", 
   expect(screen.queryByText("Opening shop…")).toBeNull();
 });
 
-test("a stopped team's Start again says Starting… and can't be pressed twice", async () => {
+test("a stopped team's Start fresh says Starting… and can't be pressed twice", async () => {
   await show(MAP({ stopped: true, panes: [pane("a", { state: "exited" })], run: { minutes: 5, fixed: 0, tasks_done: 0, stopped_at: "12:40" } }));
   let started: (v: unknown) => void = () => {};
   b.teamStartAgain.mockReturnValue(new Promise((r) => { started = r; }));
-  fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start fresh" }));
   const key = screen.getByRole("button", { name: "Starting…" });
   expect(key).toBeDisabled();
   fireEvent.click(key);
   expect(b.teamStartAgain).toHaveBeenCalledTimes(1);
   await act(async () => started({ team: "shop" }));
-  expect(screen.getByRole("button", { name: "Start again" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Start fresh" })).toBeEnabled();
 });
 
 test("an agent that didn't come back and has no terminal still has its row and its card", async () => {
@@ -1104,4 +1177,106 @@ test("an answer given on Team overview shows as sent, with Undo, in the agent's 
   await flush();
   expect(document.querySelector(".overview-card")).toBeNull(); // and the other way round
   expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+});
+
+/** Three finished agents whose work waits, with the real agent panel, so the merge order can be read. */
+const waitsFor = (...roles: string[]) => roles.map((role) => ({ team: "shop", project: "/p", role, branch: role, ahead: 1,
+  tests: { state: role === "docs" ? "bad" : "ok", failed: role === "docs" ? 2 : 0 } }));
+async function queueOf(...roles: string[]) {
+  real.on = true;
+  b.reviewWaiting.mockResolvedValue(waitsFor(...roles));
+  b.agentWork.mockResolvedValue({ task: null, part: null, summary: null, finished_at: "14:24" });
+  b.getSettings.mockResolvedValue({ fixes: {} });
+  b.teamTask.mockResolvedValue({ task: null });
+  b.teamTimeline.mockResolvedValue({ roles: [], handovers: [] });
+  const shown = await show(MAP({ panes: ["tester", "docs", "api"].map((r) => pane(r, { state: "idle" })) }));
+  fireEvent.click(screen.getByRole("button", { name: "Review in order ›" }));
+  await flush();
+  return shown;
+}
+const queueRows = () => [...document.querySelectorAll(".queue-one, .queue-set .queue-role")].map((e) => e.textContent);
+const inPanel = () => document.querySelector(".queue-role[aria-current], [aria-current='step']")?.textContent;
+
+test("the merge order keeps what Next left for later, with its failed tests, and what was merged", async () => {
+  const { rerender, props } = await queueOf("tester", "docs", "api");
+  const at = async (role: string) => { while (!inPanel()?.includes(role)) { fireEvent.click(screen.getByRole("button", { name: "Next ›" })); await flush(); } };
+  await at("docs");
+  fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
+  await flush();
+  expect(queueRows().find((r) => r!.includes("docs"))).toContain("Left for later: 2 tests failed");
+  // the one now open is merged from its review: it stays in the order, with the time
+  const open = inPanel()!.includes("api") ? "api" : "tester";
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  await flush();
+  b.reviewWaiting.mockResolvedValue(waitsFor(...["tester", "docs", "api"].filter((r) => r !== open)));
+  fireEvent.click(screen.getByRole("button", { name: "merge" }));
+  await flush();
+  rerender(<Window {...props} pollMs={100001} />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: /^docs,/ }));
+  await flush();
+  expect(queueRows().find((r) => r!.includes(open))).toMatch(/Merged at \d\d:\d\d/);
+  // undone: it waits again, in its place, with no word about the merge
+  b.reviewWaiting.mockResolvedValue(waitsFor("tester", "docs", "api"));
+  rerender(<Window {...props} pollMs={100002} undone={{ team: "shop", role: open, nonce: 1 }} />);
+  await flush();
+  expect(queueRows().join()).not.toContain("Merged at");
+  expect(queueRows().some((r) => r!.includes(open))).toBe(true);
+});
+
+test("a change left for later leaves the merge order once it no longer waits, as when it was merged elsewhere", async () => {
+  const { rerender, props } = await queueOf("tester", "docs", "api");
+  const passed = ["tester", "docs", "api"].find((r) => inPanel()!.includes(r))!;
+  fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
+  await flush();
+  expect(queueRows().find((r) => r!.includes(passed))).toContain("Left for later");
+  b.reviewWaiting.mockResolvedValue(waitsFor(...["tester", "docs", "api"].filter((r) => r !== passed)));
+  rerender(<Window {...props} pollMs={100001} />);
+  await flush();
+  expect(queueRows().some((r) => r!.includes(passed))).toBe(false);
+});
+
+/** What a key does, to run after its screen has gone: an answer that comes late. */
+const later = (key: HTMLElement) => (Object.entries(key).find(([k]) => k.startsWith("__reactProps"))![1] as { onClick: () => void }).onClick;
+
+test("a merge that answers after the person opened another agent leaves that agent open", async () => {
+  b.reviewWaiting.mockResolvedValue(["tester", "docs"].map((role) => ({ team: "shop", project: "/p", role, branch: role, ahead: 1 }))); // docs is next in the order
+  const { props } = await show(MAP({ panes: [pane("tester", { state: "idle" }), pane("docs", { state: "idle" }), pane("api")] }));
+  fireEvent.click(screen.getByRole("button", { name: /^tester,/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const late = later(screen.getByRole("button", { name: "merge" }));
+  fireEvent.click(screen.getByRole("button", { name: /^api,/ }));
+  expect(screen.getByTestId("panel-agent").textContent).toBe("api");
+  act(late);
+  expect(props.onMerged).toHaveBeenCalledWith(expect.objectContaining({ role: "tester" }), "shop");
+  expect(screen.getByTestId("panel-agent").textContent).toBe("api");
+});
+
+test("another team's undo leaves what is open here", async () => {
+  const { rerender, props } = await show(QUIET);
+  fireEvent.click(screen.getByRole("button", { name: /^builder-1,/ }));
+  rerender(<Window {...props} undone={{ team: "docs-site", role: "tester", nonce: 1 }} />);
+  await flush();
+  expect(screen.getByTestId("panel-agent").textContent).toBe("builder-1");
+});
+
+test("with no team shown, an undo or a discard that answers late leaves the review opened since", async () => {
+  b.recentTeams.mockResolvedValue({ teams: [] });
+  b.reviewWaiting.mockResolvedValue([{ team: "old", project: "/p", role: "tester", branch: "b", ahead: 1 }, { team: "old", project: "/p", role: "docs", branch: "c", ahead: 2 }]);
+  const props = { team: null, starting: [], open: null, onNewTeam: vi.fn(), onNewTask: vi.fn(), onMerged: vi.fn(), onDiscarded: vi.fn(), pollMs: 100000 };
+  const { rerender } = render(<Window {...props} />);
+  await flush();
+  fireEvent.click(screen.getAllByRole("button", { name: "Review ›" })[0]);
+  await flush();
+  const discard = later(screen.getByRole("button", { name: "discard" }));
+  fireEvent.click(screen.getByRole("button", { name: "back" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Review ›" })[1]);
+  await flush();
+  expect(screen.getByTestId("panel-review").textContent).toContain("review of docs");
+  act(discard);
+  expect(props.onDiscarded).toHaveBeenCalledWith("Discarded.", undefined, "old");
+  expect(screen.getByTestId("panel-review").textContent).toContain("review of docs");
+  rerender(<Window {...props} undone={{ team: "old", role: "tester", nonce: 1 }} />);
+  await flush();
+  expect(screen.getByTestId("panel-review").textContent).toContain("review of docs");
 });

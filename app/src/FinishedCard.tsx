@@ -48,7 +48,9 @@ const besides = (c?: ClaimCheck | null) => (c?.state === "matches" && !c.covers 
 
 /** A change this window merged ("Merged at 14:31") or passed over ("Left for later: 2 tests failed"). */
 export type Past = { role: string; text: string };
-export type ReviewQueue = { order: Step[]; past?: Past[]; onSelect: (role: string) => void };
+export type ReviewQueue = { order: Step[]; past?: Past[]; onSelect: (role: string) => void;
+  /** Next was pressed over a change that still waits: it is left for later. */
+  onPass?: (role: string) => void };
 
 /** Every change in the queue: the past ones first, then what still waits. */
 const queued = ({ order, past = [] }: ReviewQueue) =>
@@ -56,7 +58,7 @@ const queued = ({ order, past = [] }: ReviewQueue) =>
 
 /** The merge-order queue over the card: where this change stands, and the order with the overlapping changes together. */
 function Queue({ role, queue }: { role: string; queue: ReviewQueue }) {
-  const { order, past = [], onSelect } = queue;
+  const { order, past = [], onSelect, onPass } = queue;
   const flat = queued(queue);
   const i = flat.indexOf(role);
   const waits = (r: string) => order.some((s) => s.roles.includes(r)); // a merged one has no review to open
@@ -78,7 +80,7 @@ function Queue({ role, queue }: { role: string; queue: ReviewQueue }) {
       <div className="queue-nav">
         <TextAction className="queue-step" disabled={!before} onClick={() => before && onSelect(before)}>‹ Previous</TextAction>
         <strong>Review {i + 1} of {flat.length} in merge order</strong>
-        <TextAction className="queue-step" disabled={!after} onClick={() => after && onSelect(after)}>Next ›</TextAction>
+        <TextAction className="queue-step" disabled={!after} onClick={() => { if (!after) return; if (waits(role)) onPass?.(role); onSelect(after); }}>Next ›</TextAction>
       </div>
       <div className="queue-order">
         <div className="queue-label">Merge order</div>

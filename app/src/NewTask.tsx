@@ -86,10 +86,12 @@ function NoteCount({ length }: { length: number }) {
 export type Draft = { title: string; notes: string; finding?: number; by?: string; confirmedBy?: string | null };
 
 /** The New task panel. Paper "Board: new task"; filled in from findings, "Findings: new task(s)" on "Main window". */
-export default function NewTask({ team, drafts, onClose, onAddAgent }: {
+export default function NewTask({ team, drafts, picked: joining, onClose, onAddAgent }: {
   team: string;
   /** One card each, filled in from findings; without them the panel starts empty. */
   drafts?: TaskDraft[] | Draft[];
+  /** The agent just added for these cards: they go to it, also before its terminal is listed. */
+  picked?: string;
   /** `note`: what the person should know, such as when a held message arrives. */
   onClose: (added: boolean, note?: string) => void;
   /** With the cards as the person left them, so they can come back once the agent is added. */
@@ -116,10 +118,11 @@ export default function NewTask({ team, drafts, onClose, onAddAgent }: {
   const pane = (role: string) => running.find((p) => p.role === role);
 
   // Until the person picks: the agent that found them all, if it can edit.
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(joining ?? null);
   const finder = items[0].by;
   const found = finder && items.every((i) => i.by === finder) && pane(finder) && pane(finder)!.edits !== false ? finder : "";
-  const role = picked === null ? found : panes && !pane(picked) ? "" : picked;
+  const coming = joining && !pane(joining) ? joining : null; // it starts, or has just been added
+  const role = picked === null ? found : (panes && !pane(picked) && picked !== coming) || (filled && pane(picked)?.edits === false) ? "" : picked;
 
   // The notes of one task, or the line added to each of several. It asks whoever confirmed them all for a check, unless
   // that agent gets the work or can't be asked; once the person types, the words are theirs.
@@ -217,10 +220,10 @@ export default function NewTask({ team, drafts, onClose, onAddAgent }: {
         ) : <TitleField key={items[0].finding ?? "new"} ref={first} title={items[0].title} setTitle={(t) => setTitle(0, t)} setNote={spill(0)} />}
         <div className="board-field">
           <span>{several ? "Give them to" : "Give it to"}</span>
-          <GiveTo label={several ? "Give them to" : "Give it to"} roles={running.map((p) => p.role)} role={role} onChange={setPicked}
+          <GiveTo label={several ? "Give them to" : "Give it to"} roles={[...running.map((p) => p.role), ...(coming ? [coming] : [])]} role={role} onChange={setPicked}
             reads={running.filter((p) => p.edits === false).map((p) => p.role)} finding={filled}
             states={map ? agentStates(team, running, helpedRoles(map), waiting) : {}} />
-          {running.length > 0 && running.every((p) => p.edits === false) && (
+          {running.length > 0 && !coming && running.every((p) => p.edits === false) && (
             <div className="new-task-no-editor">
               <span>No agent in this team can edit files.</span>
               {/* edited notes keep what they say: the check is not asked for a second time when they come back */}

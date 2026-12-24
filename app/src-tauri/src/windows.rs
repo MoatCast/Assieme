@@ -519,6 +519,16 @@ pub fn window_event<R: Runtime>(w: &Window<R>, event: &WindowEvent) {
     let windows = w.state::<Windows>();
     match event {
         WindowEvent::CloseRequested { api, .. } => {
+            // an agent's own window may ask about unsaved changes and stay: it leaves the list when it is destroyed
+            let own = windows
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| e.label == label && is_agent(e));
+            if own {
+                return;
+            }
             if !close(&mut windows.0.lock().unwrap(), &label) {
                 api.prevent_close();
                 let _ = w.hide();

@@ -319,3 +319,16 @@ test("a builder at Trusted turned reviewer is left neither Trusted nor Safe", as
   await chooseIn(/^Role /, "Reviewer");
   expect(await sent()).toBe("read-only");
 });
+
+test("closing says which agents were added, so what opened it can choose them", async () => {
+  const close = await open();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(close).toHaveBeenLastCalledWith([]);
+  fireEvent.click(screen.getByRole("button", { name: "One more" }));
+  b.addAgentWith.mockResolvedValueOnce({ team: "shop" }).mockRejectedValueOnce(new Error("No room."));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add 2 agents" })); });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(close).toHaveBeenLastCalledWith(["builder-4"]);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add agent" })); });
+  expect(close).toHaveBeenLastCalledWith(["builder-4", "builder-5"]);
+});

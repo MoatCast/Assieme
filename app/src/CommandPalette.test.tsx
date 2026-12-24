@@ -58,3 +58,20 @@ test("a search that matches no agent or action says so", () => {
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "stop" } });
   expect(screen.getByRole("status").textContent).toBe("No agent or action matches “stop”.");
 });
+
+test("an agent's question stands once above its answers, also when only some of them are left", () => {
+  const run = vi.fn();
+  const of = (who: string, asks: string, labels: string[]) => labels.map((l, i) => ({ label: `\`${who}\`: ${i + 1} ${l}`, asks: `\`${who}\` asks: ${asks}`, run }));
+  render(<CommandPalette agents={[]} actions={[]} onAgent={vi.fn()} onClose={vi.fn()}
+    answers={[...of("planner", "Flag or main?", ["Behind a flag", "Straight to main"]), ...of("builder-4", "Go on?", ["Yes"])]} />);
+  const asks = () => [...document.querySelectorAll(".palette-asks")].map((e) => e.textContent);
+  expect(asks()).toEqual(["planner asks: Flag or main?", "builder-4 asks: Go on?"]);
+  expect(document.querySelector(".palette-asks")).toHaveAttribute("role", "presentation");
+  expect(screen.getAllByRole("option")).toHaveLength(3);
+  const box = screen.getByRole("combobox");
+  fireEvent.change(box, { target: { value: "straight" } });
+  expect(asks()).toEqual(["planner asks: Flag or main?"]);
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["planner: 2 Straight to main"]);
+  fireEvent.change(box, { target: { value: "flag or main" } }); // the question itself is found too
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+});

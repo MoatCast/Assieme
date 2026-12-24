@@ -1,11 +1,11 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import { button, flush } from "./test/helpers";
-import { clashText, MergeFailed, UndoClashSheet, undoneText, useMerge } from "./useMerge";
+import { clashText, MergeFailed, onLateRefusal, UndoClashSheet, undoneText, useMerge } from "./useMerge";
 
 const onMerged = vi.fn();
 const onAsked = vi.fn();
@@ -368,4 +368,54 @@ test("undoneText names the edits an undo kept", () => {
   expect(undoneText("tester")).toBe("Undone. `tester`’s work is back, ready to review.");
   expect(undoneText("tester", ["retry.py"])).toBe("Undone. `tester`’s work is back, ready to review. Your edits in `retry.py` are kept.");
   expect(undoneText("tester", ["a", "b", "c", "d"])).toBe("Undone. `tester`’s work is back, ready to review. Your edits in 4 files are kept.");
+});
+
+test("a merge refused after its screen has gone is told to the window, without git's output", async () => {
+  const told = vi.fn();
+  const off = onLateRefusal(told);
+  let no = (_: string) => {};
+  b.reviewMerge.mockReturnValue(new Promise((_, bad) => { no = bad; }));
+  const { unmount } = render(<Host role="tester" base="main" />);
+  await click("Start");
+  unmount();
+  no("main has moved on since you opened this review.");
+  await flush();
+  expect(told).toHaveBeenCalledExactlyOnceWith("`tester` was not merged. main has moved on since you opened this review.");
+  expect(onProblem).not.toHaveBeenCalledWith(expect.stringContaining("moved on"));
+  off();
+});
+
+test("a merge the person stopped before leaving its screen isn't told to the window, unless a check changed files", async () => {
+  const told = vi.fn();
+  const off = onLateRefusal(told);
+  for (const [end, times] of [["", 0], [" Changed: retry.py.", 1]] as const) {
+    vi.useFakeTimers();
+    const m = await committing("main", { step: "checks", seconds: 5 });
+    b.reviewMergeStop.mockResolvedValue({ changed: [] });
+    await click("Stop, don’t merge");
+    cleanup();
+    await m.no(`The merge was stopped before your edits were committed.${end}`);
+    expect(told).toHaveBeenCalledTimes(times);
+  }
+  off();
+});
+
+test("edits or clashes found after the screen has gone: the window hears why there was no merge", async () => {
+  const told = vi.fn();
+  const off = onLateRefusal(told);
+  for (const [found, why] of [
+    [{ files: ["retry.py", "config.py"], ignored: [], clashes: [] }, "`tester` was not merged. Your edits in `retry.py` and `config.py` aren’t saved to git yet."],
+    [{ files: ["retry.py"], ignored: [], clashes: [{ file: "retry.py", lines: [[41, 48]] }] }, "`tester` was not merged. You and `tester` changed the same lines."],
+  ] as const) {
+    let answer = (_: object) => {};
+    b.reviewFolderEdits.mockReturnValue(new Promise((ok) => { answer = ok; }));
+    const { unmount } = render(<Host role="tester" base="main" />);
+    await click("Start");
+    unmount();
+    answer(found);
+    await flush();
+    expect(told).toHaveBeenLastCalledWith(why);
+  }
+  expect(b.reviewMerge).not.toHaveBeenCalled();
+  off();
 });

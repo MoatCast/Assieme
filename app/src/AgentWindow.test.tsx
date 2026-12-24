@@ -5,7 +5,7 @@ import { MAP, Q, pane, starting, waitingFor } from "./test/fixtures/window";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
-type Props = { team: string; pane: Pane; alone?: boolean; failed: { reason: string; at: string | null } | null; waitsFor?: unknown; done?: boolean; queue?: unknown; mark?: { on: boolean; toggle: () => void }; onReview: (t: string, r: string) => void };
+type Props = { team: string; pane: Pane; alone?: boolean; failed: { reason: string; at: string | null } | null; waitsFor?: unknown; done?: boolean; queue?: unknown; mark?: { on: boolean; toggle: () => void }; onReview: (t: string, r: string) => void; onNotice?: (n: React.ReactNode) => void };
 const seen = vi.hoisted(() => ({ props: null as Props | null }));
 vi.mock("./AgentPanel", () => ({ default: (p: Props) => {
   seen.props = p;
@@ -123,4 +123,11 @@ test("a team whose machine is away says so above the agent, as in its team's win
   fireEvent.click(screen.getByRole("button", { name: "Try now" }));
   await flush();
   expect(b.teamMap).toHaveBeenCalledTimes(2); // read again at once
+});
+
+test("what an agent's card leaves to say shows in this window too", async () => {
+  b.teamMap.mockResolvedValue(MAP({ team: "checkout-service", panes: [pane("planner")] }));
+  await open();
+  act(() => seen.props!.onNotice!(<p>Its old session may still run</p>));
+  expect(screen.getByText("Its old session may still run")).toBeInTheDocument();
 });

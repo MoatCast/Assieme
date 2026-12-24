@@ -40,5 +40,3 @@
 .cut-off .cut-off-error { color: var(--color-needs-you-text); }
 .cut-off .cut-off-said { color: var(--color-text-soft); }
 .cut-off-said:empty { position: absolute; } /* stays for VoiceOver, takes no gap */
-
-.cut-off-note { margin: 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }

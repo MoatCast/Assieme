@@ -4,6 +4,8 @@ import type { Snapshot } from "./bridge";
 import { b } from "./test/bridgeMock";
 
 const snap = vi.hoisted(() => ({ current: null as Snapshot | null, report: null as ((s: Snapshot) => void) | null }));
+const leave = vi.hoisted(() => ({ hold: false, held: null as (() => void) | null, to: null as object | null })); // the question has its own tests
+vi.mock("./AgentDetail", () => ({ leaveDetails: (to: object, go: () => void) => { leave.to = to; if (leave.hold) leave.held = go; else go(); } }));
 vi.mock("./FirstRun", async () => {
   const { useEffect } = await import("react");
   return {
@@ -19,7 +21,7 @@ vi.mock("./FirstRun", async () => {
 vi.mock("./Window", () => ({
   default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onAddTasks, onOtherApps, onHelp, onMerged, onDiscarded }: {
     team: string | null; opening: string | null; cutOff: { team: string }[]; onCutOffStarted: (t: string) => void; open: { role: string | null; view: string | null } | null; boardKey: number;
-    onNewTeam: () => void; onNewTask: () => void; onAddTasks: (d: object[]) => void; onOtherApps: () => void; onHelp?: () => void; onMerged: (m: object) => void; onDiscarded: (t: string, r?: object) => void;
+    onNewTeam: () => void; onNewTask: () => void; onAddTasks: (d: object[]) => void; onOtherApps: () => void; onHelp?: () => void; onMerged: (m: object, of: string) => void; onDiscarded: (t: string, r: object | undefined, of: string) => void;
   }) => (
     <div>
       <span>window for {team ?? "none"}</span>{opening && <span>opening {opening}</span>}<span>read {boardKey}</span>{open?.role && <span>selected {open.role}</span>}
@@ -30,11 +32,12 @@ vi.mock("./Window", () => ({
       <button type="button" onClick={onOtherApps}>other apps</button>
       <button type="button" onClick={onHelp}>help getting started</button>
       <button type="button" onClick={() => onAddTasks([{ finding: 1, title: "Fix: sign-in", notes: "", by: "b", confirmedBy: null }])}>add finding task</button>
-      <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: null, undo: "u1", undo_until: new Date(new Date().setHours(38, 32, 0, 0)).toISOString() })}>merge</button>
-      <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: "Couldn't clean up its copy: locked", undo: "u2" })}>merge, archive fails</button>
-      <button type="button" onClick={() => onMerged({ role: "tester", base: "main", problem: null, undo: "u3", committed: ["retry.py"] })}>merge, edits committed</button>
-      <button type="button" onClick={() => onDiscarded("Discarded builder-1's work.")}>discard</button>
-      <button type="button" onClick={() => onDiscarded("Discarded builder-1’s work. Undo stays in Activity until tomorrow, 14:32.", { role: "builder-1", problem: null, undo: "a7" })}>discard, undo kept</button>
+      <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: null, undo: "u1", undo_until: new Date(new Date().setHours(38, 32, 0, 0)).toISOString() }, team ?? "")}>merge</button>
+      <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: "Couldn't clean up its copy: locked", undo: "u2" }, team ?? "")}>merge, archive fails</button>
+      <button type="button" onClick={() => onMerged({ role: "tester", base: "main", problem: null, undo: "u3", committed: ["retry.py"] }, team ?? "")}>merge, edits committed</button>
+      <button type="button" onClick={() => onDiscarded("Discarded builder-1's work.", undefined, team ?? "")}>discard</button>
+      <button type="button" onClick={() => onDiscarded("Discarded builder-1’s work. Undo stays in Activity until tomorrow, 14:32.", { role: "builder-1", problem: null, undo: "a7" }, team ?? "")}>discard, undo kept</button>
+      <button type="button" onClick={() => onMerged({ role: "writer", base: "main", problem: null, undo: "u9", committed: ["a.md"] }, "stopped-team")}>merge a stopped team's work</button>
     </div>
   ),
 }));
@@ -66,19 +69,22 @@ vi.mock("./NewTeam", () => ({ default: ({ draft, on, onClose, onStarted }: { dra
   <div><span>new team screen{draft ? `, drafted: ${draft.why}` : ""}{on ? ` on ${on}` : ""}</span><button type="button" onClick={onClose}>close new team</button>
     <button type="button" onClick={() => { onStarted?.("delta"); onClose(); }}>start delta</button></div>
 ) }));
-vi.mock("./Settings", () => ({ default: ({ onClose, section, onOpenTeam }: { onClose: () => void; section?: string; onOpenTeam: (t: string, r: string | null) => void }) => (
-  <div><span>settings screen{section ? ` at ${section}` : ""}</span><button type="button" onClick={onClose}>close settings</button>
-    <button type="button" onClick={() => onOpenTeam("gamma", "r")}>open nightly review</button></div>
-) }));
+vi.mock("./Settings", async () => { const { useState } = await import("react"); return { default: ({ onClose, section: first, onOpenTeam }: { onClose: () => void; section?: string; onOpenTeam: (t: string, r: string | null) => void }) => {
+  const [section] = useState(first); // read once, as the real one does
+  return <div><span>settings screen{section ? ` at ${section}` : ""}</span><button type="button" onClick={onClose}>close settings</button>
+    <button type="button" onClick={() => onOpenTeam("gamma", "r")}>open nightly review</button></div>;
+} }; });
 vi.mock("./NewTask", () => ({
-  default: ({ team, drafts, onClose, onAddAgent }: { team: string; drafts?: { title: string }[]; onClose: (added: boolean, note?: string) => void; onAddAgent: () => void }) => (
-    <div><span>new task for {team}{drafts?.length ? `: ${drafts.map((d) => d.title).join(",")}` : ""}</span>
+  default: ({ team, drafts, picked, onClose, onAddAgent }: { team: string; drafts?: { title: string }[]; picked?: string; onClose: (added: boolean, note?: string) => void; onAddAgent: (d: object[]) => void }) => (
+    <div><span>new task for {team}{drafts?.length ? `: ${drafts.map((d) => d.title).join(",")}` : ""}{picked && <i> for {picked}</i>}</span>
       <button type="button" onClick={() => onClose(true, "b wasn't told.")}>task added</button>
       <button type="button" onClick={() => onClose(false)}>closed without a task</button>
-      <button type="button" onClick={onAddAgent}>add an agent for it</button></div>
+      <button type="button" onClick={() => onAddAgent([{ finding: 1, title: "Fix: sign-in, my words", notes: "" }])}>add an agent for it</button></div>
   ),
 }));
-vi.mock("./AddAgent", () => ({ default: ({ team, roles }: { team: string; roles: string[] }) => <div>add agent to {team}: {roles.join(",")}</div> }));
+vi.mock("./AddAgent", () => ({ default: ({ team, roles, onClose }: { team: string; roles: string[]; onClose: (added: string[]) => void }) => (
+  <div><span>add agent to {team}: {roles.join(",")}</span><button type="button" onClick={() => onClose(["builder-4"])}>agent added</button><button type="button" onClick={() => onClose([])}>no agent added</button></div>
+) }));
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import { useFindings } from "./Findings";
@@ -98,13 +104,13 @@ const pick = (name: string) => {
   fireEvent.click(screen.getByRole("menuitemradio", { name: new RegExp(`^${name}`) }));
 };
 let opened: (r: { team: string; role: string | null; view: string | null }) => void = () => {};
-let settingsAsked: () => void = () => {};
+let settingsAsked: (section?: "schedules") => void = () => {};
 let newTeamAsked: () => void = () => {};
 b.listTeams.mockResolvedValue({ teams: [], found_agents: [] });
 b.stopTeam.mockResolvedValue({ stopped: 1 });
 b.notificationsAsk.mockResolvedValue(true);
 b.onOpen.mockImplementation(async (run: typeof opened) => { opened = run; return () => {}; });
-b.onOpenSettings.mockImplementation(async (run: () => void) => { settingsAsked = run; return () => {}; });
+b.onOpenSettings.mockImplementation(async (run: typeof settingsAsked) => { settingsAsked = run; return () => {}; });
 b.onNewTeam.mockImplementation(async (run: () => void) => { newTeamAsked = run; return () => {}; });
 b.onPalette.mockResolvedValue(() => {});
 const file: Record<string, () => void> = {}; // the File menu's stop items
@@ -187,6 +193,47 @@ test("findings fill the New task panel; it closes if the window moves to another
   expect(screen.getByText("add agent to alpha: a")).toBeInTheDocument();
 });
 
+test("+ Add agent from a finding's task: the task comes back with the person's words, and the new agent chosen", async () => {
+  render(<Shell />);
+  await flush();
+  const add = () => {
+    fireEvent.click(screen.getByRole("button", { name: "add finding task" }));
+    fireEvent.click(screen.getByRole("button", { name: "add an agent for it" }));
+  };
+  add();
+  fireEvent.click(screen.getByRole("button", { name: "agent added" }));
+  expect(screen.queryByText(/^add agent to/)).toBeNull();
+  expect(screen.getByText(/^new task for/).textContent).toBe("new task for beta: Fix: sign-in, my words for builder-4");
+  fireEvent.click(screen.getByRole("button", { name: "closed without a task" }));
+  add();
+  fireEvent.click(screen.getByRole("button", { name: "no agent added" }));
+  expect(screen.getByText(/^new task for/).textContent).toBe("new task for beta: Fix: sign-in, my words");
+  fireEvent.click(screen.getByRole("button", { name: "closed without a task" }));
+  fireEvent.click(screen.getByRole("button", { name: "+ Add agent" })); // from the bar: no task follows
+  fireEvent.click(screen.getByRole("button", { name: "agent added" }));
+  expect(screen.queryByText(/^new task for/)).toBeNull();
+});
+
+test("after a team stops the window moves to one that keeps running, and offers the stopped one back", async () => {
+  b.recentTeams.mockResolvedValue({ teams: [{ name: "beta", tasks_done: 1, bring_back: true }] });
+  b.teamBringBack.mockReset().mockResolvedValue({ team: "beta" });
+  render(<Shell />);
+  await flush();
+  const stopIt = async () => {
+    pressFile("onStopTeam");
+    fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
+    await flush();
+  };
+  await stopIt();
+  expect(screen.getByText("window for alpha")).toBeInTheDocument();
+  expect(screen.getByTestId("notice").textContent).toBe("beta stopped with 1 task done.");
+  expect(screen.getByRole("button", { name: "notice ends after 0" })).toBeInTheDocument(); // it stays
+  fireEvent.click(screen.getByRole("button", { name: "Bring back" }));
+  await flush();
+  expect(b.teamBringBack).toHaveBeenCalledExactlyOnceWith("beta");
+  expect(screen.queryByTestId("notice")).toBeNull();
+});
+
 test("the offer shows with and without a running team, and a team brought back is shown once it starts", async () => {
   const cut = { cause: "quit" as const, live: 0, agents: [] };
   snap.current = SNAP([], { cut_off: [{ team: "delta", ...cut }] });
@@ -196,12 +243,13 @@ test("the offer shows with and without a running team, and a team brought back i
   expect(screen.getByRole("button", { name: "offer for delta" })).toBeInTheDocument();
   act(() => snap.report!(SNAP([row("alpha", "a")], { cut_off: [{ team: "delta", ...cut }] })));
   expect(screen.getByText("window for alpha")).toBeInTheDocument();
-  // with a team running, a team stopped in full waits in the top bar's notice slot (Paper "Team cut off")
+  // with a team running, a team stopped in full is offered in the team menu (Paper "Team cut off")
   expect(screen.queryByRole("button", { name: "offer for delta" })).toBeNull();
   b.teamBringBack.mockResolvedValue({ team: "delta" });
-  fireEvent.click(screen.getByRole("button", { name: "delta stopped" }));
+  fireEvent.click(screen.getByRole("button", { name: "Team: alpha, delta stopped" }));
+  expect(screen.getByRole("group", { name: "delta, Stopped" })).toBeInTheDocument();
   const back = screen.getByRole("menuitem", { name: /^Bring the team back/ });
-  expect(back.textContent).toContain("0 agents go back to their conversations, with their changes.");
+  expect(back.textContent).toContain("0 agents go back to their conversations and edits.");
   expect(screen.getByRole("menuitem", { name: "Leave it stopped" })).toBeInTheDocument();
   fireEvent.click(back);
   await act(async () => {});
@@ -209,7 +257,21 @@ test("the offer shows with and without a running team, and a team brought back i
   act(() => snap.report!(SNAP([row("alpha", "a"), row("delta", "d")])));
   expect(screen.getByText("window for delta")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^offer for/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: "delta stopped" })).toBeNull();
+  expect(switcher().textContent).toBe("delta");
+});
+
+test("Leave it stopped, in the team menu, leaves that team alone; stopped by a restart, its row says so", async () => {
+  snap.current = SNAP([row("alpha", "a")], { cut_off: [{ team: "docs-site", cause: "mac_restart", live: 0, agents: [{ role: "b", was: "working", then: "carry_on", unsaved: true, problem: null }, { role: "c", was: "working", then: "carry_on", unsaved: false, problem: null }] }] });
+  b.teamLeaveStopped.mockResolvedValue({});
+  render(<Shell />);
+  await flush();
+  fireEvent.click(switcher());
+  const group = screen.getByRole("group", { name: "docs-site, Stopped at restart" });
+  expect(within(group).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Bring the team back 2 agents go back to their conversations and edits.", "Leave it stopped"]);
+  fireEvent.click(within(group).getByRole("menuitem", { name: "Leave it stopped" }));
+  await flush();
+  expect(b.teamLeaveStopped).toHaveBeenCalledWith("docs-site");
+  expect(b.teamBringBack).not.toHaveBeenCalledWith("docs-site");
 });
 
 test("a team only partly back keeps its offer above the panel, not in the top bar", async () => {
@@ -217,7 +279,7 @@ test("a team only partly back keeps its offer above the panel, not in the top ba
   render(<Shell />);
   await flush();
   expect(screen.getByRole("button", { name: "offer for delta" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "delta stopped" })).toBeNull();
+  expect(switcher().textContent).toBe("alpha");
 });
 
 test("shows no offer from an older service", async () => { // its snapshot has no cut_off
@@ -256,6 +318,17 @@ test("the This Mac menu lists found teams too, with what each is doing, then New
   const teams = screen.getAllByRole("menuitemradio");
   expect(teams.map(ticked)).toEqual(["✓alpha2 agents · 1 needs you", "docsOutside Assieme"]);
   expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Open in new window", "Open in new window", "New team…⌘N", "Connect a machine…", "Stop alpha…"]);
+});
+
+test("each team's hint: who needs you, then changes to review, then its agents; a team outside Assieme is counted too", async () => {
+  snap.current = SNAP([row("alpha", "a"), row("beta", "b"), row("gamma", "c")], { found_teams: ["docs", "notes"] });
+  b.listTeams.mockResolvedValueOnce({ teams: [{ name: "alpha", agents: 1, need: 1, to_review: 2 }, { name: "beta", agents: 1, need: 0, to_review: 2 },
+    { name: "gamma", agents: 1, need: 0, to_review: 0 }, { name: "docs", kind: "found", agents: 2, need: 0 }, { name: "notes", kind: "found", agents: 3, need: 1 }], found_agents: [] });
+  render(<Shell />);
+  await flush();
+  fireEvent.click(switcher());
+  expect(screen.getAllByRole("menuitemradio").map((x) => x.textContent)).toEqual(["alpha1 agent · 1 needs you", "beta2 changes to review", "gamma1 agent",
+    "docs2 agents outside Assieme", "notes3 agents · 1 needs you"]);
 });
 
 test("teams on another machine are grouped under it, after this Mac", async () => {
@@ -350,40 +423,91 @@ test("the top bar is Team brief, + Add agent and Settings; the musicians' mode i
   expect(screen.queryByRole("button", { name: "Appearance" })).toBeNull();
 });
 
-test("the notice slot: another team needs you opens the This Mac menu; two teams are counted together", async () => {
+test("another team needs you: the switcher says so and its menu shows who; two teams are counted together", async () => {
   render(<Shell />);
   await flush();
   pick("alpha");
-  const pill = screen.getByRole("button", { name: "beta needs you · 1" });
-  fireEvent.click(pill);
+  expect(switcher().textContent).toBe("alphabeta needs you");
+  fireEvent.click(screen.getByRole("button", { name: "Team: alpha, beta needs you" }));
   expect(screen.getAllByRole("menuitemradio").map(ticked)).toEqual(["✓alpha1 agent", "beta1 agent · 1 needs you", "gamma1 agent"]);
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   act(() => snap.report!(SNAP([row("alpha", "a"), row("beta", "b", "blocked"), row("gamma", "c", "blocked"), row("gamma", "d", "blocked")])));
-  expect(screen.getByRole("button", { name: "2 teams need you · 3" })).toBeInTheDocument();
+  expect(switcher().textContent).toBe("alpha2 teams need you");
   act(() => snap.report!(SNAP([row("alpha", "a"), row("beta", "b")])));
-  expect(screen.queryByRole("button", { name: /need/ })).toBeNull();
+  expect(switcher().textContent).toBe("alpha");
 });
 
-test("one notice at a time: another team needs you, then a stopped team, then update ready, then updated", () => {
+test("one piece of news at a time: another team needs you, then a run that didn’t start, then a stopped team", () => {
   const cut = { team: "docs-site", cause: "quit" as const, live: 0, agents: [] };
-  const needs = [{ name: "ml-pipeline", needs: 1 }];
-  expect(slotOf(needs, [cut], true, true)?.kind).toBe("needs");
-  expect(slotOf([], [cut], true, true)?.kind).toBe("stopped");
-  expect(slotOf([], [], true, true)?.kind).toBe("ready");
-  expect(slotOf([], [], false, true)?.kind).toBe("updated");
-  expect(slotOf([], [], false, false)).toBeNull();
+  const failed = [{ name: "Update dependencies" }, { name: "Nightly review" }]; // newest first
+  expect(slotOf(["ml-pipeline"], failed, [cut])).toEqual({ kind: "needs", text: "ml-pipeline needs you" });
+  expect(slotOf(["ml-pipeline", "infra"], failed, [cut])?.text).toBe("2 teams need you");
+  expect(slotOf([], failed, [cut])).toEqual({ kind: "failed", text: "Update dependencies didn’t start" });
+  expect(slotOf([], [], [cut])).toEqual({ kind: "stopped", text: "docs-site stopped" });
+  expect(slotOf([], [], [])).toBeNull();
 });
 
-test("a ready update shows in the slot only while no team needs you", async () => {
+test("a ready update stands beside the switcher, together with the news", async () => {
   b.updateState.mockResolvedValue({ state: "ready", version: "0.5.0" });
   onTestFinished(() => void b.updateState.mockResolvedValue({ state: "idle" }));
   render(<Shell />);
   await flush();
   pick("alpha");
-  expect(screen.queryByRole("button", { name: "Assieme 0.5.0 is ready" })).toBeNull(); // beta needs you comes first
-  act(() => snap.report!(SNAP([row("alpha", "a"), row("beta", "b")])));
   await flush(); // the notice reads the update state itself
+  expect(switcher().textContent).toBe("alphabeta needs you");
   expect(screen.getByRole("button", { name: "Assieme 0.5.0 is ready" })).toBeInTheDocument();
+});
+
+test("the dot: another team has changes to review, said in words; news takes its place", async () => {
+  snap.current = SNAP([row("alpha", "a"), row("docs-site", "b"), row("infra", "c")]);
+  const teams = [{ name: "alpha", need: 0, to_review: 4 }, { name: "docs-site", need: 0, to_review: 2 }, { name: "infra", need: 0, to_review: 0 }];
+  b.listTeams.mockResolvedValue({ teams, found_agents: [] });
+  onTestFinished(() => void b.listTeams.mockResolvedValue({ teams: [], found_agents: [] }));
+  const dot = () => switcher().querySelector(".dot");
+  render(<Shell />);
+  await flush();
+  pick("alpha");
+  expect(switcher().getAttribute("aria-label")).toBe("Team: alpha, docs-site has 2 changes to review");
+  expect(dot()?.getAttribute("title")).toBe("docs-site has 2 changes to review");
+  act(() => snap.report!(SNAP([row("alpha", "a"), row("docs-site", "b"), row("infra", "c")], { failed_schedules: [{ id: "s1", name: "Update dependencies" }] })));
+  expect(dot()).toBeNull();
+  expect(switcher().getAttribute("aria-label")).toBe("Team: alpha, Update dependencies didn’t start");
+  pick("docs-site"); // alpha has changes of its own
+  act(() => snap.report!(SNAP([row("alpha", "a"), row("docs-site", "b"), row("infra", "c")])));
+  expect(dot()?.getAttribute("title")).toBe("alpha has 4 changes to review");
+});
+
+test("only a team on another machine names its machine", async () => {
+  snap.current = SNAP([{ ...row("ml-pipeline", "x"), machine: "gpu-box", reachable: true } as ReturnType<typeof row>, row("alpha", "a")]);
+  render(<Shell />);
+  await flush();
+  pick("ml-pipeline");
+  expect(switcher().textContent).toBe("ml-pipelinegpu-box");
+  expect(switcher().getAttribute("aria-label")).toBe("Team: ml-pipeline, gpu-box");
+  pick("alpha");
+  expect(switcher().textContent).toBe("alpha");
+});
+
+test("scheduled runs that didn’t start: the newest in the switcher, each in the menu, and a row opens Scheduled runs", async () => {
+  snap.current = SNAP([row("alpha", "a")], { failed_schedules: [{ id: "s2", name: "Update dependencies" }, { id: "s1", name: "Nightly review" }] });
+  render(<Shell />);
+  await flush();
+  expect(switcher().textContent).toBe("alphaUpdate dependencies didn’t start");
+  fireEvent.click(switcher());
+  fireEvent.click(screen.getByRole("menuitem", { name: "Nightly review didn’t start See why in Scheduled runs" }));
+  expect(screen.getByText("settings screen at schedules")).toBeInTheDocument();
+});
+
+test("a notification about a run that didn’t start opens Scheduled runs, also while Settings is open on another page", async () => {
+  render(<Shell />);
+  await flush();
+  act(() => settingsAsked("schedules"));
+  expect(screen.getByText("settings screen at schedules")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "close settings" }));
+  act(() => settingsAsked());
+  expect(screen.getByText("settings screen")).toBeInTheDocument();
+  act(() => settingsAsked("schedules"));
+  expect(screen.getByText("settings screen at schedules")).toBeInTheDocument();
 });
 
 test("Undo ends at a time of day: tomorrow, 14:32", () => {
@@ -529,7 +653,7 @@ test("no team at all still reaches the window", async () => {
   expect(screen.getByText("window for none")).toBeInTheDocument();
   expect(screen.getByText("No team running")).toBeInTheDocument(); // Paper "no team running"
   expect(document.querySelectorAll(".shell-actions button")).toHaveLength(1); // Settings only
-  fireEvent.click(screen.getByRole("button", { name: "No team running, This Mac" }));
+  fireEvent.click(screen.getByRole("button", { name: "No team running" }));
   expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["New team…⌘N", "Connect a machine…"]);
 });
 
@@ -1144,4 +1268,102 @@ test("Help › Getting started closes Settings, which would cover its card, and 
   act(() => newTeamAsked());
   help();
   expect(screen.getByText("new team screen")).toBeInTheDocument();
+});
+
+test("an undo acts on the team whose work it was, not on the one shown", async () => {
+  b.reviewUndo.mockResolvedValue({ role: "writer", base: "main", clashes: [{ file: "a.md", lines: [[3, 4]] }] });
+  b.reviewShowLine.mockResolvedValue({});
+  await openReview();
+  fireEvent.click(screen.getByRole("button", { name: "merge a stopped team's work" }));
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Show the lines" }));
+  await act(async () => {});
+  expect(b.reviewShowLine).toHaveBeenCalledWith("stopped-team", "a.md", 3);
+});
+
+test("an undone discard goes back to the team it was discarded from, also after another team was opened", async () => {
+  b.activityUndo.mockResolvedValue({ clashes: [{ file: "a.md", lines: [[3, 4]] }] });
+  b.reviewShowLine.mockReset().mockResolvedValue({});
+  await openReview(); // beta
+  fireEvent.click(screen.getByRole("button", { name: "discard, undo kept" }));
+  pick("gamma");
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Show the lines" }));
+  await act(async () => {});
+  expect(b.reviewShowLine).toHaveBeenCalledWith("beta", "a.md", 3);
+});
+
+test("a merge refused after its review was left is said here, until it is closed", async () => {
+  await openReview();
+  act(() => { window.dispatchEvent(new CustomEvent("assieme-merge-refused", { detail: "`tester` was not merged. main has moved on." })); });
+  expect(screen.getByTestId("notice").textContent).toBe("tester was not merged. main has moved on.");
+});
+
+test("a notification waits for the answer about unsaved changes", async () => {
+  await openReview();
+  leave.hold = true;
+  onTestFinished(() => { leave.hold = false; leave.held = null; });
+  act(() => opened({ team: "alpha", role: "a", view: null }));
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
+  expect(leave.to).toEqual({ team: "alpha", role: "a", review: false });
+  act(() => leave.held!());
+  expect(screen.getByText("window for alpha")).toBeInTheDocument();
+  expect(screen.getByText("selected a")).toBeInTheDocument();
+});
+
+/** Stops the team shown through its sheet; the window moves to another team that runs. */
+async function stopBeta(bring_back = true) {
+  b.recentTeams.mockResolvedValue({ teams: [{ name: "beta", bring_back, tasks_done: 0 }] });
+  render(<Shell />);
+  await flush();
+  pressFile("onStopTeam");
+  await flush();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop team" })); });
+  await flush();
+}
+
+test("a stopped team without its conversations is offered as Start fresh; refused, the notice stays, with the reason", async () => {
+  b.teamStartAgain.mockReset().mockRejectedValue("The project folder isn’t there.");
+  b.teamBringBack.mockReset();
+  await stopBeta(false);
+  fireEvent.click(screen.getByRole("button", { name: "Start fresh" }));
+  await flush();
+  expect(b.teamStartAgain).toHaveBeenCalledExactlyOnceWith("beta");
+  expect(b.teamBringBack).not.toHaveBeenCalled();
+  expect(screen.getAllByTestId("notice").map((n) => n.textContent)).toEqual(["beta stopped.", "The project folder isn’t there."]);
+});
+
+test("a schedule's team between its runs doesn't run: the stop sheet doesn't say it does, and the window doesn't move to it", async () => {
+  snap.current = SNAP([row("beta", "b")], { scheduled_teams: ["nightly"] });
+  render(<Shell />);
+  await flush();
+  pressFile("onStopTeam");
+  await flush();
+  expect(screen.getByRole("dialog").textContent).not.toContain("nightly");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop team" })); });
+  await flush();
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
+  expect(screen.queryByTestId("notice")).toBeNull();
+});
+
+test("the notice of a stopped team goes once the team runs again", async () => {
+  await stopBeta();
+  expect(screen.getByTestId("notice").textContent).toBe("beta stopped.");
+  const others = [row("alpha", "a"), row("gamma", "c")];
+  act(() => snap.report!(SNAP(others)));
+  expect(screen.getByTestId("notice").textContent).toBe("beta stopped.");
+  act(() => snap.report!(SNAP([...others, row("beta", "b")])));
+  expect(screen.queryByTestId("notice")).toBeNull();
+});
+
+test("after a stop the window waits for the answer about unsaved changes before it moves on", async () => {
+  leave.hold = true;
+  onTestFinished(() => { leave.hold = false; leave.held = null; });
+  await stopBeta();
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
+  expect(screen.queryByTestId("notice")).toBeNull(); // its own page says it
+  await act(async () => leave.held!());
+  expect(screen.getByText("window for alpha")).toBeInTheDocument();
 });

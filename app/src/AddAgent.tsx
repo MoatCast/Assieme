@@ -76,7 +76,8 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   team: string;
   roles: string[];
   clis: Partial<Record<AgentKind, boolean>> | null;
-  onClose: () => void;
+  /** With the names of the agents it added. */
+  onClose: (added: string[]) => void;
 }) {
   const installed = AGENT_KINDS.filter((k) => clis?.[k.id]);
   const [last] = useState(() => lastOf(team));
@@ -177,7 +178,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
       forgetBand(team); // its saved instrument: ask again rather than guess from its name
       try { localStorage.setItem(lastKey(team), JSON.stringify({ agent, model, effort, parent } satisfies Last)); } catch { /* not remembered */ }
     }
-    if (!failed.size && !notes.length) return onClose();
+    if (!failed.size && !notes.length) return onClose([...added, ...started]);
     setProblem({ failed: [...failed], started: started.length, several: names.length > 1, notes });
     if (started.length || names.length > 1) { // Add now asks only for the ones that are missing
       setAdded((a) => [...a, ...started]);
@@ -190,10 +191,10 @@ export default function AddAgent({ team, roles, clis, onClose }: {
 
   return (
     <>
-      <SidePanel title={many ? "Add agents" : "Add agent"} subtitle={<>{many ? "Each joins" : "Joins"} <code>{team}</code> in its own copy, with the standard {kind} instructions and the team rules.</>} onClose={onClose}
+      <SidePanel title={many ? "Add agents" : "Add agent"} subtitle={<>{many ? "Each joins" : "Joins"} <code>{team}</code> in its own copy, with the standard {kind} instructions and the team rules.</>} onClose={() => onClose(added)}
         icon={<Musician instrument={guessSeat(names[0]).musician} role={names[0]} state="idle" noDot />}
         footer={<>
-          <TextAction onClick={onClose}>Cancel</TextAction>
+          <TextAction onClick={() => onClose(added)}>Cancel</TextAction>
           <Key kind="primary" disabled={pending || !clis?.[agent] || (inContainer && !containerReady)} onClick={add}>{pending ? "Adding…" : addLabel}</Key>
         </>}>
         <div className="sp-body sp-rows">

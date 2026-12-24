@@ -2,7 +2,7 @@
 // from the saved `folders` setting, and the changes a person makes to it. Plain functions over arrays.
 import type { FolderEntry } from "./bridge";
 
-export type TeamRow = { name: string; agents: number; needs: number; found: boolean };
+export type TeamRow = { name: string; agents: number; needs: number; found: boolean; review?: number };
 export type Row =
   | { kind: "team"; team: TeamRow; inFolder: string | null }
   | { kind: "folder"; name: string; open: boolean; teams: TeamRow[]; needs: number };
