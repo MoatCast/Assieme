@@ -23,9 +23,7 @@
   color: var(--color-text-soft); font-weight: 400; }
 .new-task .error { margin: 0; color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 
-/* "Only reads" at the end of its row in the open list; the closed field shows the name alone. */
-.new-task-reads { display: flex; justify-content: space-between; gap: var(--spacing-3); }
-.new-task-reads > span { color: var(--color-text-mute); font-family: var(--font-ui); }
-.new-task .ui-dropdown-field .new-task-reads > span { display: none; }
+/* The chosen agent's name, in the panel and in the Board's "Give it to…" sheet. */
+.board-field .ui-dropdown-field code { font-family: var(--font-code); }
 /* The focus ring of the shared text field, as frames 7 and 12 draw it. */
 .new-task .board-field :is(input, textarea):focus { box-shadow: inset 0 0 0 1px var(--color-control-edge); outline: 2px solid var(--color-focus); outline-offset: 2px; }

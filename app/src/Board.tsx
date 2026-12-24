@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   boardAssign, boardEdit, boardGet, boardMoveTell, boardRemove, boardUndo, openLink,
-  type BoardCard, type BoardData, type BoardStatus, type Pane, type Told,
+  type BoardCard, type BoardData, type BoardStatus, type Pane, type ReviewWaiting, type Told,
 } from "./bridge";
 import { host, usePreviews, type Previews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
 import FixButtons, { takesDigits } from "./FixButtons";
-import { GiveTo, heldLine, TitleField, words } from "./NewTask";
+import { agentStates, GiveTo, heldLine, TitleField, words } from "./NewTask";
 import Musician from "./Musician";
 import { guessSeat, useBand } from "./band";
 import { PLAIN_TEXT, Checkbox, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Notice, Sheet, Spinner, StatusMark, TextAction, withCode } from "./ui";
@@ -37,10 +37,6 @@ const at = (s: number) => clock(new Date(Date.now() - s * 1000));
 
 /** The card's agent has commits that aren't merged. */
 const unmerged = (c: BoardCard) => !!c.role && (c.branch?.ahead ?? 0) > 0;
-
-/** The agent that plans the team's work: its own card says so. */
-const plans = (role: string) => /plan/i.test(role);
-const plannersOwn = (c: BoardCard) => !!c.own && !!c.role && plans(c.role);
 
 /** Why a card in Doing waits while its agent is paused; null when it isn't. */
 function pausedLine(card: BoardCard): ReactNode {
@@ -114,14 +110,17 @@ function CardMenu({ card, onMove, onRemove, onGive, onEdit }: {
 }
 
 /** "Give it to…": hand a card to an agent, or take it back. */
-function GiveSheet({ card, roles, onClose, onGive }: { card: BoardCard; roles: string[]; onClose: () => void; onGive: (role: string | null) => void }) {
+function GiveSheet({ card, roles, states, reads, onClose, onGive }: {
+  card: BoardCard; roles: string[]; states: Record<string, string>; reads: string[];
+  onClose: () => void; onGive: (role: string | null) => void;
+}) {
   const [role, setRole] = useState(card.role ?? "");
   return (
     <Sheet title="Give it to…" onClose={onClose}
       actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" onClick={() => onGive(role || null)}>Give it</Key></>}>
       <div className="board-field">
         <span>{card.title}</span>
-        <GiveTo roles={roles} role={role} onChange={setRole} />
+        <GiveTo roles={roles} states={states} reads={reads} role={role} onChange={setRole} />
       </div>
     </Sheet>
   );
@@ -160,7 +159,7 @@ const columnKey = (e: React.KeyboardEvent) => (e.metaKey || e.ctrlKey ? COLUMNS[
 /** Whether the card's agent waits for the person: only a card in Doing shows it. */
 const asks = (card: BoardCard) => card.status === "doing" && !!card.agent && !!SAYS[card.agent.state];
 
-function Task({ team, card, pv, digits, helping, made, onChanged, onOpenTerminal, onReview, onMove, onRemove, onGive, onEdit, chosen, choosing, onChoose, dragging }: {
+function Task({ team, card, pv, digits, helping, planning, made, onChanged, onOpenTerminal, onReview, onMove, onRemove, onGive, onEdit, chosen, choosing, onChoose, dragging }: {
   team: string;
   card: BoardCard;
   pv: Previews;
@@ -168,6 +167,8 @@ function Task({ team, card, pv, digits, helping, made, onChanged, onOpenTerminal
   digits: boolean;
   /** Assieme is working on its agent's stall. */
   helping: boolean;
+  /** The team's own first card, held by its planner. */
+  planning: boolean;
   /** How many tasks its agent added: the planner's own card says so once it is done. */
   made: number;
   onChanged: () => void;
@@ -195,11 +196,11 @@ function Task({ team, card, pv, digits, helping, made, onChanged, onOpenTerminal
   if (agent && !paused && !helped) {
     const s = agent.since_s ?? 0;
     line = agent.state !== "working" ? [DOING[agent.state], since(s)].join(" · ")
-      : plannersOwn(card) ? `Planning for ${since(s)}. Its tasks appear here as it adds them.`
+      : planning ? `Planning for ${since(s)}. Its tasks appear here as it adds them.`
       : s < 3600 ? `Working for ${since(s)}` : `Working since ${at(s)}`;
   } else if (done) {
     const ago = card.moved_s < 60 ? "just now" : `${since(card.moved_s)} ago`;
-    line = made && plannersOwn(card) ? `${plural(made, "task")} made ${ago}`
+    line = planning && made ? `${plural(made, "task")} made ${ago}`
       : merged ? `Merged at ${at(card.moved_s)}` : [card.said, ago].filter(Boolean).join(" · ");
   }
   const shown = branch && branch.ahead > 0 && card.role ? card.role : null; // Paper "Preview: states"
@@ -298,7 +299,7 @@ function Task({ team, card, pv, digits, helping, made, onChanged, onOpenTerminal
 }
 
 /** The Board tab: what the team is doing, as cards the agents and the person move through four columns. */
-export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, helping, onNewTask, onOpenTerminal, onReview }: {
+export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, helping, panes = [], waiting = [], onNewTask, onOpenTerminal, onReview }: {
   team: string;
   pollMs?: number;
   /** Changes when a card was added from outside, so the board reads again at once. */
@@ -307,6 +308,9 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
   roles?: string[];
   /** The agents whose stall Assieme is working on. */
   helping: string[];
+  /** The team's agents, and the changes that wait for review: what "Give it to…" says about each. */
+  panes?: Pane[];
+  waiting?: ReviewWaiting[];
   onNewTask: () => void;
   onOpenTerminal: (role: string) => void;
   onReview: (team: string, role: string) => void;
@@ -366,7 +370,9 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
   const questions = cards.filter((c) => asks(c) && !pausedLine(c) && !helping.includes(c.role!) && takesDigits(c.agent!.fix));
   const keyed = (questions.find((c) => c.id === focused) ?? questions[0])?.id;
   const count = (s: string) => cards.filter((c) => c.status === s).length;
-  const listed = cards.filter((c) => !plannersOwn(c)); // the head counts the work, not the planning of it
+  /** The planner's own card, the team's first: it plans, and its tasks are the work. */
+  const planning = (c: BoardCard) => !!c.own && !!c.role && (panes.find((p) => p.role === c.role)?.kind === "planner" || /plan/i.test(c.role));
+  const listed = cards.filter((c) => !planning(c)); // the head counts the work, not the planning of it
   const givable = roles ?? [...new Set(cards.map((c) => c.role).filter((r): r is string => !!r))];
   const dropping = drag ? cards.find((c) => c.id === drag.id) ?? null : null;
   const picked = cards.filter((c) => chosen.has(c.id));
@@ -462,7 +468,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
               <div className="board-cards">
                 {cards.filter((c) => c.status === id).map((c) => (
                   <Task key={c.id} team={data.team} card={c} pv={pv} digits={c.id === keyed} helping={!!c.role && helping.includes(c.role)}
-                    made={c.own ? cards.filter((x) => x !== c && x.by === c.role).length : 0} onChanged={refresh} onOpenTerminal={onOpenTerminal}
+                    planning={planning(c)} made={cards.filter((x) => x !== c && x.by === c.role).length} onChanged={refresh} onOpenTerminal={onOpenTerminal}
                     onReview={onReview} onMove={(to) => void move(c, to)} onRemove={() => void remove(c)}
                     onGive={() => setGiving(c)} onEdit={() => setEditing(c)}
                     chosen={chosen.has(c.id)} choosing={choosing} onChoose={() => setChosen((was) => {
@@ -490,7 +496,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
         </div>
       </div>
       {giving && (
-        <GiveSheet card={giving} roles={givable} onClose={() => setGiving(null)}
+        <GiveSheet card={giving} roles={givable} states={agentStates(data.team, panes, helping, waiting)}
+          reads={panes.filter((p) => p.edits === false).map((p) => p.role)} onClose={() => setGiving(null)}
           onGive={(role) => {
             const card = giving;
             setGiving(null);

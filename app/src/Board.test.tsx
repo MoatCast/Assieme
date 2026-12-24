@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import type { BoardCard, BoardData } from "./bridge";
+import type { BoardCard, BoardData, Pane, ReviewWaiting } from "./bridge";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
@@ -320,6 +320,18 @@ test("Give it to… hands a card to an agent; Edit… changes its words", async 
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await flush();
   expect(b.boardEdit).toHaveBeenCalledWith("shop", "1", { title: "Renamed", note: "" });
+});
+
+test("Give it to… says what each agent does, and who only reads", async () => {
+  const pane = (role: string, over: object) => ({ role, state: "working" as const, edits: true, fix: null, ...over }) as Pane;
+  await open(BOARD([card("1", { role: null, by: "you" })]), { roles: ["builder-1", "builder-2", "reviewer"],
+    panes: [pane("builder-1", {}), pane("builder-2", { state: "idle" }), pane("reviewer", { edits: false })],
+    waiting: [{ team: "shop", role: "builder-2" } as ReviewWaiting] });
+  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Give it to/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Give it to Not assigned yet" }));
+  expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent))
+    .toEqual(["Not assigned yet", "builder-1Working", "builder-2To review", "reviewerOnly reads"]);
 });
 
 const PREVIEW = (role: string, more: object = {}) => ({ team: "shop", role, project: "checkout", state: "running", command: "npm run dev",
