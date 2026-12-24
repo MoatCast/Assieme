@@ -69,6 +69,7 @@ impl World {
             now: Timestamp::now(),
             caps: self.dir.path().join("caps.json"),
             cache: self.dir.path().join("notes.json"),
+            wrong: self.dir.path().join("wrong.jsonl"),
             ask: Arc::new(move |_, _| {
                 calls.fetch_add(1, Ordering::SeqCst);
                 if let Some(g) = gate.lock().unwrap().as_ref() {
@@ -374,6 +375,87 @@ fn wrong_appends_once() {
         json!({"team": "t", "role": "builder", "tip": "abc", "line": "the tests pass", "mark": "matches", "row": 1});
     assert!(wrong_at(&file, &bad, false, Timestamp::now()).is_err());
     assert_eq!(crate::adapters::rows(&file).len(), 2);
+}
+
+/// The mark is read back with the note, as the app draws it, and the newest line about it wins.
+#[test]
+fn a_mark_survives_reopening_and_can_be_undone() {
+    let w = world();
+    let env = w.env(Source::Claude, None, tests_pass());
+    w.note(&env, "abc");
+    w.settle();
+    let wrong = || {
+        let n = w.note(&env, "abc");
+        let all = |k: &str| n[k].as_array().unwrap().iter().map(|l| l["wrong"].clone()).collect::<Vec<_>>();
+        (all("facts"), all("claims"), n)
+    };
+    let (f, t) = (json!(false), json!(true));
+    let (facts, claims, n) = wrong();
+    assert_eq!((facts, claims), (vec![f.clone(); 3], vec![f.clone()]), "{n}");
+    let mark = |line: &Value, mark: &Value, row: &Value, undo: bool| {
+        let p = json!({"team": "t", "role": "builder", "tip": "abc", "line": line, "mark": mark, "row": row,
+                       "undo": undo});
+        wrong_at(&w.dir.path().join("wrong.jsonl"), &p, false, Timestamp::now()).unwrap();
+    };
+    let lines = || crate::adapters::rows(&w.dir.path().join("wrong.jsonl"));
+    let (fact, claim) = (&n["facts"][0], &n["claims"][0]);
+    let row = fact["cites"].get(0).map_or(Value::Null, |c| c["row"].clone());
+    mark(&fact["kind"], &fact["mark"], &row, true);
+    assert!(lines().is_empty(), "no mark to take back");
+    mark(&fact["kind"], &fact["mark"], &row, false);
+    mark(&claim["claim"]["kind"], &claim["mark"], &claim["row"], false);
+    let (facts, claims, _) = wrong();
+    assert_eq!((facts, claims), (vec![t.clone(), f.clone(), f.clone()], vec![t.clone()]));
+    mark(&fact["kind"], &fact["mark"], &row, true);
+    mark(&fact["kind"], &fact["mark"], &row, true);
+    let (facts, claims, _) = wrong();
+    assert_eq!((facts, claims), (vec![f.clone(); 3], vec![t.clone()]));
+    let of_fact = lines().into_iter().filter(|l| l["line"] == fact["kind"]).collect::<Vec<_>>();
+    assert_eq!(of_fact.iter().map(|l| l.get("undone")).collect::<Vec<_>>(), [None, Some(&t)]);
+    mark(&fact["kind"], &fact["mark"], &row, false);
+    assert_eq!(wrong().0[0], t, "marked once more");
+}
+
+#[test]
+fn a_mark_belongs_to_one_version() {
+    let w = world();
+    let env = w.env(Source::None, None, json!({}));
+    let first = |tip: &str| note(env.clone(), &w.queue, "t", "builder", tip, w.work(tip), false)["facts"][2].clone();
+    let fact = first("abc");
+    let p = json!({"team": "t", "role": "builder", "tip": "abc", "line": fact["kind"], "mark": fact["mark"],
+                   "row": fact["cites"].get(0).map_or(Value::Null, |c| c["row"].clone())});
+    wrong_at(&w.dir.path().join("wrong.jsonl"), &p, false, Timestamp::now()).unwrap();
+    assert_eq!((&first("abc")["wrong"], &first("def")["wrong"]), (&json!(true), &json!(false)));
+    // a note from git alone shows its marks too
+    let gone = note(env.clone(), &w.queue, "t", "builder", "abc", Work { copy_gone: true, ..w.work("abc") }, false);
+    assert_eq!((&gone["facts"][0]["kind"], &gone["facts"][0]["wrong"]), (&json!("skip_markers"), &json!(true)));
+}
+
+#[test]
+fn the_agents_message_opens_and_is_scrubbed() {
+    let w = world();
+    let mut said = rows();
+    said.pop();
+    let long = "All done. ".repeat(600);
+    said.push(end(3, &format!("{long}The key is {KEY}.")));
+    write(&w.session, &said);
+    let n = w.note(&w.env(Source::None, None, json!({})), "abc");
+    assert_eq!((&n["message"]["row"], n["message"]["at"].is_string()), (&json!(3), true), "{n}");
+    let rows: Vec<Map<String, Value>> = said.iter().map(|r| r.as_object().unwrap().clone()).collect();
+    let s = step(&rows, "claude", 3);
+    assert_eq!((&s["title"], &s["at"]), (&json!("message"), &n["message"]["at"]));
+    let output = s["output"].as_str().unwrap();
+    assert!(output.starts_with("All done.") && output.ends_with("The key is <secret>."), "whole and without its key");
+    let away = note(
+        w.env(Source::None, None, json!({})),
+        &w.queue,
+        "t",
+        "builder",
+        "abc",
+        Work { copy_gone: true, ..w.work("abc") },
+        false,
+    );
+    assert_eq!(away["message"], Value::Null);
 }
 
 /// `w`'s one cached entry, made at `at`.

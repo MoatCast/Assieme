@@ -57,7 +57,7 @@ fn sentences_cap_at_forty() {
 #[test]
 fn closing_message_is_the_last_assistant_text() {
     let t = turn(&[say(0, "first"), edit(1), say(2, "all done"), bash(3, "ls", false)]);
-    assert_eq!(closing_message(&t), "all done");
+    assert_eq!(closing_message(&t), Some((4, "all done".into())));
 }
 
 #[test]
