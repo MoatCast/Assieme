@@ -60,12 +60,15 @@ fn data(name: &str) -> Value {
 
 #[test]
 fn no_method_says_not_ported() {
-    let mut brain = start(&isolated());
+    let env = isolated();
+    let mut brain = start(&env);
     for name in data("methods.json").as_array().unwrap() {
         let name = name.as_str().unwrap();
         let error = ask(&mut brain, name, json!({}));
         assert!(!error.is_some_and(|e| e.starts_with("Not ported yet:")), "{name}");
     }
+    let opened = std::fs::read_to_string(env.root.join("opened")).unwrap_or_default();
+    assert!(opened.contains("open -g -b dev.assieme.app"), "app.open went past the stand-in: {opened}");
 }
 
 #[test]
