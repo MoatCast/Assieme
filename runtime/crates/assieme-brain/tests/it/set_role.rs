@@ -117,6 +117,18 @@ fn files(k: &Kit) -> [Vec<u8>; 2] {
     ["team.toml", "lead.md"].map(|f| std::fs::read(k.teams.join("shop").join(f)).unwrap())
 }
 
+/// The app offers an agent without a branch only "Read only", so it reads which one that is.
+#[test]
+fn an_agent_s_checkout_is_read_with_its_settings() {
+    let k = three();
+    let l = live(&k, &[("lead", "idle"), ("builder", "idle")]);
+    let without = json!({"checkout": "read-only"});
+    newteam::rewrite_role(&k.teams.join("shop"), "lead", without.as_object().unwrap()).unwrap();
+    let lead = l.detail(&k, "lead");
+    assert_eq!((&lead["checkout"], &lead["pending"]), (&json!("read-only"), &Value::Null));
+    assert_eq!(l.detail(&k, "builder")["checkout"], "branch");
+}
+
 #[test]
 fn an_idle_agent_restarts_with_its_new_settings() {
     let k = three();

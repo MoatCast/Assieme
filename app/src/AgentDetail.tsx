@@ -5,13 +5,13 @@ import { agentDetail, agentSetRole, agentTools, improveBrief, setupStatus, teamM
 import AgentKindPicker from "./AgentKindPicker";
 import { AGENT_KINDS, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
-import PermissionsEditor from "./PermissionsEditor";
+import PermissionsEditor, { NO_BRANCH } from "./PermissionsEditor";
 import ToolPicker, { toolLabel, toolSummary } from "./ToolPicker";
 import { forgetBand, useBand } from "./band";
 import Musician from "./Musician";
 import { useMusicianMode } from "./musicianMode";
 import { useSetupStatus } from "./useSetupStatus";
-import { Dropdown, Key, MenuHeading, MenuItem, Sheet, SidePanel, StatusMark, TextAction, TextField } from "./ui";
+import { Dropdown, DropdownLabel, Key, MenuButton, MenuHeading, MenuItem, MenuNote, Sheet, SidePanel, StatusMark, TextAction, TextField } from "./ui";
 import type { Instrument } from "./instruments";
 import { errorText } from "./format";
 import { usePoll } from "./usePoll";
@@ -44,6 +44,21 @@ function toolsLine(t: AgentTools, v: ToolChoice) {
   return `${toolSummary(t.items, v)} on.${off.length ? ` You turned off ${off[0]}${more}.` : ""}`;
 }
 
+/** What the question about unsaved changes says the draft holds: "You changed its model and tools and haven’t saved them." */
+function unsaved(d: RoleChange) {
+  const names = ([
+    [d.brief !== undefined, "instructions"],
+    [d.level !== undefined || d.rules !== undefined, "permissions"],
+    [d.agent !== undefined, "coding agent"],
+    [!d.agent && d.model !== undefined, "model"], // another coding agent stands for its model and effort too
+    [!d.agent && d.effort !== undefined, "thinking effort"],
+    [d.tools_off !== undefined || d.tools_new !== undefined, "tools"],
+    [d.musician !== undefined, "instrument"],
+  ] as const).filter(([changed]) => changed).map(([, name]) => name as string);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  const them = names.length > 1 || ["instructions", "permissions", "tools"].includes(names[0]);
+  return `You changed its ${list} and haven’t saved ${them ? "them" : "it"}.`;
+}
 const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 const idle = (n: number) => `${n === 1 ? "One" : n} of today’s messages did no work.`;
 
@@ -114,6 +129,7 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
   const [pointed, setPointed] = useState<Instrument | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [leaving, setLeaving] = useState(false); // asking whether to drop the changes
   const sending = useRef(false);
   const setup = useSetupStatus(installing !== null);
   const band = useBand(team);
@@ -165,7 +181,10 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
   const pickModel = (m: string | null) => {
     if (m === model) return;
     set("model", m, m === base.model);
-    set("effort", null, m === base.model || base.effort === null);
+    // the effort stays when the new model offers it; one dropped for a model that lacks it returns with the saved model
+    const offered = cli?.models.find((x) => x.id === m)?.efforts ?? cli?.efforts ?? [];
+    const next = effort && !offered.includes(effort) ? null : effort ?? (m === base.model ? base.effort : null);
+    set("effort", next, next === base.effort);
   };
 
   const status = setup.status?.agents ?? agents;
@@ -182,7 +201,8 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
   };
 
   const asRole: RoleDraft = {
-    name: role, agent, job: d?.job ?? "", checkout: d?.level === "read-only" ? "read-only" : "branch",
+    name: role, agent, job: d?.job ?? "",
+    checkout: d?.checkout ?? "branch", // an older brain doesn’t say: today’s three levels
     parent: nodes.find((n) => n.role === role)?.parent ?? null, brief, level: level as Level | null, rules, owns: d?.owns,
   };
 
@@ -204,9 +224,11 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
     }
   };
 
-  /** Cancel, × and Escape all leave through here: the question about an unsaved change goes here. */
+  /** Cancel, × and Escape all leave through here. */
   const leave = () => {
-    if (!sending.current) onClose(); // while Save is on its way the panel stays, so a refusal is seen
+    if (sending.current) return; // while Save is on its way the panel stays, so a refusal is seen
+    if (dirty) setLeaving(true);
+    else onClose();
   };
 
   const playing = seat && mode !== "off" ? ((draft.musician as Instrument | undefined) ?? seat.musician) : null;
@@ -217,7 +239,12 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
     : <>Changes reach <code>{role}</code> at its next task, never mid-work.</>;
 
   return (
-    <>
+    // a held Escape would open and close the question in turn; a held Enter would land on the key that gets focus back
+    <div className="ad-keys" onKeyDownCapture={(e) => {
+      if (!e.repeat) return;
+      if (e.key === "Escape") e.stopPropagation();
+      else if (e.key === "Enter" && (e.target as HTMLElement).closest("button")) e.preventDefault();
+    }}>
       <SidePanel title={<span className="mono">{role}</span>} subtitle={d ? [kindName(d.cli), d.job].filter(Boolean).join(": ") : undefined}
         icon={d && playing ? <Musician instrument={playing} state={d.state} role={role} noDot /> : undefined}
         changed={dirty} onClose={leave}
@@ -236,9 +263,21 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
                 <p className="ad-brief">{brief}</p>
                 <div className="ad-row">
                   <span aria-hidden="true">Permissions</span>
-                  <Dropdown size="inline" label="Permissions" value={level ?? ""}
-                    options={[...LEVELS, ...(presets?.permissions ? [{ value: "own", label: "Your own rules…" }] : [])]}
-                    onChange={(v) => (v === "own" ? setOpen("rules") : set("level", v, v === d.level))} />
+                  {d.checkout === "read-only" ? (
+                    // the one level it can have, and why; a Dropdown holds no heading or note
+                    <div className="ui-dropdown inline">
+                      <MenuButton className="ui-dropdown-field" width={312} ariaLabel="Permissions Read only" label={<DropdownLabel>Read only</DropdownLabel>}>
+                        <MenuHeading>What <code>{role}</code> can do</MenuHeading>
+                        <MenuItem checked>Read only</MenuItem>
+                        {presets?.permissions && <MenuItem checked={false} onSelect={() => setOpen("rules")}>Your own rules…</MenuItem>}
+                        <MenuNote>{NO_BRANCH}</MenuNote>
+                      </MenuButton>
+                    </div>
+                  ) : (
+                    <Dropdown size="inline" label="Permissions" value={level ?? ""}
+                      options={[...LEVELS, ...(presets?.permissions ? [{ value: "own", label: "Your own rules…" }] : [])]}
+                      onChange={(v) => (v === "own" ? setOpen("rules") : set("level", v, v === d.level))} />
+                  )}
                 </div>
                 <div className="ad-row">
                   <span aria-hidden="true">Coding agent</span>
@@ -335,13 +374,13 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
       </SidePanel>
       {open === "brief" && (
         <InstructionsSheet role={asRole} project={d?.project ?? ""} asker={asker} onClose={() => setOpen(null)}
-          onDone={(text) => { set("brief", text, text === (d?.brief ?? "")); setOpen(null); }} />
+          onDone={(text) => { set("brief", text, text.trim() === (d?.brief ?? "").trim()); setOpen(null); }} />
       )}
       {open === "rules" && presets?.permissions && (
         <PermissionsEditor role={asRole} project={d?.project ?? ""} table={presets.permissions} asker={asker}
           roles={nodes.map((n) => ({ ...asRole, name: n.role, parent: n.parent }))} onCancel={() => setOpen(null)}
           onSave={(c) => {
-            set("level", c.level, c.level === d?.level);
+            if (d?.checkout !== "read-only") set("level", c.level, c.level === d?.level); // there is one level to have
             set("rules", c.rules, JSON.stringify(c.rules) === JSON.stringify(d?.rules ?? []));
             setOpen(null);
           }} />
@@ -356,6 +395,14 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
           }} />
       )}
       {installing && <InstallSheet agent={installing} start="install" status={setup.status} onClose={() => setInstalling(null)} />}
-    </>
+      {leaving && (
+        <Sheet title={<>Discard your changes to <code>{role}</code>?</>} onClose={() => setLeaving(false)} actions={<>
+          <Key onClick={onClose}>Discard</Key>
+          <Key kind="primary" onClick={() => setLeaving(false)}>Keep editing</Key>
+        </>}>
+          <p>{unsaved(draft)}</p>
+        </Sheet>
+      )}
+    </div>
   );
 }

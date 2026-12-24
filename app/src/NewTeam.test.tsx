@@ -855,15 +855,15 @@ test("an improved brief keeps the settings changed while it was written", async 
   b.improveBrief.mockReturnValue(brief.promise);
   await open();
   await toTeam();
-  fireEvent.click(button("More for reviewer"));
+  fireEvent.click(button("More for builder"));
   fireEvent.click(button("Improve with Claude Code"));
   fireEvent.click(button("Done"));
-  fireEvent.click(button(/^Permissions for reviewer/));
+  fireEvent.click(button(/^Permissions for builder/));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Trusted/ }));
   await brief.answer({ brief: "Improved." });
   fireEvent.click(button("Start 2 agents"));
   await flush();
-  expect(b.startTeam.mock.calls[0][0].roles[1]).toMatchObject({ name: "reviewer", level: "trusted", brief: "Improved." });
+  expect(b.startTeam.mock.calls[0][0].roles[0]).toMatchObject({ name: "builder", level: "trusted", brief: "Improved." });
 });
 
 test("More shows an agent's job once the person changed it", async () => {

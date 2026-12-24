@@ -5,7 +5,7 @@ import Musician from "./Musician";
 import type { Instrument } from "./instruments";
 import { guessKind } from "./BriefEditor";
 import { jobPhrase } from "./newTeamSteps";
-import { defaultLevel } from "./PermissionsEditor";
+import { defaultLevel, NO_BRANCH } from "./PermissionsEditor";
 import type { Clis } from "./newTeamSteps";
 import { ToolsMenu, toolsOn } from "./ToolPicker";
 import { DropdownLabel, MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, TextAction, withCode } from "./ui";
@@ -160,15 +160,17 @@ export function AgentMenu({ i, p }: { i: number; p: MenuProps }) {
 /** What the agent may do, and its menu (5a, the third menu). `long`: "Safe permissions", where no sentence says it. */
 export function PermissionsMenu({ i, p, long }: { i: number; p: RowProps; long?: boolean }) {
   const { r, ring } = agentOf(i, p);
-  const level = r.level ?? defaultLevel(r);
+  const noBranch = r.checkout === "read-only"; // an older level may still say Safe
+  const level = noBranch ? "read-only" : r.level ?? defaultLevel(r);
   return (
     <Setting name={`Permissions for ${r.name}`} label={long && level !== "read-only" ? `${LEVEL_NAME[level]} permissions` : LEVEL_NAME[level]} ring={ring("level")}>
       <MenuHeading>What <code>{r.name}</code> can do</MenuHeading>
-      {LEVELS.map((l) => (
+      {LEVELS.filter((l) => !noBranch || l.id === "read-only").map((l) => (
         <MenuItem key={l.id} strong checked={level === l.id} allowed={l.allowed} refused={l.refused} onSelect={() => p.onEdit(i, { level: l.id })}>
           {l.title}{l.id === defaultLevel(r) && ", recommended"}
         </MenuItem>
       ))}
+      {noBranch && <MenuNote>{NO_BRANCH}</MenuNote>}
       <MenuDivider />
       <MenuItem onSelect={() => p.onRules(i)}>Block a program…</MenuItem>
       <MenuItem onSelect={() => p.onRules(i)}>Add a rule in your own words…</MenuItem>

@@ -168,3 +168,13 @@ test("five or more agents become one-line rows grouped by role, with the card's 
   expect(document.querySelector(".agent-line")).toBeNull(); // four agents keep the full rows
   screen.getAllByText("writes the change in its own copy.");
 });
+
+test("permissions: an agent without a branch is offered Read only, and says why", () => {
+  const c = show([r("planner", { checkout: "read-only", level: "safe" })]);
+  open(/Permissions for planner: Read only/);
+  expect(screen.getAllByRole("menuitemradio").map((i) => [i.textContent, i.getAttribute("aria-checked")])).toEqual(
+    [[expect.stringMatching(/^Read only/), "true"]]);
+  screen.getByText("It has no branch, so its edits couldn’t be reviewed or merged. Add a builder to make changes.");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Add a rule in your own words…" }));
+  expect(c.onRules).toHaveBeenCalledWith(0);
+});

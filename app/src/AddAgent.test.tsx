@@ -267,3 +267,55 @@ test("Antigravity can't run in a container: no switch, and switching to it turns
   await act(async () => {});
   expect(b.addAgentWith).toHaveBeenCalledWith("shop", expect.objectContaining({ agent: "antigravity", container: false }), null, null);
 });
+
+const NOTE = "It has no branch, so its edits couldn’t be reviewed or merged. Add a builder to make changes.";
+const chooseIn = async (menu: RegExp, option: string) => {
+  fireEvent.click(screen.getByRole("button", { name: menu }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: option }));
+  await act(async () => {});
+};
+const offered = () => {
+  fireEvent.click(screen.getByRole("button", { name: /^Permissions / }));
+  const got = screen.getAllByRole("menuitemradio").map((i) => i.textContent);
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  return got;
+};
+/** The level the next Add asks for. */
+const sent = async () => {
+  fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+  await act(async () => {});
+  return b.addAgentWith.mock.calls[b.addAgentWith.mock.calls.length - 1][1].level;
+};
+
+test.each(["Planner", "Reviewer"])("a %s has no branch: only Read only, and why", async (kind) => {
+  await open();
+  await chooseIn(/^Role /, kind);
+  expect(offered()).toEqual(["Read-only"]);
+  screen.getByText(NOTE);
+  expect(screen.queryByText("Reads and runs tests; never edits.")).toBeNull(); // the note says it
+  expect(await sent()).toBe("read-only");
+});
+
+test.each(["Builder", "Tester"])("a %s keeps all three levels", async (kind) => {
+  await open();
+  await chooseIn(/^Role /, kind);
+  expect(offered()).toEqual(["Safe", "Read-only", "Trusted"]);
+  expect(screen.queryByText(NOTE)).toBeNull();
+  await chooseIn(/^Permissions /, "Read-only");
+  screen.getByText("Reads and runs tests; never edits."); // with a branch, Read only is a choice and says what it does
+  expect(screen.queryByText(NOTE)).toBeNull();
+  expect(await sent()).toBe("read-only");
+});
+
+test("a builder at Trusted turned reviewer is left neither Trusted nor Safe", async () => {
+  b.teamPresets.mockResolvedValue({ models: MODELS, kinds: { reviewer: { brief: "", job: "", checkout: "read-only" } } });
+  await open();
+  await chooseIn(/^Permissions /, "Trusted");
+  await chooseIn(/^Role /, "Reviewer");
+  expect(screen.getByRole("button", { name: /^Permissions / })).toHaveTextContent("Read-only");
+  expect(offered()).toEqual(["Read-only"]);
+  await chooseIn(/^Role /, "Builder");
+  expect(offered()).toEqual(["Safe", "Read-only", "Trusted"]);
+  await chooseIn(/^Role /, "Reviewer");
+  expect(await sent()).toBe("read-only");
+});
