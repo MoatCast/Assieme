@@ -122,6 +122,11 @@ fn an_idle_agent_restarts_with_its_new_settings() {
     let k = three();
     let l = live(&k, &[("lead", "idle"), ("builder", "idle")]);
     assert_eq!(l.detail(&k, "lead")["pending"], Value::Null);
+    // the files only it edits are read with its settings, and are not a change that waits
+    newteam::rewrite_role(&k.teams.join("shop"), "builder", json!({"owns": ["src/api/**"]}).as_object().unwrap())
+        .unwrap();
+    let b = l.detail(&k, "builder");
+    assert_eq!((&b["owns"], &b["pending"]), (&json!(["src/api/**"]), &Value::Null));
     let got = l.change(&k, "lead", json!({"level": "read-only"})).unwrap();
     assert_eq!(when(&got), ("next_task", false));
     l.untouched("saving it");

@@ -196,6 +196,16 @@ test("your own rules are kept for Save with their level", async () => {
   expect(b.agentSetRole).toHaveBeenCalledWith("shop", "planner", { level: "safe" });
 });
 
+test("an agent with file limits doesn’t read that it may edit any file", async () => {
+  const presets = await b.teamPresets("shop");
+  b.teamPresets.mockResolvedValue({ ...presets, permissions: { levels: [{ id: "safe", title: "Safe", about: "", allowed: ["edit_owned"], blocked: [] }],
+    items: { edit_owned: { words: "Edit files it owns" } } } });
+  await open(D({ level: "safe", owns: ["src/api/**"] }));
+  await choose(/^Permissions /, "Your own rules…");
+  expect(screen.getByRole("dialog", { name: "What planner may do" }).textContent).toContain("Edit files it owns");
+  expect(screen.queryByText("Edit any file in its own copy")).toBeNull();
+});
+
 test("a change that waits, and an agent that isn't running, say when it applies", async () => {
   await open(D({ pending: { restart: true, new_conversation: false } }));
   expect(screen.getByText(/^Waiting:/)).toHaveTextContent("Waiting: planner gets your change at its next task.");

@@ -181,7 +181,7 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
 
   const asRole: RoleDraft = {
     name: role, agent, job: d?.job ?? "", checkout: level === "read-only" ? "read-only" : "branch",
-    parent: nodes.find((n) => n.role === role)?.parent ?? null, brief, level: level as Level | null, rules,
+    parent: nodes.find((n) => n.role === role)?.parent ?? null, brief, level: level as Level | null, rules, owns: d?.owns,
   };
 
   const save = async () => {
