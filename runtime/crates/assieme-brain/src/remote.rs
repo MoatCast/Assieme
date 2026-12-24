@@ -368,6 +368,7 @@ struct Inner {
     starts: BTreeSet<String>,
     rows: BTreeMap<String, Vec<Value>>, // machine -> its team rows
     set_up: BTreeSet<String>,
+    settings_sent: BTreeMap<String, Value>, // machine -> the settings its brain has from here
 }
 
 /// Other machines: their brains, their teams, and calls routed to them.
@@ -377,6 +378,19 @@ pub struct Remotes {
     store: PathBuf,
     inner: Arc<Mutex<Inner>>,
     tunnels: Arc<Mutex<BTreeMap<PreviewKey, Tunnel>>>,
+}
+
+/// The settings that also act on a team on another machine, where that machine's own brain runs it: the fixes, what they
+/// act on, and a new team's daily limit.
+fn team_settings(st: &Value) -> Value {
+    let mut out = Map::new();
+    for top in ["fixes", "thresholds"] {
+        for (sub, value) in st[top].as_object().into_iter().flatten() {
+            out.insert(format!("{top}.{sub}"), value.clone());
+        }
+    }
+    out.insert("defaults.daily_limit".into(), st["defaults"]["daily_limit"].clone());
+    Value::Object(out)
 }
 
 /// Machine, team and agent.
@@ -1069,11 +1083,17 @@ impl Remotes {
                 return; // still installing, started again since, or Assieme was there before
             }
             let remove = concat!(
-                r#"d="$HOME/.local/bin"; pkill -f "$d/assieme-core" 2>/dev/null; "#,
-                r#"[ "$(readlink "$d/asm")" = assieme-core ] && rm -f "$d/asm"; rm -f "$d/assieme" "$d/assieme-core""#
+                r#"d="$HOME/.local/bin"; s="$HOME/.local/share/assieme-core"; "#,
+                r#"[ "$(readlink "$d/asm")" = assieme-core ] && rm -f "$d/asm"; rm -f "$d/assieme" "$d/assieme-core"; "#,
+                r#"rm -rf "$s"; pkill -f "$d/assieme-core" 2>/dev/null; pkill -f "$s/" 2>/dev/null; :"#
             );
+            let machine = job["machine"].as_str().filter(|m| !m.is_empty());
+            // over the core's own line first: ssh from here can't answer a machine that asks for a password
+            if let Some(m) = machine {
+                let _ = me.exec(m, remove, CALL_S, b"");
+            }
             let _ = ssh_line(&target, remove);
-            if let Some(machine) = job["machine"].as_str().filter(|m| !m.is_empty()) {
+            if let Some(machine) = machine {
                 let _ = me.forget(machine); // it may be gone already
             }
         });
@@ -1332,6 +1352,7 @@ impl Remotes {
         let slept = self.state().last_tick.is_some_and(|t| now - t > WOKE);
         self.state().last_tick = Some(now);
         self.forget_unknown();
+        let settings = team_settings(&crate::settings::load(None));
         for m in self.machines() {
             let name = m["name"].as_str().unwrap_or_default().to_string();
             if m["state"] != "connected" {
@@ -1347,9 +1368,16 @@ impl Remotes {
                     && st.revive_after.get(&name).is_none_or(|t| now >= *t)
                     && st.set_up.contains(&name)
             };
-            if due && !busy && self.brains(&name).is_empty() {
+            if !due || busy {
+                continue;
+            }
+            if self.brains(&name).is_empty() {
                 self.state().reviving.insert(name.clone());
                 self.spawn(move |me| me.revive(&name));
+            } else if self.state().settings_sent.get(&name) != Some(&settings) {
+                self.state().reviving.insert(name.clone());
+                let settings = settings.clone();
+                self.spawn(move |me| me.send_settings(&name, settings));
             }
         }
         if !watching {
@@ -1381,6 +1409,37 @@ impl Remotes {
         let failed = self.start_brain(name, false).is_err();
         let mut st = self.state();
         if failed {
+            st.revive_after.insert(name.into(), Instant::now() + REVIVE);
+        }
+        st.reviving.remove(name);
+    }
+
+    /// Gives the brain there this Mac's settings for teams. After a failure the next try waits. Never on the tick's own
+    /// thread.
+    fn send_settings(&self, name: &str, settings: Value) {
+        let send = || -> Result<(), RemoteError> {
+            let there = self.call(name, "settings.get", None, None)?;
+            for (key, value) in settings.as_object().into_iter().flatten() {
+                let (top, sub) = key.split_once('.').unwrap_or((key, ""));
+                if there[top][sub] == *value {
+                    continue;
+                }
+                let change = if top == "defaults" {
+                    let mut all = there[top].as_object().cloned().unwrap_or_default();
+                    all.insert(sub.into(), value.clone());
+                    json!({"key": top, "value": all})
+                } else {
+                    json!({"key": key, "value": value})
+                };
+                self.call(name, "settings.set", Some(&change), None)?;
+            }
+            Ok(())
+        };
+        let sent = send().is_ok();
+        let mut st = self.state();
+        if sent {
+            st.settings_sent.insert(name.into(), settings);
+        } else {
             st.revive_after.insert(name.into(), Instant::now() + REVIVE);
         }
         st.reviving.remove(name);

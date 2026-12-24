@@ -1001,6 +1001,18 @@ pub fn start(
     ask: &dyn Fn(&str) -> bool,
     only: Option<&str>,
 ) -> Result<Vec<Started>, BrainError> {
+    start_telling(tm, task, rt, ask, only, &|_| {})
+}
+
+/// `start` that tells `on` of each agent as it is up, or has failed, while the others still start.
+pub fn start_telling(
+    tm: &Team,
+    task: Option<&str>,
+    rt: &Runtime,
+    ask: &dyn Fn(&str) -> bool,
+    only: Option<&str>,
+    on: &dyn Fn(&Started),
+) -> Result<Vec<Started>, BrainError> {
     let mut roles: Vec<&Role> = tm.roles.iter().collect();
     if let Some(o) = only.filter(|o| !o.is_empty()) {
         roles.retain(|r| r.name == o);
@@ -1086,6 +1098,7 @@ pub fn start(
             Some(row) => brief_live(rt, row["address"].as_str().unwrap_or(""), role, mine, tm),
         };
         addresses.insert(role.name.clone(), s.address.clone());
+        on(&s);
         out.push(s);
     }
     Ok(out)

@@ -262,6 +262,19 @@ test("a quit that can’t tell whether agents run offers Quit anyway, which leav
   expect(b.quitApp.mock.calls).toEqual([[false]]);
 });
 
+test("a quit that can’t tell shows Quit anyway in place of an open sheet", async () => {
+  b.quitCheck.mockResolvedValueOnce(["docs-site"]).mockRejectedValue(new Error("Assieme’s service isn’t answering."));
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByText("Quit Assieme…"));
+  await flush();
+  screen.getByRole("dialog", { name: "Stop agents and quit?" });
+  await act(async () => { pushed.quit(); });
+  await flush();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  screen.getByRole("button", { name: "Quit anyway" });
+});
+
 test("a quit that can’t stop the service with no agents running offers Quit anyway", async () => {
   b.quitCheck.mockResolvedValue([]);
   b.quitApp.mockRejectedValueOnce(new Error("launchctl failed."));

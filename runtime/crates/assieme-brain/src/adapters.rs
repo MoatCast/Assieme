@@ -881,6 +881,64 @@ pub fn gemini(root: &Path, since: Timestamp, show_text: bool) -> Vec<Session> {
     out
 }
 
+/// The folder an Antigravity conversation runs in: its database starts with it, as a length and a `file://` address.
+fn antigravity_folder(db: &Path) -> Option<String> {
+    use rusqlite::{Connection, OpenFlags};
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX | OpenFlags::SQLITE_OPEN_URI;
+    // One that no running agent has open can't be read as a live database without writing beside it.
+    let blob: Vec<u8> = ["", "&immutable=1"].iter().find_map(|end| {
+        let con = Connection::open_with_flags(format!("file:{}?mode=ro{end}", db.display()), flags).ok()?;
+        con.query_row("SELECT data FROM trajectory_metadata_blob", [], |r| r.get(0)).ok()
+    })?;
+    let at = blob.windows(7).position(|w| w == b"file://")?;
+    let (low, high) = (*blob.get(at.checked_sub(2)?)?, blob[at - 1]);
+    let len = if low & 0x80 != 0 { (low & 0x7f) as usize | (high as usize) << 7 } else { high as usize };
+    let address = blob.get(at + 7..at + len)?;
+    let mut path = vec![];
+    let mut i = 0;
+    while i < address.len() {
+        let code = address.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok());
+        match code.filter(|_| address[i] == b'%') {
+            Some(c) => {
+                path.push(c);
+                i += 3;
+            }
+            None => {
+                path.push(address[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(path).ok()
+}
+
+/// Antigravity's conversations (`~/.gemini/antigravity-cli`), whose transcripts carry each answer's tokens.
+pub fn antigravity(root: &Path, since: Timestamp, show_text: bool) -> Vec<Session> {
+    let mut out = vec![];
+    for path in recent(util::glob(&root.join("brain/*/.system_generated/logs/transcript_full.jsonl")), since) {
+        let Some(id) = path.ancestors().nth(3).and_then(Path::file_name) else { continue };
+        let cwd = antigravity_folder(&root.join("conversations").join(id).with_extension("db"));
+        let folder = cwd.as_deref().map(util::base_name).filter(|b| !b.is_empty()).unwrap_or("?");
+        let agent = format!("antigravity:{folder}");
+        let mut s = Session { agent, source: "antigravity".into(), cwd, ..Session::default() };
+        for m in rows(&path) {
+            let Some(ts) = m.get("created_at").and_then(parse_ts).filter(|t| *t >= since) else { continue };
+            if m.get("type").and_then(Value::as_str) == Some("USER_INPUT") {
+                let text = m.get("content").and_then(Value::as_str).unwrap_or_default();
+                let (sender, channel) = wake_sender(text);
+                s.wake(&sender, &channel, text, show_text, Some(ts), None);
+            } else if m.contains_key("output_tokens") {
+                let input = int_or_zero(m.get("input_tokens")) + int_or_zero(m.get("cache_read_tokens"));
+                s.call(input, int_or_zero(m.get("output_tokens")), Some(ts));
+            }
+        }
+        if s.calls > 0 {
+            out.push(s);
+        }
+    }
+    out
+}
+
 /// OpenCode's SQLite database, read-only, and only its session and message tables (others hold sign-ins).
 pub fn opencode(db: &Path, since: Timestamp, show_text: bool) -> Vec<Session> {
     opencode_read(db, since, show_text).unwrap_or_default()
@@ -975,6 +1033,42 @@ pub(crate) mod tests {
         assert_eq!(rows_iter(&p).unwrap().collect::<Vec<_>>(), want);
         assert_eq!(try_rows(&p).unwrap(), want);
         assert!(rows_iter(&p.with_file_name("missing")).is_err());
+    }
+
+    #[test]
+    fn an_antigravity_conversation_counts_for_its_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let logs = d.path().join("brain/c1/.system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::create_dir_all(d.path().join("conversations")).unwrap();
+        std::fs::write(
+            logs.join("transcript_full.jsonl"),
+            [
+                r#"{"type":"USER_INPUT","created_at":"2026-12-01T10:00:00Z","content":"<asm from=\"lead\">go</asm>"}"#,
+                r#"{"type":"PLANNER_RESPONSE","created_at":"2026-12-01T10:00:01Z","input_tokens":2706,"cache_read_tokens":7553,"output_tokens":506}"#,
+                r#"{"type":"GENERIC","created_at":"2026-12-01T10:00:02Z","content":"done"}"#,
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        for (path, address) in [
+            ("/w/my shop".to_string(), "file:///w/my%20shop".to_string()),
+            (format!("/w/{}", "a".repeat(150)), format!("file:///w/{}", "a".repeat(150))), // a length of two bytes
+        ] {
+            let db = d.path().join("conversations/c1.db");
+            let _ = std::fs::remove_file(&db);
+            let len = address.len();
+            let mut blob = if len < 128 { vec![10, len as u8] } else { vec![10, len as u8 | 0x80, (len >> 7) as u8] };
+            blob.extend(address.as_bytes());
+            blob.extend(b"z\x05other");
+            let con = rusqlite::Connection::open(&db).unwrap();
+            con.execute("CREATE TABLE trajectory_metadata_blob (id text, data blob)", []).unwrap();
+            con.execute("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)", [&blob]).unwrap();
+            let got = antigravity(d.path(), "2026-12-01T00:00:00Z".parse().unwrap(), false);
+            assert_eq!(got.len(), 1);
+            assert_eq!((got[0].cwd.as_deref(), got[0].calls), (Some(path.as_str()), 1));
+            assert_eq!((got[0].tokens, got[0].turns[0].sender.as_str()), (10259, "lead"));
+        }
     }
 
     #[test]

@@ -200,7 +200,12 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
     try {
       agents = await quitCheck();
       if (!agents.length) return await quitApp(true); // nothing to keep running: the service stops too
-    } catch (e) { return setUnsure(errorText(e)); }
+    } catch (e) { // its answer is on the panel: an open sheet would hide it
+      setQuitting(null);
+      setEnding(null);
+      setEndingAll(null);
+      return setUnsure(errorText(e));
+    }
     try {
       await quitSheet(true);
       setQuitting(agents);

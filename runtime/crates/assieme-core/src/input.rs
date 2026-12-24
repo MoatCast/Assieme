@@ -544,7 +544,16 @@ pub enum Interrupted {
     Unknown,
 }
 
+type Queue = std::sync::Arc<tokio::sync::Mutex<()>>;
+
 impl Core {
+    /// Where the keys and the messages for `id` wait their turn; none is kept for a terminal that has gone.
+    fn turns(&self, id: u32) -> Result<(Queue, Queue), RpcError> {
+        let mut st = self.lock();
+        st.reg.terminals.get(&id).filter(|t| t.is_live()).ok_or_else(|| finished(id))?;
+        Ok((st.queues.entry(id).or_default().clone(), st.sends.entry(id).or_default().clone()))
+    }
+
     /// Types `steps` (built by `prepare` from the live state) into terminal `id`.
     /// `quiet`: how long a person must have stopped typing first.
     /// `submits`: refused with `draft` while their unsent text is in the prompt; goes in at once after they clear it.
@@ -559,8 +568,7 @@ impl Core {
         if submits && self.judge(id, quiet) == Some(Way::Draft) {
             return Err(draft());
         }
-        let queue = self.lock().queues.entry(id).or_default().clone();
-        let sends = self.lock().sends.entry(id).or_default().clone();
+        let (queue, sends) = self.turns(id)?;
         let _send_turn = if submits { Some(sends.lock().await) } else { None };
         let (out, steps, enters, _turn) = 'waiting: loop {
             if submits {
@@ -733,10 +741,7 @@ impl Core {
         self.check_reach(id)?;
         self.settle(id).await?;
         let until = tokio::time::Instant::now() + STILL_MAX;
-        let (queue, sends) = {
-            let mut st = self.lock();
-            (st.queues.entry(id).or_default().clone(), st.sends.entry(id).or_default().clone())
-        };
+        let (queue, sends) = self.turns(id)?;
         let _send_turn = tokio::time::timeout_at(until, sends.lock()).await.map_err(|_| draft())?;
         let (status, turn, reported, agent, mine, counted, _turn) = loop {
             crate::server::check_cancelled()?;

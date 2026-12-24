@@ -398,7 +398,6 @@ impl Review {
         // the merge stands: old notes showing again is the lesser problem
         let _ = Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect());
         let previewed = (lock(&self.on_archive))(team, role)["stopped"] == true;
-        let _ending = crate::menubar::ending(team, role);
         let problem = self.archive(team, role, [&project, &branch, &path], expected, None);
         let uid = uuid::Uuid::new_v4().simple().to_string();
         let undo = Undo {
@@ -530,7 +529,6 @@ impl Review {
             .map_err(|e| err(e.to_string()))?;
         (lock(&self.on_archive))(team, role);
         let keep = format!("refs/assieme/unsaved/{team}/{role}/{}", uuid::Uuid::new_v4().simple());
-        let _ending = crate::menubar::ending(team, role);
         let problem = self.archive(team, role, [&project, &branch, &path], expected, Some(&keep));
         let kept = git(&project, &["rev-parse", "--verify", "--quiet", &keep]).ok().then_some(keep);
         let reason = problem.clone().unwrap_or("Its copy was removed.".into())

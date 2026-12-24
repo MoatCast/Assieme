@@ -109,7 +109,9 @@ fn stopping_an_install_never_removes_an_assieme_that_was_there() {
     for (before, stopped, stays) in [(false, true, false), (true, true, true), (false, false, true)] {
         let m = mac("elsewhere", |_| Value::Null);
         let (bin, root) = (m.tmp.0.join("there/.local/bin"), m.tmp.0.display().to_string());
+        let bundle = m.tmp.0.join("there/.local/share/assieme-core/active");
         std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&bundle).unwrap();
         if before {
             std::fs::write(bin.join("assieme-core"), "older").unwrap();
         }
@@ -138,6 +140,7 @@ fn stopping_an_install_never_removes_an_assieme_that_was_there() {
             wait_until("the removal", Duration::from_secs(10), || !bin.join("assieme-core").exists());
         }
         assert_eq!(bin.join("assieme-core").exists(), stays, "before: {before}, stopped: {stopped}");
+        wait_until("the app bundle", Duration::from_secs(10), || bundle.exists() == stays);
     }
 }
 
@@ -339,4 +342,40 @@ fn the_repositories_are_those_of_the_chosen_machine() {
     };
     assert_eq!(ask(json!({"machine": "box"})), json!(["remote.repos"]));
     assert_eq!(ask(json!({})), json!([]), "this Mac's own");
+}
+
+/// The fixes and the daily limit chosen here also hold for a team there; what is the same already is not sent.
+#[test]
+fn a_machine_gets_the_settings_that_act_on_its_teams() {
+    let m = mac("box", |method| match method {
+        "settings.get" => json!({"fixes": {"nudge": "auto", "compact": "auto", "tell": "auto", "quiet": "auto"},
+            "thresholds": {"quiet_minutes": 10, "memory_full": 0.75}, "defaults": {"model": "opus"}}),
+        _ => json!({}),
+    });
+    let labels = json!({"assieme.service": "brain"});
+    m.core.answer("terminal.list", json!({"terminals": [{"address": "box/t2", "state": "live", "labels": labels}]}));
+    let state = std::path::PathBuf::from(std::env::var("XDG_STATE_HOME").unwrap()).join("assieme");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("remote.json"), json!({"set_up": ["box"]}).to_string()).unwrap();
+    let remotes = Remotes::new(Runtime::new("assieme", Some(m.tmp.0.join("core.sock"))));
+    assieme_brain::settings::set_value("fixes.nudge", &json!("off"), None).unwrap();
+    assieme_brain::settings::set_value("defaults", &json!({"daily_limit": 2_000_000}), None).unwrap();
+    let sent = || -> Vec<Value> {
+        let calls = m.core.calls("machine.exec");
+        let set = calls.iter().filter(|c| c["line"].as_str().is_some_and(|l| l.contains("settings.set")));
+        set.map(|c| serde_json::from_slice(&put::decode(c["input"].as_str().unwrap()).unwrap()).unwrap()).collect()
+    };
+    remotes.tick(true);
+    wait_until("the settings", Duration::from_secs(5), || sent().len() == 2);
+    assert_eq!(
+        sent(),
+        [
+            json!({"key": "fixes.nudge", "value": "off"}),
+            json!({"key": "defaults", "value": {"model": "opus", "daily_limit": 2_000_000}})
+        ]
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    remotes.tick(true);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(sent().len(), 2, "sent once");
 }

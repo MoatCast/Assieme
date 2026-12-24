@@ -753,7 +753,6 @@ impl Tools {
             return fail(format!("No running agent named {role} in {team}."));
         };
         let address = row["address"].as_str().unwrap_or("");
-        let _ending = crate::menubar::ending(team, role);
         self.rt.kill(address)?;
         let why = "You approved this from your assistant. Its branch and files stay.";
         live::record(live::Record {

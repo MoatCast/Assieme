@@ -991,19 +991,14 @@ pub fn draft(id: &str, ticked: &[String]) -> Result<Value, BrainError> {
     let by_branch_task: BTreeMap<&str, &VkTask> =
         g.tasks.iter().filter_map(|t| Some((t.branch.as_deref().filter(|b| !b.is_empty())?, t))).collect();
     let (mut roles, mut by_branch) = (vec![], BTreeMap::<String, String>::new());
-    let clis: Vec<&str> = crate::launch::CLIS.iter().map(|(k, _)| *k).collect();
     for (n, f) in chosen.iter().enumerate() {
         let name = format!("builder-{}", n + 1);
-        let agent = f.kind.as_deref().filter(|k| clis.contains(k)).unwrap_or("claude");
-        match f.kind.as_deref() {
-            None => note(
+        let agent = f.kind.as_deref().unwrap_or("claude");
+        if f.kind.is_none() {
+            note(
                 "Which agent worked here isn't recorded, so they start with Claude Code. Change it if needed.",
                 Some(&name),
-            ),
-            Some(k) if !clis.contains(&k) => {
-                note("They ran an agent Assieme doesn't start yet, so they start with Claude Code.", Some(&name))
-            }
-            _ => {}
+            );
         }
         let task = by_branch_task.get(f.branch.as_str());
         let mut brief = task.map_or(String::new(), |t| {

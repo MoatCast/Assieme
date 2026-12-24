@@ -24,27 +24,6 @@ const MAX_BODY: usize = 200;
 const MAX_LABEL: usize = 40; // a menu item, not a paragraph: Claude Code's menu choices can be long
 const YOURS: [&str; 4] = ["merge", "discard", "stop_agent", "stop_team"]; // you ended this agent: no need to tell you
 
-/// The agents a stop, merge or discard of yours is ending now, as (team, agent): Activity says so only afterwards.
-static ENDING: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
-
-/// Held from before an agent is stopped until its Activity row is written, or the stop has failed.
-pub(crate) struct Ending(String, String);
-
-/// `role`: "" for the whole team.
-pub(crate) fn ending(team: &str, role: &str) -> Ending {
-    lock(&ENDING).push((team.into(), role.into()));
-    Ending(team.into(), role.into())
-}
-
-impl Drop for Ending {
-    fn drop(&mut self) {
-        let mut all = lock(&ENDING);
-        if let Some(i) = all.iter().position(|(team, role)| *team == self.0 && *role == self.1) {
-            all.remove(i);
-        }
-    }
-}
-
 type Teams = Vec<(String, Value, BTreeMap<String, Agent>)>;
 type Events = Vec<(String, Value)>;
 
@@ -495,7 +474,7 @@ impl Menubar {
 
     fn stops(&self, teams: &Teams, ready_roles: &BTreeSet<(String, String)>) -> Events {
         static STOPPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)^\W*stopped:\W*(.*)").unwrap());
-        let ending = lock(&ENDING).clone(); // before the rows: one that has gone from here has its row
+        let by_assieme = crate::comeback::stopped_by_assieme(); // also a restart, a move, or a stop that failed partway
         let mut yours = live::recent_actions(None, 200);
         yours.retain(|e| YOURS.contains(&text(e, "action")));
         // the row is written once the agent has ended, to the second: an older one is about an earlier run
@@ -506,7 +485,7 @@ impl Menubar {
                     && (e["agent"] == p["role"] || e["action"] == "stop_team")
                     && status::parse_ts(&e["at"]).is_some_and(|at| at.as_second() >= ended_s)
             }) || ready_roles.contains(&(team.to_string(), text(p, "role").to_string()))
-                || ending.iter().any(|(t, role)| t == team && (role.is_empty() || p["role"] == role.as_str()))
+                || by_assieme(text(p, "address"), p["ended_ms"].as_i64().unwrap_or(0))
         };
         let mut out = vec![];
         for (name, built, matched) in teams {
@@ -1089,9 +1068,23 @@ mod tests {
         assert!(stopped(&bar).is_empty(), "its row is in Activity now");
 
         std::fs::remove_file(live::log_path()).unwrap();
+        std::fs::remove_file(crate::quiet::path(&["conversations.json"])).unwrap(); // a new terminal, at the same address
         core.refuse("terminal.kill", "internal", "no");
         assert!(bar.brain.stop_agent("t", "solo").is_err());
         assert_eq!(stopped(&bar), ["solo stopped"], "a crash");
+    }
+
+    /// No Activity row says it: the stop of a team that failed partway, a restart, a move.
+    #[test]
+    fn an_agent_assieme_ended_is_not_announced_without_an_activity_row() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "exited");
+        let _core = crate::testkit::FakeCore::start(&tmp.0.join("core.sock"), [("terminal.kill", Value::Null)].into());
+        assert_eq!(stopped(&bar), ["solo stopped"], "a crash");
+        crate::runtime::Runtime::new("t", Some(tmp.0.join("core.sock"))).kill("w1").unwrap();
+        assert!(live::recent_actions(None, 10).is_empty());
+        assert!(stopped(&bar).is_empty());
     }
 
     #[test]

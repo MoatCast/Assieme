@@ -600,6 +600,13 @@ impl Core {
         })
         .await
         .unwrap_or_default();
+        // One whose holder can't be reached may run on: the next start says what became of it.
+        let live: Vec<u32> = {
+            let st = self.lock();
+            let reached =
+                |id: &u32| st.reg.terminals.get(id).is_none_or(|t| t.holder.is_none()) || st.link(*id).is_some();
+            live.into_iter().filter(reached).collect()
+        };
         self.kill(&live).await;
         let _ = tokio::task::spawn_blocking(move || crate::sweep::sweep_seen(&tokens, &seen)).await;
         crate::exec::wait_all().await;

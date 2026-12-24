@@ -253,14 +253,14 @@ impl Starter {
                 // this start made these copies: a change in one is the setup script's, not work to save first
                 tm.roles.iter_mut().for_each(|r| r.keep_changes |= fresh.contains_key(&r.name));
                 // Clicking Start in the app is the person's agreement to trust the folder.
-                let results = team::start(&tm, Some(&task), &rt, &|_| true, None)?;
+                let up = |s: &team::Started| fill(&rec, std::slice::from_ref(s));
+                let results = team::start_telling(&tm, Some(&task), &rt, &|_| true, None, &up)?;
                 for r in tm.roles.iter().filter(|r| r.resume.is_some()) {
                     // a conversation brought over is picked up once; later starts begin fresh
                     if results.iter().any(|s| s.role == r.name && s.address.is_some()) {
                         clear_resume(&team_folder(&teams, &tm.name)?, &r.name)?;
                     }
                 }
-                fill(&rec, &results);
                 let rules = preset::rules_on(&tm.practices).len();
                 if rules > 0 && results.iter().any(|s| s.address.is_some()) {
                     let rules = if rules == 1 { "1 team rule".into() } else { format!("the {rules} team rules") };

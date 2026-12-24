@@ -84,15 +84,20 @@ pub fn main(args: &[String]) -> i32 {
     // all of it, so the agent never sees a broken pipe
     let mut stdin = Vec::new();
     let _ = std::io::stdin().lock().read_to_end(&mut stdin);
-    let report = args.first().filter(|s| STATES.contains(&s.as_str()));
-    let tty = report.and_then(|_| find_tty(unsafe { libc::getppid() }));
-    if let (Some(state), Some(tty)) = (report, tty)
+    if let Some(state) = args.first().filter(|s| STATES.contains(&s.as_str())) {
+        report(unsafe { libc::getppid() }, state);
+    }
+    signal(&stdin);
+    0
+}
+
+/// Reports `state` in the terminal `pid` runs in.
+pub(crate) fn report(pid: i32, state: &str) {
+    if let Some(tty) = find_tty(pid)
         && let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(tty)
     {
         let _ = f.write_all(&osc(state));
     }
-    signal(&stdin);
-    0
 }
 
 /// Hands the hook's event to the brain as a signal, when it runs in an Assieme terminal.

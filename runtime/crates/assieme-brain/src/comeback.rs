@@ -377,6 +377,35 @@ pub fn prompted(address: &str, session: &str, at_ms: u64) {
     });
 }
 
+/// The terminals Assieme is stopping now.
+static STOPPING: Mutex<Vec<String>> = Mutex::new(vec![]);
+
+/// Held while a terminal is being stopped, until `ended` has recorded it or the stop has failed.
+pub(crate) struct Stopping(String);
+
+pub(crate) fn stopping(address: &str) -> Stopping {
+    lock(&STOPPING).push(address.into());
+    Stopping(address.into())
+}
+
+impl Drop for Stopping {
+    fn drop(&mut self) {
+        let mut all = lock(&STOPPING);
+        if let Some(i) = all.iter().position(|a| *a == self.0) {
+            all.remove(i);
+        }
+    }
+}
+
+/// Whether the end of the terminal at an address, at that time (ms), is Assieme's doing and not a crash.
+pub(crate) fn stopped_by_assieme() -> impl Fn(&str, i64) -> bool {
+    let now = lock(&STOPPING).clone(); // before the record: one that has gone from here is in it
+    let ended = read().ended;
+    move |address, ended_ms| {
+        now.iter().any(|a| a == address) || ended.iter().any(|(a, at)| a == address && *at >= ended_ms)
+    }
+}
+
 /// Assieme stopped this terminal: its agent was not cut off.
 pub fn ended(address: &str) {
     if address.contains('/') {

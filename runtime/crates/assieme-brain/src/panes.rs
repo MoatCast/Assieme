@@ -98,7 +98,8 @@ fn state_of(r: &Value, a: Option<&Agent>, waiting: &BTreeSet<String>, now: Times
             .zip(said)
             .is_some_and(|(end, said)| said < end.as_millisecond() || now.as_millisecond() - said > PROMPT_LAG_MS)
     };
-    if hook == Some("working") && log == status::IDLE && a.is_some_and(stale) {
+    if hook == Some("working") && log == status::IDLE && a.is_some_and(stale) || a.is_some_and(|a| left_question(r, a))
+    {
         hook = None;
     }
     if r["state"] == "finished" {
@@ -109,11 +110,18 @@ fn state_of(r: &Value, a: Option<&Agent>, waiting: &BTreeSet<String>, now: Times
         STUCK
     } else if log == status::WORK_WAITING || a.is_some_and(|a| waiting.contains(&a.name)) {
         WAITING
-    } else if hook == Some("working") || log == status::WORKING {
+    } else if hook == Some("working") || matches!(log, status::WORKING | status::WAITING_ON_SUBAGENTS) {
         WORKING
     } else {
         IDLE
     }
+}
+
+/// Whether the hook's "blocked" is out of date: the log shows the turn ended after it. Esc on a question or a permission
+/// request ends a Claude Code turn, and no hook runs for it.
+pub fn left_question(r: &Value, a: &Agent) -> bool {
+    let said = r["report_ms"].as_i64().or(r["status_ms"].as_i64());
+    r["status"]["state"] == "blocked" && a.ended.zip(said).is_some_and(|(end, said)| said < end.as_millisecond())
 }
 
 /// The agents with "No progress" judged for this team's roles that can edit; None when it changes none of them.
@@ -1720,6 +1728,39 @@ mod trust_tests {
         ];
         let (_d, cwd, agents) = read_logs(&rows, &[]);
         assert_eq!(hooked("claude", &cwd, &agents, 600, Some(600))["state"], "idle");
+    }
+
+    /// Nor does a hook run when Esc closes a question: its "blocked" is stale. One asked later still waits.
+    #[test]
+    fn a_question_closed_with_esc_waits_no_more() {
+        let rows = [
+            json!({"type": "user", "timestamp": at(600), "cwd": "$CWD", "message": {"content": "Ask me a colour."}}),
+            json!({"type": "assistant", "timestamp": at(590), "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "u1", "name": "AskUserQuestion", "input": {}}]}}),
+            json!({"type": "user", "timestamp": at(500), "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "u1", "is_error": true, "content": "The tool use was rejected"}]}}),
+            json!({"type": "user", "timestamp": at(500), "message": {"content": [
+                {"type": "text", "text": "[Request interrupted by user for tool use]"}]}}),
+        ];
+        let (_d, cwd, agents) = read_logs(&rows, &[]);
+        let state = |asked: i64| {
+            let now = status::now_utc();
+            let ms = ago(now, asked).as_millisecond();
+            let row = json!({"address": "t1", "state": "live", "created_ms": ago(now, 3000).as_millisecond(),
+                "status": {"state": "blocked", "kind": "permission"}, "status_ms": ms, "report_ms": ms, "cwd": cwd,
+                "labels": {team::TEAM: "shop", team::ROLE: "builder", team::KIND: "claude"}, "argv": ["claude"]});
+            view("shop", &[row], &agents, now, &|_: &str| String::new(), &Answers::new(), false)["panes"][0]["state"]
+                .clone()
+        };
+        assert_eq!(state(589), "idle");
+        assert_eq!(state(400), "asking");
+    }
+
+    #[test]
+    fn an_agent_whose_own_helpers_run_is_working() {
+        let a = Agent { state: status::WAITING_ON_SUBAGENTS.into(), ..Agent::default() };
+        let row = json!({"state": "live", "status": {"state": "idle"}});
+        assert_eq!(state_of(&row, Some(&a), &BTreeSet::new(), status::now_utc()), WORKING);
     }
 
     /// A long Codex turn: its task_started is above the part of the log read, so the log alone says "idle" while

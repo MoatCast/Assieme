@@ -898,6 +898,27 @@ async fn a_terminal_out_of_reach_is_refused_and_never_reported_stopped() {
     remove_root(&root);
 }
 
+/// The next start asks its holder, or records that it was lost.
+#[tokio::test]
+async fn stopping_the_core_records_no_end_for_a_terminal_out_of_reach() {
+    let (core, root) = test_core();
+    let id = on_unlinked_holder(&core);
+    core.shutdown(false).await.unwrap();
+    assert!(still_live(&core, id));
+    drop(core);
+    remove_root(&root);
+}
+
+#[tokio::test]
+async fn a_message_to_a_terminal_that_has_gone_leaves_no_queue() {
+    let (core, root) = test_core();
+    let none = |_: &State, _: &crate::terminals::Terminal| Ok(((), vec![]));
+    assert_eq!(core.type_in(9, Duration::ZERO, false, none).await.unwrap_err().kind, "finished");
+    assert!(core.lock().queues.is_empty() && core.lock().sends.is_empty());
+    drop(core);
+    remove_root(&root);
+}
+
 #[tokio::test]
 async fn a_program_that_outlives_its_kill_is_not_reported_stopped() {
     let (core, root) = test_core();

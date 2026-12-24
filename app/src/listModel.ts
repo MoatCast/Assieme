@@ -147,12 +147,14 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const toStart = stopped || whole ? [] : (map.waiting ?? []).filter((w) => !map.panes.some((p) => p.role === w.role && p.state !== "exited"));
   const waits = new Set(toStart.map((w) => w.role));
   const startingRoles = new Set<string>(waits);
+  // it has started, while others of its team still do
+  const up = (r: { role: string; state: string }) => ["running", "already-running"].includes(r.state) && map.panes.some((p) => p.role === r.role && p.state !== "exited");
   // a stopped team's agents have all stopped: no failed start to show; a start under way replaces an earlier one's failure
   for (const s of stopped ? [] : open.length ? open : here) {
     for (const r of s.roles) {
       if (waits.has(r.role)) continue;
       if (!s.done && !s.error) {
-        startingRoles.add(r.role);
+        if (!up(r)) startingRoles.add(r.role);
       } else if (s.error || UNSETTLED.includes(r.state)) {
         const live = map.panes.some((p) => p.role === r.role && p.state !== "exited");
         if (live) continue; // a start that failed part-way: the agents that came up stay where they are
@@ -220,7 +222,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     }
   }
   for (const s of here) for (const r of s.roles)
-    if (!s.done && !s.error && !waits.has(r.role) && !needs.some((x) => x.role === r.role)) working.push(row(r.role, "working", "Starting…", "mute", "working", { pose: "idle", spinner: false }));
+    if (!s.done && !s.error && !waits.has(r.role) && !up(r) && !needs.some((x) => x.role === r.role)) working.push(row(r.role, "working", "Starting…", "mute", "working", { pose: "idle", spinner: false }));
   for (const w of toStart) working.push(row(w.role, "working", startsOnce(w.for), "mute", "working", { pose: "idle" }));
   needs.sort((a, b) => b.waited - a.waited);
   // changes to review first, in the order they finished; the rest keep their places after them

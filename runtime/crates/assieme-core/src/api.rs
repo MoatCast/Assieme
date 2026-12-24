@@ -456,7 +456,7 @@ async fn terminal_label(core: Ctx<'_>, p: LabelParams) -> Result<Public, RpcErro
     let id = resolve(core, &p.terminal)?;
     {
         let mut st = core.lock();
-        let was = st.reg.terminals.get(&id).cloned();
+        let was = Some(st.reg.terminals.get(&id).cloned().ok_or_else(|| removed(id))?);
         st.reg.label(id, &labels(&p.labels))?;
         core.save(&st);
         let labels = serde_json::to_value(&st.reg.terminals[&id].labels).unwrap_or_default();

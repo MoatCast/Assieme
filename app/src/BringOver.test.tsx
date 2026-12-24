@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { BringOverFound, TeamDraft } from "./bridge";
 import { b } from "./test/bridgeMock";
@@ -88,6 +88,19 @@ test("a herdr team shows what it becomes; untick its agents and only the kept on
   expect(screen.getAllByRole("checkbox", { name: "2 agents" })[0]).toHaveAttribute("aria-checked", "mixed");
   fireEvent.click(screen.getByRole("button", { name: "Continue to Team and start" })); // Continue stays on while herdr runs
   expect(onImported.mock.calls[0][0].roles.map((r: { name: string }) => r.name)).toEqual(["lead", "builder-1"]);
+});
+
+test("Back while the workspaces are being brought over stays where Back went", async () => {
+  const { onImported } = await open();
+  fireEvent.click(screen.getByRole("button", { name: "Bring over" }));
+  await flush();
+  let done: (d: typeof DRAFT) => void = () => {};
+  b.bringOverImport.mockReturnValueOnce(new Promise((ok) => { done = ok; }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue to Team and start" }));
+  fireEvent.click(screen.getByRole("button", { name: /Back/ }));
+  await act(async () => done(DRAFT));
+  screen.getByText("Bring your team over");
+  expect(onImported).not.toHaveBeenCalled();
 });
 
 test("what it becomes: ticks follow the person, builders renumber, scripts are each a choice, and Back returns", async () => {

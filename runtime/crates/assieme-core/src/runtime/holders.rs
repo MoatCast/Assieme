@@ -89,8 +89,13 @@ impl Core {
                         }
                     }
                 }
-                Err(_) => {
+                Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
                     platform::remove_endpoint(&socket); // its holder is gone
+                }
+                Err(e) => {
+                    logln!("core: cannot reach holder {}: {e}", socket.display());
+                    skipped = true;
+                    self.lock().disconnected.insert(socket.display().to_string(), socket);
                 }
             }
         }

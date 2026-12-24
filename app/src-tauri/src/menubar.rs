@@ -423,7 +423,6 @@ pub fn fit_panel<R: Runtime>(app: &AppHandle<R>, height: f64) -> Result<(), Stri
 pub fn quit_sheet<R: Runtime>(app: &AppHandle<R>, open: bool) -> Result<(), String> {
     let w = app.get_webview_window("menu").ok_or("no panel")?;
     if !open {
-        SHEET_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
         hide_panel(app);
         return Ok(());
     }
@@ -458,6 +457,7 @@ fn off_for(status: AuthorizationStatus, alerts: NotificationSettingStatus) -> bo
 }
 
 pub fn hide_panel<R: Runtime>(app: &AppHandle<R>) {
+    SHEET_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
     if let Some(w) = app.get_webview_window("menu") {
         let _ = w.hide();
     }

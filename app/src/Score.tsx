@@ -100,7 +100,7 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
   const lit = pointed ?? focused;
   const handovers = [...rows, ...folded].flatMap((r) => r.received.map((x) => ({ from: x.from, to: r.role, at: x.at })))
     .filter((h) => seen(h.at) && lit && (h.from === lit || h.to === lit) && (indexOf(h.from) >= 0 || indexOf(h.to) >= 0)).sort((a, b) => a.at - b.at);
-  const edge = (narrow ? 0.25 : 0.08) * (m.to - m.from); // a label nearer to an end would run into the end's own
+  const edge = (narrow ? 0.25 : 0.12) * (m.to - m.from); // a label nearer to an end would run into the end's own
   const round = ticks(m.from, m.to, narrow ? 2 : 4).filter((t) => t > m.from + edge && t < m.to - edge);
   const kinds = new Set(rows.flatMap((r) => r.bars.map((b) => b.kind)));
   const lastDone = Math.max(...day.folded.flatMap((r) => r.bars.map((b) => b.to)));

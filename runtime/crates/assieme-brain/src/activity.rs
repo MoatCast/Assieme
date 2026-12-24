@@ -185,6 +185,9 @@ fn ended(e: &Value, entries: &[Value], undone: &BTreeSet<String>, now: Timestamp
         });
         return Some(match read.and_then(|d| hhmm(status::parse_ts(&d["at"])).as_str().map(String::from)) {
             Some(t) => format!("{agent} read it at {t}."),
+            None if quiet::joined_waits(text(e, "team"), agent) => {
+                format!("it was joined with {agent}'s other messages.")
+            }
             None => format!("{agent} read it."),
         });
     }
@@ -339,6 +342,9 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<(), BrainError> {
     if let Some(id) = e["held"].as_str() {
         return match quiet::take_back(id) {
             true => Ok(()),
+            false if quiet::joined_waits(s("team"), s("agent")) => {
+                Err(BrainError::new(format!("It was joined with {}'s other messages.", s("agent"))))
+            }
             false => Err(BrainError::new(format!("{} has already read it.", s("agent")))),
         };
     }
@@ -591,6 +597,12 @@ mod tests {
         let rt = Runtime::new("t", Some(tmp.0.join("none.sock")));
         assert_eq!(undo("a1", &rt, Some(&log), now)["ok"], true);
         assert!(!quiet::is_held("h1"), "taken back");
+
+        // it waited in a pause, and the agent's go-on joined it with others: they wait, not read yet
+        let joined = json!([{"id": "j1", "from": quiet::JOINED, "team": "t", "role": "reviewer", "to_cwd": "/w"}]);
+        quiet::write_json(&quiet::path(&["held.json"]), &joined).unwrap();
+        write(&log, &[answer("a3", "h3")]);
+        assert_eq!(row()["undo_ended"], "it was joined with reviewer's other messages.");
 
         // delivered at 11:41 before Undo: the row says so
         let deliver = json!({"id": "d1", "at": "2026-12-21T11:41:00Z", "action": "deliver", "agent": "reviewer",

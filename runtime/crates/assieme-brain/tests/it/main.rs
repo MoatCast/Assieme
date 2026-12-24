@@ -10,6 +10,7 @@ mod budget_midnight;
 mod budget_restart;
 mod budget_resume_fail;
 mod comeback;
+mod container_logs;
 mod declared;
 mod draft_notes;
 mod held_senders;

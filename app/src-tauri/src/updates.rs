@@ -45,7 +45,7 @@ struct Inner {
     answer: Option<Phase>,
     answers: u64,
     found: Option<(Update, Vec<u8>)>,
-    /// The version being downloaded.
+    /// The version being downloaded or installed.
     coming: Option<String>,
     error: Option<String>,
     downloaded_at: Option<u64>,
@@ -355,11 +355,21 @@ fn install_kept<T>(
     done.map(|()| true)
 }
 
+/// Held while an update installs.
+static INSTALLING: Mutex<()> = Mutex::new(());
+
 /// Installs the downloaded update, once. Takes it first, so a second call (restart, then exit) does nothing.
 fn install(app: &AppHandle) -> Result<bool, String> {
+    let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
     let u = app.state::<Updates>();
     install_kept(
-        |update| std::mem::replace(&mut lock(&u).found, update),
+        |update| {
+            let mut g = lock(&u);
+            let taken = std::mem::replace(&mut g.found, update);
+            // the pages name the version while it installs
+            g.coming = taken.as_ref().map(|(u, _)| u.version.clone());
+            taken
+        },
         |(update, bytes)| {
             let failed = |e| format!("Couldn’t install Assieme {}: {e}", update.version);
             update.install(bytes).map_err(failed)
@@ -367,8 +377,24 @@ fn install(app: &AppHandle) -> Result<bool, String> {
     )
 }
 
-/// Quitting with an update downloaded installs it, so the next launch is the new version.
+/// Waits for `busy` to be free, at most `most`.
+fn wait_for(busy: &Mutex<()>, most: Duration) {
+    let until = std::time::Instant::now() + most;
+    while matches!(busy.try_lock(), Err(std::sync::TryLockError::WouldBlock))
+        && std::time::Instant::now() < until
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Quitting with an update downloaded installs it, so the next launch is the new version. A quit while one installs
+/// waits for it: ending halfway could leave no app to open.
 pub fn install_at_exit(app: &AppHandle) {
+    // bounded: an install that asks for an administrator needs this thread
+    wait_for(&INSTALLING, Duration::from_secs(20));
+    if INSTALLING.try_lock().is_err() {
+        return;
+    }
     if let Err(e) = install(app) {
         eprintln!("assieme: installing the update at quit failed: {e}");
     }

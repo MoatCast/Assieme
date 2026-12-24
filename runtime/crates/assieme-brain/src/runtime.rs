@@ -270,6 +270,7 @@ impl Runtime {
     }
 
     pub fn kill(&self, t: &str) -> Result<(), RuntimeError> {
+        let _stopping = crate::comeback::stopping(t);
         self.call("terminal.kill", json!({"terminal": t}))?;
         crate::comeback::ended(t); // stopped, not cut off: it is never offered back
         Ok(())

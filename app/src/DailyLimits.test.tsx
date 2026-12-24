@@ -57,6 +57,15 @@ test("shows plan use, saves \"Tell me at\", and warns when a limit is below toda
   expect(b.budgetWarnAt).toHaveBeenCalledWith("shop", 90);
 });
 
+test("an agent on Cursor says its tokens aren't counted instead of 0 today", async () => {
+  b.teamMap.mockResolvedValue({ panes: [{ role: "a", agent: "claude" }, { role: "c", agent: "cursor" }] });
+  render(<DailyLimits team="shop" budget={{ ...BUDGET, agents: [BUDGET.agents[0], { role: "c", used: 0, limit: null }] }} onClose={vi.fn()} />);
+  await act(async () => {});
+  screen.getByText("Not counted: Cursor doesn’t record its tokens");
+  screen.getByText("3M today");
+  expect(screen.queryByText("0 today")).toBeNull();
+});
+
 test("each field shows its own error and holds Save back; Return in a field moves focus to the first error", async () => {
   b.budgetSet.mockResolvedValue({});
   render(<DailyLimits team="shop" budget={{ ...BUDGET, limit: 3e6 }} onClose={vi.fn()} />);

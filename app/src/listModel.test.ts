@@ -95,6 +95,12 @@ test("an agent being added shows as starting under Working", () => {
   expect(m.working[1]).toMatchObject({ line: "Starting…", tone: "mute" });
 });
 
+test("an agent that has started works while the rest of its team still starts", () => {
+  const s = starting([{ role: "a", state: "running" }, { role: "b", state: "starting" }]);
+  const m = model(MAP({ panes: [pane("a"), pane("b")] }), [], [s], {});
+  expect((m.working as Row[]).map((r) => [r.role, r.line])).toEqual([["a", "Working"], ["b", "Starting…"]]);
+});
+
 test("an agent that asks while its team starts needs you", () => {
   const s = starting([{ role: "a", state: "starting" }, { role: "b", state: "starting" }]);
   const m = model(MAP({ panes: [pane("a", { state: "asking", since_s: 20, fix: { id: "q", text: "Red or blue?", buttons: [] } }), pane("b")] }), [], [s], {});

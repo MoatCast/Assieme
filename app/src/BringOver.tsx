@@ -53,6 +53,10 @@ export default function BringOver({ onClose, onImported, position, script: chose
   const [busy, setBusy] = useState("");
   const ivory = useRef<HTMLDivElement>(null);
 
+  const shown = useRef<BringOverWorkspaces | null>(null); // the workspaces on the page now
+  shown.current = picking?.w ?? null;
+  useEffect(() => () => { shown.current = null; }, []);
+
   const look = (folder?: string) => {
     setError("");
     bringOverFind(folder).then(setFound, (e) => {
@@ -111,7 +115,8 @@ export default function BringOver({ onClose, onImported, position, script: chose
   if (picking) return <Workspaces p={picking} busy={busy} error={error} position={position} onChange={setPicking} onBack={() => setPicking(null)} onCancel={onClose}
     onContinue={() => run("bring", async () => {
       const ticked = picking.w.rows.map((r) => r.name).filter((n) => picking.ticked.includes(n)); // the page's order
-      onImported({ ...(await bringOverImport(picking.id, ticked)), allow_scripts: picking.allow });
+      const draft = await bringOverImport(picking.id, ticked);
+      if (shown.current === picking.w) onImported({ ...draft, allow_scripts: picking.allow }); // else Back or Cancel was pressed meanwhile
     })} />;
   if (herdr) return <Herdr h={herdr} busy={busy} error={error} position={position} onChange={setHerdr} onBack={() => setHerdr(null)} onCancel={onClose}
     onCheck={() => run("check", async () => {

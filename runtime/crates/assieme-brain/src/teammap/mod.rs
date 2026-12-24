@@ -111,7 +111,6 @@ fn remove_agent(rt: &Runtime, team_name: &str, role: &str) -> Result<Value, Brai
     let rows = rt.list(&BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]), false).map_err(|_| {
         BrainError::new(format!("Assieme's runtime didn't answer, so {role} wasn't removed. Try again in a moment."))
     })?;
-    let _ending = crate::menubar::ending(team_name, role);
     for r in rows.iter().filter(|r| r["state"] == "live" && r["labels"][team::ROLE] == role) {
         rt.kill(text(r, "address"))?;
     }
@@ -285,9 +284,29 @@ impl Brain {
         got
     }
 
+    /// Tells the core that an agent whose question was closed with Esc is idle: no hook does, and the core refuses
+    /// messages to a blocked agent.
+    fn unblock(&self, team_name: &str, rows: &[Value], agents: &[Agent]) {
+        let logs = panes::matching(rows, agents);
+        let left = |r: &Value| logs.get(text(r, "address")).is_some_and(|a| panes::left_question(r, a));
+        if !rows.iter().any(left) {
+            return;
+        }
+        // listed again: a new turn can have started since
+        let labels = BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]);
+        for r in self.rt.list(&labels, false).unwrap_or_default().iter().filter(|r| left(r)) {
+            if let Some(pid) = r["pid"].as_i64() {
+                crate::hook::report(pid as i32, "idle");
+            }
+        }
+    }
+
     /// The team's data, its terminal rows and its agents. The menu bar reads all three.
     pub fn built(&self, team_name: &str, now: Timestamp) -> (Value, Vec<Value>, Vec<Agent>) {
         let (rows, agents, found) = self.resolve(team_name, now);
+        if rows.iter().any(|r| r["status"]["state"] == "blocked") {
+            self.unblock(team_name, &rows, &agents);
+        }
         let roster = newteam::roster(team_name, None);
         let mut built = build(
             team_name,
@@ -410,7 +429,6 @@ impl Brain {
     /// Stop a team: working agents get `team::STOP_WAIT_S` to finish their step, and those still working are named
     /// in `running`. `force` ends every agent at once, without saving its last step.
     pub fn stop(&self, team_name: &str, force: bool) -> Result<Value, BrainError> {
-        let _ending = crate::menubar::ending(team_name, "");
         let (n, running) = if force {
             (team::stop(&self.rt, team_name)?, vec![])
         } else {
@@ -568,7 +586,6 @@ impl Brain {
             return Err(BrainError::new(format!("{role} isn't running.")));
         };
         let address = text(&row, "address");
-        let _ending = crate::menubar::ending(team_name, role);
         self.rt.kill(address)?;
         live::record(live::Record {
             action: "stop_agent",

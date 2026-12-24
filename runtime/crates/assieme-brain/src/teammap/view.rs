@@ -68,8 +68,17 @@ impl Today {
         if gemini.join("tmp").is_dir() {
             all.extend(adapters::gemini(&gemini, since, false));
         }
+        all.extend(adapters::antigravity(&gemini.join("antigravity-cli"), since, false));
         if opencode.is_file() {
             all.extend(adapters::opencode(&opencode, since, false));
+        }
+        for (kind, home) in crate::container::logs() {
+            all.extend(match kind.as_str() {
+                "claude" => adapters::claude_code(&home.join(".claude/projects"), since, false, None, None, &[], None),
+                "codex" => adapters::codex(&home.join(".codex/sessions"), since, false, None),
+                "gemini" => adapters::gemini(&home.join(".gemini"), since, false),
+                _ => adapters::opencode(&home.join(".local/share/opencode/opencode.db"), since, false),
+            });
         }
         *lock(&self.got) = (Arc::new(all), Some(now), true);
     }

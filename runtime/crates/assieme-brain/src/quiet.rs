@@ -291,6 +291,11 @@ pub fn take_card(team: &str, card: Option<&str>) -> bool {
 /// Who a resume's text is from, with the messages that waited joined into it.
 pub(crate) const JOINED: &str = "Assieme";
 
+/// Whether messages that a resume joined into one still wait for this agent.
+pub fn joined_waits(team: &str, role: &str) -> bool {
+    notes().iter().any(|n| n["from"] == JOINED && n["team"] == team && n["role"] == role)
+}
+
 /// The message that waits to tell an agent of this card.
 pub fn of_card(team: &str, card: &str) -> Option<Value> {
     notes().into_iter().find(|n| n["team"] == team && cards_of(n).iter().any(|c| c == card))
