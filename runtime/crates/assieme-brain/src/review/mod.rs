@@ -20,6 +20,7 @@ mod git;
 mod merge;
 mod tests_run;
 mod views;
+use edits::*;
 use git::*;
 pub(crate) use git::{status, tip};
 use merge::*;
@@ -676,6 +677,7 @@ impl Review {
             action: String,
             file: String,
             force: bool,
+            commit_edits: Vec<String>,
             include_saved: bool,
             conflicts: bool,
             other: String,
@@ -699,7 +701,7 @@ impl Review {
         vec![
             ("review.waiting", h(|r, _| Ok(json!(r.waiting())))),
             ("review.get", h(|r, p| r.get(&p.team, &p.role, p.retest, p.run_tests))),
-            ("review.merge", h(|r, p| r.merge(&p.team, &p.role, &p.tip, p.force))),
+            ("review.merge", h(|r, p| r.merge(&p.team, &p.role, &p.tip, p.force, &p.commit_edits))),
             ("review.folder_edits", h(|r, p| r.folder_edits(&p.team, &p.role))),
             ("review.conflicts", h(|r, p| r.conflict_view(&p.team, &p.role))),
             ("review.compare", h(|r, p| r.compare_view(&p.team, &p.role, &p.other))),

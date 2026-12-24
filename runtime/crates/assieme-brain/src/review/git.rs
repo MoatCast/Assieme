@@ -157,7 +157,7 @@ pub(super) fn untracked(checkout: &str, files: &[String]) -> Option<Vec<String>>
 
 /// Who a commit is by when the person set no name for git.
 pub(super) fn identity(project: &str) -> &'static [&'static str] {
-    let known = ["user.name", "user.email"].iter().all(|k| crate::setup::configured(project, k));
+    let known = ["user.name", "user.email"].iter().all(|k| setup::configured(project, k));
     if known { &[] } else { &["-c", "user.name=Assieme", "-c", "user.email=assieme@localhost"] }
 }
 
@@ -172,7 +172,7 @@ pub(super) fn merge_files(project: &str, base: &str, commit: &str) -> Vec<String
 pub(super) fn start_commit(project: &str, base: &str, branch: &str) -> Option<String> {
     let listed = git(project, &["log", "--topo-order", "--format=%H %s", branch, "--not", base, "--"]);
     let mut commits = listed.out.lines().filter_map(|l| l.split_once(' '));
-    let saved = [crate::setup::FIRST_MESSAGE, crate::setup::BEFORE_TEAM_MESSAGE];
+    let saved = [setup::FIRST_MESSAGE, setup::BEFORE_TEAM_MESSAGE];
     commits.find(|(_, said)| saved.contains(said)).map(|(id, _)| id.to_string())
 }
 
@@ -281,10 +281,10 @@ pub(super) fn made_from(project: &str, branch: &str) -> Option<String> {
     // the oldest entry still in the branch: an agent may have reset it to another commit
     let held = |id: &str| git(project, &["merge-base", "--is-ancestor", id, &format!("refs/heads/{branch}")]).ok();
     let (first, said) = log.out.lines().rev().filter_map(|l| l.split_once(' ')).find(|(id, _)| held(id))?;
-    if said == crate::setup::FIRST_MESSAGE {
+    if said == setup::FIRST_MESSAGE {
         return None;
     }
-    if said != crate::setup::BEFORE_TEAM_MESSAGE {
+    if said != setup::BEFORE_TEAM_MESSAGE {
         return Some(first.to_string());
     }
     let under = git(project, &["rev-parse", "--verify", "--quiet", &format!("{first}^")]);
@@ -315,6 +315,23 @@ pub(super) fn same_as_commit(checkout: &str, commit: &str, files: &[String]) -> 
     })
 }
 
+/// What the person can do about a merge refused outside the review, by an agent's session or the command line.
+const REVIEW_COMMITS: &str = "Merge from the review to commit those edits first.";
+
+/// The refusal for files with a staged version that differs from the file (`two_versions`); `again`: merge or undo.
+pub(super) fn staged_refusal(files: &[String], again: &str) -> String {
+    let named: Vec<String> = files.iter().map(|f| format!("`{f}`")).collect();
+    let (has, it) = if files.len() == 1 { ("has", "it") } else { ("have", "them") };
+    let named = util::and_list(&named, 3);
+    format!("{named} {has} a staged version that differs from the file. Commit or unstage {it}, then {again} again.")
+}
+
+/// Whether the checkout is in the middle of a merge, rebase or the like, by what git leaves in its folder.
+pub(super) fn unfinished(checkout: &str) -> bool {
+    let dir = git(checkout, &["rev-parse", "--absolute-git-dir"]).out;
+    setup::UNFINISHED.iter().any(|m| Path::new(dir.trim()).join(m).exists())
+}
+
 /// The files a refusal names: those the merge changes, else every uncommitted edit.
 pub(super) fn refused_files(edits: &[String], merging: &[String]) -> Vec<String> {
     let same: Vec<String> = edits.iter().filter(|e| merging.contains(e)).cloned().collect();
@@ -324,7 +341,7 @@ pub(super) fn refused_files(edits: &[String], merging: &[String]) -> Vec<String>
 /// The refusal when every refused file still holds the uncommitted edits the team started from (assieme/start).
 pub(super) fn start_edits_refusal(files: &[String]) -> String {
     format!(
-        "{} still {} the uncommitted edits this team started from. Commit them in your folder, then merge again.",
+        "{} still {} the uncommitted edits this team started from. {REVIEW_COMMITS}",
         util::and_list(files, 3),
         if files.len() == 1 { "has" } else { "have" }
     )
@@ -339,7 +356,7 @@ pub(super) fn edits_refusal(edits: &[String], merging: &[String]) -> String {
         let verb = if same.len() == 1 { "has" } else { "have" };
         format!("This merge changes {}, which {verb} uncommitted edits in your folder.", util::and_list(&same, 3))
     };
-    format!("{first} Assieme does not change your folder. Commit or set those edits aside.")
+    format!("{first} {REVIEW_COMMITS}")
 }
 
 /// Keep the copy's unsaved changes, new files included and ignored ones left out, as a commit under `keep`. An index

@@ -45,7 +45,8 @@ fn call_seconds(method: &str) -> f64 {
     match method {
         "team.start" | "team.add_agent" => 115.0,
         "team.suggest" => 175.0,
-        "review.get" | "review.merge" | "review.undo" | "review.discard" => 55.0,
+        "review.get" | "review.undo" | "review.discard" => 55.0,
+        "review.merge" => 910.0, // the person's own checks run when it commits their edits
         "review.pull_request" => 255.0,
         "review.ask" | "review.note" => 85.0,
         _ => CALL_S,

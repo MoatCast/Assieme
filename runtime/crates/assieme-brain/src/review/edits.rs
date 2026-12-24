@@ -75,11 +75,17 @@ pub(super) fn two_versions(checkout: &str, files: &[String]) -> Result<Vec<Strin
 }
 
 /// `parent` with `files` as they are in `checkout`, as a commit no branch has. No file, index or branch changes, and no
-/// hook runs.
+/// hook runs. It has the date of `parent`, so the same edits are the same commit however often they are looked at.
 pub(super) fn snapshot(checkout: &str, parent: &str, files: &[String], message: &str) -> Result<String, String> {
     let (_dir, index) = index_copy(checkout).map_err(|e| e.to_string())?;
+    let date = format!("{} +0000", git(checkout, &["log", "-1", "--format=%ct", parent, "--"]).out.trim());
     let step = |args: &[&str], input: Vec<u8>| {
-        let r = run(checkout, args, &[("GIT_INDEX_FILE", index.as_os_str())], input, REVIEW_GIT_TIMEOUT);
+        let env = [
+            ("GIT_INDEX_FILE", index.as_os_str()),
+            ("GIT_AUTHOR_DATE", date.as_ref()),
+            ("GIT_COMMITTER_DATE", date.as_ref()),
+        ];
+        let r = run(checkout, args, &env, input, REVIEW_GIT_TIMEOUT);
         if r.ok() { Ok(r.out.trim().to_string()) } else { Err(r.err.trim().to_string()) }
     };
     step(&["read-tree", parent], vec![])?;

@@ -1122,7 +1122,7 @@ mod tests {
             let done = if discard {
                 bar.reviews.discard("t", "solo", &tip)
             } else {
-                bar.reviews.merge("t", "solo", &tip, true)
+                bar.reviews.merge("t", "solo", &tip, true, &[])
             };
             done.unwrap();
             assert_eq!(*lock(&told), [Vec::<String>::new()], "discard: {discard}");

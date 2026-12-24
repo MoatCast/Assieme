@@ -56,6 +56,32 @@ pub(super) struct Discarded {
     notes: BTreeSet<String>,
 }
 
+/// The app shows its list of edits again after these words.
+const EDITS_CHANGED: &str = "Your edits changed since.";
+
+/// The message of the commit that holds the person's own edits.
+fn edits_message(files: &[String]) -> String {
+    match files.len() {
+        0..=3 => format!("Edits to {}", util::and_list(files, 3)),
+        n => format!("Edits to {n} files"),
+    }
+}
+
+/// The person's edits as a commit on `base` that no branch has, and the lines `theirs` changes too.
+/// shortcut: in a file saved for the team, where the person took a saved change out again, the lines can be counted
+/// with that change; number them by the file itself if someone is sent to a wrong line
+fn compared(
+    project: &str,
+    base: &str,
+    checkout: &str,
+    edits: &[String],
+    theirs: &str,
+) -> Result<(String, Vec<Clash>), String> {
+    let mine = snapshot(checkout, &tip(project, base), edits, &edits_message(edits))?;
+    let onto = joined(project, &mine, theirs).map_or(mine.clone(), |j| j.commit);
+    Ok((mine, clashes(project, &onto, theirs)?))
+}
+
 /// Until when a merge or discard made now can be undone, as Activity counts it.
 fn undo_until() -> String {
     crate::quiet::stamp(status::now_utc() + jiff::SignedDuration::from_hours(24))
@@ -100,7 +126,66 @@ impl Review {
     /// `review.folder_edits`: what the review watches while a merge is refused for the person's own edits.
     pub fn folder_edits(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
         let (project, base, branch, _) = self.worktree(team, role)?;
-        Ok(json!({"files": self.plan(&project, &base, &branch)?.edits}))
+        let edits = self.plan(&project, &base, &branch)?.edits;
+        let clashes = match checkout_of(&project, &base).filter(|_| !edits.is_empty()) {
+            Some(c) => compared(&project, &base, &c, &edits, &branch).map_err(err)?.1,
+            None => vec![],
+        };
+        Ok(json!({"files": edits, "clashes": clashes}))
+    }
+
+    /// Commit the person's edits a merge waits for, when `listed` names exactly those; the commit and the one before
+    /// it. A refusal changes no file, index or branch; `commit_edits` says what a failed commit leaves.
+    fn commit_own(
+        &self,
+        [team, role]: [&str; 2],
+        [project, base, checkout]: [&str; 3],
+        Plan { edits, saved, merging, .. }: &Plan,
+        expected: &str,
+        listed: &[String],
+    ) -> Result<(String, String), ReviewError> {
+        let staged = two_versions(checkout, &[&edits[..], &saved[..]].concat()).map_err(err)?;
+        if !staged.is_empty() {
+            return Err(err(staged_refusal(&staged, "merge")));
+        }
+        if listed.is_empty() {
+            let named = refused_files(edits, merging);
+            let start = start_commit(project, base, expected);
+            return Err(err(match start.is_some_and(|s| same_as_commit(checkout, &s, &named)) {
+                true => start_edits_refusal(&named),
+                false => edits_refusal(edits, merging),
+            }));
+        }
+        if edits.iter().collect::<BTreeSet<_>>() != listed.iter().collect() {
+            return Err(err(EDITS_CHANGED));
+        }
+        let (copy, clashes) = compared(project, base, checkout, edits, expected).map_err(err)?;
+        if !clashes.is_empty() {
+            let files: Vec<String> = clashes.into_iter().map(|c| c.file).collect();
+            return Err(err(format!(
+                "Your uncommitted edits and {role}'s work change the same lines in {}.",
+                util::and_list(&files, 3)
+            )));
+        }
+        let failed = |check: bool, changed: &[String], said: String| {
+            let first = if check { "Your edits could not be committed." } else { "Git could not commit your edits." };
+            let more = if changed.is_empty() { String::new() } else { format!(" Changed: {}.", changed.join(", ")) };
+            ReviewError { message: format!("{first}{more}"), detail: said }
+        };
+        keep(project, team, role, &copy).map_err(|e| failed(false, &[], e))?; // from before a check can change a file
+        let made = commit_edits(checkout, edits, &edits_message(edits), TESTS_TIMEOUT)
+            .map_err(|e| failed(e.check, &e.changed, e.said))?;
+        let old = git(project, &["rev-parse", &format!("{made}^")]).out.trim().to_string();
+        Ok((made, old))
+    }
+
+    /// Refused when `expected` conflicts with what `base` holds before the merge.
+    fn no_conflict(project: &str, base: &str, plan: &Plan, expected: &str, role: &str) -> Result<(), ReviewError> {
+        let found = conflicts(project, plan.onto.as_deref().unwrap_or(base), expected).unwrap_or_default();
+        if found.is_empty() {
+            return Ok(());
+        }
+        Err(err(format!("This conflicts with {base} in {}. Ask {role} to fix that first.", found.join(", "))))
     }
 
     pub(super) fn write_log(&self, mut entry: Value) {
@@ -253,11 +338,6 @@ impl Review {
         let old = tip(project, base);
         if let Some(checkout) = checkout_of(project, base) {
             let merging = |c: &str| git(c, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).ok();
-            if merging(&checkout) {
-                return Err(err(format!(
-                    "Your {base} checkout is in the middle of a merge. Finish it, then merge again."
-                )));
-            }
             let clean = !dirty(&checkout);
             let r = git_for(&checkout, &["merge", "--no-ff", "--no-edit", "-m", &message, commit], TESTS_TIMEOUT);
             if !r.ok() {
@@ -321,13 +401,28 @@ impl Review {
         Ok((old, tip(project, base)))
     }
 
-    pub fn merge(&self, team: &str, role: &str, tip: &str, force: bool) -> Result<Value, ReviewError> {
-        let out = self.merged(team, role, tip, force)?;
+    /// `commit`: the person's own uncommitted edits, as `folder_edits` listed them, to commit first.
+    pub fn merge(
+        &self,
+        team: &str,
+        role: &str,
+        tip: &str,
+        force: bool,
+        commit: &[String],
+    ) -> Result<Value, ReviewError> {
+        let out = self.merged(team, role, tip, force, commit)?;
         tasks::merged(team, role, out["base"].as_str().unwrap_or(""), out["undo"].as_str().unwrap_or(""), None);
         Ok(out)
     }
 
-    pub(super) fn merged(&self, team: &str, role: &str, expected: &str, force: bool) -> Result<Value, ReviewError> {
+    pub(super) fn merged(
+        &self,
+        team: &str,
+        role: &str,
+        expected: &str,
+        force: bool,
+        commit: &[String],
+    ) -> Result<Value, ReviewError> {
         let _op = lock(&self.lock);
         let (project, _, branch, path) = self.worktree(team, role)?;
         Self::same_tip(&project, &branch, expected, role)?;
@@ -339,25 +434,14 @@ impl Review {
             return Err(err(format!("{role} has uncommitted changes. Ask it to commit them first.")));
         }
         let base = start_own_branch(&project, &base).map_err(err)?;
-        let plan = self.plan(&project, &base, expected)?;
-        if let Some(found) =
-            conflicts(&project, plan.onto.as_ref().unwrap_or(&base), expected).filter(|f| !f.is_empty())
-        {
+        let checkout = checkout_of(&project, &base);
+        if checkout.as_ref().is_some_and(|c| unfinished(c)) {
             return Err(err(format!(
-                "This conflicts with {base} in {}. Ask {role} to fix that first.",
-                found.join(", ")
+                "Your {base} checkout is in the middle of a merge or rebase. Finish it, then merge again."
             )));
         }
-        // the person's own edits: never stashed, reset or merged over, whatever `force` says
-        let Plan { onto, saved, edits, merging } = plan;
-        if !edits.is_empty() {
-            let named = refused_files(&edits, &merging);
-            let from_start = start_commit(&project, &base, expected).zip(checkout_of(&project, &base));
-            if from_start.is_some_and(|(start, checkout)| same_as_commit(&checkout, &start, &named)) {
-                return Err(err(start_edits_refusal(&named)));
-            }
-            return Err(err(edits_refusal(&edits, &merging)));
-        }
+        let mut plan = self.plan(&project, &base, expected)?;
+        Self::no_conflict(&project, &base, &plan, expected, role)?;
         let tests = self.stored_tests(&project, expected).filter(|t| t["untested"] != true).map(|t| t["state"].clone());
         let agent = self.agent(team, role)?; // known even when forced: a core that doesn't answer is never "not running"
         if !force {
@@ -385,16 +469,39 @@ impl Review {
         let notes: BTreeSet<String> =
             self.notes(&project, role, &branch).iter().filter_map(|n| n["id"].as_str().map(String::from)).collect();
         let (clone, kept) = (worktree::is_clone(&path), self.kept(team).contains_key(role));
-        let before = onto.as_ref().map(|o| take_in(&project, &base, o)).transpose();
-        let before =
-            before.map_err(|e| err(format!("Couldn't commit your saved files, so nothing was merged: {e}")))?;
-        let (at, new) = self.do_merge(&project, &base, &branch, expected, role).inspect_err(|_| {
-            if let (Some(onto), Some(old)) = (&onto, &before) {
-                let _ = move_base(&project, &base, onto, old); // uncommitted again, as before
+        // the person's own edits: never stashed, reset or merged over, whatever `force` says
+        let committed = std::mem::take(&mut plan.edits);
+        let mut own = None;
+        if let Some(checkout) = checkout.filter(|_| !committed.is_empty()) {
+            plan.edits = committed.clone();
+            let (made, old) = self.commit_own([team, role], [&project, &base, &checkout], &plan, expected, commit)?;
+            // what the merge does now that they are committed; a check may also have changed another file
+            let again = self.plan(&project, &base, expected).and_then(|p| match p.edits.is_empty() {
+                true => Self::no_conflict(&project, &base, &p, expected, role).map(|()| p),
+                false => Err(err(EDITS_CHANGED)),
+            });
+            plan = again.inspect_err(|_| {
+                let _ = move_base(&project, &base, &made, &old); // uncommitted again, as before
+            })?;
+            own = Some((made, old));
+        }
+        let Plan { onto, saved, .. } = plan;
+        let uncommit = |now: Option<&String>, before: Option<&String>| {
+            let to = own.as_ref().map(|(_, old)| old).or(before);
+            if let (Some(now), Some(to)) = (now.or(own.as_ref().map(|(made, _)| made)), to) {
+                let _ = move_base(&project, &base, now, to);
             }
+        };
+        let before = onto.as_ref().map(|o| take_in(&project, &base, o)).transpose().map_err(|e| {
+            uncommit(None, None);
+            err(format!("Couldn't commit your saved files, so nothing was merged: {e}"))
         })?;
-        let old = before.unwrap_or(at);
-        let committed = onto.filter(|_| !saved.is_empty());
+        let (at, new) = self
+            .do_merge(&project, &base, &branch, expected, role)
+            .inspect_err(|_| uncommit(onto.as_ref(), before.as_ref()))?;
+        let (made, old) = own.unzip();
+        let old = old.or(before).unwrap_or(at);
+        let took_in = onto.filter(|_| !saved.is_empty());
         // the merge stands: old notes showing again is the lesser problem
         let _ = Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect());
         let previewed = (lock(&self.on_archive))(team, role)["stopped"] == true;
@@ -414,11 +521,13 @@ impl Review {
             archived: problem.is_none(),
             clone,
             kept,
-            saved: committed.clone(),
+            saved: took_in.clone().or(made),
         };
-        let first = committed.map_or(String::new(), |_| {
-            format!("Your saved edits in {} were committed first. ", util::and_list(&saved, 3))
-        });
+        let first = |whose: &str, files: &[String]| match files {
+            [] => String::new(),
+            _ => format!("{whose} edits in {} were committed first. ", util::and_list(files, 3)),
+        };
+        let first = first("Your saved", if took_in.is_some() { &saved } else { &[] }) + &first("Your", &committed);
         let work = tasks::in_hand(team, role).map_or("work".into(), |t| format!("“{t}”"));
         self.write_log(json!({"id": uid, "team": team, "agent": role, "action": "merge", "undo": true,
                               "title": format!("You merged {role}'s {work} into {base}"),
@@ -426,7 +535,7 @@ impl Review {
         lock(&self.state).undos.insert(uid.clone(), undo);
         Ok(
             json!({"role": role, "base": base, "problem": problem, "undo": uid, "preview_stopped": previewed, "tests": tests,
-                   "undo_until": undo_until()}),
+                   "undo_until": undo_until(), "committed": committed}),
         )
     }
 
