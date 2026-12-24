@@ -278,7 +278,8 @@
 .ui-checkbox .box { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: var(--size-hit); height: var(--size-hit);
   margin: calc(-1 * var(--spacing-1)); padding: 0; border: 0; background: none; cursor: pointer; }
 .ui-checkbox .square { display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 16px; height: 16px;
-  border-radius: var(--radius-xs); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+  border-radius: var(--radius-xs); box-shadow: var(--color-control-edge) 0 0 0 1px inset;
+  pointer-events: none; /* WebKit: a press on the tick itself counted twice, through the label */ }
 .ui-checkbox .box:is([aria-checked="true"], [aria-checked="mixed"]) .square { background: var(--color-key); box-shadow: none; }
 .ui-checkbox .box:focus-visible { outline: none; }
 .ui-checkbox .box:focus-visible .square { outline: 2px solid var(--color-focus); outline-offset: 2px; }

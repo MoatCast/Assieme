@@ -342,6 +342,18 @@ fn a_reopened_card_no_longer_says_it_was_merged() {
     assert_eq!(card(&id)["said"], "Backoff caps at 6 s");
 }
 
+/// Back from Review to Doing: the line that sent it there no longer holds.
+#[test]
+fn a_card_moved_back_to_doing_is_not_ready_to_review() {
+    let t = testkit::Temp::new();
+    let b = board(&t);
+    let id = noted(&b);
+    let later = Timestamp::now().as_millisecond() + 5000;
+    assert!(tasks::committed("t", "builder", later, at(later)));
+    b.r#move("t", &id, "doing").unwrap();
+    assert_eq!(card(&id)["said"], "");
+}
+
 /// Discarded, done again and merged: the old discard's Undo no longer touches what the merge's Undo needs.
 #[test]
 fn undoing_an_old_discard_leaves_a_later_merge_its_undo() {

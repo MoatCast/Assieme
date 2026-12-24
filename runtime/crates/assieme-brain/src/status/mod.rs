@@ -94,6 +94,8 @@ pub struct Agent {
     /// When the log showed its turn end (Claude Code's end_turn or an Esc, Codex's task_complete or turn_aborted);
     /// None while a turn runs, and when the end isn't in the part of the log read (a long Codex turn's start is not).
     pub ended: Option<Timestamp>,
+    /// Codex's own words when an error ended its last turn (a model it can't use); a plan's limit is told elsewhere.
+    pub error: Option<String>,
     pub progress: Option<crate::ladder::events::Progress>,
     /// Where being stuck counts from while its calls go on: its first repeated command, or its last progress.
     pub stalled: Option<Timestamp>,
@@ -774,6 +776,28 @@ mod collect_cache_tests {
         let row = |m, t: &str| json!({"timestamp": at(m), "type": "event_msg", "payload": {"type": t}});
         write(&p, &[meta, row(7, "task_started"), row(6, "task_complete")]);
         p
+    }
+
+    #[test]
+    fn an_error_that_ended_a_codex_turn_is_kept_until_the_next_one() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().join("p");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let p = codex(d.path(), "rollout-a.jsonl", &cwd, "a", json!("cli"));
+        let first = std::fs::read_to_string(&p).unwrap();
+        let end = |m, info: &str| {
+            json!({"timestamp": at(m), "type": "event_msg", "payload":
+                {"type": "task_complete", "error": {"message": "no such model", "codex_error_info": info}}})
+        };
+        let error = |rows: &[Value]| {
+            let more: String = rows.iter().map(|r| format!("{r}\n")).collect();
+            std::fs::write(&p, format!("{}\n{more}", first.trim_end())).unwrap();
+            run(d.path(), None)[0].error.clone()
+        };
+        assert_eq!(error(&[end(5, "model_not_found")]).as_deref(), Some("no such model"));
+        assert_eq!(error(&[end(5, "usage_limit_exceeded")]), None, "the plan's limit has its own line");
+        let next = json!({"timestamp": at(4), "type": "event_msg", "payload": {"type": "task_started"}});
+        assert_eq!(error(&[end(5, "model_not_found"), next]), None);
     }
 
     fn run(root: &Path, rules: Option<&RulesFor>) -> Vec<Agent> {

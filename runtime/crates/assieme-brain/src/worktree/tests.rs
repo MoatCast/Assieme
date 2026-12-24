@@ -122,9 +122,13 @@ fn another_teams_copy_of_the_same_role_is_never_reused() {
     let (_d, p) = repo();
     let path = ensure(&team(&p), &role("builder")).unwrap();
     let other = Team { name: "t2".into(), ..team(&p) };
-    let e = ensure(&other, &role("builder")).unwrap_err();
-    assert!(e.message.contains("is on assieme/t/builder, another team's work"), "{e}");
+    let own = ensure(&other, &role("builder")).unwrap();
+    assert_ne!(own, path, "a copy of its own");
+    assert_eq!(run(&own, &["branch", "--show-current"]).out, "assieme/t2/builder");
     assert_eq!(run(&path, &["branch", "--show-current"]).out, "assieme/t/builder", "left as it was");
+    assert_eq!(ensure(&team(&p), &role("builder")).unwrap(), path);
+    assert!(run(&p, &["worktree", "remove", "--force", &path]).ok);
+    assert_eq!(ensure(&other, &role("builder")).unwrap(), own, "still its own once the other copy has gone");
 }
 
 #[test]

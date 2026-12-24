@@ -275,6 +275,9 @@ impl Starter {
                 // Clicking Start in the app is the person's agreement to trust the folder.
                 let up = |s: &team::Started| fill(&rec, std::slice::from_ref(s));
                 let results = team::start_telling(&tm, Some(&task), &rt, &|_| true, None, &up)?;
+                if let Some(why) = none_came_up(&lock(&rec)) {
+                    return Err(BrainError::new(why));
+                }
                 for r in tm.roles.iter().filter(|r| r.resume.is_some()) {
                     // a conversation brought over is picked up once; later starts begin fresh
                     if results.iter().any(|s| s.role == r.name && s.address.is_some()) {
@@ -576,7 +579,20 @@ pub(super) fn finish(rec: &Shared, outcome: std::thread::Result<Result<(), Brain
         ),
     };
     let mut r = lock(rec);
+    if error.is_some() {
+        r["cause"] = json!({"kind": "other", "at": crate::quiet::stamp(crate::status::now_utc()), "steps": []});
+    }
     (r["error"], r["done"], r["done_at"]) = (json!(error), json!(true), json!(now()));
+}
+
+/// Why no agent of a new team came up, in the first one's words; None when one did, or still waits for its turn.
+fn none_came_up(r: &Value) -> Option<String> {
+    let rows = r["roles"].as_array().filter(|a| !a.is_empty())?;
+    if !rows.iter().all(|x| FAILED.iter().any(|s| x["state"] == *s)) {
+        return None;
+    }
+    let why = rows.iter().filter_map(|x| x["detail"].as_str()).find(|d| !d.is_empty());
+    Some(why.unwrap_or("No agent came up.").into())
 }
 
 /// What a new team's start did, for Assieme's notes in Team overview and Activity.
@@ -636,5 +652,27 @@ pub(super) fn setup_scripts(rec: &Shared, tm: &Team, fresh: &BTreeMap<String, St
             by: "assieme",
             ..Default::default()
         });
+    }
+}
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_team_with_no_agent_up_says_why() {
+        let rec = |roles: Value| none_came_up(&json!({"roles": roles}));
+        let row = |state: &str, detail: &str| json!({"role": "r", "state": state, "detail": detail});
+        assert_eq!(rec(json!([row("failed", "bad name"), row("exited", "")])).as_deref(), Some("bad name"));
+        assert_eq!(rec(json!([row("failed", "bad name"), row("running", "")])), None);
+        assert_eq!(rec(json!([row("failed", "bad name"), row("waiting", "")])), None, "one starts after a sign-in");
+    }
+
+    #[test]
+    fn a_failed_start_says_when_and_why_for_the_window() {
+        let r = record("shop", "/p", &["builder"]);
+        finish(&r, Ok(Err(BrainError::new("bad name"))));
+        let r = lock(&r);
+        assert_eq!((&r["error"], &r["cause"]["kind"]), (&json!("bad name"), &json!("other")), "{r}");
     }
 }

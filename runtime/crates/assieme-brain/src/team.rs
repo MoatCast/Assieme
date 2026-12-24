@@ -152,12 +152,21 @@ pub fn stop_gently(rt: &Runtime, name: &str, wait_s: f64) -> Result<(usize, Vec<
     Ok((ended, running))
 }
 
-/// All the core accepts in a name.
+/// All the core accepts in a name (`check_name`): a longer one keeps its start and ends in a mark of its own, so that
+/// two agents whose names begin alike still differ.
 pub fn terminal_name(team_name: &str, role_name: &str) -> String {
-    format!("{team_name}-{role_name}")
+    let full = format!("{team_name}-{role_name}");
+    let name: String = full
+        .to_lowercase()
         .chars()
-        .map(|c| if c.is_alphanumeric() || "_.-".contains(c) { c } else { '-' })
-        .collect()
+        .map(|c| if c.is_ascii_alphanumeric() || "_.-".contains(c) { c } else { '-' })
+        .collect();
+    let name = name.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+    if name.len() <= 32 && !name.is_empty() {
+        return name.to_string();
+    }
+    let mark = crate::util::hex(&Sha256::digest(full.as_bytes())[..3]);
+    format!("{}-{mark}", if name.is_empty() { "agent" } else { &name[..25] })
 }
 
 /// An agent with a parent gets its work from that parent: the whole task would have it do the same work again.
@@ -1149,6 +1158,22 @@ mod tests {
         );
         assert_eq!(next_step(TRUST, &json!({"state": "idle"})), Step::Trust(vec!["down", "enter"]));
         assert_eq!(next_step(TRUST, &Value::Null), Step::Trust(vec!["down", "enter"]));
+    }
+
+    #[test]
+    fn a_terminals_name_is_one_the_core_accepts() {
+        for (team, role) in [
+            ("Shop App", "Builder"),
+            ("café", "ünit"),
+            ("_x", "y"),
+            ("a-team-with-a-long-name", "documentation-writer"),
+        ] {
+            let name = terminal_name(team, role);
+            assert!(assieme_core::addr::check_name(&name).is_ok(), "{name}");
+        }
+        assert_eq!(terminal_name("shop-app", "builder"), "shop-app-builder", "a good name stays");
+        let long = |role: &str| terminal_name("a-team-with-a-long-name", role);
+        assert_ne!(long("documentation-writer"), long("documentation-reader"));
     }
 
     /// Claude Code 2.1.353's wording, as read on 19 Dec 2026: "No, exit" is first and holds the cursor.

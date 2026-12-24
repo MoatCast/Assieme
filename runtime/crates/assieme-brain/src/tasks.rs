@@ -262,6 +262,9 @@ pub fn r#move(
                 c["said"] = json!("");
             }
         }
+        if said.is_none() && s_of(c, "said") == COMMITTED && status != "review" {
+            c["said"] = json!(""); // back in work
+        }
         Ok(c.clone())
     })
 }
@@ -415,6 +418,15 @@ pub fn unmerged(team: &str, undo: &str, now: Option<Timestamp>) {
     });
 }
 
+/// Between turns or stopped, and not paused: a paused agent is idle too, and has more to do.
+fn at_rest(p: &Value) -> bool {
+    [crate::panes::IDLE, crate::panes::EXITED].contains(&s_of(p, "state"))
+        && p["paused_by_fix"] != true
+        && p["fix"]["budget"].is_null()
+}
+
+const COMMITTED: &str = "Committed. Ready to review.";
+
 /// The agent finished after a commit made since its card was made or last moved: that card is in Review, whether or not
 /// it said so (row 63). One commit finishes one card: its only open one, or its only one in Doing, unless another card
 /// of its was finished since the commit. Whether one moved.
@@ -434,7 +446,7 @@ pub fn committed(team: &str, role: &str, commit_ms: i64, now: Option<Timestamp>)
         if c["moved_ms"].as_i64().unwrap_or(0) > commit_ms {
             return Ok(false);
         }
-        (c["said"], c["needs_you"]) = (json!("Committed. Ready to review."), json!(false));
+        (c["said"], c["needs_you"]) = (json!(COMMITTED), json!(false));
         set_status(c, "review", now);
         Ok(true)
     })
@@ -683,11 +695,7 @@ impl Board {
             .filter(|c| c["status"] == "todo" || c["status"] == "doing")
             .filter_map(|c| c["role"].as_str())
             .collect();
-        let done = |role: &str| {
-            panes
-                .iter()
-                .any(|p| p["role"] == role && [crate::panes::IDLE, crate::panes::EXITED].contains(&s_of(p, "state")))
-        };
+        let done = |role: &str| panes.iter().any(|p| p["role"] == role && at_rest(p));
         if open.iter().any(|r| done(r)) {
             for w in self.reviews.waiting().iter().filter(|w| w["team"] == team) {
                 if let Some(role) = w["role"].as_str().filter(|r| open.contains(r) && done(r)) {
@@ -1016,5 +1024,20 @@ impl Board {
             }),
         ];
         on_all(&this, table)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_paused_agent_has_not_finished_its_task() {
+        let idle = json!({"state": "idle", "paused_by_fix": false, "fix": null});
+        assert!(at_rest(&idle));
+        assert!(at_rest(&json!({"state": "exited"})));
+        assert!(!at_rest(&json!({"state": "working"})));
+        assert!(!at_rest(&json!({"state": "idle", "fix": {"budget": "tester"}})), "at its daily limit");
+        assert!(!at_rest(&json!({"state": "idle", "paused_by_fix": true})), "after a fix that did not help");
     }
 }

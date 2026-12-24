@@ -47,6 +47,8 @@ export function AnswerKeys({ answers, onAnswer, disabled = false, keys = true, a
       // A sheet, panel or menu open over the question owns the keyboard.
       const over = e.target instanceof Element && e.target.closest('[role="dialog"], [role="menu"]');
       if (over && !over.contains(own.current)) return;
+      // Settings covers the page behind it, which is inert.
+      if (own.current?.closest("[inert]")) return;
       // A modal open elsewhere owns the digits even while focus sits on the page behind it.
       const modal = [...document.querySelectorAll('[aria-modal="true"]')].some((m) => !m.contains(own.current));
       if (modal) return;

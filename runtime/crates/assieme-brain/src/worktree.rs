@@ -394,7 +394,29 @@ fn note_start(project: &str, branch: &str) {
 
 /// Where the role works.
 pub fn folder(team: &Team, role: &Role) -> String {
-    format!("{}/.assieme/worktrees/{}", team.project, role.name)
+    let path = format!("{}/.assieme/worktrees/{}", team.project, role.name);
+    if role.checkout == "read-only" { path } else { own_folder(path, &team.name) }
+}
+
+/// `path`, an agent's copy, or one with the team in its name while another team's agent of this name has that one. Once
+/// made it stays this agent's, also after the other copy has gone.
+pub fn own_folder(path: String, team_name: &str) -> String {
+    let own = format!("{path}@{team_name}");
+    let head = |p: &str| {
+        let git = Path::new(p).join(".git");
+        let dir = match std::fs::read_to_string(&git) {
+            Ok(link) => PathBuf::from(link.trim().strip_prefix("gitdir: ")?), // a worktree; a container's copy has a folder
+            Err(_) => git,
+        };
+        std::fs::read_to_string(dir.join("HEAD")).ok()
+    };
+    let others = |h: String| {
+        h.trim()
+            .strip_prefix("ref: refs/heads/assieme/")
+            .and_then(|b| b.split_once('/'))
+            .is_some_and(|(team, _)| team != team_name)
+    };
+    if Path::new(&own).is_dir() || head(&path).is_some_and(others) { own } else { path }
 }
 
 /// A brought-over role's own folder (step 30), while it is still there.

@@ -507,6 +507,11 @@ pub fn view(
             state = if silent > quiet { STUCK } else { WORKING };
             silent_shell = (silent > quiet).then_some((cmd, silent));
         }
+        // an error ended its turn: it stopped, and has not finished
+        let error = a.and_then(|a| a.error.as_deref()).filter(|_| state == IDLE);
+        if error.is_some() {
+            state = STUCK;
+        }
         let kind = r["labels"][team::KIND].as_str().map(String::from).unwrap_or_else(|| {
             let argv0 = program(&r["argv"]); // a container runs `docker`
             launch::CLIS.iter().find(|c| c.1 == argv0).map_or("claude", |c| c.0).into()
@@ -574,7 +579,7 @@ pub fn view(
                 (now.as_millisecond() as f64 / 1000.0 - rep["ms"].as_f64().unwrap_or(0.0) / 1000.0).max(0.0) as i64
             );
         }
-        let note = report.as_ref().and_then(|r| r["note"].as_str());
+        let note = report.as_ref().and_then(|r| r["note"].as_str()).or(error.filter(|_| state == STUCK));
         if state == EXITED {
             let screen = read(address);
             p["detail"] = json!(screen.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or(""));
@@ -738,6 +743,7 @@ pub fn view(
             p["key"] = json!(format!("{state}|{began}"));
             let shown = |c: &str| if show_commands { c.to_string() } else { adapters::program(c) };
             let (mut why, mut cause) = match (silent_shell, note) {
+                (_, Some(_)) if report.is_none() => ("An error ended its turn.".to_string(), None),
                 (_, Some(_)) => ("It reported that it is blocked.".to_string(), None),
                 (Some((cmd, silent)), _) => {
                     let since = hhmm(now - jiff::SignedDuration::from_secs_f64(silent));
@@ -1898,6 +1904,38 @@ mod needs_tests {
         let v = view("shop", &[row], &[], status::now_utc(), &|_: &str| screen.to_string(), &Answers::new(), false);
         assert_eq!(v["panes"][0]["why"], "It needs your permission to run `● Bash(rm -rf build)`.", "{v}");
         assert_eq!(v["panes"][0]["key"], v["panes"][0]["fix"]["id"], "a new question is a new problem");
+    }
+
+    /// A model Codex can't use ends every turn at once: the agent has stopped, not finished.
+    #[test]
+    fn a_turn_an_error_ended_is_stuck_with_the_error() {
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let now = status::now_utc();
+        let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": {"state": "idle"}, "cwd": cwd,
+            "labels": {team::TEAM: "shop", team::ROLE: "cody", team::KIND: "codex"}, "argv": ["codex"]});
+        let agent = |error: Option<&str>| Agent {
+            state: status::IDLE.into(),
+            error: error.map(String::from),
+            cwd: Some(cwd.clone()),
+            last: Some(now),
+            ..Agent::new("c", "codex", Path::new("/x.jsonl"))
+        };
+        let of = |error| {
+            view(
+                "shop",
+                std::slice::from_ref(&row),
+                &[agent(error)],
+                now,
+                &|_: &str| String::new(),
+                &Answers::new(),
+                false,
+            )["panes"][0]
+                .clone()
+        };
+        let p = of(Some("The 'x' model is not supported."));
+        assert_eq!((&p["state"], &p["detail"]), (&json!(STUCK), &json!("The 'x' model is not supported.")), "{p}");
+        assert_eq!(p["why"], "An error ended its turn.");
+        assert_eq!(of(None)["state"], IDLE);
     }
 
     /// "Not a problem" closes one asking: the same question asked again later needs the person again.

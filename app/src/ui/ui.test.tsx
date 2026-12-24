@@ -226,6 +226,13 @@ test("Menu: Tab closes it with focus back on its button", () => {
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Appearance" }));
 });
 
+test("AnswerKeys: a question on a page that Settings covers does not answer to digits", () => {
+  const onAnswer = vi.fn();
+  render(<div inert><AnswerKeys answers={["Behind a flag", "To main"]} onAnswer={onAnswer} /></div>);
+  fireEvent.keyDown(window, { key: "1" });
+  expect(onAnswer).not.toHaveBeenCalled();
+});
+
 test("AnswerKeys: a modal open elsewhere owns the digits, even with focus on the page behind it", () => {
   const onAnswer = vi.fn();
   render(<><AnswerKeys answers={["Behind a flag", "To main"]} onAnswer={onAnswer} /><div role="dialog" aria-modal="true">Stop planner?</div></>);

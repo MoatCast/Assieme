@@ -117,8 +117,9 @@ impl Review {
             .collect();
         authors.sort();
         let mut out: Vec<Value> = vec![];
-        for author in authors {
-            for found in NOTE.captures_iter(&self.said(&root.join(&author)).join("\n")) {
+        for folder in authors {
+            let author = folder.split('@').next().unwrap_or(&folder); // worktree::own_folder
+            for found in NOTE.captures_iter(&self.said(&root.join(&folder)).join("\n")) {
                 let Ok(n) = serde_json::from_str::<Value>(&found[1]) else { continue };
                 let (Some(line), true) = (n["line"].as_i64(), n["branch"] == role || n["branch"] == branch) else {
                     continue;

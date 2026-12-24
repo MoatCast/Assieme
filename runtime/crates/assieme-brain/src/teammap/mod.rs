@@ -428,7 +428,8 @@ impl Brain {
             if address.starts_with("log:") {
                 return String::new();
             }
-            self.unfolded(address, self.rt.read(address, 40).unwrap_or_default())
+            // the screen only: for its history the core scrolls a full-screen agent, seconds for each one
+            self.unfolded(address, self.rt.read(address, 0).unwrap_or_default())
         }
     }
 
@@ -929,7 +930,8 @@ impl Brain {
         // find the conversation copied for this project's copy
         let same = self.starter.project_of(group).is_some_and(|p| real(Some(p.as_str())) == real(Some(top.as_str())));
         let running = same && self.assieme_rows(Some(group)).iter().any(|r| r["state"] == "live");
-        let taken: BTreeSet<String> = newteam::roster(group, None).into_keys().collect();
+        let mut taken = copies(&top);
+        taken.extend(newteam::roster(group, None).into_keys());
         let role_name = free_builder(&taken);
         let role = self.picked_up(a, &role_name, &top);
         let got = if running {
@@ -1023,7 +1025,7 @@ impl Brain {
         let pids = old_agents(&crate::bringover::running_agents(), &from).0.into_iter().collect();
         let logs = agents.iter().map(log_now).collect();
         let saved = Saved::save(&top)?;
-        let mut taken = BTreeSet::new();
+        let mut taken = copies(&top);
         let roles: Vec<Value> = picked
             .iter()
             .map(|(a, _)| {
@@ -2307,6 +2309,13 @@ fn start_settled(
         }
     }
     Err(NotSettled::Slow)
+}
+
+/// The agents' names in use as folders of copies in `project`: a brought-in agent's conversation is copied for the
+/// folder of its name, so it takes one that is free.
+fn copies(project: &str) -> BTreeSet<String> {
+    let all = std::fs::read_dir(Path::new(project).join(".assieme/worktrees")).into_iter().flatten().flatten();
+    all.map(|e| e.file_name().to_string_lossy().into_owned()).collect()
 }
 
 /// The first of builder, builder-2, … not in `taken`.

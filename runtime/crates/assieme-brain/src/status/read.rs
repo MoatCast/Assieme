@@ -560,7 +560,7 @@ pub(super) fn read_codex(
                 }
             }
             Some("task_started") => {
-                (agent.state, agent.ended) = (WORKING.into(), None);
+                (agent.state, agent.ended, agent.error) = (WORKING.into(), None, None);
                 agent.turn_start = Some(ts);
                 agent.cmds.clear();
                 agent.pending.clear();
@@ -568,6 +568,9 @@ pub(super) fn read_codex(
             Some("task_complete" | "turn_aborted") => {
                 (agent.state, agent.ended) = (IDLE.into(), Some(ts));
                 agent.pending.clear();
+                let error = get(p, "error")
+                    .filter(|e| !e["codex_error_info"].as_str().is_some_and(|i| i.contains("usage_limit")));
+                agent.error = error.and_then(|e| e["message"].as_str()).map(String::from);
             }
             Some(k) if k.contains("approval_request") || k.contains("request_user_input") => {
                 (agent.state, agent.ended) = (WORKING.into(), None);
