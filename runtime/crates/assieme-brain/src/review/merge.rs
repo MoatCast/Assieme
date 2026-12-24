@@ -32,7 +32,7 @@ pub(super) struct Plan {
     /// The person's edits the merge waits for.
     pub(super) edits: Vec<String>,
     /// The files the merge changes.
-    merging: Vec<String>,
+    pub(super) merging: Vec<String>,
 }
 
 /// What Undo needs to bring discarded work back: its branch at `tip`, its copy, and the unsaved edits kept under
@@ -77,7 +77,7 @@ fn compared(
     edits: &[String],
     theirs: &str,
 ) -> Result<(String, Vec<Clash>), String> {
-    let mine = snapshot(checkout, &tip(project, base), edits, &edits_message(edits))?;
+    let mine = look_at(checkout, &tip(project, base), edits, &edits_message(edits))?;
     let onto = joined(project, &mine, theirs).map_or(mine.clone(), |j| j.commit);
     Ok((mine, clashes(project, &onto, theirs)?))
 }

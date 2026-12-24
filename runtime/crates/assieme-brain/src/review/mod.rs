@@ -83,6 +83,7 @@ fn team_file(folder: &Path) -> Option<toml::Table> {
 type Kept = BTreeMap<String, (String, String)>;
 
 /// A merge left in the agent's copy for it to finish: what to ask it, and whether this call started the merge.
+#[derive(Debug)]
 struct Resolving {
     path: String,
     text: String,
@@ -520,10 +521,11 @@ impl Review {
         Ok(out)
     }
 
-    /// Ask the agent to resolve its conflicts, in the merge `start_resolving` left in its copy.
-    pub fn resolve(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
+    /// Ask the agent to resolve its conflicts, in the merge `start_resolving` left in its copy. `mine`: its conflicts
+    /// with the person's own uncommitted edits.
+    pub fn resolve(&self, team: &str, role: &str, mine: bool) -> Result<Value, ReviewError> {
         let _op = lock(&self.lock);
-        let Resolving { path, text, started } = self.start_resolving(team, role)?;
+        let Resolving { path, text, started } = self.start_resolving(team, role, mine)?;
         self.ask(team, role, &text).inspect_err(|_| {
             if started {
                 git(&path, &["merge", "--abort"]);
@@ -532,8 +534,10 @@ impl Review {
     }
 
     /// An agent may not run `git merge`, so the merge of its base is started in its copy, and the agent edits the
-    /// files, adds them and commits. Asked again, a merge already started stands.
-    fn start_resolving(&self, team: &str, role: &str) -> Result<Resolving, ReviewError> {
+    /// files, adds them and commits. Asked again, a merge already started stands. The person's own edits (`mine`) go in
+    /// as files saved for the team (`setup::BEFORE_TEAM_MESSAGE`): the merge then commits them itself, unless they
+    /// change again.
+    fn start_resolving(&self, team: &str, role: &str, mine: bool) -> Result<Resolving, ReviewError> {
         let (project, _, branch, path) = self.worktree(team, role)?;
         let base = self.goes_to(&project, &branch)?;
         let own = own_branch(&project, &base);
@@ -545,10 +549,26 @@ impl Review {
         if !Path::new(&path).is_dir() {
             return Err(err(format!("{role}'s copy is gone.")));
         }
-        let onto = self.plan(&project, &base, &branch)?.onto.unwrap_or(base);
+        let plan = self.plan(&project, &base, &branch)?;
+        let with_edits = checkout_of(&project, &base).filter(|_| mine && !plan.edits.is_empty());
+        let onto = match &with_edits {
+            Some(checkout) => {
+                // with the files saved for the team that are still uncommitted, which `plan` does not name
+                let edits = folder_edits(checkout, &plan.merging).unwrap_or(plan.edits);
+                let staged = two_versions(checkout, &edits).map_err(err)?;
+                if !staged.is_empty() {
+                    return Err(err(staged_refusal(&staged, "merge")));
+                }
+                let theirs = snapshot(checkout, &tip(&project, &base), &edits, setup::BEFORE_TEAM_MESSAGE);
+                let theirs = theirs.map_err(err)?;
+                joined(&project, &theirs, &branch).map_or(theirs, |j| j.commit)
+            }
+            None => plan.onto.unwrap_or(base),
+        };
         let files = conflicts(&project, &onto, &branch).unwrap_or_default();
         if files.is_empty() {
-            return Err(err(format!("{role}'s work no longer conflicts with {own}.")));
+            let with = if mine { "your edits" } else { &own };
+            return Err(err(format!("{role}'s work no longer conflicts with {with}.")));
         }
         let merging = || git(&path, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).ok();
         let started = !merging();
@@ -564,11 +584,20 @@ impl Review {
                 return Err(err(format!("Couldn't start the merge in {role}'s copy: {}{}", r.err, r.out.trim())));
             }
         }
+        let files = files.join(", ");
+        let (why, version, how) = if with_edits.is_some() {
+            (
+                format!("Your work and the person's own uncommitted edits change the same lines in {files}."),
+                "their version",
+                "Keep their edits and fit your work around them,",
+            )
+        } else {
+            (format!("Your work conflicts with {own} in {files}."), &*own, "Edit them so that both changes work,")
+        };
         let text = format!(
-            "Your work conflicts with {own} in {}. Assieme has started merging {own} into your copy, so git status lists \
-             the files to resolve. Edit them so that both changes work, remove the conflict markers, and run the tests. \
-             Then git add those files and run git commit --no-edit. Don't run git merge: it is blocked for you.",
-            files.join(", ")
+            "{why} Assieme has started merging {version} into your copy, so git status lists the files to resolve. {how} \
+             remove the conflict markers, and run the tests. Then git add those files and run git commit --no-edit. \
+             Don't run git merge: it is blocked for you."
         );
         Ok(Resolving { path, text, started })
     }
@@ -692,6 +721,7 @@ impl Review {
             commit_edits: Vec<String>,
             include_saved: bool,
             conflicts: bool,
+            mine: bool,
             other: String,
             retest: bool,
             run_tests: bool,
@@ -723,7 +753,11 @@ impl Review {
             ("review.pull_request", h(|r, p| r.pull_request(&p.team, &p.role, &p.tip, p.include_saved))),
             (
                 "review.ask",
-                h(|r, p| if p.conflicts { r.resolve(&p.team, &p.role) } else { r.ask(&p.team, &p.role, &p.text) }),
+                h(
+                    |r, p| {
+                        if p.conflicts { r.resolve(&p.team, &p.role, p.mine) } else { r.ask(&p.team, &p.role, &p.text) }
+                    },
+                ),
             ),
             ("review.note", h(|r, p| r.note(&p.team, &p.role, &p.note, &p.action))),
             ("review.open_editor", h(|r, p| r.open_editor(&p.team, &p.role, &p.file, p.line))),

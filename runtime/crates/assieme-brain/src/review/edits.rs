@@ -75,16 +75,33 @@ pub(super) fn two_versions(checkout: &str, files: &[String]) -> Result<Vec<Strin
 }
 
 /// `parent` with `files` as they are in `checkout`, as a commit no branch has. No file, index or branch changes, and no
-/// hook runs. It has the date of `parent`, so the same edits are the same commit however often they are looked at.
+/// hook runs.
 pub(super) fn snapshot(checkout: &str, parent: &str, files: &[String], message: &str) -> Result<String, String> {
-    let (_dir, index) = index_copy(checkout).map_err(|e| e.to_string())?;
+    snapshot_at(checkout, parent, files, message, &[])
+}
+
+/// [`snapshot`] with the date of `parent`: the same edits are the same commit, however often the review looks.
+pub(super) fn look_at(checkout: &str, parent: &str, files: &[String], message: &str) -> Result<String, String> {
     let date = format!("{} +0000", git(checkout, &["log", "-1", "--format=%ct", parent, "--"]).out.trim());
+    snapshot_at(
+        checkout,
+        parent,
+        files,
+        message,
+        &["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"].map(|k| (k, date.as_ref())),
+    )
+}
+
+fn snapshot_at(
+    checkout: &str,
+    parent: &str,
+    files: &[String],
+    message: &str,
+    date: &[(&str, &OsStr)],
+) -> Result<String, String> {
+    let (_dir, index) = index_copy(checkout).map_err(|e| e.to_string())?;
     let step = |args: &[&str], input: Vec<u8>| {
-        let env = [
-            ("GIT_INDEX_FILE", index.as_os_str()),
-            ("GIT_AUTHOR_DATE", date.as_ref()),
-            ("GIT_COMMITTER_DATE", date.as_ref()),
-        ];
+        let env = [date, &[("GIT_INDEX_FILE", index.as_os_str())]].concat();
         let r = run(checkout, args, &env, input, REVIEW_GIT_TIMEOUT);
         if r.ok() { Ok(r.out.trim().to_string()) } else { Err(r.err.trim().to_string()) }
     };

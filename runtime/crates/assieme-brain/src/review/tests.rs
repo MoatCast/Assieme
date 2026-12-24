@@ -754,11 +754,14 @@ fn an_agent_resolves_a_conflict_without_running_git_merge() {
         assert_eq!(check_of(w, "conflicts").unwrap()["state"], "bad", "{}", w.team);
         let (main, tip) = (w.main(), w.tip());
         // its request can't be sent: the copy goes back to what it was
-        assert!(w.review.resolve(&w.team, "dev").is_err());
+        assert!(w.review.resolve(&w.team, "dev", false).is_err());
         assert_eq!((sh(&w.dev, &["status", "--porcelain"]), w.tip()), ("".into(), tip));
-        w.review.start_resolving(&w.team, "dev").unwrap();
+        w.review.start_resolving(&w.team, "dev", false).unwrap();
         assert!(std::fs::read_to_string(w.dev.join("README")).unwrap().contains("<<<<<<<"));
-        assert!(!w.review.start_resolving(&w.team, "dev").unwrap().started, "asked again, it starts no second merge");
+        assert!(
+            !w.review.start_resolving(&w.team, "dev", false).unwrap().started,
+            "asked again, it starts no second merge"
+        );
         std::fs::write(w.dev.join("README"), "both\n").unwrap();
         sh(&w.dev, &["add", "README"]);
         sh(&w.dev, &["commit", "-q", "--no-edit"]);
@@ -773,11 +776,11 @@ fn a_conflict_is_not_started_over_work_in_progress() {
     let (busy, dirty) = (world_as("resolve-busy", Some("working")), world("resolve-dirty", true));
     for (w, says) in [(&busy, "still working"), (&dirty, "uncommitted changes")] {
         commit(&w.dev, "README", "dev\n");
-        let e = w.review.resolve(&w.team, "dev").unwrap_err();
+        let e = w.review.resolve(&w.team, "dev", false).unwrap_err();
         assert!(e.message.contains("no longer conflicts"), "{}", e.message);
         commit(&w.project, "README", "another way\n");
         std::fs::write(w.dev.join("wip"), "unsaved").unwrap();
-        let e = w.review.resolve(&w.team, "dev").unwrap_err();
+        let e = w.review.resolve(&w.team, "dev", false).unwrap_err();
         assert!(e.message.contains(says), "{}", e.message);
         assert_eq!(sh(&w.dev, &["status", "--porcelain"]), "?? wip");
     }
@@ -2183,15 +2186,21 @@ fn edits_the_sheet_did_not_list_are_never_committed() {
     assert_eq!(state(&w), before);
 }
 
-#[test]
-fn the_same_lines_are_named_and_neither_step_runs() {
-    let w = numbered("same", "retry.py");
+/// dev's work and the person's unsaved edits both change lines 41 to 48 of retry.py.
+fn same_lines_world(name: &str) -> (World, Vec<String>) {
+    let w = numbered(name, "retry.py");
     commit(&w.dev, "retry.py", &lines(60, &DEVS));
     std::fs::write(w.project.join("retry.py"), lines(60, &MINE[..8])).unwrap();
+    (w, vec!["retry.py".into()])
+}
+
+#[test]
+fn the_same_lines_are_named_and_neither_step_runs() {
+    let (w, files) = same_lines_world("same");
     let before = state(&w);
     let clash = json!([{"file": "retry.py", "lines": [[41, 48]]}]);
     assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["clashes"], clash);
-    let e = w.merge_with(&["retry.py".into()]).unwrap_err();
+    let e = w.merge_with(&files).unwrap_err();
     assert_eq!(e.message, "Your uncommitted edits and dev's work change the same lines in retry.py.");
     assert_eq!(state(&w), before);
 }
@@ -2488,4 +2497,87 @@ fn show_line_opens_only_a_tracked_file_of_the_project() {
     assert_eq!(shown.unwrap(), json!({"ok": true}));
     let opened = format!("--goto {}/config.py:41", p(&w));
     assert_eq!(std::fs::read_to_string(said).unwrap().trim(), opened);
+}
+
+/// As the agent: resolve the file, add it, and end the merge Assieme started.
+fn settle(dev: &Path, file: &str, text: &str) {
+    std::fs::write(dev.join(file), text).unwrap();
+    sh(dev, &["add", file]);
+    sh(dev, &["commit", "-q", "--no-edit"]);
+}
+
+#[test]
+fn an_agent_fits_its_work_around_the_persons_edits() {
+    let (w, _) = same_lines_world("mine");
+    let before = state(&w);
+    let asked = w.review.start_resolving(&w.team, "dev", true).unwrap();
+    let says = "Your work and the person's own uncommitted edits change the same lines in retry.py. Assieme has started \
+                merging their version into your copy, so git status lists the files to resolve. Keep their edits and fit \
+                your work around them, remove the conflict markers, and run the tests. Then git add those files and run \
+                git commit --no-edit. Don't run git merge: it is blocked for you.";
+    assert_eq!(asked.text, says);
+    assert_eq!(state(&w), before, "the person's folder is only read");
+    assert!(std::fs::read_to_string(w.dev.join("retry.py")).unwrap().contains("<<<<<<<"));
+    settle(&w.dev, "retry.py", "mine and dev's\n");
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["files"], json!([]), "no sheet the second time");
+    let done = w.merge().unwrap();
+    assert_eq!(read(&w, "retry.py"), "mine and dev's\n");
+    w.review.undone(done["undo"].as_str().unwrap()).unwrap();
+    assert_eq!(state(&w), before);
+}
+
+#[test]
+fn edits_made_after_asking_are_committed_like_any_other() {
+    let (w, files) = same_lines_world("after-asking");
+    w.review.start_resolving(&w.team, "dev", true).unwrap();
+    let resolved: Vec<_> = MINE[..8].iter().map(|(at, _)| (*at, "both")).collect();
+    settle(&w.dev, "retry.py", &lines(60, &resolved));
+    edit_line(&w, "retry.py", 3, "mine, later");
+    let before = now(&w);
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "clashes": []}));
+    let done = w.merge_with(&files).unwrap();
+    let want = [&resolved[..], &[(3, "mine, later")]].concat();
+    assert_eq!(read(&w, "retry.py"), lines(60, &want));
+    w.review.undone(done["undo"].as_str().unwrap()).unwrap();
+    assert_eq!(now(&w), before);
+}
+
+/// The team started from a line the person had saved, and dev changed that line: no clash. A line both changed since is.
+#[test]
+fn a_team_that_started_from_saved_edits_has_no_false_conflict() {
+    let w = numbered("no-false", "f");
+    std::fs::write(w.project.join("new"), "saved too\n").unwrap();
+    edit_line(&w, "f", 10, "saved");
+    crate::setup::folder_save(p(&w)).unwrap();
+    sh(&w.dev, &["reset", "-q", "--hard", "assieme/start"]);
+    commit(&w.dev, "f", &lines(60, &[(10, "saved, then dev")]));
+    edit_line(&w, "f", 30, "mine, since");
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["clashes"], json!([]));
+    let e = w.review.start_resolving(&w.team, "dev", true).unwrap_err();
+    assert_eq!(e.message, "dev's work no longer conflicts with your edits.");
+
+    commit(&w.dev, "f", &lines(60, &[(10, "saved, then dev"), (50, "dev")]));
+    edit_line(&w, "f", 50, "mine");
+    let before = state(&w);
+    w.review.start_resolving(&w.team, "dev", true).unwrap();
+    let merging = std::fs::read_to_string(w.dev.join("f")).unwrap();
+    assert_eq!(merging.matches("<<<<<<<").count(), 1, "{merging}");
+    assert!(merging.contains("saved, then dev\n") && merging.contains("mine, since\n"));
+    let both = lines(60, &[(10, "saved, then dev"), (30, "mine, since"), (50, "both")]);
+    settle(&w.dev, "f", &both);
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["files"], json!([]), "also not for the file saved first");
+    let done = w.merge().unwrap();
+    assert_eq!((read(&w, "f"), read(&w, "new")), (both, "saved too\n".into()));
+    w.review.undone(done["undo"].as_str().unwrap()).unwrap();
+    assert_eq!(state(&w), before);
+}
+
+#[test]
+fn a_staged_version_that_differs_is_not_sent_to_an_agent() {
+    let (w, _) = same_lines_world("ask-staged");
+    sh(&w.project, &["add", "retry.py"]);
+    edit_line(&w, "retry.py", 3, "and edited again");
+    let e = w.review.start_resolving(&w.team, "dev", true).unwrap_err();
+    assert!(e.message.starts_with("`retry.py` has a staged version that differs"), "{}", e.message);
+    assert_eq!(sh(&w.dev, &["status", "--porcelain"]), "");
 }

@@ -170,7 +170,8 @@ pub(super) fn merge_files(project: &str, base: &str, commit: &str) -> Vec<String
 /// The commit `branch`'s team started from when it was saved on assieme/start: the branch's newest commit not on
 /// `base` that Assieme wrote (`setup::folder_save`). None for a team that started from the folder's own commits.
 pub(super) fn start_commit(project: &str, base: &str, branch: &str) -> Option<String> {
-    let listed = git(project, &["log", "--topo-order", "--format=%H %s", branch, "--not", base, "--"]);
+    // by date: of two lines merged into the branch, the files saved last (`start_resolving`)
+    let listed = git(project, &["log", "--date-order", "--format=%H %s", branch, "--not", base, "--"]);
     let mut commits = listed.out.lines().filter_map(|l| l.split_once(' '));
     let saved = [setup::FIRST_MESSAGE, setup::BEFORE_TEAM_MESSAGE];
     commits.find(|(_, said)| saved.contains(said)).map(|(id, _)| id.to_string())
