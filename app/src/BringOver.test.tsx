@@ -291,3 +291,20 @@ test("a tick list is one Tab stop: Up and Down move it, and it comes back to the
   fireEvent.click(box("lisbon")); // drawn again: the stop stays
   expect(stops()).toEqual([-1, 0, -1]);
 });
+
+test("herdr: the agents below one that stays behind report to its parent, so the team can start", async () => {
+  const role = (name: string, parent: string | null) => ({ name, agent: "claude" as const, job: "", checkout: "branch" as const, parent, brief: "" });
+  b.herdrImport.mockResolvedValue({ ...DRAFT, from: "herdr", label: "shop-api", roles: [role("planner", null), role("builder", "planner"), role("tester", "builder")] });
+  const { onImported } = await open();
+  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[1]);
+  await flush();
+  const goOn = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Continue to Team and start" }));
+    return onImported.mock.lastCall![0].roles.map((r: { name: string; parent: string | null }) => [r.name, r.parent]);
+  };
+  fireEvent.click(screen.getByRole("checkbox", { name: "planner" }));
+  expect(goOn()).toEqual([["builder", null], ["tester", "builder"]]);
+  fireEvent.click(screen.getByRole("button", { name: "Choose agents (2)" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "builder" }));
+  expect(goOn()).toEqual([["tester", null]]);
+});

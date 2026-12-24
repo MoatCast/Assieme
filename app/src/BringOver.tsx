@@ -10,7 +10,7 @@ import type { Instrument } from "./instruments";
 import SetupStage from "./SetupStage";
 import { SetupPage } from "./TaskStep";
 import { Checkbox, InlineNote, Key, TextAction, withCode } from "./ui";
-import { code, keptWhen } from "./newTeamSteps";
+import { code, keptWhen, removeRole } from "./newTeamSteps";
 import "./BringOver.css";
 import { agentsCount, andList, errorText, upperFirst } from "./format";
 
@@ -124,7 +124,8 @@ export default function BringOver({ onClose, onImported, script: chosen }: {
       // as it is now: agents may have been unticked, or Back pressed, since the check began
       if (!still) setHerdr((now) => now && { ...now, draft: { ...now.draft, running: null }, cleared: true });
     })}
-    onContinue={() => onImported({ ...herdr.draft, roles: herdr.draft.roles.filter((r) => herdr.kept.includes(r.name)) })} />;
+    onContinue={() => onImported({ ...herdr.draft, roles: herdr.draft.roles.filter((r) => !herdr.kept.includes(r.name))
+      .reduce((left, out) => removeRole(left, left.findIndex((r) => r.name === out.name)).roles, herdr.draft.roles) })} />;
 
   const notices = [...(found?.problems ?? []), ...(found?.unreadable ?? []).map((r) => `Couldn’t read ${r}.`)];
   const link = (label: string, onClick: () => void) => <button type="button" className="inline-action" disabled={!!busy} onClick={onClick}>{label}</button>;

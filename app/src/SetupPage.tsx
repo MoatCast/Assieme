@@ -40,7 +40,7 @@ export default function SetupPage({ stage, position, onBack, backLabel = "‹ Ba
     if (inert || kept) return;
     root.current?.querySelector<HTMLElement>(".ui-key-primary:not(:disabled)")?.focus({ preventScroll: true }); // the page opens at its title, also when the key is further down
   }, [inert, refocus]);
-  // ⌘Return presses the page's ivory key from anywhere (Paper 3k), the footer's first: a row can hold one too. Caught on
+  // ⌘Return presses the page's ivory key from anywhere (Paper 3k), the footer's first: a row or a note can hold one too. Caught on
   // its way down, before a field or a tick box takes it for a plain Return.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -51,7 +51,7 @@ export default function SetupPage({ stage, position, onBack, backLabel = "‹ Ba
       e.stopPropagation();
       if (e.repeat) return; // a held key would run through the pages
       const foot = page.querySelectorAll<HTMLButtonElement>(".setup-foot .ui-key-primary");
-      const key = [...(foot.length ? foot : page.querySelectorAll<HTMLButtonElement>(".ui-key-primary"))].filter((k) => !k.disabled).pop();
+      const key = [...(foot.length ? foot : page.querySelectorAll<HTMLButtonElement>(".ui-key-primary"))].find((k) => !k.disabled);
       if (!key) return;
       flushSync(() => key.focus()); // as a click does: a field that saves when it is left saves first
       key.click();

@@ -1,10 +1,13 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { useState } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { ProjectCheck } from "./bridge";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
+
+const rm = vi.hoisted(() => ({ folderPreviewOn: vi.fn() }));
+vi.mock("./remote", async (orig) => ({ ...(await orig<typeof import("./remote")>()), ...rm }));
 
 import FolderNote, { useFolderSetup } from "./FolderSetup";
 import type { FileChoice } from "./newTeamHooks";
@@ -95,7 +98,7 @@ test("unsaved files are included without stopping, and can be shown or left out"
 });
 
 test("the number is the files that are ticked, also down to one and none", async () => {
-  b.folderPreview.mockResolvedValue({ ...UNSAVED, files: 2, sample: ["a.py", "b.py"], private: undefined });
+  b.folderPreview.mockResolvedValue({ ...UNSAVED, files: 2, sample: ["a.py", "b.py"], private: [] });
   await show({ ok: true, uncommitted: 2 });
   fireEvent.click(button("Show files"));
   fireEvent.click(box("a.py").el);
@@ -111,6 +114,33 @@ test("a project with no saved version of its own keeps its files: there is none 
   b.folderPreview.mockResolvedValue({ ...UNSAVED, first: true });
   await show({ ok: true, uncommitted: 3 });
   expect(screen.queryByRole("button", { name: "Leave them out" })).toBeNull();
+  fireEvent.click(button("Show files"));
+  fireEvent.click(box("src/limits.py").el);
+  fireEvent.click(box("src/login.py").el);
+  expect(box("tests/test_login.py").el).toBeDisabled(); // the last one: a first version needs a file
+  fireEvent.click(box("src/login.py").el);
+  expect(box("tests/test_login.py").el).toBeEnabled();
+});
+
+test("an older service on another machine saves every file, so none can be left out there", async () => {
+  b.folderPreview.mockResolvedValue({ ...UNSAVED, private: undefined });
+  await show({ ok: true, uncommitted: 3 });
+  screen.getByText("3 unsaved files are included,");
+  expect(screen.queryByRole("button", { name: "Leave them out" })).toBeNull();
+  fireEvent.click(button("Show files"));
+  screen.getByText("src/login.py");
+  expect(screen.queryByRole("checkbox")).toBeNull();
+});
+
+test("a list from one machine never shows for the same folder on another", async () => {
+  let slow: (p: object) => void = () => {};
+  rm.folderPreviewOn.mockReturnValueOnce(new Promise((ok) => { slow = ok; })).mockResolvedValue({ ...UNSAVED, files: 1 });
+  const { result, rerender } = renderHook(({ on }) => useFolderSetup("~/shop", on, "unsaved"), { initialProps: { on: "gpu-box" } });
+  rerender({ on: "studio" });
+  await flush();
+  slow(UNSAVED);
+  await flush();
+  expect(result.current.preview?.files).toBe(1);
 });
 
 test("when the unsaved files can't be listed, Try again lists them again", async () => {

@@ -17,13 +17,14 @@ export function useFolderSetup(project: string, machine?: string, load: string |
   const [preview, setPreview] = useState<FolderPreview | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const shown = useRef(project); // a slow answer for an earlier folder never lands
-  shown.current = project;
+  const at = `${machine ?? ""}|${project}`;
+  const shown = useRef(at); // a slow answer for an earlier folder, or the same one on another machine, never lands
+  shown.current = at;
   const look = () => {
-    const p = project;
+    const p = at;
     setPreview(null);
     setError("");
-    (machine ? folderPreviewOn(p, machine) : folderPreview(p)).then(
+    (machine ? folderPreviewOn(project, machine) : folderPreview(project)).then(
       (got) => { if (shown.current === p) setPreview(got); },
       (e) => { if (shown.current === p) setError(errorText(e)); });
   };
@@ -78,6 +79,8 @@ function UnsavedFiles({ preview: p, choice, onChoice }: { preview: FolderPreview
   const [shown, setShown] = useState(false);
   const n = p.files - choice.without.length + choice.private.length;
   const included = choice.include && n > 0;
+  const canLeave = !!p.private; // an older service, on another machine, saves every file whatever it is told
+  const last = p.first && p.files - choice.without.length === 1; // a first version needs a file
   const say = (count: number, left: string) => `${count} unsaved ${count === 1 ? "file is" : "files are"} ${left}`;
   const flip = (list: string[], name: string) => (list.includes(name) ? list.filter((x) => x !== name) : [...list, name]);
   return (
@@ -88,13 +91,13 @@ function UnsavedFiles({ preview: p, choice, onChoice }: { preview: FolderPreview
         <div className="folder-note-links">
           {choice.include && <TextAction size="sm" aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? "Hide files" : "Show files"}</TextAction>}
           {!included ? <TextAction size="sm" align="end" onClick={() => onChoice({ ...choice, include: true, without: [] })}>Include them</TextAction>
-            : !p.first && <TextAction size="sm" align="end" onClick={() => onChoice({ ...choice, include: false })}>Leave them out</TextAction>}
+            : canLeave && !p.first && <TextAction size="sm" align="end" onClick={() => onChoice({ ...choice, include: false })}>Leave them out</TextAction>}
         </div>
       </div>
       {shown && choice.include && <>
-        <div className="folder-files" role="group" aria-label="Unsaved files">
-          {p.sample.map((name) => (
-            <Checkbox key={name} checked={!choice.without.includes(name)} onChange={() => onChoice({ ...choice, without: flip(choice.without, name) })}>
+        <div className="folder-files" role="group" aria-label="Unsaved files" tabIndex={canLeave ? undefined : 0}>
+          {p.sample.map((name) => !canLeave ? <code key={name}>{name}</code> : (
+            <Checkbox key={name} checked={!choice.without.includes(name)} disabled={last && !choice.without.includes(name)} onChange={() => onChoice({ ...choice, without: flip(choice.without, name) })}>
               <code>{name}</code></Checkbox>
           ))}
           {p.files > p.sample.length && <span>{`and ${p.files - p.sample.length} more`}</span>}

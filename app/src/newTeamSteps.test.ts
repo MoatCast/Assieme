@@ -18,6 +18,12 @@ test("Undo restores place and parents, and keeps later edits", () => {
   const edited = roles.map((x) => (x.name === "tester" ? { ...x, model: "opus" } : x));
   expect(restoreRole(edited, removed)).toEqual([team[0], team[1], { ...team[2], model: "opus" }]);
 });
+test("two agents that report to each other: the one left reports to you, and Undo joins them again", () => {
+  const pair = [r("builder", "tester"), r("tester", "builder")];
+  const { roles, removed } = removeRole(pair, 0);
+  expect(roles[0].parent).toBeNull();
+  expect(restoreRole(roles, removed)).toEqual(pair);
+});
 test("a parent the person changed since stays", () => {
   const { roles, removed } = removeRole(team, 1);
   const moved = roles.map((x) => (x.name === "tester" ? { ...x, parent: null } : x));

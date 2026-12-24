@@ -6,7 +6,7 @@ import { assignMusicians } from "./band";
 import {
   bringOverFind, containerOpen, fieldOf, folderSave, herdrFind, installTools, openLink, pickFolder, pickScript,
   setTeamDefaults, startTeam, toolsFind, toolsSuggest, usageToday,
-  type AgentKind, type Limit, type Preset, type RoleDraft, type Settings, type Suggestion, type TeamDefaults, type TeamDraft, type ToolItem,
+  type AgentKind, type Limit, type Preset, type RoleDraft, type Settings, type Suggestion, type TeamDefaults, type TeamDraft, type TeamForm, type ToolItem,
   type UsageToday, type WaitFor,
 } from "./bridge";
 import BriefEditor, { guessKind } from "./BriefEditor";
@@ -291,6 +291,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   };
   const startKey = useRef<HTMLSpanElement>(null); // Team and start's keys
   useEffect(() => { if (page === "team" && !asking) startKey.current?.querySelector<HTMLElement>(".ui-key-primary")?.focus({ preventScroll: true }); }, [page, asking]); // focus starts on the ivory key
+  const undoKey = useRef<HTMLSpanElement>(null);
+  useEffect(() => { if (removed) undoKey.current?.querySelector("button")?.focus(); }, [removed]); // after the closing panel hands focus back
   const enter = useRef<(() => void) | null>(null); // Return presses the page's ivory key (gap 3 A5)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -353,7 +355,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   };
   const putBack = () => {
     if (!removed) return;
-    setRoles((now) => restoreRole(now, removed));
+    setRoles((now) => restoreRole(now, { ...removed, role: fit([removed.role])[0] })); // the machine may be another by now
     setImported((d) => d && { ...d, cards: d.cards?.map((c, j) => (removed.cards.includes(j) ? { ...c, role: removed.role.name } : c)) });
     setWhy(removed.why);
     setChosen(removed.chosen);
@@ -424,6 +426,22 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   // Antigravity without Assieme's team tools still starts; it gets them once connected (Paper 5d).
   const unlinked = roles.filter((r) => r.agent === "antigravity" && status?.agents.antigravity?.installed && status.agents.antigravity.connected === false);
 
+  const compose = (): TeamForm => {
+    // origin: Activity records the import, with its Undo
+    const brought = imported ? {
+      ...(imported.from === "bringover" && { scripts: imported.scripts ?? {}, allow_scripts: imported.allow_scripts ?? [],
+        // an own-words change can drop an agent; the brain doesn't check a card's agent, so it would belong to nobody it knows
+        cards: (imported.cards ?? []).map((c) => (roles.some((r) => r.name === c.role) ? c : { ...c, role: null })) }),
+      origin: { tool: imported.tool ?? "herdr", label: imported.label ?? base(project) },
+    } : {};
+    return { ...form(), roles: roles.map((r) => ({ ...ownBrief(r), wait_for: waitFor(r) })), ...brought,
+      ...(teamName.trim() ? { name: teamName.trim() } : {}),
+      ...(check?.uncommitted && files.include && files.private.length ? { private_files: files.private } : {}) };
+  };
+  // The team as it is on screen now, or none once the person went back or is asked about leaving: saving the files takes a while.
+  const onScreen = useRef<() => TeamForm | null>(compose);
+  onScreen.current = () => (page === "team" && !leaving ? compose() : null);
+  useEffect(() => () => { onScreen.current = () => null; }, []);
   const start = async () => {
     if (starting.current) return;
     const bad = badName(roles);
@@ -434,21 +452,13 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     setStartDetail("");
     setDirtyCopy(null);
     try {
-      // The unsaved files now, not at Continue: edits made in between are included too.
+      // The unsaved files now, not at Continue: later edits to them are included too.
       if (check?.uncommitted) {
         const how = files.include ? { without: files.without } : { leaveOut: true };
         await (machine ? folderSaveOn(project, machine, how) : folderSave(project, how));
       }
-      // origin: Activity records the import, with its Undo
-      const brought = imported ? {
-        ...(imported.from === "bringover" && { scripts: imported.scripts ?? {}, allow_scripts: imported.allow_scripts ?? [], 
-          // an own-words change can drop an agent; the brain doesn't check a card's agent, so it would belong to nobody it knows
-          cards: (imported.cards ?? []).map((c) => (roles.some((r) => r.name === c.role) ? c : { ...c, role: null })) }),
-        origin: { tool: imported.tool ?? "herdr", label: imported.label ?? base(project) },
-      } : {};
-      const f = { ...form(), roles: roles.map((r) => ({ ...ownBrief(r), wait_for: waitFor(r) })), ...brought,
-        ...(teamName.trim() ? { name: teamName.trim() } : {}),
-        ...(check?.uncommitted && files.include && files.private.length ? { private_files: files.private } : {}) };
+      const f = onScreen.current();
+      if (!f) return;
       const started = await (machine ? startTeamOn(f, machine) : startTeam(f));
       if (!kept) clearDraft(); // a kept draft the person didn't continue stays for next time
       onStarted?.(started.team);
@@ -477,7 +487,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const saveDirtyCopy = async () => {
     if (!dirtyCopy) return;
     try {
-      await folderSave(dirtyCopy.path);
+      await (machine ? folderSaveOn(dirtyCopy.path, machine) : folderSave(dirtyCopy.path));
     } catch (e) {
       setStartError(errorText(e));
       setStartDetail("");
@@ -492,7 +502,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       const still = imported.from === "herdr"
         ? (await herdrFind()).teams.some((t) => t.running && (t.label === imported.running || t.label === imported.label))
         : (await bringOverFind()).projects.some((p) => p.label === imported.label && p.running);
-      if (!still) setImported({ ...imported, running: null });
+      // as it is now: an agent may have a new name, or the import may be gone, since the check began
+      if (!still) setImported((d) => d && d.label === imported.label ? { ...d, running: null } : d);
     } catch (e) {
       setStartError(errorText(e));
     }
@@ -683,7 +694,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
               <div className="change-list"><div className="change-head">
                 <b role="status">You removed <code>{removed.role.name}</code></b>
                 {/* The panel it was removed from is gone: focus goes to the way back. */}
-                <Key size="xs" autoFocus disabled={changing} onClick={putBack}>Undo</Key>
+                <span ref={undoKey}><Key size="xs" disabled={changing} onClick={putBack}>Undo</Key></span>
               </div></div>
             )}
             {startError && <div className="row-error" role="alert">{startError} <Details text={startDetail} /></div>}

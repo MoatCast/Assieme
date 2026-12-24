@@ -6,7 +6,8 @@ import { PRACTICES } from "./test/fixtures/practices";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
-const rm = vi.hoisted(() => ({ remoteMachines: vi.fn(), remoteCheck: vi.fn(), checkProjectOn: vi.fn(), startTeamOn: vi.fn() }));
+const rm = vi.hoisted(() => ({ remoteMachines: vi.fn(), remoteCheck: vi.fn(), checkProjectOn: vi.fn(), startTeamOn: vi.fn(),
+  folderPreviewOn: vi.fn(), folderSaveOn: vi.fn() }));
 vi.mock("./remote", async (orig) => ({ ...(await orig<typeof import("./remote")>()), ...rm }));
 
 import NewTeam from "./NewTeam";
@@ -1191,4 +1192,134 @@ test("⌘Return in the task field continues, and not without a task", async () =
   fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
   fireEvent.keyDown(screen.getByLabelText("Task"), { key: "Enter", metaKey: true });
   button("Start 2 agents");
+});
+
+/** Start pressed on a project with unsaved files, whose save is still running. */
+const saving = async () => {
+  const save = later<{ ok: boolean }>();
+  b.checkProject.mockResolvedValue({ ok: true, uncommitted: 3 });
+  b.folderPreview.mockResolvedValue(UNSAVED);
+  b.folderSave.mockReturnValueOnce(save.promise);
+  crew();
+  await open();
+  await toTeam();
+  fireEvent.click(button("Start 3 agents"));
+  await flush();
+  return save;
+};
+
+test("a team discarded while its files are being saved never starts", async () => {
+  const save = await saving();
+  fireEvent.click(button("Cancel"));
+  fireEvent.click(button(/^Discard/));
+  cleanup(); // the page closes
+  await save.answer({ ok: true });
+  expect(b.startTeam).not.toHaveBeenCalled();
+});
+
+test("going back to the task while the files are being saved doesn't start the team", async () => {
+  const save = await saving();
+  fireEvent.click(button("Edit task"));
+  await save.answer({ ok: true });
+  expect(b.startTeam).not.toHaveBeenCalled();
+});
+
+test("an agent removed while the files are being saved doesn't start", async () => {
+  const save = await saving();
+  removeAgent("builder");
+  await save.answer({ ok: true });
+  expect(sent().roles.map((x: RoleDraft) => [x.name, x.parent])).toEqual([["planner", null], ["tester", "planner"]]);
+});
+
+const GPU = { ready: true, agents: { claude: { installed: true, signed_in: true } } };
+/** New team's Task on another machine, in ~/shop. */
+const onGpuBox = async () => {
+  fireEvent.click(button("Machine: This Mac"));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /gpu-box/ }));
+  await flush();
+  const path = screen.getByLabelText("Project folder");
+  fireEvent.change(path, { target: { value: "~/shop" } });
+  fireEvent.keyDown(path, { key: "Enter" });
+  await flush();
+};
+
+test("another machine's unsaved files are saved, or left out, there", async () => {
+  rm.remoteMachines.mockResolvedValue([{ name: "gpu-box", target: "gpu-box", state: "connected" }]);
+  rm.remoteCheck.mockResolvedValue(GPU);
+  rm.checkProjectOn.mockResolvedValue({ ok: true, uncommitted: 3 });
+  rm.folderPreviewOn.mockResolvedValue(UNSAVED);
+  rm.folderSaveOn.mockResolvedValue({ ok: true });
+  rm.startTeamOn.mockResolvedValue({ team: "shop" });
+  await open();
+  await onGpuBox();
+  fireEvent.click(button("Show files"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "a.py" }));
+  await toTeam();
+  fireEvent.click(button(/^Start/));
+  await flush();
+  expect(rm.folderSaveOn).toHaveBeenLastCalledWith("~/shop", "gpu-box", { without: ["a.py"] });
+  fireEvent.click(button("Edit task"));
+  fireEvent.click(button("Leave them out"));
+  await toTeam();
+  rm.startTeamOn.mockRejectedValueOnce(new Error("builder's copy has changes that aren't saved yet. Save or remove them, then start again.\n\nDetails:\n/there/shop-builder"));
+  fireEvent.click(button(/^Start/));
+  await flush();
+  expect(rm.folderSaveOn).toHaveBeenLastCalledWith("~/shop", "gpu-box", { leaveOut: true });
+  fireEvent.click(button("Save them for review and start"));
+  await flush();
+  expect(rm.folderSaveOn).toHaveBeenCalledWith("/there/shop-builder", "gpu-box");
+  expect(b.folderSave).not.toHaveBeenCalled();
+});
+
+test("Undo on another machine gives the agent a coding agent that is installed there", async () => {
+  rm.remoteMachines.mockResolvedValue([{ name: "gpu-box", target: "gpu-box", state: "connected" }]);
+  rm.remoteCheck.mockResolvedValue(GPU);
+  rm.checkProjectOn.mockResolvedValue({ ok: true });
+  rm.startTeamOn.mockResolvedValue({ team: "shop" });
+  crew([CREW[0], r("builder", { kind: "builder", parent: "planner", agent: "codex" })]);
+  await open({ clis: { claude: true, codex: true } });
+  await toTeam();
+  removeAgent("builder");
+  fireEvent.click(button("Edit task"));
+  await onGpuBox();
+  fireEvent.click(button("Continue"));
+  fireEvent.click(button("Undo"));
+  fireEvent.click(button(/^Start/));
+  await flush();
+  expect(rm.startTeamOn.mock.lastCall![0].roles.map((x: RoleDraft) => x.agent)).toEqual(["claude", "claude"]);
+});
+
+test("focus goes to Undo after a removal by keyboard, not to the next agent's More", async () => {
+  crew();
+  await open();
+  await toTeam();
+  button("More for builder").focus();
+  removeAgent("builder");
+  expect(document.activeElement).toBe(button("Undo"));
+});
+
+test("a Check again that answers late keeps what changed since, and brings no import back", async () => {
+  const still = later<{ projects: [] }>();
+  const running = { ...BROUGHT, roles: CREW, running: "shop" };
+  b.bringOverFind.mockReturnValue(still.promise);
+  await open({ draft: running });
+  fireEvent.click(button("Check again"));
+  fireEvent.click(button(/^Role of tester/));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Reviewer/ }));
+  await still.answer({ projects: [] });
+  fireEvent.click(button("Start 3 agents"));
+  await flush();
+  expect(sent().cards.map((c: { role: string | null }) => c.role)).toEqual(["builder", "reviewer"]);
+  cleanup();
+  localStorage.clear();
+  const late = later<{ projects: [] }>();
+  b.bringOverFind.mockReturnValue(late.promise);
+  await open({ draft: running });
+  fireEvent.click(button("Check again"));
+  fireEvent.click(button("Choose a different team"));
+  fireEvent.click(button(/One agent/));
+  await late.answer({ projects: [] });
+  fireEvent.click(button("Start 1 agent"));
+  await flush();
+  expect(sent().origin).toBeUndefined();
 });

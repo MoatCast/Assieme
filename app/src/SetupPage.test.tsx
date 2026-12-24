@@ -62,10 +62,11 @@ test("⌘Return presses the footer's ivory key from anywhere, also from a field 
 });
 
 test("⌘Return without an ivory key in the footer presses the page's own", () => {
-  const go = vi.fn();
-  render(<SetupPage footer={<Key>Continue</Key>}><Key kind="primary" onClick={go}>Sign in</Key></SetupPage>);
+  const go = vi.fn(), note = vi.fn();
+  render(<SetupPage footer={<Key>Continue</Key>}><Key kind="primary" onClick={go}>Continue</Key><Key kind="primary" onClick={note}>Try again</Key></SetupPage>);
   cmdReturn(document.body);
   expect(go).toHaveBeenCalledTimes(1);
+  expect(note).not.toHaveBeenCalled(); // a note under it holds a key of its own
 });
 
 test("⌘Return is left alone while a menu or a sheet is open, and on a page under another or hidden", () => {
