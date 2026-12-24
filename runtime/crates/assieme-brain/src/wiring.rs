@@ -31,6 +31,9 @@ struct StartTeam {
     scripts: Option<BTreeMap<String, String>>,
     #[serde(default)]
     allow_scripts: Vec<String>,
+    /// Private files the person ticked, for the agents' copies only.
+    #[serde(default)]
+    private_files: Vec<String>,
     #[serde(default)]
     cards: Vec<Value>,
     origin: Option<Origin>,
@@ -59,6 +62,9 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
         crate::comeback::withdraw(team, Some(role));
         stopper.stop(team, role)
     }));
+    let reads = brain.clone();
+    // a view: the sessions are read once in 5 s, not at every look at a review
+    reviews.set_reading(Box::new(move |team, role| reads.one_view(|| reads.reviewer_reading(team, role))));
     let menu = Arc::new(menubar::Menubar::new(brain.clone(), reviews.clone()));
     let watching = {
         let menu = menu.clone();
@@ -118,6 +124,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     table.push(("projects.list", Box::new(|_, _| Ok(newteam::projects_list(None, &crate::adapters::home())))));
     let moved = starter.clone();
     let waiter = starter.clone();
+    let starts = starter.clone();
     table.push((
         "team.set_project",
         typed(move |p: BTreeMap<String, String>| {
@@ -134,7 +141,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
                 (roles, skipped) = bringover::not_running(&roles, &o.tool);
             }
             let scripts = p.scripts.unwrap_or_default();
-            let mut got = starter.start(
+            let mut got = starter.start_with_private(
                 &p.project,
                 &p.task,
                 &newteam::one_lead(&roles),
@@ -142,6 +149,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
                 p.name.as_deref(),
                 Some(&scripts),
                 &p.allow_scripts,
+                &p.private_files,
             )?;
             let team_name = got["team"].as_str().unwrap_or("").to_string();
             crate::budget::apply_default(&team_name, &budget_rt);
@@ -229,6 +237,11 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     ));
     table.extend(teammap::Brain::handlers(brain.clone()));
     let note_reviews = reviews.clone();
+    let removes = reviews.clone();
+    table.push((
+        "review.remove",
+        typed(move |p: BTreeMap<String, String>| removes.remove(p.get("id").map_or("", String::as_str), &starts)),
+    ));
     let counts = brain.clone();
     table.extend(review::Review::handlers(reviews).into_iter().map(|(name, h)| {
         if name != "review.waiting" {

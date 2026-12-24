@@ -202,10 +202,19 @@ fn card<'a>(board: &'a Value, f: &Value) -> Option<&'a Value> {
     board["cards"].as_array()?.iter().find(|c| c["id"] == id)
 }
 
-/// The last agent that tried the fix decides, until the person moves the task to Done; untried, its task does.
+/// The cards of a team's findings.
+pub fn cards(team: &str) -> Vec<String> {
+    all(team).iter().filter_map(|f| f["card"].as_str().map(String::from)).collect()
+}
+
+/// The last agent that tried the fix decides, until the person moves the task to Done; untried, its task does. A check
+/// from before the fix was discarded says nothing about the next one.
 fn state(f: &Value, card: Option<&Value>) -> &'static str {
-    let last = f["checks"].as_array().into_iter().flatten().rfind(|c| tried(text(c, "result")));
     let card = card.unwrap_or(&Value::Null);
+    let of_this_fix =
+        |c: &&Value| card["discarded_ms"].is_null() || c["at_ms"].as_i64() > card["discarded_ms"].as_i64();
+    let checks = f["checks"].as_array().into_iter().flatten();
+    let last = checks.filter(of_this_fix).rfind(|c| tried(text(c, "result")));
     let fixed = match last {
         Some(c) => c["result"] == "fixed" || card["closed_ms"].as_i64() >= Some(c["at_ms"].as_i64().unwrap_or(0)),
         None => card["status"] == "review" || card["status"] == "done",
@@ -395,7 +404,8 @@ impl Board {
                     told = tasks::Told::NoBrief;
                 }
                 json!({"id": c["id"], "status": c["status"], "role": c["role"], "told": told,
-                       "told_ms": c["told_ms"], "finished_ms": c["finished_ms"], "closed_ms": c["closed_ms"]})
+                       "told_ms": c["told_ms"], "finished_ms": c["finished_ms"], "closed_ms": c["closed_ms"],
+                       "merged": c["merge"].is_string(), "discarded_ms": c["discarded_ms"]})
             });
             let state = state(&f, card);
             let holders = rows.iter().filter(|r| has(r, text(&f, "file")));
@@ -811,6 +821,106 @@ mod tests {
         c.board.undo("crew", "1").unwrap();
         assert_eq!(one()["task"]["id"], "1");
         assert!(ignore("crew", 9, true).unwrap_err().message.contains("No finding 9"));
+    }
+
+    /// The state, card status and `discarded_ms` of the first finding.
+    fn stands(c: &Crew) -> (Value, Value, Value) {
+        let f = c.list()["findings"][0].clone();
+        (f["state"].clone(), f["task"]["status"].clone(), f["task"]["discarded_ms"].clone())
+    }
+
+    fn go(status: &str, ms: i64) {
+        crate::tasks::r#move("crew", "1", status, None, false, at(ms)).unwrap();
+    }
+
+    fn discard(undo: &str, ms: i64) {
+        crate::tasks::discarded("crew", "builder", Some(undo), &cards("crew"), at(ms));
+    }
+
+    #[test]
+    fn a_discarded_fix_opens_its_finding_until_it_is_fixed_again() {
+        let c = crew();
+        c.found();
+        c.task().unwrap(); // card 1, builder's
+        go("review", 5);
+        says("reviewer", "fixed", 10).unwrap();
+        assert_eq!(stands(&c), (json!("fixed"), json!("review"), Value::Null));
+        discard("u1", 20);
+        assert_eq!(stands(&c), (json!("open"), json!("todo"), json!(20)));
+        assert_eq!(listed("crew")[0]["state"], "open", "an agent reads another state");
+        crate::tasks::undiscarded("crew", "u1", at(30));
+        assert_eq!(stands(&c), (json!("fixed"), json!("review"), Value::Null));
+
+        // fixed once more, by a new commit
+        discard("u2", 40);
+        go("doing", 50);
+        assert_eq!(stands(&c), (json!("open"), json!("doing"), json!(40)));
+        go("review", 60);
+        assert_eq!(stands(&c).0, "fixed", "its card says so: the checks were of the discarded fix");
+        says("reviewer", "not_fixed", 70).unwrap();
+        assert_eq!(stands(&c).0, "open");
+        // discarded a second time: the undo brings back the second fix, not the first one's checks
+        go("review", 71);
+        discard("u3", 80);
+        crate::tasks::undiscarded("crew", "u3", at(90));
+        assert_eq!(stands(&c), (json!("open"), json!("review"), json!(40)));
+
+        ignore("crew", 1, true).unwrap();
+        discard("u4", 100);
+        assert_eq!(stands(&c).0, "ignored");
+    }
+
+    #[test]
+    fn a_fix_in_done_opens_again_only_when_it_was_never_merged() {
+        let c = crew();
+        c.found();
+        c.task().unwrap();
+        let merged = || c.list()["findings"][0]["task"]["merged"].clone();
+        c.board.r#move("crew", "1", "done").unwrap(); // the person's word, before any merge
+        let before = c.list()["findings"][0]["task"].clone();
+        assert_eq!(merged(), false);
+        discard("u1", 20);
+        assert_eq!(stands(&c), (json!("open"), json!("todo"), json!(20)));
+        crate::tasks::undiscarded("crew", "u1", at(30));
+        assert_eq!(c.list()["findings"][0]["task"], before, "with when it was finished and closed");
+
+        crate::tasks::merged("crew", "builder", "main", "m1", at(40));
+        assert_eq!(merged(), true);
+        assert_eq!(crate::tasks::board("crew")["cards"][0]["said"], "", "its words stay");
+        discard("u2", 50); // builder's next work
+        assert_eq!((stands(&c).0, merged()), (json!("fixed"), json!(true)));
+        c.board.r#move("crew", "1", "done").unwrap(); // said again: still merged
+        discard("u3", 60);
+        assert_eq!((stands(&c).0, merged()), (json!("fixed"), json!(true)));
+
+        // the merge after it is undone: this fix is still in main
+        crate::tasks::merged("crew", "builder", "main", "m2", at(70));
+        crate::tasks::unmerged("crew", "m2", at(80));
+        assert_eq!(merged(), true);
+        crate::tasks::unmerged("crew", "m1", at(90));
+        assert_eq!((stands(&c).1, merged()), (json!("done"), json!(false)));
+    }
+
+    #[test]
+    fn a_card_changed_after_the_discard_is_left_alone_by_the_undo() {
+        let c = crew();
+        c.found();
+        c.task().unwrap();
+        for (undo, change) in [("u1", "moved"), ("u2", "given")] {
+            go("review", 5);
+            discard(undo, 20);
+            match change {
+                "moved" => go("todo", 25),
+                _ => drop(c.board.assign("crew", "1", None).unwrap()),
+            }
+            crate::tasks::undiscarded("crew", undo, at(30));
+            assert_eq!(stands(&c).1, "todo", "{change}");
+        }
+        // one that can't be undone is discarded all the same
+        crate::tasks::add("crew", "Another", Some("builder"), "you", at(40)).unwrap();
+        crate::tasks::r#move("crew", "2", "review", None, false, at(41)).unwrap();
+        crate::tasks::discarded("crew", "builder", None, &[], at(50));
+        assert_eq!(crate::tasks::board("crew")["cards"][1]["status"], "todo");
     }
 
     /// A finding nobody confirmed fixed is open again once its card is removed.

@@ -385,6 +385,15 @@ pub(super) fn refused_files(edits: &[String], merging: &[String]) -> Vec<String>
     if same.is_empty() { edits.to_vec() } else { same }
 }
 
+/// The refusal for files the merge would write or commit that git ignores: no commit of them first, as they can hold
+/// passwords.
+pub(super) fn ignored_refusal(files: &[String]) -> String {
+    let named: Vec<String> = files.iter().map(|f| format!("`{f}`")).collect();
+    let them = if files.len() == 1 { "it" } else { "them" };
+    let named = util::and_list(&named, 3);
+    format!("This merge changes {named}, which git ignores in your project folder. Move {them}, then merge again.")
+}
+
 /// The refusal when every refused file still holds the uncommitted edits the team started from (assieme/start).
 pub(super) fn start_edits_refusal(files: &[String]) -> String {
     format!(
@@ -406,9 +415,15 @@ pub(super) fn edits_refusal(edits: &[String], merging: &[String]) -> String {
     format!("{first} {REVIEW_COMMITS}")
 }
 
-/// Keep the copy's unsaved changes, new files included and ignored ones left out, as a commit under `keep`. An index
-/// of its own, so the copy stays as it is.
-pub(super) fn keep_unsaved(project: &str, path: &str, keep: &str) -> Result<(), String> {
+/// The changed files in an agent's copy, each new one by its own name.
+pub(super) fn changed_in(path: &str) -> Vec<String> {
+    let r = git(path, &["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]);
+    r.out.split('\0').filter_map(|e| e.get(3..)).map(String::from).collect()
+}
+
+/// Keep the copy's unsaved changes, new files included and ignored and `private` ones left out, as a commit under
+/// `keep`. An index of its own, so the copy stays as it is.
+pub(super) fn keep_unsaved(project: &str, path: &str, keep: &str, private: &[String]) -> Result<(), String> {
     // a copy of its index, not a fresh one: it knows which files Assieme changed for its own use and hides from git
     let (_dir, index) = index_copy(path).map_err(|e| e.to_string())?;
     let env = [("GIT_INDEX_FILE", index.as_os_str())];
@@ -417,7 +432,13 @@ pub(super) fn keep_unsaved(project: &str, path: &str, keep: &str) -> Result<(), 
         let said = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
         if o.status.success() { Ok(said(&o.stdout)) } else { Err(said(&o.stderr)) }
     };
-    step(&["add", "-A"])?;
+    let except: Vec<String> = private.iter().map(|f| format!(":(top,exclude,literal){f}")).collect();
+    step(&[&["add", "-A", "--", "."][..], &except.iter().map(String::as_str).collect::<Vec<_>>()].concat())?;
+    if !private.is_empty() {
+        // one the agent staged itself
+        let staged: Vec<String> = private.iter().map(|f| format!(":(top,literal){f}")).collect();
+        step(&[&["reset", "-q", "--"][..], &staged.iter().map(String::as_str).collect::<Vec<_>>()].concat())?;
+    }
     let tree = step(&["write-tree"])?;
     let who = ["-c", "user.name=Assieme", "-c", "user.email=assieme@localhost"]; // the person may have set none
     let head = step(&["rev-parse", "HEAD"])?;

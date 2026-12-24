@@ -651,6 +651,21 @@ fn check_of(w: &World, id: &str) -> Option<Value> {
     got["checks"].as_array().unwrap().iter().find(|c| c["id"] == id).cloned()
 }
 
+/// A reviewer still reading is said last, and never holds the merge.
+#[test]
+fn a_reviewer_still_reading_is_a_check_and_never_holds_a_merge() {
+    let w = world("reading", false);
+    commit(&w.dev, "work.txt", "done\n");
+    assert_eq!(got(&w)["reading"], Value::Null);
+    assert_eq!(check_of(&w, "reviewer"), None, "nobody reads it");
+    w.review.set_reading(Box::new(|team, role| (team == "reading" && role == "dev").then(|| "reviewer".to_string())));
+    let now = got(&w);
+    assert_eq!(now["reading"], "reviewer");
+    let said = json!({"id": "reviewer", "state": "running", "text": "reviewer is still reading", "detail": ""});
+    assert_eq!(now["checks"].as_array().unwrap().last(), Some(&said));
+    w.merge().unwrap();
+}
+
 /// Edits saved for a team and unchanged since are committed by the merge (owner, 22 Dec); an edit made since is the
 /// person's to commit, and the refusal names that one alone.
 #[test]
@@ -1104,6 +1119,10 @@ fn merges_and_undoes_with_main_checked_out_or_not() {
         assert!(logged.lines().any(|l| l.contains(uid) && l.contains("\"restore\"")), "the row carries `restore`");
         // a brain restart: the record survives only in the logged row, which undo reads back
         lock(&w.review.state).undos.clear();
+        // and a busy day's rows after it
+        let log = w.review.log.as_ref().unwrap();
+        let more = json!({"id": "x", "action": "answer", "agent": "dev"}).to_string() + "\n";
+        std::fs::write(log, logged.clone() + &more.repeat(600)).unwrap();
         sh(&w.project, &["update-ref", "refs/remotes/origin/main", &before]); // pushed before, not since
 
         let (out, team) = w.review.undone(uid).unwrap();
@@ -1132,6 +1151,361 @@ fn refuses_to_undo_over_later_changes() {
         assert!(e.message.contains(says), "{}", e.message);
         assert_eq!(w.main(), after, "main was left alone");
     }
+}
+
+/// The `restore` of the newest row of this action in the World's log.
+fn restore_of(w: &World, action: &str) -> Value {
+    let rows = live::recent_actions(w.review.log.as_deref(), 500);
+    rows.iter().rfind(|r| r["action"] == action).unwrap()["restore"].clone()
+}
+
+/// What Activity says instead of an Undo that can't work, and that Undo indeed refuses then.
+#[test]
+fn a_merge_that_can_no_longer_be_undone_says_why() {
+    let dev_works_on = |w: &World| {
+        let file = sh(&w.project, &["rev-list", "--count", "main"]);
+        sh(&w.project, &["checkout", "-q", "-b", &format!("work{file}")]);
+        commit(&w.project, "a", &format!("again {file}\n"));
+        sh(&w.project, &["checkout", "-q", "main"]);
+        sh(&w.project, &["merge", "-q", "--no-ff", "--no-edit", &format!("work{file}")]);
+    };
+    let same_files = |w: &World| {
+        commit(&w.project, "other", "x\n");
+        dev_works_on(w);
+    };
+    type Later<'a> = (&'a str, &'a dyn Fn(&World), &'a str);
+    let cases: [Later; 8] = [
+        ("one", &same_files, "1 later merge changes the same files."),
+        ("two", &|w| (0..2).for_each(|_| dev_works_on(w)), "2 later merges change the same files."),
+        ("elsewhere", &|w| commit(&w.project, "other", "x\n"), "main has 1 later commit."),
+        ("elsewhere-2", &|w| ["o", "p"].iter().for_each(|f| commit(&w.project, f, "x\n")), "main has 2 later commits."),
+        (
+            "pushed",
+            &|w| drop(sh(&w.project, &["update-ref", "refs/remotes/origin/main", "main"])),
+            "this merge has already been pushed.",
+        ),
+        ("again", &|w| drop(sh(&w.project, &["branch", &format!("assieme/{}/dev", w.team)])), "dev has started again."),
+        (
+            "rewritten",
+            &|w| drop(sh(&w.project, &["commit", "-q", "--amend", "--allow-empty", "-m", "x"])),
+            "this can no longer be undone here.",
+        ),
+        (
+            "gone",
+            &|w| std::fs::rename(&w.project, w.project.with_extension("gone")).unwrap(),
+            "this can no longer be undone here.",
+        ),
+    ];
+    for (name, later, says) in cases {
+        let w = world(name, false);
+        hide_assieme(&w);
+        commit(&w.dev, "a", "a\n");
+        let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+        let restore = restore_of(&w, "merge");
+        assert_eq!(w.review.later(&restore), None, "{name}: right after it");
+        std::fs::write(w.project.join("a"), "mine\n").unwrap();
+        assert_eq!(w.review.later(&restore), None, "{name}: edits don't end it");
+        std::fs::write(w.project.join("a"), "a\n").unwrap();
+        later(&w);
+        assert_eq!(w.review.later(&restore).as_deref(), Some(says), "{name}");
+        assert!(w.review.undone(&id).is_err(), "{name}");
+    }
+}
+
+/// An undo stopped half way can still be finished, so its row keeps Undo; a discard's ends when the agent is back.
+#[test]
+fn an_undo_that_still_works_is_never_said_to_have_ended() {
+    let w = world("later-half", false);
+    commit(&w.dev, "a", "a\n");
+    w.merge().unwrap();
+    let restore = restore_of(&w, "merge");
+    sh(&w.project, &["reset", "-q", "--keep", restore["old"].as_str().unwrap()]);
+    assert_eq!(w.review.later(&restore), None);
+
+    let w = world("later-discard", false);
+    commit(&w.dev, "a", "a\n");
+    w.review.discarded(&w.team, "dev", &w.tip()).unwrap();
+    let restore = restore_of(&w, "discard");
+    assert_eq!(w.review.later(&restore), None);
+    commit(&w.project, "later", "x\n");
+    assert_eq!(w.review.later(&restore), None, "a discard is not in main");
+    sh(&w.project, &["branch", &format!("assieme/{}/dev", w.team)]);
+    assert_eq!(w.review.later(&restore).as_deref(), Some("dev has started again."));
+    assert!(w.review.undo_discard(&restore).is_err());
+}
+
+/// The Activity list asks for each open merge; the button goes and the row says why.
+#[test]
+fn an_activity_row_of_an_ended_merge_has_no_undo() {
+    let w = world("later-row", false);
+    commit(&w.dev, "a", "a\n");
+    w.merge().unwrap();
+    let mut again = Review::new(w.review.rt.clone(), w.review.teams.clone());
+    again.log = w.review.log.clone();
+    crate::activity::register_merge(Arc::new(again));
+    let log = w.review.log.as_deref();
+    let row = || {
+        let rows = crate::activity::list_rows(None, "all", log, None);
+        crate::activity::without_ended(rows, log)["rows"][0].clone()
+    };
+    let open = row();
+    assert_eq!((&open["undo"]["label"], &open["undo_ended"]), (&json!("Undo"), &Value::Null), "{open}");
+    assert!(open["undo_until"].is_string());
+    commit(&w.project, "later", "x\n");
+    let ended = row();
+    assert_eq!((&ended["undo"], &ended["undo_until"]), (&Value::Null, &Value::Null), "{ended}");
+    assert_eq!(ended["undo_ended"], "main has 1 later commit.");
+}
+
+/// A World whose team runs with `dev` in it, saved so that agents can be added, and the Starter that adds them.
+fn removal_world(team: &str) -> (World, crate::newteam::Starter) {
+    let w = world(team, true);
+    w._tmp.set_env();
+    hide_assieme(&w);
+    let bin = w._tmp.0.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("claude"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(bin.join("claude"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // SAFETY: every caller holds testkit::ENV
+    unsafe { std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.display())) };
+    let folder = w.review.teams.join(team);
+    let role = "[[role]]\nname = \"dev\"\nagent = \"claude\"\njob = \"builds\"\n";
+    std::fs::write(folder.join("team.toml"), format!("name = {team:?}\nproject = {:?}\n\n{role}", w.project.display()))
+        .unwrap();
+    std::fs::write(folder.join("dev.md"), "Build.\n").unwrap();
+    for (method, answer) in [
+        ("terminal.run", json!({"address": "t-new"})),
+        ("terminal.get", json!({"state": "live", "status": {"state": "idle"}})),
+        ("terminal.read", json!({"text": "> "})),
+        ("terminal.send", json!({})),
+        ("terminal.label", json!({})),
+        ("terminal.keys", json!({})),
+    ] {
+        w.core.answer(method, answer);
+    }
+    let starter = crate::newteam::Starter::new(w.review.rt.clone(), w.review.teams.clone(), Box::new(BTreeSet::new));
+    (w, starter)
+}
+
+/// Every file of the person's folder but git's and the agents' copies, its index, and the commit it is at.
+fn persons_folder(project: &Path) -> (BTreeMap<PathBuf, Vec<u8>>, String) {
+    let (mut out, mut dirs) = (BTreeMap::new(), vec![project.to_path_buf()]);
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            let p = e.path();
+            if e.file_type().unwrap().is_dir() {
+                if ![".git", ".assieme"].contains(&&*e.file_name().to_string_lossy()) {
+                    dirs.push(p);
+                }
+            } else {
+                out.insert(p.clone(), std::fs::read(&p).unwrap());
+            }
+        }
+    }
+    let git = [
+        &["ls-files", "-s"][..],
+        &["rev-parse", "HEAD"],
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+        &["status", "--porcelain"],
+    ];
+    (out, git.map(|a| sh(project, a)).join("\n"))
+}
+
+fn nine_lines(four: &str) -> String {
+    (1..=9).map(|n| if n == 4 { format!("{four}\n") } else { format!("{n}\n") }).collect()
+}
+
+/// An agent gets a copy in which git has started taking the merge out; the person's folder stays as it is.
+#[test]
+fn a_removal_starts_the_revert_in_the_new_copy() {
+    let _env = lock(&testkit::ENV);
+    for clash in [false, true] {
+        let (w, starter) = removal_world(if clash { "rm-clash" } else { "rm-clean" });
+        commit(&w.project, "f", &nine_lines("4"));
+        commit(&w.project, "mine", "a\n");
+        sh(&w.dev, &["merge", "-q", "main"]);
+        commit(&w.dev, "f", &nine_lines("four"));
+        commit(&w.dev, "g", "new\n");
+        let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+        assert_eq!(
+            w.review.remove(&id, &starter).unwrap_err().message,
+            "This merge can still be undone. Choose Undo in Activity."
+        );
+        if clash {
+            commit(&w.project, "f", &nine_lines("vier"))
+        } else {
+            commit(&w.project, "later", "x\n")
+        }
+        std::fs::write(w.project.join("mine"), "my own edit\n").unwrap();
+        std::fs::write(w.project.join("untracked"), "u\n").unwrap();
+        let before = persons_folder(&w.project);
+        let refs = sh(&w.project, &["for-each-ref"]);
+
+        assert_eq!(w.review.remove(&id, &starter).unwrap(), json!({"role": "builder-1"}));
+        testkit::wait_until("the start", std::time::Duration::from_secs(10), || {
+            starter.records().iter().all(|r| r["done"] == true)
+        });
+        assert_eq!(starter.records()[0]["roles"][0]["state"], "running", "{:?}", starter.records());
+        assert_eq!(persons_folder(&w.project), before);
+        let copy = w.project.join(".assieme/worktrees/builder-1");
+        sh(&copy, &["rev-parse", "--verify", "REVERT_HEAD"]);
+        let text = std::fs::read_to_string(copy.join("f")).unwrap();
+        if clash {
+            assert!(text.contains("<<<<<<<") && text.contains("vier"), "{text}");
+            assert_eq!(sh(&copy, &["status", "--porcelain"]), "UU f\nD  g");
+            std::fs::write(copy.join("f"), nine_lines("vier")).unwrap();
+            sh(&copy, &["add", "f"]);
+        } else {
+            assert_eq!(sh(&copy, &["status", "--porcelain"]), "M  f\nD  g");
+            assert_eq!(text, nine_lines("4"));
+        }
+        sh(&copy, &["commit", "-q", "--no-edit"]);
+        let branch = format!("assieme/{}/builder-1", w.team);
+        let differs = sh(&w.project, &["diff", "--name-status", "main", &branch]);
+        assert_eq!(differs, if clash { "D\tg" } else { "M\tf\nD\tg" });
+        assert_eq!(persons_folder(&w.project), before, "the agent's commit");
+        let others: Vec<_> =
+            sh(&w.project, &["for-each-ref"]).lines().filter(|l| !l.ends_with(&branch)).map(String::from).collect();
+        assert_eq!(others.join("\n"), refs, "no other branch moved");
+
+        let brief: String =
+            w.core.calls("terminal.send").iter().map(|p| p["text"].as_str().unwrap_or("").to_string()).collect();
+        let asks = "Remove dev's work from the project. Assieme has started git revert in your copy. Keep the later \
+                    work: resolve the files git status lists, run the tests, then git add those files and run git \
+                    commit --no-edit.";
+        assert!(brief.contains(asks), "{brief}");
+        let row = live::recent_actions(w.review.log.as_deref(), 0).into_iter().rfind(|e| e["action"] == "remove-merge");
+        let row = row.unwrap();
+        assert_eq!(row["title"], "You started builder-1 to remove dev's work from main");
+        assert_eq!((&row["of"], &row["agent"], &row["team"]), (&json!(id), &json!("builder-1"), &json!(w.team)));
+        assert_eq!(w.review.remove(&id, &starter).unwrap_err().message, "builder-1 is removing this merge already.");
+    }
+}
+
+/// A removal that can't start leaves no agent, copy or branch behind.
+#[test]
+fn a_removal_that_cannot_start_leaves_no_agent() {
+    let _env = lock(&testkit::ENV);
+    let (w, starter) = removal_world("rm-no");
+    let old = w.main();
+    commit(&w.dev, "g", "new\n");
+    let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+    commit(&w.project, "later", "x\n");
+    let refused = |says: &str| {
+        let before = (persons_folder(&w.project), sh(&w.project, &["for-each-ref"]));
+        assert_eq!(w.review.remove(&id, &starter).unwrap_err().message, says);
+        assert_eq!((persons_folder(&w.project), sh(&w.project, &["for-each-ref"])), before);
+        let toml = std::fs::read_to_string(w.review.teams.join("rm-no/team.toml")).unwrap();
+        assert!(!toml.contains("builder-1") && toml.contains("dev"), "{toml}");
+        assert!(!w.project.join(".assieme/worktrees/builder-1").exists());
+        assert!(!sh(&w.project, &["worktree", "list"]).contains("builder-1"));
+        assert!(live::recent_actions(w.review.log.as_deref(), 0).iter().all(|e| e["action"] != "remove-merge"));
+    };
+    sh(&w.project, &["checkout", "-q", "-b", "fix-login", &old]);
+    refused(
+        "Your project folder is on `fix-login`, which doesn't have this merge. Switch it to `main`, then try again.",
+    );
+    sh(&w.project, &["checkout", "-q", "--detach", &old]);
+    refused(
+        "Your project folder is on no branch, and its version doesn't have this merge. Switch it to `main`, then try again.",
+    );
+    sh(&w.project, &["checkout", "-q", "main"]);
+    sh(&w.project, &["revert", "-m", "1", "--no-edit", "HEAD~1"]);
+    refused("`main` no longer has these changes, so there is no work to remove.");
+    // a copy left by an agent that was removed is not the new one's
+    sh(&w.project, &["reset", "-q", "--hard", "HEAD~1"]);
+    sh(&w.project, &["branch", "assieme/rm-no/builder-1", &old]);
+    assert_eq!(w.review.remove(&id, &starter).unwrap(), json!({"role": "builder-2"}));
+    assert_eq!(w.review.remove("none", &starter).unwrap_err().message, "This merge is no longer in Activity.");
+    testkit::wait_until("the start", std::time::Duration::from_secs(10), || {
+        starter.records().iter().all(|r| r["done"] == true)
+    });
+}
+
+/// "Remove it from main…" is offered once Undo has ended and while the team runs; then the row names the agent.
+#[test]
+fn an_ended_merges_row_offers_its_removal() {
+    let _env = lock(&testkit::ENV);
+    let (w, starter) = removal_world("rm-row");
+    commit(&w.dev, "g", "new\n");
+    let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+    let mut again = Review::new(w.review.rt.clone(), w.review.teams.clone());
+    again.log = w.review.log.clone();
+    crate::activity::register_merge(Arc::new(again));
+    let log = w.review.log.as_deref();
+    let row = || {
+        let rows = crate::activity::without_ended(crate::activity::list_rows(None, "all", log, None), log);
+        let rows = crate::activity::with_removals(rows, &w.review.rt, log)["rows"].clone();
+        let r = rows.as_array().unwrap().iter().find(|r| r["id"] == id.as_str()).unwrap().clone();
+        (r["remove"].clone(), r["removing"].clone())
+    };
+    assert_eq!(row(), (json!(false), Value::Null), "it can still be undone");
+    commit(&w.project, "later", "x\n");
+    assert_eq!(row(), (json!(true), Value::Null));
+    w.core.answer("terminal.list", json!({"terminals": []}));
+    assert_eq!(row(), (json!(false), Value::Null), "the team has stopped");
+    assert!(w.review.remove(&id, &starter).unwrap_err().message.contains("This team has stopped."));
+    let labels = json!({TEAM: "rm-row", ROLE: "dev"});
+    w.core.answer("terminal.list", json!({"terminals": [{"address": "t1", "labels": labels, "state": "live"}]}));
+    w.review.remove(&id, &starter).unwrap();
+    assert_eq!(row(), (json!(false), json!("builder-1")));
+    testkit::wait_until("the start", std::time::Duration::from_secs(10), || {
+        starter.records().iter().all(|r| r["done"] == true)
+    });
+}
+
+/// "Clear activity…" leaves the merges that can still be undone, each until its Undo ends.
+#[test]
+fn clearing_keeps_open_undos_until_they_end() {
+    let _env = lock(&testkit::ENV);
+    let now = status::now_utc();
+    let at = |h: i64| crate::quiet::stamp(now + jiff::SignedDuration::from_hours(h));
+    let merged = |name: &str| {
+        let w = world(name, false);
+        // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+        commit(&w.dev, "a", "a\n");
+        let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+        let log = w.review.log.clone().unwrap();
+        live::forget(Some(&log), &|_| false);
+        let old = std::fs::read_to_string(&log).unwrap();
+        let mut row: Value = serde_json::from_str(old.trim()).unwrap();
+        row["at"] = json!(at(-1));
+        let answer = json!({"id": "answer", "at": at(-1), "action": "answer", "agent": "dev", "team": name});
+        let finished = json!({"id": "finished", "at": at(-1), "action": "finished", "agent": "dev", "team": name});
+        std::fs::write(&log, [row, answer, finished].map(|e| format!("{e}\n")).concat()).unwrap();
+        let mut again = Review::new(w.review.rt.clone(), w.review.teams.clone());
+        again.log = Some(log.clone());
+        crate::activity::register_merge(Arc::new(again));
+        (w, id, log)
+    };
+    let listed = |log: &Path, h: i64| -> Vec<Value> {
+        let then = Some(now + jiff::SignedDuration::from_hours(h));
+        let rows = crate::activity::without_ended(crate::activity::list_rows(None, "all", Some(log), then), Some(log));
+        rows["rows"].as_array().unwrap().iter().map(|r| r["id"].clone()).collect()
+    };
+    let (w, id, log) = merged("clear");
+    assert_eq!(listed(&log, 0).len(), 3);
+    crate::activity::clear(Some(&log));
+    assert_eq!(listed(&log, 0), [json!(id)]);
+    crate::activity::clear(Some(&log));
+    assert_eq!(listed(&log, 22), [json!(id)], "cleared twice");
+    let text = || std::fs::read_to_string(&log).unwrap();
+    let before = text();
+    assert!(listed(&log, 24).is_empty(), "its 24 hours have passed");
+    assert!(!text().contains(&id), "and it left the file");
+    std::fs::write(&log, before).unwrap();
+    assert_eq!(crate::activity::undo(&id, &w.review.rt, Some(&log), None)["ok"], true);
+    assert!(w.branch_exists());
+    let rows = crate::activity::list_rows(None, "all", Some(&log), None)["rows"].clone();
+    assert_eq!(rows.as_array().unwrap().iter().map(|r| &r["action"]).collect::<Vec<_>>(), ["undo-merge"], "{rows}");
+
+    let (w, _, log) = merged("clear-later");
+    crate::activity::clear(Some(&log));
+    assert_eq!(listed(&log, 0).len(), 1);
+    commit(&w.project, "later", "x\n");
+    assert!(listed(&log, 0).is_empty(), "a later commit ended it");
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
 }
 
 /// Failed or running tests and a working agent hold a merge back, unless the person merges anyway.
@@ -2161,7 +2535,7 @@ fn now(w: &World) -> (String, String, String) {
 fn a_merge_commits_the_listed_edits_and_one_undo_reverses_both() {
     let (w, files) = mine_and_work("both");
     let before = now(&w);
-    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "clashes": []}));
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "ignored": [], "clashes": []}));
     let done = w.merge_with(&files).unwrap();
     assert_eq!(done["committed"], json!(["README", "config.py"]));
     let log = sh(&w.project, &["log", "--first-parent", "--format=%s", "-2"]);
@@ -2222,13 +2596,163 @@ fn an_ignored_file_the_merge_would_write_is_an_edit() {
     std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\n").unwrap();
     std::fs::write(w.project.join(".env"), "KEY=mine\n").unwrap();
     let watched = w.review.folder_edits(&w.team, "dev").unwrap();
-    assert_eq!(watched, json!({"files": [".env"], "clashes": [{"file": ".env", "lines": [[1, 1]]}]}));
+    assert_eq!(watched, json!({"files": [".env"], "ignored": [".env"], "clashes": []}));
     let before = state(&w);
     w.merge().unwrap_err();
     let e = w.merge_with(&[".env".into()]).unwrap_err();
-    assert_eq!(e.message, "Your uncommitted edits and dev's work change the same lines in .env.");
+    assert_eq!(e.message, NOT_TAKEN);
     assert_eq!((state(&w), read(&w, ".env")), (before, "KEY=mine\n".into()));
     assert_eq!(sh(&w.project, &["for-each-ref", "refs/assieme/edits"]), "", "nor in a copy git keeps");
+}
+
+const NOT_TAKEN: &str =
+    "This merge changes `.env`, which git ignores in your project folder. Move it, then merge again.";
+
+/// Every object git holds in the project folder.
+fn objects(w: &World) -> String {
+    sh(&w.project, &["cat-file", "--batch-all-objects", "--batch-check"])
+}
+
+/// Refused forced or not, asked to commit `files` or not, with no file, index, ref or object changed.
+fn not_taken(w: &World, files: &[&str], says: &str) {
+    let all = |w: &World| (state(w), folder_bytes(&w.dev), sh(&w.project, &["for-each-ref"]), objects(w));
+    let files: Vec<String> = files.iter().map(|f| f.to_string()).collect();
+    let key = (w.project.display().to_string(), w.tip());
+    lock(&w.review.state).tests.insert(key, json!({"state": "good"}));
+    let before = all(w);
+    for force in [false, true] {
+        for commit in [&[][..], &files] {
+            let e = w.review.merged(&w.team, "dev", &w.tip(), force, commit).err().map(|e| e.message);
+            assert_eq!(e.as_deref(), Some(says), "force {force}, commit {commit:?}");
+            assert_eq!(all(w), before, "force {force}, commit {commit:?}");
+        }
+    }
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["ignored"], json!(files));
+}
+
+/// Files git ignores never reach a merge (owner, 24 Dec).
+#[test]
+fn a_merge_never_takes_a_file_git_ignores() {
+    for by in ["exclude", "gitignore", "global"] {
+        let w = world(&format!("not-taken-{by}"), false);
+        hide_assieme(&w);
+        also_ignored(&w, &[".env"], by);
+        not_taken(&w, &[".env"], NOT_TAKEN);
+    }
+    let w = world("not-taken-two", false);
+    hide_assieme(&w);
+    also_ignored(&w, &["a.env", "b.env"], "exclude");
+    let says = "This merge changes `a.env` and `b.env`, which git ignores in your project folder. Move them, then \
+                merge again.";
+    not_taken(&w, &["a.env", "b.env"], says);
+    let w = world("not-taken-four", false);
+    hide_assieme(&w);
+    also_ignored(&w, &["a.env", "b.env", "c.env", "d.env"], "exclude");
+    let says = "This merge changes `a.env`, `b.env`, `c.env` and 1 more, which git ignores in your project folder. \
+                Move them, then merge again.";
+    not_taken(&w, &["a.env", "b.env", "c.env", "d.env"], says);
+}
+
+/// With `* merge=union` two versions of a file never clash, so git took both.
+#[test]
+fn an_ignored_file_is_not_taken_when_git_joins_both_versions() {
+    let w = world("not-taken-union", false);
+    hide_assieme(&w);
+    commit(&w.project, ".gitattributes", "* merge=union\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    also_ignored(&w, &[".env"], "exclude");
+    not_taken(&w, &[".env"], NOT_TAKEN);
+}
+
+/// Saved for the team while git did not ignore it yet; `mine` is the person's copy now.
+fn saved_then_ignored(name: &str, mine: &str) -> World {
+    let w = world(name, false);
+    hide_assieme(&w);
+    std::fs::write(w.project.join("README"), "mine\n").unwrap();
+    std::fs::write(w.project.join("notes"), lines(60, &[])).unwrap();
+    crate::setup::folder_save(p(&w)).unwrap();
+    sh(&w.dev, &["reset", "-q", "--hard", "assieme/start"]); // as worktree::ensure starts the agent's copy
+    commit(&w.dev, "notes", &lines(60, &[(5, "dev")]));
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\nnotes\n").unwrap();
+    std::fs::write(w.project.join("notes"), mine).unwrap();
+    w
+}
+
+#[test]
+fn a_file_saved_for_the_team_and_then_ignored_is_not_taken() {
+    let w = saved_then_ignored("not-taken-saved", &lines(60, &[(50, "mine")]));
+    not_taken(&w, &["notes"], &NOT_TAKEN.replace(".env", "notes"));
+    let w = saved_then_ignored("not-taken-same", &lines(60, &[]));
+    not_taken(&w, &["notes"], &NOT_TAKEN.replace(".env", "notes"));
+}
+
+/// The merge also deleted the person's file here.
+#[test]
+fn an_ignored_file_main_stopped_tracking_is_not_taken() {
+    let w = world("not-taken-untracked", false);
+    hide_assieme(&w);
+    commit(&w.project, ".env", "KEY=mine\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    sh(&w.project, &["rm", "-q", "--cached", ".env"]);
+    sh(&w.project, &["commit", "-q", "-m", "stop tracking"]);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\n").unwrap();
+    sh(&w.dev, &["rm", "-q", ".env"]);
+    sh(&w.dev, &["commit", "-q", "-m", "delete"]);
+    not_taken(&w, &[".env"], NOT_TAKEN);
+    assert_eq!(read(&w, ".env"), "KEY=mine\n");
+}
+
+/// The person stopped tracking the file and has not committed that yet: committing their edits would add it again.
+#[test]
+fn an_ignored_file_taken_out_of_the_index_is_not_taken() {
+    let w = world("not-taken-staged", false);
+    hide_assieme(&w);
+    commit(&w.project, ".env", "KEY=old\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    commit(&w.dev, "new.py", "dev\n");
+    std::fs::write(w.project.join(".env"), "KEY=mine\n").unwrap();
+    sh(&w.project, &["rm", "-q", "--cached", ".env"]);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\n").unwrap();
+    not_taken(&w, &[".env"], NOT_TAKEN);
+}
+
+#[test]
+fn looking_never_copies_an_ignored_file_into_git() {
+    let (w, _) = same_lines_world("looking-env");
+    let clashes = w.review.folder_edits(&w.team, "dev").unwrap()["clashes"].clone();
+    assert_eq!(clashes[0]["file"], "retry.py");
+    also_ignored(&w, &[".env"], "exclude");
+    let blob = sh(&w.project, &["hash-object", ".env"]);
+    let looked = w.review.folder_edits(&w.team, "dev").unwrap();
+    assert!(!objects(&w).contains(&blob), "the person's .env is in git");
+    assert_eq!((&looked["ignored"], &looked["clashes"]), (&json!([".env"]), &clashes));
+    assert!(looked["files"].as_array().unwrap().contains(&json!(".env")), "{looked}");
+
+    // only the ignored file: no object at all
+    let w = world("looking-only", false);
+    hide_assieme(&w);
+    also_ignored(&w, &[".env"], "exclude");
+    let before = objects(&w);
+    let looked = w.review.folder_edits(&w.team, "dev").unwrap();
+    assert_eq!(looked, json!({"files": [".env"], "ignored": [".env"], "clashes": []}));
+    w.review.get(&w.team, "dev", false, false).unwrap();
+    assert_eq!(objects(&w), before);
+}
+
+/// A tracked file that matches a pattern is not ignored, and an untracked one without a pattern is the person's work.
+#[test]
+fn other_edits_are_still_committed_before_a_merge() {
+    let (w, mut files) = mine_and_work("still-taken");
+    commit(&w.dev, "notes", "both\n");
+    std::fs::write(w.project.join("notes"), "both\n").unwrap();
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\nREADME\n").unwrap();
+    files.push("notes".into());
+    let looked = w.review.folder_edits(&w.team, "dev").unwrap();
+    assert_eq!(looked, json!({"files": files, "ignored": [], "clashes": []}));
+    w.merge_with(&files).unwrap();
+    assert_eq!(["README", "config.py", "notes"].map(|f| read(&w, f)), ["mine\n", "mine too\n", "both\n"]);
+    assert_eq!(sh(&w.project, &["show", "main:README"]), "mine");
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
 }
 
 #[test]
@@ -2290,7 +2814,7 @@ fn saved_edits_and_later_ones_go_in_together() {
     sh(&w.project, &["add", "-N", "a.py"]);
     let before = (state(&w).0, w.main());
     let files = vec!["a.py".to_string()];
-    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "clashes": []}));
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "ignored": [], "clashes": []}));
     let done = w.merge_with(&files).unwrap();
     assert_eq!((done["committed"].clone(), sh(&w.project, &["status", "--porcelain"])), (json!(files), "".into()));
     assert_eq!((read(&w, "README"), read(&w, "a.py")), ("mine, then dev\n".into(), "later\n".into()));
@@ -2475,6 +2999,36 @@ fn an_undo_from_activity_passes_on_what_it_kept_and_what_clashed() {
     unsafe { std::env::remove_var("XDG_STATE_HOME") };
 }
 
+/// A discard takes its task back to To do, a finding's own from Done too; its Undo in Activity puts them back.
+#[test]
+fn undo_of_a_discard_puts_its_tasks_back() {
+    let _env = lock(&testkit::ENV);
+    let w = world("discard-board", false);
+    // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    commit(&w.dev, "work.txt", "done\n");
+    let found = json!({"title": "Slow", "priority": "high", "file": "README", "line": 1, "explanation": "It is."});
+    crate::findings::report(&w.team, "critic", &[w.dev.to_str().unwrap()], &found, None).unwrap();
+    let add = || tasks::add(&w.team, "Fix: Slow", Some("dev"), "you", None);
+    crate::findings::link(&w.team, 1, add).unwrap();
+    add().unwrap();
+    tasks::r#move(&w.team, "1", "done", None, false, None).unwrap();
+    tasks::r#move(&w.team, "2", "done", None, false, None).unwrap();
+    let states = || {
+        let cards = tasks::board(&w.team)["cards"].clone();
+        [0, 1].map(|i| cards[i]["status"].as_str().unwrap().to_string())
+    };
+    let id = w.review.discard(&w.team, "dev", &w.tip()).unwrap()["undo"].as_str().unwrap().to_string();
+    assert_eq!(states(), ["todo", "done"], "only a finding's task leaves Done");
+    let mut again = Review::new(w.review.rt.clone(), w.review.teams.clone());
+    again.log = w.review.log.clone();
+    crate::activity::register_merge(Arc::new(again));
+    let undone = crate::activity::undo(&id, &w.review.rt, w.review.log.as_deref(), None);
+    assert_eq!(undone, json!({"ok": true, "detail": ""}));
+    assert_eq!(states(), ["done", "done"]);
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
 #[test]
 fn show_line_opens_only_a_tracked_file_of_the_project() {
     let _env = lock(&testkit::ENV);
@@ -2538,7 +3092,7 @@ fn edits_made_after_asking_are_committed_like_any_other() {
     settle(&w.dev, "retry.py", &lines(60, &resolved));
     edit_line(&w, "retry.py", 3, "mine, later");
     let before = now(&w);
-    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "clashes": []}));
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "ignored": [], "clashes": []}));
     let done = w.merge_with(&files).unwrap();
     let want = [&resolved[..], &[(3, "mine, later")]].concat();
     assert_eq!(read(&w, "retry.py"), lines(60, &want));
@@ -2968,7 +3522,7 @@ fn a_saved_line_the_person_took_out_stays_out() {
     std::fs::write(w.project.join("f"), lines(60, &[(50, "mine")])).unwrap();
     let before = state(&w);
     let files = vec!["f".to_string()];
-    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "clashes": []}));
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "ignored": [], "clashes": []}));
     let id = w.merge_with(&files).unwrap()["undo"].as_str().unwrap().to_string();
     assert_eq!(read(&w, "f"), lines(60, &[(50, "mine")]));
     assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
@@ -3310,4 +3864,269 @@ fn other_edits_are_still_sent_to_an_agent() {
     for file in ["notes", "retry.py"] {
         assert_eq!(sh(&w.dev, &["show", &format!("MERGE_HEAD:{file}")]), read(&w, file).trim_end());
     }
+}
+
+/// The person ticked `.env` and the folder `conf` for this team; dev has both, and its own .gitignore takes them back in.
+fn ticked(name: &str) -> World {
+    let w = world(name, false);
+    hide_assieme(&w);
+    std::fs::create_dir(w.project.join("conf")).unwrap();
+    commit(&w.project, "conf/shared", "tracked\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    let team = w._tmp.0.join("teams").join(name).join("team.toml");
+    let role = "\n[[role]]\nname = \"dev\"\nagent = \"claude\"\nprivate_files = [\".env\", \"conf/\"]\n";
+    std::fs::write(&team, std::fs::read_to_string(&team).unwrap() + role).unwrap();
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\nconf/key\n").unwrap();
+    for dir in [&w.project, &w.dev] {
+        std::fs::write(dir.join(".env"), "KEY=mine\n").unwrap();
+        std::fs::write(dir.join("conf/key"), "SECRET=mine\n").unwrap();
+    }
+    std::fs::write(w.dev.join(".gitignore"), "!.env\n!conf/key\n").unwrap();
+    w
+}
+
+fn holds_private(w: &World) -> bool {
+    let all = objects(w);
+    [".env", "conf/key"].iter().any(|f| all.contains(&sh(&w.project, &["hash-object", f])))
+}
+
+/// An agent's own .gitignore can take a ticked private file back in; no step of Assieme's puts it in git all the same.
+#[test]
+fn a_ticked_private_file_reaches_no_commit_of_assiemes() {
+    let w = ticked("ticked-commit");
+    let before = (w.tip(), folder_bytes(&w.dev));
+    let e = w.review.commit_unsaved(&w.team, "dev", &w.tip()).unwrap_err();
+    let says = "`.env` and `conf/key` are private files you ticked for this team, and `dev`'s copy no longer ignores \
+                them. Ask `dev` to ignore them again, then try again.";
+    assert_eq!((e.message.as_str(), holds_private(&w)), (says, false));
+    assert_eq!((w.tip(), folder_bytes(&w.dev)), before);
+
+    // a discard keeps the agent's own edits and leaves the private files out
+    std::fs::write(w.dev.join("conf/shared"), "dev\n").unwrap();
+    let out = w.review.discarded(&w.team, "dev", &w.tip()).unwrap();
+    assert_eq!(out["problem"], Value::Null, "{out}");
+    let kept = sh(&w.project, &["for-each-ref", "--format=%(refname)", "refs/assieme/unsaved"]);
+    let files = sh(&w.project, &["ls-tree", "-r", "--name-only", &kept]);
+    assert_eq!(files, ".gitignore\nREADME\nconf/shared");
+    assert_eq!(sh(&w.project, &["show", &format!("{kept}:conf/shared")]), "dev");
+    assert!(!holds_private(&w));
+}
+
+#[test]
+fn work_that_holds_a_ticked_private_file_is_neither_merged_nor_pushed() {
+    let w = ticked("ticked-push");
+    let origin = w._tmp.0.join("origin.git");
+    sh(&w.project, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    sh(&w.project, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    sh(&w.dev, &["add", ".env"]);
+    sh(&w.dev, &["commit", "-q", "-m", "env"]);
+    sh(&w.dev, &["rm", "-q", "--cached", ".env"]); // still in the commit before
+    std::fs::remove_file(w.dev.join(".gitignore")).unwrap();
+    commit(&w.dev, "conf/shared", "dev\n");
+    std::fs::remove_file(w.project.join(".env")).unwrap(); // the person moved it away
+    let main = w.main();
+    let says = |then: &str| {
+        format!(
+            "`dev` committed `.env`, a private file you ticked for this team. Ask `dev` to take it out of its commits, \
+             then {then} again."
+        )
+    };
+    let key = (w.project.display().to_string(), w.tip());
+    lock(&w.review.state).tests.insert(key, json!({"state": "good"}));
+    for force in [false, true] {
+        let e = w.review.merged(&w.team, "dev", &w.tip(), force, &[]).err().map(|e| e.message);
+        assert_eq!(e, Some(says("merge")), "force {force}");
+    }
+    let e = w.review.pull_request(&w.team, "dev", &w.tip(), true).err().map(|e| e.message);
+    assert_eq!((e, sh(&origin, &["for-each-ref"])), (Some(says("open the pull request")), String::new()));
+    assert_eq!(w.main(), main);
+
+    // the tracked file of the ticked folder is ordinary work
+    sh(&w.dev, &["reset", "-q", "--hard", "main"]);
+    commit(&w.dev, "conf/shared", "dev\n");
+    w.merge().unwrap();
+    assert_eq!(sh(&w.project, &["show", "main:conf/shared"]), "dev");
+}
+
+/// git does not say whether it ignores a file behind a link to a folder: such a file waits as any other edit does.
+#[test]
+fn a_folder_link_where_the_merge_writes_is_an_ordinary_edit() {
+    let w = world("behind-link", false);
+    hide_assieme(&w);
+    let elsewhere = w._tmp.0.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("x"), "mine\n").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, w.project.join("data")).unwrap();
+    std::fs::create_dir(w.dev.join("data")).unwrap();
+    commit(&w.dev, "data/x", "dev\n");
+    let before = state(&w);
+    let e = w.merge().unwrap_err();
+    assert!(e.message.contains("uncommitted edits in your folder. Merge from the review"), "{}", e.message);
+    let uncommitted = w.review.get(&w.team, "dev", false, false).unwrap()["uncommitted"].clone();
+    assert!(uncommitted.as_array().unwrap().contains(&json!("data")), "{uncommitted}");
+    assert_eq!((state(&w), std::fs::read_to_string(elsewhere.join("x")).unwrap()), (before, "mine\n".into()));
+}
+
+/// The person's folder is on another branch, or on none, so no folder has main; the switch back to main would write
+/// the agent's `.env` over theirs.
+#[test]
+fn an_ignored_file_is_not_taken_while_main_is_not_checked_out() {
+    for (name, to) in [("away", &["switch", "-q", "-c", "mine"][..]), ("away-none", &["switch", "-q", "--detach"])] {
+        let w = world(name, false);
+        hide_assieme(&w);
+        also_ignored(&w, &[".env"], "exclude");
+        sh(&w.project, to);
+        not_taken(&w, &[".env"], NOT_TAKEN);
+        assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["files"], json!([".env"]));
+        assert_eq!(w.review.get(&w.team, "dev", false, false).unwrap()["uncommitted"], json!([".env"]));
+        // moved away as the refusal says
+        std::fs::remove_file(w.project.join(".env")).unwrap();
+        w.merge().unwrap();
+    }
+}
+
+/// main is checked out in another folder, with an edit there that the merge waits for too.
+#[test]
+fn an_ignored_file_is_not_taken_while_main_is_open_elsewhere() {
+    let w = world("away-other", false);
+    hide_assieme(&w);
+    also_ignored(&w, &[".env"], "exclude");
+    commit(&w.dev, "README", "dev\n");
+    sh(&w.project, &["switch", "-q", "-c", "mine"]);
+    let other = w._tmp.0.join("other");
+    sh(&w.project, &["worktree", "add", "-q", other.to_str().unwrap(), "main"]);
+    not_taken(&w, &[".env"], NOT_TAKEN);
+    std::fs::write(other.join("README"), "mine\n").unwrap();
+    not_taken(&w, &[".env"], NOT_TAKEN);
+    let looked = w.review.folder_edits(&w.team, "dev").unwrap();
+    assert_eq!((&looked["files"], &looked["clashes"][0]["file"]), (&json!([".env", "README"]), &json!("README")));
+}
+
+/// What main has already is no reason: the switch back writes it with or without this merge. Nor is a file the
+/// person's branch tracks, or one git does not ignore, which git never writes over.
+#[test]
+fn a_merge_while_main_is_not_checked_out_goes_on_for_other_files() {
+    let w = world("away-tracked", false);
+    hide_assieme(&w);
+    commit(&w.project, ".env", "KEY=old\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    for file in [".env", "tracked.env", "notes"] {
+        commit(&w.dev, file, "dev\n");
+    }
+    sh(&w.project, &["switch", "-q", "-c", "mine"]);
+    sh(&w.project, &["rm", "-q", "--cached", ".env"]);
+    commit(&w.project, "tracked.env", "mine\n");
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n*.env\n").unwrap();
+    std::fs::write(w.project.join(".env"), "KEY=mine\n").unwrap();
+    std::fs::write(w.project.join("notes"), "mine\n").unwrap();
+    let before = state(&w).0;
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": [], "ignored": [], "clashes": []}));
+    w.merge().unwrap();
+    assert_eq!(state(&w).0, before);
+}
+
+/// The start of the removing agent failed before its brief: Try again goes on with the revert Assieme began.
+#[test]
+fn a_removal_that_failed_to_start_can_be_tried_again() {
+    let _env = lock(&testkit::ENV);
+    let (w, starter) = removal_world("rm-again");
+    commit(&w.project, "f", &nine_lines("4"));
+    sh(&w.dev, &["merge", "-q", "main"]);
+    commit(&w.dev, "f", &nine_lines("four"));
+    let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+    commit(&w.project, "f", &nine_lines("vier"));
+    w.core.answer("terminal.run", Value::Null);
+    w.review.remove(&id, &starter).unwrap();
+    let done = || starter.records().iter().all(|r| r["done"] == true);
+    testkit::wait_until("the failed start", std::time::Duration::from_secs(10), done);
+    assert_ne!(starter.records()[0]["roles"][0]["state"], "running", "{:?}", starter.records());
+    let copy = w.project.join(".assieme/worktrees/builder-1");
+    let was = std::fs::read(copy.join("f")).unwrap();
+
+    let again = || crate::agenttools::restart(&w.review.teams, &w.review.rt, &w.team, "builder-1");
+    std::fs::write(copy.join("f"), "an agent's work\n").unwrap();
+    assert!(again().unwrap_err().message.contains("changes that aren't saved yet"));
+    std::fs::write(copy.join("f"), &was).unwrap();
+
+    w.core.answer("terminal.run", json!({"address": "t-new"}));
+    assert_eq!(again().unwrap()["ok"], true);
+    let briefed = || {
+        let sent = w.core.calls("terminal.send");
+        sent.iter().any(|p| p["text"].as_str().is_some_and(|t| t.contains("Assieme has started git revert")))
+    };
+    testkit::wait_until("its brief", std::time::Duration::from_secs(10), briefed);
+    sh(&copy, &["rev-parse", "--verify", "REVERT_HEAD"]);
+    assert_eq!(std::fs::read(copy.join("f")).unwrap(), was);
+}
+
+/// The agent staged the private files itself before the discard.
+#[test]
+fn a_private_file_the_agent_staged_is_not_kept_by_a_discard() {
+    let w = ticked("ticked-staged");
+    std::fs::write(w.dev.join("conf/shared"), "dev\n").unwrap();
+    sh(&w.dev, &["add", "-A"]);
+    let out = w.review.discarded(&w.team, "dev", &w.tip()).unwrap();
+    assert_eq!(out["problem"], Value::Null, "{out}");
+    let kept = sh(&w.project, &["for-each-ref", "--format=%(refname)", "refs/assieme/unsaved"]);
+    assert_eq!(sh(&w.project, &["ls-tree", "-r", "--name-only", &kept]), ".gitignore\nREADME\nconf/shared");
+    let row = live::recent_actions(w.review.log.as_deref(), 0).into_iter().rfind(|e| e["action"] == "discard").unwrap();
+    w.review.undo_discard(&row["restore"]).unwrap();
+    assert_eq!(std::fs::read_to_string(w.dev.join("conf/shared")).unwrap(), "dev\n");
+    assert_eq!(read(&w, ".env"), "KEY=mine\n");
+}
+
+#[test]
+fn private_files_are_told_by_the_project_folder_and_not_by_a_pattern_alone() {
+    // the project is a folder inside its repository
+    let w = world("ticked-sub", false);
+    let app = w.project.join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\n").unwrap();
+    let of = |project: &Path, ticked: &str, files: &[&str]| {
+        let files = files.iter().map(|f| f.to_string()).collect();
+        private(project.to_str().unwrap(), &[ticked.into()], "main", files)
+    };
+    assert_eq!(of(&app, ".env", &["app/.env", ".env", "app/x"]), ["app/.env"]);
+
+    // main tracks a file that a pattern matches too: ordinary work
+    let w = ticked("ticked-tracked");
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\nconf/\n").unwrap();
+    assert_eq!(of(&w.project, "conf/", &["conf/shared", "conf/key"]), ["conf/key"]);
+}
+
+/// Several clicks at once start one agent, which gets the team's ticked files too.
+#[test]
+fn clicks_at_once_start_one_removal() {
+    let _env = lock(&testkit::ENV);
+    let (w, starter) = removal_world("rm-twice");
+    commit(&w.dev, "g", "new\n");
+    let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+    commit(&w.project, "later", "x\n");
+    let folder = w.review.teams.join("rm-twice");
+    let ticks = serde_json::from_value(json!({"private_files": [".env"]})).unwrap();
+    newteam::rewrite_role(&folder, "dev", &ticks).unwrap();
+    let got: Vec<_> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..4).map(|_| s.spawn(|| w.review.remove(&id, &starter).map_err(|e| e.message))).collect();
+        all.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    assert_eq!(got.iter().filter(|r| r.is_ok()).count(), 1, "{got:?}");
+    let tm = preset::load(&folder, false).unwrap();
+    assert_eq!(tm.roles.iter().map(|r| &r.private_files[..]).collect::<Vec<_>>(), [[".env"], [".env"]]);
+    testkit::wait_until("the start", std::time::Duration::from_secs(10), || {
+        starter.records().iter().all(|r| r["done"] == true)
+    });
+}
+
+/// The project is opened through a link to its folder.
+#[test]
+fn a_project_opened_through_a_link_keeps_its_ignored_file() {
+    let w = world("by-link", false);
+    hide_assieme(&w);
+    also_ignored(&w, &[".env"], "exclude");
+    let link = w._tmp.0.join("linked");
+    std::os::unix::fs::symlink(&w.project, &link).unwrap();
+    std::fs::write(w.review.teams.join("by-link/team.toml"), format!("project = {:?}\n", link.display())).unwrap();
+    let main = w.main();
+    let e = w.review.merged("by-link", "dev", &w.tip(), true, &[]).err().map(|e| e.message);
+    assert_eq!((e.as_deref(), w.main(), &*read(&w, ".env")), (Some(NOT_TAKEN), main, "KEY=mine\n"));
 }

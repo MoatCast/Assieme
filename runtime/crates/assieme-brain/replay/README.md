@@ -51,7 +51,7 @@ Agents started outside Assieme are not in the core, so their screens cannot be r
 
 ## The reviewer's evidence notes (7 December 2026)
 
-The verdict reviewer, its admission test, its shadow log and their commands (`reviewer-examples`, `reviewer-test`, `reviewer-score`) are gone. A note's lines are facts from the agent's steps and its claims checked against them, so they need no admission test. The owner judges them with the Wrong link: `reviewer-wrong.jsonl` in the state folder holds one line per line marked wrong (team, agent, commit, line kind, mark, step row, and whether the work was a staged run), never text. Count it by kind with `jq -r .line ~/.local/state/assieme/reviewer-wrong.jsonl | sort | uniq -c`.
+The verdict reviewer, its admission test, its shadow log and their commands (`reviewer-examples`, `reviewer-test`, `reviewer-score`) are gone. A note's lines are facts from the agent's steps and its claims checked against them, so they need no admission test. The owner judges them with the Wrong link: `reviewer-wrong.jsonl` in the state folder holds one line per line marked wrong (team, agent, commit, line kind, mark, step row, and whether the work was a staged run), never text. A mark taken back adds the same line with `"undone": true`: the last line about the same commit, kind, mark and row counts. Count the marks that stand by kind with `jq -rs 'group_by([.team, .role, .tip, .line, .mark, .row])[] | last | select(.undone | not) | .line' ~/.local/state/assieme/reviewer-wrong.jsonl | sort | uniq -c`.
 
 ## The training log (6 December 2026)
 

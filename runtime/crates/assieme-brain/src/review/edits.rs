@@ -93,7 +93,9 @@ pub(crate) fn two_versions(checkout: &str, files: &[String]) -> Result<Vec<Strin
 /// Those of `files` that are untracked and that git ignores, by any of its lists.
 pub(super) fn ignored(checkout: &str, files: &[String]) -> Result<Vec<String>, String> {
     let mut there = untracked(checkout, files).ok_or("git could not list the files.")?;
-    there.retain(|f| files.contains(f));
+    // git does not say it of a file behind a link to a folder: an ordinary edit, which git never writes or commits
+    let linked = |f: &str| Path::new(f).ancestors().skip(1).any(|a| Path::new(checkout).join(a).is_symlink());
+    there.retain(|f| files.contains(f) && !linked(f));
     // without the index, in which `[a]*.py` would also find a tracked `aa.py`; `./` as a name can start with `:`
     let args = ["check-ignore", "--no-index", "-z", "--stdin"];
     let input: String = there.iter().map(|f| format!("./{f}\0")).collect();
@@ -102,6 +104,55 @@ pub(super) fn ignored(checkout: &str, files: &[String]) -> Result<Vec<String>, S
         0 | 1 => Ok(names(&r.out).filter_map(|f| f.strip_prefix("./")).map(String::from).collect()),
         _ => Err(r.err.trim().to_string()),
     }
+}
+
+/// Those of `merging` that git would write over without a word in the project folder once the person switches it back to
+/// `base`: ignored and untracked there, and not in `base` yet. None when the folder has `base` checked out (`checkout`).
+pub(super) fn ignored_away(
+    project: &str,
+    base: &str,
+    checkout: Option<&str>,
+    merging: &[String],
+) -> Result<Vec<String>, String> {
+    let top = git(project, &["rev-parse", "--show-toplevel"]).out;
+    let top = top.trim_end_matches('\n');
+    if merging.is_empty() || top.is_empty() || checkout == Some(top) {
+        return Ok(vec![]);
+    }
+    let has = git(top, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", base]);
+    if !has.ok() {
+        return Err(has.err.trim().to_string());
+    }
+    let has: HashSet<&str> = names(&has.out).collect();
+    let new: Vec<String> = merging.iter().filter(|f| !has.contains(f.as_str())).cloned().collect();
+    ignored(top, &untracked(top, &new).ok_or("git could not list the files.")?)
+}
+
+/// Those of `files`, named from the top of the repository, that are private files the person ticked for the team
+/// (`ticked`): their project folder ignores them and `base` doesn't have them. An agent's own .gitignore has no say.
+pub(super) fn private(project: &str, ticked: &[String], base: &str, mut files: Vec<String>) -> Vec<String> {
+    if ticked.is_empty() {
+        return vec![];
+    }
+    let prefix = git(project, &["rev-parse", "--show-prefix"]).out; // the project may be a folder in its repository
+    let prefix = prefix.trim_end_matches('\n');
+    files.retain(|f| f.strip_prefix(prefix).is_some_and(|f| ticked.iter().any(|t| Path::new(f).starts_with(t))));
+    if files.is_empty() {
+        return files;
+    }
+    let tracked = git(project, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", base]).out;
+    let tracked: HashSet<&str> = names(&tracked).collect();
+    files.retain(|f| !tracked.contains(f.as_str()));
+    let input: String = files.iter().map(|f| format!("./{}\0", &f[prefix.len()..])).collect();
+    let args = ["check-ignore", "--no-index", "-z", "--stdin"];
+    let r = run(project, &args, &[], input.into_bytes(), REVIEW_GIT_TIMEOUT);
+    if [0, 1].contains(&r.code) {
+        let ignored: HashSet<&str> = names(&r.out).filter_map(|f| f.strip_prefix("./")).collect();
+        files.retain(|f| ignored.contains(&f[prefix.len()..]));
+    } // else git can't tell, so all of them count as private
+    files.sort();
+    files.dedup();
+    files
 }
 
 /// `parent` with `files` as they are in `checkout`, as a commit no branch has. No file, index or branch changes, and no

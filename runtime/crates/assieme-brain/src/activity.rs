@@ -41,6 +41,9 @@ const FIX_NAMES: [(&str, &str); 4] = [
 /// Files Assieme wrote whole into a folder.
 const OWN_FILES: [&str; 3] = [permissions::RULES_FILE, permissions::GEMINI_POLICY, launch::CURSOR_OURS];
 
+/// Why Undo has ended when its merge is no longer there, or can't be told.
+pub const GONE: &str = "this can no longer be undone here.";
+
 /// Step 9's merges: the Review object holds what an Undo needs, and logs its own row.
 static MERGES: Mutex<Option<Arc<Review>>> = Mutex::new(None);
 
@@ -48,10 +51,18 @@ pub fn register_merge(review: Arc<Review>) {
     *lock(&MERGES) = Some(review);
 }
 
-/// The Activity log's entries of the last `KEEP_DAYS` days, oldest first. Older ones are removed from the file.
+/// The Activity log's entries of the last `KEEP_DAYS` days, oldest first. Older ones are removed from the file, and so
+/// are those that a clear only left for their Undo, once that has ended.
 pub fn entries(path: Option<&Path>, now: Option<Timestamp>) -> Vec<Value> {
-    let cutoff = now.unwrap_or_else(status::now_utc) - jiff::SignedDuration::from_hours(24 * KEEP_DAYS);
-    let old = |e: &Value| status::parse_ts(&e["at"]).is_some_and(|t| t < cutoff);
+    let now = now.unwrap_or_else(status::now_utc);
+    let before = |e: &Value, s: f64| status::parse_ts(&e["at"]).is_some_and(|t| (now - t).as_secs_f64() > s);
+    let old = |e: &Value| {
+        let ended = || match e["held"].as_str() {
+            Some(id) => !quiet::is_held(id),
+            None => before(e, UNDO_S),
+        };
+        before(e, 24.0 * 3600.0 * KEEP_DAYS as f64) || (e["cleared"] == true && ended())
+    };
     let all = live::recent_actions(path, 0);
     if all.iter().any(old) {
         live::forget(path, &|e| old(e));
@@ -59,9 +70,21 @@ pub fn entries(path: Option<&Path>, now: Option<Timestamp>) -> Vec<Value> {
     all.into_iter().filter(|e| !old(e)).collect()
 }
 
-/// Settings › Privacy › "Clear activity…": every row goes.
+/// Settings › Privacy › "Clear activity…": every row goes, but one with an open Undo only once that has ended.
 pub fn clear(path: Option<&Path>) -> Value {
-    live::forget(path, &|_| true);
+    let now = status::now_utc();
+    let entries = entries(path, Some(now));
+    let undone = undone(&entries);
+    let open = |e: &Value| kind_of(e).is_some_and(|k| k.0 == "Undo") && unavailable(e, &undone, now).is_none();
+    let kept: BTreeSet<&str> = entries.iter().filter(|e| open(e)).filter_map(|e| e["id"].as_str()).collect();
+    live::rewrite(path, &|mut e| {
+        let its_outcome = e["action"] == "outcome" && e["of"].as_str().is_some_and(|id| kept.contains(id));
+        // asked again for each row: one written meanwhile keeps its Undo too
+        (its_outcome || open(&e)).then(|| {
+            e["cleared"] = json!(true);
+            e
+        })
+    });
     json!({"ok": true})
 }
 
@@ -193,7 +216,7 @@ fn ended(e: &Value, entries: &[Value], undone: &BTreeSet<String>, now: Timestamp
     }
     Some(match why {
         "It has been more than 24 hours, so this can no longer be undone." => "24 hours have passed.".into(),
-        _ => "this can no longer be undone here.".into(),
+        _ => GONE.into(),
     })
 }
 
@@ -274,6 +297,9 @@ pub fn list_rows_of(
             _ => Value::Null,
         };
         let open = unavailable(e, &undone, now).is_none();
+        if e["cleared"] == true && !open {
+            continue;
+        }
         let undo_until = kind_of(e)
             .and_then(|(_, limit)| {
                 Some(*status::parse_ts(&e["at"]).as_ref()? + jiff::SignedDuration::from_secs_f64(limit?))
@@ -329,6 +355,84 @@ pub fn without_stopped(mut out: Value, rt: &Runtime) -> Value {
                 r["undo"] = Value::Null;
             }
         }
+    }
+    out
+}
+
+/// `list_rows` without Undo on a merge or discard that git no longer lets anyone undo, with why it ended. It runs git
+/// for each, so only the Activity list asks, not every look at a team. A row that a clear only left for its Undo goes.
+pub fn without_ended(mut out: Value, path: Option<&Path>) -> Value {
+    let open = |r: &Value| matches!(text(r, "action"), "merge" | "discard") && !r["undo"].is_null();
+    let rows = out["rows"].as_array_mut().map(Vec::as_mut_slice).unwrap_or_default();
+    let Some(review) = lock(&MERGES).clone().filter(|_| rows.iter().any(open)) else { return out };
+    let entries = live::recent_actions(path, 0);
+    let ends = |r: &mut Value| {
+        let e = entries.iter().find(|e| e["id"] == r["id"]).unwrap_or(&Value::Null);
+        let Some(why) = review.later(&e["restore"]) else { return true };
+        (r["undo"], r["undo_until"], r["undo_ended"]) = (Value::Null, Value::Null, json!(why));
+        e["cleared"] != true
+    };
+    if let Some(rows) = out["rows"].as_array_mut() {
+        rows.retain_mut(|r| !open(r) || ends(r));
+    }
+    out
+}
+
+/// Where taking a merge out again stands.
+#[derive(Debug, PartialEq)]
+pub enum Removal {
+    /// No agent is at it.
+    Open,
+    By(String),
+    Done,
+}
+
+/// From the newest `remove-merge` entry about `merge`: its agent is at it until its work is merged into the same
+/// branch, discarded, or the agent is removed from the team, also by the Undo of its own "Added" row. Another Stop
+/// leaves it in the team.
+pub fn removal(merge: &Value, entries: &[Value], undone: &BTreeSet<String>) -> Removal {
+    let started = |e: &Value| e["action"] == "remove-merge" && e["of"] == merge["id"];
+    let Some(at) = entries.iter().rposition(started) else { return Removal::Open };
+    let start = &entries[at];
+    let its = |e: &&Value| {
+        e["agent"] == start["agent"] && e["team"] == start["team"] && ok(e) && !undone.contains(text(e, "id"))
+    };
+    let added = |id: &Value| entries.iter().any(|e| e["action"] == "add_agent" && e["id"] == *id);
+    let ended = entries[at + 1..].iter().filter(its).find_map(|e| match text(e, "action") {
+        "merge" if e["restore"]["base"] == merge["restore"]["base"] => Some(Removal::Done),
+        "merge" | "discard" => Some(Removal::Open),
+        "undo" if added(&e["of"]) => Some(Removal::Open),
+        "stop_agent" if text(e, "reason").starts_with("You removed it from the team.") => Some(Removal::Open),
+        _ => None,
+    });
+    ended.unwrap_or_else(|| Removal::By(text(start, "agent").into()))
+}
+
+/// Whether an entry's 24 hours for Undo are still running.
+pub fn within_undo(e: &Value) -> bool {
+    status::parse_ts(&e["at"]).is_some_and(|t| (status::now_utc() - t).as_secs_f64() <= UNDO_S)
+}
+
+/// `list_rows` with, on each merge row, whether "Remove it from main…" is offered (its Undo has ended, the merge is
+/// still there and its team runs) and the agent that is removing it.
+pub fn with_removals(mut out: Value, rt: &Runtime, path: Option<&Path>) -> Value {
+    let rows = out["rows"].as_array_mut().map(Vec::as_mut_slice).unwrap_or_default();
+    if !rows.iter().any(|r| r["action"] == "merge") {
+        return out;
+    }
+    let entries = live::recent_actions(path, 0);
+    let undone = undone(&entries);
+    let running = rt.list(&BTreeMap::new(), false).unwrap_or_default();
+    for r in rows.iter_mut().filter(|r| r["action"] == "merge") {
+        let state =
+            entries.iter().find(|e| e["id"] == r["id"]).map_or(Removal::Open, |e| removal(e, &entries, &undone));
+        let runs = running.iter().any(|t| t["state"] == "live" && t["labels"][team::TEAM] == r["team"]);
+        let ended = r["undo_ended"].as_str().is_some_and(|why| why != GONE);
+        r["remove"] = json!(state == Removal::Open && ended && runs);
+        r["removing"] = match state {
+            Removal::By(name) => json!(name),
+            _ => Value::Null,
+        };
     }
     out
 }
@@ -434,6 +538,7 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<Value, BrainError> {
         "discard" => {
             let review = lock(&MERGES).clone();
             review.ok_or_else(|| BrainError::new("This can't be undone."))?.undo_discard(&e["restore"])?;
+            crate::tasks::undiscarded(s("team"), s("id"), None);
         }
         _ => return Err(BrainError::new("This can't be undone.")),
     }
@@ -575,6 +680,83 @@ mod tests {
         assert!(!std::fs::read_to_string(&log).unwrap().contains("\"old\""), "removed from the file too");
         assert_eq!(clear(Some(&log)), json!({"ok": true}));
         assert!(entries(Some(&log), Some(now)).is_empty());
+    }
+
+    /// Which agent takes a merge out again, from the log alone: until its work is merged, discarded or it is removed.
+    #[test]
+    fn a_removal_stands_until_its_agents_work_is_merged_or_gone() {
+        let merge = json!({"id": "m", "action": "merge", "team": "t", "agent": "x", "restore": {"base": "main"}});
+        let by = |id: &str, action: &str, more: Value| {
+            let mut e = json!({"id": id, "action": action, "team": "t", "agent": "builder-4"});
+            more.as_object().unwrap().iter().for_each(|(k, v)| e[k] = v.clone());
+            e
+        };
+        let into = |id: &str, base: &str| by(id, "merge", json!({"restore": {"base": base}}));
+        let start = by("r", "remove-merge", json!({"of": "m"}));
+        let stopped = |why: &str| by("s", "stop_agent", json!({"reason": why}));
+        let of = |later: &[Value]| {
+            let all = [&[into("before", "main"), merge.clone(), start.clone()], later].concat();
+            removal(&merge, &all, &undone(&all))
+        };
+        let on = || Removal::By("builder-4".into());
+        assert_eq!(removal(&merge, std::slice::from_ref(&merge), &BTreeSet::new()), Removal::Open);
+        assert_eq!(of(&[]), on());
+        assert_eq!(of(&[into("d", "main")]), Removal::Done);
+        assert_eq!(of(&[into("d", "other")]), Removal::Open, "main still has it");
+        assert_eq!(of(&[into("d", "main"), json!({"id": "u", "action": "undo-merge", "of": "d"})]), on());
+        assert_eq!(of(&[by("d", "discard", json!({}))]), Removal::Open);
+        assert_eq!(of(&[by("d", "discard", json!({"ok": false}))]), on());
+        assert_eq!(of(&[stopped("You removed it from the team. Its branch and files stay.")]), Removal::Open);
+        assert_eq!(of(&[stopped("You stopped it. Its copy and changes stay, ready to review.")]), on());
+        // Stop on the row "Added builder-4" takes it out of the team, and logs only that Undo
+        let added = by("a", "add_agent", json!({}));
+        assert_eq!(of(&[added.clone(), by("u", "undo", json!({"of": "a"}))]), Removal::Open);
+        assert_eq!(of(&[added, by("q", "quiet", json!({})), by("u", "undo", json!({"of": "q"}))]), on());
+        let other = json!({"id": "d", "action": "discard", "team": "other", "agent": "builder-4"});
+        assert_eq!(of(&[other]), on(), "another team's");
+        let next = json!({"id": "r2", "action": "remove-merge", "of": "m", "team": "t", "agent": "builder-5"});
+        assert_eq!(of(&[by("d", "discard", json!({})), next]), Removal::By("builder-5".into()));
+    }
+
+    /// A held answer keeps its row while it can be taken back, a setting its row and outcome; a Stop is cleared.
+    #[test]
+    fn clear_keeps_only_what_undo_can_still_take_back() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        tmp.set_env();
+        let log = tmp.0.join("actions.jsonl");
+        let held = json!([{"id": "h1", "why": "draft", "to": "t1", "to_cwd": "/w", "text": "x", "at": 1.0}]);
+        quiet::write_json(&quiet::path(&["held.json"]), &held).unwrap();
+        let at = quiet::stamp(status::now_utc() - jiff::SignedDuration::from_hours(1));
+        let row = |id: &str, action: &str, more: Value| {
+            let mut e = json!({"id": id, "at": at, "action": action, "agent": "x", "team": "t", "by": "you"});
+            more.as_object().unwrap().iter().for_each(|(k, v)| e[k] = v.clone());
+            e
+        };
+        write(
+            &log,
+            &[
+                row("held", "answer", json!({"held": "h1"})),
+                row("read", "answer", json!({"held": "h0"})),
+                row("set", "fix_mode", json!({"fix": "nudge", "old": "ask", "new": "off"})),
+                row("o", "outcome", json!({"of": "set", "result": "fixed"})),
+                row("taken", "fix_mode", json!({"fix": "tell", "old": "ask", "new": "off"})),
+                row("u", "undo", json!({"of": "taken"})),
+                row("failed", "fix_mode", json!({"fix": "tell", "old": "ask", "new": "off", "ok": false})),
+                row("added", "add_agent", json!({"address": "t9"})),
+            ],
+        );
+        clear(Some(&log));
+        let ids = || entries(Some(&log), None).iter().map(|e| e["id"].clone()).collect::<Vec<_>>();
+        assert_eq!(ids(), [json!("held"), json!("set"), json!("o")]);
+        let rows = list_rows(None, "all", Some(&log), None)["rows"].clone();
+        assert_eq!(
+            (&rows[0]["id"], &rows[0]["outcome"], &rows[1]["id"]),
+            (&json!("set"), &json!("fixed"), &json!("held"))
+        );
+        quiet::write_json(&quiet::path(&["held.json"]), &json!([])).unwrap(); // its agent reads the answer
+        assert_eq!(list_rows(None, "all", Some(&log), None)["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(ids(), [json!("set"), json!("o")]);
     }
 
     /// "By agents" and "Show activity for" one agent.

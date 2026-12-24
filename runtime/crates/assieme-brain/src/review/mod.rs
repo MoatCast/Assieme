@@ -6,7 +6,7 @@ use crate::prelude::*;
 use crate::server::Handler;
 use crate::team::{ROLE, TEAM};
 use crate::util::{self, lock};
-use crate::{adapters, agenttools, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
+use crate::{adapters, agenttools, findings, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -107,6 +107,8 @@ struct State {
 
 /// Tells the preview of (team, role) to stop; what it answers says whether one was running.
 pub type OnArchive = dyn Fn(&str, &str) -> Value + Send + Sync;
+/// The reviewer that reads the work of (team, role) now, if any.
+pub type Reading = dyn Fn(&str, &str) -> Option<String> + Send + Sync;
 
 /// Review: each agent's branch, its checks, merge, undo and discard.
 pub struct Review {
@@ -115,6 +117,7 @@ pub struct Review {
     lock: Mutex<()>, // one merge, undo or discard at a time
     state: Arc<Mutex<State>>,
     on_archive: Mutex<Box<OnArchive>>,
+    reading: Mutex<Box<Reading>>,
     /// The Activity log; None is the brain's own.
     pub log: Option<PathBuf>,
     /// Each team's test command, as the person chose it (§15).
@@ -129,6 +132,7 @@ impl Review {
             lock: Mutex::new(()),
             state: Arc::default(),
             on_archive: Mutex::new(Box::new(|_, _| Value::Null)),
+            reading: Mutex::new(Box::new(|_, _| None)),
             log: None,
             team_tests: crate::quiet::state_dir().join(TEAM_TESTS),
         }
@@ -137,6 +141,11 @@ impl Review {
     /// The brain stops the agent's preview before its folder goes.
     pub fn set_on_archive(&self, f: Box<OnArchive>) {
         *lock(&self.on_archive) = f;
+    }
+
+    /// The brain knows from the agents' sessions which reviewer reads whose work.
+    pub fn set_reading(&self, f: Box<Reading>) {
+        *lock(&self.reading) = f;
     }
 
     fn rows(&self, name: Option<&str>) -> Result<Vec<Value>, ReviewError> {
@@ -185,6 +194,42 @@ impl Review {
         if let Some(team) = loaded {
             worktree::sync(&team);
         }
+    }
+
+    /// The private files the person ticked for the team, also while the rest of its team.toml can't be used.
+    fn ticked(&self, team: &str) -> Vec<String> {
+        let all = newteam::team_folder(&self.teams, team).ok().and_then(|f| team_file(&f));
+        let Some(all) = all else { return vec![] };
+        let roles = all.get("role").and_then(|r| r.as_array()).into_iter().flatten();
+        let files = roles.filter_map(|r| r.get("private_files")?.as_array()).flatten();
+        files.filter_map(|f| f.as_str()).map(String::from).collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// Refuses work with a private file the person ticked in any of its commits, also one taken out again since: a
+    /// merge and a push bring them all. `then`: what the person asked for.
+    fn no_private(&self, team: &str, role: &str, at: [&str; 3], then: &str) -> Result<(), ReviewError> {
+        let ([project, base, tip], ticked) = (at, self.ticked(team));
+        if ticked.is_empty() {
+            return Ok(());
+        }
+        let range = format!("{base}..{tip}");
+        let log = ["log", "-m", "-z", "--format=", "--name-only", "--no-renames", "--diff-filter=d", &range, "--"];
+        let brought = git(project, &log);
+        if !brought.ok() {
+            return Err(err(format!("Couldn't read {role}'s commits: {}", brought.err.trim())));
+        }
+        let files = brought.out.split('\0').map(|f| f.trim_start_matches('\n')).filter(|f| !f.is_empty());
+        let private = private(project, &ticked, base, files.map(String::from).collect());
+        if private.is_empty() {
+            return Ok(());
+        }
+        let named: Vec<String> = private.iter().map(|f| format!("`{f}`")).collect();
+        let (a, it) = if named.len() == 1 { ("a private file", "it") } else { ("private files", "them") };
+        Err(err(format!(
+            "`{role}` committed {}, {a} you ticked for this team. Ask `{role}` to take {it} out of its commits, then \
+             {then} again.",
+            util::and_list(&named, 3)
+        )))
     }
 
     fn project(&self, name: &str) -> Result<String, ReviewError> {
@@ -464,13 +509,17 @@ impl Review {
                 format!("Merging {does} the edits you saved for this team in {}", util::and_list(&plan.saved, 3));
             checks.push(json!({"id": "saved-edits", "state": "warn", "text": text, "detail": ""}));
         }
+        let reading = (lock(&self.reading))(team, role);
+        if let Some(reader) = &reading {
+            checks.push(json!({"id": "reviewer", "state": "running", "text": format!("{reader} is still reading"), "detail": ""}));
+        }
         let agent = self.agent(team, role).ok();
         Ok(
             json!({"team": team, "role": role, "project": util::file_name(&project), "base": own, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &from, &branch), "files": files, "diff": if too_big { "" } else { &diff },
                   "too_big": too_big, "checks": checks, "conflicts": conflicting, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "saved": plan.saved,
                   "unsaved": Self::unsaved(&path, &branch, agent.as_ref()), "container": worktree::is_clone(&path),
-                  "claim_check": self.claim_check(team, role),
+                  "claim_check": self.claim_check(team, role), "reading": reading,
                   "agent": agent.unwrap_or_else(|| json!({"live": false, "working": false, "address": null}))}),
         )
     }
@@ -673,6 +722,18 @@ impl Review {
         }
         if status(&path) != Some(true) {
             return Err(err(format!("{role} has no uncommitted edits.")));
+        }
+        let base = self.base(&project, &branch)?;
+        let private = private(&project, &self.ticked(team), &base, changed_in(&path));
+        if !private.is_empty() {
+            let named: Vec<String> = private.iter().map(|f| format!("`{f}`")).collect();
+            let (are, them) =
+                if named.len() == 1 { ("is a private file", "it") } else { ("are private files", "them") };
+            return Err(err(format!(
+                "{} {are} you ticked for this team, and `{role}`'s copy no longer ignores {them}. Ask `{role}` to \
+                 ignore {them} again, then try again.",
+                util::and_list(&named, 3)
+            )));
         }
         commit_all(&path, "Uncommitted edits, committed by Assieme").map_err(|detail| ReviewError {
             message: format!("Git could not commit {role}'s edits. Its copy is unchanged."),

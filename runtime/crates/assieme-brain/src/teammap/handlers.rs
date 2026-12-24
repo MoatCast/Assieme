@@ -134,7 +134,8 @@ impl Brain {
             Box::new(|b, p| {
                 let filter = p["filter"].as_str().unwrap_or("all");
                 let rows = activity::list_rows_of(p["team"].as_str(), filter, p["agent"].as_str(), None, None);
-                Ok(activity::without_stopped(rows, &b.rt))
+                let rows = activity::without_ended(activity::without_stopped(rows, &b.rt), None);
+                Ok(activity::with_removals(rows, &b.rt, None))
             }),
         );
         add("activity.clear", Box::new(|_, _| Ok(activity::clear(None))));

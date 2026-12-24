@@ -14,13 +14,20 @@ static LOG: Mutex<()> = Mutex::new(());
 
 /// Removes the Activity log's entries `gone` says, keeping lines it can't read.
 pub fn forget(path: Option<&Path>, gone: &dyn Fn(&Value) -> bool) {
+    rewrite(path, &|e| Some(e).filter(|e| !gone(e)));
+}
+
+/// Each entry of the Activity log becomes what `each` makes of it, None removes it; lines it can't read stay.
+pub fn rewrite(path: Option<&Path>, each: &dyn Fn(Value) -> Option<Value>) {
     let path = path.map(PathBuf::from).unwrap_or_else(log_path);
     let _one = crate::util::lock(&LOG);
     let Ok(text) = std::fs::read_to_string(&path) else { return };
     let kept: String = crate::adapters::text_lines(&text)
         .iter()
-        .filter(|l| !crate::adapters::loads(l).is_some_and(|e| e.is_object() && gone(&e)))
-        .map(|l| format!("{l}\n"))
+        .filter_map(|l| match crate::adapters::loads(l).filter(Value::is_object) {
+            Some(e) => each(e).map(|e| format!("{e}\n")),
+            None => Some(format!("{l}\n")),
+        })
         .collect();
     let tmp = path.with_extension("jsonl.tmp");
     if std::fs::write(&tmp, kept).is_ok() {

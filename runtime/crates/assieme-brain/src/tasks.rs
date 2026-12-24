@@ -18,6 +18,8 @@ const MAX_TITLE: usize = 120;
 const MAX_NOTE: usize = 2000;
 const MAX_SAID: usize = 200;
 const MAX_CARDS: usize = 200;
+/// How the line a merge writes on a card starts; the Board reads "Merged at …" from it.
+const MERGED_INTO: &str = "merged into ";
 const SETTLED_S: i64 = 30; // a finished agent's result can still be on its way to a teammate
 const MAX_SUGGESTED: usize = 6; // the Task page shows a row of chips
 static WRITE: Mutex<()> = Mutex::new(()); // the brain serves each call on its own thread
@@ -247,12 +249,19 @@ pub fn r#move(
     }
     edit(team, |b| {
         let c = card(b, id)?;
+        let stays_done = c["status"] == "done" && status == "done";
         set_status(c, status, now);
         c["needs_you"] = json!(needs_you);
         if let Some(line) = said {
             c["said"] = json!(clip(line, MAX_SAID));
         }
-        drop_keys(c, &["was", "merge"]); // said again since the merge: an undo no longer moves it
+        drop_keys(c, &["was", "discard"]); // said again since the merge or discard: an undo no longer moves it
+        if !stays_done && !c["merge"].is_null() {
+            drop_keys(c, &["merge"]); // more work on it, that no merge has yet
+            if said.is_none() && s_of(c, "said").starts_with(MERGED_INTO) {
+                c["said"] = json!("");
+            }
+        }
         Ok(c.clone())
     })
 }
@@ -377,24 +386,30 @@ pub fn finishing(team: &str, role: &str, now: Option<Timestamp>) -> Option<Strin
         .or_else(|| only(team, role, |c| c["status"] == "todo"))
 }
 
-/// Review merged this agent's branch: its cards in Doing and Review are done. `undo` names the merge.
+/// Review merged this agent's branch: its cards in Doing and Review are done. `undo` names the merge, also on its cards
+/// that were in Done already.
 pub fn merged(team: &str, role: &str, base: &str, undo: &str, now: Option<Timestamp>) {
     fact(team, |c| {
         if c["role"] == role && (c["status"] == "doing" || c["status"] == "review") {
             c["was"] = json!([c["status"], c["said"]]);
-            (c["merge"], c["said"]) = (json!(undo), json!(format!("merged into {base}")));
+            (c["merge"], c["said"]) = (json!(undo), json!(format!("{MERGED_INTO}{base}")));
             c["needs_you"] = json!(false);
+            drop_keys(c, &["discard"]); // `was` is this merge's now
             set_status(c, "done", now);
+        } else if c["role"] == role && c["status"] == "done" && c["merge"].is_null() {
+            c["merge"] = json!(undo);
         }
     });
 }
 
 pub fn unmerged(team: &str, undo: &str, now: Option<Timestamp>) {
     fact(team, |c| {
-        if c["merge"] == undo && c["was"].is_array() {
-            let was = c["was"].take();
-            c["said"] = was[1].clone();
-            set_status(c, was[0].as_str().unwrap_or("review"), now);
+        if c["merge"] == undo {
+            if c["was"].is_array() {
+                let was = c["was"].take();
+                c["said"] = was[1].clone();
+                set_status(c, was[0].as_str().unwrap_or("review"), now);
+            }
             drop_keys(c, &["was", "merge"]);
         }
     });
@@ -456,11 +471,41 @@ pub fn read_only_finished(team: &str, panes: &[Value], now: Timestamp) {
     }
 }
 
-pub fn discarded(team: &str, role: &str, now: Option<Timestamp>) {
+/// Review discarded this agent's branch: its cards in Doing and Review are to do again, and so are those in Done that
+/// are in `fixes` (the cards of findings) and that no merge has. `undo` names the discard, when it can be undone.
+pub fn discarded(team: &str, role: &str, undo: Option<&str>, fixes: &[String], now: Option<Timestamp>) {
+    let lost =
+        |c: &Value| c["status"] == "done" && c["merge"].is_null() && fixes.iter().any(|id| c["id"] == id.as_str());
     fact(team, |c| {
-        if c["role"] == role && (c["status"] == "doing" || c["status"] == "review") {
+        if c["role"] == role && (c["status"] == "doing" || c["status"] == "review" || lost(c)) {
+            drop_keys(c, &["was", "discard"]);
+            if let Some(undo) = undo {
+                (c["was"], c["discard"]) = (c.clone(), json!(undo));
+            }
             (c["said"], c["needs_you"]) = (json!("Its work was discarded."), json!(false));
             set_status(c, "todo", now);
+            c["discarded_ms"] = json!(ms(now));
+        }
+    });
+}
+
+/// The discard is undone: its cards that nobody changed since are as they were before it.
+pub fn undiscarded(team: &str, undo: &str, now: Option<Timestamp>) {
+    fact(team, |c| {
+        if c["discard"] != undo {
+            return;
+        }
+        let was = c["was"].take();
+        drop_keys(c, &["was", "discard"]);
+        if c["status"] != "todo" || c["role"] != was["role"] {
+            return;
+        }
+        set_status(c, s_of(&was, "status"), now);
+        for k in ["said", "needs_you", "finished_ms", "closed_ms", "discarded_ms"] {
+            match was.get(k) {
+                Some(v) => c[k] = v.clone(),
+                None => drop_keys(c, &[k]),
+            }
         }
     });
 }

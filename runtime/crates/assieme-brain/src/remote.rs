@@ -43,7 +43,8 @@ const HOST_HELP: &str = "Type a host from your SSH config, or user@address.";
 /// Under the app's own 20 s, except what is slow by nature.
 fn call_seconds(method: &str) -> f64 {
     match method {
-        "team.start" | "team.add_agent" | "team.bring_back" | "team.switch_back" | "agent.start_fresh" => 115.0,
+        "team.start" | "team.add_agent" | "team.bring_back" | "team.switch_back" | "agent.start_fresh"
+        | "review.remove" => 115.0,
         "team.suggest" | "agent.bring_in" | "team.bring_in" => 175.0,
         "review.get" | "review.undo" | "review.discard" | "review.commit_unsaved" | "activity.undo" => 55.0,
         "review.merge" => 910.0, // the person's own checks run when it commits their edits
@@ -317,10 +318,14 @@ fn prefix(v: &Value, m: &str) -> Value {
     }
 }
 
-/// The parameters of `method` that can name a machine (`gpu-box/t7`): an address, and the id an Undo sends back. Any
-/// other is text or a path, which may only begin like one.
+/// The parameters of `method` that can name a machine (`gpu-box/t7`): an address, and the id an Undo or a removal sends
+/// back. Any other is text or a path, which may only begin like one.
 fn addresses(method: &str) -> &'static [&'static str] {
-    if method.ends_with(".undo") { &["address", "terminal", "id"] } else { &["address", "terminal"] }
+    if method.ends_with(".undo") || method == "review.remove" {
+        &["address", "terminal", "id"]
+    } else {
+        &["address", "terminal"]
+    }
 }
 
 /// The parameters as `m` knows them: its addresses and ids without its name.
@@ -1532,6 +1537,15 @@ pub fn call_main(method: &str, sock: Option<&Path>) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The machine keeps its own ids: what its Activity row is called here has the machine's name in front.
+    #[test]
+    fn an_id_goes_to_its_machine_without_the_name() {
+        for method in ["review.remove", "activity.undo"] {
+            assert_eq!(strip(method, &json!({"id": "mini/a1", "team": "mini/x"}), "mini")["id"], "a1", "{method}");
+        }
+        assert_eq!(strip("review.get", &json!({"id": "mini/a1"}), "mini")["id"], "mini/a1");
+    }
 
     /// `parse_ssh` on the recorded cases in `tests/data/ssh_hosts.json`.
     #[test]

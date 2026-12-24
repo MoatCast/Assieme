@@ -671,6 +671,10 @@ export type ActivityRow = {
   from?: string;
   /** A held-notes row: when they were delivered ("13:58"); null while they are still held. */
   held_until?: string | null;
+  /** A merge row: "Remove it from main…" is offered (its Undo has ended and its team runs). */
+  remove?: boolean;
+  /** A merge row: the agent removing it in its own copy, until that work is merged, discarded or the agent removed. */
+  removing?: string | null;
   /** A `start_copies` row: how many agents. A `start_rules` row: how many rules are on. */
   count?: number;
   team?: string | null;
@@ -771,8 +775,10 @@ export const reviewUndo = (id: string) => call<{ role: string; base: string }>("
 export const reviewDiscard = (team: string, role: string, tip: string) =>
   call<DiscardResult>("review.discard", { team, role, tip }, 60);
 /** The project folder's uncommitted edits that keep a merge back (B1), for the review to watch. A merge with any of
- *  them is refused with an error naming the files; `review.get` carries the same list as `uncommitted`. */
-export const reviewFolderEdits = (team: string, role: string) => call<{ files: string[] }>("review.folder_edits", { team, role });
+ *  them is refused with an error naming the files; `review.get` carries the same list as `uncommitted`. `ignored`: those
+ *  of `files` git ignores, which a merge never takes, also not with `commit_edits`. `clashes`: the lines of the others
+ *  that the agent changed too. */
+export const reviewFolderEdits = (team: string, role: string) => call<{ files: string[]; ignored: string[]; clashes: { file: string; lines: [number, number][] }[] }>("review.folder_edits", { team, role });
 /** Pushes the branch first, so it may take minutes on a slow connection. `base_pushed`: the branch the work started
  *  from, when origin lacked it and it was pushed too. Refused without `includeSaved` when it publishes `saved` files. */
 export const reviewPullRequest = (team: string, role: string, tip: string, includeSaved = false) =>
@@ -802,6 +808,8 @@ export const reviewRunTests = (team: string, role: string, run: TestCommand) =>
   call<ReviewCheck>("review.run_tests", { team, role, dir: run.dir, argv: run.argv });
 export const reviewEditor = (team: string, role: string, file: string, line?: number) =>
   call<{ ok: boolean }>("review.open_editor", { team, role, file, line });
+/** Starts an agent that removes a merge whose Undo has ended (`ActivityRow.remove`). `role`: the new agent. */
+export const reviewRemove = (id: string) => call<{ role: string }>("review.remove", { id }, 120);
 export const openLink = (url: string) => openUrl(url);
 
 // ---- The evidence note
@@ -835,8 +843,8 @@ export type ReviewerNote = {
   cap: number;
   /** A `not_found` note: why the steps are missing, and since when ("13:02") for `no_log`. */
   missing?: { why: "no_log" | "no_edits" | "copy_gone"; since: string | null };
-  /** The agent's closing message: its row, and when it was sent. */
-  message?: { row: number; at: string } | null;
+  /** The agent's closing message: its row, and when it was sent (null when its log has no time for it). */
+  message?: { row: number; at: string | null } | null;
 };
 /** The finished card's first line, from the evidence (reviewer/note.rs `headline`). */
 /** `claim_check` (B1): the same check as `ReviewData.claim_check`, for the finished card. */
@@ -845,7 +853,7 @@ export type Headline = { tip: string; committed: string; uncommitted: boolean; l
   claim_check?: ClaimCheck | null };
 export const reviewerHeadline = (team: string, role: string) => call<Headline>("reviewer.headline", { team, role });
 export type ReviewerSource = { kind: "claude" } | { kind: "server"; base: string; model: string } | { kind: "paired"; model: string };
-/** `{}` when the row is not a call. */
+/** The agent's message, whole, for a row that is one (`title: "message"`); `{}` for any other row that is not a call. */
 export type ReviewerStep = { title?: string; command?: string; at?: string | null; output?: string };
 /** `retry` asks again after a check that failed or found the model server not answering. */
 export const reviewerNote = (team: string, role: string, tip: string, retry = false) =>
