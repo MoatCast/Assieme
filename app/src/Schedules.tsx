@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  checkProject, installTools, pickFolder, scheduleList, schedulePause, scheduleRemove, scheduleRunNow, scheduleSave, scheduleStop, teamPresets,
+  checkProject, installTools, pickFolder, scheduleList, schedulePause, scheduleRemove, scheduleRunNow, scheduleSave, scheduleSeen, scheduleStop, teamPresets,
   type AgentKind, type Every, type InlineTeam, type Level, type ProjectCheck, type Schedule, type ScheduleTeam,
 } from "./bridge";
 import Musician from "./Musician";
@@ -47,6 +47,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
   const [task, setTask] = useState(edit?.task ?? "");
   // A schedule runs either one agent set up here (preset "" and `inline`) or a team the person saved or Assieme offers.
   const [saved, setSaved] = useState(edit && edit.preset && edit.preset !== "one-agent" ? edit.preset : "");
+  const [teamKind, setTeamKind] = useState<"one" | "saved">(saved ? "saved" : "one"); // each keeps its choices while the other shows
   const role = edit?.inline?.role ?? "builder";
   const [uses, setUses] = useState(usesKey(edit?.inline?.agent ?? "claude", edit?.inline?.model ?? null));
   const [level, setLevel] = useState<Level>(edit?.inline?.level ?? "safe");
@@ -68,7 +69,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
   const [pending, setPending] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const latest = useRef(0);
-  const form = JSON.stringify([name, project, task, saved, uses, level, limit, kind, at, day, n]);
+  const form = JSON.stringify([name, project, task, teamKind, saved, uses, level, limit, kind, at, day, n]);
   const [opened] = useState(form);
 
   const verify = async (p: string) => {
@@ -113,7 +114,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
       const [agent, model = ""] = uses.split(/:(.*)/s) as [AgentKind, string?];
       const inline: InlineTeam = { role, agent, model: model || null, level, daily_limit: limit ? Number(limit) : null };
       onSaved(await scheduleSave({ ...(edit ? { id: edit.id } : {}), name, project, task, every,
-        ...(saved ? { preset: saved } : older && agentForm === openedAgent ? { preset: "one-agent" } : { preset: "", inline }) }));
+        ...(teamKind === "saved" ? { preset: saved } : older && agentForm === openedAgent ? { preset: "one-agent" } : { preset: "", inline }) }));
     } catch (e) {
       const m = FIELD.exec(errorText(e));
       setErrors(m ? { [m[1]]: m[2] } : { run: errorText(e) });
@@ -132,8 +133,12 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
 
   const folderButton = check?.tools ? { label: "Install developer tools", act: () => void installTools().then(() => verify(project)) }
     : check?.setup ? { label: "Set up this folder", act: () => setSetup(true) } : null;
-  const team = teams.find((t) => t.id === saved) ?? { label: edit?.preset_label ?? "", who: edit?.who ?? "" }; // until the teams load
-  const savedOptions = teams.filter((t) => t.id !== "one-agent");
+  // The built-in teams stay choosable; "saved" is offered once the person has saved a team, or the schedule already uses one.
+  const noSaved = !teams.some((t) => t.id.startsWith("saved:")) && !(edit && edit.preset && edit.preset !== "one-agent");
+  const savedOptions = teams.filter((t) => t.id !== "one-agent").map((t) => ({ value: t.id, label: t.label.replace(/ \(saved\)$/, ""), detail: t.who }));
+  if (saved && !savedOptions.some((o) => o.value === saved)) {
+    savedOptions.push({ value: saved, label: (edit?.preset_label ?? "").replace(/ \(saved\)$/, ""), detail: edit?.who ?? "" }); // until the teams load
+  }
   const setting = (label: string, control: React.ReactNode) => <div><span className="name">{label}</span>{control}</div>;
 
   const field = (label: string, control: React.ReactNode, input = false) => (
@@ -166,10 +171,10 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
         subtitle={edit ? "Changes apply from the next run. A run already going carries on." : "A small team starts on its own, does the task below and stops when it says it is done."}
         footer={(
           <>
-            <span className="sched-foot-note">Runs start while Assieme is open, menu bar included.</span>
-            {edit && <TextAction size="sm" className="danger" onClick={() => setConfirming(true)}>Remove schedule</TextAction>}
+            {edit ? <TextAction size="sm" align="start" className="sched-delete" onClick={() => setConfirming(true)}>Delete schedule…</TextAction>
+              : <span className="sched-foot-note">Runs start while Assieme is open, menu bar included.</span>}
             <TextAction size="sm" onClick={onClose}>Cancel</TextAction>
-            <Key kind="primary" disabled={pending || !name.trim() || !project || !task.trim()} onClick={save}>{pending ? "Saving…" : "Save"}</Key>
+            <Key kind="primary" disabled={pending || !name.trim() || !project || !task.trim() || (teamKind === "saved" && !saved)} onClick={save}>{pending ? "Saving…" : "Save"}</Key>
           </>
         )}>
         <div className="sched-form">
@@ -191,21 +196,25 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
           {field("What to do", <TextField lines={3} aria-label="What to do" value={task} placeholder="Describe the task for each run" onChange={setTask} error={errors.task} />, true)}
           {field("Team", (
             <>
-              <div className="team-agent">{saved ? <span>{[team.label, team.who].filter(Boolean).join(": ")}</span>
-                : <><Musician instrument={guessSeat(role).musician} state="idle" role={role} noDot /><code>{role}</code><span>One agent</span></>}</div>
-              {!saved && (
-                <div className="team-settings">
-                  {setting("Uses", <Dropdown size="inline" label="Uses" value={uses} onChange={setUses} options={usesOptions} />)}
-                  {setting("Permissions", <Dropdown size="inline" label="Permissions" value={level} onChange={setLevel} options={LEVELS} />)}
-                  {setting("Daily limit", <Dropdown size="inline" label="Daily limit" value={limit} onChange={setLimit} options={limitOptions(limit)} />)}
+              <Segmented<"one" | "saved"> label="One agent or a saved team" value={teamKind} onChange={setTeamKind}
+                options={[{ value: "one", label: "One agent" },
+                  { value: "saved", disabled: noSaved, label: noSaved ? <span title="You have no saved team yet">Saved team</span> : "Saved team" }]} />
+              {teamKind === "one" ? (
+                <>
+                  <div className="team-agent"><Musician instrument={guessSeat(role).musician} state="idle" role={role} noDot /><code>{role}</code></div>
+                  <div className="team-settings">
+                    {setting("Uses", <Dropdown size="inline" label="Uses" value={uses} onChange={setUses} options={usesOptions} />)}
+                    {setting("Permissions", <Dropdown size="inline" label="Permissions" value={level} onChange={setLevel} options={LEVELS} />)}
+                    {setting("Daily limit", <Dropdown size="inline" label="Daily limit" value={limit} onChange={setLimit} options={limitOptions(limit)} />)}
+                  </div>
+                </>
+              ) : (
+                <div className="saved-team">
+                  <Dropdown size="inline" wide mono label="Saved team" value={saved} onChange={setSaved} error={errors.preset}
+                    options={[...(saved ? [] : [{ value: "", label: "Choose…" }]), ...savedOptions]} />
+                  <p className="hint">Its agents, models, permissions and daily limits apply to every run.</p>
                 </div>
               )}
-              <div className="saved-team">
-                <div><span className="name">Or a saved team</span>
-                  <Dropdown size="inline" wide label="Saved team" value={saved} onChange={setSaved} error={errors.preset}
-                    options={[{ value: "", label: "Choose…" }, ...savedOptions.map((t) => ({ value: t.id, label: `${t.label} · ${t.who}` }))]} /></div>
-                <p className="hint">Its agents, models, permissions and daily limits apply to every run.</p>
-              </div>
             </>
           ))}
           {field("When", (
@@ -219,8 +228,8 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
         </div>
       </SidePanel>
       {confirming && edit && (
-        <Sheet title={`Remove ${edit.name}?`} onClose={() => setConfirming(false)}
-          actions={<><Key onClick={() => setConfirming(false)}>Keep it</Key><Key kind="primary" onClick={remove}>Remove schedule</Key></>}>
+        <Sheet title={`Delete “${edit.name}”?`} onClose={() => setConfirming(false)}
+          actions={<><Key onClick={remove}>Delete schedule</Key><Key kind="primary" onClick={() => setConfirming(false)}>Keep it</Key></>}>
           <p className="set-empty">It won’t run again. A run going now carries on, and what its runs committed stays in Review.</p>
         </Sheet>
       )}
@@ -244,6 +253,8 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
     setEditing(s);
     void loadTeams();
   };
+  // the person is looking at this page, so a run that didn't start is no longer announced
+  useEffect(() => { void Promise.resolve(scheduleSeen()).catch(() => {}); }, []);
   useEffect(() => {
     void loadTeams();
     const t = setInterval(load, 5000); // a run starts, ends or is skipped on its own
@@ -269,8 +280,8 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
     } else if (!s.paused && s.review_role && (s.result === "finished" || s.result === "ended" || s.result === "stopped")) {
       out.push(<Key key="review" size="sm" onClick={() => onOpen(s.team, s.review_role)}>Review</Key>);
     }
-    if (s.paused) out.push(<Key key="pause" size="sm" onClick={() => act(() => schedulePause(s.id, false))}>Resume</Key>);
-    else out.push(link("pause", "Pause", () => void act(() => schedulePause(s.id, true))));
+    if (s.paused) out.push(<Key key="pause" size="sm" onClick={() => act(() => schedulePause(s.id, false))}>Resume schedule</Key>);
+    else out.push(link("pause", "Pause schedule", () => void act(() => schedulePause(s.id, true))));
     out.push(link("edit", "Edit", () => openSheet(s)));
     return out;
   };
