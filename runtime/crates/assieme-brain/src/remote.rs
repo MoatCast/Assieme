@@ -47,7 +47,10 @@ fn call_seconds(method: &str) -> f64 {
         | "review.remove" => 115.0,
         "team.suggest" | "agent.bring_in" | "team.bring_in" => 175.0,
         "review.get" | "review.undo" | "review.discard" | "review.commit_unsaved" | "activity.undo" => 55.0,
-        "review.merge" => 910.0, // the person's own checks run when it commits their edits
+        // the person's own hooks may take 15 minutes for the commit of their edits and again for the merge, after another
+        // agent's merge that takes as long
+        "review.merge" => 5500.0,
+        "review.merge_stop" => 25.0,
         "review.pull_request" => 255.0,
         "review.ask" | "review.note" => 85.0,
         _ => CALL_S,
@@ -1551,6 +1554,17 @@ mod tests {
             assert_eq!(strip(method, &json!({"id": "mini/a1", "team": "mini/x"}), "mini")["id"], "a1", "{method}");
         }
         assert_eq!(strip("review.get", &json!({"id": "mini/a1"}), "mini")["id"], "mini/a1");
+    }
+
+    /// Core refuses a command that asks for more time than it gives, and then the call never reaches the machine.
+    #[test]
+    fn no_call_asks_for_more_time_than_the_runtime_gives() {
+        for method in crate::method_names::METHOD_NAMES {
+            assert!(assieme_core::exec::timeout(Some(call_seconds(method))).is_ok(), "{method}");
+        }
+        // it may wait for another agent's merge, then runs the person's hooks twice
+        assert!(call_seconds("review.merge") > 4.0 * 900.0);
+        assert!(call_seconds("review.merge_stop") > CALL_S);
     }
 
     /// Core puts what ssh said after the first ": "; Test connection passes it on.

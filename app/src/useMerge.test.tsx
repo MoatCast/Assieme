@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
@@ -39,7 +39,9 @@ beforeEach(() => {
   vi.resetAllMocks();
   b.reviewFolderEdits.mockResolvedValue({ files: [], ignored: [], clashes: [] });
   b.reviewMerge.mockResolvedValue(DONE);
+  b.reviewMergeStep.mockResolvedValue(null);
 });
+afterEach(() => vi.useRealTimers());
 
 test("the person's edits: the sheet lists the files, then one key commits and merges", async () => {
   b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py", "config.py"], ignored: [], clashes: [] });
@@ -68,6 +70,130 @@ test("while the edits are committed the sheet stays: Escape and Not now cannot h
   await flush();
   expect(onMerged).toHaveBeenCalledWith(DONE);
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+/** A merge that commits the person's edits and has not ended; `say` answers the next look at its step. */
+async function committing(base: string | undefined, step: object | null) {
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py", "config.py"], ignored: [], clashes: [] });
+  let end = { ok: (_: typeof DONE) => {}, no: (_: string) => {} };
+  b.reviewMerge.mockReturnValue(new Promise((ok, no) => { end = { ok, no }; }));
+  b.reviewMergeStep.mockResolvedValue(step);
+  await mergeWith({ role: "tester", base });
+  await click("Commit my edits and merge");
+  const say = async (next: object | null) => {
+    b.reviewMergeStep.mockResolvedValue(next);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+  };
+  return { say, ok: async () => { end.ok(DONE); await flush(); }, no: async (e: string) => { end.no(e); await flush(); } };
+}
+const rows = () => [...screen.getByRole("dialog").querySelectorAll(".ui-check")].map((r) => r.textContent);
+
+test("a merge shows the project's checks, the commit and the merge while they run", async () => {
+  vi.useFakeTimers();
+  const m = await committing("main", { step: "checks", seconds: 59 });
+  expect(b.reviewMergeStep).toHaveBeenCalledWith("shop", "tester");
+  expect(screen.getByRole("dialog", { name: "Committing your edits" })).toBeInTheDocument();
+  const later = ["Not started: Commit retry.py and config.py to main", "Not started: Merge tester’s work"];
+  expect(rows()).toEqual(["In progress: Running your project’s own checks", ...later]);
+  const said = screen.getByRole("status");
+  expect(said.textContent).toBe("Running your project’s own checks");
+  expect(button("Stop, don’t merge")).toHaveFocus();
+  await m.say({ step: "checks", seconds: 125 });
+  expect(rows()[0]).toBe("In progress: Running your project’s own checks · 2 min");
+  expect(screen.getByRole("status")).toBe(said);
+  expect(said.textContent).toBe("Running your project’s own checks"); // the minutes are not spoken
+  await m.say({ step: "merge", seconds: 0 });
+  expect(rows()).toEqual(["Done: Running your project’s own checks", "Done: Commit retry.py and config.py to main", "In progress: Merge tester’s work"]);
+  expect(said.textContent).toBe("Merge tester’s work");
+  expect(button("Stop, don’t merge")).toBeDisabled();
+  expect(screen.getByRole("dialog")).toHaveFocus(); // the keyboard stays in the sheet
+  await m.ok();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onMerged).toHaveBeenCalledWith(DONE);
+  b.reviewMergeStep.mockClear();
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(b.reviewMergeStep).not.toHaveBeenCalled();
+});
+
+test("a project without checks has no line for them, and a place that does not know the branch names none", async () => {
+  vi.useFakeTimers();
+  const m = await committing(undefined, { step: null, seconds: 0 }); // it waits for another merge
+  expect(rows()).toEqual(["Not started: Commit retry.py and config.py", "Not started: Merge tester’s work"]);
+  expect(button("Stop, don’t merge")).toBeEnabled();
+  await m.say({ step: "commit", seconds: 0 });
+  expect(rows()).toEqual(["In progress: Commit retry.py and config.py", "Not started: Merge tester’s work"]);
+  expect(button("Stop, don’t merge")).toBeEnabled();
+});
+
+test("stopping the checks closes the sheet, with no card of a failure", async () => {
+  vi.useFakeTimers();
+  const m = await committing("main", { step: "checks", seconds: 5 });
+  const stop = button("Stop, don’t merge");
+  expect(fireEvent.keyDown(stop, { key: "Enter", repeat: true })).toBe(false); // a Return still held from the question
+  expect(fireEvent.keyDown(stop, { key: "Enter" })).toBe(true);
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(b.reviewMergeStop).not.toHaveBeenCalled();
+  b.reviewMergeStop.mockResolvedValue({ changed: [] });
+  await click("Stop, don’t merge");
+  expect(b.reviewMergeStop).toHaveBeenCalledWith("shop", "tester");
+  expect(stop).toBeDisabled();
+  await m.no("The merge was stopped before your edits were committed.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(onProblem).not.toHaveBeenCalled();
+  expect(onMerged).not.toHaveBeenCalled();
+  expect(button("Start")).toBeEnabled();
+});
+
+test("a stop after a check changed files names them", async () => {
+  vi.useFakeTimers();
+  const m = await committing("main", { step: "checks", seconds: 5 });
+  b.reviewMergeStop.mockResolvedValue({ changed: ["retry.py"] });
+  await click("Stop, don’t merge");
+  await m.no("The merge was stopped before your edits were committed. Changed: retry.py.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("A check in your project changed retry.py. tester’s work is unchanged.");
+  expect(onProblem).not.toHaveBeenCalled();
+});
+
+test("a stop that comes too late lets the merge go on, and one that failed can be tried again", async () => {
+  vi.useFakeTimers();
+  const m = await committing("main", { step: "checks", seconds: 5 });
+  b.reviewMergeStop.mockRejectedValueOnce("Your project's checks have not ended yet. Try again in a moment.");
+  await click("Stop, don’t merge");
+  expect(screen.getByRole("alert").textContent).toBe("Your project's checks have not ended yet. Try again in a moment.");
+  expect(button("Stop, don’t merge")).toBeEnabled();
+  b.reviewMergeStop.mockRejectedValueOnce("Your edits are committed, so the merge goes on.");
+  await click("Stop, don’t merge");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(button("Stop, don’t merge")).toBeDisabled();
+  expect(rows()[2]).toBe("In progress: Merge tester’s work");
+  await m.ok();
+  expect(onMerged).toHaveBeenCalledWith(DONE);
+});
+
+test("a merge stopped from elsewhere, and a commit that failed by itself, still say so", async () => {
+  vi.useFakeTimers();
+  const m = await committing("main", { step: "checks", seconds: 5 });
+  await m.no("The merge was stopped before your edits were committed.");
+  expect(onProblem).toHaveBeenCalledWith("The merge was stopped before your edits were committed.");
+  document.body.innerHTML = "";
+  const n = await committing("main", { step: "checks", seconds: 5 });
+  await n.no("Your edits could not be committed.");
+  expect(screen.getByRole("alert").textContent).toContain("A check in your project stopped the commit.");
+});
+
+test("a service without the new calls keeps the question's sheet, and is not asked again", async () => {
+  vi.useFakeTimers();
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [] });
+  b.reviewMerge.mockReturnValue(new Promise(() => {}));
+  b.reviewMergeStep.mockRejectedValue("no method review.merge_step");
+  await mergeWith({ role: "tester", base: "main" });
+  await click("Commit my edits and merge");
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(b.reviewMergeStep).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("dialog", { name: "Commit your edits before merging?" })).toBeInTheDocument();
+  expect(button("Commit my edits and merge")).toBeDisabled();
 });
 
 test("Escape closes the sheet, and no edit is committed", async () => {

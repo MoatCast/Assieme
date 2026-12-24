@@ -129,7 +129,7 @@ Options:
       --on <MACHINE>       Run it on another machine (see `asm machine ls`)
       --cwd <CWD>          Working directory (default: where asm runs; through the API, the core's; with --on, that machine's home)
       --env <K=V>          Set on top of the core's environment, key=value (repeatable)
-      --timeout <TIMEOUT>  Seconds before it and everything it started are ended (default 60, at most 600)
+      --timeout <TIMEOUT>  Seconds before it and everything it started are ended (default 60, at most 7200)
   -i, --stdin              Feed what is piped into asm to its stdin
   -h, --help               Print help
 ```

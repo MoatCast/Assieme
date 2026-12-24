@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { isNotAvailableYet, reviewFolderEdits, reviewMerge, reviewResolve, reviewShowLine, type Clash, type MergeResult } from "./bridge";
+import { isNotAvailableYet, reviewFolderEdits, reviewMerge, reviewMergeStep, reviewMergeStop, reviewResolve, reviewShowLine, type Clash, type MergeResult, type MergeStep } from "./bridge";
 import Details, { splitDetail } from "./Details";
 import { andList, clock, errorText, upperFirst } from "./format";
-import { InlineNote, Key, Sheet, TextAction, withCode } from "./ui";
+import { CheckRow, InlineNote, Key, Sheet, TextAction, withCode } from "./ui";
+import { usePoll } from "./usePoll";
 import "./useMerge.css";
 
 /** Merging with the person's own uncommitted edits, from Paper "Review: states", "Your own uncommitted edits block the
@@ -62,6 +63,33 @@ function commitFailure(refusal: string, role: string): MergeFailure | null {
   };
 }
 
+const STOPPED = /^The merge was stopped before your edits were committed\.(?: Changed: (.+)\.)?$/;
+
+/** What stays to say after the person's own stop: only the files a check had changed by then, or null. */
+const stoppedCard = (changed: string, role: string): MergeFailure => ({
+  title: "Not merged: your edits could not be committed",
+  text: <>A check in your project changed {fileList(changed.split(", "))}. <code>{role}</code>’s work is unchanged.</>,
+  said: "",
+});
+
+/** Paper "Decision 5: your project's checks run": the lines of a merge that commits the person's edits first. */
+function steps(now: Doing, files: string[], role: string, base?: string) {
+  const minutes = Math.floor(now.seconds / 60);
+  const at = now.step === "merge" ? 2 : now.step === "commit" ? 1 : now.step === "checks" ? 0 : -1;
+  const state = (i: number) => (i < at ? "done" : i === at ? "running" : "pending");
+  const work = `Merge \`${role}\`’s work`;
+  const commit = `Commit ${andList(files.map((f) => `\`${f}\``))}${base ? ` to \`${base}\`` : ""}`;
+  const said = at < 0 ? "" : [CHECKS, commit, work][at].replace(/`/g, "");
+  return { said, rows: (
+    <div className="merge-steps">
+      {now.checks && <CheckRow state={state(0)}>{`${CHECKS}${at === 0 && minutes ? ` · ${minutes} min` : ""}`}</CheckRow>}
+      <CheckRow state={state(1)}>{commit}</CheckRow>
+      <CheckRow state={state(2)}>{work}</CheckRow>
+    </div>
+  ) };
+}
+const CHECKS = "Running your project’s own checks";
+
 export function MergeFailed({ failed }: { failed: MergeFailure }) {
   const [open, setOpen] = useState(false);
   return (
@@ -81,6 +109,9 @@ export function Refusal({ text }: { text: string }) {
 
 type Ask = { clashes: Clash[] } | { files: string[]; tip: string; force: boolean; again: boolean };
 
+/** The step the service last gave; `checks`: it had some, so their line stays when they are done. */
+type Doing = MergeStep & { checks: boolean };
+
 /** Merges one agent's work. It reads the person's uncommitted edits first: with some it asks to commit them, and with
  *  the same lines changed on both sides it offers to ask the agent instead. `onProblem` gets every other refusal. */
 export function useMerge({ team, role, base, off = false, onMerged, onAsked, onProblem }: {
@@ -98,6 +129,33 @@ export function useMerge({ team, role, base, off = false, onMerged, onAsked, onP
   const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<MergeFailure | null>(null);
+  const [committing, setCommitting] = useState(false);
+  const [doing, setDoing] = useState<Doing | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const [stopProblem, setStopProblem] = useState("");
+  const stopped = useRef(false); // the person's own stop needs no message, one from elsewhere does
+
+  usePoll(async (live) => {
+    try {
+      const now = await reviewMergeStep(team, role);
+      if (live() && now) setDoing((was) => (was?.step === "merge" ? was : { ...now, checks: now.step === "checks" || !!was?.checks }));
+    } catch (e) {
+      if (isNotAvailableYet(e)) return false; // an older service: the question's own sheet stays until the merge ends
+    }
+  }, 1000, [team, role], committing);
+  const stop = async () => {
+    setStopping(true);
+    setStopProblem("");
+    stopped.current = true;
+    try {
+      await reviewMergeStop(team, role); // the merge itself then ends, and closes the sheet
+    } catch (e) {
+      stopped.current = false;
+      setStopping(false);
+      if (errorText(e).startsWith("Your edits are committed")) setDoing((was) => was && { ...was, step: "merge" });
+      else setStopProblem(errorText(e));
+    }
+  };
 
   const send = async (tip: string, force: boolean, edits?: string[]) => {
     const m = edits ? await reviewMerge(team, role, tip, force, edits) : await reviewMerge(team, role, tip, force);
@@ -123,16 +181,23 @@ export function useMerge({ team, role, base, off = false, onMerged, onAsked, onP
       await fn();
     } catch (e) {
       setAsk(null);
-      const card = commitFailure(errorText(e), role);
+      const end = stopped.current ? errorText(e).trim().match(STOPPED) : null;
+      const card = end ? end[1] && stoppedCard(end[1], role) : commitFailure(errorText(e), role);
       if (card) setFailed(card);
+      else if (end) return;
       else onProblem(e);
     } finally {
       setBusy(false);
     }
   };
   const commit = ({ files, tip, force }: Extract<Ask, { files: string[] }>) => act(async () => {
+    stopped.current = false;
+    setStopping(false);
+    setStopProblem("");
+    setDoing(null);
+    setCommitting(true);
     try {
-      await send(tip, force, files);
+      await send(tip, force, files).finally(() => setCommitting(false));
     } catch (e) {
       if (!errorText(e).startsWith("Your edits changed since.")) throw e;
       await look(tip, force, true);
@@ -149,18 +214,33 @@ export function useMerge({ team, role, base, off = false, onMerged, onAsked, onP
   // a question nobody read. So each question starts on "Not now", which ignores a key that is still held.
   const no = useRef<HTMLSpanElement>(null);
   useEffect(() => { if (ask && !busy) no.current?.querySelector("button")?.focus(); }, [ask, busy]);
+  const steady = useRef<HTMLSpanElement>(null);
+  const canStop = !!doing && doing.step !== "merge" && !stopping;
+  useEffect(() => { // the key that had the focus is gone or off: it stays in the sheet
+    const at = steady.current;
+    (canStop ? at?.querySelector("button") : at?.closest<HTMLElement>("[role=dialog]"))?.focus();
+  }, [canStop]);
   const held = (e: KeyboardEvent) => { if (e.repeat && e.key !== "Tab") e.preventDefault(); };
   const notNow = <span ref={no} className="merge-no"><TextAction disabled={busy} onKeyDown={held} onClick={close}>Not now</TextAction></span>;
+  const now = committing && doing && ask && "files" in ask ? steps(doing, ask.files, role, base) : null;
   const sheet = ask && ("clashes" in ask ? (
     <Sheet title={<>You and <code>{role}</code> changed the same lines</>} onClose={close}
       actions={<>{notNow}<Key kind="primary" disabled={busy} onClick={() => void resolve()}>Ask {role} to resolve it</Key></>}>
       <p>{clashText(ask.clashes, role)} Assieme can send <code>{role}</code> your version, so it can fit its work around yours. Your edits stay as they are, and you merge when it is done.</p>
+    </Sheet>
+  ) : now ? (
+    <Sheet title="Committing your edits" onClose={close}
+      actions={<span ref={steady} className="merge-no"><Key disabled={!canStop} onKeyDown={held} onClick={() => void stop()}>Stop, don’t merge</Key></span>}>
+      {now.rows}
+      <span key="said" className="sr-only" role="status">{now.said}</span>
+      {stopProblem && <p role="alert">{stopProblem}</p>}
     </Sheet>
   ) : (
     <Sheet title="Commit your edits before merging?" onClose={close}
       actions={<>{notNow}<Key kind="primary" disabled={busy || off} onClick={() => void commit(ask)}>Commit my edits and merge</Key></>}>
       {ask.again && <p>Your edits changed, so the list is new.</p>}
       <p>Your edits in {fileList(ask.files)} aren’t saved to git yet. Assieme can commit them{base && <> to <code>{base}</code></>} for you, then merge <code>{role}</code>’s work. Your files stay as they are. You can undo both steps until {undoUntil()}.</p>
+      <span key="said" className="sr-only" role="status" />
     </Sheet>
   ));
   return { merge: (tip: string, force: boolean) => act(() => look(tip, force, false)), sheet, busy, failed, clear: () => setFailed(null) };

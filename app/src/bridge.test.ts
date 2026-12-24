@@ -357,8 +357,10 @@ test("saving a folder names the files left out, or leaves all of them out", asyn
 test("the calls that commit, merge and undo wait as long as the service may take", async () => {
   invoke.mockResolvedValue({});
   const calls: [() => unknown, string, object, number | undefined][] = [
-    [() => bridge.reviewMerge("t", "r", "abc", false), "review.merge", { team: "t", role: "r", tip: "abc", force: false }, 930],
-    [() => bridge.reviewMerge("t", "r", "abc", true, ["a.py"]), "review.merge", { team: "t", role: "r", tip: "abc", force: true, commit_edits: ["a.py"] }, 930],
+    [() => bridge.reviewMerge("t", "r", "abc", false), "review.merge", { team: "t", role: "r", tip: "abc", force: false }, 5530],
+    [() => bridge.reviewMerge("t", "r", "abc", true, ["a.py"]), "review.merge", { team: "t", role: "r", tip: "abc", force: true, commit_edits: ["a.py"] }, 5530],
+    [() => bridge.reviewMergeStep("t", "r"), "review.merge_step", { team: "t", role: "r" }, undefined],
+    [() => bridge.reviewMergeStop("t", "r"), "review.merge_stop", { team: "t", role: "r" }, 30],
     [() => bridge.reviewResolve("t", "r"), "review.ask", { team: "t", role: "r", conflicts: true }, 90],
     [() => bridge.reviewResolve("t", "r", true), "review.ask", { team: "t", role: "r", conflicts: true, mine: true }, 90],
     [() => bridge.reviewCommitUnsaved("t", "r", "abc"), "review.commit_unsaved", { team: "t", role: "r", tip: "abc" }, 60],

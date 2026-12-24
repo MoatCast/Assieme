@@ -18,6 +18,7 @@ mod claim;
 mod edits;
 mod git;
 mod merge;
+mod steps;
 mod tests_run;
 mod views;
 use edits::*;
@@ -25,6 +26,7 @@ pub(crate) use edits::{Clash, carry, two_versions};
 use git::*;
 pub(crate) use git::{folder_edits, staged_refusal, status, tip, unfinished, untracked};
 use merge::*;
+use steps::*;
 pub use tests_run::test_command;
 use tests_run::*;
 use views::Heard;
@@ -98,6 +100,8 @@ struct State {
     undos: BTreeMap<String, Undo>,
     /// (project, "<base tip> <tests>") -> how the "already failing on main" check of those tests stands.
     claims: BTreeMap<(String, String), claim::Checked>,
+    /// (team, role) -> the merge that runs with the person's edits to commit first.
+    merging: BTreeMap<(String, String), Arc<Mutex<Now>>>,
     transcripts: BTreeMap<PathBuf, Heard>,
     /// The folder each Codex session works in, from its first line, which never changes.
     codex_folders: BTreeMap<PathBuf, String>,
@@ -886,6 +890,8 @@ impl Review {
             ("review.waiting", h(|r, _| Ok(json!(r.waiting())))),
             ("review.get", h(|r, p| r.get(&p.team, &p.role, p.retest, p.run_tests))),
             ("review.merge", h(|r, p| r.merge(&p.team, &p.role, &p.tip, p.force, &p.commit_edits))),
+            ("review.merge_step", h(|r, p| r.merge_step(&p.team, &p.role))),
+            ("review.merge_stop", h(|r, p| r.merge_stop(&p.team, &p.role))),
             ("review.folder_edits", h(|r, p| r.folder_edits(&p.team, &p.role))),
             ("review.conflicts", h(|r, p| r.conflict_view(&p.team, &p.role))),
             ("review.compare", h(|r, p| r.compare_view(&p.team, &p.role, &p.other))),

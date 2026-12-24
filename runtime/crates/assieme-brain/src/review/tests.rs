@@ -2445,7 +2445,7 @@ fn the_persons_edits_are_committed_and_other_staged_files_stay_staged() {
     std::fs::write(w.project.join("other"), "staged\n").unwrap();
     sh(&w.project, &["add", "other"]);
     let old = w.main();
-    let made = commit_edits(p(&w), &files, "Edits to README and config.py", TESTS_TIMEOUT).unwrap();
+    let made = commit_edits(p(&w), &files, "Edits to README and config.py", TESTS_TIMEOUT, &|| false).unwrap();
     assert_eq!((w.main(), sh(&w.project, &["rev-parse", "main^"])), (made, old));
     assert_eq!(sh(&w.project, &["diff", "--name-only", "main^", "main"]), "README\nconfig.py");
     assert_eq!(sh(&w.project, &["status", "--porcelain"]), "A  other");
@@ -2456,7 +2456,7 @@ fn a_failed_check_changes_no_file_index_or_branch() {
     let (w, files) = mine("failed-check");
     hook(&w, "pre-commit", "echo 'retry.py:3 unused import'; exit 1");
     let before = state(&w);
-    let e = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap_err();
+    let e = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT, &|| false).unwrap_err();
     assert!(e.check && e.said.contains("unused import") && e.changed.is_empty(), "{e:?}");
     assert_eq!(state(&w), before);
 }
@@ -2465,7 +2465,7 @@ fn a_failed_check_changes_no_file_index_or_branch() {
 fn a_check_that_rewrites_a_file_and_fails_is_named() {
     let (w, files) = mine("rewrites");
     hook(&w, "pre-commit", "echo formatted > README; exit 1");
-    let e = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap_err();
+    let e = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT, &|| false).unwrap_err();
     assert_eq!(e.changed, ["README"]);
     assert_eq!(read(&w, "README"), "formatted\n", "never overwritten again");
 }
@@ -2475,7 +2475,7 @@ fn a_check_that_rewrites_a_file_and_fails_is_named() {
 fn a_check_that_formats_and_adds_leaves_a_clean_folder() {
     let (w, files) = mine("formats");
     hook(&w, "pre-commit", "echo formatted > README; git add README");
-    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap();
+    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT, &|| false).unwrap();
     assert_eq!(sh(&w.project, &["show", "main:README"]), "formatted");
     assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
 
@@ -2485,7 +2485,7 @@ fn a_check_that_formats_and_adds_leaves_a_clean_folder() {
     sh(&w.project, &["add", "staged"]);
     std::fs::write(w.project.join("README"), "mine again\n").unwrap();
     hook(&w, "pre-commit", "echo built > made; git add made; echo built > staged; git add staged");
-    commit_edits(p(&w), &["README".into()], "m", TESTS_TIMEOUT).unwrap();
+    commit_edits(p(&w), &["README".into()], "m", TESTS_TIMEOUT, &|| false).unwrap();
     assert_eq!(sh(&w.project, &["status", "--porcelain", "--", "README", "made"]), "");
     assert_eq!(sh(&w.project, &["show", ":staged"]), "the person's", "what they staged is still there");
 }
@@ -2516,7 +2516,7 @@ fn a_commit_stopped_at_the_limit_leaves_no_lock() {
     let (w, files) = mine("limit");
     hook(&w, "pre-commit", "sleep 5");
     let before = state(&w);
-    let e = commit_edits(p(&w), &files, "m", Duration::from_secs(1)).unwrap_err();
+    let e = commit_edits(p(&w), &files, "m", Duration::from_secs(1), &|| false).unwrap_err();
     assert!(e.said.contains("took longer"), "{e:?}");
     assert_eq!(state(&w), before);
     let left = std::fs::read_dir(w.project.join(".git")).unwrap().flatten().map(|e| e.path());
@@ -2530,7 +2530,7 @@ fn a_lock_of_another_git_command_is_left_alone() {
     let (w, files) = mine("lock");
     let lock = w.project.join(".git/index.lock");
     std::fs::write(&lock, "").unwrap();
-    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap_err();
+    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT, &|| false).unwrap_err();
     assert!(lock.exists());
 }
 
@@ -2546,7 +2546,7 @@ fn a_commit_without_a_git_identity_is_made_by_assieme() {
     for key in ["user.name", "user.email"] {
         sh(&w.project, &["config", "--unset", key]);
     }
-    let made = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT);
+    let made = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT, &|| false);
     let kept = snapshot(p(&w), "main", &files, "kept");
     let by = sh(&w.project, &["log", "-1", "--format=%an", "main"]);
     unsafe {
@@ -2572,7 +2572,7 @@ fn a_commit_made_before_a_slow_post_commit_hook_is_stopped_counts() {
     let (w, files) = mine("slow-post");
     hook(&w, "post-commit", "sleep 5");
     let old = w.main();
-    let made = commit_edits(p(&w), &files, "m", Duration::from_secs(1)).unwrap();
+    let made = commit_edits(p(&w), &files, "m", Duration::from_secs(1), &|| false).unwrap();
     assert_eq!((w.main(), sh(&w.project, &["rev-parse", "main^"])), (made, old));
     assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
 }
@@ -2589,11 +2589,11 @@ fn a_renamed_a_deleted_and_an_untracked_file_are_committed() {
     assert_eq!(files, ["config.py", "gone", "new *.py", "settings.py"], "a renamed file under both its names");
     hook(&w, "pre-commit", "exit 1");
     let before = state(&w);
-    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap_err();
+    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT, &|| false).unwrap_err();
     assert_eq!(state(&w), before);
     assert!(before.2.contains("?? \"new *.py\""), "{}", before.2);
     std::fs::remove_file(w.project.join(".git/hooks/pre-commit")).unwrap();
-    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap();
+    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT, &|| false).unwrap();
     assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
     assert_eq!(sh(&w.project, &["ls-tree", "--name-only", "main"]), "README\nnew *.py\nsettings.py");
 }
@@ -2617,7 +2617,7 @@ fn a_check_finds_tools_on_the_login_path() {
     // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
     unsafe { std::env::set_var("SHELL", bin.join("shell")) };
     hook(&w, "pre-commit", "only-here && git diff --cached --name-only -- '*.py' | grep -q config.py");
-    let made = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT);
+    let made = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT, &|| false);
     let path = crate::setup::person_path();
     unsafe {
         match was {
@@ -4287,4 +4287,293 @@ fn a_project_opened_through_a_link_keeps_its_ignored_file() {
     let main = w.main();
     let e = w.review.merged("by-link", "dev", &w.tip(), true, &[]).err().map(|e| e.message);
     assert_eq!((e.as_deref(), w.main(), &*read(&w, ".env")), (Some(NOT_TAKEN), main, "KEY=mine\n"));
+}
+
+// --- the steps of a merge that commits the person's edits first (review/steps.rs) ------------------------------------
+
+/// Runs `then` while dev's work merges with `files` committed first, once `ready` is there; what the merge answered.
+fn while_merging(
+    w: &World,
+    files: &[String],
+    ready: impl Fn() -> bool,
+    then: impl FnOnce(),
+) -> Result<Value, ReviewError> {
+    std::thread::scope(|s| {
+        let merge = s.spawn(|| w.merge_with(files));
+        soon("the merge to get there", || ready() || merge.is_finished());
+        then();
+        merge.join().unwrap()
+    })
+}
+
+fn soon(what: &str, done: impl Fn() -> bool) {
+    let at = std::time::Instant::now();
+    while !done() {
+        assert!(at.elapsed() < Duration::from_secs(20), "waited too long for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn step(w: &World) -> Value {
+    w.review.merge_step(&w.team, "dev").unwrap()["step"].clone()
+}
+
+/// A hook that says it runs by writing its process id in `pids`, does `script`, and waits until `go` is there (a minute
+/// at most, so a failed test leaves none).
+fn waits(w: &World, script: &str) -> String {
+    let at = |f: &str| w._tmp.0.join(f).display().to_string();
+    format!(
+        "echo $$ >> '{}'\n{script}\ni=0; while [ ! -f '{}' ] && [ $i -lt 2000 ]; do i=$((i+1)); sleep 0.02; done",
+        at("pids"),
+        at("go")
+    )
+}
+
+fn runs(w: &World) -> bool {
+    w._tmp.0.join("pids").exists()
+}
+
+/// Every process the hooks wrote down has ended.
+fn none_left(w: &World) -> bool {
+    let pids = std::fs::read_to_string(w._tmp.0.join("pids")).unwrap();
+    // SAFETY: signal 0 sends none, it only asks whether the process is there
+    pids.split_whitespace().all(|p| unsafe { libc::kill(p.parse().unwrap(), 0) } != 0)
+}
+
+fn locks_left(w: &World) -> Vec<PathBuf> {
+    let git = std::fs::read_dir(w.project.join(".git")).unwrap().flatten().map(|e| e.path());
+    git.filter(|p| p.extension().is_some_and(|x| x == "lock")).collect()
+}
+
+#[test]
+fn a_merge_says_its_step_while_the_projects_checks_run() {
+    for name in ["pre-commit", "commit-msg"] {
+        let (w, files) = mine_and_work(&format!("step-{name}"));
+        hook(&w, name, &waits(&w, ""));
+        assert_eq!(w.review.merge_step(&w.team, "dev").unwrap(), Value::Null);
+        let merged = while_merging(
+            &w,
+            &files,
+            || runs(&w),
+            || {
+                assert_eq!(step(&w), "checks");
+                soon("a second", || w.review.merge_step(&w.team, "dev").unwrap()["seconds"] == 1);
+                assert_eq!(w.review.merge_step(&w.team, "other").unwrap(), Value::Null);
+                assert_eq!(w.review.merge_step("elsewhere", "dev").unwrap(), Value::Null);
+                std::fs::write(w._tmp.0.join("go"), "").unwrap();
+            },
+        );
+        assert_eq!(merged.unwrap()["committed"], json!(files));
+        assert_eq!(w.review.merge_step(&w.team, "dev").unwrap(), Value::Null, "over");
+    }
+}
+
+/// `checks` only with a hook that can check, and only until the commit is there. After it a stop is refused.
+#[test]
+fn a_merge_past_the_commit_goes_on() {
+    for (name, says) in [("prepare-commit-msg", "commit"), ("post-commit", "merge"), ("pre-merge-commit", "merge")] {
+        let (w, files) = mine_and_work(&format!("past-{name}"));
+        if name == "post-commit" {
+            hook(&w, "pre-commit", "exit 0");
+        }
+        hook(&w, name, &waits(&w, ""));
+        let merged = while_merging(
+            &w,
+            &files,
+            || runs(&w),
+            || {
+                assert_eq!(step(&w), says, "{name}");
+                if says == "merge" {
+                    let e = w.review.merge_stop(&w.team, "dev").unwrap_err();
+                    assert_eq!(e.message, "Your edits are committed, so the merge goes on.");
+                    assert_eq!(step(&w), says);
+                }
+                std::fs::write(w._tmp.0.join("go"), "").unwrap();
+            },
+        );
+        assert_eq!(merged.unwrap()["committed"], json!(files), "{name}");
+        assert_eq!(read(&w, "new.py"), "dev\n");
+    }
+}
+
+/// A stopped merge leaves the folder, the index, the branches and the agent's copy as they were, and no process.
+#[test]
+#[allow(clippy::type_complexity)]
+fn a_stop_ends_the_checks_and_leaves_everything_as_it_was() {
+    let mark = |w: &World| format!("echo $$ >> '{}'", w._tmp.0.join("pids").display());
+    let cases: [(&str, &dyn Fn(&World) -> String); 6] = [
+        // set the person's file aside and put it back on Ctrl+C, as pre-commit does with unstaged changes
+        ("puts back", &|w| {
+            let aside = w._tmp.0.join("aside").display().to_string();
+            waits(w, &format!("trap \"sleep 0.3; mv '{aside}' README; exit 1\" INT; mv README '{aside}'"))
+        }),
+        ("slow", &|w| waits(w, "")),
+        ("deaf", &|w| waits(w, "trap '' INT TERM HUP")),
+        ("child", &|w| waits(w, &format!("sh -c \"{}; sleep 60\" &", mark(w).replace('$', "\\$")))),
+        // a process group of its own, as `timeout` and a shell's job control make
+        ("group", &|w| {
+            waits(w, &format!("set -m\nsh -c \"trap '' INT; {}; sleep 60\" &", mark(w).replace('$', "\\$")))
+        }),
+        ("ends well", &|w| waits(w, "trap 'exit 0' INT")),
+    ];
+    for (name, script) in cases {
+        let (w, files) = mine_and_work(&format!("stop-{}", name.replace(' ', "-")));
+        std::fs::write(w.project.join("notes"), "untracked").unwrap();
+        std::fs::write(w.project.join("staged"), "staged").unwrap();
+        sh(&w.project, &["add", "staged"]);
+        let files: Vec<String> = [&files[..], &["staged".into()]].concat();
+        hook(&w, "pre-commit", &script(&w));
+        let all = |w: &World| (state(w), folder_bytes(&w.dev), w.tip());
+        let before = all(&w);
+        let children = if ["child", "group"].contains(&name) { 2 } else { 1 };
+        let pids = || std::fs::read_to_string(w._tmp.0.join("pids")).unwrap_or_default().lines().count();
+        let merged = while_merging(
+            &w,
+            &files,
+            || pids() == children,
+            || {
+                assert_eq!(w.review.merge_stop(&w.team, "dev").unwrap(), json!({"changed": []}), "{name}");
+                assert!(none_left(&w), "{name}: a process of the hook is still there");
+                assert_eq!((all(&w), locks_left(&w)), (before.clone(), vec![]), "{name}");
+            },
+        );
+        assert_eq!(merged.unwrap_err().message, "The merge was stopped before your edits were committed.", "{name}");
+        assert_eq!((all(&w), locks_left(&w)), (before, vec![]), "{name}");
+        assert_eq!(w.review.merge_step(&w.team, "dev").unwrap(), Value::Null, "{name}");
+        // and it can be merged again
+        hook(&w, "pre-commit", "exit 0");
+        assert_eq!(w.merge_with(&files).unwrap()["committed"], json!(files), "{name}");
+    }
+}
+
+/// What a check changed before the stop stays as it left it, and is named; the person's own version is kept in git.
+#[test]
+fn a_stop_names_the_files_a_check_had_changed() {
+    let (w, files) = mine_and_work("stop-changed");
+    hook(&w, "pre-commit", &waits(&w, "echo formatted > README"));
+    let main = w.main();
+    let merged = while_merging(
+        &w,
+        &files,
+        || runs(&w) && read(&w, "README") == "formatted\n",
+        || {
+            assert_eq!(w.review.merge_stop(&w.team, "dev").unwrap(), json!({"changed": ["README"]}));
+        },
+    );
+    let e = merged.unwrap_err().message;
+    assert_eq!(e, "The merge was stopped before your edits were committed. Changed: README.");
+    assert_eq!(
+        (read(&w, "README"), read(&w, "config.py"), w.main()),
+        ("formatted\n".into(), "mine too\n".into(), main)
+    );
+    let kept = sh(&w.project, &["for-each-ref", "--format=%(refname)", "refs/assieme/edits"]);
+    assert_eq!(sh(&w.project, &["show", &format!("{kept}:README")]), "mine");
+}
+
+/// A hook with a commit of its own: that commit is the project's and stays; the person's edits stay uncommitted.
+#[test]
+fn a_stop_after_a_hooks_own_commit_keeps_the_edits() {
+    let (w, files) = mine_and_work("stop-own");
+    let own = "git update-ref refs/heads/main $(git commit-tree HEAD^{tree} -p HEAD -m hook)";
+    hook(&w, "pre-commit", &waits(&w, own));
+    let was = w.main();
+    let merged = while_merging(
+        &w,
+        &files,
+        || runs(&w) && w.main() != was,
+        || {
+            assert_eq!(step(&w), "checks", "the hook's commit is not the person's");
+            w.review.merge_stop(&w.team, "dev").unwrap();
+        },
+    );
+    assert!(merged.is_err());
+    assert_eq!((read(&w, "README"), read(&w, "config.py")), ("mine\n".into(), "mine too\n".into()));
+    assert_eq!(sh(&w.project, &["log", "--format=%s", &format!("{was}..main")]), "hook");
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "M README\n M config.py");
+    assert_eq!(locks_left(&w), Vec::<PathBuf>::new());
+}
+
+/// Two agents: a stop ends the merge of the one it names, also one that still waits for the other's to end.
+#[test]
+fn a_stop_never_touches_another_agents_merge() {
+    let (w, files) = mine_and_work("stop-other");
+    let other = w.project.join(".assieme/worktrees/other");
+    let branch = format!("assieme/{}/other", w.team);
+    sh(&w.project, &["worktree", "add", "-q", "-b", &branch, other.to_str().unwrap()]);
+    commit(&other, "other.py", "other\n");
+    let tip = sh(&w.project, &["rev-parse", &branch]);
+    lock(&w.review.state).tests.insert((p(&w).to_string(), tip.clone()), json!({"state": "good"}));
+    hook(&w, "pre-commit", &waits(&w, ""));
+    let merged = while_merging(
+        &w,
+        &files,
+        || runs(&w),
+        || {
+            std::thread::scope(|s| {
+                let second = s.spawn(|| w.review.merged(&w.team, "other", &tip, false, &files));
+                soon("the second merge", || !w.review.merge_step(&w.team, "other").unwrap().is_null());
+                assert_eq!(w.review.merge_step(&w.team, "other").unwrap()["step"], Value::Null, "it has not begun");
+                let at = std::time::Instant::now();
+                assert_eq!(w.review.merge_stop(&w.team, "other").unwrap(), json!({"changed": []}));
+                assert!(at.elapsed() < Duration::from_secs(2));
+                assert_eq!(step(&w), "checks", "dev's goes on");
+                std::fs::write(w._tmp.0.join("go"), "").unwrap();
+                let e = second.join().unwrap().unwrap_err();
+                assert_eq!(e.message, "The merge was stopped before your edits were committed.");
+            });
+        },
+    );
+    assert_eq!(merged.unwrap()["committed"], json!(files));
+    assert_eq!((read(&w, "new.py"), read(&w, "other.py")), ("dev\n".into(), String::new()));
+}
+
+#[test]
+fn a_merge_that_ended_leaves_no_step_and_a_second_one_waits_its_turn() {
+    let (w, files) = mine_and_work("steps-end");
+    let gone =
+        || (w.review.merge_step(&w.team, "dev").unwrap(), w.review.merge_stop(&w.team, "dev").unwrap_err().message);
+    let none = (Value::Null, "No merge of dev is waiting for your project's checks.".to_string());
+    assert_eq!(gone(), none);
+    w.merge_with(&["README".into()]).unwrap_err(); // refused: another list
+    assert_eq!(gone(), none);
+    hook(&w, "pre-commit", "exit 1");
+    w.merge_with(&files).unwrap_err();
+    assert_eq!(gone(), none);
+    // a crash
+    let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _step = w.review.begin_steps(&w.team, "dev").unwrap();
+        assert_eq!(w.review.merge_step(&w.team, "dev").unwrap()["step"], Value::Null);
+        panic!("crash");
+    }));
+    assert!(crashed.is_err());
+    assert_eq!(gone(), none);
+    // the same merge twice: a stop must not leave the second one to go on
+    hook(&w, "pre-commit", &waits(&w, ""));
+    let merged = while_merging(
+        &w,
+        &files,
+        || runs(&w),
+        || {
+            let e = w.merge_with(&files).unwrap_err();
+            assert_eq!(e.message, "Assieme is already merging dev's work.");
+            assert_eq!(step(&w), "checks");
+            w.review.merge_stop(&w.team, "dev").unwrap();
+        },
+    );
+    assert!(merged.is_err());
+    // without the person's edits there is no step to show
+    sh(&w.project, &["checkout", "-q", "--", "."]);
+    std::fs::remove_file(w.project.join(".git/hooks/pre-commit")).unwrap();
+    std::fs::remove_file(w._tmp.0.join("pids")).unwrap();
+    hook(&w, "pre-merge-commit", &waits(&w, ""));
+    let merged = while_merging(
+        &w,
+        &[],
+        || runs(&w),
+        || {
+            assert_eq!(gone(), none);
+            std::fs::write(w._tmp.0.join("go"), "").unwrap();
+        },
+    );
+    assert!(merged.is_ok(), "{merged:?}");
 }

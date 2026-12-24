@@ -781,10 +781,17 @@ export type DiscardResult = { role: string; problem: string | null; unsaved?: st
 export const reviewWaiting = () => call<ReviewWaiting[]>("review.waiting");
 /** `retest` tries a failed or impossible test run again; the screen asks for it when it opens. */
 export const reviewGet = (team: string, role: string, retest = false) => call<ReviewData>("review.get", { team, role, retest, run_tests: true }, 60);
-/** `commitEdits`: exactly the files `reviewFolderEdits` lists, committed on the base before the merge. The project's own
- *  commit checks run then, so it may take 15 minutes. Without them a merge that finds edits is refused. */
+/** `commitEdits`: exactly the files `reviewFolderEdits` lists, committed on the base before the merge. Without
+ *  them a merge that finds edits is refused. The project's own checks may take 15 minutes for the commit and again for the
+ *  merge, after another agent's merge that takes as long: this waits a little longer than the service does. */
 export const reviewMerge = (team: string, role: string, tip: string, force: boolean, commitEdits?: string[]) =>
-  call<MergeResult>("review.merge", { team, role, tip, force, ...(commitEdits ? { commit_edits: commitEdits } : {}) }, 930);
+  call<MergeResult>("review.merge", { team, role, tip, force, ...(commitEdits ? { commit_edits: commitEdits } : {}) }, 5530);
+/** Where a merge with `commitEdits` is, and for how many seconds: `checks` only in a project with commit hooks, `merge`
+ *  once the edits are committed, no step while another merge runs first. Null when none runs. */
+export type MergeStep = { step: "checks" | "commit" | "merge" | null; seconds: number };
+export const reviewMergeStep = (team: string, role: string) => call<MergeStep | null>("review.merge_step", { team, role });
+/** Ends that merge before the edits are committed; refused after. `changed`: the files a check had changed by then. */
+export const reviewMergeStop = (team: string, role: string) => call<{ changed: string[] }>("review.merge_stop", { team, role }, 30);
 export const reviewUndo = (id: string) => call<{ role: string; base: string } & UndoEdits>("review.undo", { id }, 60);
 export const reviewDiscard = (team: string, role: string, tip: string) =>
   call<DiscardResult>("review.discard", { team, role, tip }, 60);
