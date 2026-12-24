@@ -6,7 +6,7 @@ import { assignMusicians } from "./band";
 import {
   bringOverFind, containerOpen, fieldOf, folderSave, herdrFind, installTools, openLink, pickFolder, pickScript,
   setTeamDefaults, startTeam, toolsFind, toolsSuggest, usageToday,
-  type AgentKind, type Preset, type RoleDraft, type Settings, type Suggestion, type TeamDefaults, type TeamDraft, type ToolItem,
+  type AgentKind, type Limit, type Preset, type RoleDraft, type Settings, type Suggestion, type TeamDefaults, type TeamDraft, type ToolItem,
   type UsageToday, type WaitFor,
 } from "./bridge";
 import BriefEditor, { guessKind } from "./BriefEditor";
@@ -15,11 +15,10 @@ import EditAgents, { agentLabel, GROUP_FROM, type Imported } from "./EditAgents"
 import { useFolderSetup } from "./FolderSetup";
 import HelpMeChoose from "./HelpMeChoose";
 import InstallSheet from "./InstallSheet";
-import { AGENT_KINDS, canContain, kindName } from "./kinds";
+import { AGENT_KINDS, canContain, isFullKind, kindName } from "./kinds";
 import { clearDraft, loadDraft, saveDraft, type Saved } from "./newTeamDraft";
 import { useContainers, useDraftEdit, useNewTeamOptions, useProjectCheck } from "./newTeamHooks";
-import { type Describe, type Later, type TeamChange, folderMovesOn, folderUsable, keptWhen, laterLine, removeRole, restoreRole, type Removed, sizeLine, teamSummary, teamTitle, withDefaults } from "./newTeamSteps";
-import Musician from "./Musician";
+import { type Describe, type Later, type TeamChange, code, folderMovesOn, folderUsable, keptWhen, laterLine, planLine, removeRole, restoreRole, type Removed, sizeLine, teamTitle, withDefaults } from "./newTeamSteps";
 import Offline from "./Offline";
 import PermissionsEditor, { defaultLevel } from "./PermissionsEditor";
 import ProjectStep, { base } from "./ProjectStep";
@@ -29,7 +28,7 @@ import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
 import TeamRules, { changeable, rulesOn } from "./TeamRules";
 import ToolPicker from "./ToolPicker";
-import { PLAIN_TEXT, Dropdown, InlineNote, Key, Sheet, TextAction, TextField } from "./ui";
+import { PLAIN_TEXT, Dropdown, InlineNote, Key, Sheet, TextAction, TextField, withCode } from "./ui";
 import Details, { splitDetail } from "./Details";
 import { useSetupStatus } from "./useSetupStatus";
 import "./NewTeam.css";
@@ -51,7 +50,7 @@ export function badName(roles: RoleDraft[]): number {
   return roles.findIndex((r, i) => !NAME.test(r.name) || roles.findIndex((x) => x.name === r.name) !== i);
 }
 
-/** New team, the second half of Paper "Setup flow": Task (4) → Team and start (5), with Other teams (5e), Team rules
+/** New team, the second half of Paper "Setup flow": Task (4) → Team and start (5), with Choose a different team (5e), Team rules
  *  (5f), Bring your team over (3, 6) and the draft dialogs (8a, 8b). It owns the form and the start.
  *  clis: null until the service has said which are installed. onBack: where Task's Back goes (the Ready check, when
  *  the first-run pages open it); without it Task has no Back. */
@@ -65,12 +64,14 @@ export const freeName = (kind: string, roles: Pick<RoleDraft, "name">[]) => {
 
 const lastIn = <T extends Preset & { project?: string }>(l: T | null, folder: string) => (l && l.project === folder ? l : null);
 
-export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted, onAddAgent, onDailyLimit, settingsOpen }: {
+export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000, recheckMs = 3000, onClose, onStarted, onAddAgent, onDailyLimit, limits, settingsOpen }: {
   /** on: the machine it opens on, from Connect a machine; null: this Mac. */
   clis: Clis | null; draft?: TeamDraft | null; on?: string | null; onBack?: () => void; retryMs?: number; recheckMs?: number;
   onClose: () => void; onStarted?: (team: string) => void;
   /** Settings › daily limit, for Team and start's "Change" (Paper 5, 5h); without it the footer leaves the link off. */
   onDailyLimit?: () => void;
+  /** This Mac's plan limits by agent kind, for the footer. */
+  limits?: Record<string, Limit>;
   /** Settings lies over New team: the daily limit is read again once it closes. */
   settingsOpen?: boolean;
   /** The project already has a running team: add an agent to it instead (New team closes). */
@@ -541,12 +542,11 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   else {
     const where = machine ?? "This Mac";
     const tool = imported?.tool ?? "herdr";
-    const taskLine = imported
-      ? <p className="team-task">{`${agentsCount(roles.length)} from the ${tool} workspace ${imported.label ?? name}, in `}<code>{name}</code>
-          {` on ${where}. Each agent keeps its job. Check the settings, then start.`}</p>
-      : <p className="team-task">{task.trim().replace(/\.$/, "") || "No task"}, in <code>{name}</code> on {where}.{"  "}
-          <TextAction onClick={() => setPage("task")}>Edit task</TextAction>{"     "}
-          <TextAction onClick={() => setPage("task")}>Change project</TextAction></p>;
+    const taskLine = (
+      <p className="team-task">{task.trim().replace(/\.$/, "") || "No task"}, in <code>{name}</code> on {where}.{"  "}
+        <TextAction onClick={() => setPage("task")}>Edit task</TextAction>
+        {!imported && <>{"     "}<TextAction onClick={() => setPage("task")}>Change project</TextAction></>}</p>
+    );
     const keepName = () => { if (renaming === null) return; setTeamName(renaming.trim()); setRenaming(null); setRenameError(""); touched(); };
     const title = (
       <div className="team-title">
@@ -560,6 +560,11 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
         {renaming === null && <TextAction size="sm" onClick={() => setRenaming(teamName)}>Rename team</TextAction>}
       </div>
     );
+    // Named once, here: the agents whose coding agent Assieme can't watch.
+    const blind = roles.filter((r) => !isFullKind(r.agent));
+    const blindKinds = [...new Set(blind.map((r) => kindName(r.agent)))];
+    const stalled = !blind.length ? "Assieme gets a stalled agent going again and lists each fix in Activity."
+      : `Assieme gets a stalled agent going again, except ${andList(blind.map((r) => code(r.name)))}: it can’t tell when ${andList(blindKinds)} ${blindKinds.length === 1 ? "is" : "are"} stuck.`;
     // 24 = the rules on plus the basics; 14 = the rules that can change.
     const side = practices && (
       <aside className="team-side" aria-label="What Assieme does for this team">
@@ -567,34 +572,41 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
         <div className="team-side-part"><b>Before they start</b>
           <span>{`Each agent follows ${rulesOn(practices, practiceOn) + practices.basics.length} team rules, ${changeable(practices)} of which you can change. `}
             <TextAction size="sm" onClick={openRules}>See team rules</TextAction></span></div>
-        <div className="team-side-part"><b>While they work</b><span>Assieme gets a stalled agent going again and lists each fix in Activity.</span></div>
+        <div className="team-side-part"><b>While they work</b><span>{withCode(stalled)}</span></div>
         <div className="team-side-part"><b>Always</b><span>Each agent works in its own copy. Only you merge, and pushing is blocked.</span></div>
       </aside>
     );
     const blocked = !!imported?.running;
-    // The footer (Paper 5, 5d, 5g, 5h): the daily limit, then who starts later; or the one reason Start is off.
+    // The footer (Paper 5, 5d, 5g, 5h): the plans, the daily limit, then who starts later; or the one reason Start is off.
     const change = (label: string) => onDailyLimit && <TextAction onClick={onDailyLimit}>{label}</TextAction>;
-    const limit = usage?.limit != null && <span>{`Daily limit: ${tokens(usage.limit)} tokens. `}{change("Change")}</span>;
+    const today = machine === null ? usage : null; // another machine has its own plans and limit
+    const limit = today && (today.limit != null
+      ? <span>{`The team pauses until midnight if it uses ${tokens(today.limit)} tokens today. `}{change("Change")}</span>
+      : <span>No daily limit. {change("Set a limit…")}</span>);
+    const plan = machine === null ? planLine(roles, limits ?? {}) : null;
+    // One plan and the limit share a line; two plans need a line of their own.
+    const spend: ReactNode[] = plan && limit && !plan.includes("left. ") ? [<>{withCode(plan)} {limit}</>] : [plan && withCode(plan), limit];
     const needNet = [...new Set(roles.map((r) => kindName(r.agent)))];
     const signins = [...new Set(roles.map((r) => waitFor(r)).flatMap((w) => (w?.kind === "signin" ? [w.agent] : [])))];
     const offlineNow = machine === null && !online;
-    const reached = !!usage?.reached;
+    const reached = !!today?.reached;
     const signinOnly = !startCount && signins.length === 1 && later.every((l) => waitFor(roles.find((r) => r.name === l.name)!)?.kind === "signin");
-    const linked = unlinked.length ? `Until Antigravity is connected, ${andList(unlinked.map((r) => r.name))} ${unlinked.length === 1 ? "runs" : "run"} without team tools.` : "";
-    const lines: ReactNode[] = blocked ? [limit, `Once the team stops in ${tool}, you can start its ${agentsCount(roles.length)} here.`]
+    const linked = unlinked.length ? `Until Antigravity is connected, ${andList(unlinked.map((r) => code(r.name)))} ${unlinked.length === 1 ? "runs" : "run"} without team tools.` : "";
+    const rest = [laterLine(later), linked, sizeLine(roles.length, GROUP_FROM)].filter(Boolean).join(" ");
+    const lines: ReactNode[] = blocked ? [...spend, `Once the team stops in ${tool}, you can start its ${agentsCount(roles.length)} here.`]
       : offlineNow ? [<span className="warn">This Mac is offline.</span>,
           `${andList(needNet)} need${needNet.length === 1 ? "s" : ""} the internet. Start turns on again when the connection is back.`]
-      : reached ? [<span className="warn">{`Daily limit reached: ${tokens(usage!.used)} of ${tokens(usage!.limit ?? usage!.used)} tokens used today.`}</span>,
+      : reached ? [<span className="warn">{`Daily limit reached: ${tokens(today!.used)} of ${tokens(today!.limit ?? today!.used)} tokens used today.`}</span>,
           <span>{"Agents can start after midnight, or once you raise the limit. "}{change("Change limit…")}</span>]
       : signinOnly ? [<span className="warn">{`${kindName(signins[0])} isn’t signed in on this Mac.`}</span>,
-          <span>{"Sign in to start these agents. "}<TextAction onClick={() => setInstalling({ agent: signins[0], start: "signin" })}>Sign in…</TextAction></span>]
-      : [limit, [laterLine(later), linked, sizeLine(roles.length, GROUP_FROM)].filter(Boolean).join(" ")];
+          <span>{"Sign in to start these agents. "}<TextAction onClick={() => setInstalling({ agent: signins[0], start: "signin" })}>Sign in</TextAction></span>]
+      : [...spend, rest && withCode(rest)];
     const startOn = !blocked && !offlineNow && !reached && startCount > 0 && !pending && !changing;
     enter.current = startOn && page === "team" ? () => void start() : null;
     const footer = <>
       <span className="setup-foot-note">{lines.filter(Boolean).map((l, i) => <span key={i}>{l}</span>)}</span>
       <span className="setup-foot-keys" ref={startKey}>
-        <Key onClick={() => setPage("other")}>Other teams</Key>
+        <Key onClick={() => setPage("other")}>Choose a different team</Key>
         <Key kind="primary" disabled={!startOn} onClick={() => void start()}>
           {pending ? "Starting…" : `Start ${agentsCount(blocked ? roles.length : startCount)}`}</Key>
       </span>
@@ -633,78 +645,54 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       return null;
     };
     const notes = Object.fromEntries(roles.map((r, i) => [r.name, noteOf(r, i)]));
-    const lead = roles.find((r) => !r.parent)?.name ?? roles[0]?.name;
     body = (
       <SetupPage stage={stage} position={imported ? "Bring your team over" : onBack ? "4 of 4 · Team" : undefined}
         onBack={() => setPage("task")} onCancel={cancel} footer={footer}>
         <div className={`team-body${roles.length >= GROUP_FROM && !report ? " fit" : ""}`}>
-          {blocked ? (
-            <div className="team-main">
-              <div className="team-head">
-                {title}
-                <p className="team-task">{task.trim() || "No task"}</p>
-                <p className="team-why">{`${agentsCount(roles.length)} ${roles.length === 1 ? "is" : "are"} ready to bring over after you stop the team in ${tool}.`}</p>
-              </div>
-              <div className="team-roster">
-                <span className="roster-band">{roles.map((r, i) => <Musician key={r.name} instrument={seats[i].musician} state="idle" role={r.name} noDot />)}</span>
-                <span>{teamSummary(roles)}</span>
-              </div>
-              <div className="warn-note box" role="alert">
-                <span>{imported!.from === "herdr"
-                  ? <><code>{imported!.running}</code>{` is still running in ${tool}. Stop it there; Start stays off until it has stopped.`}</> : imported!.running}</span>
-                <Key size="sm" onClick={() => void checkAgain()}>Check again</Key>
-              </div>
-              <div className="team-carries">
-                <p><b>Carries over:</b>{` each agent keeps its name and works in its own copy.`}{task.trim() &&
-                  (imported!.from === "herdr" ? ` The task comes from ${lead}’s first message, “${task.trim()}”.` : ` The task is “${task.trim()}”.`)}</p>
-                {imported!.from === "herdr"
-                  ? <p><b>Doesn’t carry over:</b>{` environment variables and per-agent settings from ${tool}. `}
-                      {!!imported!.notes?.length && <Details text={imported!.notes.map((n) => n.text).join("\n")} />}</p>
-                  : !!imported!.notes?.length && <p><b>Doesn’t carry over:</b>{` ${imported!.notes.map((n) => n.text).join(" ")}`}</p>}
-              </div>
+          <div className={`team-main${report ? " changed" : ""}`}>
+            <div className="team-head">
+              {title}
+              {taskLine}
+              {!report && !removed && (why || WHY[chosen]) && <p className="team-why">{`Why this team: ${lowerFirst(why || WHY[chosen])} Click any setting to change it.`}</p>}
             </div>
-          ) : (
-            <div className={`team-main${report ? " changed" : ""}`}>
-              <div className="team-head">
-                {title}
-                {taskLine}
-                {!report && !removed && <p className="team-why">{`${why || WHY[chosen] ? `Why this team: ${lowerFirst(why || WHY[chosen])} ` : ""}Click any setting to change it.`}</p>}
-              </div>
-              {/* The answer replaces every agent, so none can be changed while it is on its way. */}
-              <div inert={changing} style={{ display: "contents" }}>
-                <EditAgents roles={roles} seats={seats} installed={have ?? {}} models={models} kinds={kinds} tools={tools} listKey={listKey}
-                  changed={report?.changed ?? []} notes={notes} roleErrors={roleErrors} foot={foot} first={!last}
-                  onEdit={edit} onAdd={add} onMore={setMoreOf} onInstall={(k) => setInstalling({ agent: k, start: "install" })}
-                  onRules={setRulesOf} onToolPicker={setToolsOf} onDefaults={saveDefaults} />
-              </div>
-              <div className="own-words">
-                <input {...PLAIN_TEXT} aria-label="Change the team in your own words" value={words} disabled={changing}
-                  placeholder="Change the team in your own words, for example “add a tester”"
-                  onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), void changeTeam())} />
-                {changing ? <span className="own-words-hint">{`${editor?.[1] ?? asker} is changing the team…`}</span> : <>
-                  <span className="own-words-hint">with</span>
-                  {editors.length > 1
-                    ? <Dropdown size="inline" label="Changes made by" value={editor![0]} options={editors.map(([value, label]) => ({ value, label }))} onChange={edits.pickEditor} />
-                    : <span className="own-words-hint">{editor?.[1] ?? asker}</span>}
-                  <span className="own-words-hint">{"  Return ↵"}</span></>}
-              </div>
-              {changeError && <p ref={intoView} className="row-error" role="alert">{changeError}</p>}
-              {report && <ChangeList by={report.by} changes={report.changes} busy={changing} onUndo={edits.undoChange} />}
-              {removed && (
-                <div className="change-list"><div className="change-head">
-                  <b role="status">You removed <code>{removed.role.name}</code></b>
-                  {/* The panel it was removed from is gone: focus goes to the way back. */}
-                  <Key size="xs" autoFocus disabled={changing} onClick={putBack}>Undo</Key>
-                </div></div>
-              )}
-              {startError && <div className="row-error" role="alert">{startError} <Details text={startDetail} /></div>}
-              {dirtyCopy && (
-                <div className="row-error-keys">
-                  <Key size="sm" disabled={changing} onClick={() => void saveDirtyCopy()}>Save them for review and start</Key>
-                </div>
-              )}
+            {/* Only Start waits for the other tool: the team can be changed meanwhile (Paper "5 blocked"). */}
+            {blocked && say("needs", { beside: true,
+              text: imported.from === "herdr" ? `${code(imported.running!)} is still running in ${tool}. Stop it there; Start stays off until it has stopped.` : imported.running!,
+              actions: <Key size="sm" onClick={() => void checkAgain()}>Check again</Key> })}
+            {/* The answer replaces every agent, so none can be changed while it is on its way. */}
+            <div inert={changing} style={{ display: "contents" }}>
+              <EditAgents roles={roles} seats={seats} installed={have ?? {}} models={models} kinds={kinds} tools={tools} listKey={listKey}
+                changed={report?.changed ?? []} notes={notes} roleErrors={roleErrors} foot={foot} first={!last}
+                onEdit={edit} onAdd={add} onMore={setMoreOf} onInstall={(k) => setInstalling({ agent: k, start: "install" })}
+                onRules={setRulesOf} onToolPicker={setToolsOf} onDefaults={saveDefaults} />
             </div>
-          )}
+            <div className="own-words">
+              <input {...PLAIN_TEXT} aria-label="Change the team in your own words" value={words} disabled={changing}
+                placeholder="Change the team in your own words, for example “add a tester”"
+                onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), void changeTeam())} />
+              {changing ? <span className="own-words-hint">{`${editor?.[1] ?? asker} is changing the team…`}</span> : <>
+                <span className="own-words-hint">with</span>
+                {editors.length > 1
+                  ? <Dropdown size="inline" label="Changes made by" value={editor![0]} options={editors.map(([value, label]) => ({ value, label }))} onChange={edits.pickEditor} />
+                  : <span className="own-words-hint">{editor?.[1] ?? asker}</span>}
+                <span className="own-words-hint">{"  Return ↵"}</span></>}
+            </div>
+            {changeError && <p ref={intoView} className="row-error" role="alert">{changeError}</p>}
+            {report && <ChangeList by={report.by} changes={report.changes} busy={changing} onUndo={edits.undoChange} />}
+            {removed && (
+              <div className="change-list"><div className="change-head">
+                <b role="status">You removed <code>{removed.role.name}</code></b>
+                {/* The panel it was removed from is gone: focus goes to the way back. */}
+                <Key size="xs" autoFocus disabled={changing} onClick={putBack}>Undo</Key>
+              </div></div>
+            )}
+            {startError && <div className="row-error" role="alert">{startError} <Details text={startDetail} /></div>}
+            {dirtyCopy && (
+              <div className="row-error-keys">
+                <Key size="sm" disabled={changing} onClick={() => void saveDirtyCopy()}>Save them for review and start</Key>
+              </div>
+            )}
+          </div>
           {side}
         </div>
       </SetupPage>
@@ -717,7 +705,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       {kept && asking && loaded && (
         <Sheet title={<>Continue setting up <code>{base(kept.project)}</code>?</>} onClose={() => setAsking(false)}
           actions={<><Key onClick={discardKept}>Discard and start over</Key><Key kind="primary" onClick={resume}>Continue</Key></>}>
-          <p>{`You started this team ${keptWhen(kept.savedAt)}. Your task and team are kept${kept.task ? `: “${kept.task}”` : ""}.`}</p>
+          <p>{`You began setting up this team ${keptWhen(kept.savedAt)}. Your task and team are kept${kept.task ? `: “${kept.task}”` : ""}.`}</p>
         </Sheet>
       )}
       {leaving && <KeepDraft name={name} onDiscard={() => { if (!kept) clearDraft(); onClose(); }} onStay={() => setLeaving(false)}
@@ -760,7 +748,7 @@ function ChangeList({ by, changes, busy, onUndo }: { by: string; changes: TeamCh
     <section className="change-list" aria-label="What changed">
       <div className="change-head">
         <b>{changes.length ? `${by} made ${changes.length === 1 ? "1 change" : `${changes.length} changes`}` : "The team is the same"}</b>
-        <Key size="sm" disabled={busy} onClick={onUndo}>Undo</Key>
+        <Key size="xs" disabled={busy} onClick={onUndo}>Undo</Key>
       </div>
       {changes.map((c, i) => (
         <div className="change-row" key={i}>
@@ -768,7 +756,7 @@ function ChangeList({ by, changes, busy, onUndo }: { by: string; changes: TeamCh
           <div className="change-text">
             <span><code>{c.name}</code>{c.tag === "Changed" ? `’s ${c.what}` : `, ${c.what}`}</span>
             <span className="change-detail">
-              {c.from && c.to ? <><s>{c.from}</s>{" → "}<span className="now">{c.to}</span></> : c.from ? <s>{c.from}</s> : c.to}
+              {c.from && c.to ? <>{c.from}{" → "}<span className="now">{c.to}</span></> : c.from ? <s>{c.from}</s> : c.to}
             </span>
           </div>
         </div>

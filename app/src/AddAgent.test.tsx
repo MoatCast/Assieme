@@ -58,6 +58,14 @@ test("installed agents can be chosen; the others offer Install…", async () => 
     expect(screen.getByRole("menuitem", { name: new RegExp(`${name}.*Install…`) })).toBeInTheDocument();
 });
 
+test("a coding agent Assieme can't watch says so under its field", async () => {
+  await open({ claude: true, gemini: true });
+  expect(screen.queryByText(/can’t tell when/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /Gemini CLI/ }));
+  screen.getByText("Assieme can’t tell when Gemini CLI is stuck.");
+});
+
 test("a container agent says what it sees, and Add waits for the container", async () => {
   b.containerStatus.mockResolvedValue({ tool: "docker", running: false, image_ready: false });
   await open({ claude: true, codex: true, gemini: true });

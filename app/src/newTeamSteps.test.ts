@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { RoleDraft } from "./bridge";
-import { editReport, folderMovesOn, keptWhen, laterLine, sizeLine, teamTitle, withDefaults, presetNote, removeRole, restoreRole, teamSummary } from "./newTeamSteps";
+import { editReport, folderMovesOn, keptWhen, laterLine, planLine, sizeLine, teamTitle, withDefaults, presetNote, removeRole, restoreRole, teamSummary } from "./newTeamSteps";
 
 const role = (name: string) => ({ name, agent: "claude", job: "", checkout: "branch", parent: null, brief: "" }) as RoleDraft;
 
@@ -51,10 +51,27 @@ test("teamTitle names the team as Paper does", () => {
 
 test("laterLine says who starts later, one sentence per condition (Paper 5b, 5d)", () => {
   expect(laterLine([])).toBe("");
-  expect(laterLine([{ name: "reviewer", once: "Codex is signed in" }])).toBe("Once Codex is signed in, reviewer starts by itself.");
+  expect(laterLine([{ name: "reviewer", once: "Codex is signed in" }])).toBe("Once Codex is signed in, `reviewer` starts by itself.");
   expect(laterLine([{ name: "reviewer", once: "Docker Desktop is installed" }, { name: "tester", once: "Docker Desktop is installed" },
     { name: "builder-2", once: "Codex is signed in" }]))
-    .toBe("Once Docker Desktop is installed, reviewer and tester start by themselves. Once Codex is signed in, builder-2 starts by itself.");
+    .toBe("Once Docker Desktop is installed, `reviewer` and `tester` start by themselves. Once Codex is signed in, `builder-2` starts by itself.");
+});
+
+test("planLine says how much of each plan is left, and whose agents use the second one (Paper 5, 5b, 5g)", () => {
+  const a = (name: string, agent = "claude") => ({ ...role(name), agent, kind: name.replace(/-\d+$/, "") }) as RoleDraft;
+  const used = (n: number | null) => ({ used: n, reached: false, resets_at: null });
+  const both = { claude: used(40), codex: used(20) };
+  const pair = [a("builder"), a("reviewer", "codex")];
+  expect(planLine([a("builder"), a("reviewer")], both)).toBe("Claude plan: 60% left.");
+  expect(planLine(pair, both)).toBe("Claude plan: 60% left. ChatGPT plan, for the reviewer: 80% left.");
+  expect(planLine([a("builder-1"), a("builder-2"), a("builder-3", "codex"), a("reviewer-1", "codex"), a("reviewer-2"), a("reviewer-3", "codex")], both))
+    .toBe("Claude plan: 60% left. ChatGPT plan, for `builder-3` and two reviewers: 80% left.");
+  expect(planLine([a("builder"), { ...a("docs", "codex"), kind: null }], both)).toBe("Claude plan: 60% left. ChatGPT plan, for `docs`: 80% left.");
+  expect(planLine([a("builder", "codex"), a("reviewer", "codex")], both)).toBe("ChatGPT plan: 80% left.");
+  expect(planLine(pair, { claude: used(40) })).toBe("Claude plan: 60% left."); // no reading: no sentence
+  expect(planLine(pair, { claude: used(null), codex: used(20) })).toBe("ChatGPT plan, for the reviewer: 80% left.");
+  expect(planLine(pair, { claude: used(103.2), codex: used(19.6) })).toBe("Claude plan: 0% left. ChatGPT plan, for the reviewer: 80% left.");
+  expect(planLine(pair, {})).toBeNull();
 });
 
 test("sizeLine warns only from the grouped size up (Paper 5g)", () => {

@@ -51,6 +51,8 @@ async function open(extra: Partial<Parameters<typeof NewTeam>[0]> = {}) {
   await flush();
   return { onClose, onStarted };
 }
+const footText = () => document.querySelector(".setup-foot-note")!.textContent;
+const sideText = () => screen.getByLabelText("What Assieme does for this team").textContent;
 /** The agent's own row on Team and start, as text (its names are in code font, so they are elements of their own). */
 const rowOf = (agent: string) => button(`More for ${agent}`).parentElement!.textContent;
 async function toTeam(task = "Add rate limiting") {
@@ -267,7 +269,7 @@ test("an agent that runs in a container without Docker Desktop waits: it goes wi
   const note = within(row).getByRole("alert");
   expect(note.textContent).toContain("Docker Desktop isn’t installed, so reviewer can’t start yetWith the container off, reviewer can read other files on this Mac.");
   expect(within(note).getAllByRole("button").map((k) => k.textContent)).toEqual(["Turn off the container", "Install Docker Desktop…"]);
-  screen.getByText("Once Docker Desktop is installed, reviewer starts by itself.");
+  expect(footText()).toContain("Once Docker Desktop is installed, reviewer starts by itself.");
   fireEvent.click(button("Start 1 agent"));
   await flush();
   expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => [x.name, x.wait_for])).toEqual([["builder", null], ["reviewer", { kind: "docker" }]]);
@@ -324,10 +326,10 @@ test("a coding agent not signed in waits at its sign-in: the row says so and Sig
   await open();
   await toTeam();
   expect(rowOf("builder")).toContain("Claude Code isn’t signed in on this Mac, so builder can’t start yet.");
-  expect(screen.getAllByRole("button", { name: "Sign in" })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: "Sign in" })).toHaveLength(3); // the rows' and the footer's
   expect(button("Start 0 agents")).toBeDisabled();
   screen.getByText("Claude Code isn’t signed in on this Mac."); // Paper 5h: no agent can start, so the footer says why
-  screen.getByRole("button", { name: "Sign in…" });
+  expect(footText()).toContain("Sign in to start these agents. Sign in");
 });
 
 test("own words change the team, report it with Undo, and Undo puts the agents back", async () => {
@@ -391,8 +393,11 @@ test("an imported team still running in herdr can't start until Check again find
     from: "herdr", running: "shop-api", label: "shop-api", tool: "herdr", notes: [] } });
   expect(screen.getByRole("alert").textContent).toBe("shop-api is still running in herdr. Stop it there; Start stays off until it has stopped.Check again");
   screen.getByText("Once the team stops in herdr, you can start its 2 agents here.");
-  screen.getByText(/The task comes from lead’s first message, “Add a cart”\./);
+  expect(screen.getByText(/^Add a cart, in/).textContent).toMatch(/^Add a cart, in shop on This Mac\.\s+Edit task$/); // no Change project
   expect(button("Start 2 agents")).toBeDisabled();
+  fireEvent.click(button(/^Role of builder-1/)); // the list can be changed meanwhile
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Tester/ }));
+  button("More for tester");
   fireEvent.click(button("Check again"));
   await flush();
   expect(button("Start 2 agents")).toBeEnabled();
@@ -420,7 +425,7 @@ test("Continue on a kept draft opens where it was closed, with its answers", asy
     roles: [r("builder", { kind: "builder" })], chosen: "", practices: {}, at: "team", savedAt: Date.now() }));
   await open();
   const dialog = screen.getByRole("dialog", { name: /Continue setting up/ });
-  screen.getByText("You started this team today. Your task and team are kept: “Add receipts”.");
+  screen.getByText("You began setting up this team today. Your task and team are kept: “Add receipts”.");
   fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
   await flush();
   screen.getByRole("heading", { name: "Builder" });
@@ -441,7 +446,7 @@ test("Continue on a draft for another machine checks its folder there", async ()
   expect(b.checkProject).not.toHaveBeenCalled();
 });
 
-test("Other teams picks a ready-made team; Team rules count what is on", async () => {
+test("Choose a different team picks a ready-made team; Team rules count what is on", async () => {
   await open();
   await toTeam();
   screen.getByText(/Each agent follows 15 team rules, 10 of which you can change/);
@@ -449,7 +454,7 @@ test("Other teams picks a ready-made team; Team rules count what is on", async (
   fireEvent.click(screen.getByRole("switch", { name: "Fewer, cheaper messages" }));
   fireEvent.click(button("Done"));
   screen.getByText(/Each agent follows 13 team rules, 10 of which you can change/);
-  fireEvent.click(button("Other teams"));
+  fireEvent.click(button("Choose a different team"));
   fireEvent.click(button(/One agent/));
   screen.getByRole("heading", { name: "Builder" });
 });
@@ -521,7 +526,7 @@ test("an agent waiting for its sign-in goes with the team: Start counts the othe
   await open();
   await toTeam();
   expect(rowOf("lead")).toContain("Codex isn’t signed in on this Mac, so lead can’t start yet."); // the waiting row's copy
-  screen.getByText("Once Codex is signed in, lead starts by itself.");
+  expect(footText()).toContain("Once Codex is signed in, lead starts by itself.");
   fireEvent.click(button("Start 2 agents"));
   await flush();
   const f = b.startTeam.mock.calls[0][0];
@@ -704,14 +709,14 @@ test("the daily limit shows before the team starts; Change opens it, and a reach
   await open({ onDailyLimit });
   await toTeam();
   await flush();
-  screen.getByText(/^Daily limit: 2M tokens\./);
+  screen.getByText(/^The team pauses until midnight if it uses 2M tokens today\./);
   fireEvent.click(button("Change"));
   expect(onDailyLimit).toHaveBeenCalled();
   const over = document.body.appendChild(Object.assign(document.createElement("div"), { className: "settings" }));
   fireEvent.keyDown(window, { key: "Enter" });
   fireEvent.keyDown(window, { key: "Escape" });
   expect(b.startTeam).not.toHaveBeenCalled(); // the keys are Settings' while it lies over New team
-  screen.getByText(/^Daily limit: 2M tokens\./);
+  screen.getByText(/^The team pauses until midnight if it uses 2M tokens today\./);
   over.remove();
   cleanup();
   localStorage.clear(); // the first window kept its answers as a draft
@@ -766,20 +771,21 @@ test("an Antigravity agent without team tools still starts; its row offers Conne
   await flush(); await flush();
   await toTeam();
   expect(rowOf("builder-2")).toContain("Connect Antigravity to give builder-2 access to Assieme’s team tools.");
-  screen.getByText("Until Antigravity is connected, builder-2 runs without team tools.");
+  expect(footText()).toContain("Until Antigravity is connected, builder-2 runs without team tools.");
+  expect(sideText()).toContain("Assieme gets a stalled agent going again, except builder-2: it can’t tell when Antigravity is stuck.");
   button("Start 2 agents");
   fireEvent.click(button("Not now"));
   expect(rowOf("builder-2")).not.toContain("Connect Antigravity to give");
 });
 
-test("Other teams names the last team's folder and when it ran (Paper 5e)", async () => {
+test("Choose a different team names the last team's folder and when it ran (Paper 5e)", async () => {
   const last = { id: "shop", label: "Same as last time", project: "/Users/me/shop", at: new Date(Date.now() - 86_400_000).toISOString(),
     roles: [r("planner", { kind: "planner" }), r("builder-1"), r("builder-2"), r("reviewer")] };
   b.teamPresets.mockResolvedValue({ presets: PRESETS, practices: PRACTICES, last, models: MODELS, kinds: KINDS, permissions: TABLE, recent: ["/Users/me/shop"] });
   await open();
   await toTeam();
-  fireEvent.click(button("Other teams"));
-  screen.getByText("planner, 2 builders, reviewer: shop, yesterday");
+  fireEvent.click(button("Choose a different team"));
+  expect(button(/^Same as last time/).textContent).toContain("planner, 2 builders, reviewer: shop, yesterday");
 });
 
 test("switching an agent to Antigravity takes it out of its container, and no sign-in stays shared", async () => {
@@ -867,7 +873,7 @@ test("an improved brief for an agent that left the team is dropped", async () =>
   fireEvent.click(button("More for reviewer"));
   fireEvent.click(button("Improve with Claude Code"));
   fireEvent.click(button("Done"));
-  fireEvent.click(button("Other teams"));
+  fireEvent.click(button("Choose a different team"));
   fireEvent.click(button(/One agent/));
   await brief.answer({ brief: "Improved." });
   screen.getByRole("heading", { name: "Builder" });
@@ -943,7 +949,7 @@ test("while own words change the team, its agents and Start are locked, and anot
   expect(button("Start 2 agents")).toBeDisabled();
   fireEvent.keyDown(document.body, { key: "Enter" });
   expect(b.startTeam).not.toHaveBeenCalled();
-  fireEvent.click(button("Other teams"));
+  fireEvent.click(button("Choose a different team"));
   fireEvent.click(button(/One agent/));
   expect(button("Start 1 agent")).toBeEnabled();
   await draft.answer({ roles: [r("builder"), r("reviewer"), r("tester")], why: "", questions: [] });
@@ -1114,4 +1120,46 @@ test("after an agent is removed from the last team, another project still gets n
   await flush();
   expect(sent().project).toBe("/Users/me/other");
   expect(sent().roles[0].brief).toBe(KINDS.builder.brief);
+});
+
+test("the footer says how much of each plan is left and that no daily limit is set; Set a limit… opens it", async () => {
+  b.usageToday.mockResolvedValue({ used: 0, limit: null, reached: false });
+  const onDailyLimit = vi.fn();
+  await open({ onDailyLimit, limits: { claude: { used: 40, reached: false, resets_at: null }, codex: { used: 20, reached: false, resets_at: null } } });
+  await toTeam();
+  await flush();
+  expect(footText()).toBe("Claude plan: 60% left. No daily limit. Set a limit…");
+  fireEvent.click(button("Set a limit…"));
+  expect(onDailyLimit).toHaveBeenCalled();
+  fireEvent.click(button("Use Codex for the reviewer"));
+  expect([...document.querySelectorAll(".setup-foot-note > span")].map((x) => x.textContent))
+    .toEqual(["Claude plan: 60% left. ChatGPT plan, for the reviewer: 80% left.", "No daily limit. Set a limit…"]);
+});
+
+test("a team on another machine shows no plan or daily limit of this Mac", async () => {
+  b.usageToday.mockResolvedValue({ used: 0, limit: null, reached: false });
+  rm.remoteMachines.mockResolvedValue([{ name: "gpu-box", target: "gpu-box", state: "connected" }]);
+  rm.remoteCheck.mockResolvedValue({ ready: true, agents: { claude: { installed: true, signed_in: true } } });
+  rm.checkProjectOn.mockResolvedValue({ ok: true });
+  await open({ limits: { claude: { used: 40, reached: false, resets_at: null } } });
+  await toTeam();
+  await flush();
+  expect(footText()).toContain("Claude plan");
+  fireEvent.click(button("Change project"));
+  fireEvent.click(button("Machine: This Mac"));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /gpu-box/ }));
+  await flush();
+  const path = screen.getByLabelText("Project folder");
+  fireEvent.change(path, { target: { value: "~/shop" } });
+  fireEvent.keyDown(path, { key: "Enter" });
+  await flush();
+  fireEvent.click(button("Continue"));
+  expect(footText()).toBe("");
+});
+
+test("several agents of kinds Assieme can't watch are named together", async () => {
+  crew([r("builder", { kind: "builder", agent: "antigravity" }), r("reviewer", { kind: "reviewer", agent: "gemini" }), r("tester", { kind: "tester" })]);
+  await open({ clis: { claude: true, antigravity: true, gemini: true } });
+  await toTeam();
+  expect(sideText()).toContain("except builder and reviewer: it can’t tell when Antigravity and Gemini CLI are stuck.");
 });

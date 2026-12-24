@@ -1,4 +1,4 @@
-import type { Preset, ProjectCheck, RoleDraft, Settings } from "./bridge";
+import type { Limit, Preset, ProjectCheck, RoleDraft, Settings } from "./bridge";
 import { andList, upperFirst } from "./format";
 import { canContain } from "./kinds";
 
@@ -26,7 +26,7 @@ const NOTES: Record<string, string> = {
 export const presetNote = (p: Preset, last: boolean) =>
   last ? `${teamSummary(p.roles)} · your last team, ${p.id}` : NOTES[p.id] ?? teamSummary(p.roles);
 
-// ---- Setup flow pages 4 to 8b (Paper "Setup flow"): Task, Team and start, Other teams, Team rules. ----
+// ---- Setup flow pages 4 to 8b (Paper "Setup flow"): Task, Team and start, Choose a different team, Team rules. ----
 
 const NUMBER = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 
@@ -51,6 +51,9 @@ export const jobPhrase = (job: string) => {
 /** Whose plan each coding agent's tokens come from. */
 export const PLAN: Partial<Record<string, string>> = { claude: "Claude", codex: "ChatGPT", gemini: "Google", antigravity: "Google", cursor: "Cursor" };
 
+/** An agent's name in a text `withCode` draws. */
+export const code = (name: string) => `\`${name}\``;
+
 /** One agent that starts later, and the condition it waits for: "Codex is signed in", "Docker Desktop is installed". */
 export type Later = { name: string; once: string };
 
@@ -60,7 +63,25 @@ export function laterLine(later: Later[]): string {
   const by = new Map<string, string[]>();
   for (const l of later) by.set(l.once, [...(by.get(l.once) ?? []), l.name]);
   return [...by].map(([once, names]) =>
-    `Once ${once}, ${andList(names)} ${names.length === 1 ? "starts by itself" : "start by themselves"}.`).join(" ");
+    `Once ${once}, ${andList(names.map(code))} ${names.length === 1 ? "starts by itself" : "start by themselves"}.`).join(" ");
+}
+
+/** How much of each plan is left, in the footer (Paper 5, 5b, 5g): "Claude plan: 60% left. ChatGPT plan, for the
+ *  reviewer: 80% left." A plan with no reading, or with no agent in the team, has no sentence. */
+export function planLine(roles: RoleDraft[], limits: Record<string, Limit>): string | null {
+  const who = (mine: RoleDraft[]) => andList([...new Set(mine.map((r) => {
+    if (!r.kind) return code(r.name);
+    const n = mine.filter((x) => x.kind === r.kind).length;
+    return n > 1 ? `${NUMBER[n] ?? n} ${r.kind}s` : roles.filter((x) => x.kind === r.kind).length > 1 ? code(r.name) : `the ${r.kind}`;
+  }))]);
+  const lines = ["claude", "codex"].flatMap((agent) => {
+    const mine = roles.filter((r) => r.agent === agent);
+    const used = limits[agent]?.used;
+    if (!mine.length || used == null) return [];
+    const whose = agent === "claude" || mine.length === roles.length ? "" : `, for ${who(mine)}`;
+    return `${PLAN[agent]} plan${whose}: ${Math.max(0, 100 - Math.round(used))}% left.`;
+  });
+  return lines.join(" ") || null;
 }
 
 /** Paper 5g: a big team's footer warns that it uses the plan faster ("Nine agents use the plan faster than one."). */

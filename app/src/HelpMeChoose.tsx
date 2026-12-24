@@ -16,7 +16,7 @@ function Band({ roles }: { roles: RoleDraft[] }) {
   return <span className="option-band">{roles.map((r, i) => <Musician key={i} instrument={seats[i].musician} state="idle" role={r.name} noDot />)}</span>;
 }
 
-/** Other teams (Paper 5e): ready-made teams, the last one first, and Help me choose, which reads the task with the
+/** Choose a different team (Paper 5e): ready-made teams, the last one first, and Help me choose, which reads the task with the
  *  person's own agent inline. The other options stay usable while it works; Stop drops its answer. */
 export default function HelpMeChoose({ presets, last, project, task, machine, agent, stage, onHelping, onPick, onSuggested, onBack, onCancel }: {
   presets: Preset[]; last: LastPreset | null; project: string; task: string; machine: string | null;
@@ -52,7 +52,7 @@ export default function HelpMeChoose({ presets, last, project, task, machine, ag
     }
   };
   const stop = () => { asking.current++; setSince(null); };
-  const option = (key: string, title: string, desc: string, roles: RoleDraft[], count: string, act: () => void) => (
+  const option = (key: string, title: string, desc: ReactNode, roles: RoleDraft[], count: string, act: () => void) => (
     <button key={key} type="button" className="team-option" onClick={act}>
       <span className="option-text"><b>{title}</b><span>{desc}</span></span>
       <Band roles={roles} />
@@ -63,11 +63,11 @@ export default function HelpMeChoose({ presets, last, project, task, machine, ag
     <SetupPage stage={stage} onBack={onBack} onCancel={onCancel}>
       <div className="setup-body">
         <div className="setup-head">
-          <h1>Other teams</h1>
+          <h1>Choose a different team</h1>
           <p>Pick a ready-made team. You can change any agent before you start.</p>
         </div>
         <div className="team-options">
-          {last && option("last", "Same as last time", `${teamSummary(last.roles)}: ${name}${last.at ? `, ${keptWhen(Date.parse(last.at))}` : ""}`, last.roles, agentsCount(last.roles.length), () => onPick(last))}
+          {last && option("last", "Same as last time", <>{teamSummary(last.roles)}: <code>{name}</code>{last.at && `, ${keptWhen(Date.parse(last.at))}`}</>, last.roles, agentsCount(last.roles.length), () => onPick(last))}
           {presets.map((p) => option(p.id, DESC[p.id] ?? p.label, presetNote(p, false), p.roles,
             `${agentsCount(p.roles.length)}${p.id === "builder-reviewer" ? ", recommended" : ""}`, () => onPick(p)))}
           <div className={`team-option help${since !== null ? " working" : ""}`}>

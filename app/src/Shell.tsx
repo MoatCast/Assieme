@@ -487,7 +487,7 @@ export default function Shell() {
       {notice && <Notice key={notice} ms={8000} onDone={() => setNotice("")}>{notice}</Notice>}
       {creating && (
         <div inert={settings}>
-          <NewTeam key={draft?.id ?? "new"} clis={installedOf(snap?.clis)} draft={draft} on={startOn} onDailyLimit={openDailyLimit} settingsOpen={settings}
+          <NewTeam key={draft?.id ?? "new"} clis={installedOf(snap?.clis)} draft={draft} on={startOn} limits={snap?.limits} onDailyLimit={openDailyLimit} settingsOpen={settings}
             onClose={leaveNewTeam} onStarted={startedTeam}
             onAddAgent={(t) => { leaveNewTeam(); setPicked(t); setTab("window"); setAdding(true); }} />
         </div>
