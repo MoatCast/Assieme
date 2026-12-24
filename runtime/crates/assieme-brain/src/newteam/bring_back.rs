@@ -1,4 +1,4 @@
-//! Bringing back a team that was cut off: each agent in its own conversation, or fresh in its own copy.
+//! Bringing back a team that was cut off or stopped: each agent in its own conversation, or fresh in its own copy.
 use super::start::{Shared, container_ready, fill, finish, record};
 use super::*;
 use crate::comeback::{self, Cause, Dirs, Entry, Problem, Run};
@@ -8,9 +8,10 @@ use crate::{brief, budget, fixes, panes};
 const FRESH: &str = "This copy may hold work from an earlier conversation that can't be opened any more. Read `git status` \
                      and `git log` to see where it got to, then finish the task in your brief.";
 
-/// What an agent that was working is told once its team is back.
-fn carry_on(cause: Option<Cause>) -> String {
+/// What an agent that was working is told once it is back. `stopped`: by the person.
+fn carry_on(stopped: bool, cause: Option<Cause>) -> String {
     let first = match cause {
+        _ if stopped => "You were stopped by the person while you were working.",
         Some(Cause::MacRestart) => "Your Mac restarted while you were working.",
         Some(Cause::Quit) => "Assieme was closed while you were working.",
         _ => "Your terminal stopped unexpectedly while you were working.",
@@ -100,7 +101,7 @@ fn ready(tm: &Team, role: &Role, e: &Entry, cause: Option<Cause>, dirs: &Dirs) -
     role.worktree = role.worktree.filter(|w| Path::new(w).is_dir());
     let first = match plan(&tm.name, &role.name, e).1 {
         "brief" => First::Brief(goal(tm, &role)),
-        "carry_on" => First::Say(carry_on(cause)),
+        "carry_on" => First::Say(carry_on(e.stopped(), cause)),
         _ => First::Quiet,
     };
     Ok(Back { role, cwd, first })
@@ -128,9 +129,12 @@ impl Drop for Reserved<'_> {
 }
 
 impl Starter {
-    /// The teams a person can bring back, last active first: not one that is starting, nor one no longer saved.
+    /// The teams offered back, last active first: not one that is starting, nor one no longer saved. An agent the
+    /// person stopped is listed only when it couldn't return.
     pub fn cut_off(&self) -> Vec<Value> {
+        let listed = |r: &Run, e: &Entry| if e.stopped() { e.problem.is_some() } else { r.returns(e) };
         let mut runs = comeback::offers();
+        runs.retain(|(_, r)| r.roles.values().any(|e| listed(r, e)));
         runs.retain(|(team, _)| !self.starting(team) && self.project_of(team).is_some());
         runs.sort_by_key(|(_, r)| std::cmp::Reverse(r.roles.values().map(|e| e.state_ms).max()));
         let row = |team: &str, role: &str, e: &Entry| {
@@ -139,39 +143,45 @@ impl Starter {
         };
         runs.iter()
             .map(|(team, r)| {
-                let (cut, live): (Vec<_>, Vec<_>) = r.roles.iter().partition(|(_, e)| e.cut.is_some());
+                let live = r.roles.values().filter(|e| e.cut.is_none()).count();
+                let cut: Vec<(&String, &Entry)> = r.roles.iter().filter(|(_, e)| listed(r, e)).collect();
+                let lost = cut.iter().any(|(_, e)| e.cut_off());
                 let agents: Vec<Value> = cut.into_iter().map(|(role, e)| row(team, role, e)).collect();
-                json!({"team": team, "cause": r.cause, "live": live.len(), "agents": agents})
+                let cause = if lost { json!(r.cause) } else { json!("stopped") };
+                json!({"team": team, "cause": cause, "live": live, "agents": agents})
             })
             .collect()
     }
 
-    fn starting(&self, team: &str) -> bool {
+    pub(crate) fn starting(&self, team: &str) -> bool {
         let st = lock(&self.recs);
         st.1.values().any(|t| t == team)
             || st.0.iter().map(|r| lock(r)).any(|r| r["done"] == false && r["team"] == team)
     }
 
-    /// Every agent of the team that was cut off returns to its own conversation; also Try again.
+    /// Every agent of the team that was cut off returns to its own conversation; without one, every agent the person
+    /// stopped. Also Try again.
     pub fn bring_back(&self, team: &str) -> Result<Value, BrainError> {
-        self.return_to(team, None)
+        self.return_to(team, None, false)
     }
 
     /// One agent that can't return starts in a new conversation, in its copy as it is.
     pub fn start_fresh(&self, team: &str, role: &str) -> Result<Value, BrainError> {
-        self.return_to(team, Some(role))
+        self.return_to(team, Some(role), true)
     }
 
-    /// `fresh`: only this agent, in a new conversation.
-    fn return_to(&self, team: &str, fresh: Option<&str>) -> Result<Value, BrainError> {
+    /// `only`: this agent; `fresh`: in a new conversation.
+    pub fn return_to(&self, team: &str, only: Option<&str>, fresh: bool) -> Result<Value, BrainError> {
         let started = Ok(json!({"team": team}));
         if self.starting(team) {
             return started; // the second click
         }
         let none = || BrainError::new(format!("{team} has no agents to bring back."));
         let cut = |r: &Run| -> Vec<String> {
-            let mine = r.roles.iter().filter(|(n, e)| e.cut.is_some() && fresh.is_none_or(|f| f == n.as_str()));
-            mine.map(|(n, _)| n.clone()).collect()
+            // one the person stopped earlier stays stopped when a restart cut off the others
+            let lost = only.is_none() && r.roles.values().any(Entry::cut_off);
+            let mine = |n: &str, e: &Entry| only.is_none_or(|o| o == n) && r.returns(e) && !(lost && e.stopped());
+            r.roles.iter().filter(|(n, e)| mine(n, e)).map(|(n, _)| n.clone()).collect()
         };
         let roles = comeback::run_of(team).map(|r| cut(&r)).filter(|r| !r.is_empty()).ok_or_else(none)?;
         let tm = preset::load(&team_folder(&self.teams, team)?, true)?;
@@ -193,7 +203,7 @@ impl Starter {
                 continue;
             };
             let e = &run.roles[&name];
-            let got = if fresh.is_some() {
+            let got = if fresh {
                 let role = Role { keep_changes: true, resume: None, ..role.clone() };
                 let task =
                     [Some(FRESH.to_string()), goal(&tm, &role)].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
@@ -217,11 +227,13 @@ impl Starter {
         let rec = record(team, &tm.project, &names);
         lock(&self.recs).0.push(rec.clone()); // before the reservation goes: a click in between would start them twice
         drop(reserved);
-        let title = match (fresh, run.cause) {
-            (Some(role), _) => format!("Started {role} fresh"),
-            (_, Some(Cause::MacRestart)) => format!("Brought {team} back after your Mac restarted"),
-            (_, Some(Cause::Quit)) => format!("Brought {team} back after you quit Assieme"),
-            _ => format!("Brought {team} back after it stopped unexpectedly"),
+        let who = only.unwrap_or(team);
+        let title = match run.cause {
+            _ if fresh => format!("Started {who} fresh"),
+            _ if names.iter().all(|n| run.roles[*n].stopped()) => format!("Brought {who} back"),
+            Some(Cause::MacRestart) => format!("Brought {who} back after your Mac restarted"),
+            Some(Cause::Quit) => format!("Brought {who} back after you quit Assieme"),
+            _ => format!("Brought {who} back after it stopped unexpectedly"),
         };
         let rt = self.rt.clone();
         std::thread::spawn(move || {

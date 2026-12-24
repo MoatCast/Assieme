@@ -553,13 +553,16 @@ impl Brain {
         Ok(json!({"sent": got.sent, "at": panes::hhmm(Timestamp::now()), "text": got.text, "detail": got.detail}))
     }
 
-    /// Saved teams that aren't running, last stopped first, with their last run. Teams last active before Clear
-    /// history are left out until they run again.
+    /// Saved teams that aren't running, last stopped first, with their last run and what bringing them back does.
+    /// Teams last active before Clear history are left out until they run again.
     pub fn recent(&self) -> Value {
         let mut out: Vec<(i64, Value)> = vec![];
         let cleared = crate::settings::load(None)["recent_cleared_ms"].as_i64().unwrap_or(0);
         let now = status::now_utc();
         let Ok(dirs) = std::fs::read_dir(newteam::teams_dir()) else { return json!({"teams": []}) };
+        let mut runs: BTreeMap<String, comeback::Run> = comeback::offers().into_iter().collect();
+        let offered = self.starter.cut_off();
+        let done = objects(&crate::activity::list_rows(None, "all", None, Some(now)), "rows");
         for dir in dirs.flatten() {
             let name = dir.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') {
@@ -567,10 +570,16 @@ impl Brain {
             }
             let Ok(tm) = crate::preset::load(&dir.path(), false) else { continue };
             let rows = self.assieme_rows(Some(&name));
-            if rows.iter().any(|r| r["state"] == "live") || comeback::run_of(&name).is_some() {
+            let back = runs.remove(&name);
+            let returning = || back.is_some() && self.starter.starting(&name);
+            if rows.iter().any(|r| r["state"] == "live") || offered.iter().any(|o| o["team"] == *name) || returning() {
                 continue; // running, or offered back
             }
-            let run = run_of(&rows, &[], &name); // Activity only counts its fixes, which aren't shown here
+            let done: Vec<Value> = done.iter().filter(|r| crate::activity::is_of(r, &name)).cloned().collect();
+            let run = run_of(&rows, &done, &name);
+            let asked = |e: &comeback::Entry| e.stopped() && e.state == panes::ASKING;
+            let asks: Vec<&String> =
+                back.iter().flat_map(|r| &r.roles).filter(|(_, e)| asked(e)).map(|(role, _)| role).collect();
             let saved = std::fs::metadata(dir.path().join("team.toml")).and_then(|m| m.modified()).ok();
             let ms = rows.iter().filter_map(|r| r["status_ms"].as_i64()).max().unwrap_or_else(|| {
                 saved.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64)
@@ -583,6 +592,8 @@ impl Brain {
                 ms,
                 json!({"name": name, "project": tm.project, "task": goal,
                                  "stopped_at": stopped_at(ms, now),
+                                 "bring_back": back.is_some(), "asks": asks,
+                                 "fixed": run["fixed"].as_i64().unwrap_or(0),
                                  "minutes": run["minutes"].as_i64().unwrap_or(0),
                                  "tasks_done": run["tasks_done"].as_i64().unwrap_or(0)}),
             ));
@@ -604,13 +615,13 @@ impl Brain {
         rows.into_iter().find(|r| r["labels"][team::ROLE] == role && r["state"] == "live")
     }
 
-    /// Stop one agent from the app. Unlike `mcp.stop_agent` it stays in the saved team, so Start again restarts it.
+    /// Stop one agent from the app. It stays in the saved team and keeps its record, so it can be brought back.
     pub fn stop_agent(&self, team_name: &str, role: &str) -> Result<Value, BrainError> {
         let Some(row) = self.live_row(team_name, role) else {
             return Err(BrainError::new(format!("{role} isn't running.")));
         };
         let address = text(&row, "address");
-        self.rt.kill(address)?;
+        self.rt.stop(address)?;
         live::record(live::Record {
             action: "stop_agent",
             agent: role,

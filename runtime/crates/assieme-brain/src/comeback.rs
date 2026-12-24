@@ -1,5 +1,5 @@
-//! Which agents ran, in which conversation, and which were cut off by a restart, a crash or a quit:
-//! `conversations.json` in the state folder, so a team can return to its own conversations, also days later.
+//! Which agents ran, in which conversation, and which were cut off by a restart, a crash or a quit, or stopped by the
+//! person: `conversations.json` in the state folder, so a team can return to its own conversations, also days later.
 //!
 //! The file is changed under a file lock, as the command line stops teams from its own process. Git, log searches and
 //! calls into other modules never happen under that lock. `holds` takes none: `fixes` and `budget` call it under
@@ -20,6 +20,8 @@ const PROMPTS_KEEP: usize = 8;
 const LOG_WAIT_MS: i64 = 120_000;
 /// How the core ends a terminal nobody stopped.
 const CUT_OFF: [&str; 4] = ["server_stop", "host_shutdown", "stopped_by_restart", "holder_lost"];
+/// `Entry::cut` of an agent the person stopped: it can return, but Assieme does not offer it as cut off.
+const STOPPED: &str = "stopped";
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]
@@ -51,7 +53,7 @@ pub struct Entry {
     /// When `state` last changed.
     pub state_ms: i64,
     pub session: Option<String>,
-    /// The core's end reason, or "gone" when it has no record; None: not cut off.
+    /// The core's end reason, "gone" when it has no record, or "stopped" by the person; None: it runs.
     pub cut: Option<String>,
     pub problem: Option<Problem>,
     /// Its copy had unsaved changes when it was cut off, or at the last try.
@@ -61,12 +63,22 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// The person stopped it: it was not cut off.
+    pub fn stopped(&self) -> bool {
+        self.cut.as_deref() == Some(STOPPED)
+    }
+
+    /// Nobody stopped it.
+    pub fn cut_off(&self) -> bool {
+        self.cut.is_some() && !self.stopped()
+    }
+
     fn held(&self, as_of_ms: i64) -> bool {
-        self.cut.is_some() || self.back_ms >= as_of_ms
+        !self.stopped() && (self.cut.is_some() || self.back_ms >= as_of_ms)
     }
 }
 
-/// One team's run. `cause` is None until settled, and an unsettled run is not offered.
+/// One team's run. `cause` is None until settled, and until then no agent that was cut off can return.
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
 #[serde(default)]
 pub struct Run {
@@ -77,8 +89,13 @@ pub struct Run {
 }
 
 impl Run {
+    /// Whether this agent of the run can be brought back now.
+    pub fn returns(&self, e: &Entry) -> bool {
+        e.stopped() || e.cut_off() && self.cause.is_some()
+    }
+
     fn offered(&self) -> bool {
-        self.cause.is_some() && self.roles.values().any(|e| e.cut.is_some())
+        self.roles.values().any(|e| self.returns(e))
     }
 }
 
@@ -248,10 +265,7 @@ pub fn look(
         .collect();
     let (cut, found) = update(|rec| decide(rec, rows, &seen, scheduled, now, first));
     UNSEEN.store(false, Ordering::SeqCst);
-    for (team, role, folder) in cut {
-        let dirty = unsaved(&folder);
-        edit_cut(&team, &role, |e| e.unsaved = dirty);
-    }
+    cut.into_iter().for_each(note_unsaved);
     // the brain stopped while it brought these back: they run, and are not brought back twice
     for s in found.into_iter().map(|i| &seen[i]) {
         returned(s.team, s.role, s.address, s.created_ms, s.label());
@@ -270,10 +284,10 @@ fn decide(
     now: &Now,
     first: bool,
 ) -> (Vec<Cut>, Vec<usize>) {
-    let bringing = lock(&BRINGING).clone();
-    // this list is older than what was done to these
+    let (bringing, stopping) = (lock(&BRINGING).clone(), lock(&STOPPING).clone());
+    // this list is older than what was done to these, or is being done
     let kept = |team: &str, role: &str, e: &Entry| {
-        e.back_ms >= now.ms || bringing.contains(&(team.to_string(), role.to_string()))
+        e.back_ms >= now.ms || bringing.contains(&(team.to_string(), role.to_string())) || stopping.contains(&e.address)
     };
     let (mut cut, mut found) = (vec![], vec![]);
     rec.teams.retain(|t, _| !scheduled.contains(t));
@@ -329,7 +343,7 @@ fn decide(
             r.cause = None;
         }
         // One look later, so that quitting in order to restart reads as a restart when this brain saw the stop.
-        if r.cause.is_none() && (first || !just_cut) && r.roles.values().any(|e| e.cut.is_some()) {
+        if r.cause.is_none() && (first || !just_cut) && r.roles.values().any(Entry::cut_off) {
             let rebooted = matches!((now.boot, r.boot.as_deref()), (Some(a), Some(b)) if a != b);
             let quit = r.roles.values().any(|e| e.cut.as_deref() == Some("server_stop"));
             r.cause = Some(match (rebooted, quit) {
@@ -357,6 +371,12 @@ fn edit_cut(team: &str, role: &str, edit: impl FnOnce(&mut Entry)) {
     update(|rec| entry(rec, team, role).filter(|e| e.cut.is_some()).map(edit));
 }
 
+/// Reads whether the copy of an agent that no longer runs has unsaved changes.
+fn note_unsaved((team, role, folder): Cut) {
+    let dirty = unsaved(&folder);
+    edit_cut(&team, &role, |e| e.unsaved = dirty);
+}
+
 /// Whether the copy has unsaved changes; one that can't be read reads as none.
 fn unsaved(folder: &str) -> bool {
     worktree::git_within(folder, &["status", "--porcelain"], Duration::from_secs(5))
@@ -380,7 +400,7 @@ pub fn prompted(address: &str, session: &str, at_ms: u64) {
 /// The terminals Assieme is stopping now.
 static STOPPING: Mutex<Vec<String>> = Mutex::new(vec![]);
 
-/// Held while a terminal is being stopped, until `ended` has recorded it or the stop has failed.
+/// Held while a terminal is being stopped, until `ended` or `stopped` has recorded it or the stop has failed.
 pub(crate) struct Stopping(String);
 
 pub(crate) fn stopping(address: &str) -> Stopping {
@@ -406,7 +426,7 @@ pub(crate) fn stopped_by_assieme() -> impl Fn(&str, i64) -> bool {
     }
 }
 
-/// Assieme stopped this terminal: its agent was not cut off.
+/// Assieme ended this terminal for a restart, a removal or an undo: its agent was not cut off, and has no record.
 pub fn ended(address: &str) {
     if address.contains('/') {
         return;
@@ -421,7 +441,35 @@ pub fn ended(address: &str) {
     });
 }
 
-/// No offer for this team, or this one agent, any more. One that runs is recorded again at the next look.
+/// The person stopped the agent in this terminal: like `ended`, but it can still return to its conversation.
+pub fn stopped(address: &str) {
+    if address.contains('/') {
+        return;
+    }
+    let mut found: Vec<Cut> = vec![];
+    update(|rec| {
+        for (team, r) in &mut rec.teams {
+            for (role, e) in r.roles.iter_mut().filter(|(_, e)| e.address == address && e.cut.is_none()) {
+                e.cut = Some(STOPPED.into());
+                found.push((team.clone(), role.clone(), e.folder.clone()));
+            }
+        }
+        rec.ended.push((address.into(), clock()));
+    });
+    found.into_iter().for_each(note_unsaved);
+}
+
+/// The person leaves this team, or this one agent, stopped: no offer any more, but it can still be brought back.
+pub fn leave(team: &str, role: Option<&str>) {
+    update(|rec| {
+        let roles = rec.teams.get_mut(team).into_iter().flat_map(|r| &mut r.roles);
+        for (_, e) in roles.filter(|(name, e)| e.cut.is_some() && role.is_none_or(|x| x == name.as_str())) {
+            (e.cut, e.problem) = (Some(STOPPED.into()), None);
+        }
+    });
+}
+
+/// No record of this team, or this one agent, any more. One that runs is recorded again at the next look.
 pub fn withdraw(team: &str, role: Option<&str>) {
     update(|rec| {
         if let Some(r) = rec.teams.get_mut(team) {
@@ -456,8 +504,11 @@ pub fn returned(team: &str, role: &str, address: &str, created_ms: u64, session:
         quiet::moved(team, role, &old, address, Some(created_ms), None);
     }
     update(|rec| {
+        // stopped again before its return was recorded
+        let stopped = rec.ended.iter().any(|(a, at)| a == address && *at >= created_ms as i64);
         if let Some(e) = entry(rec, team, role) {
-            (e.cut, e.problem, e.address, e.created_ms) = (None, None, address.into(), created_ms);
+            let cut = stopped.then(|| STOPPED.into());
+            (e.cut, e.problem, e.address, e.created_ms) = (cut, None, address.into(), created_ms);
             (e.back_ms, e.session) = (clock(), session);
         }
     });
@@ -487,7 +538,7 @@ pub fn holds_note(note: &Value, as_of_ms: i64) -> bool {
     }
 }
 
-/// The team's run, once its cause is settled and while at least one of its agents is cut off.
+/// The team's run, while at least one of its agents can be brought back.
 pub fn run_of(team: &str) -> Option<Run> {
     read().teams.remove(team).filter(Run::offered)
 }

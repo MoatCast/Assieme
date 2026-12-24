@@ -753,7 +753,7 @@ impl Tools {
             return fail(format!("No running agent named {role} in {team}."));
         };
         let address = row["address"].as_str().unwrap_or("");
-        self.rt.kill(address)?;
+        self.rt.stop(address)?;
         let why = "You approved this from your assistant. Its branch and files stay.";
         live::record(live::Record {
             action: "stop_agent",

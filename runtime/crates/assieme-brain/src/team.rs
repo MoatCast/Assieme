@@ -101,10 +101,10 @@ pub fn stop(rt: &Runtime, name: &str) -> Result<usize, RuntimeError> {
         .filter_map(|r| r["address"].as_str().map(String::from))
         .collect();
     for a in &live {
-        rt.kill(a)?;
+        rt.stop(a)?;
     }
     crate::bridge::revoke(&live);
-    crate::comeback::withdraw(name, None);
+    crate::comeback::leave(name, None);
     Ok(live.len())
 }
 
@@ -130,13 +130,13 @@ pub fn stop_gently(rt: &Runtime, name: &str, wait_s: f64) -> Result<(usize, Vec<
         if working(r) {
             running.push(r["role"].as_str().unwrap_or(&address).to_string());
         } else {
-            rt.kill(&address)?;
+            rt.stop(&address)?;
             ended.push(address);
         }
     }
     crate::bridge::revoke(&ended);
     if running.is_empty() {
-        crate::comeback::withdraw(name, None);
+        crate::comeback::leave(name, None);
     }
     Ok((ended.len(), running))
 }

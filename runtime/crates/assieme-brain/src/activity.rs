@@ -398,6 +398,7 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<Value, BrainError> {
             // Stop the team, forget it, and take back the files Assieme wrote into the brought-over folders.
             // Branches, commits, folders and the other tool's own files stay as they are.
             team::stop(rt, s("team"))?;
+            crate::comeback::withdraw(s("team"), None); // forgotten, so never brought back
             if let Ok(folder) = newteam::team_folder(&newteam::teams_dir(), s("team")) {
                 let _ = std::fs::remove_dir_all(folder);
             }

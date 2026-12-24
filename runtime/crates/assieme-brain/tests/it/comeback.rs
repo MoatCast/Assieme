@@ -821,8 +821,8 @@ fn end_all(rows: &[Value]) -> Vec<Value> {
     rows.iter().map(end).collect()
 }
 
-/// The team cut off by a Mac restart: its agents as (role, state), each in conversation `id-<role>`, with its log.
-fn cut_team(k: &Kit, rt: &Runtime, agents: &[(&str, &str)]) {
+/// The team as it runs: its agents as (role, state), each in conversation `id-<role>`, with its log.
+fn run_team(k: &Kit, rt: &Runtime, agents: &[(&str, &str)]) -> Vec<Value> {
     let (claude, codex) = logs(k);
     let rows: Vec<Value> =
         agents.iter().map(|(r, _)| in_copy(k, r, &format!("t-old-{r}"), &format!("id-{r}"))).collect();
@@ -835,10 +835,52 @@ fn cut_team(k: &Kit, rt: &Runtime, agents: &[(&str, &str)]) {
         }
     }
     look_in(k, rt, ms(), "a", &rows, agents);
+    rows
+}
+
+/// [`run_team`], cut off by a Mac restart.
+fn cut_team(k: &Kit, rt: &Runtime, agents: &[(&str, &str)]) {
+    let rows = run_team(k, rt, agents);
     comeback::forget_look();
     look_in(k, rt, ms(), "b", &end_all(&rows), &[]);
     assert_eq!(comeback::run_of("shop").unwrap().cause, Some(Cause::MacRestart));
 }
+
+/// The rows as the core lists them once Assieme has stopped them.
+fn killed(rows: &[Value]) -> Vec<Value> {
+    let end = |r: &Value| {
+        let mut r = r.clone();
+        (r["state"], r["reason"]) = (json!("finished"), json!("killed"));
+        r
+    };
+    rows.iter().map(end).collect()
+}
+
+/// [`run_team`], which the core lists as running.
+fn listed_team(k: &Kit, core: &testkit::FakeCore, rt: &Runtime, agents: &[(&str, &str)]) -> Vec<Value> {
+    let rows = run_team(k, rt, agents);
+    core.answer("terminal.list", json!({ "terminals": rows }));
+    rows
+}
+
+/// The team, stopped by hand: its rows as listed from then on, after two looks at them.
+fn stopped_team(k: &Kit, core: &testkit::FakeCore, rt: &Runtime, agents: &[(&str, &str)]) -> Vec<Value> {
+    let gone = killed(&listed_team(k, core, rt, agents));
+    assert_eq!(team::stop(rt, "shop").unwrap(), agents.len());
+    core.answer("terminal.list", json!({ "terminals": gone }));
+    look_in(k, rt, ms() + 1, "a", &gone, &[]);
+    look_in(k, rt, ms() + 2, "a", &gone, &[]);
+    gone
+}
+
+fn brain_of(k: &Kit, rt: &Runtime) -> assieme_brain::teammap::Brain {
+    use std::sync::Arc;
+    let (claude, codex) = logs(k);
+    let answers = Arc::new(assieme_brain::answers::Answers::new());
+    assieme_brain::teammap::Brain::new(claude, codex, rt.clone(), Arc::new(starter(k, rt)), answers)
+}
+
+const STOPPED: &str = "You were stopped by the person while you were working. ";
 
 fn starter(k: &Kit, rt: &Runtime) -> Starter {
     Starter::new(rt.clone(), k.teams.clone(), Box::new(BTreeSet::new))
@@ -1078,6 +1120,8 @@ fn stopping_a_partly_returned_team_withdraws_its_offer() {
     core.answer("terminal.list", json!({"terminals": [in_copy(&k, "lead", "t-new", "id-lead")]}));
     team::stop(&rt, "shop").unwrap();
     assert!(s.cut_off().is_empty());
+    let run = comeback::run_of("shop").unwrap();
+    assert!(run.roles.len() == 2 && run.roles.values().all(|e| e.cut.as_deref() == Some("stopped")), "{run:?}");
 }
 
 #[test]
@@ -1289,6 +1333,7 @@ fn leaving_it_stopped_moves_the_team_to_recent_teams() {
     leave(json!({"team": "shop"}));
     assert!(starter.cut_off().is_empty());
     assert_eq!(brain.recent()["teams"][0]["name"], "shop");
+    assert_eq!(brain.recent()["teams"][0]["bring_back"], true);
     leave(json!({"team": "shop"})); // no offer: no error
 }
 
@@ -1321,4 +1366,290 @@ fn an_agent_taken_out_of_the_team_is_withdrawn() {
     agent_start::wait_done(&s);
     assert_eq!(started(&core).len(), 1);
     assert!(s.cut_off().is_empty());
+}
+
+#[test]
+fn a_stopped_team_keeps_its_conversations_and_is_not_offered() {
+    let k = three();
+    own_teams(&k);
+    let (core, rt) = core(&k, vec![], "");
+    let mut rows = run_team(&k, &rt, &[]);
+    for role in ["lead", "builder"] {
+        let mut r = in_copy(&k, role, &format!("t-old-{role}"), &format!("id-{role}"));
+        r["created_ms"] = json!(ms() - 600_000);
+        rows.push(r);
+    }
+    look_in(&k, &rt, ms(), "a", &rows, &[("lead", "asking")]);
+    core.answer("terminal.list", json!({ "terminals": rows }));
+    for team in ["shop", "shop", "other"] {
+        let team = Some(team);
+        assieme_brain::live::record(assieme_brain::live::Record {
+            action: "quiet",
+            team,
+            by: "assieme",
+            ..Default::default()
+        });
+    }
+    let brain = brain_of(&k, &rt);
+    assert_eq!(brain.stop("shop", false).unwrap(), json!({"stopped": 2, "running": []}));
+    let mut gone = killed(&rows);
+    gone.iter_mut().for_each(|r| r["status_ms"] = json!(ms() + 1000));
+    core.answer("terminal.list", json!({ "terminals": gone }));
+    look_in(&k, &rt, ms() + 1, "a", &gone, &[]);
+    look_in(&k, &rt, ms() + 2, "a", &gone, &[]);
+
+    let s = starter(&k, &rt);
+    assert_eq!(s.cut_off(), Vec::<Value>::new());
+    let run = comeback::run_of("shop").unwrap();
+    assert_eq!((run.roles.len(), run.cause), (2, None), "a stop by hand is no crash");
+    assert_eq!(run.roles["lead"].session.as_deref(), Some("id-lead"));
+    let recent = brain.recent()["teams"][0].clone();
+    assert_eq!((&recent["bring_back"], &recent["asks"], &recent["fixed"]), (&json!(true), &json!(["lead"]), &json!(2)));
+
+    // also once the brain has started again, after a restart of the Mac
+    comeback::forget_look();
+    look_in(&k, &rt, ms() + 3, "b", &[], &[]);
+    look_in(&k, &rt, ms() + 4, "b", &[], &[]);
+    assert_eq!((s.cut_off(), comeback::run_of("shop").unwrap().roles.len()), (vec![], 2));
+}
+
+#[test]
+fn a_team_without_a_record_cannot_be_brought_back() {
+    let k = three();
+    own_teams(&k);
+    let (_core, rt) = core(&k, vec![], "");
+    let recent = brain_of(&k, &rt).recent()["teams"][0].clone();
+    assert_eq!((&recent["bring_back"], &recent["asks"], &recent["fixed"]), (&json!(false), &json!([]), &json!(0)));
+}
+
+#[test]
+fn bringing_a_stopped_team_back_resumes_each_conversation() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    own_addresses(&core);
+    stopped_team(&k, &core, &rt, &[("lead", "asking"), ("builder", "idle"), ("codexer", "idle")]);
+    let s = starter(&k, &rt);
+    assert_eq!(s.bring_back("shop").unwrap(), json!({"team": "shop"}));
+    agent_start::wait_done(&s);
+    no_message_waits();
+    let argv = started(&core);
+    assert_eq!(argv.len(), 3, "{argv:?}");
+    for id in ["--resume id-lead", "--resume id-builder", "resume id-codexer"] {
+        assert!(argv.iter().any(|a| a.contains(id)), "{id}: {argv:?}");
+    }
+    let sent = core.calls("terminal.send");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let text = sent[0]["text"].as_str().unwrap();
+    assert!(sent[0]["terminal"] == "t-new-1" && text.starts_with(STOPPED) && text.contains("ask again"), "{sent:?}");
+    assert!(comeback::run_of("shop").is_none());
+    let rows = brought_back();
+    assert_eq!((rows.len(), &rows[0]["title"]), (1, &json!("You brought shop back")));
+}
+
+#[test]
+fn one_stopped_agent_returns_alone() {
+    let k = three();
+    own_teams(&k);
+    let (core, rt) = core(&k, vec![], "");
+    let rows = listed_team(&k, &core, &rt, &[("lead", "working"), ("builder", "idle"), ("codexer", "idle")]);
+    let brain = brain_of(&k, &rt);
+    for (i, role) in ["lead", "builder"].into_iter().enumerate() {
+        brain.stop_agent("shop", role).unwrap();
+        let now = [killed(&rows[..=i]), rows[i + 1..].to_vec()].concat();
+        core.answer("terminal.list", json!({ "terminals": now }));
+    }
+    let panes = brain.map("shop").unwrap()["panes"].as_array().unwrap().clone();
+    let can = |role: &str| panes.iter().find(|p| p["role"] == role).unwrap()["can_return"].clone();
+    assert_eq!((can("lead"), can("codexer")), (json!(true), Value::Null));
+
+    let s = starter(&k, &rt);
+    s.return_to("shop", Some("lead"), false).unwrap();
+    agent_start::wait_done(&s);
+    no_message_waits();
+    let argv = started(&core);
+    assert!(argv.len() == 1 && argv[0].contains("--resume id-lead"), "{argv:?}");
+    assert_eq!(core.calls("terminal.run")[0]["labels"][team::RUN], "77", "it joins its team's run");
+    assert_eq!(core.calls("terminal.kill"), [json!({"terminal": "t-old-lead"}), json!({"terminal": "t-old-builder"})]);
+    assert_eq!((&entry("builder")["cut"], &entry("codexer")["address"]), (&json!("stopped"), &json!("t-old-codexer")));
+    assert_eq!(brought_back()[0]["title"], "You brought lead back");
+}
+
+#[test]
+fn an_agent_stopped_by_hand_stays_out_of_a_restart_offer() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    own_addresses(&core);
+    let rows = run_team(&k, &rt, &[("lead", "working"), ("builder", "idle"), ("codexer", "idle")]);
+    rt.stop("t-old-lead").unwrap();
+    comeback::forget_look();
+    look_in(&k, &rt, ms(), "b", &[killed(&rows[..1]), end_all(&rows[1..])].concat(), &[]);
+    let s = starter(&k, &rt);
+    let offer = s.cut_off()[0].clone();
+    let names: Vec<&str> = offer["agents"].as_array().unwrap().iter().map(|a| a["role"].as_str().unwrap()).collect();
+    assert_eq!(
+        (names, &offer["cause"], &offer["live"]),
+        (vec!["builder", "codexer"], &json!("mac_restart"), &json!(0))
+    );
+    s.bring_back("shop").unwrap();
+    agent_start::wait_done(&s);
+    assert_eq!(started(&core).len(), 2);
+    assert_eq!(entry("lead")["cut"], "stopped");
+    assert!(s.cut_off().is_empty());
+}
+
+#[test]
+fn messages_to_a_stopped_agent_do_not_wait_for_it() {
+    let w = world();
+    let _core = testkit::FakeCore::start(&w.t.0.join("core.sock"), [("terminal.kill", json!({}))].into());
+    let log = w.t.0.join("actions.jsonl");
+    w.cut("a", "a", &[dead("lead", "t1", "stopped_by_restart")]);
+    comeback::returned("shop", "lead", "t1", 1000, None); // also one that returned a moment ago
+    pause_lead(ms());
+    let began = ms();
+    w.rt.stop("t1").unwrap();
+    assert_eq!(entry("lead")["cut"], "stopped");
+    assert!(!comeback::holds("shop", "lead", began - 60_000));
+    assert!(!comeback::holds_note(&json!({"to": "t1"}), began - 60_000));
+    let gone = view("t1", "exited");
+    fixes::check_outcomes(std::slice::from_ref(&gone), &w.rt, Some(&log), None);
+    budget::check("shop", &gone, &w.rt, at(ms()), None, Some(&log));
+    assert!(!fixes::is_paused("shop", "lead") && !budget::is_paused("shop", "lead"));
+}
+
+#[test]
+fn a_look_during_the_stop_keeps_the_record() {
+    let w = world();
+    let core = testkit::FakeCore::start(&w.t.0.join("core.sock"), [].into());
+    w.look("a", &[alive("lead", "t1")]);
+    let (claude, codex, rt) = (w.claude(), w.codex(), w.rt.clone());
+    core.answer_each("terminal.kill", move |_, _| {
+        let (dirs, now) = (Dirs { claude: &claude, codex: &codex }, Now { ms: ms(), boot: Some("a") });
+        comeback::look(&rt, &[dead("lead", "t1", "killed")], &BTreeMap::new(), &BTreeSet::new(), &dirs, &now);
+        json!({})
+    });
+    w.rt.stop("t1").unwrap();
+    assert_eq!(entry("lead")["cut"], "stopped");
+}
+
+/// Stop pressed while an agent returns: its new terminal has ended before the return is recorded.
+#[test]
+fn a_stop_while_an_agent_returns_keeps_its_conversation() {
+    let w = world();
+    let _core = testkit::FakeCore::start(&w.t.0.join("core.sock"), [("terminal.kill", json!({}))].into());
+    w.cut("a", "a", &[dead("lead", "t1", "server_stop")]);
+    w.rt.stop("t9").unwrap();
+    comeback::returned("shop", "lead", "t9", 1000, Some("id-lead".into()));
+    w.look_at(ms() + 1, "a", &[dead("lead", "t9", "killed")], "idle", &[]);
+    assert_eq!((&entry("lead")["cut"], &entry("lead")["session"]), (&json!("stopped"), &json!("id-lead")));
+}
+
+#[test]
+fn a_stopped_agent_that_cannot_return_says_why() {
+    let k = three();
+    own_teams(&k);
+    let (core, rt) = core(&k, vec![], "");
+    stopped_team(&k, &core, &rt, &[("lead", "idle")]);
+    let (claude, _) = logs(&k);
+    std::fs::remove_dir_all(claude).unwrap();
+    let s = starter(&k, &rt);
+    s.bring_back("shop").unwrap();
+    let offer = s.cut_off()[0].clone();
+    assert_eq!((&offer["cause"], &offer["agents"][0]["role"]), (&json!("stopped"), &json!("lead")));
+    assert_eq!(offer["agents"][0]["problem"]["fresh"], true);
+    let brain = brain_of(&k, &rt);
+    assert_eq!(brain.recent()["teams"], json!([]), "offered, and in Recent teams too");
+    comeback::leave("shop", Some("lead"));
+    assert!(s.cut_off().is_empty());
+    assert_eq!((&entry("lead")["problem"], &entry("lead")["cut"]), (&Value::Null, &json!("stopped")));
+    assert_eq!(brain.recent()["teams"][0]["name"], "shop");
+    assert!(started(&core).is_empty());
+}
+
+#[test]
+fn a_new_cut_waits_for_its_cause() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    let rows = run_team(&k, &rt, &[("lead", "idle"), ("builder", "idle")]);
+    rt.stop("t-old-lead").unwrap();
+    let mut gone = [killed(&rows[..1]), rows[1..].to_vec()].concat();
+    look_in(&k, &rt, ms() + 1, "a", &gone, &[]);
+    (gone[1]["state"], gone[1]["reason"]) = (json!("finished"), json!("server_stop"));
+    look_in(&k, &rt, ms() + 2, "a", &gone, &[]);
+    let s = starter(&k, &rt);
+    assert_eq!((s.cut_off(), &entry("builder")["cut"]), (vec![], &json!("server_stop")));
+    for role in [None, Some("builder")] {
+        assert_eq!(s.return_to("shop", role, false).unwrap_err().message, "shop has no agents to bring back.");
+    }
+    assert!(started(&core).is_empty());
+    look_in(&k, &rt, ms() + 3, "a", &gone, &[]);
+    let offer = s.cut_off()[0].clone();
+    assert_eq!((&offer["cause"], offer["agents"].as_array().unwrap().len()), (&json!("quit"), 1));
+}
+
+#[test]
+fn a_team_stopped_after_a_restart_is_not_told_the_mac_restarted() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    cut_team(&k, &rt, &[("lead", "working")]);
+    comeback::returned("shop", "lead", "t-back", 1000, Some("id-lead".into()));
+    let live = [in_copy(&k, "lead", "t-back", "id-lead")];
+    look_in(&k, &rt, ms() + 1, "b", &live, &[("lead", "working")]);
+    core.answer("terminal.list", json!({ "terminals": live }));
+    team::stop(&rt, "shop").unwrap();
+    core.answer("terminal.list", json!({ "terminals": killed(&live) }));
+    let s = starter(&k, &rt);
+    s.bring_back("shop").unwrap();
+    agent_start::wait_done(&s);
+    no_message_waits();
+    assert!(texts_to(&core, "t-new")[0].starts_with(STOPPED), "{:?}", texts_to(&core, "t-new"));
+    assert_eq!(brought_back()[0]["title"], "You brought shop back");
+}
+
+#[test]
+fn undoing_a_start_leaves_no_record() {
+    let k = three();
+    own_teams(&k);
+    let (core, rt) = core(&k, vec![], "");
+    listed_team(&k, &core, &rt, &[("lead", "idle")]);
+    let extra = json!({"title": "Brought over shop from herdr", "adopted": []}).as_object().unwrap().clone();
+    let row = assieme_brain::live::Record { action: "bringover", team: Some("shop"), extra, ..Default::default() };
+    let id = assieme_brain::live::record(row)["id"].as_str().unwrap().to_string();
+    assert_eq!(activity::undo(&id, &rt, None, None)["ok"], true);
+    assert_eq!(core.calls("terminal.kill").len(), 1);
+    assert_eq!(entry("lead"), Value::Null);
+}
+
+#[test]
+fn start_fresh_after_a_stop_keeps_unsaved_edits() {
+    for one in [false, true] {
+        let k = three();
+        let (core, rt) = core(&k, vec![], "");
+        listed_team(&k, &core, &rt, &[("lead", "idle")]);
+        let work = Path::new(&copy_of(&k, "lead")).join("half-done.txt");
+        std::fs::write(&work, "work\n").unwrap();
+        team::stop(&rt, "shop").unwrap();
+        core.answer("terminal.list", json!({"terminals": []}));
+        assert_eq!(entry("lead")["unsaved"], true);
+        let s = starter(&k, &rt);
+        if one { s.start_fresh("shop", "lead") } else { s.start_again("shop", "") }.unwrap();
+        agent_start::wait_done(&s);
+        soon("its brief", || !texts_to(&core, "t-new").is_empty());
+        assert!(!started(&core)[0].contains("--resume"), "{:?}", started(&core));
+        assert_eq!(std::fs::read_to_string(&work).unwrap(), "work\n");
+    }
+}
+
+#[test]
+fn leaving_it_stopped_can_still_bring_it_back() {
+    let k = three();
+    let (core, rt) = core(&k, vec![], "");
+    cut_team(&k, &rt, &[("lead", "working")]);
+    comeback::leave("shop", None);
+    let s = starter(&k, &rt);
+    assert!(s.cut_off().is_empty());
+    s.bring_back("shop").unwrap();
+    agent_start::wait_done(&s);
+    no_message_waits();
+    assert!(started(&core)[0].contains("--resume id-lead"), "{:?}", started(&core));
+    assert!(texts_to(&core, "t-new")[0].starts_with(STOPPED), "{:?}", texts_to(&core, "t-new"));
 }

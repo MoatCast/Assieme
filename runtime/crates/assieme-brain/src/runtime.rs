@@ -276,6 +276,14 @@ impl Runtime {
         Ok(())
     }
 
+    /// Like [`Runtime::kill`], for an agent the person stops: it can still return to its conversation.
+    pub fn stop(&self, t: &str) -> Result<(), RuntimeError> {
+        let _stopping = crate::comeback::stopping(t);
+        self.call("terminal.kill", json!({"terminal": t}))?;
+        crate::comeback::stopped(t);
+        Ok(())
+    }
+
     /// This machine's terminals. Another machine's (`gpu-box/t7`) belong to the brain there.
     pub fn list(&self, labels: &BTreeMap<String, String>, all: bool) -> Result<Vec<Value>, RuntimeError> {
         let got = self.call("terminal.list", json!({"labels": labels, "all": all}))?;
