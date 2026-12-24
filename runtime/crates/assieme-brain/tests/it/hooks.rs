@@ -1,5 +1,5 @@
 //! What may happen without the person: the ask hook's answers, and the one-off question run read-only.
-use assieme_brain::{ask, askhook};
+use assieme_brain::{ask, askhook, hook};
 use serde_json::json;
 
 #[test]
@@ -73,4 +73,34 @@ fn ask_agent_runs_claude_read_only_and_unwraps_its_answer() {
     }
     let e = ask::ask_program(&claude, "claude", "fail", "/", 10.0, None, true).unwrap_err();
     assert_eq!((e.message.as_str(), e.missing), ("the last line", false));
+}
+
+/// Claude Code's status line: the plan's numbers go to the brain, and the person sees their own line as before.
+#[test]
+fn the_status_line_prints_what_the_persons_own_prints() {
+    use std::io::BufRead;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("brain.sock");
+    let input = json!({"model": {"display_name": "Opus"}, "cwd": "/private/work", "rate_limits": {
+        "five_hour": {"used_percentage": 76, "resets_at": 1_798_126_800}, "seven_day": {"used_percentage": 24, "resets_at": 1_798_500_000}}})
+    .to_string();
+    let run = |then: Option<&str>| String::from_utf8(hook::usage(input.as_bytes(), then, &socket)).unwrap();
+    let own = "/bin/cat | /usr/bin/tr a-z A-Z; exit 3";
+    assert_eq!(run(Some(own)), input.to_uppercase(), "no brain, and its own exit code is not passed on");
+
+    let brain = std::os::unix::net::UnixListener::bind(&socket).unwrap(); // it never answers
+    assert_eq!(run(Some(own)), input.to_uppercase());
+    let mut line = String::new();
+    std::io::BufReader::new(brain.accept().unwrap().0).read_line(&mut line).unwrap();
+    let sent: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        (&sent["method"], &sent["params"]),
+        (
+            &json!("signals.add"),
+            &json!({"usage": {"five_hour": {"used_percentage": 76, "resets_at": 1_798_126_800},
+                              "seven_day": {"used_percentage": 24, "resets_at": 1_798_500_000}}})
+        ),
+        "the numbers alone"
+    );
+    assert_eq!(run(None), "", "no line of their own: no text");
 }

@@ -242,6 +242,10 @@ impl Signals {
                 if p.to_string().len() > HOOK_PAYLOAD_MAX {
                     return Err(BrainError::new("The signal is too large."));
                 }
+                if p["usage"].is_object() {
+                    crate::limits::note_claude(&p["usage"], Timestamp::now()); // `asm hook usage`: kept apart, no signal
+                    return Ok(serde_json::json!({"ok": true}));
+                }
                 let s = serde_json::from_value::<Signal>(p.clone())
                     .map_err(|e| BrainError::new(format!("Not a signal: {e}")))?;
                 Ok(serde_json::json!({"seq": me.add(s)}))

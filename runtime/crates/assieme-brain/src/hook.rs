@@ -1,5 +1,6 @@
 //! Status hook for Claude Code and Codex: `asm hook <idle|working|blocked|event>`, and the gate, `asm hook gate
-//! <claude|codex>`, which runs before each tool call (see [`gate`]).
+//! <claude|codex>`, which runs before each tool call (see [`gate`]). `asm hook usage` is Claude Code's status line
+//! command (see [`usage`]).
 //!
 //! Writes an OSC 7501 status report to the agent's own terminal, which the core reads as the agent's status (`event`
 //! writes none). Hooks run without a terminal of their own, so the agent's is found by walking up the process tree.
@@ -7,7 +8,7 @@
 //! Assieme terminal: one line, given up after `HOOK_SEND_TIMEOUT`, its reply never read. A missing, stale or stalled
 //! brain only loses that signal.
 //! A hook must never break the agent: every failure is ignored and the exit code is always 0. It must also start fast,
-//! so nothing here is async and no program is run.
+//! so nothing here is async and no program is run, but for the person's own status line.
 use crate::signals::{GATE_TIMEOUT, HOOK_PAYLOAD_MAX, HOOK_SEND_TIMEOUT, Signal};
 use std::io::{BufRead, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -77,6 +78,34 @@ fn send_within(line: &[u8], socket: &Path, timeout: std::time::Duration) -> bool
 /// The `gate.delivered` write's own budget: the hint is already printed, so a busy brain gets longer than a signal.
 const CONFIRM_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// `asm hook usage [--then <command>]`, Claude Code's status line command: hands the plan's two windows, and only those,
+/// to the brain, then runs the person's own status line with the same input. Returns what that printed.
+pub fn usage(stdin: &[u8], then: Option<&str>, socket: &Path) -> Vec<u8> {
+    let input: serde_json::Value = serde_json::from_slice(stdin).unwrap_or_default();
+    let mut windows = serde_json::Map::new();
+    for name in ["five_hour", "seven_day"] {
+        let w = &input["rate_limits"][name];
+        if w["used_percentage"].is_number() && w["resets_at"].is_number() {
+            let numbers = serde_json::json!({"used_percentage": w["used_percentage"], "resets_at": w["resets_at"]});
+            windows.insert(name.into(), numbers);
+        }
+    }
+    if !windows.is_empty() {
+        let call = serde_json::json!({"jsonrpc": "2.0", "method": "signals.add", "params": {"usage": windows}});
+        send(format!("{call}\n").as_bytes(), socket);
+    }
+    let Some(command) = then else { return vec![] };
+    let mut sh = std::process::Command::new("/bin/sh");
+    sh.arg("-c").arg(command).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
+    let Ok(mut child) = sh.spawn() else { return vec![] };
+    std::thread::scope(|s| {
+        if let Some(mut pipe) = child.stdin.take() {
+            s.spawn(move || pipe.write_all(stdin)); // beside the read, so neither side waits for the other
+        }
+        child.wait_with_output().map(|o| o.stdout).unwrap_or_default()
+    })
+}
+
 pub fn main(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("gate") {
         return gate(args.get(1).map_or("claude", String::as_str));
@@ -84,6 +113,12 @@ pub fn main(args: &[String]) -> i32 {
     // all of it, so the agent never sees a broken pipe
     let mut stdin = Vec::new();
     let _ = std::io::stdin().lock().read_to_end(&mut stdin);
+    if args.first().map(String::as_str) == Some("usage") {
+        let then = args.get(1).filter(|a| *a == "--then").and_then(|_| args.get(2));
+        let out = usage(&stdin, then.map(String::as_str), &crate::quiet::state_dir().join("brain.sock"));
+        let _ = std::io::stdout().lock().write_all(&out);
+        return 0;
+    }
     if let Some(state) = args.first().filter(|s| STATES.contains(&s.as_str())) {
         report(unsafe { libc::getppid() }, state);
     }
