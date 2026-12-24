@@ -33,6 +33,8 @@
 .state { display: flex; align-items: center; gap: var(--spacing-2); flex-shrink: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 .state.bad { color: var(--color-needs-you-text); }
 .settings .set-error, .modal .set-error, .ui-sheet .set-error { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-needs-you-text); }
+.set-mute { color: var(--color-text-mute); }
+.set-off { display: flex; align-items: center; gap: var(--spacing-3); margin-top: var(--spacing-2); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text); }
 .set-empty { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 .set-block { display: flex; flex-direction: column; gap: var(--spacing-1); padding-top: var(--spacing-3); }
 .set-block.flush { padding-top: 0; }
@@ -62,14 +64,6 @@
 .pair .saved { font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-mute); }
 .rule-state { padding-top: var(--spacing-1); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-mute); }
 .rule-state.ready { color: var(--color-working); }
-.trouble { display: flex; flex-direction: column; gap: var(--spacing-3); padding: var(--spacing-3) 0; }
-.trouble .disclosure { display: flex; align-items: center; gap: var(--spacing-2); align-self: flex-start; padding: var(--spacing-1) 0; background: none; border: 0; color: var(--color-text); }
-.trouble .disclosure b { font-size: var(--text-sm); font-weight: 600; line-height: var(--leading-body); }
-.trouble .disclosure small { font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-mute); }
-.trouble .disclosure:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
-.trouble .disclosure svg { transition: none; }
-.trouble .disclosure.closed svg { transform: rotate(-90deg); }
-.trouble > p { margin: 0; padding-left: var(--spacing-5); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 
 /* Team rules: a switch per rule, a group's rules nested under it, and the Always on card beside the list. */
 .settings-rules-layout { display: flex; align-items: flex-start; gap: var(--spacing-6); }

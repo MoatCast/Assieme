@@ -80,7 +80,7 @@ export function Teams({ values, onValues, onChangeGroups }: { values: Values | n
             <div className="team-row" key={t.name}>
               <div className="set-text">
                 <b>{t.name}</b>
-                <span>{teamLine(t)}{t.need ? <> · <span className="team-need">{t.need} needs you</span></> : t.kind === "assieme" && !t.host && t.need === 0 ? ", all quiet" : null}</span>
+                <span>{teamLine(t)}{t.need ? <> · <span className="team-need">{t.need} needs you</span></> : null}</span>
               </div>
               <div className="team-band">
                 <TeamBand team={t.name} roles={t.roles ?? []} />
@@ -112,8 +112,7 @@ export function Teams({ values, onValues, onChangeGroups }: { values: Values | n
             <Key size="sm" disabled={!values} onClick={() => setEditing("agent")}>Change model…</Key></div>
           <div className="default-row"><span className="what">Permissions</span><span className="is">{DEFAULT_ROWS.level(values?.defaults)}</span>
             <Key size="sm" disabled={!values} onClick={() => setEditing("level")}>Change permissions…</Key></div>
-          <div className="default-row"><span className="what">Tools</span><span className="is">Each role’s suggested tools; tools you install later are turned on</span>
-            <Key size="sm" disabled title="Set these while you set up a team">Change tools…</Key></div>
+          <div className="default-row"><span className="what">Tools</span><span className="is">Each role’s suggested tools; tools you install later are turned on</span></div>
         </div>
       </div>
       {error && <p className="set-error">{error}</p>}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ladderStatus, quietPairs, quietSet, type FixMode, type LadderStatus, type QuietPair, type Settings as Values } from "../bridge";
 import { errorText } from "../format";
-import { Dropdown, Key, Segmented, TextAction, TextField, Toggle } from "../ui";
+import { Dropdown, Key, TextAction, TextField, Toggle } from "../ui";
 import { Head, Row } from "./parts";
 
 const FIXES = [
@@ -51,22 +51,14 @@ function withField(sub: string, values: Values, set: (k: string, v: unknown) => 
   );
 }
 
-/** Settings › Fixes, "Pause an agent": the two pause rules, then Troubleshooting, the switches back to the earlier rules
- *  (until the next release). Closed unless one is already switched back. */
+/** Settings › Fixes, "Pause an agent": the two pause rules. */
 function PauseRules({ values, set }: { values: Values; set: (k: string, v: unknown) => void }) {
   const [status, setStatus] = useState<LadderStatus | null>(null);
-  const switched = values.ladder?.nudges === "today" || values.ladder?.attention === "today";
-  const [open, setOpen] = useState(switched);
   useEffect(() => { void ladderStatus().then(setStatus).catch(() => {}); }, [values.pause_rules]);
   const bound = status?.bound ?? 3;
   const rules = [
     ["high_tokens", "High token use", `Pause an agent whose last 20 steps used ${bound} times this repository’s usual tokens.`],
     ["keeps_acting", "Keeps acting when blocked", `Pause an agent that runs ${status?.after_blocked ?? 5} more commands after a command failed in a way it cannot fix.`],
-  ] as const;
-  const minutes = values.thresholds?.quiet_minutes ?? THRESHOLD_DEFAULTS.quiet_minutes;
-  const earlier = [
-    ["nudges", "Suggestions", `Earlier: suggest a change after ${minutes} min with no saved edit or passing test`],
-    ["attention", "Notifications", "Earlier: notify for every finished task"],
   ] as const;
   return (
     <div className="set-block">
@@ -88,24 +80,6 @@ function PauseRules({ values, set }: { values: Values; set: (k: string, v: unkno
             </Row>
           );
         })}
-        <div className="trouble">
-          <button type="button" className={`disclosure${open ? "" : " closed"}`} aria-expanded={open} onClick={() => setOpen(!open)}>
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" /></svg>
-            <b>Troubleshooting</b><small>until the next release</small>
-          </button>
-          {open && (
-            <>
-              <p>Assieme now picks when to suggest a change to an agent and which notifications to send. If either works worse for you, switch it back to its earlier rule.</p>
-              {earlier.map(([id, label, says]) => (
-                <div className="set-choice" key={id}>
-                  <div className="set-text"><span>{label}</span><span>{says}</span></div>
-                  <Segmented size="sm" label={label} value={values.ladder?.[id] ?? "ladder"} onChange={(v) => set(`ladder.${id}`, v)}
-                    options={[{ value: "ladder", label: "Current" }, { value: "today", label: "Earlier" }]} />
-                </div>
-              ))}
-            </>
-          )}
-        </div>
       </div>
     </div>
   );
@@ -152,7 +126,10 @@ export function Fixes({ values, set, team }: { values: Values; set: (k: string, 
       <Head title="Fixes">Assieme fixes these problems on its own and lists what it did. If a fix doesn’t work, it pauses the agent and asks you.</Head>
       <div className="set-list">
         {FIXES.map(([id, title, sub]) => (
-          <Row key={id} title={title} sub={withField(sub, values, set)}>{mode(id)}</Row>
+          <Row key={id} title={title} sub={<>
+            {withField(sub, values, set)}
+            {id === "compact" && <div className="set-mute">The agent sums up its conversation so far to make room. Small details can be lost.</div>}
+          </>}>{mode(id)}</Row>
         ))}
         <div className="set-row start">
           <div className="set-text">
