@@ -48,7 +48,7 @@ export const takesDigits = (fix: Pane["fix"]) =>
 /** A permission or sandbox request: its answers weigh the same, and no digit gives one (Paper, 23 Dec). */
 export const equalKeys = (fix: Pane["fix"]) => fix?.ask === "permission" || fix?.ask === "sandbox";
 
-export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onHinted, replyHere, keys = true }: {
+export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onHinted, replyHere, keys = true, faded }: {
   team: string;
   pane: Pick<Pane, "role" | "fix" | "reachable">;
   /** Write a reply opens a field here (a stuck agent: no question on screen to answer in its terminal). */
@@ -63,6 +63,8 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   onHinted?: (s: Sent) => void;
   /** Digits 1, 2… answer; false where another question on screen owns them. */
   keys?: boolean;
+  /** Typing goes to the terminal, which gets the digits: the numbers are dimmed. */
+  faded?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [pressed, setPressed] = useState<string | null>(null);
@@ -113,13 +115,13 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
 
   const rec = equalKeys(fix) ? -1 : answers.findIndex((b) => b.recommended); // the agent's, or the next step Assieme recommends: the one ivory key
   const keysEl = answers.length > 0 && (
-    <AnswerKeys answers={answers.map((b) => (b.id === "hint" ? "Give it a hint" : b.label))} keys={keys && !deny.length}
+    <AnswerKeys answers={answers.map((b) => (b.id === "hint" ? "Give it a hint" : b.label))} keys={keys && !deny.length} faded={faded}
       ask={fix?.ask ?? "question"} recommended={rec >= 0 ? rec : undefined}
       disabled={pending || done || settling} onAnswer={(i) => void press(answers[i])} />
   );
   return (
     <>
-      {replyHere?.last && <ReplySent {...replyHere.last} />}
+      {replyHere?.last && <ReplySent {...replyHere.last} role={pane.role} />}
       {held && pressed === fix?.id && <HeldLine />}
       {(note || fix?.failed) && <p className="card-note" role="alert">{note || fix?.failed}</p>}
       <div className="card-buttons">
@@ -134,7 +136,9 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   );
 }
 
-export const ReplySent = ({ at, waiting }: Sent) => (waiting ? <HeldLine /> : <p className="reply-sent" role="status"><StatusMark state="done" />Sent your reply at {at}.</p>);
+/** `role`: the agent was stuck, so the reply set it going again. */
+export const ReplySent = ({ at, waiting, role }: Sent & { role?: string }) => (waiting ? <HeldLine />
+  : <p className="reply-sent" role="status"><StatusMark state="done" /><span>Sent your reply at {at}.{role && <> <code>{role}</code> is working again</>}</span></p>);
 
 export const AgentReply = ({ team, role, replyHere: r }: { team: string; role: string; replyHere: Reply }) => (
   <ReplyField reply team={team} role={role} draft={r.draft ?? ""} restored={r.restored} onDraft={r.setDraft} onCancel={() => r.setDraft(null)} onSent={r.sent} />

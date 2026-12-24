@@ -5,6 +5,7 @@ import AgentPanel from "./AgentPanel";
 import { heldFor } from "./FixRow";
 import { dayKey } from "./format";
 import { agentFinished, failedStart, listModel } from "./listModel";
+import { useMarks } from "./marks";
 import { useDelivery } from "./MessageWaiting";
 import Offline from "./Offline";
 import { Key, Spinner } from "./ui";
@@ -26,6 +27,7 @@ export default function AgentWindow({ team, agent }: { team: string; agent: stri
   }, 5000, []);
   const [said, setSaid] = useState("");
   const delivery = useDelivery(team, setSaid, refresh);
+  const marks = useMarks(team);
 
   // until the first answers (after a restart the service takes a few seconds): say so, not a blank window
   if (!map || starting === null) return (
@@ -52,8 +54,7 @@ export default function AgentWindow({ team, agent }: { team: string; agent: stri
         waitsFor={waitsFor} panes={map.panes} limits={map.limits ?? {}} onFullSize={() => {}}
         watchOnly={map.found && !map.run_by_assieme}
         fixes={map.done.filter((r) => (r.agent === agent || heldFor(r, agent) === agent) && r.day === dayKey())}
-        waiters={map.waits.filter((x) => x.to === agent).map((x) => x.from)}
-        failed={failed}
+        failed={failed} mark={{ on: marks.on.includes(agent), toggle: () => marks.toggle(agent) }}
         review={waiting.find((x) => x.team === team && x.role === agent) ?? null}
         done={agentFinished(listModel(map, waiting, starting, {}), agent)}
         onChanged={refresh} onReview={(t, role) => void windowOpen({ team: t, role, view: "review" })} delivery={delivery} />

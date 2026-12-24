@@ -228,17 +228,17 @@ test("a start that failed part-way leaves the agents that came up alone", () => 
   expect(m.needs.map((r) => r.role)).toEqual(["b"]);
   expect(m.working.map((r) => (r as Row).role)).toEqual(["a"]);
   expect(failedStart([s], "shop", "a", panes)).toBeNull();
-  expect(failedStart([s], "shop", "b", panes)).toEqual({ reason: "boom" });
+  expect(failedStart([s], "shop", "b", panes)).toEqual({ reason: "boom", at: null });
 });
 
 test("one agent's failed start names only that agent, with its own reason", () => {
   const s = starting([{ role: "a", state: "running" }, { role: "b", state: "failed", detail: "It was asking a question before it got its task." }],
-    { done: true, error: null });
+    { done: true, error: null, done_at: new Date(2026, 11, 24, 14, 30, 12).getTime() / 1000 });
   const panes = [pane("a")];
   const m = model(MAP({ panes }), [], [s], {});
   expect(m.needs.map((r) => (r as Row).line)).toEqual(["Didn’t start: it was asking a question before it got its task."]);
   expect(failedStart([s], "shop", "a", panes)).toBeNull();
-  expect(failedStart([s], "shop", "b", panes)).toEqual({ reason: "It was asking a question before it got its task." });
+  expect(failedStart([s], "shop", "b", panes)).toEqual({ reason: "It was asking a question before it got its task.", at: "14:30" });
 });
 
 test("work waiting with nothing to review needs you, as the brain counts it", () => {

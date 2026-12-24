@@ -5,11 +5,11 @@ import { Q, fixRow, pane, waitingFor } from "./test/fixtures/window";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
-const term = vi.hoisted(() => ({ onElsewhere: undefined as undefined | ((elsewhere: boolean) => void), own: undefined as boolean | undefined }));
+const term = vi.hoisted(() => ({ onElsewhere: undefined as undefined | ((elsewhere: boolean) => void), own: undefined as boolean | undefined, inputs: false }));
 vi.mock("./Terminal", () => ({ default: (p: { onElsewhere?: (elsewhere: boolean) => void; own?: boolean }) => {
   term.onElsewhere = p.onElsewhere;
   term.own = p.own;
-  return <div data-testid="xterm" />;
+  return <div data-testid="xterm">{term.inputs && <><textarea aria-label="Terminal input" /><input aria-label="Find in the terminal" /></>}</div>;
 } }));
 vi.mock("./AgentDetail", async (orig) => ({ ...(await orig<object>()),
   default: ({ role }: { role: string }) => <div data-testid="agent-settings">{role} settings</div> }));
@@ -52,6 +52,7 @@ beforeEach(() => {
   b.reviewerHeadline.mockRejectedValue(new Error("no method reviewer.headline")); // the headline's own tests are in FinishedCard.test.tsx
   preview.current = null;
   pv.sheet = null;
+  term.inputs = false;
 });
 
 test.each([
@@ -117,7 +118,7 @@ test("Write a reply on a stuck card opens a focused field under it that sends th
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
   expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Skip the flaky test");
   expect(props.onChanged).toHaveBeenCalled();
-  expect(screen.getByRole("status").textContent).toBe("Sent your reply at 14:36.");
+  expect(screen.getByRole("status").textContent).toBe("Sent your reply at 14:36. builder-3 is working again");
 });
 
 test("Write a reply while Assieme fixes a stuck agent opens the same field", async () => {
@@ -129,7 +130,7 @@ test("Write a reply while Assieme fixes a stuck agent opens the same field", asy
   fireEvent.change(field, { target: { value: "Run it alone" } });
   await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
   expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Run it alone");
-  expect(screen.getByRole("status").textContent).toBe("Sent your reply at 14:40.");
+  expect(screen.getByRole("status").textContent).toBe("Sent your reply at 14:40. builder-3 is working again");
 });
 
 const STUCK = { id: "s1", text: "Seems stuck", buttons: [{ id: "r", label: "Reply", kind: "reply" as const }] };
@@ -289,10 +290,10 @@ test("Give it a hint opens a field, sends the hint with agentHint and says it re
   expect(within(screen.getByTestId("card")).getByText("“Which file?”")).toBeInTheDocument();
 });
 
-test("a failed start: the reason, then Try again and Remove agent…", async () => {
-  const { props } = await show(pane("builder-4", { state: "exited" }), { failed: { reason: "The folder is missing." } });
+test("a failed start: when, the reason, then Try again and Remove agent…", async () => {
+  const { props } = await show(pane("builder-4", { state: "exited" }), { failed: { reason: "The folder is missing.", at: "14:30" } });
   const card = screen.getByTestId("card");
-  expect(within(card).getByText("Didn’t start")).toBeInTheDocument();
+  expect(label()).toBe("Didn’t start at 14:30");
   expect(within(card).getByText("The folder is missing.")).toBeInTheDocument();
   expect(within(card).getByText("The rest of the team keeps working.")).toBeInTheDocument();
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Try again" })); });
@@ -334,11 +335,30 @@ test("an agent that didn't come back has its own card, and only while it is away
 });
 
 test("a failed start for a missing sign-in offers Sign in to that agent, not Try again", async () => {
-  await show(pane("builder-4", { state: "exited", agent: "codex" }), { failed: { reason: "Codex isn't signed in on this Mac." } });
+  await show(pane("builder-4", { state: "exited", agent: "codex" }), { failed: { reason: "Codex isn't signed in on this Mac.", at: null } });
   const card = screen.getByTestId("card");
+  expect(label()).toBe("Didn’t start"); // an older service doesn't say when
   expect(within(card).getByRole("button", { name: "Sign in to Codex" })).toBeInTheDocument();
   expect(within(card).queryByRole("button", { name: "Try again" })).toBeNull();
   expect(card.textContent).toContain("Sign in, and builder-4 starts by itself. The rest of the team keeps working.");
+});
+
+test("signing in: a dashed ring while it waits for the browser, then what came of it, each with its mark", async () => {
+  b.agentSignin.mockResolvedValue({ address: "https://sign.in" });
+  const row = async (state: string) => {
+    cleanup();
+    b.signinOutcome.mockResolvedValue({ state, detail: "" });
+    await show(pane("builder-4", { state: "exited", agent: "codex" }), { failed: { reason: "Codex isn’t signed in on this Mac.", at: "14:30" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign in to Codex" })); });
+    await flush();
+    const r = document.querySelector(".card-result .ui-check")!;
+    return [r.className.replace("ui-check ", ""), r.querySelector(".text")!.textContent];
+  };
+  expect(await row("waiting")).toEqual(["pending", "Waiting for you to finish in the browser. Open the sign-in page again"]);
+  expect(await row("signed_in")).toEqual(["done", "Signed in. builder-4 is starting"]);
+  expect(await row("timed_out")).toEqual(["failed", "No sign-in after 5 min. Try again"]);
+  expect(await row("cancelled")).toEqual(["failed", "Sign-in was cancelled. Try again"]);
+  expect(await row("no_plan")).toEqual(["failed", "This account’s plan doesn’t include Codex. Use another account"]);
 });
 
 test("while Assieme fixes it: a blue card with the steps, Stop the fix and no primary key", async () => {
@@ -673,8 +693,35 @@ test("the header's flag marks the agent for follow-up, and shows its key", async
   expect(within(flag.parentElement!).getByText("Remove the mark")).toBeInTheDocument();
 });
 
+test("while typing goes to the terminal its frame has the ring and the way out, and the answers' numbers are dimmed", async () => {
+  term.inputs = true;
+  const { props, rerender } = await show(pane("planner", { state: "asking", fix: Q("Go?") }));
+  const said = () => [document.querySelector(".ui-terminal")!.classList.contains("focused"), !!screen.queryByText("⌘L to leave"),
+    document.querySelector(".ui-answers-keys")!.classList.contains("faded")];
+  expect(said()).toEqual([false, false, false]);
+  const input = () => screen.getByLabelText("Terminal input");
+  act(() => input().focus());
+  expect(said()).toEqual([true, true, true]);
+  fireEvent.keyDown(input(), { key: "1" });
+  expect(b.paneAct).not.toHaveBeenCalled(); // the digit is the terminal's
+  act(() => screen.getByLabelText("Find in the terminal").focus());
+  expect(said()).toEqual([false, false, false]);
+  act(() => screen.getByRole("textbox", { name: "Tell planner", hidden: true }).focus());
+  expect(said()).toEqual([false, false, false]);
+  act(() => input().focus());
+  act(() => input().blur());
+  expect(said()).toEqual([false, false, false]);
+  act(() => input().focus());
+  term.inputs = false; // the terminal goes with the focus in it: no blur is heard
+  rerender(<AgentPanel {...props} pane={pane("tester", { state: "asking", fix: Q("Go?") })} />);
+  await flush();
+  expect(said()).toEqual([false, false, false]);
+});
+
 test("no full size for a terminal in another window", async () => {
+  term.inputs = true;
   await show(pane("planner"));
+  act(() => screen.getByLabelText("Terminal input").focus());
   expect(screen.getByText(/⌘L to leave/)).toBeInTheDocument();
   act(() => term.onElsewhere!(true));
   expect(screen.queryByText(/⌘L to leave/)).toBeNull();
@@ -683,9 +730,19 @@ test("no full size for a terminal in another window", async () => {
   expect(screen.getByRole("button", { name: "Open full size" })).toBeInTheDocument();
 });
 
+test("an outside agent's terminal opens full size too", async () => {
+  const { props } = await show(pane("builder", { reachable: false }), { watchOnly: true });
+  fireEvent.click(screen.getByRole("button", { name: "Open full size" }));
+  expect(props.onFullSize).toHaveBeenCalledWith(true);
+});
+
 test("in its own window the panel's head is the top bar, and the terminal is the panel", async () => {
-  await show(pane("planner"), { team: "checkout-service", alone: true });
+  const toggle = vi.fn();
+  await show(pane("planner"), { team: "checkout-service", alone: true, mark: { on: false, toggle } });
   const bar = screen.getByRole("heading", { name: "planner" }).closest(".panel-bar")!;
+  fireEvent.click(within(bar as HTMLElement).getByRole("button", { name: "Mark planner for follow-up" }));
+  expect(toggle).toHaveBeenCalledTimes(1);
+  expect(within(bar as HTMLElement).queryByText("⌘⇧L")).toBeNull(); // that key is the team window's
   expect(bar).toHaveAttribute("data-tauri-drag-region");
   expect(within(bar as HTMLElement).getByText("checkout-service")).toBeInTheDocument();
   expect(within(bar as HTMLElement).getByRole("button", { name: "More for planner" })).toBeInTheDocument();

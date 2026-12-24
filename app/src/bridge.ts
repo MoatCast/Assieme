@@ -548,7 +548,7 @@ export const addAgentWith = (team: string, role: Partial<RoleDraft> & { kind: st
 export type Finding = { id: string; title: string; detail: string; restart: boolean; copy: string | null; to: string[]; action: string };
 export type Improvement = { team: string; found: boolean; findings: Finding[]; in_place: string[] };
 export const teamImprove = (team: string) => call<Improvement>("team.improve", { team }, 60);
-/** What Send now did: how many messages went in and when, where the person's unsent text is now (null: it was not
+/** What "Deliver now, keep my text" and Send now did: how many messages went in and when, where the person's unsent text is now (null: it was not
  *  moved), and what keeps the messages that still wait. */
 export type SentNow = { sent: number; at: string; text: "back" | "history" | "away" | null; detail: string };
 /** Deliver what is held for an agent now, with the person's unsent text set aside. */

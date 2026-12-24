@@ -16,7 +16,7 @@ import type { Step } from "./mergeOrder";
 import { kindName } from "./kinds";
 import { host, usePreviews } from "./Preview";
 import Terminal from "./Terminal";
-import { CheckRow, IconButton, Key, Notice, QuestionCard, Sheet, StatusMark, TerminalFrame, TextAction } from "./ui";
+import { CheckRow, IconButton, Key, Notice, PanelHeader, QuestionCard, Sheet, StatusMark, TerminalFrame, TextAction } from "./ui";
 import "./AgentPanel.css";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
@@ -55,14 +55,14 @@ function SignIn({ team, pane, onChanged }: { team: string; pane: Pane; onChanged
   const again = <TextAction onClick={() => void start()}>Try again</TextAction>;
   return (
     <div className="card-result">
-      {error ? <span className="bad">{error} {again}</span>
+      {error ? <CheckRow state="failed">{error} {again}</CheckRow>
         : !out || out.state === "waiting"
-          ? <CheckRow state="running">Waiting for you to finish in the browser. <TextAction onClick={() => void start()}>Open the sign-in page again</TextAction></CheckRow>
+          ? <CheckRow state="pending">Waiting for you to finish in the browser. <TextAction onClick={() => void start()}>Open the sign-in page again</TextAction></CheckRow>
         : out.state === "signed_in" ? <CheckRow state="done">Signed in. <code>{pane.role}</code> is starting</CheckRow>
-        : out.state === "timed_out" ? <span className="bad">No sign-in after 5 min. {again}</span>
-        : out.state === "cancelled" ? <span className="bad">Sign-in was cancelled. {again}</span>
-        : out.state === "no_plan" ? <span className="bad">This account’s plan doesn’t include {kind}. <TextAction onClick={() => void start()}>Use another account</TextAction></span>
-        : <span className="bad">{out.detail || "Sign-in didn’t work."} {again}</span>}
+        : out.state === "timed_out" ? <CheckRow state="failed">No sign-in after 5 min. {again}</CheckRow>
+        : out.state === "cancelled" ? <CheckRow state="failed">Sign-in was cancelled. {again}</CheckRow>
+        : out.state === "no_plan" ? <CheckRow state="failed">This account’s plan doesn’t include {kind}. <TextAction onClick={() => void start()}>Use another account</TextAction></CheckRow>
+        : <CheckRow state="failed">{out.detail || "Sign-in didn’t work."} {again}</CheckRow>}
     </div>
   );
 }
@@ -115,8 +115,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   fixes: ActivityRow[];
   /** Not shown: the card names the task that waits, not the agents. WindowPanel still passes it. */
   waiters?: string[];
-  /** Its start failed: why. */
-  failed: { reason: string } | null;
+  /** Its start failed: why, and when ("14:30"). */
+  failed: { reason: string; at: string | null } | null;
   /** It hasn't started: what it waits for before it starts by itself. */
   waitsFor?: WaitFor | null;
   /** Its team runs again after a restart, a crash or a quit, and these agents didn't come back. */
@@ -138,7 +138,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   answered?: { role: string; label: string; held: HeldAnswer | null; nonce: number } | null;
   /** Each change moves focus to its "Tell …" field, or to its question. */
   focusTell?: number;
-  /** Send now, shared with ⌘⇧M. */
+  /** "Deliver now, keep my text", shared with ⌘⇧M. */
   delivery: Delivery;
   /** The team's changes to review in merge order, and how to open another of them. */
   queue?: { order: Step[]; onSelect: (role: string) => void };
@@ -167,6 +167,9 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const [elsewhere, setElsewhere] = useState(false); // the terminal shows in another window (Paper "More windows 4")
   const [now, setNow] = useState(Date.now());
   const term = useRef<HTMLDivElement>(null);
+  const [typing, setTyping] = useState(false); // typing goes to the terminal
+  // a terminal that leaves the page with the focus in it says no blur: another agent's, or one taken by another window
+  useEffect(() => { if (typing && !term.current?.querySelector("textarea:focus")) setTyping(false); });
   const pv = usePreviews(3000, onReview);
   const role = pane.role;
 
@@ -271,7 +274,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     if (failed) {
       const signin = /sign/i.test(failed.reason);
       return (
-        <QuestionCard testId="card" tone="needs" label="Didn’t start" question={failed.reason}
+        <QuestionCard testId="card" tone="needs" label={failed.at ? `Didn’t start at ${failed.at}` : "Didn’t start"} question={failed.reason}
           actions={<>
             {signin ? <SignIn team={team} pane={pane} onChanged={onChanged} />
               : <Key kind="primary" onClick={() => void act(() => agentRestart(team, role))}>Try again</Key>}
@@ -299,7 +302,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       return review?.ahead ? <>{stopped}{finished()}</> : stopped;
     }
     if (pane.fix || (pane.state === "stuck" && fixes.some((r) => r.outcome === "checking")))
-      return <NeedsCard team={team} pane={pane} panes={panes} doing={work?.doing ? work.task : null} fixes={fixes} place="agent" reply={replyHere}
+      return <NeedsCard team={team} pane={pane} panes={panes} doing={work?.doing ? work.task : null} fixes={fixes} place="agent" reply={replyHere} faded={typing}
         onTerminal={reply} onChanged={onChanged} onHinted={setHinted} onNote={setNote} onOpenFixes={onOpenFixes}
         onSent={(label, held) => setSent({ label, at: held?.at ?? clock(new Date()), held: held ?? null, was })} />;
     if ((review?.ahead || p || (done && (work?.summary || onFindings))) && pane.state !== "working") return finished();
@@ -310,6 +313,14 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     : d ? [kindName(d.cli), work?.task ?? d.job].filter(Boolean).join(": ") : "";
   const terminal = pane.address && <Terminal session={pane.session ?? "assieme"} address={pane.address} typing={pane.live && !watchOnly} own={alone} onElsewhere={setElsewhere} />;
 
+  const flag = mark && (
+    <span className="panel-flag">
+      <IconButton icon="flag" on={mark.on} aria-label={`Mark ${role} for follow-up`} onClick={mark.toggle} />
+      <span className="panel-flag-tip" aria-hidden="true">{mark.on ? "Remove the mark" : "Mark for follow-up"}{!alone && <kbd>⌘⇧L</kbd>}</span>
+    </span>
+  );
+  const fullSize = <TextAction size="sm" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size"}</TextAction>;
+
   return (
     <div className="agent-panel" ref={panel}>
       {alone ? (
@@ -317,24 +328,17 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" data-tauri-drag-region />
           <h2 data-tauri-drag-region>{role}</h2>
           <span className="panel-team" data-tauri-drag-region>{team}</span>
+          {flag}
           <AgentPanelMenu team={team} role={role} agent={pane.agent} full={false} alone question={pane.state === "asking" ? pane.fix?.text : null}
             onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
         </div>
       ) : (
-      <div className="panel-head">
-        <div className="panel-who">
-          <h2>{role}</h2>
-          <p>{subtitle || "\u00a0"}</p>{/* its line is kept while it loads, so the card's keys never move */}
-        </div>
-        {mark && (
-          <span className="panel-flag">
-            <IconButton icon="flag" on={mark.on} aria-label={`Mark ${role} for follow-up`} onClick={mark.toggle} />
-            <span className="panel-flag-tip" aria-hidden="true">{mark.on ? "Remove the mark" : "Mark for follow-up"}<kbd>⌘⇧L</kbd></span>
-          </span>
-        )}
-        <AgentPanelMenu team={team} role={role} agent={pane.agent} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
-          onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
-      </div>
+        // its line is kept while it loads, so the card's keys never move
+        <PanelHeader name={role} mono line={subtitle || "\u00a0"} end={<>
+          {flag}
+          <AgentPanelMenu team={team} role={role} agent={pane.agent} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
+            onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
+        </>} />
       )}
       {said && <p className="panel-said" role="status">{said.text}{said.startAgain && <> <TextAction onClick={() => { setSaid(null); void act(() => agentRestart(team, role)); }}>Start again</TextAction></>}</p>}
       {note && <p className="panel-note" role="alert">{note}</p>}
@@ -348,12 +352,16 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       )}
       <div className="panel-lower">
         <div className="panel-term" ref={term} data-terminal tabIndex={-1}
-          onFocus={(e) => e.target === e.currentTarget && e.currentTarget.querySelector<HTMLElement>("textarea")?.focus()}>
+          onFocus={(e) => {
+            if (e.target === e.currentTarget) e.currentTarget.querySelector<HTMLElement>("textarea")?.focus();
+            else if (e.target.matches("textarea")) setTyping(true); // the terminal's own; "Tell …" and the find bar are inputs
+          }}
+          onBlur={(e) => { if (e.target.matches("textarea")) setTyping(false); }}>
           {watchOnly ? (
-            <TerminalFrame title="Last screen, read only" aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
+            <TerminalFrame title="Last screen, read only" action={fullSize} aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
           ) : (
-            <TerminalFrame aside={alone || (elsewhere && !full) ? undefined : "⌘L to leave"}
-              action={alone || (elsewhere && !full) ? undefined : <TextAction size="sm" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size"}</TextAction>}
+            <TerminalFrame focused={typing} aside={alone || (elsewhere && !full) ? undefined : "⌘L to leave"}
+              action={alone || (elsewhere && !full) ? undefined : fullSize}
               foot={<MessageWaiting key={role} pane={pane} delivery={delivery} />}>
               {terminal}
             </TerminalFrame>
