@@ -1253,6 +1253,60 @@ fn an_activity_row_of_an_ended_merge_has_no_undo() {
     assert_eq!(ended["undo_ended"], "main has 1 later commit.");
 }
 
+/// "Clear activity…" leaves the merges that can still be undone, each until its Undo ends.
+#[test]
+fn clearing_keeps_open_undos_until_they_end() {
+    let _env = lock(&testkit::ENV);
+    let now = status::now_utc();
+    let at = |h: i64| crate::quiet::stamp(now + jiff::SignedDuration::from_hours(h));
+    let merged = |name: &str| {
+        let w = world(name, false);
+        // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+        commit(&w.dev, "a", "a\n");
+        let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+        let log = w.review.log.clone().unwrap();
+        live::forget(Some(&log), &|_| false);
+        let old = std::fs::read_to_string(&log).unwrap();
+        let mut row: Value = serde_json::from_str(old.trim()).unwrap();
+        row["at"] = json!(at(-1));
+        let answer = json!({"id": "answer", "at": at(-1), "action": "answer", "agent": "dev", "team": name});
+        let finished = json!({"id": "finished", "at": at(-1), "action": "finished", "agent": "dev", "team": name});
+        std::fs::write(&log, [row, answer, finished].map(|e| format!("{e}\n")).concat()).unwrap();
+        let mut again = Review::new(w.review.rt.clone(), w.review.teams.clone());
+        again.log = Some(log.clone());
+        crate::activity::register_merge(Arc::new(again));
+        (w, id, log)
+    };
+    let listed = |log: &Path, h: i64| -> Vec<Value> {
+        let then = Some(now + jiff::SignedDuration::from_hours(h));
+        let rows = crate::activity::without_ended(crate::activity::list_rows(None, "all", Some(log), then), Some(log));
+        rows["rows"].as_array().unwrap().iter().map(|r| r["id"].clone()).collect()
+    };
+    let (w, id, log) = merged("clear");
+    assert_eq!(listed(&log, 0).len(), 3);
+    crate::activity::clear(Some(&log));
+    assert_eq!(listed(&log, 0), [json!(id)]);
+    crate::activity::clear(Some(&log));
+    assert_eq!(listed(&log, 22), [json!(id)], "cleared twice");
+    let text = || std::fs::read_to_string(&log).unwrap();
+    let before = text();
+    assert!(listed(&log, 24).is_empty(), "its 24 hours have passed");
+    assert!(!text().contains(&id), "and it left the file");
+    std::fs::write(&log, before).unwrap();
+    assert_eq!(crate::activity::undo(&id, &w.review.rt, Some(&log), None)["ok"], true);
+    assert!(w.branch_exists());
+    let rows = crate::activity::list_rows(None, "all", Some(&log), None)["rows"].clone();
+    assert_eq!(rows.as_array().unwrap().iter().map(|r| &r["action"]).collect::<Vec<_>>(), ["undo-merge"], "{rows}");
+
+    let (w, _, log) = merged("clear-later");
+    crate::activity::clear(Some(&log));
+    assert_eq!(listed(&log, 0).len(), 1);
+    commit(&w.project, "later", "x\n");
+    assert!(listed(&log, 0).is_empty(), "a later commit ended it");
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
 /// Failed or running tests and a working agent hold a merge back, unless the person merges anyway.
 #[test]
 fn waits_for_tests_and_the_agent_unless_forced() {
