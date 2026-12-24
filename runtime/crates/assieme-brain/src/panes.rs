@@ -486,6 +486,7 @@ pub fn view(
             .filter(|s| ACTIONS.contains(&s["action"].as_str().unwrap_or("")))
             .partition(|s| modes[s["action"].as_str().unwrap_or("")] == "off");
     let (mut out, mut strip) = (vec![], vec![]);
+    let team: BTreeSet<&str> = rows.iter().map(role_of).collect();
     for r in &rows {
         let role = role_of(r);
         let address = r["address"].as_str().unwrap_or("");
@@ -549,6 +550,9 @@ pub fn view(
             "turn_at": a.and_then(|a| a.turn_start).map(stamp), // brain-only too
             // brain-only: a teammate's message started the turn, not the person
             "turn_from_agent": a.and_then(|a| a.turn_by.as_deref()).is_some_and(|b| b != crate::model::HUMAN),
+            // brain-only: the teammate whose message started the turn that runs. Null once the log shows it ended: a
+            // hook can say "working" on the next one before the log has it
+            "turn_by": a.filter(|a| a.ended.is_none()).and_then(|a| a.turn_by.as_deref()).filter(|b| team.contains(b)),
             "session_id": a.map(status::session_id), // brain-only: which transcript the folder guess picked
             // it goes on working without progress: a fix that didn't help asks the person, and never pauses it
             "moving": state == STUCK && report.is_none() && a.is_some_and(|a| a.detail == status::NO_PROGRESS),

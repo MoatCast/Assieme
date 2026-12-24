@@ -48,6 +48,16 @@ pub fn waits_for_you(p: &Value) -> bool {
     needs_you(p) || !p["fix"]["budget"].is_null()
 }
 
+/// Whose work an agent is reading: a reviewer at work, in a turn that agent's message started.
+fn reads(p: &Value) -> Option<&str> {
+    (p["kind"] == "reviewer" && p["state"] == panes::WORKING).then(|| p["turn_by"].as_str())?
+}
+
+/// The reviewer whose current turn a message from `role` started; None when Assieme can't tell.
+pub(crate) fn reading(panes: &[Value], role: &str) -> Option<String> {
+    panes.iter().find(|p| reads(p) == Some(role)).map(|p| text(p, "role").to_string())
+}
+
 fn midnight(now: Timestamp) -> Timestamp {
     local(now).start_of_day().map_or(now, |z| z.timestamp())
 }
@@ -361,10 +371,20 @@ impl Brain {
         per_view("limits", || limits::read(&self.claude_dir, &self.codex_dir, now).unwrap_or_else(|_| json!({})))
     }
 
+    /// The reviewer that reads `role`'s work now; None when Assieme can't tell.
+    pub fn reviewer_reading(&self, team_name: &str, role: &str) -> Option<String> {
+        reading(&objects(&self.built(team_name, status::now_utc()).0, "panes"), role)
+    }
+
     /// What leaves the brain: refused-command labels can hold arguments, so only the tick reads them.
     pub fn map(&self, team_name: &str) -> Result<Value, BrainError> {
         let mut built = self.built(team_name, status::now_utc()).0;
-        for p in built["panes"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        for p in built["panes"].as_array_mut().into_iter().flatten() {
+            if let Some(whose) = reads(p).map(String::from) {
+                p["reading"] = json!(whose);
+            }
+            let Some(p) = p.as_object_mut() else { continue };
+            p.remove("turn_by");
             p.remove("refused");
             p.remove("off");
             p.remove("turn_at");
@@ -1696,6 +1716,64 @@ mod saved_team_tests {
         assert_eq!(pane("builder")["edits"], true, "{built}");
         assert_eq!(pane("reviewer")["edits"], false, "{built}");
         assert_eq!(pane("planner")["kind"], "planner", "{built}");
+    }
+
+    #[test]
+    fn a_reviewer_reads_only_the_work_whose_agent_asked_it() {
+        let pane = |kind: &str, state: &str, by: Value| json!([{"role": "reviewer", "kind": kind, "state": state, "turn_by": by}]);
+        let of = |p: Value| reading(p.as_array().unwrap(), "tester");
+        assert_eq!(of(pane("reviewer", "working", json!("tester"))), Some("reviewer".into()));
+        assert_eq!(of(pane("reviewer", "working", json!("builder"))), None);
+        assert_eq!(of(pane("reviewer", "working", Value::Null)), None);
+        assert_eq!(of(pane("reviewer", "idle", json!("tester"))), None);
+        assert_eq!(of(pane("builder", "working", json!("tester"))), None);
+    }
+
+    /// A turn the log hasn't shown yet is not the last one's: the hook says "working" first.
+    #[test]
+    fn the_view_says_whose_work_a_reviewer_reads() {
+        let _env = lock(&ENV);
+        let (brain, core, tmp) = saved(&[]);
+        let now = status::now_utc();
+        let copy = |role: &str| {
+            let dir = tmp.0.join(role);
+            std::fs::create_dir_all(&dir).unwrap();
+            dir
+        };
+        let rows: Vec<Value> = ["builder", "reviewer"]
+            .iter()
+            .map(|role| {
+                json!({"address": format!("crew-{role}"), "state": "live", "cwd": copy(role), "argv": ["claude"],
+                       "status": {"state": "working"}, "status_ms": now.as_millisecond() - 1000, "created_ms": 1000,
+                       "labels": {team::TEAM: "crew", team::ROLE: role, team::BRIEFED: "1"}})
+            })
+            .collect();
+        core.answer_each("terminal.list", move |_, _| json!({"terminals": rows}));
+        let logs = tmp.0.join("claude/-reviewer");
+        std::fs::create_dir_all(&logs).unwrap();
+        let at = |s: i64| (now - jiff::SignedDuration::from_secs(s)).to_string();
+        let shown = |text: &str, stop: Value| {
+            let cwd = copy("reviewer");
+            let log = [
+                json!({"type": "user", "timestamp": at(20), "cwd": cwd, "message": {"content": text}}),
+                json!({"type": "assistant", "timestamp": at(10), "cwd": cwd, "requestId": "1",
+                       "message": {"id": "m", "stop_reason": stop, "usage": {"input_tokens": 1, "output_tokens": 1},
+                                   "content": [{"type": "text", "text": "Reading it now."}]}}),
+            ];
+            std::fs::write(logs.join("s.jsonl"), log.map(|r| format!("{r}\n")).concat()).unwrap();
+            let map = brain.map("crew").unwrap();
+            assert!(objects(&map, "panes").iter().all(|p| p.get("turn_by").is_none()), "{map}");
+            let reviewer = objects(&map, "panes").into_iter().find(|p| p["role"] == "reviewer").unwrap();
+            assert_eq!(reviewer["state"], "working", "{map}");
+            let reading = reviewer.get("reading").cloned();
+            assert_eq!(brain.reviewer_reading("crew", "builder").is_some(), reading.is_some());
+            reading
+        };
+        let from_builder = "<asm from=\"t2 builder\">Ready to review</asm>";
+        assert_eq!(shown(from_builder, Value::Null), Some(json!("builder")));
+        assert_eq!(shown(from_builder, json!("end_turn")), None, "a newer turn runs, and its sender isn't known yet");
+        assert_eq!(shown("<asm from=\"t9 stranger\">Look</asm>", Value::Null), None, "not in this team");
+        assert_eq!(shown("What does retry.py do?", Value::Null), None, "the person asked");
     }
 
     #[test]
