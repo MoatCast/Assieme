@@ -12,6 +12,7 @@ import Score, { type ViewProps } from "./Score";
 import { useTimeline } from "./TeamMap";
 import { AssiemeBadge, Key, Segmented, TextAction } from "./ui";
 import "./TeamOverview.css";
+import type { Answer } from "./answers";
 import { clock, errorText, plural, tokens } from "./format";
 import { scoreModel, when } from "./teamView";
 import { useTeamCard } from "./useTeamCard";
@@ -121,7 +122,9 @@ function TaskHeader({ team, map, starting, ended, action, onLimits }: {
 }
 
 export default function TeamOverview({ team, map, model, findings, waiting, starting = false, answeredAt = Date.now(), cut, onSelectAgent, onMessage, onFindings, onNewTask, onOtherApps,
-  onSeeAll, onReview, onRefresh, onOpenFixes, onFailed }: {
+  onSeeAll, onReview, onRefresh, onOpenFixes, onFailed, answers, onAnswer }: {
+  /** What the person answered, by team/role. */
+  answers: Record<string, Answer | null>; onAnswer: (role: string, a: Answer | null) => void;
   team: string;
   map: TeamMap;
   model: ListModel;
@@ -186,13 +189,13 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
   const agents = [...map.panes, ...startingRoles.filter((r) => !map.panes.some((p) => p.role === r)).map(bare)];
   if (startingRoles.length) agents.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
   const watch = finished || watchOnly || !fixesOn ? null
-    : { quiet: !model.needs.length && !model.stale && !live.some((p) => p.state === "at-limit"), checkedAt: clock(new Date(answeredAt)) };
+    : { quiet: !model.needs.length && !model.stale && !live.some((p) => p.state === "at-limit" || p.state === "waiting"), checkedAt: clock(new Date(answeredAt)) };
   const shown = { ...map, panes: agents };
   const day = useTimeline(team, shown);
   // the end of a finished team, as the Score's axis has it
   const over = finished && day.timeline && day.timeline.ready !== false ? scoreModel({ map: shown, timeline: day.timeline, now: day.now, finished, range: "day" }) : null;
   const ended = !finished ? undefined : over?.rows.some((r) => r.bars.length) ? over.to : null;
-  const { card, notice: sent } = useTeamCard({ team, map, model, cut, watchOnly, onMessage, onChanged: onRefresh, onFailed, onOpenFixes });
+  const { card, notice: sent } = useTeamCard({ team, map, model, cut, watchOnly, answers, onAnswer, onMessage, onChanged: onRefresh, onFailed, onOpenFixes });
 
   return (
     <div className="overview">

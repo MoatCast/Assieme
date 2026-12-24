@@ -1060,3 +1060,48 @@ test("an agent that didn't come back and has no terminal still has its row and i
   await flush();
   expect(document.querySelector(".agent-panel [data-card]")!.textContent).toContain("tester didn’t come back after the restart");
 });
+
+test("while one missing agent starts, the others keep their rows and cards", async () => {
+  overviewReads();
+  const { props, rerender } = await show(MAP({ panes: [pane("builder"), pane("reviewer", { state: "exited", live: false })] }));
+  const gone = (role: string) => ({ ...CUT.agents[0], role, problem: { text: "x", fresh: true, why: "conversation" as const } });
+  rerender(<Window {...props} cutOff={[{ ...CUT, team: "shop", live: 1, agents: [gone("reviewer"), gone("tester")] }]} />);
+  await flush();
+  const row = (role: string) => document.querySelector(`[data-entry='agent:${role}']`)?.getAttribute("aria-label");
+  const start = starting([{ role: "tester", state: "starting" }]);
+  rerender(<Window {...props} cutOff={[]} starting={[start]} />); // the service offers no one of a team while a start of it runs
+  await flush();
+  expect(row("reviewer")).toBe("reviewer, needs you, its conversation was not found");
+  expect(row("tester")).toBe("tester, working, starting…");
+  rerender(<Window {...props} cutOff={[]} starting={[{ ...start, done: true, roles: [{ role: "tester", state: "running", detail: "" }] }]} />);
+  await flush();
+  expect(row("reviewer")).toBe("reviewer, done, stopped"); // and once it is over, the service's word counts
+});
+
+test("an answer given on Team overview shows as sent, with Undo, in the agent's own panel, and undoing it there brings the card back", async () => {
+  overviewReads();
+  b.paneAct.mockResolvedValue({ ok: true, detail: "", held: { id: "h1", role: "planner", text: "Behind a flag", at: "14:31", until: Date.now() + 8000 } });
+  b.answerUndo.mockResolvedValue({ ok: true, detail: "" });
+  await show(TEAM);
+  const overview = () => fireEvent.click(screen.getByRole("button", { name: /^Team overview/ }));
+  overview();
+  await flush();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Behind a flag" })); });
+  expect(document.querySelector(".overview-card")).toBeNull();
+  fireEvent.click(document.querySelector<HTMLElement>("[data-entry='agent:planner']")!);
+  await flush();
+  const panel = document.querySelector<HTMLElement>(".agent-panel")!;
+  expect(panel.textContent).toContain("“Behind a flag”");
+  expect(within(panel).queryByRole("button", { name: /To main/ })?.hasAttribute("disabled") ?? true).toBe(true);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Undo" })); });
+  overview();
+  await flush();
+  expect(document.querySelector(".overview-card")!.textContent).toContain("planner is waiting for you");
+  fireEvent.click(document.querySelector<HTMLElement>("[data-entry='agent:planner']")!);
+  await flush();
+  await act(async () => { fireEvent.click(within(document.querySelector<HTMLElement>(".agent-panel")!).getByRole("button", { name: /Behind a flag/ })); });
+  overview();
+  await flush();
+  expect(document.querySelector(".overview-card")).toBeNull(); // and the other way round
+  expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+});

@@ -3,6 +3,7 @@ import { pickFolder, teamSetProject, teamStartAgain, type CutOffTeam, type Findi
 import Activity from "./Activity";
 import type { Selection } from "./AgentList";
 import AgentPanel from "./AgentPanel";
+import type { Answer } from "./answers";
 import Board from "./Board";
 import Findings from "./Findings";
 import { FindingsLine } from "./ResultCard";
@@ -21,14 +22,15 @@ import { useState, type ReactNode } from "react";
 import Unreachable from "./Unreachable";
 
 export default function WindowPanel({ team, map, model, sel, waiting, starting, answeredAt, offline, failure, setFailure, failed, review, full, setFull,
-  answered, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTask, onOpenFixes, onMerged,
+  answers, onAnswer, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTask, onOpenFixes, onMerged,
   findings, cut, narrow, onAddTasks, onOtherApps, onMessage, focusTell, onRemoved }: {
   team: string; map: TeamMap; model: ListModel; sel: Selection | null; waiting: ReviewWaiting[]; starting: Starting[]; answeredAt?: number; offline: boolean;
   failure: string; setFailure: (text: string) => void; failed: (e: unknown) => void;
   /** The open review, which takes the place of the selected row. */
   review: React.ReactNode;
   full: boolean; setFull: (full: boolean) => void;
-  answered: Parameters<typeof AgentPanel>[0]["answered"];
+  /** What the person answered, by team/role. */
+  answers: Record<string, Answer | null>; onAnswer: (role: string, a: Answer | null) => void;
   delivery: Delivery;
   boardKey: number;
   marks: { on: string[]; toggle: (role: string) => void };
@@ -78,7 +80,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           done={agentFinished(model, selectedPane.role)}
           onFindings={findings?.findings.some((f) => isOpen(f) && f.by === selectedPane.role) ? () => onFindings() : undefined} // its key would hand over the click
           cut={cut} onOpenFixes={onOpenFixes}
-          onChanged={refresh} onReview={onReview} answered={answered} focusTell={focusTell} delivery={delivery}
+          onChanged={refresh} onReview={onReview} answered={answers[`${team}/${selectedPane.role}`]} onAnswered={(a) => onAnswer(selectedPane.role, a)} focusTell={focusTell} delivery={delivery}
           queue={{ order: model.order, onSelect: onSelectAgent }}
           mark={{ on: marks.on.includes(selectedPane.role), toggle: () => marks.toggle(selectedPane.role) }}
           onActivity={() => onSelect({ kind: "view", view: "activity" })} onMerged={onMerged} />
@@ -106,7 +108,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
       {view === "overview" && !model.stopped && !model.failed && (
         <TeamOverview team={team} map={map} model={model} findings={findings} waiting={waiting} starting={model.starting} answeredAt={answeredAt}
           onMessage={onMessage} onFindings={onFindings} onNewTask={onNewTask} onOtherApps={() => onOtherApps?.()}
-          onRefresh={refresh} onReview={onReview} onOpenFixes={onOpenFixes} cut={cut} onFailed={setFailure}
+          onRefresh={refresh} onReview={onReview} onOpenFixes={onOpenFixes} cut={cut} onFailed={setFailure} answers={answers} onAnswer={onAnswer}
           onSelectAgent={onSelectAgent} onSeeAll={() => onSelect({ kind: "view", view: "activity" })} />
       )}
       {view === "terminals" && (

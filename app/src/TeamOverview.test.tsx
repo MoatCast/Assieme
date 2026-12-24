@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { CutOffTeam, Pane, TeamMap } from "./bridge";
 import { FOUR } from "./test/fixtures/findings";
@@ -9,9 +10,15 @@ vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("./DailyLimits", async (actual) => ({ ...(await actual<typeof import("./DailyLimits")>()), default: () => <div data-testid="limits-sheet" /> }));
 
 import { listModel } from "./listModel";
-import TeamOverview from "./TeamOverview";
+import type { Answer } from "./answers";
+import Overview from "./TeamOverview";
 import { button, flush } from "./test/helpers";
 
+/** Team overview in its window, which keeps what was answered. */
+const TeamOverview = (p: Omit<Parameters<typeof Overview>[0], "answers" | "onAnswer">) => {
+  const [answers, setAnswers] = useState<Record<string, Answer | null>>({});
+  return <Overview {...p} answers={answers} onAnswer={(role, a) => setAnswers((all) => ({ ...all, [`${p.team}/${role}`]: a }))} />;
+};
 const node = (role: string) => ({ role, state: "working" as const, since_s: 60, agent: "claude" as const, parent: null, group: null });
 const show = async (map: TeamMap, over: Partial<Parameters<typeof TeamOverview>[0]> = {}) => {
   const props = { team: "shop", map, model: listModel(map, over.waiting ?? [], [], {}, new Date(), [], false, over.cut), cut: undefined, onFailed: vi.fn(), findings: null, waiting: [], onSelectAgent: vi.fn(), onMessage: vi.fn(),
@@ -335,7 +342,7 @@ test("no card and no sentence when no agent waits, or when its machine can't be 
 });
 
 test("a whole team at its daily limit is one card, and so are agents stopped by one cause", async () => {
-  const limit = { id: "l", text: "Paused", budget: "*", limit: 2_000_000, buttons: [{ id: "more", label: "Allow 2M more", kind: "answer" as const }, { id: "keep", label: "Keep paused", kind: "answer" as const }] };
+  const limit = { id: "l", text: "Paused", budget: "*", limit: 2_000_000, buttons: [{ id: "more", label: "Allow 2M more", kind: "budget" as const }, { id: "keep", label: "Keep paused", kind: "keep" as const }] };
   await show(MAP({ panes: ["a", "b", "c"].map((r) => pane(r, { state: "idle", fix: { ...limit, id: `l-${r}` } })) }));
   expect(cardLabel()).toBe("Team paused at its daily limit");
   expect(screen.getByText("All 3 agents are paused until midnight")).toBeInTheDocument();
@@ -402,4 +409,80 @@ test("Let Assieme run this team says why when it fails, and clears that on the n
   expect(screen.getByRole("alert").textContent).toBe("The settings file could not be written.");
   await press();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+// ---- from the review of the branch
+
+test("an answer that was lost, or a question asked again, brings the card back", async () => {
+  const at = Date.now();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(at);
+  const ask = (key: string, since_s = 720) => MAP({ panes: [{ ...asking("planner", since_s), key }] });
+  const { view, ...props } = await show(ask("q|1"));
+  const later = (map: TeamMap) => view.rerender(<TeamOverview {...props} map={map} model={listModel(map, [], [], {})} />);
+  await answer("Behind a flag");
+  later(ask("q|1", 725));
+  expect(cardLabel()).toBeUndefined();
+  later(ask("q|2", 5)); // the same words, asked again
+  expect(cardLabel()).toBe("planner is waiting for you");
+  await tick(650);
+  await answer("Behind a flag");
+  later(ask("q|2", 10));
+  expect(cardLabel()).toBeUndefined();
+  vi.setSystemTime(at + 40_000); // the service restarted and never sent it: no reason comes, and the agent still waits
+  later(ask("q|2", 50));
+  expect(cardLabel()).toBe("planner is waiting for you");
+});
+
+test("suggested answers that join an answered question don't bring it back", async () => {
+  const { view, ...props } = await show(MAP({ panes: [{ ...asking("planner", 720), key: "q|1" }] }));
+  await answer("Behind a flag");
+  const map = MAP({ panes: [{ ...asking("planner", 725), key: "q|1", fix: { ...Q("planner?")!, id: "another" } }] });
+  view.rerender(<TeamOverview {...props} map={map} model={listModel(map, [], [], {})} />);
+  expect(cardLabel()).toBeUndefined();
+});
+
+test("Keep paused for the whole team leaves the place to the next agent that waits, until midnight", async () => {
+  const at = new Date(2026, 11, 23, 14, 31).getTime();
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(at);
+  const limit = (r: string) => pane(r, { state: "idle", since_s: 900, fix: { id: `l-${r}`, text: "Paused", budget: "*", limit: 2_000_000, buttons: [{ id: "more", label: "Allow 2M more", kind: "budget" }, { id: "keep", label: "Keep paused", kind: "keep" }] } });
+  const map = MAP({ panes: [limit("a"), limit("b"), asking("planner", 60)] });
+  const { view, ...props } = await show(map);
+  await answer("Keep paused");
+  expect(cardLabel()).toBe("planner is waiting for you");
+  vi.setSystemTime(at + 3_600_000);
+  view.rerender(<TeamOverview {...props} map={{ ...map }} />);
+  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(next()).toBeNull();
+  vi.setSystemTime(at + 24 * 3_600_000); // the next day's pause is another one
+  view.rerender(<TeamOverview {...props} map={{ ...map }} />);
+  expect(next()).not.toBeNull();
+});
+
+test("no digit answers in the first moment after Team overview opens", async () => {
+  await show(MAP({ panes: [asking("planner", 720)] }));
+  await digit("1");
+  expect(b.paneAct).not.toHaveBeenCalled();
+  await tick(650);
+  await digit("1");
+  expect(b.paneAct).toHaveBeenCalledTimes(1);
+});
+
+test("answering from the keyboard moves the focus to the next card", async () => {
+  await show(MAP({ panes: [asking("planner", 720), asking("tester", 240)] }));
+  button("Behind a flag").focus();
+  await answer("Behind a flag");
+  expect(document.activeElement).toBe(document.querySelector(".overview-card [data-card]"));
+  expect(document.activeElement!.textContent).toContain("tester is waiting for you");
+});
+
+test("“No problems” is not said while a change waits for the person", async () => {
+  const NONE = { findings: [], files_changed: false };
+  const waiting = [waitingFor("tester", 2)];
+  const { view, ...props } = await show(MAP({ panes: [pane("a"), pane("b")] }), { findings: NONE });
+  expect(chosen().getByText(/^No problems/)).toBeInTheDocument();
+  const map = MAP({ panes: [pane("a"), pane("tester", { state: "waiting" })] });
+  view.rerender(<TeamOverview {...props} map={map} model={listModel(map, waiting, [], {})} waiting={waiting} />);
+  expect(screen.queryByText(/^No problems/)).toBeNull();
 });

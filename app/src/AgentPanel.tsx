@@ -1,6 +1,7 @@
 // The panel for one agent (Paper "Main window": agent selected (A), Assieme fixing an agent, paused after a fix that
 // didn't work, finished agent with preview running, failed start, agent started outside Assieme, action results): its
 // card, its live terminal, what it did and what Assieme did.
+import { asked, isAnswered, type Answer } from "./answers";
 import { useEffect, useRef, useState } from "react";
 import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, openLink, signinOutcome,
   type ActivityRow, type AgentDetail as Detail, type AgentWork, type CutOffTeam, type HeldAnswer, type Limit, type MergeResult, type Pane, type ReviewWaiting, type SigninOutcome, type WaitFor } from "./bridge";
@@ -102,9 +103,12 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
 }
 
 /** The panel's card that asks the person: the usage warning stands in its own box, and Assieme's card asks nobody. */
+const waits = (p: Pane) => `${p.state}/${p.fix?.id ?? ""}`;
+/** "Sent to planner at 14:31": what an answer shows until the agent moves on. */
+const sentOf = (a: Answer, p: Pane) => ({ label: a.label!, at: a.held?.at ?? clock(new Date(a.nonce)), held: a.held, was: waits(p) });
 const ASKS = ".agent-panel > .ui-card.needs, .agent-panel > .ui-card.note";
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, cut, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, focusTell, delivery, queue, mark, onActivity, onOpenFixes, onMerged }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, cut, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, onAnswered, focusTell, delivery, queue, mark, onActivity, onOpenFixes, onMerged }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -134,8 +138,10 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   onReview: (team: string, role: string) => void;
   onChanged: () => void;
   onFullSize: (full: boolean) => void;
-  /** An answer sent from the command palette, with its hold. */
-  answered?: { role: string; label: string; held: HeldAnswer | null; nonce: number } | null;
+  /** What the person last answered this agent, here, on Team overview or from the command palette. */
+  answered?: Answer | null;
+  /** An answer given here, or null once it is taken back. */
+  onAnswered?: (a: Answer | null) => void;
   /** Each change moves focus to its "Tell …" field, or to its question. */
   focusTell?: number;
   /** "Deliver now, keep my text", shared with ⌘⇧M. */
@@ -154,7 +160,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const [d, setD] = useState<Detail | null | undefined>(undefined); // undefined: not answered yet
   const [work, setWork] = useState<AgentWork | null>(null);
   const [details, setDetails] = useState(false);
-  const [sent, setSent] = useState<{ label: string; at: string; held: HeldAnswer | null; was: string } | null>(null);
+  const [sent, setSent] = useState<{ label: string; at: string; held: HeldAnswer | null; was: string } | null>(() =>
+    answered?.label && isAnswered(answered, pane) ? sentOf(answered, pane) : null);
   const [sentClosed, setSentClosed] = useState(false); // its Notice was closed; the card stays answered
   useEffect(() => setSentClosed(false), [sent]);
   const [hinted, setHinted] = useState<Sent | null>(null);
@@ -183,7 +190,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   }, 5000, [team, role]);
 
   // What the agent is doing now: a new question, pause or state ends "Sent …", "Sent your hint …" and a ••• note.
-  const was = `${pane.state}/${pane.fix?.id ?? ""}`;
+  const was = waits(pane);
   const unsent = !!pane.fix?.failed; // the answer never arrived: the question is back, with the reason
   // "Sent …" stays until the agent moves on, and at least while the answer is held (Undo lasts that long).
   useEffect(() => {
@@ -208,7 +215,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   useEffect(() => {
     if (!answered || answered.nonce === seenAnswer.current) return;
     seenAnswer.current = answered.nonce;
-    if (answered.role === role) setSent({ label: answered.label, at: answered.held?.at ?? clock(new Date()), held: answered.held, was });
+    if (answered.role === role && answered.label) setSent(sentOf(answered, pane));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answered]);
 
@@ -237,7 +244,10 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const undo = async (held: HeldAnswer) => {
     try {
       const r = await answerUndo(held.id);
-      if (r.ok) setSent(null);
+      if (r.ok) {
+        setSent(null);
+        onAnswered?.(null);
+      }
       else setNote(r.detail);
     } catch (e) {
       setNote(errorText(e));
@@ -304,7 +314,11 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     if (pane.fix || (pane.state === "stuck" && fixes.some((r) => r.outcome === "checking")))
       return <NeedsCard team={team} pane={pane} panes={panes} doing={work?.doing ? work.task : null} fixes={fixes} place="agent" reply={replyHere} faded={typing}
         onTerminal={reply} onChanged={onChanged} onHinted={setHinted} onNote={setNote} onOpenFixes={onOpenFixes}
-        onSent={(label, held) => setSent({ label, at: held?.at ?? clock(new Date()), held: held ?? null, was })} />;
+        onSent={(label, held) => {
+          const a = { role, label, held: held ?? null, nonce: Date.now(), key: asked(pane) };
+          setSent(sentOf(a, pane));
+          onAnswered?.(a);
+        }} />;
     if ((review?.ahead || p || (done && (work?.summary || onFindings))) && pane.state !== "working") return finished();
     return null;
   })();
