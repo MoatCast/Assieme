@@ -120,16 +120,18 @@ impl<'a> Ladder<'a> {
 /// What Assieme does by itself about an agent without progress, for the two notifications about that.
 struct Nudging {
     auto: bool,
+    now: Timestamp,
     log: std::cell::OnceCell<Vec<Value>>,
 }
 
 impl Nudging {
-    fn new(st: &Value) -> Nudging {
-        Nudging { auto: st["fixes"]["nudge"] == "auto", log: Default::default() }
+    fn new(st: &Value, now: Timestamp) -> Nudging {
+        Nudging { auto: st["fixes"]["nudge"] == "auto", now, log: Default::default() }
     }
 
     /// Whether Assieme still takes care of it: its nudge is still to come or being checked. Not for an agent it can't
-    /// message, a fix the person decides on, or a nudge that didn't help. `began`: when the progress stopped.
+    /// message, a fix the person decides on, or a nudge already judged: there is one per problem. `began`: when the
+    /// progress stopped.
     fn on_it(&self, team: &str, built: &Value, p: &Value, began: Timestamp) -> bool {
         if !self.auto || built["found"] == true || p["reachable"] == false {
             return false;
@@ -138,19 +140,20 @@ impl Nudging {
         let since = began - jiff::SignedDuration::from_mins(1); // it jitters
         let tried = log.iter().rev().find(|e| {
             e["action"] == "nudge"
+                && !e["check_until"].is_null() // not the ladder's own hint, which gets no outcome
                 && e["by"] == "auto"
                 && e["team"] == team
                 && e["agent"] == p["role"]
                 && status::parse_ts(&e["at"]).is_some_and(|at| at >= since)
         });
         match tried {
-            Some(e) => {
-                let failed = |o: &Value| o["action"] == "outcome" && o["of"] == e["id"] && o["result"] == "still_stuck";
-                e["ok"] != false && !log.iter().any(failed)
-            }
+            Some(e) => e["ok"] != false && !log.iter().any(|o| o["action"] == "outcome" && o["of"] == e["id"]),
             None => {
                 let will = |b: &Value| b["action"] == "nudge" && b["ask"] != true;
-                p["state"] != panes::STUCK || p["fix"]["buttons"].as_array().into_iter().flatten().any(will)
+                // unsent text in the agent's prompt holds the nudge back: past the time its check takes, say so
+                let late = crate::settings::threshold("quiet_minutes") * 60.0 + crate::fixes::CHECK_S as f64;
+                (self.now - began).as_secs_f64() < late
+                    && (p["state"] != panes::STUCK || p["fix"]["buttons"].as_array().into_iter().flatten().any(will))
             }
         }
     }
@@ -740,7 +743,7 @@ impl Menubar {
             waiting.iter().map(|w| (text(w, "team").to_string(), text(w, "role").to_string())).collect();
         let paused = pause_until();
         let showing = paused.is_none() && st["notify"]["finished"] != false;
-        let nudging = Nudging::new(st);
+        let nudging = Nudging::new(st, now);
         let mut found = Self::needs(teams, &nudging, now);
         found.extend(Self::schedules());
         found.extend(Self::budgets(teams));
@@ -938,7 +941,7 @@ mod tests {
         let pane = json!({"role": "dev", "state": "working", "since_s": 60, "key": "working|1", "asks_fix": true,
                           "fix": {"id": "f", "text": "dev: `git push` refused 2 times", "buttons": []}});
         let teams = vec![("shop".to_string(), json!({"panes": [pane]}), BTreeMap::new())];
-        let found = Menubar::needs(&teams, &Nudging::new(&json!({})), now());
+        let found = Menubar::needs(&teams, &Nudging::new(&json!({}), now()), now());
         assert_eq!((found.len(), found[0].0.as_str()), (1, "need|shop|dev|fix|working|1"));
         assert_eq!(found[0].1["title"], "Assieme can fix a problem with dev");
         assert_eq!(found[0].1["body"], "dev: `git push` refused 2 times");
@@ -1377,12 +1380,14 @@ mod tests {
 
     fn nudged(outcome: Option<&str>) {
         let at = |s: i64| Some(now() - jiff::SignedDuration::from_secs(s));
+        let extra = json!({"check_until": crate::fixes::check_until(now())}).as_object().cloned().unwrap();
         let e = live::record(live::Record {
             action: "nudge",
             agent: "solo",
             team: Some("t"),
             by: "auto",
             now: at(60),
+            extra,
             ..Default::default()
         });
         if let Some(result) = outcome {
@@ -1431,6 +1436,47 @@ mod tests {
         assert_eq!(sent.len(), 1, "{sent:?}");
         assert_eq!(sent[0]["title"], "solo is not making progress");
         assert!(poll(&bar, &no_progress(), &st).is_empty(), "once");
+    }
+
+    /// One nudge per problem: whatever its check said, an agent still without progress is the person's to look at.
+    #[test]
+    fn a_nudge_that_is_no_longer_checked_leaves_it_to_the_person() {
+        let _env = lock(&ENV);
+        for outcome in ["fixed", "stopped"] {
+            let tmp = Temp::new();
+            let (bar, _, _home) = bar(&tmp, "stuck");
+            nudged(Some(outcome));
+            assert_eq!(poll(&bar, &no_progress(), &fixes_nudge("auto")).len(), 1, "{outcome}");
+        }
+    }
+
+    /// The ladder's own hints are nudges by Assieme too, but no fix that `check_outcomes` judges.
+    #[test]
+    fn a_later_hint_does_not_hide_a_fix_that_failed() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "stuck");
+        nudged(Some("still_stuck"));
+        live::record(live::Record {
+            action: "nudge",
+            agent: "solo",
+            team: Some("t"),
+            by: "auto",
+            now: Some(now()),
+            ..Default::default()
+        });
+        assert_eq!(poll(&bar, &no_progress(), &fixes_nudge("auto")).len(), 1);
+    }
+
+    /// Text the person left in the agent's prompt holds the nudge back for as long as it is there.
+    #[test]
+    fn a_nudge_that_does_not_come_notifies() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "stuck");
+        let mut teams = no_progress();
+        teams[0].1["panes"][0]["since_s"] = json!(21 * 60); // due after 10 minutes, and 10 more have passed
+        assert_eq!(poll(&bar, &teams, &fixes_nudge("auto")).len(), 1);
     }
 
     #[test]
