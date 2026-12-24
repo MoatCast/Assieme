@@ -89,7 +89,7 @@
 .fix-hint-note code { font-family: var(--font-code); }
 .panel-note { margin: 0 var(--spacing-7) var(--spacing-3); color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 /* the usage warning's box stands between them, also empty */
-:is(.panel-said, .panel-note, .panel-usage:not(:empty)) ~ :is(.panel-card, .ui-card, .panel-said, .panel-usage:not(:empty)) { margin-top: var(--spacing-3); }
+:is(.panel-said, .panel-note, .panel-usage:not(:empty), .agent-panel > .ui-card) ~ :is(.panel-card, .ui-card, .panel-said, .panel-usage:not(:empty)) { margin-top: var(--spacing-3); }
 
 /* Paper "Needs you: reason line, Not a problem, one card for several agents, usage (11 Dec)". */
 .panel-card + .panel-card { margin-top: var(--spacing-3); }

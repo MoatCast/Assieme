@@ -1,7 +1,7 @@
 // The card of an agent that needs the person, in its own panel and on Team overview (Paper "Main window": agent selected
 // (A), pause card, limits and pauses, Assieme fixing an agent, Needs you: reason line, one card for several agents, usage).
 import { useState, type ReactNode } from "react";
-import { agentHint, fixStop, needsDismiss, paneAct, teamMoveKind, type ActivityRow, type Done, type HeldAnswer, type Limit, type Pane, type PaneButton } from "./bridge";
+import { agentHint, agentStartFresh, fixStop, needsDismiss, paneAct, teamBringBack, teamLeaveStopped, teamMoveKind, teamSwitchBack, type ActivityRow, type CutOffAgent, type CutOffTeam, type Done, type HeldAnswer, type Limit, type Pane, type PaneButton } from "./bridge";
 import FixButtons, { AgentReply, equalKeys, ReplyField, ReplySent, useUnsent, type Reply, type Sent } from "./FixButtons";
 import { didText } from "./FixRow";
 import { HeldLine } from "./MessageWaiting";
@@ -82,6 +82,53 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
       {pane.why && <p className="card-sub card-why">Why: {withCode(pane.why)}</p>}
       {pane.command && <pre className={`card-code${state === "stuck" ? " short" : ""}`}>{pane.command}</pre>}
       {pane.reachable === false && <p className="card-sub">It isn’t in a terminal Assieme can reach, so you answer it there.</p>}
+    </QuestionCard>
+  );
+}
+
+/** Why an agent didn't come back, in the list's few words. */
+export const returnReason = ({ problem }: CutOffAgent): string =>
+  !problem ? "Can go back to its conversation"
+  : problem.why === "conversation" ? "Its conversation was not found"
+  : problem.why === "branch" ? "Its copy is on another branch"
+  : problem.text;
+
+type ReturnProps = { cut: CutOffTeam; agent: CutOffAgent; end?: ReactNode; onChanged: () => void; onNote: (text: string) => void };
+/** Paper "Restart: two agents didn't come back": why one agent of a team that runs again didn't, and what brings it back. */
+export function ReturnCard(p: ReturnProps): ReactNode {
+  return <Return key={`${p.cut.team}/${p.agent.role}`} {...p} />; // one agent's progress never shows on the next one's card
+}
+
+function Return({ cut: { team, cause }, agent: { role, problem }, end, onChanged, onNote }: ReturnProps) {
+  const [doing, setDoing] = useState<string | null>(null);
+  const run = async (words: string, call: () => Promise<unknown>) => {
+    setDoing(words);
+    try {
+      await call();
+      onNote("");
+      onChanged();
+    } catch (e) {
+      onNote(errorText(e));
+    } finally {
+      setDoing(null);
+    }
+  };
+  const to = problem?.switch;
+  const stays = to?.now && to.commits ? ` Its ${to.commits === 1 ? "1 commit stays" : `${to.commits} commits stay`} on ${code(to.now)}.` : "";
+  const [key, act] = to ? ["Switch it back", () => run("Switching its copy back…", () => teamSwitchBack(team, role))] as const
+    : problem?.fresh ? ["Start it fresh", () => run(`Starting ${code(role)} fresh…`, () => agentStartFresh(team, role))] as const
+    : [problem ? "Try again" : "Bring it back", () => run(`Bringing ${code(role)} back…`, () => teamBringBack(team, role))] as const;
+  return (
+    <QuestionCard testId="card" tone="needs" label={`${code(role)} didn’t come back${cause === "mac_restart" ? " after the restart" : ""}`} end={end}
+      question={to ? (to.now ? `Its copy is on the branch ${code(to.now)}.` : "Its copy is on no branch.")
+        : problem?.why === "conversation" ? "Its conversation was not found."
+        : problem?.text ?? "It can go back to its conversation."}
+      actions={<>
+        <Key kind="primary" disabled={!!doing} onClick={() => void act()}>{key}</Key>
+        <TextAction disabled={!!doing} onClick={() => void run("", () => teamLeaveStopped(team, role))}>Leave it stopped</TextAction>
+      </>}>
+      {to && <p className="card-sub">{withCode(`Assieme can switch it back to ${code(to.own)} and start it. Its unsaved edits are kept.${stays}`)}</p>}
+      {doing && <CheckRow state="running">{doing}</CheckRow>}
     </QuestionCard>
   );
 }

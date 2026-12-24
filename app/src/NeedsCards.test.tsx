@@ -1,13 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import type { Pane } from "./bridge";
+import type { CutOffAgent, CutOffTeam, Pane } from "./bridge";
 import { Q, fixRow, pane } from "./test/fixtures/window";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import { unsent } from "./FixButtons";
-import { GroupCard, NeedsCard } from "./NeedsCards";
+import { GroupCard, NeedsCard, ReturnCard, returnReason } from "./NeedsCards";
 
 const HELD = "Held: goes in once the prompt is empty.";
 const stuck = (role: string) => pane(role, { state: "stuck", cause: "can’t build: no network", fix: { id: `f-${role}`, text: "Refused",
@@ -174,4 +174,83 @@ test("a sandbox request of four agents: two equal keys without numbers, and Don�
   expect(b.paneAct).not.toHaveBeenCalled();
   await act(async () => { fireEvent.click(deny); });
   expect(b.paneAct.mock.calls.map((c) => c[0])).toEqual(roles.map((r) => ({ team: "shop", role: r, fix: `f-${r}`, button: "deny" })));
+});
+
+const PROBLEM: Record<string, NonNullable<CutOffAgent["problem"]>> = {
+  conversation: { text: "reviewer’s conversation was not found.", fresh: true, why: "conversation" },
+  branch: { text: "builder-1’s copy is on the branch fix-login.", fresh: false, why: "branch", switch: { now: "fix-login", own: "assieme/checkout-service/builder-1", commits: 0 } },
+  start: { text: "codex isn’t installed on this Mac.", fresh: false, why: "start" },
+};
+const gone = (role: string, problem: CutOffAgent["problem"]): CutOffAgent => ({ role, was: "working", then: "carry_on", unsaved: true, problem });
+const back = (agent: CutOffAgent, over: { cause?: CutOffTeam["cause"]; onNote?: (t: string) => void; onChanged?: () => void } = {}) => {
+  cleanup();
+  render(<ReturnCard cut={{ team: "shop", cause: over.cause ?? "mac_restart", live: 4, agents: [agent] }} agent={agent} onChanged={over.onChanged ?? vi.fn()} onNote={over.onNote ?? vi.fn()} />);
+};
+const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
+const question = () => screen.getByTestId("card").querySelector(".ui-card-question")!.textContent;
+const detail = () => screen.getByTestId("card").querySelector(".card-sub")?.textContent;
+
+test("an agent whose conversation is gone: start it fresh, or leave it stopped", async () => {
+  const onChanged = vi.fn();
+  back(gone("reviewer", PROBLEM.conversation), { onChanged });
+  expect(screen.getByTestId("card")).toHaveClass("needs");
+  expect(label()).toBe("reviewer didn’t come back after the restart");
+  expect(question()).toBe("Its conversation was not found.");
+  expect(detail()).toBeUndefined();
+  expect(buttons()).toEqual(["Start it fresh", "Leave it stopped"]);
+  expect(screen.getByRole("button", { name: "Start it fresh" }).className).toContain("primary");
+  await press("Start it fresh");
+  expect(b.agentStartFresh).toHaveBeenCalledWith("shop", "reviewer");
+  await press("Leave it stopped");
+  expect(b.teamLeaveStopped).toHaveBeenCalledWith("shop", "reviewer");
+  expect(onChanged).toHaveBeenCalledTimes(2);
+});
+
+test("an agent whose copy is on another branch: switch it back, with its edits and the commits that stay", async () => {
+  back(gone("builder-1", PROBLEM.branch));
+  expect(label()).toBe("builder-1 didn’t come back after the restart");
+  expect(question()).toBe("Its copy is on the branch fix-login.");
+  expect(detail()).toBe("Assieme can switch it back to assieme/checkout-service/builder-1 and start it. Its unsaved edits are kept.");
+  expect(buttons()).toEqual(["Switch it back", "Leave it stopped"]);
+  await press("Switch it back");
+  expect(b.teamSwitchBack).toHaveBeenCalledWith("shop", "builder-1");
+  const on = (now: string, commits: number) => gone("builder-1", { ...PROBLEM.branch, switch: { ...PROBLEM.branch.switch!, now, commits } });
+  back(on("fix-login", 2));
+  expect(detail()).toMatch(/ Its 2 commits stay on fix-login\.$/);
+  back(on("fix-login", 1));
+  expect(detail()).toMatch(/ Its 1 commit stays on fix-login\.$/);
+  back(on("", 2));
+  expect(question()).toBe("Its copy is on no branch.");
+  expect(detail()).toMatch(/Its unsaved edits are kept\.$/);
+});
+
+test("any other problem says its sentence and tries again, for this agent only; a refusal is said", async () => {
+  const onNote = vi.fn();
+  b.teamBringBack.mockRejectedValue(new Error("codex isn’t installed"));
+  back(gone("builder-1", PROBLEM.start), { onNote });
+  expect(question()).toBe("codex isn’t installed on this Mac.");
+  expect(buttons()).toEqual(["Try again", "Leave it stopped"]);
+  await press("Try again");
+  expect(b.teamBringBack).toHaveBeenCalledWith("shop", "builder-1");
+  expect(onNote).toHaveBeenLastCalledWith("codex isn’t installed");
+  expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+});
+
+test("no second start while one runs", async () => {
+  b.agentStartFresh.mockReturnValue(new Promise(() => {}));
+  back(gone("reviewer", PROBLEM.conversation));
+  await press("Start it fresh");
+  expect(screen.getByText(/Starting/).textContent).toBe("Starting reviewer fresh…");
+  for (const x of screen.getAllByRole("button")) expect(x).toBeDisabled();
+});
+
+test.each(["quit", "stopped", "unexpected"] as const)("after %s it didn’t come back, with no restart named", (cause) => {
+  back(gone("reviewer", PROBLEM.conversation), { cause });
+  expect(label()).toBe("reviewer didn’t come back");
+});
+
+test("returnReason: the list's few words", () => {
+  expect(returnReason(gone("a", PROBLEM.conversation))).toBe("Its conversation was not found");
+  expect(returnReason(gone("a", PROBLEM.branch))).toBe("Its copy is on another branch");
+  expect(returnReason(gone("a", PROBLEM.start))).toBe("codex isn’t installed on this Mac.");
 });

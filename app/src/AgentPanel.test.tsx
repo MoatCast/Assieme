@@ -321,6 +321,18 @@ test("a stopped agent whose change is waiting still offers it for review, as aft
   expect(props.onReview).toHaveBeenCalledWith("shop", "builder-2");
 });
 
+test("an agent that didn't come back has its own card, and only while it is away", async () => {
+  const agent = { role: "builder-1", was: "working" as const, then: "carry_on" as const, unsaved: false, problem: { text: "gone", fresh: true, why: "conversation" as const } };
+  const cut = { team: "shop", cause: "mac_restart" as const, live: 4, agents: [agent] };
+  const { rerender, props } = await show(pane("builder-1", { state: "exited", live: false }), { cut });
+  expect(label()).toBe("builder-1 didn’t come back after the restart");
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  rerender(<AgentPanel {...props} pane={pane("builder-1")} />); // it runs again; the list of who is missing is read later
+  expect(screen.queryByTestId("card")).toBeNull();
+  rerender(<AgentPanel {...props} pane={pane("tester", { state: "exited", live: false })} />);
+  expect(screen.queryByText(/didn’t come back/)).toBeNull();
+});
+
 test("a failed start for a missing sign-in offers Sign in to that agent, not Try again", async () => {
   await show(pane("builder-4", { state: "exited", agent: "codex" }), { failed: { reason: "Codex isn't signed in on this Mac." } });
   const card = screen.getByTestId("card");

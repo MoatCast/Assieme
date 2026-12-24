@@ -3,13 +3,13 @@
 // card, its live terminal, what it did and what Assieme did.
 import { useEffect, useRef, useState } from "react";
 import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, openLink, signinOutcome,
-  type ActivityRow, type AgentDetail as Detail, type AgentWork, type HeldAnswer, type Limit, type MergeResult, type Pane, type ReviewWaiting, type SigninOutcome, type WaitFor } from "./bridge";
+  type ActivityRow, type AgentDetail as Detail, type AgentWork, type CutOffTeam, type HeldAnswer, type Limit, type MergeResult, type Pane, type ReviewWaiting, type SigninOutcome, type WaitFor } from "./bridge";
 import AgentDetail, { Recent } from "./AgentDetail";
 import { AgentPanelMenu } from "./AgentPanelMenu";
 import FinishedCard from "./FinishedCard";
 import { TellField, useUnsent, type Reply, type Sent } from "./FixButtons";
 import { HeldLine, MessageWaiting, type Delivery } from "./MessageWaiting";
-import { NeedsCard, UsageCard } from "./NeedsCards";
+import { NeedsCard, ReturnCard, UsageCard } from "./NeedsCards";
 import FixRow from "./FixRow";
 import { startsOnce } from "./listModel";
 import type { Step } from "./mergeOrder";
@@ -104,7 +104,7 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
 /** The panel's card that asks the person: the usage warning stands in its own box, and Assieme's card asks nobody. */
 const ASKS = ".agent-panel > .ui-card.needs, .agent-panel > .ui-card.note";
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, focusTell, delivery, queue, mark, onActivity, onOpenFixes, onMerged }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, cut, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, focusTell, delivery, queue, mark, onActivity, onOpenFixes, onMerged }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -119,6 +119,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   failed: { reason: string } | null;
   /** It hasn't started: what it waits for before it starts by itself. */
   waitsFor?: WaitFor | null;
+  /** Its team runs again after a restart, a crash or a quit, and these agents didn't come back. */
+  cut?: CutOffTeam;
   review: ReviewWaiting | null;
   /** It has finished, also when it has no change to review. */
   done?: boolean;
@@ -261,6 +263,11 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     if (sent) return null; // answered: the Notice below says what went (Paper "after answering")
     if (hinted?.waiting) return <div className="panel-said sent"><HeldLine /></div>;
     if (hinted) return <p className="panel-said sent" role="status"><span className="ok"><StatusMark state="done" />Sent your hint at {hinted.at}. <code>{role}</code> is working again</span></p>;
+    const gone = pane.live ? undefined : cut?.agents.find((a) => a.role === role); // its pane is newer than the list of who is missing
+    if (cut && gone) {
+      const back = <ReturnCard cut={cut} agent={gone} onChanged={onChanged} onNote={setNote} />;
+      return review?.ahead ? <>{back}{finished()}</> : back;
+    }
     if (failed) {
       const signin = /sign/i.test(failed.reason);
       return (

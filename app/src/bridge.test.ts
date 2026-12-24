@@ -319,6 +319,8 @@ test("a team comes back whole, or one agent of it", async () => {
   expect(sent()).toEqual({ team: "shop" });
   await bridge.teamBringBack("shop", "planner");
   expect(sent()).toEqual({ team: "shop", role: "planner" });
+  await bridge.teamSwitchBack("shop", "builder-1");
+  expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "team.switch_back", params: { team: "shop", role: "builder-1" }, timeoutS: 120 });
 });
 
 test("a terminal is taken only when asked, and its window hears where it shows", async () => {
