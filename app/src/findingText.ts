@@ -27,7 +27,26 @@ const last = (f: TeamFinding, ...results: FindingCheck["result"][]) => f.checks.
 export const confirmation = (f: TeamFinding) =>
   last(f, "confirmed", "not_reproduced")?.result === "confirmed" ? f.checks.find((c) => c.result === "confirmed") : undefined;
 
-export const lastFix = (f: TeamFinding) => last(f, "fixed", "not_fixed");
+/** The latest check of a fix; one of a fix the person discarded no longer counts. */
+export const lastFix = (f: TeamFinding) => {
+  const fix = last(f, "fixed", "not_fixed");
+  return fix && fix.at_ms > (f.task?.discarded_ms ?? 0) ? fix : undefined;
+};
+
+/** The fixes these agents made that are not on the main branch yet. */
+export const unmergedFixes = (all: TeamFinding[], roles: string[]) =>
+  all.filter((f) => f.state === "fixed" && roles.includes(f.task?.role ?? "") && f.task?.merged === false);
+
+/** What discarding those fixes does, for the discard sheet; "" without any. */
+export function discardLine(fixes: TeamFinding[]): string {
+  const n = fixes.length;
+  if (!n) return "";
+  const high = fixes.filter((f) => f.priority === "high").length;
+  const what = high === n ? plural(n, "high priority finding") : plural(n, "finding");
+  const are = n === 1 ? "is" : "are";
+  const some = high && high < n ? `, ${high} of them high priority` : "";
+  return `${what} ${are} fixed in this work${some}. ${n === 1 ? "It opens" : "They open"} again if you discard it.`;
+}
 
 /** You moved its Board task to Done, after whatever was checked. */
 export const closedByYou = (f: TeamFinding) => {
@@ -42,14 +61,14 @@ export function verdict(f: TeamFinding): { mark: Mark | null; pre: string; role?
   if (fix?.result === "fixed") return { mark: "done", pre: "Fix checked by ", role: fix.by, post: "" };
   if (closedByYou(f)) return { mark: null, pre: "Closed by you", post: "" };
   if (fix) return { mark: "failed", pre: "Not fixed, checked by ", role: fix.by, post: "" };
-  if (f.state === "fixed") return { mark: "pending", pre: "Fix not checked", post: "" };
+  if (f.state === "fixed") return { mark: null, pre: "Fix not checked", post: "" };
   const seen = last(f, "confirmed", "not_reproduced");
-  if (seen?.result === "not_reproduced") return { mark: "pending", pre: "", role: seen.by, post: " could not reproduce it" };
+  if (seen?.result === "not_reproduced") return { mark: null, pre: "", role: seen.by, post: " could not reproduce it" };
   if (seen) return { mark: "done", pre: "Confirmed by ", role: seen.by, post: "" };
-  return { mark: "pending", pre: "Not confirmed by another agent", post: "", mute: true };
+  return { mark: null, pre: "Not confirmed by another agent", post: "", mute: true };
 }
 
-const punct = (s: string) => (/[.!?…]["”')]?$/.test(s) ? s : `${s}.`);
+export const punct = (s: string) => (/[.!?…]["”')]?$/.test(s) ? s : `${s}.`);
 
 /** The New task panel filled in from a finding (frame 7). The sentence asking for a check is the panel's to add. */
 export function taskDraft(f: TeamFinding): TaskDraft {

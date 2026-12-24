@@ -368,10 +368,32 @@ pub struct ListParams {
     pub labels: Vec<Label>,
 }
 
+/// A terminal in `terminal.list`.
+#[derive(Serialize)]
+pub struct Listed {
+    #[serde(flatten)]
+    pub terminal: Public,
+    pub draft: bool,
+}
+
+/// By hand: a derived schema repeats the whole terminal instead of naming it.
+fn listed(g: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let mut row = g.subschema_for::<Public>();
+    row.insert("required".into(), serde_json::json!(["draft"]));
+    row.insert(
+        "properties".into(),
+        serde_json::json!({"draft": {
+            "description": "A person's unsent text is in the prompt, or a message is just going in.",
+            "type": "boolean"
+        }}),
+    );
+    schemars::json_schema!({"type": "array", "items": row})
+}
+
 #[derive(Serialize, JsonSchema)]
 pub struct ListResult {
     /// This machine's terminals, then each connected machine's (`machine/t7`).
-    #[schemars(with = "Vec<Public>")]
+    #[schemars(schema_with = "listed")]
     pub terminals: Vec<serde_json::Value>,
     /// Finished terminals left out (see `all`).
     pub hidden_finished: usize,

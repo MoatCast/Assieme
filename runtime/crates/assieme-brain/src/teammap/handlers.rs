@@ -50,6 +50,19 @@ impl Brain {
             }),
         );
         add(
+            "agent.set_role",
+            Box::new(move |b, p| {
+                let (team, role) = (arg(p, "team")?, arg(p, "role")?);
+                let runs = |r: &Value| r["state"] == "live" && r["labels"][team::ROLE] == role;
+                if b.starter.starting(team) && !b.assieme_rows(Some(team)).iter().any(runs) {
+                    return Err(BrainError::new(format!("{role} is starting. Try again once it runs.")));
+                }
+                let mut change = p.as_object().cloned().unwrap_or_default();
+                change.retain(|k, _| k != "team" && k != "role");
+                agenttools::set_role(&teams_dir(), &b.rt, team, role, &change)
+            }),
+        );
+        add(
             "agent.restart",
             Box::new(move |b, p| {
                 b.starter.forget(arg(p, "team")?, arg(p, "role")?); // Try again on a failed start
@@ -100,12 +113,13 @@ impl Brain {
                 Ok(got)
             }),
         );
-        add("team.bring_back", Box::new(|b, p| b.starter.bring_back(arg(p, "team")?)));
+        add("team.bring_back", Box::new(|b, p| b.starter.return_to(arg(p, "team")?, p["role"].as_str(), false)));
+        add("team.switch_back", Box::new(|b, p| b.starter.switch_back(arg(p, "team")?, arg(p, "role")?)));
         add("agent.start_fresh", Box::new(|b, p| b.starter.start_fresh(arg(p, "team")?, arg(p, "role")?)));
         add(
             "team.leave_stopped",
             Box::new(|_, p| {
-                comeback::withdraw(arg(p, "team")?, p["role"].as_str());
+                comeback::leave(arg(p, "team")?, p["role"].as_str());
                 Ok(json!({"ok": true}))
             }),
         );
@@ -156,7 +170,7 @@ impl Brain {
             }),
         );
         add("agent.hint", Box::new(|b, p| b.hint(arg(p, "team")?, arg(p, "role")?, arg(p, "text")?)));
-        add("agent.bring_in", Box::new(|b, p| b.bring_in(arg(p, "name")?)));
+        add("agent.bring_in", Box::new(|b, p| b.bring_in(arg(p, "name")?, p["stop_old"] == true)));
         add("team.timeline", Box::new(|b, p| b.timeline(arg(p, "team")?)));
         add("held.send_now", Box::new(|b, p| b.send_held(arg(p, "team")?, arg(p, "role")?)));
         add(

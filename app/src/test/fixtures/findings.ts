@@ -9,7 +9,7 @@ export const check = (over: Partial<FindingCheck> = {}): FindingCheck => ({
 });
 
 export const task = (over: Partial<FindingTask> = {}): FindingTask => ({
-  id: "t1", status: "todo", role: "builder", told: "now", told_ms: at(14, 33), finished_ms: null, closed_ms: null, ...over,
+  id: "t1", status: "todo", role: "builder", told: "now", told_ms: at(14, 33), finished_ms: null, closed_ms: null, merged: false, discarded_ms: null, ...over,
 });
 
 export const finding = (over: Partial<TeamFinding> = {}): TeamFinding => ({

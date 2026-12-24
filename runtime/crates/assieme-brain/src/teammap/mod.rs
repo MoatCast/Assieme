@@ -116,6 +116,77 @@ fn old_agents(procs: &[crate::bringover::Proc], olds: &[(String, String)]) -> (V
     (alone, shared)
 }
 
+/// The coding agent a found agent runs, as roles and processes name it; its log's own name is "claude-code".
+fn kind_of(a: &status::Agent) -> &str {
+    if a.source == "claude-code" { "claude" } else { &a.source }
+}
+
+/// The old agents of a bring-in that wait for the new ones to run: their kinds and folders, what the new ones are
+/// called, and their project's folder as `setup::folder_save` left it.
+struct Olds {
+    team: String,
+    group: String,
+    roles: Vec<String>,
+    /// (kind, folder)
+    from: Vec<(String, String)>,
+    saved: Saved,
+}
+
+/// A folder whose unsaved files are on `assieme/start`.
+struct Saved {
+    top: String,
+    since: std::time::SystemTime,
+    state: String,
+    /// The files a save leaves out, as they may hold passwords or keys.
+    private: Vec<String>,
+}
+
+impl Saved {
+    fn save(top: &str) -> Result<Saved, BrainError> {
+        let since = std::time::SystemTime::now();
+        let left = crate::setup::folder_preview(top)?["left_out"].take();
+        crate::setup::folder_save(top)?;
+        // tools make these again, and no edit of the person's is in them
+        let made = ["node_modules", ".venv", "venv", "__pycache__", ".DS_Store"];
+        let private = |p: &&str| p.rsplit('/').next().is_some_and(|name| !made.contains(&name));
+        let left = left.as_array().into_iter().flatten().filter_map(Value::as_str);
+        let private = left.filter(private).map(String::from).collect();
+        Ok(Saved { top: top.into(), since, state: Self::state(top), private })
+    }
+
+    /// The folder's commit and its unsaved files.
+    fn state(top: &str) -> String {
+        let git = |args: &[&str]| crate::worktree::git(top, args).map(|o| o.stdout).unwrap_or_default();
+        let files = git(&["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"]);
+        String::from_utf8_lossy(&[git(&["rev-parse", "HEAD"]), files].join(&0)).into_owned()
+    }
+
+    /// Whether a file changed, or a commit was made, since the save began.
+    fn changed(&self) -> bool {
+        let now = Self::state(&self.top);
+        let newer = |f: &str| {
+            let at = Path::new(&self.top).join(f).symlink_metadata().and_then(|m| m.modified());
+            at.is_ok_and(|at| at > self.since)
+        };
+        now != self.state || now.split('\0').skip(1).filter_map(|e| e.get(3..)).any(newer)
+    }
+}
+
+/// Asks these programs to stop, and says whether every one has ended within 10 seconds.
+fn end_all(pids: &BTreeSet<i32>) -> bool {
+    pids.iter().for_each(|p| unsafe { _ = libc::kill(*p, libc::SIGTERM) });
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if pids.iter().all(|p| unsafe { libc::kill(*p, 0) } != 0) {
+            return true;
+        }
+        if std::time::Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 /// Remove Agent on a start that failed: stop its terminal if one runs and take it out of the saved team.
 fn remove_agent(rt: &Runtime, team_name: &str, role: &str) -> Result<Value, BrainError> {
     let rows = rt.list(&BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]), false).map_err(|_| {
@@ -188,6 +259,24 @@ pub struct Brain {
     unanswered: Mutex<BTreeMap<(String, String), (String, String)>>,
     /// team -> its agents with changes to review; None until the review list was first asked for
     to_review: Mutex<Option<BTreeMap<String, usize>>>,
+    /// Changed settings are being given now.
+    giving: std::sync::atomic::AtomicBool,
+}
+
+/// The logs are read up to 5 s late: what a turn left running in the background shows only then.
+const LOGS_LATE_MS: i64 = 10_000;
+
+/// Whether the agent of this pane has ended its last turn and no work of it goes on. `r`: its terminal.
+fn between_tasks(p: &Value, r: &Value, now: Timestamp) -> bool {
+    let said = r["report_ms"].as_i64().or(r["status_ms"].as_i64()).unwrap_or(0);
+    p["state"] == panes::IDLE
+        && p["busy"] != true
+        && p["briefed"] == true
+        // a sign that it is idle, not only none that it works
+        && (r["status"]["state"] == "idle" || p["session_id"].is_string())
+        && now.as_millisecond() - said > LOGS_LATE_MS
+        && p["paused_by_fix"] != true
+        && p["fix"]["budget"].is_null()
 }
 
 impl Brain {
@@ -211,6 +300,7 @@ impl Brain {
             whole: Mutex::default(),
             unanswered: Mutex::default(),
             to_review: Mutex::default(),
+            giving: Default::default(),
         }
     }
 
@@ -443,7 +533,77 @@ impl Brain {
             &roster,
             &self.limits(now),
         );
-        Ok(detail_of(role, &built, &agents, &roster, now, &rows, st["show_commands"] == true))
+        let mut d = detail_of(role, &built, &agents, &roster, now, &rows, st["show_commands"] == true);
+        let row = rows.iter().find(|r| r["state"] == "live" && r["labels"][team::ROLE] == role);
+        let set = (!found).then(|| crate::agenttools::shown(&newteam::teams_dir(), team_name, role, row)).flatten();
+        if let (Some(d), Some(set)) = (d.as_object_mut(), set) {
+            d.extend(set);
+        }
+        Ok(d)
+    }
+
+    /// The loop's step: [`Brain::give_settings`] in its own thread, as a start can take a minute; one at a time.
+    pub fn give_settings_aside(self: &Arc<Self>) {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.giving.swap(true, SeqCst) {
+            return;
+        }
+        let brain = self.clone();
+        std::thread::spawn(move || {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| brain.give_settings()));
+            brain.giving.store(false, SeqCst);
+        });
+    }
+
+    /// Each agent whose settings changed starts again with them once it is between two tasks.
+    pub fn give_settings(&self) {
+        for team in self.starter.with_changes() {
+            let labels = BTreeMap::from([(team::TEAM.to_string(), team.clone())]);
+            let (Ok(folder), Ok(rows)) = (self.starter.folder(&team), self.rt.list(&labels, false)) else { continue };
+            let now = status::now_utc();
+            let waits = crate::agenttools::to_restart(&folder, &team, &rows, now.as_millisecond());
+            if waits.is_empty() {
+                continue;
+            }
+            let (built, _, agents) = self.built(&team, now);
+            // a server too: it would end with the terminal.
+            // shortcut: Claude Code's only, as Codex's log doesn't say when a command it left running ends; read Codex's
+            // once it does
+            let leaves = |p: &Value, r: &Value| {
+                let since = r["created_ms"].as_i64().unwrap_or(0);
+                agents
+                    .iter()
+                    .filter(|a| p["session_id"] == status::session_id(a))
+                    .any(|a| a.background.iter().any(|b| b.at.as_millisecond() >= since))
+            };
+            for x in &waits {
+                let of = |rows: &[Value]| rows.iter().find(|r| r["address"] == x.address.as_str()).cloned();
+                let (row, pane) =
+                    (of(&rows), objects(&built, "panes").into_iter().find(|p| p["address"] == x.address.as_str()));
+                let rests = |r: &Value| {
+                    r["state"] == "live"
+                        && r["draft"] == false // an older core doesn't say: the person may be typing
+                        && !team::owes_message(&self.rt, &x.address)
+                        && !fixes::is_paused(&team, &x.role)
+                        && !budget::is_paused(&team, &x.role)
+                };
+                let free = row
+                    .as_ref()
+                    .zip(pane)
+                    .is_some_and(|(r, p)| rests(r) && between_tasks(&p, r, now) && !leaves(&p, r));
+                let still = || {
+                    let same = |r: &Value| {
+                        ["created_ms", "status", "report_ms"]
+                            .iter()
+                            .all(|k| row.as_ref().is_some_and(|x| x[*k] == r[*k]))
+                    };
+                    self.rt.list(&labels, false).is_ok_and(|rows| of(&rows).is_some_and(|r| same(&r) && rests(&r)))
+                };
+                if x.ending > 0 || free {
+                    self.starter.restart_changed(&team, x, &still);
+                }
+            }
+        }
     }
 
     pub fn tip(&self, team_name: &str, tip: &str) -> Result<Value, BrainError> {
@@ -553,13 +713,16 @@ impl Brain {
         Ok(json!({"sent": got.sent, "at": panes::hhmm(Timestamp::now()), "text": got.text, "detail": got.detail}))
     }
 
-    /// Saved teams that aren't running, last stopped first, with their last run. Teams last active before Clear
-    /// history are left out until they run again.
+    /// Saved teams that aren't running, last stopped first, with their last run and what bringing them back does.
+    /// Teams last active before Clear history are left out until they run again.
     pub fn recent(&self) -> Value {
         let mut out: Vec<(i64, Value)> = vec![];
         let cleared = crate::settings::load(None)["recent_cleared_ms"].as_i64().unwrap_or(0);
         let now = status::now_utc();
         let Ok(dirs) = std::fs::read_dir(newteam::teams_dir()) else { return json!({"teams": []}) };
+        let mut runs: BTreeMap<String, comeback::Run> = comeback::offers().into_iter().collect();
+        let offered = self.starter.cut_off();
+        let done = objects(&crate::activity::list_rows(None, "all", None, Some(now)), "rows");
         for dir in dirs.flatten() {
             let name = dir.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') {
@@ -567,10 +730,16 @@ impl Brain {
             }
             let Ok(tm) = crate::preset::load(&dir.path(), false) else { continue };
             let rows = self.assieme_rows(Some(&name));
-            if rows.iter().any(|r| r["state"] == "live") || comeback::run_of(&name).is_some() {
+            let back = runs.remove(&name);
+            let returning = || back.is_some() && self.starter.starting(&name);
+            if rows.iter().any(|r| r["state"] == "live") || offered.iter().any(|o| o["team"] == *name) || returning() {
                 continue; // running, or offered back
             }
-            let run = run_of(&rows, &[], &name); // Activity only counts its fixes, which aren't shown here
+            let done: Vec<Value> = done.iter().filter(|r| crate::activity::is_of(r, &name)).cloned().collect();
+            let run = run_of(&rows, &done, &name);
+            let asked = |e: &comeback::Entry| e.stopped() && e.state == panes::ASKING;
+            let asks: Vec<&String> =
+                back.iter().flat_map(|r| &r.roles).filter(|(_, e)| asked(e)).map(|(role, _)| role).collect();
             let saved = std::fs::metadata(dir.path().join("team.toml")).and_then(|m| m.modified()).ok();
             let ms = rows.iter().filter_map(|r| r["status_ms"].as_i64()).max().unwrap_or_else(|| {
                 saved.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64)
@@ -583,6 +752,8 @@ impl Brain {
                 ms,
                 json!({"name": name, "project": tm.project, "task": goal,
                                  "stopped_at": stopped_at(ms, now),
+                                 "bring_back": back.is_some(), "asks": asks,
+                                 "fixed": run["fixed"].as_i64().unwrap_or(0),
                                  "minutes": run["minutes"].as_i64().unwrap_or(0),
                                  "tasks_done": run["tasks_done"].as_i64().unwrap_or(0)}),
             ));
@@ -604,13 +775,13 @@ impl Brain {
         rows.into_iter().find(|r| r["labels"][team::ROLE] == role && r["state"] == "live")
     }
 
-    /// Stop one agent from the app. Unlike `mcp.stop_agent` it stays in the saved team, so Start again restarts it.
+    /// Stop one agent from the app. It stays in the saved team and keeps its record, so it can be brought back.
     pub fn stop_agent(&self, team_name: &str, role: &str) -> Result<Value, BrainError> {
         let Some(row) = self.live_row(team_name, role) else {
             return Err(BrainError::new(format!("{role} isn't running.")));
         };
         let address = text(&row, "address");
-        self.rt.kill(address)?;
+        self.rt.stop(address)?;
         live::record(live::Record {
             action: "stop_agent",
             agent: role,
@@ -678,14 +849,16 @@ impl Brain {
     }
 
     /// Bring an agent started outside Assieme in: a new agent in its own copy that picks up the same conversation.
-    /// The outside session is left running.
-    pub fn bring_in(&self, name: &str) -> Result<Value, BrainError> {
+    /// Its folder's unsaved edits come along. `stop_old`: the outside session stops once the new agent runs, which this
+    /// waits for; it says whether it did. Otherwise it is left running.
+    pub fn bring_in(&self, name: &str, stop_old: bool) -> Result<Value, BrainError> {
         let (_, groups) = self.found(status::now_utc());
         let Some((group, a)) = groups.iter().find_map(|(g, xs)| xs.iter().find(|a| a.name == name).map(|a| (g, a)))
         else {
             return Err(BrainError::new(format!("{name} isn't running outside Assieme any more.")));
         };
         let top = Self::project_of_agent(a)?;
+        let saved = Saved::save(&top)?;
         // a running team of that name joins only when it works in the same project: elsewhere `--resume` wouldn't
         // find the conversation copied for this project's copy
         let same = self.starter.project_of(group).is_some_and(|p| real(Some(p.as_str())) == real(Some(top.as_str())));
@@ -709,12 +882,19 @@ impl Brain {
                 &[],
             )?
         };
-        Ok(json!({"team": got["team"].as_str().unwrap_or(group), "role": role_name}))
+        let team = got["team"].as_str().unwrap_or(group).to_string();
+        let mut stopped = false;
+        if stop_old {
+            let from = vec![(kind_of(a).to_string(), real(a.cwd.as_deref()).unwrap_or_default())];
+            let olds = Olds { team: team.clone(), group: group.clone(), roles: vec![role_name.clone()], from, saved };
+            stopped = self.stop_old_after_start(&olds)?;
+        }
+        Ok(json!({"team": team, "role": role_name, "old": if stopped { "stopped" } else { "kept" }}))
     }
 
     /// The git project an agent started outside Assieme works in; only Claude Code and Codex conversations go on.
     fn project_of_agent(a: &status::Agent) -> Result<String, BrainError> {
-        if !["claude", "codex"].contains(&a.source.as_str()) {
+        if !["claude", "codex"].contains(&kind_of(a)) {
             return Err(BrainError::new("Only Claude Code and Codex conversations can be picked up."));
         }
         let top = crate::worktree::run(&a.cwd.clone().unwrap_or_default(), &["rev-parse", "--show-toplevel"]);
@@ -729,7 +909,7 @@ impl Brain {
 
     /// The New team role that picks `a`'s conversation up as `role_name`, in its own copy of `top`.
     fn picked_up(&self, a: &status::Agent, role_name: &str, top: &str) -> Value {
-        let kind = a.source.as_str();
+        let kind = kind_of(a);
         let session = match kind {
             "claude" => a.path.file_stem().map(|s| s.to_string_lossy().into_owned()),
             _ => a.thread.clone(),
@@ -769,6 +949,7 @@ impl Brain {
                 "{group}'s agents work in different projects. Bring them in one at a time."
             )));
         }
+        let saved = Saved::save(&top)?;
         let mut taken = BTreeSet::new();
         let roles: Vec<Value> = picked
             .iter()
@@ -783,27 +964,27 @@ impl Brain {
             })
             .collect();
         let live = self.assieme_rows(Some(group)).iter().any(|r| r["state"] == "live");
-        let saved = newteam::team_folder(&newteam::teams_dir(), group).is_ok_and(|f| f.join("team.toml").exists());
-        let name = (!saved && !live && newteam::valid_team_name(group)).then_some(group);
+        let known = newteam::team_folder(&newteam::teams_dir(), group).is_ok_and(|f| f.join("team.toml").exists());
+        let name = (!known && !live && newteam::valid_team_name(group)).then_some(group);
         let got = self.starter.start(&top, "", &newteam::one_lead(&roles), &json!({}), name, None, &[])?;
         let team = got["team"].as_str().unwrap_or(group).to_string();
         if stop_old {
-            let olds: Vec<(String, String)> =
-                agents.iter().filter_map(|a| Some((a.source.clone(), real(a.cwd.as_deref())?))).collect();
-            let (brain, team_, group) = (self.clone(), team.clone(), group.to_string());
-            std::thread::spawn(move || brain.stop_old_after_start(&team_, &group, &olds));
+            let from = agents.iter().filter_map(|a| Some((kind_of(a).to_string(), real(a.cwd.as_deref())?))).collect();
+            let roles = roles.iter().map(|r| text(r, "name").to_string()).collect();
+            let olds = Olds { team: team.clone(), group: group.to_string(), roles, from, saved };
+            let brain = self.clone();
+            std::thread::spawn(move || brain.stop_old_after_start(&olds));
         }
         Ok(json!({"team": team, "agents": roles.len()}))
     }
 
-    /// Once `team` has started with no failed agent, each old agent (kind, folder) of `group` alone of its kind in its
-    /// folder gets a stop signal. Any other outcome leaves the old agents running and says why in Activity.
-    fn stop_old_after_start(&self, team: &str, group: &str, olds: &[(String, String)]) {
-        let records = || self.starter.records();
-        let kept = |which: &str, why: &str| {
-            let title = format!("Kept {which} of {group} running");
+    /// Stops the old agents once the new ones run, and says whether each has ended: one whose program can't be told
+    /// from another in its folder is left running, which Activity says. Err when the new ones didn't start.
+    fn stop_old_after_start(&self, olds: &Olds) -> Result<bool, BrainError> {
+        let Olds { team, group, roles, from, saved } = olds;
+        let row = |action: &str, title: &str, why: &str| {
             live::record(live::Record {
-                action: "bring_in_kept",
+                action,
                 agent: group,
                 reason: why,
                 team: Some(team),
@@ -812,18 +993,67 @@ impl Brain {
                 ..Default::default()
             });
         };
-        if let Err(why) = start_settled(team, &records, 120, std::time::Duration::from_secs(1)) {
-            return kept("the old agents", why);
+        let kept = |which: &str, why: &str| row("bring_in_kept", &format!("Kept {which} of {group} running"), why);
+        let agents = if from.len() == 1 { "the old agent" } else { "the old agents" };
+        let names: Vec<&str> = roles.iter().map(String::as_str).collect();
+        match start_settled(team, &names, &|| self.starter.records(), 120, std::time::Duration::from_secs(1)) {
+            Ok(()) => {}
+            Err(NotSettled::Failed) => {
+                kept(agents, "The new team didn't start, so the old agents keep running.");
+                let who = if let [one] = &names[..] { one } else { "The new team" };
+                return Err(BrainError::new(format!("{who} didn't start, so its old session keeps running.")));
+            }
+            Err(NotSettled::Unknown(why)) => {
+                kept(agents, why);
+                return Ok(false);
+            }
         }
-        let (alone, shared) = old_agents(&crate::bringover::running_agents(), olds);
-        for pid in alone {
-            unsafe { libc::kill(pid, libc::SIGTERM) };
+        // Both lists must have the folder: this one knows whole command lines, the other also programs whose name only
+        // begins like an agent's.
+        let running = status::running_cwds()
+            .map(|all| all.iter().filter_map(|c| real(Some(c.as_str()))).collect::<BTreeSet<String>>());
+        let procs = crate::bringover::running_agents();
+        let (seen, unseen): (Vec<_>, Vec<_>) =
+            from.iter().cloned().partition(|(_, f)| running.as_ref().is_some_and(|all| all.contains(f)));
+        let (alone, shared) = old_agents(&procs, &seen);
+        let alone: BTreeSet<i32> = alone.into_iter().collect();
+        let mut stopped = end_all(&alone);
+        if !stopped {
+            kept(agents, "It didn't close when Assieme asked it to. Close it in its own terminal.");
         }
         if shared > 0 {
+            stopped = false;
             let which = if shared == 1 { "1 old agent".to_string() } else { format!("{shared} old agents") };
             let why = "Other agents run in the same folder, so Assieme can't tell which ones to stop. Stop the old ones in their own terminals.";
             kept(&which, why);
+        } else if stopped {
+            // neither list has the folder: the session has ended by itself
+            let unsure = |old: &(String, String)| {
+                running.is_none() || old_agents(&procs, std::slice::from_ref(old)) != (vec![], 0)
+            };
+            if alone.len() < seen.iter().collect::<BTreeSet<_>>().len() || unseen.iter().any(unsure) {
+                stopped = false;
+                kept(
+                    agents,
+                    "Assieme couldn't tell which program it is. Close it in its own terminal if it still runs.",
+                );
+            }
         }
+        let named: Vec<String> = roles.iter().map(|r| format!("`{r}`")).collect();
+        if !saved.private.is_empty() {
+            let files: Vec<String> = saved.private.iter().map(|f| format!("`{f}`")).collect();
+            let stay = if files.len() == 1 { "stays" } else { "stay" };
+            let title =
+                format!("{} {stay} in the old folder of {}.", util::and_list(&files, 3), util::and_list(&named, 3));
+            let why = "Files that may hold passwords or keys are not saved in git. Copy them over yourself if the new agent needs them.";
+            row("bring_in_late", &title, why);
+        }
+        if saved.changed() {
+            let its = if named.len() == 1 { "its" } else { "their" };
+            let title = format!("Edits {} made after the move stay in {its} old folder.", util::and_list(&named, 3));
+            row("bring_in_late", &title, "Copy them over yourself if the new agent needs them.");
+        }
+        Ok(stopped)
     }
 
     /// Sign in for an agent that couldn't start; it restarts by itself once its tool says it is signed in.
@@ -1913,26 +2143,42 @@ mod saved_team_tests {
     }
 }
 
-/// Whether a bring-in may stop the old agents: only once `team`'s start record is found and done without a failed
-/// agent. `records` is asked up to `tries` times, `pause` apart; Err says why the old agents keep running.
+/// Why a bring-in may not stop the old agents.
+#[derive(Debug, PartialEq)]
+enum NotSettled {
+    Failed,
+    Unknown(&'static str),
+}
+
+/// Whether a bring-in may stop the old agents: only once `team`'s latest start with one of `roles` is found and done
+/// without a failed agent. `records` is asked up to `tries` times, `pause` apart.
 fn start_settled(
     team: &str,
+    roles: &[&str],
     records: &dyn Fn() -> Vec<Value>,
     tries: u32,
     pause: std::time::Duration,
-) -> Result<(), &'static str> {
+) -> Result<(), NotSettled> {
+    // a running team has a record for each agent added to it
+    let ours = |r: &Value| r["team"] == team && objects(r, "roles").iter().any(|x| roles.contains(&text(x, "role")));
+    let asks = |x: &Value| x["state"] == "needs-you" && roles.contains(&text(x, "role"));
     for n in 0..tries {
-        match records().into_iter().find(|r| r["team"] == team) {
-            None => return Err("Assieme lost track of the new team's start, so the old agents keep running."),
-            Some(r) if r["done"] == true && newteam::start_failed(&r) => {
-                return Err("The new team didn't start, so the old agents keep running.");
+        match records().into_iter().rfind(ours) {
+            None => {
+                let why = "Assieme lost track of the new team's start, so the old agents keep running.";
+                return Err(NotSettled::Unknown(why));
+            }
+            Some(r) if r["done"] == true && newteam::start_failed(&r) => return Err(NotSettled::Failed),
+            Some(r) if objects(&r, "roles").iter().any(asks) => {
+                let why = "A new agent has a question for you first, so the old agents keep running.";
+                return Err(NotSettled::Unknown(why));
             }
             Some(r) if r["done"] == true => return Ok(()),
             Some(_) if n + 1 < tries => std::thread::sleep(pause),
             Some(_) => {}
         }
     }
-    Err("The new team was still starting after 2 minutes, so the old agents keep running.")
+    Err(NotSettled::Unknown("The new team was still starting after 2 minutes, so the old agents keep running."))
 }
 
 /// The first of builder, builder-2, … not in `taken`.
@@ -1956,14 +2202,300 @@ mod bring_in_tests {
     #[test]
     fn the_old_agents_stop_only_after_a_good_start() {
         let pause = std::time::Duration::ZERO;
-        let settled = |recs: Vec<Value>| start_settled("notes-2", &move || recs.clone(), 3, pause);
+        let settled = |recs: Vec<Value>| start_settled("notes-2", &["builder"], &move || recs.clone(), 3, pause);
+        let why = |recs: Vec<Value>| match settled(recs) {
+            Err(NotSettled::Unknown(why)) => why,
+            other => panic!("{other:?}"),
+        };
         assert_eq!(settled(vec![rec(true, false)]), Ok(()));
-        assert!(settled(vec![rec(true, true)]).unwrap_err().contains("didn't start"));
-        assert!(settled(vec![rec(false, false)]).unwrap_err().contains("still starting"));
-        assert!(settled(vec![json!({"team": "other", "done": true})]).unwrap_err().contains("lost track"));
+        assert!(settled(vec![rec(true, true)]) == Err(NotSettled::Failed));
+        assert!(why(vec![rec(false, false)]).contains("still starting"));
+        assert!(why(vec![json!({"team": "other", "done": true})]).contains("lost track"));
         // done on the third look: it waits for it
         let looks = std::sync::atomic::AtomicU32::new(0);
         let later = || vec![rec(looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2, false)];
-        assert_eq!(start_settled("notes-2", &later, 3, pause), Ok(()));
+        assert_eq!(start_settled("notes-2", &["builder"], &later, 3, pause), Ok(()));
+    }
+
+    use crate::testkit::{ENV, FakeCore, Temp, wait_until};
+    use std::process::Command;
+    use std::time::Duration;
+
+    /// Agents started outside Assieme in `proj`, a fresh repository with an edited and a new file: `terminals` programs
+    /// named `claude` run there, and one conversation is in Claude Code's logs. A start in Assieme works.
+    struct Outside {
+        brain: Arc<Brain>,
+        core: FakeCore,
+        project: PathBuf,
+        pids: Vec<i32>,
+        tmp: Temp,
+        _env: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Outside {
+        fn drop(&mut self) {
+            self.pids.iter().for_each(|p| unsafe { _ = libc::kill(*p, libc::SIGKILL) });
+        }
+    }
+
+    fn out(cmd: &mut Command) -> String {
+        String::from_utf8_lossy(&cmd.output().unwrap().stdout).trim().to_string()
+    }
+
+    fn outside(terminals: usize) -> Outside {
+        let env = lock(&ENV);
+        let tmp = Temp::new();
+        tmp.set_env();
+        let project = tmp.git_repo("proj").canonicalize().unwrap();
+        std::fs::write(project.join("README"), "edited\n").unwrap();
+        std::fs::write(project.join("new.txt"), "new\n").unwrap();
+        for dir in ["bin", "own"] {
+            std::fs::create_dir(tmp.0.join(dir)).unwrap();
+        }
+        let cli = tmp.0.join("bin/claude");
+        std::fs::write(&cli, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&cli, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        // SAFETY: the test holds testkit::ENV
+        unsafe { std::env::set_var("PATH", format!("{}:/usr/bin:/bin:/usr/sbin", tmp.0.join("bin").display())) };
+        let program = tmp.0.join("own/claude");
+        // macOS ends a copy of its own programs, so one is built with the compiler that links these tests
+        let source = tmp.0.join("own/claude.c");
+        std::fs::write(&source, "#include <unistd.h>\nint main(void) { return sleep(300); }\n").unwrap();
+        assert!(Command::new("cc").arg("-o").arg(&program).arg(&source).status().unwrap().success());
+        // from a shell that ends, so that an ended one leaves no process behind for this test to collect
+        let start = || {
+            let mut sh = Command::new("sh");
+            sh.args(["-c", "\"$0\" >/dev/null 2>&1 & echo $!"]).arg(&program).current_dir(&project);
+            out(&mut sh).parse().unwrap()
+        };
+        let pids: Vec<i32> = (0..terminals).map(|_| start()).collect();
+        let dir = tmp.0.join("claude/-proj");
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = json!({"type": "user", "cwd": project, "sessionId": "old", "timestamp": Timestamp::now().to_string(),
+                          "message": {"role": "user", "content": "Fix the timeout"}});
+        std::fs::write(dir.join("old.jsonl"), format!("{line}\n")).unwrap();
+        settings::set_value("show_found_teams", &json!(true), None).unwrap();
+        let sock = tmp.0.join("core.sock");
+        let core = FakeCore::start(
+            &sock,
+            [
+                ("terminal.list", json!({"terminals": []})),
+                ("terminal.run", json!({"address": "t-new"})),
+                ("terminal.get", json!({"state": "live", "status": {"state": "idle"}})),
+                ("terminal.read", json!({"text": "> "})),
+                ("terminal.send", json!({})),
+                ("terminal.label", json!({})),
+                ("terminal.keys", json!({})),
+                ("terminal.kill", json!({})),
+            ]
+            .into(),
+        );
+        let rt = Runtime::new("t", Some(sock));
+        let starter = Arc::new(newteam::Starter::new(rt.clone(), newteam::teams_dir(), Box::new(Default::default)));
+        let answers = Arc::new(crate::answers::Answers::new());
+        let brain = Arc::new(Brain::new(tmp.0.join("claude"), tmp.0.join("codex"), rt, starter, answers));
+        Outside { brain, core, project, pids, tmp, _env: env }
+    }
+
+    impl Outside {
+        fn call(&self, method: &str, params: Value) -> Result<Value, BrainError> {
+            let table = Brain::handlers(self.brain.clone());
+            let (_, run) = table.iter().find(|(name, _)| *name == method).unwrap();
+            run(params, &crate::server::Call { by: crate::server::By::You })
+        }
+
+        /// The found agent's name and its group's.
+        fn names(&self) -> (String, String) {
+            let (_, groups) = self.brain.found(status::now_utc());
+            assert_eq!((groups.len(), groups[0].1.len()), (1, 1), "{groups:?}");
+            (groups[0].1[0].name.clone(), groups[0].0.clone())
+        }
+
+        fn bring_in(&self, stop_old: bool) -> Result<Value, BrainError> {
+            self.call("agent.bring_in", json!({"name": self.names().0, "stop_old": stop_old}))
+        }
+
+        fn alive(&self) -> Vec<bool> {
+            self.pids.iter().map(|p| unsafe { libc::kill(*p, 0) } == 0).collect()
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            out(Command::new("git").arg("-C").arg(&self.project).args(args))
+        }
+    }
+
+    fn titles() -> Vec<String> {
+        live::recent_actions(None, 0).iter().map(|r| text(r, "title").to_string()).collect()
+    }
+
+    #[test]
+    fn unsaved_edits_come_along() {
+        for whole_team in [false, true] {
+            let o = outside(1);
+            let was = || (o.git(&["status", "--porcelain"]), o.git(&["rev-parse", "HEAD"]), o.git(&["diff"]));
+            let before = was();
+            if whole_team {
+                let got = o.call("team.bring_in", json!({"team": o.names().1, "stop_old": true})).unwrap();
+                assert_eq!(got["agents"], 1);
+                wait_until("the old one's stop", Duration::from_secs(20), || o.alive() == [false]);
+            } else {
+                let got = o.bring_in(true).unwrap();
+                assert_eq!((&got["role"], &got["old"]), (&json!("builder"), &json!("stopped")));
+                assert_eq!(o.alive(), [false]);
+            }
+            let copies = o.project.join(".assieme/worktrees");
+            let copy = std::fs::read_dir(copies).unwrap().next().unwrap().unwrap().path();
+            assert_eq!(std::fs::read_to_string(copy.join("README")).unwrap(), "edited\n");
+            assert_eq!(std::fs::read_to_string(copy.join("new.txt")).unwrap(), "new\n");
+            assert_eq!(was(), before, "the old folder stays as it was");
+            assert!(!titles().iter().any(|t| t.contains("after the move")), "{:?}", titles());
+        }
+    }
+
+    #[test]
+    fn edits_after_the_save_are_named_in_activity() {
+        let o = outside(1);
+        let file = o.project.join("README");
+        o.core.answer_each("terminal.run", move |_, _| {
+            std::fs::write(&file, "edited later\n").unwrap();
+            json!({"address": "t-new"})
+        });
+        assert_eq!(o.bring_in(true).unwrap()["old"], "stopped");
+        let line = "Edits `builder` made after the move stay in its old folder.";
+        assert!(titles().iter().any(|t| t == line), "{:?}", titles());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_saved_refuses_first() {
+        let o = outside(1);
+        let (name, group) = o.names();
+        let refused = |why: &str| {
+            for (method, key, value) in [("agent.bring_in", "name", &name), ("team.bring_in", "team", &group)] {
+                let e = o.call(method, json!({key: value, "stop_old": true})).unwrap_err();
+                assert!(e.message.contains(why), "{method}: {}", e.message);
+            }
+            assert!(o.core.calls("terminal.run").is_empty() && o.alive() == [true]);
+            assert!(!o.project.join(".assieme").exists() && !newteam::teams_dir().join(&group).exists());
+            assert_eq!(std::fs::read_dir(o.tmp.0.join("claude")).unwrap().count(), 1, "a copied conversation");
+        };
+        let merging = o.project.join(".git/MERGE_HEAD");
+        std::fs::write(&merging, o.git(&["rev-parse", "HEAD"])).unwrap();
+        refused("Finish it first");
+        std::fs::remove_file(&merging).unwrap();
+        // SAFETY: the test holds testkit::ENV
+        unsafe { std::env::set_var("HOME", &o.project) };
+        refused("too large");
+    }
+
+    #[test]
+    fn the_old_session_stops_only_once_the_new_one_runs() {
+        let o = outside(1);
+        o.core.refuse("terminal.run", "internal", "no terminal");
+        let e = o.bring_in(true).unwrap_err();
+        assert!(e.message.contains("builder didn't start"), "{}", e.message);
+        assert_eq!(o.alive(), [true]);
+        assert!(titles().iter().any(|t| t.starts_with("Kept the old agent of")), "{:?}", titles());
+    }
+
+    #[test]
+    fn two_of_one_kind_in_one_folder_are_kept() {
+        let o = outside(2);
+        assert_eq!(o.bring_in(true).unwrap()["old"], "kept");
+        assert_eq!(o.alive(), [true, true]);
+        assert!(titles().iter().any(|t| t.starts_with("Kept 1 old agent")), "{:?}", titles());
+    }
+
+    #[test]
+    fn the_old_session_stays_unless_the_app_asks_to_stop_it() {
+        let o = outside(1);
+        let got = o.call("agent.bring_in", json!({"name": o.names().0})).unwrap();
+        assert_eq!(got["old"], "kept");
+        wait_until("the start", Duration::from_secs(20), || {
+            o.brain.starter.records().iter().all(|r| r["done"] == true)
+        });
+        assert_eq!(o.alive(), [true]);
+    }
+
+    /// It asks to sign in, about a long conversation or for a review of its hooks: it may never get to work.
+    #[test]
+    fn the_old_session_stays_while_the_new_one_only_asks() {
+        let o = outside(1);
+        o.core.answer("terminal.get", json!({"state": "live", "status": {"state": "blocked"}}));
+        assert_eq!(o.bring_in(true).unwrap()["old"], "kept");
+        assert_eq!(o.alive(), [true]);
+        let why = |r: &Value| text(r, "reason").contains("has a question for you first");
+        assert!(live::recent_actions(None, 0).iter().any(why), "{:?}", live::recent_actions(None, 0));
+    }
+
+    #[test]
+    fn files_that_may_hold_passwords_are_named() {
+        let o = outside(1);
+        for f in [".env", "secrets.py"] {
+            std::fs::write(o.project.join(f), "x\n").unwrap();
+        }
+        std::fs::create_dir(o.project.join("node_modules")).unwrap();
+        std::fs::write(o.project.join("node_modules/a.js"), "x\n").unwrap();
+        assert_eq!(o.bring_in(true).unwrap()["old"], "stopped");
+        let line = "`.env` and `secrets.py` stay in the old folder of `builder`.";
+        assert!(titles().iter().any(|t| t == line), "{:?}", titles());
+    }
+
+    impl Outside {
+        /// Another program running in `proj`: `name`, a link to a file named `file`.
+        fn also_runs(&mut self, name: &str, file: &str) {
+            let dir = self.tmp.0.join("other bin");
+            std::fs::create_dir_all(dir.join("versions")).unwrap();
+            let (link, real) = (dir.join(name), dir.join("versions").join(file));
+            let source = self.tmp.0.join("own/claude.c");
+            assert!(Command::new("cc").arg("-o").arg(&real).arg(source).status().unwrap().success());
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            let mut sh = Command::new("sh");
+            sh.args(["-c", "\"$0\" >/dev/null 2>&1 & echo $!"]).arg(&link).current_dir(&self.project);
+            self.pids.push(out(&mut sh).parse().unwrap());
+        }
+    }
+
+    /// Claude Code's own installer makes `claude` a link to a file named after its version, and macOS names the
+    /// program after that file.
+    #[test]
+    fn a_session_of_claude_codes_own_installer_is_stopped() {
+        let mut o = outside(0);
+        o.also_runs("claude", "2.1.99");
+        assert_eq!(o.bring_in(true).unwrap()["old"], "stopped", "{:?}", titles());
+        assert_eq!(o.alive(), [false]);
+    }
+
+    #[test]
+    fn two_sessions_of_different_installers_are_kept() {
+        let mut o = outside(1);
+        o.also_runs("claude", "2.1.99");
+        assert_eq!(o.bring_in(true).unwrap()["old"], "kept");
+        assert_eq!(o.alive(), [true, true]);
+        assert!(titles().iter().any(|t| t.starts_with("Kept 1 old agent")), "{:?}", titles());
+    }
+
+    /// The session has ended by itself, and a program whose name only begins the same runs in its folder.
+    #[test]
+    fn a_program_with_a_longer_name_is_not_stopped() {
+        let mut o = outside(0);
+        o.also_runs("claude-monitor", "claude-monitor");
+        assert_eq!(o.bring_in(true).unwrap()["old"], "kept");
+        assert_eq!(o.alive(), [true]);
+    }
+
+    /// A running team's records hold every start of it: only the one of the agent that was added counts.
+    #[test]
+    fn an_added_agents_own_start_decides() {
+        let rec = |role: &str, done: bool, failed: bool| {
+            let mut r = rec(done, failed);
+            r["roles"][0]["role"] = json!(role);
+            r
+        };
+        let settled =
+            |recs: Vec<Value>| start_settled("notes-2", &["builder-2"], &move || recs.clone(), 2, Duration::ZERO);
+        assert!(settled(vec![rec("builder", true, false), rec("builder-2", false, false)]).is_err());
+        assert!(settled(vec![rec("builder", true, false), rec("builder-2", true, true)]).is_err());
+        assert_eq!(settled(vec![rec("builder", true, true), rec("builder-2", true, false)]), Ok(()));
+        assert_eq!(settled(vec![rec("builder-2", true, true), rec("builder-2", true, false)]), Ok(()), "a second try");
     }
 }

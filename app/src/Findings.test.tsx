@@ -55,6 +55,7 @@ test("the list's head counts open findings, and the first is open with its code 
   expect(rows()).toHaveLength(5);
   expect(rows()[0].textContent).toBe("HighSign-in accepts unlimited password attemptsauth/login.py, line 42Confirmed by reviewer");
   expect(rows()[3].textContent).toContain("Not confirmed by another agent");
+  expect(rows()[3].querySelector(".ui-mark")).toBeNull();
   expect(screen.getByRole("heading", { level: 3 }).textContent).toBe("Sign-in accepts unlimited password attempts");
   expect(detail()?.textContent).toContain("High priority");
   expect(detail()?.textContent).toContain("def sign_in(email, password):");
@@ -75,7 +76,8 @@ test("‹ Team overview goes back", async () => {
 
 test("with none ticked, Add task… sends the open finding's draft", async () => {
   const { calls } = await show(FOUR);
-  expect(foot()?.textContent).toContain("Opens a Board task with this finding filled in.");
+  expect(foot()?.textContent).toContain("Opens a new task, filled in from this finding.");
+  expect(foot()?.querySelector(".left-note")).toBeNull();
   fireEvent.click(within(list()).getByRole("button", { name: /Failed sign-ins/ }));
   fireEvent.click(button("Add task…"));
   expect(calls.onAddTasks).toHaveBeenCalledWith([taskDraft(FOUR[1])]);
@@ -114,7 +116,8 @@ test("a task that was told: its column and agent, when it was told, and no check
   expect(rows()[0].textContent).toContain("Task: To do, builder");
   expect(rows()[0].textContent).not.toContain("not told");
   expect(screen.queryByRole("checkbox")).toBeNull();
-  expect(foot()?.textContent).toContain("The task is in To do on the Board. builder was told at 14:33.");
+  expect(foot()?.querySelector(".note")?.textContent).toBe("The task is in To do on the Board. builder was told at 14:33.");
+  expect(foot()?.querySelector(".left-note")?.textContent).toBe("builder stops this task. Its edits stay in its copy.");
   fireEvent.click(button("Open Board"));
   expect(calls.onOpenBoard).toHaveBeenCalled();
 });
@@ -130,6 +133,7 @@ test.each([
   await show([finding({ task: task({ told, told_ms: null }) })]);
   expect(rows()[0].textContent).toContain("Task: To do, builder not told yet");
   expect(foot()?.textContent).toContain(`The task is in To do on the Board. ${said}`);
+  expect(foot()?.querySelector(".left-note")).toBeNull();
 });
 
 const done = (over = {}) => task({ status: "done", finished_ms: at(14, 52), ...over });
@@ -143,6 +147,7 @@ test("fixed and checked, then fixed and not checked", async () => {
   expect(screen.queryByRole("button", { name: "Remove task" })).toBeNull();
   await again([finding({ state: "fixed", task: done() })]);
   expect(rows()[0].textContent).toContain("Fix not checked");
+  expect(rows()[0].querySelector(".ui-mark")).toBeNull();
   expect(foot()?.textContent).toContain("builder finished the fix at 14:52. No other agent has checked it.");
 });
 
@@ -192,7 +197,8 @@ test("a poll with one more finding keeps the open one and the ticks", async () =
   await again([...FOUR, finding({ id: 5, title: "A new one", at_ms: at(14, 1) })]);
   expect(screen.getByRole("heading", { level: 3 }).textContent).toBe(FOUR[2].title);
   expect(box(FOUR[1].title)).toHaveAttribute("aria-checked", "true");
-  expect(foot()?.textContent).toContain("1 finding chosen.");
+  expect(foot()?.textContent).toContain(`1 finding chosen: ${FOUR[1].title}. Clear`);
+  expect(button("Add 1 task…")).toBeInTheDocument();
 });
 
 test("a ticked finding that got a task or was fixed elsewhere is unticked", async () => {
@@ -258,12 +264,12 @@ test("narrow: the list first; an open finding has its place in the list, and Bac
 test("narrow: an open finding's page acts on that finding, not on the ones ticked in the list", async () => {
   await show(FOUR, { narrow: true });
   fireEvent.click(within(list()).getAllByRole("checkbox")[1]);
-  expect(foot()?.textContent).toContain("1 finding chosen.");
+  expect(foot()?.textContent).toContain("1 finding chosen:");
   fireEvent.click(within(list()).getByRole("button", { name: /Sign-in accepts/ }));
   expect(button("Add task…")).toBeInTheDocument();
   expect(foot()?.textContent).not.toContain("chosen");
   fireEvent.click(button("‹ Findings"));
-  expect(foot()?.textContent).toContain("1 finding chosen."); // still ticked
+  expect(foot()?.textContent).toContain("1 finding chosen:"); // still ticked
 });
 
 test("Remove task removes the Board card and hands the Board's notice with Undo to the window", async () => {
@@ -276,10 +282,39 @@ test("Remove task removes the Board card and hands the Board's notice with Undo 
   const notice = render(<>{calls.onRemoved.mock.calls[0][0]}</>);
   expect(notice.container.textContent).toContain(
     "Removed “Fix: Sign-in accepts unlimited password attempts”. builder stopped this task and stays stopped. Its edits stay in its copy.");
-  fireEvent.click(within(notice.container).getByRole("button", { name: "Undo" }));
+  fireEvent.click(within(notice.container).getByRole("button", { name: "Put it back" }));
   await flush();
   expect(b.boardUndo).toHaveBeenCalledWith("shop", "t1");
   expect(calls.onRemoved).toHaveBeenLastCalledWith(null);
+});
+
+test("removing a task whose agent wasn't told keeps Undo", async () => {
+  b.boardRemove.mockResolvedValue({ ok: true, told: "no_brief" });
+  const { calls } = await show([finding({ task: task({ told: "no_brief", told_ms: null }) })]);
+  fireEvent.click(button("Remove task"));
+  await flush();
+  const notice = render(<>{calls.onRemoved.mock.calls[0][0]}</>);
+  expect(within(notice.container).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+});
+
+test("a discarded fix: the finding is open and confirmed again, and both lines say the fix is gone", async () => {
+  const gone = task({ discarded_ms: at(15, 10), told: "no_brief", told_ms: null });
+  await show([finding({ task: gone, checks: [check(), fixedCheck] })]);
+  expect(rows()[0].textContent).toContain("Confirmed by reviewer");
+  expect(rows()[0].textContent).toContain("Task: To do, builder · fix discarded");
+  expect(rows()[0].textContent).not.toContain("not told");
+  expect(foot()?.querySelector(".note")?.textContent).toBe(
+    "You discarded the fix at 15:10, so this finding is open again. Its task is back in To do.");
+  expect(foot()?.querySelector(".left-note")).toBeNull();
+  expect(button("Remove task")).toBeInTheDocument();
+  expect(button("Open Board")).toBeInTheDocument();
+});
+
+test("a fix checked again after a discard counts", async () => {
+  const again = check({ result: "fixed", at_ms: at(15, 20) });
+  await show([finding({ state: "fixed", task: done({ discarded_ms: at(15, 10) }), checks: [fixedCheck, again] })]);
+  expect(rows()[0].textContent).toContain("Fix checked by reviewer");
+  expect(rows()[0].textContent).not.toContain("discarded");
 });
 
 /** What `useFindings` answers, as text. */

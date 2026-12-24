@@ -3,7 +3,7 @@
 //! notification, no retry of a failed start. An agent removed from its team meanwhile never starts.
 use super::*;
 
-const FILE: &str = "waiting.json";
+pub(super) const FILE: &str = "waiting.json";
 
 /// `[{role, for}]` of the team in `folder`; `for` is `{kind: "signin", agent}` or `{kind: "docker"}`.
 pub fn waiting(folder: &Path) -> Vec<Value> {

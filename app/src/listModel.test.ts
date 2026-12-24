@@ -1,10 +1,35 @@
 import { expect, test } from "vitest";
-import { failedStart, isGroup, listModel, teamFinished, type Group, type Row } from "./listModel";
+import { failedStart, isGroup, listModel, stateWord, teamFinished, type Group, type Row } from "./listModel";
 import { finding, FOUR } from "./test/fixtures/findings";
 import { MAP, Q, fixRow, pane, starting, waitingFor } from "./test/fixtures/window";
 
 const AT_1426 = new Date(2026, 10, 20, 14, 26);
 const model = (...a: Parameters<typeof listModel>) => listModel(a[0], a[1], a[2], a[3], a[4] ?? AT_1426);
+
+test("stateWord: one word or two per agent, the first that fits", () => {
+  const word = (over: Parameters<typeof pane>[1], helping = false, review = false) => stateWord(pane("builder", over), helping, review);
+  const fix = { id: "f", text: "", buttons: [] };
+  expect(word({ state: "stuck" }, true, true)).toBe("Assieme is helping it");
+  expect(word({ state: "asking", paused_by_fix: true })).toBe("Paused");
+  expect(word({ state: "asking", fix: { ...fix, budget: "*" } })).toBe("Paused");
+  expect(word({ state: "asking" }, false, true)).toBe("Asking you");
+  expect(word({ state: "stuck" }, false, true)).toBe("No progress");
+  expect(word({ state: "at-limit" }, false, true)).toBe("Waiting for a limit");
+  expect(word({ state: "working" }, false, true)).toBe("To review");
+  expect(word({ state: "working" })).toBe("Working");
+  expect(word({ state: "exited" })).toBe("Stopped");
+  expect(word({ state: "idle" })).toBe("Finished");
+});
+
+test("stateWord says what the list says of work waiting and of a missing brief", () => {
+  const word = (over: Parameters<typeof pane>[1], review = false) => stateWord(pane("builder", over), false, review);
+  expect(word({ state: "waiting" })).toBe("Has work waiting");
+  expect(word({ state: "waiting" }, true)).toBe("To review");
+  expect(word({ state: "waiting", briefed: false })).toBe("Has work waiting"); // as the list, which says it first
+  expect(word({ state: "idle", briefed: false })).toBe("Hasn’t had its brief");
+  expect(word({ state: "working", briefed: false })).toBe("Working");
+  expect(word({ state: "exited", briefed: false })).toBe("Stopped");
+});
 
 test("an asking agent needs you, with how long it has waited", () => {
   const m = model(MAP({ panes: [pane("planner", { state: "asking", since_s: 720, fix: Q("Flag or main?") })] }), [], [], {});
@@ -228,17 +253,17 @@ test("a start that failed part-way leaves the agents that came up alone", () => 
   expect(m.needs.map((r) => r.role)).toEqual(["b"]);
   expect(m.working.map((r) => (r as Row).role)).toEqual(["a"]);
   expect(failedStart([s], "shop", "a", panes)).toBeNull();
-  expect(failedStart([s], "shop", "b", panes)).toEqual({ reason: "boom" });
+  expect(failedStart([s], "shop", "b", panes)).toEqual({ reason: "boom", at: null });
 });
 
 test("one agent's failed start names only that agent, with its own reason", () => {
   const s = starting([{ role: "a", state: "running" }, { role: "b", state: "failed", detail: "It was asking a question before it got its task." }],
-    { done: true, error: null });
+    { done: true, error: null, done_at: new Date(2026, 11, 24, 14, 30, 12).getTime() / 1000 });
   const panes = [pane("a")];
   const m = model(MAP({ panes }), [], [s], {});
   expect(m.needs.map((r) => (r as Row).line)).toEqual(["Didn’t start: it was asking a question before it got its task."]);
   expect(failedStart([s], "shop", "a", panes)).toBeNull();
-  expect(failedStart([s], "shop", "b", panes)).toEqual({ reason: "It was asking a question before it got its task." });
+  expect(failedStart([s], "shop", "b", panes)).toEqual({ reason: "It was asking a question before it got its task.", at: "14:30" });
 });
 
 test("work waiting with nothing to review needs you, as the brain counts it", () => {

@@ -5,11 +5,11 @@ import { Q, fixRow, pane, waitingFor } from "./test/fixtures/window";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
-const term = vi.hoisted(() => ({ onElsewhere: undefined as undefined | ((elsewhere: boolean) => void), own: undefined as boolean | undefined }));
+const term = vi.hoisted(() => ({ onElsewhere: undefined as undefined | ((elsewhere: boolean) => void), own: undefined as boolean | undefined, inputs: false }));
 vi.mock("./Terminal", () => ({ default: (p: { onElsewhere?: (elsewhere: boolean) => void; own?: boolean }) => {
   term.onElsewhere = p.onElsewhere;
   term.own = p.own;
-  return <div data-testid="xterm" />;
+  return <div data-testid="xterm">{term.inputs && <><textarea aria-label="Terminal input" /><input aria-label="Find in the terminal" /></>}</div>;
 } }));
 vi.mock("./AgentDetail", async (orig) => ({ ...(await orig<object>()),
   default: ({ role }: { role: string }) => <div data-testid="agent-settings">{role} settings</div> }));
@@ -23,6 +23,7 @@ vi.mock("./Preview", () => ({
 import AgentPanel from "./AgentPanel";
 import { unsent } from "./FixButtons";
 import panelCss from "./AgentPanel.css?raw";
+import uiCss from "./ui/ui.css?raw";
 import { flush } from "./test/helpers";
 
 const DETAIL = (over: Partial<AgentDetail> = {}): AgentDetail => ({
@@ -38,6 +39,8 @@ const show = async (p: Pane, over: Partial<Parameters<typeof AgentPanel>[0]> = {
   return { ...r, props };
 };
 
+const label = () => screen.getByTestId("card").querySelector(".ui-card-label .label")!.textContent;
+
 beforeEach(() => {
   vi.resetAllMocks();
   unsent.clear();
@@ -49,6 +52,7 @@ beforeEach(() => {
   b.reviewerHeadline.mockRejectedValue(new Error("no method reviewer.headline")); // the headline's own tests are in FinishedCard.test.tsx
   preview.current = null;
   pv.sheet = null;
+  term.inputs = false;
 });
 
 test.each([
@@ -61,11 +65,11 @@ test.each([
   expect(screen.getByText(says)).toBeInTheDocument();
 });
 
-test("a question: who waits, the question, numbered answers and a reply link", async () => {
+test("a question: how long it asks, the question, numbered answers and a reply link", async () => {
   await show(pane("planner", { state: "asking", since_s: 720, fix: Q("Ship the retry change behind a flag, or straight to main?") }),
     { waiters: ["builder-1", "reviewer"] });
   const card = screen.getByTestId("card");
-  expect(within(card).getByText("planner is asking you · 12 min · holding up builder-1 and reviewer")).toBeInTheDocument();
+  expect(label()).toBe("Asking you for 12 min"); // no names of the agents that wait
   expect(within(card).getByText("“Ship the retry change behind a flag, or straight to main?”")).toBeInTheDocument();
   const [one, two] = [within(card).getByRole("button", { name: "Behind a flag" }), within(card).getByRole("button", { name: "To main" })];
   expect(one.className).toContain("secondary"); // Paper: no answer is ivory unless the agent recommended it
@@ -85,19 +89,16 @@ test("the agent's recommended answer is the one ivory key, named above the answe
   expect(within(card).getByRole("button", { name: "Behind a flag" }).className).toContain("secondary");
 });
 
-test.each([
-  ["the agents waiting", ["builder-1"], "builder-1"],
-  ["the board card's title, never its id, when none waits", [], "Retry with backoff"],
-])("holding up names %s", async (_, waiters, names) => {
+test("a question no Board card waits for holds up the agent's own task, by its title", async () => {
   b.agentWork.mockResolvedValue({ task: "Retry with backoff", doing: true, part: "10", summary: null, finished_at: null });
-  await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }), { waiters });
-  expect(within(screen.getByTestId("card")).getByText(`codex-4 is asking you · 12 min · holding up ${names}`)).toBeInTheDocument();
+  await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }));
+  expect(label()).toBe("Asking you for 12 min, holding up “Retry with backoff”");
 });
 
 test("a question doesn't hold up a task that is already finished", async () => {
   b.agentWork.mockResolvedValue({ task: "Retry with backoff", doing: false, part: "10", summary: null, finished_at: null });
   await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }));
-  expect(within(screen.getByTestId("card")).getByText("codex-4 is asking you · 12 min")).toBeInTheDocument();
+  expect(label()).toBe("Asking you for 12 min");
 });
 
 test("Write a reply puts the cursor in this panel's terminal", async () => {
@@ -117,7 +118,7 @@ test("Write a reply on a stuck card opens a focused field under it that sends th
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send" })); });
   expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Skip the flaky test");
   expect(props.onChanged).toHaveBeenCalled();
-  expect(screen.getByRole("status").textContent).toBe("Sent your reply at 14:36.");
+  expect(screen.getByRole("status").textContent).toBe("Sent your reply at 14:36. builder-3 is working again");
 });
 
 test("Write a reply while Assieme fixes a stuck agent opens the same field", async () => {
@@ -129,7 +130,7 @@ test("Write a reply while Assieme fixes a stuck agent opens the same field", asy
   fireEvent.change(field, { target: { value: "Run it alone" } });
   await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
   expect(b.agentHint).toHaveBeenCalledWith("shop", "builder-3", "Run it alone");
-  expect(screen.getByRole("status").textContent).toBe("Sent your reply at 14:40.");
+  expect(screen.getByRole("status").textContent).toBe("Sent your reply at 14:40. builder-3 is working again");
 });
 
 const STUCK = { id: "s1", text: "Seems stuck", buttons: [{ id: "r", label: "Reply", kind: "reply" as const }] };
@@ -255,7 +256,7 @@ test("the pause card names its rule and measurement", async () => {
     const fix = { ...PAUSE, text, detail, pause: { at: "14:32", of: "f1", reason } };
     const { unmount } = await show(pane("builder-3", { state: "idle", fix, paused_by_fix: true }));
     const c = screen.getByTestId("card");
-    const got = [c.querySelector(".card-who > span:last-child")?.textContent, c.querySelector(".card-big")?.textContent, c.querySelector(".card-sub")?.textContent];
+    const got = [label(), c.querySelector(".ui-card-question")?.textContent, c.querySelector(".card-sub")?.textContent];
     expect(within(c).getByRole("button", { name: "Resume without a hint" })).toBeInTheDocument();
     unmount();
     return got;
@@ -264,11 +265,11 @@ test("the pause card names its rule and measurement", async () => {
     ["Paused by Assieme at 14:32: no progress after a suggestion", PAUSE.text, PAUSE.detail]);
   const tokens = "Used 412k tokens over its last 20 steps, 3.4 times this repository’s usual rate.";
   const lost = "No progress was lost. Resume lets builder-3 carry on as it was; a hint tells it what to change first.";
-  expect(await card("high_tokens", tokens, lost)).toEqual(["Paused by the High token use rule at 14:32", tokens, lost]);
+  expect(await card("high_tokens", tokens, lost)).toEqual(["Paused at 14:32: high token use", tokens, lost]);
   const blocked = "5 more commands after `npm install` failed: no network access.";
   const own = "builder-3 cannot fix this on its own. Give it a hint once the network is back, or resume it to let it try another way.";
   const [who, big] = await card("keeps_acting", blocked, own);
-  expect(who).toBe("Paused by the Keeps acting when blocked rule at 14:32");
+  expect(who).toBe("Paused at 14:32: it kept working after a failure it can’t fix");
   expect(big).toBe("5 more commands after npm install failed: no network access.");
 });
 
@@ -289,10 +290,10 @@ test("Give it a hint opens a field, sends the hint with agentHint and says it re
   expect(within(screen.getByTestId("card")).getByText("“Which file?”")).toBeInTheDocument();
 });
 
-test("a failed start: the reason, then Try again and Remove agent…", async () => {
-  const { props } = await show(pane("builder-4", { state: "exited" }), { failed: { reason: "The folder is missing." } });
+test("a failed start: when, the reason, then Try again and Remove agent…", async () => {
+  const { props } = await show(pane("builder-4", { state: "exited" }), { failed: { reason: "The folder is missing.", at: "14:30" } });
   const card = screen.getByTestId("card");
-  expect(within(card).getByText("Didn’t start")).toBeInTheDocument();
+  expect(label()).toBe("Didn’t start at 14:30");
   expect(within(card).getByText("The folder is missing.")).toBeInTheDocument();
   expect(within(card).getByText("The rest of the team keeps working.")).toBeInTheDocument();
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Try again" })); });
@@ -321,12 +322,46 @@ test("a stopped agent whose change is waiting still offers it for review, as aft
   expect(props.onReview).toHaveBeenCalledWith("shop", "builder-2");
 });
 
+test("an agent that didn't come back has its own card, and only while it is away", async () => {
+  const agent = { role: "builder-1", was: "working" as const, then: "carry_on" as const, unsaved: false, problem: { text: "gone", fresh: true, why: "conversation" as const } };
+  const cut = { team: "shop", cause: "mac_restart" as const, live: 4, agents: [agent] };
+  const { rerender, props } = await show(pane("builder-1", { state: "exited", live: false }), { cut });
+  expect(label()).toBe("builder-1 didn’t come back after the restart");
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  rerender(<AgentPanel {...props} review={waitingFor("builder-1", 2)} />); // its changes stay to review
+  expect(screen.getAllByTestId("card")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "Review changes" })).toBeInTheDocument();
+  rerender(<AgentPanel {...props} pane={pane("builder-1")} />); // it runs again; the list of who is missing is read later
+  expect(screen.queryByTestId("card")).toBeNull();
+  rerender(<AgentPanel {...props} pane={pane("tester", { state: "exited", live: false })} />);
+  expect(screen.queryByText(/didn’t come back/)).toBeNull();
+});
+
 test("a failed start for a missing sign-in offers Sign in to that agent, not Try again", async () => {
-  await show(pane("builder-4", { state: "exited", agent: "codex" }), { failed: { reason: "Codex isn't signed in on this Mac." } });
+  await show(pane("builder-4", { state: "exited", agent: "codex" }), { failed: { reason: "Codex isn't signed in on this Mac.", at: null } });
   const card = screen.getByTestId("card");
+  expect(label()).toBe("Didn’t start"); // an older service doesn't say when
   expect(within(card).getByRole("button", { name: "Sign in to Codex" })).toBeInTheDocument();
   expect(within(card).queryByRole("button", { name: "Try again" })).toBeNull();
   expect(card.textContent).toContain("Sign in, and builder-4 starts by itself. The rest of the team keeps working.");
+});
+
+test("signing in: a dashed ring while it waits for the browser, then what came of it, each with its mark", async () => {
+  b.agentSignin.mockResolvedValue({ address: "https://sign.in" });
+  const row = async (state: string) => {
+    cleanup();
+    b.signinOutcome.mockResolvedValue({ state, detail: "" });
+    await show(pane("builder-4", { state: "exited", agent: "codex" }), { failed: { reason: "Codex isn’t signed in on this Mac.", at: "14:30" } });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Sign in to Codex" })); });
+    await flush();
+    const r = document.querySelector(".card-result .ui-check")!;
+    return [r.className.replace("ui-check ", ""), r.querySelector(".text")!.textContent];
+  };
+  expect(await row("waiting")).toEqual(["pending", "Waiting for you to finish in the browser. Open the sign-in page again"]);
+  expect(await row("signed_in")).toEqual(["done", "Signed in. builder-4 is starting"]);
+  expect(await row("timed_out")).toEqual(["failed", "No sign-in after 5 min. Try again"]);
+  expect(await row("cancelled")).toEqual(["failed", "Sign-in was cancelled. Try again"]);
+  expect(await row("no_plan")).toEqual(["failed", "This account’s plan doesn’t include Codex. Use another account"]);
 });
 
 test("while Assieme fixes it: a blue card with the steps, Stop the fix and no primary key", async () => {
@@ -335,7 +370,7 @@ test("while Assieme fixes it: a blue card with the steps, Stop the fix and no pr
     { fixes: [fixRow("builder-3", "checking", "14:22", { sent: "Try another way: run one test at a time." })] });
   const card = screen.getByTestId("card");
   expect(card.className).toContain("assieme");
-  expect(within(card).getByText("Assieme is on it. Started on its own at 14:22")).toBeInTheDocument();
+  expect(within(card).getByText("Assieme is helping it. Started on its own at 14:22")).toBeInTheDocument();
   expect(within(card).getByText("No progress for 9 min: the same test failed 4 times.")).toBeInTheDocument();
   for (const t of ["No progress since 14:13", "Asked it to try another way 14:22", "Checking until 14:32", "Fixed or Still stuck"])
     expect(card.textContent).toContain(t);
@@ -416,7 +451,7 @@ test("what the agent did never lists Assieme's actions; Assieme's are under thei
   b.agentDetail.mockResolvedValue(DETAIL({ recent: [{ at: "14:11", text: "Edited test_retry.py" }] }));
   await show(pane("builder-3"), { fixes: [fixRow("builder-3", "fixed", "13:41", { title: "Asked builder-3 to try another way" })] });
   const did = screen.getByTestId("agent-did");
-  expect(within(did).getByText("What builder-3 did")).toBeInTheDocument();
+  expect(within(did).getByRole("heading", { name: "What builder-3 did" })).toBeInTheDocument();
   expect(within(did).queryByText(/Assieme|try another way/)).toBeNull();
   const assieme = screen.getByTestId("assieme-did");
   expect(within(assieme).getByText("What Assieme did")).toBeInTheDocument();
@@ -469,7 +504,7 @@ test("a Needs you card gives its reason in one line, and Not a problem closes it
   const { props } = await show(pane("builder-2", { state: "stuck", since_s: 720, detail: "Its test run has been silent for 12 min", fix: STUCK_FIX,
     why: "`cargo test --workspace` runs in the background with no output and no CPU since 14:20.", key: "stuck|1765460400" }));
   const card = screen.getByTestId("card");
-  expect(within(card).getByText("builder-2 looks stuck · 12 min")).toBeInTheDocument();
+  expect(label()).toBe("builder-2 looks stuck · 12 min");
   expect(within(card).getByText("Its test run has been silent for 12 min.")).toBeInTheDocument();
   const why = card.querySelector(".card-why")!;
   expect(why.textContent).toBe("Why: cargo test --workspace runs in the background with no output and no CPU since 14:20.");
@@ -490,9 +525,9 @@ test("agents stopped by one cause share one card: one answer and one reply go to
   const panes = [blocked("codex-1"), blocked("codex-2"), blocked("codex-3"), pane("builder")];
   await show(panes[0], { panes });
   const card = screen.getByTestId("card");
-  expect(card.querySelector(".card-who")!.textContent).toMatch(/^3 agents stopped for one reason · since \d\d:\d\d$/);
+  expect(label()).toMatch(/^3 agents stopped for one reason · since \d\d:\d\d$/);
   expect(within(card).getByText("3 Codex agents can’t build: the sandbox blocks Zig’s cache and temporary files.")).toBeInTheDocument();
-  expect(within(card).getByText("codex-1, codex-2 and codex-3 each stopped the same way. One answer goes to all three.")).toBeInTheDocument();
+  expect(card.querySelector(".card-sub")!.textContent).toBe("codex-1, codex-2 and codex-3 each stopped the same way. One answer goes to all three.");
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Ask it to try another way" })); });
   expect(b.paneAct.mock.calls.map((c) => c[0])).toEqual(["codex-1", "codex-2", "codex-3"].map((r) => ({ team: "shop", role: r, fix: `f-${r}`, button: `try-${r}` })));
   expect(within(card).getByText(/Sent “Ask it to try another way” to all three/)).toBeInTheDocument();
@@ -509,7 +544,7 @@ test("agents stopped by one cause share one card: one answer and one reply go to
 test("different causes, or a cause alone, keep their own cards", async () => {
   const panes = [blocked("codex-1"), blocked("codex-2", "can’t run `npm install`: no network")];
   await show(panes[0], { panes });
-  expect(within(screen.getByTestId("card")).getByText("codex-1 looks stuck · 10 min")).toBeInTheDocument();
+  expect(label()).toBe("codex-1 looks stuck · 10 min");
 });
 
 test("a plan near its limit names the agents on it and moves their work to Claude Code", async () => {
@@ -522,7 +557,7 @@ test("a plan near its limit names the agents on it and moves their work to Claud
   const card = screen.getByTestId("usage");
   expect(within(card).getByText("Codex plan at 82% · resets at 17:00")).toBeInTheDocument();
   expect(within(card).getByText("2 agents on the Codex plan may stop mid-change.")).toBeInTheDocument();
-  expect(within(card).getByText("codex-1 and codex-2 use it. At today’s rate it runs out in about 45 min.")).toBeInTheDocument();
+  expect(card.querySelector(".card-sub")!.textContent).toBe("codex-1 and codex-2 use it. At today’s rate it runs out in about 45 min.");
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Move remaining work to Claude Code" })); });
   expect(b.teamMoveKind).toHaveBeenCalledWith("shop", "codex");
   expect(props.onChanged).toHaveBeenCalled();
@@ -578,7 +613,7 @@ test("what it did sets the program in code and leaves named steps plain", async 
     { at: "14:13", text: "Committed" }] }));
   await show(pane("builder-3"));
   const did = screen.getByTestId("agent-did");
-  expect([...did.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["git"]);
+  expect([...did.querySelectorAll(".did-row code")].map((c) => c.textContent)).toEqual(["git"]);
   expect(did.textContent).toContain("Ran git 4 times");
   expect(did.textContent).toContain("Ran the tests: 708 passed");
 });
@@ -661,8 +696,35 @@ test("the header's flag marks the agent for follow-up, and shows its key", async
   expect(within(flag.parentElement!).getByText("Remove the mark")).toBeInTheDocument();
 });
 
+test("while typing goes to the terminal its frame has the ring and the way out, and the answers' numbers are dimmed", async () => {
+  term.inputs = true;
+  const { props, rerender } = await show(pane("planner", { state: "asking", fix: Q("Go?") }));
+  const said = () => [document.querySelector(".ui-terminal")!.classList.contains("focused"), !!screen.queryByText("⌘L to leave"),
+    document.querySelector(".ui-answers-keys")!.classList.contains("faded")];
+  expect(said()).toEqual([false, false, false]);
+  const input = () => screen.getByLabelText("Terminal input");
+  act(() => input().focus());
+  expect(said()).toEqual([true, true, true]);
+  fireEvent.keyDown(input(), { key: "1" });
+  expect(b.paneAct).not.toHaveBeenCalled(); // the digit is the terminal's
+  act(() => screen.getByLabelText("Find in the terminal").focus());
+  expect(said()).toEqual([false, false, false]);
+  act(() => screen.getByRole("textbox", { name: "Tell planner", hidden: true }).focus());
+  expect(said()).toEqual([false, false, false]);
+  act(() => input().focus());
+  act(() => input().blur());
+  expect(said()).toEqual([false, false, false]);
+  act(() => input().focus());
+  term.inputs = false; // the terminal goes with the focus in it: no blur is heard
+  rerender(<AgentPanel {...props} pane={pane("tester", { state: "asking", fix: Q("Go?") })} />);
+  await flush();
+  expect(said()).toEqual([false, false, false]);
+});
+
 test("no full size for a terminal in another window", async () => {
+  term.inputs = true;
   await show(pane("planner"));
+  act(() => screen.getByLabelText("Terminal input").focus());
   expect(screen.getByText(/⌘L to leave/)).toBeInTheDocument();
   act(() => term.onElsewhere!(true));
   expect(screen.queryByText(/⌘L to leave/)).toBeNull();
@@ -671,9 +733,48 @@ test("no full size for a terminal in another window", async () => {
   expect(screen.getByRole("button", { name: "Open full size" })).toBeInTheDocument();
 });
 
+test("an outside agent's terminal opens full size too", async () => {
+  const { props } = await show(pane("builder", { reachable: false }), { watchOnly: true });
+  fireEvent.click(screen.getByRole("button", { name: "Open full size" }));
+  expect(props.onFullSize).toHaveBeenCalledWith(true);
+  cleanup();
+  await show(pane("builder", { reachable: false }), { watchOnly: true, alone: true }); // its own window has no list to make room from
+  expect(screen.queryByRole("button", { name: "Open full size" })).toBeNull();
+});
+
+test("the panel hands its card the way to Fixes, and + New instruction passes the plan warning by", async () => {
+  const onOpenFixes = vi.fn();
+  const fix = { id: "p", text: "Used 412k tokens.", ask: "assieme" as const, pause: { at: "14:32", of: "f1", reason: "high_tokens" as const },
+    buttons: [{ id: "resume", label: "Resume without a hint", kind: "action" as const }] };
+  await show(pane("codex-1", { agent: "codex", state: "idle", fix }), { onOpenFixes, focusTell: 1, limits: { codex: { used: 86, resets_at: 1, reached: false } } as never });
+  expect(screen.getAllByTestId("card").length + document.querySelectorAll(".panel-usage .ui-card").length).toBeGreaterThan(1);
+  expect(document.activeElement!.textContent).toContain("Used 412k tokens.");
+  fireEvent.click(screen.getByRole("button", { name: "Change this rule" }));
+  expect(onOpenFixes).toHaveBeenCalledTimes(1);
+});
+
+test("the Tell field goes only under a card that asks", async () => {
+  const style = document.createElement("style");
+  style.textContent = uiCss + panelCss;
+  document.head.append(style);
+  try {
+    await show(pane("planner", { state: "asking", fix: Q("Go?") }));
+    expect(getComputedStyle(document.querySelector(".tell")!).display).toBe("none");
+    cleanup();
+    await show(pane("planner"));
+    expect(getComputedStyle(document.querySelector(".tell")!).display).toBe("flex");
+  } finally {
+    style.remove();
+  }
+});
+
 test("in its own window the panel's head is the top bar, and the terminal is the panel", async () => {
-  await show(pane("planner"), { team: "checkout-service", alone: true });
+  const toggle = vi.fn();
+  await show(pane("planner"), { team: "checkout-service", alone: true, mark: { on: false, toggle } });
   const bar = screen.getByRole("heading", { name: "planner" }).closest(".panel-bar")!;
+  fireEvent.click(within(bar as HTMLElement).getByRole("button", { name: "Mark planner for follow-up" }));
+  expect(toggle).toHaveBeenCalledTimes(1);
+  expect(within(bar as HTMLElement).queryByText("⌘⇧L")).toBeNull(); // that key is the team window's
   expect(bar).toHaveAttribute("data-tauri-drag-region");
   expect(within(bar as HTMLElement).getByText("checkout-service")).toBeInTheDocument();
   expect(within(bar as HTMLElement).getByRole("button", { name: "More for planner" })).toBeInTheDocument();
@@ -692,7 +793,7 @@ test("in its own window the whole top bar moves the window, not only the gaps be
     expect(part).toHaveAttribute("data-tauri-drag-region");
 });
 
-test("a permission request: no numbers, no digit answers it, and Don't allow sits on the right in place of Not a problem", async () => {
+test("a permission request: no numbers, no digit answers it, and Don't allow stands beside Allow once", async () => {
   const fix = { id: "perm", text: "Run `npm install`?", ask: "permission" as const, buttons: [
     { id: "allow", label: "Allow once", kind: "answer" as const }, { id: "deny", label: "Don’t allow", kind: "deny" as const },
     { id: "r", label: "Reply", kind: "reply" as const }] };
@@ -702,8 +803,8 @@ test("a permission request: no numbers, no digit answers it, and Don't allow sit
   await act(async () => { fireEvent.keyDown(window, { key: "1" }); });
   expect(b.paneAct).not.toHaveBeenCalled();
   expect(within(card).queryByRole("button", { name: "Not a problem" })).toBeNull();
-  const buttons = [...card.querySelectorAll(".card-buttons button")].map((x) => x.textContent);
-  expect(buttons).toEqual(["Allow once", "Write a reply", "Don’t allow"]);
+  const buttons = [...card.querySelectorAll(".ui-card-actions button")].map((x) => x.textContent);
+  expect(buttons).toEqual(["Allow once", "Don’t allow", "Write a reply"]);
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Don’t allow" })); });
   expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder-1", fix: "perm", button: "deny" });
 });
@@ -742,7 +843,7 @@ test("the sent Notice: it waits while pointed at, and Escape closes it without b
 
 test("at 750 the history folds to one line under the terminal; its links open the details and Activity, and keys wrap", async () => {
   const style = document.createElement("style");
-  style.textContent = panelCss;
+  style.textContent = uiCss + panelCss;
   document.head.append(style);
   const win = document.body.appendChild(document.createElement("div"));
   win.className = "window";
@@ -761,23 +862,26 @@ test("at 750 the history folds to one line under the terminal; its links open th
     fireEvent.click(within(fold as HTMLElement).getByRole("button", { name: "Assieme: 1 ›" }));
     expect(onActivity).toHaveBeenCalled();
     fireEvent.click(within(fold as HTMLElement).getByRole("button", { name: "What planner did ›" }));
-    expect(getComputedStyle(document.querySelector(".panel-card .card-buttons")!).flexWrap).toBe("wrap");
+    expect(getComputedStyle(document.querySelector(".ui-card-actions")!).flexWrap).toBe("wrap");
+    expect(getComputedStyle(document.querySelector(".ui-card-actions > .card-buttons")!).display).toBe("contents"); // its keys wrap in that row
   } finally {
     style.remove();
     win.remove();
   }
 });
 
-test("the budget pause shows the runtime's keys in order: Keep … paused until midnight in ivory, then Allow N more; no digits", async () => {
-  const fix = { id: "budget:shop", text: "shop reached today’s limit of 2M tokens.", ask: "assieme" as const, budget: "*", buttons: [
-    { id: "keep", label: "Keep the team paused until midnight", kind: "keep" as const, recommended: true },
-    { id: "allow", label: "Allow 1M more", kind: "budget" as const }] };
-  await show(pane("builder-1", { state: "idle", fix }));
+test("the budget pause: Allow N more, then Keep paused in ivory, no reply, no digits, and the card is where + New instruction lands", async () => {
+  const fix = { id: "budget:shop", text: "shop reached today’s limit of 2M tokens.", ask: "assieme" as const, budget: "*", limit: 2_000_000, detail: "Today: 2.1M", buttons: [
+    { id: "allow", label: "Allow 1M more", kind: "budget" as const },
+    { id: "keep", label: "Keep paused", kind: "keep" as const, recommended: true }] };
+  await show(pane("builder-1", { state: "idle", fix, key: "k" }), { focusTell: 1 });
   const card = screen.getByTestId("card");
-  const keys = [...card.querySelectorAll(".card-buttons button")];
-  expect(keys.slice(0, 2).map((k) => k.textContent)).toEqual(["Keep the team paused until midnight", "Allow 1M more"]);
-  expect(keys[0].className).toMatch(/primary/);
-  expect(keys[1].className).not.toMatch(/primary/);
+  expect(document.activeElement).toBe(card);
+  const keys = within(card).getAllByRole("button");
+  expect(keys.map((k) => k.textContent)).toEqual(["Allow 1M more", "Keep paused"]);
+  expect(keys[0].className).not.toMatch(/primary/);
+  expect(keys[1].className).toMatch(/primary/);
+  expect(card.textContent).not.toContain("2.1M");
   expect(card.textContent).not.toContain("Recommended by the agent");
   await act(async () => { fireEvent.keyDown(window, { key: "1" }); });
   expect(b.paneAct).not.toHaveBeenCalled();

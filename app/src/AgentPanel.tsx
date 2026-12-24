@@ -2,99 +2,26 @@
 // didn't work, finished agent with preview running, failed start, agent started outside Assieme, action results): its
 // card, its live terminal, what it did and what Assieme did.
 import { useEffect, useRef, useState } from "react";
-import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, fixStop, openLink, signinOutcome,
-  type ActivityRow, type AgentDetail as Detail, type AgentWork, type HeldAnswer, type Limit, type MergeResult, type Pane, type ReviewWaiting, type SigninOutcome, type WaitFor } from "./bridge";
+import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, openLink, signinOutcome,
+  type ActivityRow, type AgentDetail as Detail, type AgentWork, type CutOffTeam, type HeldAnswer, type Limit, type MergeResult, type Pane, type ReviewWaiting, type SigninOutcome, type WaitFor } from "./bridge";
 import AgentDetail, { Recent } from "./AgentDetail";
 import { AgentPanelMenu } from "./AgentPanelMenu";
 import FinishedCard from "./FinishedCard";
-import FixButtons, { AgentReply, ReplySent, TellField, useUnsent, type Reply, type Sent } from "./FixButtons";
+import { TellField, useUnsent, type Reply, type Sent } from "./FixButtons";
 import { HeldLine, MessageWaiting, type Delivery } from "./MessageWaiting";
-import { GroupCard, groupOf, NotAProblem, UsageCard } from "./NeedsCards";
-import FixRow, { didText } from "./FixRow";
+import { NeedsCard, ReturnCard, UsageCard } from "./NeedsCards";
+import FixRow from "./FixRow";
 import { startsOnce } from "./listModel";
 import type { Step } from "./mergeOrder";
 import { kindName } from "./kinds";
 import { host, usePreviews } from "./Preview";
 import Terminal from "./Terminal";
-import { AssiemeBadge, CheckRow, IconButton, Key, Notice, Sheet, Spinner, StatusMark, TerminalFrame, TextAction, withCode } from "./ui";
+import { CheckRow, IconButton, Key, Notice, PanelHeader, QuestionCard, Sheet, StatusMark, TerminalFrame, TextAction } from "./ui";
 import "./AgentPanel.css";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
-import { clock, errorText, sentence, upperFirst } from "./format";
+import { clock, errorText } from "./format";
 import { usePoll } from "./usePoll";
-
-const mins = (s: number | null) => (s === null || s < 60 ? "" : `${Math.round(s / 60)} min`);
-const RULE_NAMES = { high_tokens: "High token use", keeps_acting: "Keeps acting when blocked" } as const;
-/** The pause card's label: Assieme's own pause after a suggestion, or the rule that paused it (Paper "pause card"). */
-const pausedBy = (p: { at: string; reason?: string }) => {
-  const rule = RULE_NAMES[p.reason as keyof typeof RULE_NAMES];
-  return rule ? `Paused by the ${rule} rule at ${p.at}` : `Paused by Assieme at ${p.at}: no progress after a suggestion`;
-};
-
-/** "HH:MM" minus some minutes. */
-function before(at: string, minutes: number) {
-  const [h, m] = at.split(":").map(Number);
-  if (Number.isNaN(h) || Number.isNaN(m)) return at;
-  return clock(new Date(2000, 0, 1, h, m - minutes));
-}
-
-/** "No progress for 9 min: the same test failed 4 times." */
-function problem(row: ActivityRow) {
-  const m = row.measured;
-  if (!m) return `${row.problem ?? row.title}.`.replace(/\.\.$/, ".");
-  const what = m.what ? upperFirst(m.what) : "";
-  if (row.action === "nudge" && m.minutes != null) return `No progress for ${m.minutes} min${what ? `: ${m.what.charAt(0).toLowerCase()}${m.what.slice(1)}` : ""}.`;
-  return `${what}.`;
-}
-
-/** Paper "Assieme fixing an agent": what Assieme saw, what it did, how long it keeps checking. */
-function AssiemeCard({ team, role, row, replyHere, onTerminal, onChanged }: {
-  team: string; role: string; row: ActivityRow; replyHere?: Reply; onTerminal: () => void; onChanged: () => void;
-}) {
-  const [shown, setShown] = useState(false);
-  const [note, setNote] = useState("");
-  const [stopping, setStopping] = useState(false);
-  const noticed = row.measured?.minutes != null ? before(row.at, row.measured.minutes) : null;
-  const stop = async () => {
-    setStopping(true);
-    try {
-      const r = await fixStop(team, role);
-      setNote(r.ok ? "" : r.detail);
-      onChanged();
-    } catch (e) {
-      setNote(errorText(e));
-    } finally {
-      setStopping(false);
-    }
-  };
-  return (
-    <div className="panel-card assieme" data-testid="card" data-card>
-      <div className="card-who assieme"><AssiemeBadge /><span>Assieme is on it. Started on its own at {row.at}</span></div>
-      <div className="card-big">{problem(row)}</div>
-      <div className="card-steps">
-        {noticed && <><span className="step"><StatusMark state="done" /> No progress since {noticed}</span><i className="step-line" /></>}
-        <span className="step"><StatusMark state="done" /> {upperFirst(didText(row))} {row.at}</span>
-        <i className="step-line" />
-        <span className="step-now"><Spinner label={null} /> Checking{row.check_until ? ` until ${row.check_until}` : ""}</span>
-        <i className="step-line" />
-        <span className="step-next">Fixed or Still stuck</span>
-      </div>
-      {shown && row.sent && <pre className="card-sent">{row.sent}</pre>}
-      {note && <p className="card-note" role="alert">{note}</p>}
-      <div className="card-buttons">
-        <TextAction className="soft" disabled={stopping} onClick={() => void stop()}>Stop the fix</TextAction>
-        <TextAction className="reply" onClick={() => (replyHere ? replyHere.setDraft(replyHere.draft ?? "") : onTerminal())}>Write a reply</TextAction>
-        <span className="grow" />
-        <span className="card-aside">
-          {row.sent && !shown && <button type="button" className="card-link" onClick={() => setShown(true)}>Show the message Assieme sent ›</button>}
-          {row.check_until && <small>Assieme keeps checking until {row.check_until} after you reply.</small>}
-        </span>
-      </div>
-      {replyHere && replyHere.draft !== null ? <AgentReply team={team} role={role} replyHere={replyHere} />
-        : replyHere?.last && <ReplySent {...replyHere.last} />}
-    </div>
-  );
-}
 
 /** Sign in for a failed start (Paper "action results": Sign in to Codex). It starts by itself once signed in. */
 function SignIn({ team, pane, onChanged }: { team: string; pane: Pane; onChanged: () => void }) {
@@ -128,14 +55,14 @@ function SignIn({ team, pane, onChanged }: { team: string; pane: Pane; onChanged
   const again = <TextAction onClick={() => void start()}>Try again</TextAction>;
   return (
     <div className="card-result">
-      {error ? <span className="bad">{error} {again}</span>
+      {error ? <CheckRow state="failed">{error} {again}</CheckRow>
         : !out || out.state === "waiting"
-          ? <CheckRow state="running">Waiting for you to finish in the browser. <TextAction onClick={() => void start()}>Open the sign-in page again</TextAction></CheckRow>
+          ? <CheckRow state="pending">Waiting for you to finish in the browser. <TextAction onClick={() => void start()}>Open the sign-in page again</TextAction></CheckRow>
         : out.state === "signed_in" ? <CheckRow state="done">Signed in. <code>{pane.role}</code> is starting</CheckRow>
-        : out.state === "timed_out" ? <span className="bad">No sign-in after 5 min. {again}</span>
-        : out.state === "cancelled" ? <span className="bad">Sign-in was cancelled. {again}</span>
-        : out.state === "no_plan" ? <span className="bad">This account’s plan doesn’t include {kind}. <TextAction onClick={() => void start()}>Use another account</TextAction></span>
-        : <span className="bad">{out.detail || "Sign-in didn’t work."} {again}</span>}
+        : out.state === "timed_out" ? <CheckRow state="failed">No sign-in after 5 min. {again}</CheckRow>
+        : out.state === "cancelled" ? <CheckRow state="failed">Sign-in was cancelled. {again}</CheckRow>
+        : out.state === "no_plan" ? <CheckRow state="failed">This account’s plan doesn’t include {kind}. <TextAction onClick={() => void start()}>Use another account</TextAction></CheckRow>
+        : <CheckRow state="failed">{out.detail || "Sign-in didn’t work."} {again}</CheckRow>}
     </div>
   );
 }
@@ -174,7 +101,10 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
   );
 }
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, waiters, failed, waitsFor, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, focusTell, delivery, queue, mark, onActivity, onMerged }: {
+/** The panel's card that asks the person: the usage warning stands in its own box, and Assieme's card asks nobody. */
+const ASKS = ".agent-panel > .ui-card.needs, .agent-panel > .ui-card.note";
+
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, cut, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, focusTell, delivery, queue, mark, onActivity, onOpenFixes, onMerged }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -183,12 +113,14 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   limits?: Record<string, Limit>;
   /** Assieme's fix rows for this agent, newest first. */
   fixes: ActivityRow[];
-  /** The agents it holds up while it waits for the person. */
-  waiters: string[];
-  /** Its start failed: why. */
-  failed: { reason: string } | null;
+  /** Not shown: the card names the task that waits, not the agents. WindowPanel still passes it. */
+  waiters?: string[];
+  /** Its start failed: why, and when ("14:30"). */
+  failed: { reason: string; at: string | null } | null;
   /** It hasn't started: what it waits for before it starts by itself. */
   waitsFor?: WaitFor | null;
+  /** Its team runs again after a restart, a crash or a quit, and these agents didn't come back. */
+  cut?: CutOffTeam;
   review: ReviewWaiting | null;
   /** It has finished, also when it has no change to review. */
   done?: boolean;
@@ -206,7 +138,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   answered?: { role: string; label: string; held: HeldAnswer | null; nonce: number } | null;
   /** Each change moves focus to its "Tell …" field, or to its question. */
   focusTell?: number;
-  /** Send now, shared with ⌘⇧M. */
+  /** "Deliver now, keep my text", shared with ⌘⇧M. */
   delivery: Delivery;
   /** The team's changes to review in merge order, and how to open another of them. */
   queue?: { order: Step[]; onSelect: (role: string) => void };
@@ -214,6 +146,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   mark?: { on: boolean; toggle: () => void };
   /** The narrow window's "Assieme: 1 ›": Activity, where Assieme's work on it is listed. */
   onActivity?: () => void;
+  /** Settings › Fixes, for "Change this rule" on a pause card. */
+  onOpenFixes?: () => void;
   /** A merge from the finished card (its claim check answered). */
   onMerged?: (m: MergeResult) => void;
 }) {
@@ -233,6 +167,9 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const [elsewhere, setElsewhere] = useState(false); // the terminal shows in another window (Paper "More windows 4")
   const [now, setNow] = useState(Date.now());
   const term = useRef<HTMLDivElement>(null);
+  const [typing, setTyping] = useState(false); // typing goes to the terminal
+  // a terminal that leaves the page with the focus in it says no blur: another agent's, or one taken by another window
+  useEffect(() => { if (typing && !term.current?.querySelector("textarea:focus")) setTyping(false); });
   const pv = usePreviews(3000, onReview);
   const role = pane.role;
 
@@ -279,7 +216,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   // that card instead, which hides the field.
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const card = focusTell ? panel.current?.querySelector<HTMLElement>(".panel-card.needs") : null;
+    const card = focusTell ? panel.current?.querySelector<HTMLElement>(ASKS) : null;
     if (!card) return;
     card.tabIndex = -1;
     card.focus();
@@ -308,9 +245,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     onChanged();
   };
 
-  const checking = fixes.find((r) => r.outcome === "checking");
   const p = pv.of(team, role);
-  const holding = waiters.length ? `holding up ${waiters.join(" and ")}` : work?.doing && work.task ? `holding up ${work.task}` : "";
 
   const finished = () => {
     const n = review?.ahead ?? 0;
@@ -331,21 +266,24 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     if (sent) return null; // answered: the Notice below says what went (Paper "after answering")
     if (hinted?.waiting) return <div className="panel-said sent"><HeldLine /></div>;
     if (hinted) return <p className="panel-said sent" role="status"><span className="ok"><StatusMark state="done" />Sent your hint at {hinted.at}. <code>{role}</code> is working again</span></p>;
-    if (failed)
+    const gone = pane.live ? undefined : cut?.agents.find((a) => a.role === role); // its pane is newer than the list of who is missing
+    if (cut && gone) {
+      const back = <ReturnCard cut={cut} agent={gone} onChanged={onChanged} onNote={setNote} />;
+      return review?.ahead ? <>{back}{finished()}</> : back;
+    }
+    if (failed) {
+      const signin = /sign/i.test(failed.reason);
       return (
-        <div className="panel-card needs" data-testid="card" data-card>
-          <div className="card-who needs"><i className="card-dot" /><span>Didn’t start</span></div>
-          <div className="card-big">{failed.reason}</div>
-          <p className="card-sub">{/sign/i.test(failed.reason)
-            ? <>Sign in, and <code>{role}</code> starts by itself. The rest of the team keeps working.</>
-            : "The rest of the team keeps working."}</p>
-          <div className="card-buttons">
-            {/sign/i.test(failed.reason) ? <SignIn team={team} pane={pane} onChanged={onChanged} />
+        <QuestionCard testId="card" tone="needs" label={failed.at ? `Didn’t start at ${failed.at}` : "Didn’t start"} question={failed.reason}
+          actions={<>
+            {signin ? <SignIn team={team} pane={pane} onChanged={onChanged} />
               : <Key kind="primary" onClick={() => void act(() => agentRestart(team, role))}>Try again</Key>}
             <Key onClick={() => setRemoving(true)}>Remove agent…</Key>
-          </div>
-        </div>
+          </>}>
+          <p className="card-sub">{signin && <>Sign in, and <code>{role}</code> starts by itself. </>}The rest of the team keeps working.</p>
+        </QuestionCard>
       );
+    }
     if (waitsFor)
       return (
         <div className="panel-card" data-testid="card" data-card>
@@ -363,42 +301,10 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       // its change stays to review after it stops, and after a merge is undone (bug 59)
       return review?.ahead ? <>{stopped}{finished()}</> : stopped;
     }
-    if (pane.fix?.pause)
-      return (
-        <div className="panel-card needs" data-testid="card" data-card>
-          <div className="card-who needs"><i className="card-dot" /><AssiemeBadge /><span>{pausedBy(pane.fix.pause)}</span></div>
-          <div className="card-big">{withCode(pane.fix.text)}</div>
-          {pane.fix.detail && <p className="card-sub">{pane.fix.detail}</p>}
-          <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply} onHinted={setHinted} />
-        </div>
-      );
-    if (pane.state === "stuck" && checking) return <AssiemeCard team={team} role={role} row={checking} replyHere={replyHere} onTerminal={reply} onChanged={onChanged} />;
-    const group = checking ? [] : groupOf(panes, pane);
-    if (group.length) return <GroupCard team={team} group={group} onChanged={onChanged} />;
-    if (pane.fix) {
-      const asking = pane.state === "asking" && !pane.fix.budget;
-      const time = mins(pane.since_s) ? ` · ${mins(pane.since_s)}` : "";
-      const who = pane.fix.budget ? "Paused at the daily limit"
-        : asking ? `${role} is asking you${time}` + (holding ? ` · ${holding}` : "")
-        : pane.state === "working" || pane.state === "idle" ? "Assieme asks before it fixes this" // Ask first: the agent itself carries on
-        : `${role} ${pane.state === "stuck" ? "looks stuck" : "has work waiting"}${time}`;
-      const recommended = pane.fix.buttons.find((b) => b.recommended)?.label;
-      const big = asking ? `“${pane.fix.text}”` : pane.fix.budget || pane.state === "working" || pane.state === "idle" ? pane.fix.text : pane.detail ? sentence(pane.detail) : pane.fix.text;
-      return (
-        <div className="panel-card needs" data-testid="card" data-card>
-          <div className="card-who needs"><i className="card-dot" /><span>{who}</span></div>
-          <div className="card-big">{withCode(big)}</div>
-          {asking && recommended && <p className="card-sub card-rec">Recommended by the agent: <b>{recommended}</b></p>}
-          {pane.why && !pane.fix.budget && <p className="card-sub card-why">Why: {withCode(pane.why)}</p>}
-          {pane.fix.budget && pane.fix.detail && <p className="card-sub">{pane.fix.detail}</p>}
-          {pane.command && <pre className={`card-code${pane.state === "stuck" ? " short" : ""}`}>{pane.command}</pre>}
-          {pane.reachable === false && <p className="card-sub">It isn’t in a terminal Assieme can reach, so you answer it there.</p>}
-          <FixButtons team={team} pane={pane} onChanged={onChanged} onOpenTerminal={reply} replyHere={pane.state === "stuck" ? replyHere : undefined}
-            onSent={(label, held) => setSent({ label, at: held?.at ?? clock(new Date()), held, was })}
-            more={!pane.fix.budget && pane.key ? <span className="card-end"><NotAProblem team={team} panes={[pane]} onChanged={onChanged} onNote={setNote} /></span> : undefined} />
-        </div>
-      );
-    }
+    if (pane.fix || (pane.state === "stuck" && fixes.some((r) => r.outcome === "checking")))
+      return <NeedsCard team={team} pane={pane} panes={panes} doing={work?.doing ? work.task : null} fixes={fixes} place="agent" reply={replyHere} faded={typing}
+        onTerminal={reply} onChanged={onChanged} onHinted={setHinted} onNote={setNote} onOpenFixes={onOpenFixes}
+        onSent={(label, held) => setSent({ label, at: held?.at ?? clock(new Date()), held: held ?? null, was })} />;
     if ((review?.ahead || p || (done && (work?.summary || onFindings))) && pane.state !== "working") return finished();
     return null;
   })();
@@ -407,6 +313,14 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     : d ? [kindName(d.cli), work?.task ?? d.job].filter(Boolean).join(": ") : "";
   const terminal = pane.address && <Terminal session={pane.session ?? "assieme"} address={pane.address} typing={pane.live && !watchOnly} own={alone} onElsewhere={setElsewhere} />;
 
+  const flag = mark && (
+    <span className="panel-flag">
+      <IconButton icon="flag" on={mark.on} aria-label={`Mark ${role} for follow-up`} onClick={mark.toggle} />
+      <span className="panel-flag-tip" aria-hidden="true">{mark.on ? "Remove the mark" : "Mark for follow-up"}{!alone && <kbd>⌘⇧L</kbd>}</span>
+    </span>
+  );
+  const fullSize = <TextAction size="sm" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size"}</TextAction>;
+
   return (
     <div className="agent-panel" ref={panel}>
       {alone ? (
@@ -414,28 +328,21 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" data-tauri-drag-region />
           <h2 data-tauri-drag-region>{role}</h2>
           <span className="panel-team" data-tauri-drag-region>{team}</span>
+          {flag}
           <AgentPanelMenu team={team} role={role} agent={pane.agent} full={false} alone question={pane.state === "asking" ? pane.fix?.text : null}
             onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
         </div>
       ) : (
-      <div className="panel-head">
-        <div className="panel-who">
-          <h2>{role}</h2>
-          <p>{subtitle || "\u00a0"}</p>{/* its line is kept while it loads, so the card's keys never move */}
-        </div>
-        {mark && (
-          <span className="panel-flag">
-            <IconButton icon="flag" on={mark.on} aria-label={`Mark ${role} for follow-up`} onClick={mark.toggle} />
-            <span className="panel-flag-tip" aria-hidden="true">{mark.on ? "Remove the mark" : "Mark for follow-up"}<kbd>⌘⇧L</kbd></span>
-          </span>
-        )}
-        <AgentPanelMenu team={team} role={role} agent={pane.agent} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
-          onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
-      </div>
+        // its line is kept while it loads, so the card's keys never move
+        <PanelHeader name={role} mono line={subtitle || "\u00a0"} end={<>
+          {flag}
+          <AgentPanelMenu team={team} role={role} agent={pane.agent} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
+            onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
+        </>} />
       )}
       {said && <p className="panel-said" role="status">{said.text}{said.startAgain && <> <TextAction onClick={() => { setSaid(null); void act(() => agentRestart(team, role)); }}>Start again</TextAction></>}</p>}
       {note && <p className="panel-note" role="alert">{note}</p>}
-      {!watchOnly && <UsageCard team={team} pane={pane} panes={panes} limits={limits} onChanged={onChanged} />}
+      {!watchOnly && <div className="panel-usage"><UsageCard team={team} pane={pane} panes={panes} limits={limits} onChanged={onChanged} /></div>}
       {card}
       {sent && !sentClosed && (
         <Notice key={`${sent.at}/${sent.label}`} onDone={() => setSentClosed(true)}
@@ -445,12 +352,16 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       )}
       <div className="panel-lower">
         <div className="panel-term" ref={term} data-terminal tabIndex={-1}
-          onFocus={(e) => e.target === e.currentTarget && e.currentTarget.querySelector<HTMLElement>("textarea")?.focus()}>
+          onFocus={(e) => {
+            if (e.target === e.currentTarget) e.currentTarget.querySelector<HTMLElement>("textarea")?.focus();
+            else if (e.target.matches("textarea")) setTyping(true); // the terminal's own; "Tell …" and the find bar are inputs
+          }}
+          onBlur={(e) => { if (e.target.matches("textarea")) setTyping(false); }}>
           {watchOnly ? (
-            <TerminalFrame title="Last screen, read only" aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
+            <TerminalFrame title="Last screen, read only" action={alone ? undefined : fullSize} aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
           ) : (
-            <TerminalFrame aside={alone || (elsewhere && !full) ? undefined : "⌘L to leave"}
-              action={alone || (elsewhere && !full) ? undefined : <TextAction size="sm" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size"}</TextAction>}
+            <TerminalFrame focused={typing} aside={alone || (elsewhere && !full) ? undefined : "⌘L to leave"}
+              action={alone || (elsewhere && !full) ? undefined : fullSize}
               foot={<MessageWaiting key={role} pane={pane} delivery={delivery} />}>
               {terminal}
             </TerminalFrame>
@@ -460,14 +371,14 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
         {!full && !watchOnly && !alone && (
           <div className="panel-fold">
             <span className="last">{d?.recent[0] && <><time>{d.recent[0].at}</time> <Recent text={d.recent[0].text} /></>}</span>
-            <TextAction size="sm" onClick={() => setDetails(true)}>What {role} did ›</TextAction>
+            <TextAction size="sm" onClick={() => setDetails(true)}>What <code>{role}</code> did ›</TextAction>
             {fixes.length > 0 && <button type="button" className="assieme" onClick={onActivity}>Assieme: {fixes.length} ›</button>}
           </div>
         )}
         {!full && !watchOnly && !alone && (
           <div className="panel-side">
             <section data-testid="agent-did">
-              <h3>What {role} did</h3>
+              <h3>What <code>{role}</code> did</h3>
               {(d?.recent ?? []).map((r, i) => <div className="did-row" key={i}><span className="did-at">{r.at}</span><span><Recent text={r.text} /></span></div>)}
               {d === undefined && <p className="fine">Loading…</p>}
               {d && !d.recent.length && <p className="fine">No actions yet.</p>}

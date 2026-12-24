@@ -1,9 +1,10 @@
 import { forwardRef, useEffect, useRef, useState } from "react";
-import { boardAdd, isNotAvailableYet, teamMap, type Pane, type TaskDraft, type Told } from "./bridge";
+import { boardAdd, isNotAvailableYet, reviewWaiting, teamMap, type Pane, type ReviewWaiting, type TaskDraft, type TeamMap, type Told } from "./bridge";
 import { Dropdown, Key, PLAIN_TEXT, SidePanel, TextAction } from "./ui";
 import "./NewTask.css";
 import { errorText, NOT_YET } from "./format";
 import { useQueuedPoll } from "./usePoll";
+import { stateWord } from "./listModel";
 
 export const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : errorText(e));
 
@@ -28,13 +29,26 @@ export function toldLine(role: string, pane: Pane | undefined): string {
   return held ? heldLine(role, held) : `${role} is told now and moves the card as it works.`;
 }
 
-/** Who gets the card: an agent, or not assigned yet. `reads`: the agents that only read. */
-export const GiveTo = ({ roles, role, onChange, reads = [], label = "Give it to" }:
-  { roles: string[]; role: string; onChange: (role: string) => void; reads?: string[]; label?: string }) => (
-  <Dropdown label={label} mono={!!role} value={role} onChange={onChange}
+/** The agents whose stall Assieme is working on. */
+export const helpedRoles = ({ panes, done }: Pick<TeamMap, "panes" | "done">) =>
+  panes.filter((p) => p.state === "stuck" && !p.paused_by_fix && done.some((r) => r.agent === p.role && r.outcome === "checking"))
+    .map((p) => p.role);
+
+/** What each agent is doing, by role, for "Give it to". */
+export const agentStates = (team: string, panes: Pane[], helping: string[], waiting: ReviewWaiting[]) =>
+  Object.fromEntries(panes.map((p) => [p.role, stateWord(p, helping.includes(p.role), waiting.some((w) => w.team === team && w.role === p.role))]));
+
+/** Who gets the card: an agent, or not assigned yet, each with what it is doing. `reads`: the agents that only read; for
+ *  a task from a `finding` they can't be chosen, as they can't fix it. */
+export const GiveTo = ({ roles, role, onChange, states = {}, reads = [], finding, label = "Give it to" }: {
+  roles: string[]; role: string; onChange: (role: string) => void; states?: Record<string, string>; reads?: string[];
+  finding?: boolean; label?: string;
+}) => (
+  <Dropdown label={label} wide value={role} onChange={onChange}
     options={[{ value: "", label: "Not assigned yet" }, ...roles.map((r) => ({
       value: r,
-      label: reads.includes(r) ? <span className="new-task-reads"><code>{r}</code>{" "}<span>Only reads</span></span> : <code>{r}</code>,
+      label: <code>{r}</code>,
+      ...(!reads.includes(r) ? { hint: states[r] } : finding ? { detail: "Only reads", disabled: true } : { hint: "Only reads" }),
     }))]} />
 );
 
@@ -68,26 +82,32 @@ function NoteCount({ length }: { length: number }) {
     : `${length.toLocaleString("en-US")} of 2,000 characters`}</small>;
 }
 
-type Item = { title: string; notes: string; finding?: number; by?: string; confirmedBy?: string | null };
+/** A card as the panel holds it: filled in from a finding, or typed. */
+export type Draft = { title: string; notes: string; finding?: number; by?: string; confirmedBy?: string | null };
 
 /** The New task panel. Paper "Board: new task"; filled in from findings, "Findings: new task(s)" on "Main window". */
 export default function NewTask({ team, drafts, onClose, onAddAgent }: {
   team: string;
   /** One card each, filled in from findings; without them the panel starts empty. */
-  drafts?: TaskDraft[];
+  drafts?: TaskDraft[] | Draft[];
   /** `note`: what the person should know, such as when a held message arrives. */
   onClose: (added: boolean, note?: string) => void;
-  onAddAgent: () => void;
+  /** With the cards as the person left them, so they can come back once the agent is added. */
+  onAddAgent: (drafts: Draft[]) => void;
 }) {
-  const filled = !!drafts?.length;
-  const [items, setItems] = useState<Item[]>(() => (drafts?.length ? drafts : [{ title: "", notes: "" }]));
+  const filled = !!drafts?.some((d) => d.finding !== undefined);
+  const [items, setItems] = useState<Draft[]>(() => (drafts?.length ? drafts : [{ title: "", notes: "" }]));
   const several = items.length > 1;
-  const [panes, setPanes] = useState<Pane[] | null>(null);
+  const [map, setMap] = useState<TeamMap | null>(null);
+  const panes = map?.panes ?? null;
+  const [waiting, setWaiting] = useState<ReviewWaiting[]>([]);
   const [unread, setUnread] = useState(false);
   useQueuedPoll(async (live) => {
     try {
-      const map = await teamMap(team);
-      if (live()) setPanes(map.panes);
+      const got = await teamMap(team);
+      if (live()) setMap(got);
+      const changes = await reviewWaiting();
+      if (live()) setWaiting(changes ?? []);
     } catch {
       if (live()) setUnread(true); // the panel still adds tasks; adding says what is wrong
     }
@@ -108,7 +128,7 @@ export default function NewTask({ team, drafts, onClose, onAddAgent }: {
   const ask = checker && checker !== role && items.every((i) => i.confirmedBy === checker) && (!panes || pane(checker))
     ? `When fixed, ask ${checker} to check it.` : "";
   const field = edited ?? [several ? "" : items[0].notes, ask].filter(Boolean).join(" ");
-  const noteOf = (i: Item) => (several ? [i.notes, field.trim()].filter(Boolean).join(" ") : field.trim());
+  const noteOf = (i: Draft) => (several ? [i.notes, field.trim()].filter(Boolean).join(" ") : field.trim());
   const longest = Math.max(...items.map((i) => [...noteOf(i)].length)); // by character, as the brain counts
 
   const [pending, setPending] = useState(false);
@@ -139,7 +159,7 @@ export default function NewTask({ team, drafts, onClose, onAddAgent }: {
     setPending(true);
     setError("");
     setPicked(role); // a retry gives what is left to the same agent
-    const left: Item[] = [];
+    const left: Draft[] = [];
     const why = new Set<string>();
     for (const item of items) {
       if (gone.current) break;
@@ -198,11 +218,13 @@ export default function NewTask({ team, drafts, onClose, onAddAgent }: {
         <div className="board-field">
           <span>{several ? "Give them to" : "Give it to"}</span>
           <GiveTo label={several ? "Give them to" : "Give it to"} roles={running.map((p) => p.role)} role={role} onChange={setPicked}
-            reads={running.filter((p) => p.edits === false).map((p) => p.role)} />
+            reads={running.filter((p) => p.edits === false).map((p) => p.role)} finding={filled}
+            states={map ? agentStates(team, running, helpedRoles(map), waiting) : {}} />
           {running.length > 0 && running.every((p) => p.edits === false) && (
             <div className="new-task-no-editor">
               <span>No agent in this team can edit files.</span>
-              <Key size="sm" onClick={onAddAgent}>+ Add agent</Key>
+              {/* edited notes keep what they say: the check is not asked for a second time when they come back */}
+              <Key size="sm" onClick={() => onAddAgent(edited === null ? items : items.map((i) => ({ ...i, notes: noteOf(i), confirmedBy: null })))}>+ Add agent</Key>
             </div>
           )}
         </div>

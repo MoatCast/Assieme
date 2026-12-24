@@ -11,6 +11,7 @@ vi.mock("./Terminal", () => ({
 }));
 
 import Terminals from "./Terminals";
+import css from "./Terminals.css?raw";
 import { flush } from "./test/helpers";
 
 const btn = (id: string, label: string, kind: PaneButton["kind"]): PaneButton => ({ id, label, kind });
@@ -66,6 +67,15 @@ test("grid shows every pane with its state and time", async () => {
   expect(within(screen.getByTestId("pane-builder-1")).getByText("now")).toBeInTheDocument();
   expect(within(screen.getByTestId("pane-builder-3")).getByText("seems stuck")).toBeInTheDocument();
   expect(within(planner).getByTestId("term-t1").textContent).toBe("watching");
+});
+
+test("a working tile says what its agent is doing, once, and Working when that isn't known", async () => {
+  b.teamView.mockResolvedValue({ ...VIEW, panes: [P({ role: "builder-2", address: "t1", state: "working", detail: "Editing retry.py" }),
+    P({ role: "builder-1", address: "t2", state: "working" })] });
+  await show();
+  expect(screen.getByText("Editing retry.py").className).toBe("pane-state");
+  expect(screen.getByTestId("pane-builder-2").querySelector(".foot")).toBeNull();
+  expect(screen.getByTestId("pane-builder-1").querySelector(".pane-state")!.textContent).toBe("Working");
 });
 
 test("no strip: the list's heading says who needs you", async () => {
@@ -130,7 +140,7 @@ test("a tile Assieme is fixing says so, with no buttons of its own", async () =>
   const tile = screen.getByTestId("pane-builder-3");
   expect(tile.className).toContain("assieme");
   expect(tile.className).not.toContain("needs");
-  expect(within(tile).getByText("Assieme on it")).toBeInTheDocument();
+  expect(within(tile).getByText("Assieme is helping it")).toBeInTheDocument();
   expect(within(tile).getByText("Started at 14:22")).toBeInTheDocument();
   expect(within(tile).getByText("Checking")).toBeInTheDocument();
   expect(within(tile).queryByText(/Ask it to try another way/)).toBeNull();
@@ -199,6 +209,8 @@ test("an idle agent with commits offers Review changes; busy or asking ones don'
   await flush();
   await flush();
   const pane = within(screen.getByTestId("pane-idle-one"));
+  expect(pane.getByText("3 changes to review")).toBeTruthy(); // beside its name
+  expect(pane.getByText(/^Finished \d\d:\d\d$/)).toBeTruthy();
   expect(pane.getByText("3 changes")).toBeTruthy();
   fireEvent.click(pane.getByRole("button", { name: "Review changes" }));
   expect(onReview).toHaveBeenCalledWith("shop", "idle-one");
@@ -278,6 +290,38 @@ test("number keys answer the first question, never a permission request", async 
   fireEvent.keyDown(window, { key: "1" });
   await flush();
   expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "planner", fix: "f-planner", button: "y" }]]);
+});
+
+test("when the digits move to the next tile, or the question changes, they answer nothing for a moment", async () => {
+  const two = [btn("y", "Yes", "menu"), btn("n", "No", "menu")];
+  const asks = (role: string, address: string, fix: string) => P({ role, address, state: "asking", fix: { id: fix, text: "Go?", buttons: two } });
+  b.teamView.mockResolvedValue({ team: "shop", strip: [], panes: [asks("planner", "t1", "f1"), asks("tester", "t2", "f2")] });
+  await show();
+  b.teamView.mockResolvedValue({ team: "shop", strip: [], panes: [P({ role: "planner", address: "t1", state: "working" }), asks("tester", "t2", "f2")] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  fireEvent.keyDown(window, { key: "1" });
+  await flush();
+  expect(b.paneAct).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+  fireEvent.keyDown(window, { key: "1" });
+  await flush();
+  expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "tester", fix: "f2", button: "y" }]]);
+});
+
+test("a stuck tile's minutes go up without a pause", async () => {
+  const silent = (min: number) => P({ role: "dev", address: "t1", state: "stuck", key: "stuck|1", fix: { id: `f-${min}`, text: `dev is stuck: silent ${min} min`,
+    buttons: [btn("t", "Ask it to try another way", "action")] } });
+  b.teamView.mockResolvedValue({ team: "shop", strip: [], panes: [silent(12)] });
+  await show();
+  b.teamView.mockResolvedValue({ team: "shop", strip: [], panes: [silent(13)] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  fireEvent.click(screen.getByRole("button", { name: "Ask it to try another way" }));
+  await flush();
+  expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "dev", fix: "f-13", button: "t" }]]);
+});
+
+test("the edge of a tile that needs you lets clicks through to it", () => {
+  expect(css).toMatch(/\.pane\.needs::after \{[^}]*pointer-events: none/);
 });
 
 test("an old error leaves the tile when its agent moves on, so finished work can be reviewed", async () => {

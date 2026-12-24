@@ -43,8 +43,9 @@ const HOST_HELP: &str = "Type a host from your SSH config, or user@address.";
 /// Under the app's own 20 s, except what is slow by nature.
 fn call_seconds(method: &str) -> f64 {
     match method {
-        "team.start" | "team.add_agent" | "review.remove" => 115.0,
-        "team.suggest" => 175.0,
+        "team.start" | "team.add_agent" | "team.bring_back" | "team.switch_back" | "agent.start_fresh"
+        | "review.remove" => 115.0,
+        "team.suggest" | "agent.bring_in" | "team.bring_in" => 175.0,
         "review.get" | "review.undo" | "review.discard" | "review.commit_unsaved" | "activity.undo" => 55.0,
         "review.merge" => 910.0, // the person's own checks run when it commits their edits
         "review.pull_request" => 255.0,

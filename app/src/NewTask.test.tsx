@@ -31,7 +31,8 @@ const key = (name = "Add task") => screen.getByRole("button", { name }) as HTMLB
 const says = () => document.querySelector(".new-task-says")!.textContent;
 const give = (from: string, to: string | RegExp) => {
   fireEvent.click(screen.getByRole("button", { name: new RegExp(`^Give (it|them) to ${from}`) }));
-  fireEvent.click(screen.getByRole("menuitemradio", { name: to }));
+  // a row's name goes on with what its agent is doing
+  fireEvent.click(screen.getByRole("menuitemradio", { name: typeof to === "string" ? new RegExp(`^${to}`) : to }));
 };
 const chosen = () => screen.getByRole("button", { name: /^Give (it|them) to/ }).querySelector("code, .value")!.textContent;
 const type = (el: Element, value: string) => fireEvent.change(el, { target: { value } });
@@ -57,6 +58,7 @@ test("one finding fills the panel in, on the agent that found it", async () => {
 });
 
 test("the sentence that asks for a check follows the chosen agent until the notes are edited", async () => {
+  team(pane("builder"), pane("reviewer")); // a finding's task can only go to an agent that edits
   await open([SIGN_IN]);
   give("builder", /^reviewer/);
   expect(notes().value).toBe(BASE);
@@ -83,11 +85,52 @@ test.each([
   expect(chosen()).toBe("Not assigned yet");
 });
 
-test("a stopped agent isn’t listed, and one that only reads says so", async () => {
+test("a stopped agent isn’t listed, one that only reads says so, and the others say what they are doing", async () => {
   team(pane("builder"), pane("reviewer", { edits: false }), pane("tester", { state: "exited" }));
   await open([SIGN_IN]);
   fireEvent.click(screen.getByRole("button", { name: /^Give it to/ }));
-  expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual(["Not assigned yet", "builder", "reviewer Only reads"]);
+  expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual(["Not assigned yet", "builderFinished", "reviewer Only reads"]);
+});
+
+test("each row says what its agent does: to review, helped by Assieme, working", async () => {
+  b.teamMap.mockResolvedValue({ panes: [pane("builder-1", { state: "working" }), pane("builder-2"), pane("builder-3", { state: "stuck" })],
+    done: [{ agent: "builder-3", outcome: "checking" }] } as TeamMap);
+  b.reviewWaiting.mockResolvedValue([{ team: "shop", role: "builder-2" }, { team: "other", role: "builder-1" }]);
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: /^Give it to/ }));
+  expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent))
+    .toEqual(["Not assigned yet", "builder-1Working", "builder-2To review", "builder-3Assieme is helping it"]);
+});
+
+test("a task from a finding can’t go to an agent that only reads; a typed one can", async () => {
+  const view = await open([SIGN_IN]);
+  fireEvent.click(screen.getByRole("button", { name: /^Give it to/ }));
+  const reader = screen.getByRole("menuitemradio", { name: /^reviewer/ });
+  expect(reader).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(reader);
+  expect(chosen()).toBe("builder");
+  view.unmount();
+  await open();
+  give("Not assigned yet", /^reviewer/);
+  expect(chosen()).toBe("reviewer");
+});
+
+test("the brain’s refusal to give a finding to a reader shows in the panel", async () => {
+  b.boardAdd.mockRejectedValue("reviewer only reads, so it can't fix this."); // the bridge rejects with a string
+  const { close } = await open([SIGN_IN]);
+  fireEvent.click(key());
+  await flush();
+  expect(screen.getByRole("alert")).toHaveTextContent("reviewer only reads, so it can't fix this.");
+  expect(close).not.toHaveBeenCalled();
+});
+
+test("+ Add agent gets the cards as the person left them", async () => {
+  team(pane("reviewer", { edits: false }));
+  const { addAgent } = await open();
+  type(title(), "Add retry metrics");
+  type(notes(), "see retry.py");
+  fireEvent.click(screen.getByRole("button", { name: "+ Add agent" }));
+  expect(addAgent).toHaveBeenCalledWith([{ title: "Add retry metrics", notes: "see retry.py", confirmedBy: null }]);
 });
 
 test("with no agent that edits, the panel says so and offers + Add agent", async () => {

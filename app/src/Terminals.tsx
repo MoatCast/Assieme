@@ -4,7 +4,7 @@ import { errorText } from "./format";
 import { HeldLine } from "./MessageWaiting";
 import { host, usePreviews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
-import { takesDigits } from "./FixButtons";
+import { faced, takesDigits, useSettling } from "./FixButtons";
 import Terminal from "./Terminal";
 import "./Terminals.css";
 import "./WindowPanels.css";
@@ -92,6 +92,11 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
       ? Object.fromEntries(Object.entries(n).filter(([role]) => before[role] === now[role])) : n));
   }, [view]);
 
+  // Digits answer the first tile that asks; two tiles must not both take "1".
+  const asksFirst = view?.panes.find((p) => needsYou(p) && !(p.state === "stuck" && checking[p.role]) && takesDigits(p.fix));
+  const keyed = asksFirst?.role;
+  const settling = useSettling(asksFirst ? faced(asksFirst) : "");
+
   // Paper "Main window: no team running": the same list Window shows when no team is open.
   const waitingList = waiting.length > 0 && (
     <section className="panel-start-review waiting" aria-label="Ready to review from stopped teams">
@@ -177,9 +182,6 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
     </div>
   );
 
-  // Digits answer the first tile that asks; two tiles must not both take "1".
-  const keyed = view.panes.find((p) => needsYou(p) && !(p.state === "stuck" && checking[p.role]) && takesDigits(p.fix))?.role;
-
   const card = (p: Pane) => {
     const fixing = p.state === "stuck" ? checking[p.role] : undefined;
     const needs = needsYou(p) && !fixing;
@@ -188,8 +190,8 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
     const answers = p.fix && !fixing ? p.fix.buttons.filter((b) => b.kind !== "reply") : [];
     const reply = p.fix && !fixing && p.fix.buttons.some((b) => b.kind === "reply");
     const done = answeredFix(p);
-    const line = notes[p.role] || (p.fix ? p.fix.failed ?? "" : p.detail);
-    const words = w && !pr ? `${changes(w.ahead)} to review` : STATE[p.state];
+    const line = notes[p.role] || (p.fix ? p.fix.failed ?? "" : p.state === "working" ? "" : p.detail); // a working one has it in its header
+    const words = w && !pr ? `${changes(w.ahead)} to review` : p.state === "working" ? p.detail || "Working" : STATE[p.state];
     const time = p.state === "exited" ? "" : p.state === "idle" && p.since_s !== null ? `Finished ${clock(p.since_s)}` : since(p.since_s);
     return (
       <div key={p.role} data-testid={`pane-${p.role}`}
@@ -197,7 +199,7 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
         <div className="pane-head" onClick={() => onSelect(p.role)}>
           {needs && <span className="dot" aria-hidden="true" />}
           <button type="button" className="pane-name">{p.role}</button>
-          {fixing ? <><span className="pane-state" /><AssiemeBadge /><span className="pane-time">Assieme on it</span></>
+          {fixing ? <><span className="pane-state" /><AssiemeBadge /><span className="pane-time">Assieme is helping it</span></>
             : <><span className="pane-state">{words}</span><span className="pane-time">{time}</span></>}
         </div>
         <div className="pane-screen">
@@ -215,7 +217,7 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
         {!fixing && (answers.length > 0 || reply) && (
           <div className="foot">
             {answers.length > 0 && (
-              <AnswerKeys answers={answers.map((b) => b.label)} ask={p.fix?.ask} keys={p.role === keyed} disabled={pending === p.role || done}
+              <AnswerKeys answers={answers.map((b) => b.label)} ask={p.fix?.ask} keys={p.role === keyed} disabled={pending === p.role || done || (p.role === keyed && settling)}
                 onAnswer={(i) => void press(p, answers[i])} />
             )}
             {reply && <TextAction onClick={() => onSelect(p.role)}>Write a reply</TextAction>}

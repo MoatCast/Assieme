@@ -63,9 +63,11 @@
   text-decoration: underline 1px; text-underline-position: from-font; cursor: pointer; }
 
 .findings-error { padding: var(--spacing-2) var(--spacing-6); color: var(--color-needs-you-text); }
-.findings-foot { display: grid; flex-shrink: 0; grid-template-columns: auto 1fr; grid-template-areas: ". note" "left key"; align-items: center;
+.findings-foot { display: grid; flex-shrink: 0; grid-template-columns: auto 1fr; grid-template-areas: "leftnote note" "left key"; align-items: center;
   gap: var(--spacing-2) var(--spacing-6); padding: var(--spacing-4) var(--spacing-6); border-top: 1px solid var(--color-border); }
 .findings[data-narrow] .findings-foot { grid-template-areas: "note note" "left key"; }
+.findings[data-narrow] .findings-foot:has(.left-note) { grid-template-areas: "leftnote leftnote" "note note" "left key"; }
+.findings-foot .left-note { grid-area: leftnote; color: var(--color-text-soft); }
 .findings-foot .left { grid-area: left; margin-left: calc(-1 * var(--spacing-1)); }
 .findings-foot .note { grid-area: note; justify-self: end; color: var(--color-text-soft); text-align: right; }
 .findings-foot .key { grid-area: key; justify-self: end; }

@@ -7,6 +7,7 @@ import Board from "./Board";
 import Findings from "./Findings";
 import { FindingsLine } from "./ResultCard";
 import { heldFor } from "./FixRow";
+import { helpedRoles } from "./NewTask";
 import { clock, dayKey, errorText } from "./format";
 import { shortPath } from "./ProjectStep";
 import { isOpen } from "./findingText";
@@ -114,6 +115,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
       )}
       {view === "board" && (
         <Board team={team} pollMs={5000} refreshKey={boardKey} roles={map.nodes.map((n) => n.role)} onNewTask={onNewTask}
+          helping={helpedRoles(map)} panes={map.panes} waiting={waiting} findings={findings?.findings}
           onOpenTerminal={onSelectAgent} onReview={onReview} />
       )}
       {view === "activity" && <Activity team={team} roles={map.nodes.map((n) => n.role)} />}

@@ -1,17 +1,17 @@
-// What a finished team hands over (Paper "Main window": "findings and no files changed", "the other two result cards"),
-// and the one findings line of a team that still runs or has stopped ("Score view", "Flow view").
+// What a finished team hands over (Paper "Main window": "findings and no files changed", "the other three result
+// cards"), and the findings block of a team that still runs or has stopped ("Score", "Flow").
 import { useState } from "react";
 import { agentWork, type AgentWork, type FindingsData, type ReviewWaiting, type TeamFinding, type TeamMap } from "./bridge";
 import { cut } from "./FinishedCard";
 import { FindingVerdict } from "./Findings";
-import { countLine, isOpen, PRIORITY, sorted } from "./findingText";
+import { countLine, isOpen, PRIORITY, sorted, unmergedFixes } from "./findingText";
 import { clock, plural } from "./format";
 import { isGroup, type ListModel } from "./listModel";
-import { Key, TextAction, withCode } from "./ui";
+import { Key, StatusMark, TextAction, withCode } from "./ui";
 import { usePoll } from "./usePoll";
 import "./ResultCard.css";
 
-const SHOWN = 2;
+const SHOWN = 3; // findings or changes on the card; "Review changes" and "View all findings" open the rest
 
 export default function ResultCard({ team, map, model, data, waiting, onFindings, onReview, onTerminal }: {
   team: string;
@@ -19,11 +19,14 @@ export default function ResultCard({ team, map, model, data, waiting, onFindings
   model: ListModel;
   data: FindingsData | null;
   waiting: ReviewWaiting[];
-  onFindings: () => void;
+  onFindings: (finding?: number) => void;
   onReview: (role: string) => void;
   onTerminal: (role: string) => void;
 }) {
-  const roles = model.done.flatMap((x) => (isGroup(x) ? x.rows : [x])).filter((r) => r.pose !== "exited").map((r) => r.role);
+  const mine = waiting.filter((w) => w.team === team);
+  const finished = model.done.flatMap((x) => (isGroup(x) ? x.rows : [x])).filter((r) => r.pose !== "exited").map((r) => r.role);
+  // the changes' task titles too, also a stopped agent's
+  const roles = [...new Set([...finished, ...mine.map((w) => w.role)])];
   const key = `${team}/${roles.join()}`;
   const [read, setRead] = useState<{ key: string; work: (AgentWork & { role: string })[] } | null>(null);
   usePoll(async (live) => {
@@ -39,9 +42,9 @@ export default function ResultCard({ team, map, model, data, waiting, onFindings
     const s = map.panes.find((p) => p.role === role)?.since_s ?? null;
     return s === null ? null : clock(new Date(Date.now() - s * 1000));
   };
-  const work = read?.key === key ? read.work.map((w) => ({ ...w, finished_at: w.finished_at ?? lastActive(w.role) })).sort((a, b) => when(b.finished_at).localeCompare(when(a.finished_at))) : [];
+  const reports = read?.key === key ? read.work : [];
+  const work = reports.filter((w) => finished.includes(w.role)).map((w) => ({ ...w, finished_at: w.finished_at ?? lastActive(w.role) })).sort((a, b) => when(b.finished_at).localeCompare(when(a.finished_at)));
 
-  const mine = waiting.filter((w) => w.team === team);
   const changes = mine.reduce((n, w) => n + w.ahead, 0);
   const open = sorted(data?.findings.filter(isOpen) ?? []);
   if (!data && !changes) return null; // nothing is known about what the team did
@@ -52,8 +55,13 @@ export default function ResultCard({ team, map, model, data, waiting, onFindings
     : `${countLine(open)}${unchanged}`;
   const quiet = !changes && !open.length;
   const closing = quiet ? work.find((w) => w.summary) : undefined;
-  const terminal = closing?.role ?? work[0]?.role ?? roles[0];
+  const terminal = closing?.role ?? work[0]?.role ?? finished[0];
   const reviewRole = model.order[0]?.roles[0] ?? mine[0]?.role;
+  const order = model.order.flatMap((s) => s.roles);
+  const place = (role: string) => (order.includes(role) ? order.indexOf(role) : order.length);
+  const rows = [...mine].sort((a, b) => place(a.role) - place(b.role));
+  const title = (role: string) => reports.find((w) => w.role === role)?.task?.trim();
+  const fixes = unmergedFixes(data?.findings ?? [], mine.map((w) => w.role)).filter((f) => f.priority === "high").length;
 
   return (
     <section className="result" aria-label="Result">
@@ -62,9 +70,10 @@ export default function ResultCard({ team, map, model, data, waiting, onFindings
           <div className="result-words">
             {work[0]?.finished_at && <p className="result-finished">Finished at {work[0].finished_at}</p>}
             <h3>{headline}</h3>
+            {fixes > 0 && <p className="result-note">Includes {plural(fixes, "high priority fix", "high priority fixes")}, not merged yet</p>}
           </div>
           <div className="result-keys">
-            {open.length > 0 && <Key kind={changes ? "secondary" : "primary"} onClick={onFindings}>View all findings</Key>}
+            {open.length > 0 && <Key kind={changes ? "secondary" : "primary"} onClick={() => onFindings()}>View all findings</Key>}
             {changes > 0 && <Key kind="primary" onClick={() => onReview(reviewRole)}>Review changes</Key>}
             {quiet && terminal && <Key onClick={() => onTerminal(terminal)}>Open {terminal}’s terminal</Key>}
           </div>
@@ -75,18 +84,25 @@ export default function ResultCard({ team, map, model, data, waiting, onFindings
             <p>“{withCode(cut(closing.summary!, 300))}”</p>
           </div>
         )}
-        {open.length > 0 && (
+        {changes > 0 ? (
+          <>
+            <ul className="result-changes">
+              {rows.slice(0, SHOWN).map((w) => (
+                <li key={w.role}>
+                  <code>{w.role}</code>
+                  <span className="result-change">
+                    <span>{title(w.role) || plural(w.ahead, "change")}</span>
+                    {w.files && <small>{plural(w.files.length, "file")}</small>}
+                  </span>
+                  <Tests tests={w.tests} />
+                </li>
+              ))}
+            </ul>
+            {rows.length > SHOWN && <p className="result-more">{rows.length - SHOWN} more</p>}
+          </>
+        ) : open.length > 0 && (
           <ul className="result-findings">
-            {open.slice(0, SHOWN).map((f) => (
-              <li key={f.id}>
-                <span className={`finding-priority ${f.priority}`}>{PRIORITY[f.priority]}</span>
-                <span className="result-finding">
-                  <span>{f.title}</span>
-                  <code>{f.file}, line {f.line}</code>
-                </span>
-                <FindingVerdict finding={f} />
-              </li>
-            ))}
+            {open.slice(0, SHOWN).map((f) => <li key={f.id}><FindingItem finding={f} onOpen={onFindings} /></li>)}
           </ul>
         )}
       </div>
@@ -94,14 +110,50 @@ export default function ResultCard({ team, map, model, data, waiting, onFindings
   );
 }
 
-/** "3 findings · 1 high priority", with the way to the Findings page; nothing without an open one. */
-export function FindingsLine({ all, onOpen }: { all: TeamFinding[]; onOpen: () => void }) {
-  const open = all.filter(isOpen);
-  if (!open.length) return null;
+function Tests({ tests }: { tests: ReviewWaiting["tests"] }) {
+  if (!tests) return null;
+  const passed = tests.state === "ok";
   return (
+    <span className="result-tests">
+      <StatusMark state={passed ? "done" : "failed"} />
+      {passed ? "Tests pass" : tests.failed ? `${plural(tests.failed, "test")} failed` : "Tests failed"}
+    </span>
+  );
+}
+
+/** One open finding: its priority, title, place, what it means and whether another agent confirmed it. */
+export function FindingItem({ finding: f, onOpen }: { finding: TeamFinding; onOpen: (id: number) => void }) {
+  return (
+    <div className="finding-item">
+      <span className={`finding-priority ${f.priority}`}>{PRIORITY[f.priority]}</span>
+      <div className="finding-item-text">
+        <div className="finding-item-what">
+          <button type="button" onClick={() => onOpen(f.id)}>{f.title} ›</button>
+          <code>{f.file}, line {f.line}</code>
+        </div>
+        <p>{f.explanation}</p>
+      </div>
+      <FindingVerdict finding={f} />
+    </div>
+  );
+}
+
+/** "3 findings · 1 high priority", with the way to the Findings page and, with `items`, the first of them by priority;
+ *  nothing without an open one. */
+export function FindingsLine({ all, items = 0, onOpen }: { all: TeamFinding[]; items?: number; onOpen: (id?: number) => void }) {
+  const open = sorted(all.filter(isOpen));
+  if (!open.length) return null;
+  const line = (
     <div className="findings-line">
       <span>{countLine(open)}</span>
-      <TextAction size="sm" onClick={onOpen}>View all findings ›</TextAction>
+      <TextAction size="sm" onClick={() => onOpen()}>View all findings ›</TextAction>
+    </div>
+  );
+  if (!items) return line;
+  return (
+    <div className="findings-block">
+      {line}
+      <ul>{open.slice(0, items).map((f) => <li key={f.id}><FindingItem finding={f} onOpen={onOpen} /></li>)}</ul>
     </div>
   );
 }

@@ -141,7 +141,7 @@ pub(crate) fn folder_edits(checkout: &str, merging: &[String]) -> Option<Vec<Str
 /// The untracked files, ignored ones too, that writing `files` in `checkout` would replace: those files themselves,
 /// what is in a folder of such a name, and a file where one of them needs a folder. One that git does not list, for the
 /// capitals in its name or a repository of its own around it, is named as in `files`.
-pub(super) fn untracked(checkout: &str, files: &[String]) -> Option<Vec<String>> {
+pub(crate) fn untracked(checkout: &str, files: &[String]) -> Option<Vec<String>> {
     let is_file = |p: &&Path| Path::new(checkout).join(p).symlink_metadata().is_ok_and(|m| !m.is_dir());
     let above = files.iter().flat_map(|f| Path::new(f).ancestors().skip(1).filter(is_file));
     let written: BTreeSet<&str> = files.iter().map(String::as_str).chain(above.filter_map(Path::to_str)).collect();
@@ -343,7 +343,7 @@ pub(super) fn same_as_commit(checkout: &str, commit: &str, files: &[String]) -> 
 const REVIEW_COMMITS: &str = "Merge from the review to commit those edits first.";
 
 /// The refusal for files with a staged version that differs from the file (`two_versions`); `again`: merge or undo.
-pub(super) fn staged_refusal(files: &[String], again: &str) -> String {
+pub(crate) fn staged_refusal(files: &[String], again: &str) -> String {
     let named: Vec<String> = files.iter().map(|f| format!("`{f}`")).collect();
     let (has, it) = if files.len() == 1 { ("has", "it") } else { ("have", "them") };
     let named = util::and_list(&named, 3);
@@ -351,7 +351,7 @@ pub(super) fn staged_refusal(files: &[String], again: &str) -> String {
 }
 
 /// Whether the checkout is in the middle of a merge, rebase or the like, by what git leaves in its folder.
-pub(super) fn unfinished(checkout: &str) -> bool {
+pub(crate) fn unfinished(checkout: &str) -> bool {
     // `git` reads a container's copy through a git folder of its own, without these
     let dir = match worktree::clone_root(checkout) {
         Some(root) => root.join(".git"),
