@@ -21,6 +21,16 @@ test("stateWord: one word or two per agent, the first that fits", () => {
   expect(word({ state: "idle" })).toBe("Finished");
 });
 
+test("stateWord says what the list says of work waiting and of a missing brief", () => {
+  const word = (over: Parameters<typeof pane>[1], review = false) => stateWord(pane("builder", over), false, review);
+  expect(word({ state: "waiting" })).toBe("Has work waiting");
+  expect(word({ state: "waiting" }, true)).toBe("To review");
+  expect(word({ state: "waiting", briefed: false })).toBe("Has work waiting"); // as the list, which says it first
+  expect(word({ state: "idle", briefed: false })).toBe("Hasn’t had its brief");
+  expect(word({ state: "working", briefed: false })).toBe("Working");
+  expect(word({ state: "exited", briefed: false })).toBe("Stopped");
+});
+
 test("an asking agent needs you, with how long it has waited", () => {
   const m = model(MAP({ panes: [pane("planner", { state: "asking", since_s: 720, fix: Q("Flag or main?") })] }), [], [], {});
   expect(m.needs[0]).toMatchObject({ role: "planner", dot: "needs", line: "Asking: flag or main?", tone: "needs", right: "12 min" });

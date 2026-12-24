@@ -74,7 +74,9 @@ export function stateWord(p: Pane, helping: boolean, review: boolean): string {
   if (p.state === "at-limit") return "Waiting for a limit";
   if (review) return "To review";
   if (p.state === "working") return "Working";
-  return p.state === "exited" ? "Stopped" : "Finished";
+  if (p.state === "waiting") return "Has work waiting"; // as needsLine
+  if (p.state === "exited") return "Stopped";
+  return p.briefed === false ? "Hasn’t had its brief" : "Finished";
 }
 
 /** `review`: commits waiting for the person's review; that work stays under Done (decision D2). */

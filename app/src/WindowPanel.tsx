@@ -115,7 +115,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
       )}
       {view === "board" && (
         <Board team={team} pollMs={5000} refreshKey={boardKey} roles={map.nodes.map((n) => n.role)} onNewTask={onNewTask}
-          helping={helpedRoles(map)} panes={map.panes} waiting={waiting}
+          helping={helpedRoles(map)} panes={map.panes} waiting={waiting} findings={findings?.findings}
           onOpenTerminal={onSelectAgent} onReview={onReview} />
       )}
       {view === "activity" && <Activity team={team} roles={map.nodes.map((n) => n.role)} />}

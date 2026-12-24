@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   boardAssign, boardEdit, boardGet, boardMoveTell, boardRemove, boardUndo, openLink,
-  type BoardCard, type BoardData, type BoardStatus, type Pane, type ReviewWaiting, type Told,
+  type BoardCard, type BoardData, type BoardStatus, type Pane, type ReviewWaiting, type TeamFinding, type Told,
 } from "./bridge";
 import { host, usePreviews, type Previews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
@@ -110,8 +110,8 @@ function CardMenu({ card, onMove, onRemove, onGive, onEdit }: {
 }
 
 /** "Give it to…": hand a card to an agent, or take it back. */
-function GiveSheet({ card, roles, states, reads, onClose, onGive }: {
-  card: BoardCard; roles: string[]; states: Record<string, string>; reads: string[];
+function GiveSheet({ card, roles, states, reads, finding, onClose, onGive }: {
+  card: BoardCard; roles: string[]; states: Record<string, string>; reads: string[]; finding: boolean;
   onClose: () => void; onGive: (role: string | null) => void;
 }) {
   const [role, setRole] = useState(card.role ?? "");
@@ -120,7 +120,7 @@ function GiveSheet({ card, roles, states, reads, onClose, onGive }: {
       actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" onClick={() => onGive(role || null)}>Give it</Key></>}>
       <div className="board-field">
         <span>{card.title}</span>
-        <GiveTo roles={roles} states={states} reads={reads} role={role} onChange={setRole} />
+        <GiveTo roles={roles} states={states} reads={reads} finding={finding} role={role} onChange={setRole} />
       </div>
     </Sheet>
   );
@@ -299,7 +299,7 @@ function Task({ team, card, pv, digits, helping, planning, made, onChanged, onOp
 }
 
 /** The Board tab: what the team is doing, as cards the agents and the person move through four columns. */
-export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, helping, panes = [], waiting = [], onNewTask, onOpenTerminal, onReview }: {
+export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, helping, panes = [], waiting = [], findings = [], onNewTask, onOpenTerminal, onReview }: {
   team: string;
   pollMs?: number;
   /** Changes when a card was added from outside, so the board reads again at once. */
@@ -311,6 +311,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
   /** The team's agents, and the changes that wait for review: what "Give it to…" says about each. */
   panes?: Pane[];
   waiting?: ReviewWaiting[];
+  /** The team's findings: a task made from one can't be given to an agent that only reads. */
+  findings?: TeamFinding[];
   onNewTask: () => void;
   onOpenTerminal: (role: string) => void;
   onReview: (team: string, role: string) => void;
@@ -499,7 +501,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
       </div>
       {giving && (
         <GiveSheet card={giving} roles={givable} states={agentStates(data.team, panes, helping, waiting)}
-          reads={panes.filter((p) => p.edits === false).map((p) => p.role)} onClose={() => setGiving(null)}
+          reads={panes.filter((p) => p.edits === false).map((p) => p.role)} finding={findings.some((f) => f.task?.id === giving.id)}
+          onClose={() => setGiving(null)}
           onGive={(role) => {
             const card = giving;
             setGiving(null);
