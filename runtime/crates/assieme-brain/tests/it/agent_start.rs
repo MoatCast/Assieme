@@ -228,6 +228,33 @@ fn reports_to_nobody_saves_no_parent_and_a_taken_name_is_refused() {
     wait_done(&starter);
 }
 
+/// `add_agent_with`: what it prepares in the new copy is there when the agent starts; an error leaves no agent.
+#[test]
+fn an_agent_starts_with_what_was_prepared_in_its_copy() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    let starter = Starter::new(rt, k.teams.clone(), Box::new(BTreeSet::new));
+    let role = json!({"name": "builder-3", "agent": "claude", "kind": "builder"});
+    let copy = k.t.0.join("proj/.assieme/worktrees/builder-3");
+    let no = starter.add_agent_with("shop", &role, &|path| {
+        assert!(Path::new(path).join(".git").exists());
+        std::fs::write(Path::new(path).join("half.txt"), "x").unwrap();
+        Err(assieme_brain::server::BrainError::new("Not now."))
+    });
+    assert_eq!(no.unwrap_err().message, "Not now.");
+    assert!(!copy.exists() && load(&k.teams).roles.iter().all(|r| r.name != "builder-3"));
+    assert!(core.calls("terminal.run").is_empty());
+    starter
+        .add_agent_with("shop", &role, &|path| {
+            std::fs::write(Path::new(path).join("half.txt"), "x")
+                .map_err(|e| assieme_brain::server::BrainError::new(e.to_string()))
+        })
+        .unwrap();
+    wait_done(&starter);
+    assert_eq!(starter.records()[0]["roles"][0]["state"], "running", "{:?}", starter.records());
+    assert!(copy.join("half.txt").is_file());
+}
+
 pub(crate) fn wait_done(starter: &Starter) {
     testkit::wait_until("the start", Duration::from_secs(10), || starter.records().iter().all(|r| r["done"] == true));
 }

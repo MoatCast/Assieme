@@ -669,6 +669,10 @@ export type ActivityRow = {
   from?: string;
   /** A held-notes row: when they were delivered ("13:58"); null while they are still held. */
   held_until?: string | null;
+  /** A merge row: "Remove it from main…" is offered (its Undo has ended and its team runs). */
+  remove?: boolean;
+  /** A merge row: the agent removing it in its own copy, until that work is merged, discarded or the agent removed. */
+  removing?: string | null;
   /** A `start_copies` row: how many agents. A `start_rules` row: how many rules are on. */
   count?: number;
   team?: string | null;
@@ -800,6 +804,8 @@ export const reviewRunTests = (team: string, role: string, run: TestCommand) =>
   call<ReviewCheck>("review.run_tests", { team, role, dir: run.dir, argv: run.argv });
 export const reviewEditor = (team: string, role: string, file: string, line?: number) =>
   call<{ ok: boolean }>("review.open_editor", { team, role, file, line });
+/** Starts an agent that removes a merge whose Undo has ended (`ActivityRow.remove`). `role`: the new agent. */
+export const reviewRemove = (id: string) => call<{ role: string }>("review.remove", { id }, 120);
 export const openLink = (url: string) => openUrl(url);
 
 // ---- The evidence note

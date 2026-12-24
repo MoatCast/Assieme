@@ -67,6 +67,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("review.note", "Acts on a reviewer’s note: asks the builder to fix it, or ignores it.", &[("team", "team name"), ("role", "agent name in the team"), ("note", "note id"), ("action", "fix or ignore")], true),
     ("review.pull_request", "Opens a pull request for an agent’s work.", &[("team", "team name"), ("role", "agent name in the team"), ("tip", "the commit shown by review.get"), ("include_saved", "optional, true once the person agreed to publish the uncommitted edits they saved for the team")], true),
     ("review.undo", "Undoes a merge made in the last day.", &[("id", "the merge id")], true),
+    ("review.remove", "Starts an agent that removes a merge which can no longer be undone, in its own copy. Its work is reviewed and merged like any other.", &[("id", "the merge's id in activity.list")], true),
     ("board.get", "Shows a team’s task board: to do, doing, review and done.", &[("team", "team name")], false),
     ("board.add", "Adds a card to a team’s board.", &[("team", "team name"), ("title", "the task"), ("role", "optional agent to give it to"), ("note", "optional notes"), ("finding", "optional number of the finding this task fixes")], true),
     ("board.move", "Moves a card to another column.", &[("team", "team name"), ("id", "card id"), ("status", "todo, doing, review or done")], true),

@@ -397,6 +397,25 @@ impl Starter {
 
     /// One more agent for a running team: added to its saved folder, then started like any other.
     pub fn add_agent(&self, team_name: &str, role: &Value) -> Result<Value, NewTeamError> {
+        self.add_agent_with(team_name, role, &|_| Ok(()))
+    }
+
+    /// The next free builder name in a team, and the coding agent `like` runs on (the lead's once `like` has gone).
+    pub(crate) fn next_builder(&self, team_name: &str, like: &str) -> Result<(String, String), BrainError> {
+        let tm = preset::load(&team_folder(&self.teams, team_name)?, false)?;
+        let taken = |n: &String| tm.roles.iter().any(|r| r.name == *n) || worktree::left_over(&tm, n);
+        let name = (1..).map(|n| format!("builder-{n}")).find(|n| !taken(n)).unwrap_or_default();
+        let agent = tm.roles.iter().find(|r| r.name == like).or(tm.roles.first()).map(|r| r.agent.clone());
+        Ok((name, agent.unwrap_or_default()))
+    }
+
+    /// `add_agent`, with `prepare` run in the new copy before the agent starts. When it fails, the agent is not added.
+    pub fn add_agent_with(
+        &self,
+        team_name: &str,
+        role: &Value,
+        prepare: &dyn Fn(&str) -> Result<(), BrainError>,
+    ) -> Result<Value, NewTeamError> {
         let folder = team_folder(&self.teams, team_name)?;
         if !folder.join("team.toml").is_file() {
             return Err(NewTeamError::new(
@@ -465,11 +484,14 @@ impl Starter {
         ));
         std::fs::write(folder.join("team.toml"), file).map_err(io)?;
         drop(_one);
-        let tm = preset::load(&folder, true)?;
-        if let Err(e) = worktree::ensure(&tm, tm.roles.iter().find(|r| r.name == name).unwrap_or(&new)) {
+        let mut tm = preset::load(&folder, true)?;
+        let added = tm.roles.iter().find(|r| r.name == name).unwrap_or(&new);
+        if let Err(e) = worktree::ensure_prepared(&tm, added, prepare) {
             let _ = forget_role(&folder, &name);
-            return Err(e.into());
+            return Err(NewTeamError::new("start", e.message));
         }
+        // the start looks at the copy again: what was prepared in it is no one's unsaved work
+        tm.roles.iter_mut().filter(|r| r.name == name).for_each(|r| r.keep_changes = true);
         let rec = record(team_name, &tm.project, &[&name]);
         lock(&self.recs).0.push(rec.clone());
         let rt = self.rt.clone();

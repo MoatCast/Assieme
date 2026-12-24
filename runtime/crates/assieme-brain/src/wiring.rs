@@ -124,6 +124,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     table.push(("projects.list", Box::new(|_, _| Ok(newteam::projects_list(None, &crate::adapters::home())))));
     let moved = starter.clone();
     let waiter = starter.clone();
+    let starts = starter.clone();
     table.push((
         "team.set_project",
         typed(move |p: BTreeMap<String, String>| {
@@ -236,6 +237,11 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     ));
     table.extend(teammap::Brain::handlers(brain.clone()));
     let note_reviews = reviews.clone();
+    let removes = reviews.clone();
+    table.push((
+        "review.remove",
+        typed(move |p: BTreeMap<String, String>| removes.remove(p.get("id").map_or("", String::as_str), &starts)),
+    ));
     let counts = brain.clone();
     table.extend(review::Review::handlers(reviews).into_iter().map(|(name, h)| {
         if name != "review.waiting" {

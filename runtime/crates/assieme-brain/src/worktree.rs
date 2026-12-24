@@ -614,13 +614,40 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
     fill_submodules(&team.project, &path);
     if let Err(e) = copy_private(&team.project, &path, &private) {
         // made a moment ago: a new start makes it again, with the team's setup script
-        run(&team.project, &["worktree", "remove", "--force", &path]);
-        if !read_only {
-            run(&team.project, &["branch", "-D", &branch]);
-        }
+        unmake(&team.project, &path, (!read_only).then_some(&branch));
         return Err(e);
     }
     Ok(path)
+}
+
+/// Takes a copy made a moment ago, before any agent worked in it, away again with its branch.
+fn unmake(project: &str, path: &str, branch: Option<&String>) {
+    run(project, &["worktree", "remove", "--force", path]);
+    if let Some(branch) = branch {
+        run(project, &["branch", "-D", branch]);
+    }
+}
+
+/// `ensure` for an agent added to the team, then `prepare` in its copy: when that fails, a copy made here goes again.
+pub(crate) fn ensure_prepared(
+    team: &Team,
+    role: &Role,
+    prepare: &dyn Fn(&str) -> Result<(), BrainError>,
+) -> Result<(), BrainError> {
+    let made = !Path::new(&folder(team, role)).is_dir() && role.checkout != "read-only" && !role.container;
+    let path = ensure(team, role)?;
+    prepare(&path).inspect_err(|_| {
+        if made {
+            unmake(&team.project, &path, Some(&format!("assieme/{}/{}", team.name, role.name)));
+        }
+    })
+}
+
+/// Whether a copy or branch of this name is left from an agent that was removed: a new agent would go on in it.
+pub(crate) fn left_over(team: &Team, name: &str) -> bool {
+    let role = Role { name: name.into(), ..Role::default() };
+    let branch = format!("refs/heads/assieme/{}/{name}", team.name);
+    Path::new(&folder(team, &role)).exists() || run(&team.project, &["rev-parse", "--verify", "--quiet", &branch]).ok
 }
 
 /// Moves a clean read-only copy to the version a new one would start from. One an agent runs in stays as it is, and an

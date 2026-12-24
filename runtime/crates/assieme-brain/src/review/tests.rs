@@ -1253,6 +1253,203 @@ fn an_activity_row_of_an_ended_merge_has_no_undo() {
     assert_eq!(ended["undo_ended"], "main has 1 later commit.");
 }
 
+/// A World whose team runs with `dev` in it, saved so that agents can be added, and the Starter that adds them.
+fn removal_world(team: &str) -> (World, crate::newteam::Starter) {
+    let w = world(team, true);
+    w._tmp.set_env();
+    hide_assieme(&w);
+    let bin = w._tmp.0.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("claude"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(bin.join("claude"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    // SAFETY: every caller holds testkit::ENV
+    unsafe { std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.display())) };
+    let folder = w.review.teams.join(team);
+    let role = "[[role]]\nname = \"dev\"\nagent = \"claude\"\njob = \"builds\"\n";
+    std::fs::write(folder.join("team.toml"), format!("name = {team:?}\nproject = {:?}\n\n{role}", w.project.display()))
+        .unwrap();
+    std::fs::write(folder.join("dev.md"), "Build.\n").unwrap();
+    for (method, answer) in [
+        ("terminal.run", json!({"address": "t-new"})),
+        ("terminal.get", json!({"state": "live", "status": {"state": "idle"}})),
+        ("terminal.read", json!({"text": "> "})),
+        ("terminal.send", json!({})),
+        ("terminal.label", json!({})),
+        ("terminal.keys", json!({})),
+    ] {
+        w.core.answer(method, answer);
+    }
+    let starter = crate::newteam::Starter::new(w.review.rt.clone(), w.review.teams.clone(), Box::new(BTreeSet::new));
+    (w, starter)
+}
+
+/// Every file of the person's folder but git's and the agents' copies, its index, and the commit it is at.
+fn persons_folder(project: &Path) -> (BTreeMap<PathBuf, Vec<u8>>, String) {
+    let (mut out, mut dirs) = (BTreeMap::new(), vec![project.to_path_buf()]);
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).unwrap().flatten() {
+            let p = e.path();
+            if e.file_type().unwrap().is_dir() {
+                if ![".git", ".assieme"].contains(&&*e.file_name().to_string_lossy()) {
+                    dirs.push(p);
+                }
+            } else {
+                out.insert(p.clone(), std::fs::read(&p).unwrap());
+            }
+        }
+    }
+    let git = [
+        &["ls-files", "-s"][..],
+        &["rev-parse", "HEAD"],
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+        &["status", "--porcelain"],
+    ];
+    (out, git.map(|a| sh(project, a)).join("\n"))
+}
+
+fn nine_lines(four: &str) -> String {
+    (1..=9).map(|n| if n == 4 { format!("{four}\n") } else { format!("{n}\n") }).collect()
+}
+
+/// An agent gets a copy in which git has started taking the merge out; the person's folder stays as it is.
+#[test]
+fn a_removal_starts_the_revert_in_the_new_copy() {
+    let _env = lock(&testkit::ENV);
+    for clash in [false, true] {
+        let (w, starter) = removal_world(if clash { "rm-clash" } else { "rm-clean" });
+        commit(&w.project, "f", &nine_lines("4"));
+        commit(&w.project, "mine", "a\n");
+        sh(&w.dev, &["merge", "-q", "main"]);
+        commit(&w.dev, "f", &nine_lines("four"));
+        commit(&w.dev, "g", "new\n");
+        let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+        assert_eq!(
+            w.review.remove(&id, &starter).unwrap_err().message,
+            "This merge can still be undone. Choose Undo in Activity."
+        );
+        if clash {
+            commit(&w.project, "f", &nine_lines("vier"))
+        } else {
+            commit(&w.project, "later", "x\n")
+        }
+        std::fs::write(w.project.join("mine"), "my own edit\n").unwrap();
+        std::fs::write(w.project.join("untracked"), "u\n").unwrap();
+        let before = persons_folder(&w.project);
+        let refs = sh(&w.project, &["for-each-ref"]);
+
+        assert_eq!(w.review.remove(&id, &starter).unwrap(), json!({"role": "builder-1"}));
+        testkit::wait_until("the start", std::time::Duration::from_secs(10), || {
+            starter.records().iter().all(|r| r["done"] == true)
+        });
+        assert_eq!(starter.records()[0]["roles"][0]["state"], "running", "{:?}", starter.records());
+        assert_eq!(persons_folder(&w.project), before);
+        let copy = w.project.join(".assieme/worktrees/builder-1");
+        sh(&copy, &["rev-parse", "--verify", "REVERT_HEAD"]);
+        let text = std::fs::read_to_string(copy.join("f")).unwrap();
+        if clash {
+            assert!(text.contains("<<<<<<<") && text.contains("vier"), "{text}");
+            assert_eq!(sh(&copy, &["status", "--porcelain"]), "UU f\nD  g");
+            std::fs::write(copy.join("f"), nine_lines("vier")).unwrap();
+            sh(&copy, &["add", "f"]);
+        } else {
+            assert_eq!(sh(&copy, &["status", "--porcelain"]), "M  f\nD  g");
+            assert_eq!(text, nine_lines("4"));
+        }
+        sh(&copy, &["commit", "-q", "--no-edit"]);
+        let branch = format!("assieme/{}/builder-1", w.team);
+        let differs = sh(&w.project, &["diff", "--name-status", "main", &branch]);
+        assert_eq!(differs, if clash { "D\tg" } else { "M\tf\nD\tg" });
+        assert_eq!(persons_folder(&w.project), before, "the agent's commit");
+        let others: Vec<_> =
+            sh(&w.project, &["for-each-ref"]).lines().filter(|l| !l.ends_with(&branch)).map(String::from).collect();
+        assert_eq!(others.join("\n"), refs, "no other branch moved");
+
+        let brief: String =
+            w.core.calls("terminal.send").iter().map(|p| p["text"].as_str().unwrap_or("").to_string()).collect();
+        let asks = "Remove dev's work from the project. Assieme has started git revert in your copy. Keep the later \
+                    work: resolve the files git status lists, run the tests, then git add those files and run git \
+                    commit --no-edit.";
+        assert!(brief.contains(asks), "{brief}");
+        let row = live::recent_actions(w.review.log.as_deref(), 0).into_iter().rfind(|e| e["action"] == "remove-merge");
+        let row = row.unwrap();
+        assert_eq!(row["title"], "You started builder-1 to remove dev's work from main");
+        assert_eq!((&row["of"], &row["agent"], &row["team"]), (&json!(id), &json!("builder-1"), &json!(w.team)));
+        assert_eq!(w.review.remove(&id, &starter).unwrap_err().message, "builder-1 is removing this merge already.");
+    }
+}
+
+/// A removal that can't start leaves no agent, copy or branch behind.
+#[test]
+fn a_removal_that_cannot_start_leaves_no_agent() {
+    let _env = lock(&testkit::ENV);
+    let (w, starter) = removal_world("rm-no");
+    let old = w.main();
+    commit(&w.dev, "g", "new\n");
+    let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+    commit(&w.project, "later", "x\n");
+    let refused = |says: &str| {
+        let before = (persons_folder(&w.project), sh(&w.project, &["for-each-ref"]));
+        assert_eq!(w.review.remove(&id, &starter).unwrap_err().message, says);
+        assert_eq!((persons_folder(&w.project), sh(&w.project, &["for-each-ref"])), before);
+        let toml = std::fs::read_to_string(w.review.teams.join("rm-no/team.toml")).unwrap();
+        assert!(!toml.contains("builder-1") && toml.contains("dev"), "{toml}");
+        assert!(!w.project.join(".assieme/worktrees/builder-1").exists());
+        assert!(!sh(&w.project, &["worktree", "list"]).contains("builder-1"));
+        assert!(live::recent_actions(w.review.log.as_deref(), 0).iter().all(|e| e["action"] != "remove-merge"));
+    };
+    sh(&w.project, &["checkout", "-q", "-b", "fix-login", &old]);
+    refused(
+        "Your project folder is on `fix-login`, which doesn't have this merge. Switch it to `main`, then try again.",
+    );
+    sh(&w.project, &["checkout", "-q", "--detach", &old]);
+    refused(
+        "Your project folder is on no branch, and its version doesn't have this merge. Switch it to `main`, then try again.",
+    );
+    sh(&w.project, &["checkout", "-q", "main"]);
+    sh(&w.project, &["revert", "-m", "1", "--no-edit", "HEAD~1"]);
+    refused("`main` no longer has these changes, so there is no work to remove.");
+    // a copy left by an agent that was removed is not the new one's
+    sh(&w.project, &["reset", "-q", "--hard", "HEAD~1"]);
+    sh(&w.project, &["branch", "assieme/rm-no/builder-1", &old]);
+    assert_eq!(w.review.remove(&id, &starter).unwrap(), json!({"role": "builder-2"}));
+    assert_eq!(w.review.remove("none", &starter).unwrap_err().message, "This merge is no longer in Activity.");
+    testkit::wait_until("the start", std::time::Duration::from_secs(10), || {
+        starter.records().iter().all(|r| r["done"] == true)
+    });
+}
+
+/// "Remove it from main…" is offered once Undo has ended and while the team runs; then the row names the agent.
+#[test]
+fn an_ended_merges_row_offers_its_removal() {
+    let _env = lock(&testkit::ENV);
+    let (w, starter) = removal_world("rm-row");
+    commit(&w.dev, "g", "new\n");
+    let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+    let mut again = Review::new(w.review.rt.clone(), w.review.teams.clone());
+    again.log = w.review.log.clone();
+    crate::activity::register_merge(Arc::new(again));
+    let log = w.review.log.as_deref();
+    let row = || {
+        let rows = crate::activity::without_ended(crate::activity::list_rows(None, "all", log, None), log);
+        let rows = crate::activity::with_removals(rows, &w.review.rt, log)["rows"].clone();
+        let r = rows.as_array().unwrap().iter().find(|r| r["id"] == id.as_str()).unwrap().clone();
+        (r["remove"].clone(), r["removing"].clone())
+    };
+    assert_eq!(row(), (json!(false), Value::Null), "it can still be undone");
+    commit(&w.project, "later", "x\n");
+    assert_eq!(row(), (json!(true), Value::Null));
+    w.core.answer("terminal.list", json!({"terminals": []}));
+    assert_eq!(row(), (json!(false), Value::Null), "the team has stopped");
+    assert!(w.review.remove(&id, &starter).unwrap_err().message.contains("This team has stopped."));
+    let labels = json!({TEAM: "rm-row", ROLE: "dev"});
+    w.core.answer("terminal.list", json!({"terminals": [{"address": "t1", "labels": labels, "state": "live"}]}));
+    w.review.remove(&id, &starter).unwrap();
+    assert_eq!(row(), (json!(false), json!("builder-1")));
+    testkit::wait_until("the start", std::time::Duration::from_secs(10), || {
+        starter.records().iter().all(|r| r["done"] == true)
+    });
+}
+
 /// "Clear activity…" leaves the merges that can still be undone, each until its Undo ends.
 #[test]
 fn clearing_keeps_open_undos_until_they_end() {

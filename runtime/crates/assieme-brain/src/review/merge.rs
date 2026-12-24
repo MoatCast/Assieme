@@ -1,5 +1,7 @@
 //! Merging, undoing and discarding a branch, archiving its copy, and opening a pull request.
 use super::*;
+use crate::activity::{self, GONE, Removal};
+use crate::newteam::Starter;
 
 /// What Undo needs to bring a merged agent back; it is also the row's `restore` in the Activity log.
 #[derive(Clone, Serialize, Deserialize)]
@@ -20,6 +22,36 @@ pub(super) struct Undo {
     /// The commit that took in the person's saved edits before the merge: Undo makes them uncommitted again.
     #[serde(default)]
     saved: Option<String>,
+}
+
+/// One removal at a time, so a double click starts one agent.
+static REMOVING: Mutex<()> = Mutex::new(());
+
+/// git starts taking a merge out in an agent's new copy; the agent resolves what conflicts and commits it.
+fn start_revert(rec: &Undo, copy: &str) -> Result<(), BrainError> {
+    let Undo { project, base, new, .. } = rec;
+    if !git(copy, &["merge-base", "--is-ancestor", new, "HEAD"]).ok() {
+        let on = git(project, &["branch", "--show-current"]).out.trim().to_string();
+        return Err(BrainError::new(if on == *base {
+            format!("`{base}` no longer has this merge, so there is no work to remove.")
+        } else if on.is_empty() {
+            format!(
+                "Your project folder is on no branch, and its version doesn't have this merge. Switch it to `{base}`, then try again."
+            )
+        } else {
+            format!(
+                "Your project folder is on `{on}`, which doesn't have this merge. Switch it to `{base}`, then try again."
+            )
+        }));
+    }
+    let r = run(copy, &["revert", "-m", "1", "--no-commit", new], &[], vec![], REVIEW_GIT_TIMEOUT);
+    if !git(copy, &["rev-parse", "--verify", "--quiet", "REVERT_HEAD"]).ok() {
+        return Err(BrainError::new(format!("Git could not start removing this merge: {}", r.err.trim())));
+    }
+    if git(copy, &["diff", "--cached", "--quiet", "HEAD", "--"]).ok() {
+        return Err(BrainError::new(format!("`{base}` no longer has these changes, so there is no work to remove.")));
+    }
+    Ok(())
 }
 
 /// What a merge does with the person's folder and the files they saved for the team.
@@ -94,8 +126,6 @@ fn discard_ended(rec: &Discarded) -> Option<Ended> {
         true => back.then_some(Ended::StartedAgain),
     }
 }
-
-const GONE: &str = "this can no longer be undone here.";
 
 /// What came into the base after this merge, for "Undo has ended: …". A merge counts once, whatever it brought.
 fn since(rec: &Undo) -> String {
@@ -672,6 +702,48 @@ impl Review {
             (Ended::StartedAgain, _) => format!("{role} has started again."),
             _ => GONE.into(),
         })
+    }
+
+    /// `review.remove`: a new builder takes out a merge that can no longer be undone, in its own copy. The person
+    /// reviews and merges its work like any other.
+    pub fn remove(&self, id: &str, starter: &Starter) -> Result<Value, BrainError> {
+        let _one = lock(&REMOVING);
+        let entries = activity::entries(self.log.as_deref(), None);
+        let merge = entries.iter().find(|e| e["id"] == id && e["action"] == "merge");
+        let (merge, rec) = merge
+            .and_then(|e| Some((e, serde_json::from_value::<Undo>(e["restore"].clone()).ok()?)))
+            .ok_or_else(|| BrainError::new("This merge is no longer in Activity."))?;
+        let Undo { team, role, base, .. } = &rec;
+        let undone = activity::undone(&entries);
+        match activity::removal(merge, &entries, &undone) {
+            Removal::By(name) => return Err(BrainError::new(format!("{name} is removing this merge already."))),
+            Removal::Open if !undone.contains(id) => {}
+            _ => {
+                return Err(BrainError::new(format!(
+                    "`{base}` no longer has this merge, so there is no work to remove."
+                )));
+            }
+        }
+        if activity::within_undo(merge) && self.later(&merge["restore"]).is_none() {
+            return Err(BrainError::new("This merge can still be undone. Choose Undo in Activity."));
+        }
+        // "tester's “Flaky test cleanup”", as the merge's own row has it
+        let title =
+            merge["title"].as_str().and_then(|t| t.strip_prefix("You merged ")?.strip_suffix(&format!(" into {base}")));
+        let work = title.map_or_else(|| format!("{role}'s work"), String::from);
+        let (name, agent) = starter.next_builder(team, role)?;
+        let brief = format!(
+            "{}\n\n{}Remove {work} from the project. Assieme has started git revert in your copy. Keep the later work: \
+             resolve the files git status lists, run the tests, then git add those files and run git commit --no-edit.",
+            newteam::kind_brief("builder").trim_end(),
+            team::FIRST_TASK
+        );
+        let new = json!({"name": name, "agent": agent, "kind": "builder", "brief": brief});
+        starter.add_agent_with(team, &new, &|copy| start_revert(&rec, copy))?;
+        self.write_log(json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": team, "agent": name, "action": "remove-merge", "of": id,
+                              "title": format!("You started {name} to remove {work} from {base}"),
+                              "reason": "You review the result before it is merged."}));
+        Ok(json!({"role": name}))
     }
 
     pub fn undo(&self, id: &str) -> Result<Value, ReviewError> {
