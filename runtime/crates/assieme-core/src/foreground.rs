@@ -109,14 +109,9 @@ impl Core {
                     continue;
                 };
                 let at_shell = now.as_ref().is_some_and(|n| Some(n.pid as u32) == t.pid && shell_root(n));
-                let change = (at_shell && (t.status.is_some() || !t.records.is_empty())).then(|| {
-                    t.first_task_turn = None;
-                    crate::status::reset(t)
-                });
+                let change =
+                    (at_shell && (t.status.is_some() || !t.records.is_empty())).then(|| crate::status::reset(t));
                 let foreground_changed = t.foreground != now;
-                if let Some(f) = &now {
-                    t.last_cwd = Some(f.cwd.clone());
-                }
                 t.foreground = now.clone();
                 if change.is_some() || foreground_changed {
                     self.save_soon();

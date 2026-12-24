@@ -221,6 +221,8 @@ test("the 21 Dec contract uses the brain's method names", async () => {
     [() => bridge.agentBringIn("t5"), "agent.bring_in", { name: "t5" }, 180],
     [() => bridge.logsClear(), "logs.clear", {}],
     [() => bridge.scheduleSeen(), "schedule.seen", {}],
+    [() => bridge.reviewerPair("192.0.2.1:1234", "k"), "reviewer.pair", { address: "192.0.2.1:1234", key: "k" }, 30],
+    [() => bridge.reviewerPair("192.0.2.1:1234", "k", "qwen"), "reviewer.pair", { address: "192.0.2.1:1234", key: "k", model: "qwen" }, 30],
     [() => bridge.reviewerWrong("t", "r", "abc", "tests_pass", "matches", 80), "reviewer.wrong",
       { team: "t", role: "r", tip: "abc", line: "tests_pass", mark: "matches", row: 80 }],
     [() => bridge.reviewerWrong("t", "r", "abc", "tests_pass", "matches", 80, true), "reviewer.wrong",

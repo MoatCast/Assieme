@@ -79,17 +79,10 @@ fn a_shell_that_execs_an_agent_keeps_its_status() {
 }
 
 #[test]
-fn a_template_command_wrapper_keeps_live_status() {
+fn a_shell_command_wrapper_keeps_live_status() {
     let mut s = Session::new();
     s.env.push(("ASM_FOREGROUND_MS".into(), "50".into()));
-    let templates = s.root.join("config/assieme-core/templates");
-    std::fs::create_dir_all(&templates).unwrap();
-    std::fs::write(
-        templates.join("agent.md"),
-        "---\ncommand: printf '\\033]7501;state=idle\\033\\\\'; read -r action\n---\n",
-    )
-    .unwrap();
-    let t = run(&s, &["agent"]);
+    let t = run(&s, &["sh", "-c", "printf '\\033]7501;state=idle\\033\\\\'; read -r action"]);
     wait_until("wrapper is foreground", || get(&s, &t)["foreground"]["pid"] == get(&s, &t)["pid"]);
     assert_eq!(get(&s, &t)["status"]["state"], "idle");
 }

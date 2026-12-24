@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { activityClear, activityList, getSettings, logsClear, reviewerChoose, reviewerSources, type ReviewerSource,
+import { activityClear, activityList, getSettings, logsClear, reviewerChoose, reviewerPair, reviewerSources, type ReviewerSource,
   type Settings as Values } from "../bridge";
 import { sourceText } from "../EvidenceNote";
 import { errorText } from "../format";
-import { Dropdown, Key, Sheet, Toggle } from "../ui";
+import { Dropdown, InlineNote, Key, Sheet, TextAction, TextField, Toggle } from "../ui";
 import { Head, Row } from "./parts";
 
 /** A question before something is removed for good: a plain sheet, and the key that keeps it is the default. */
@@ -49,13 +49,69 @@ function ClearActivity({ onClose }: { onClose: () => void }) {
 const sourceKey = (s: ReviewerSource | { kind: "none" }) =>
   s.kind === "server" ? `server ${s.base} ${s.model}` : s.kind === "paired" ? `paired ${s.model}` : s.kind;
 
+/** Paper "Settings: pair a computer": its address and key, then which of its models to use. It is saved only then. */
+function PairComputer({ onUsed, onClose }: { onUsed: (model: string) => void; onClose: () => void }) {
+  const [address, setAddress] = useState("");
+  const [key, setKey] = useState("");
+  const [paired, setPaired] = useState<{ models: string[]; warning: string | null } | null>(null);
+  const [model, setModel] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const form = useRef<HTMLDivElement>(null);
+  useEffect(() => form.current?.querySelector("input")?.focus(), []);
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    await fn().catch((e: unknown) => setError(errorText(e)));
+    setBusy(false);
+  };
+  const ready = !busy && !!address.trim() && !!key.trim();
+  const pair = () => run(async () => {
+    const got = await reviewerPair(address, key);
+    if (!got.models.length) throw new Error("The model server has no model. Load one there, then try again.");
+    setModel(got.models[0]);
+    setPaired(got);
+  });
+  const use = () => run(async () => {
+    await reviewerPair(address, key, model);
+    onUsed(model);
+    onClose();
+  });
+  if (paired)
+    return (
+      <Sheet key="paired" title="Choose a model" onClose={onClose} actions={<><Key onClick={onClose}>Not now</Key>
+        <Key kind="primary" disabled={busy} onClick={() => void use()}>Use this model</Key></>}>
+        <div className="set-form">
+          <Dropdown label="Model that checks what agents say" showLabel mono value={model} onChange={setModel}
+            options={paired.models.map((m) => ({ value: m, label: m }))} />
+          {paired.warning && <InlineNote tone="note" mark="note" text={paired.warning} />}
+          {error && <p className="set-error" role="alert">{error}</p>}
+        </div>
+      </Sheet>
+    );
+  return (
+    <Sheet title="Pair a computer" onClose={onClose} actions={<><Key onClick={onClose}>Cancel</Key>
+      <Key kind="primary" disabled={!ready} onClick={() => void pair()}>{busy ? "Pairing…" : "Pair"}</Key></>}>
+      <div className="set-form" ref={form} onKeyDown={(e) => { if (e.key === "Enter" && ready) void pair(); }}>
+        <p>Use a model on another computer of yours to check what agents say. The computer runs a model server, such as LM Studio or llama.cpp, that asks for a key.</p>
+        <TextField label="Address" mono placeholder="192.168.1.20:1234" value={address} onChange={setAddress} />
+        <TextField label="Key" mono type="password" value={key} onChange={setKey} />
+        {error && <p className="set-error" role="alert">{error}</p>}
+      </div>
+    </Sheet>
+  );
+}
+
 /** Who lists the claims in an agent's last message. Saved by choosing, for this Mac. */
 function ClaimCheck({ reviewer }: { reviewer: Values["reviewer"] }) {
   const [chosen, setChosen] = useState<ReviewerSource | { kind: "none" }>(reviewer?.source ?? { kind: "none" });
   const [found, setFound] = useState<ReviewerSource[]>([]);
   const [cap, setCap] = useState(reviewer?.plan_cap ?? 0);
   const [error, setError] = useState("");
+  const [pairing, setPairing] = useState(false);
   const picked = useRef(false);
+  // probes the model servers, which can take a while: the saved choice shows before it answers
+  const look = () => void Promise.resolve(reviewerSources("")).then((r) => r && setFound(r.sources), () => {});
   useEffect(() => {
     // Settings read its values once, so ask again: the choice may have changed since (here or in Review)
     void Promise.resolve(getSettings()).then((v) => {
@@ -63,8 +119,7 @@ function ClaimCheck({ reviewer }: { reviewer: Values["reviewer"] }) {
       setChosen(v.reviewer.source);
       setCap(v.reviewer.plan_cap);
     }, () => {});
-    // probes the model servers, which can take a while: the saved choice shows before it answers
-    void Promise.resolve(reviewerSources("")).then((r) => r && setFound(r.sources), () => {});
+    look();
   }, []);
   // a saved source that isn't running now stays listed
   const listed = chosen.kind === "none" || found.some((s) => sourceKey(s) === sourceKey(chosen)) ? found : [chosen, ...found];
@@ -81,7 +136,9 @@ function ClaimCheck({ reviewer }: { reviewer: Values["reviewer"] }) {
   };
   return (
     <>
-      <Row title="Check what agents say" sub="A model lists each claim in an agent’s last message, and Assieme checks it against the agent’s steps.">
+      <Row title="Check what agents say" sub={<>
+        A model lists each claim in an agent’s last message, and Assieme checks it against the agent’s steps.
+        <div><TextAction size="sm" align="start" onClick={() => setPairing(true)}>Pair a computer…</TextAction></div></>}>
         <Dropdown size="inline" label="Check what agents say" value={sourceKey(chosen)} onChange={(v) => void choose(v)}
           options={[...listed.map((s) => {
             const [label, detail] = sourceText(s, cap);
@@ -90,6 +147,8 @@ function ClaimCheck({ reviewer }: { reviewer: Values["reviewer"] }) {
           }), { value: "none", label: "Off" }]} />
       </Row>
       {error && <p className="set-error">{error}</p>}
+      {pairing && <PairComputer onClose={() => setPairing(false)}
+        onUsed={(model) => { picked.current = true; setError(""); setChosen({ kind: "paired", model }); look(); }} />}
     </>
   );
 }

@@ -610,20 +610,11 @@ pub fn summary(agents: &[Agent]) -> (String, Vec<String>) {
     (head, alerts)
 }
 
-/// F5, F6, F7 and F10 as they stand right now: each one says what, why and the fix.
-pub(crate) fn warnings(agents: &[Agent], now: Timestamp) -> Vec<Value> {
-    let since = now - jiff::SignedDuration::from_hours(detect::BOX_LIVE_HOURS);
-    let boxes = crate::adapters::box_metrics(&crate::adapters::box_path(), since);
-    let mut out = detect::live_findings(agents, now);
-    out.extend(detect::box_findings(&boxes));
-    out
-}
-
 pub fn to_json(agents: &[Agent], now: Timestamp) -> String {
     let (head, alerts) = summary(agents);
     let out = json!({"at": crate::quiet::stamp(now), "summary": head, "alerts": alerts,
                      "queue": owner_queue(agents, now), "stalls": stalls(agents, now),
-                     "warnings": warnings(agents, now),
+                     "warnings": detect::live_findings(agents, now),
                      "agents": agents.iter().map(|a| a.as_dict(now)).collect::<Vec<_>>()});
     serde_json::to_string_pretty(&out).unwrap_or_default()
 }
@@ -634,7 +625,8 @@ pub fn to_text(agents: &[Agent], now: Timestamp) -> String {
     let mut lines = vec![format!("assieme status  {at}  {head}")];
     lines.extend(stalls(agents, now).iter().map(|s| format!("  !! {}", s["text"].as_str().unwrap_or(""))));
     lines.extend(alerts.iter().map(|x| format!("  ! {x}")));
-    lines.extend(warnings(agents, now).iter().map(|w| format!("  ! {}", w["line"].as_str().unwrap_or(""))));
+    lines
+        .extend(detect::live_findings(agents, now).iter().map(|w| format!("  ! {}", w["line"].as_str().unwrap_or(""))));
     lines.push(String::new());
     lines.extend(table(agents, now));
     lines.join("\n") + "\n"

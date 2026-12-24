@@ -378,7 +378,6 @@ impl Brain {
                 | Act::Deny { session, id, .. }
                 | Act::Lift { session, id }
                 | Act::Failed { session, id, .. } => (session.clone(), id.clone()),
-                Act::Pause { session, .. } => (session.clone(), String::new()),
             };
             // a lift only clears the gate: applied with the switch off too, or an old deny answers once it is back on
             if let Act::Lift { .. } = act {
@@ -414,21 +413,8 @@ impl Brain {
                 Act::Failed { detector, .. } => {
                     if fixes::keep_failed_nudge(&team_name, &role, &detector, &id, now) {
                         let measured = json!({"pattern": detector});
-                        fixes::request_pause(
-                            &team_name,
-                            &role,
-                            &terminal,
-                            Some(&session),
-                            fixes::Reason::Nudge,
-                            &id,
-                            &measured,
-                            now,
-                            None,
-                        );
+                        fixes::request_pause(&team_name, &role, &terminal, Some(&session), &id, &measured, now, None);
                     }
-                }
-                Act::Pause { rule, measured, .. } => {
-                    fixes::request_pause(&team_name, &role, &terminal, Some(&session), rule, "", &measured, now, None);
                 }
                 Act::Hold { .. } | Act::Lift { .. } => {}
             }

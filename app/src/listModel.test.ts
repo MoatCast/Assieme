@@ -128,13 +128,6 @@ test("an agent paused at a daily limit needs you, and says whose limit", () => {
   expect(line({ budget: "*", limit: 10_000_000 })).toBe("Paused at the team’s limit");
 });
 
-test("a pause by one of the rules says which", () => {
-  const line = (reason: "high_tokens" | "keeps_acting") => model(MAP({ panes: [pane("a", { state: "idle", paused_by_fix: true,
-    fix: { id: "f", text: "x", buttons: [], pause: { at: "14:32", of: "f1", reason } } })] }), [], [], {}).needs[0].line;
-  expect(line("high_tokens")).toBe("Paused: high token use");
-  expect(line("keeps_acting")).toBe("Paused: it can’t fix a failure");
-});
-
 test("a start that failed says since when, and names the coding agent as it is written", () => {
   const s = starting([{ role: "builder-4", state: "needs-you", detail: "Codex isn’t signed in on this Mac." }], { done: true, done_at: AT_1426.getTime() / 1000 - 120 });
   const m = model(MAP({ panes: [pane("a"), pane("b", { state: "asking", since_s: 60, fix: Q("Go?") })] }), [], [s], {});

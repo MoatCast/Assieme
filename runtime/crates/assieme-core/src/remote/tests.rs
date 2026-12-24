@@ -301,8 +301,7 @@ async fn failed_reattach_drains_pending_data_before_close() {
 
 #[test]
 fn remote_misses_and_renames_keep_subscribers_on_the_current_machine() {
-    let root =
-        crate::test_tmp().join(format!("asm-doc-missed-{}-{}", std::process::id(), crate::platform::random_hex()));
+    let root = crate::test_tmp().join(format!("asm-missed-{}-{}", std::process::id(), crate::platform::random_hex()));
     let paths = Paths {
         socket: root.join("core.sock"),
         holder_socket: root.join("holder.sock"),
@@ -338,13 +337,12 @@ fn remote_misses_and_renames_keep_subscribers_on_the_current_machine() {
     }
     let (frames, _rx) = mpsc::unbounded_channel();
     let line = Line::new(frames, &json!({}));
-    mirror_events(&core, &machine, &line, b"{\"method\":\"missed\",\"params\":{\"seq\":9999,\"terminals\":[]}}\n");
-    let msg: Value = serde_json::from_str(&rx.try_recv().expect("local missed notification")).unwrap();
-    assert_eq!(msg["method"], "missed");
-    assert_eq!(msg["params"]["seq"], 7);
-    assert!(filtered_rx.try_recv().is_err());
-    mirror_replace(&core, &machine, vec![json!({"address":"t1", "state":"live", "status":{"state":"working"}})]);
-    rx.try_recv().unwrap();
+    let missed = json!({"method": "missed", "params": {"seq": 9999,
+        "terminals": [{"address": "t1", "state": "live", "status": {"state": "working"}}]}});
+    mirror_events(&core, &machine, &line, format!("{missed}\n").as_bytes());
+    let msg: Value = serde_json::from_str(&rx.try_recv().expect("what changed meanwhile")).unwrap();
+    assert_eq!((&msg["params"]["terminal"], &msg["params"]["seq"]), (&json!("rohan/t1"), &json!(8)), "{msg}");
+    assert!(filtered_rx.try_recv().is_err(), "this core's own t1 is another terminal");
     let conn = Arc::new(Conn::default());
     conn.with(|out| {
         out.open(1);
@@ -382,9 +380,6 @@ fn remote_misses_and_renames_keep_subscribers_on_the_current_machine() {
     let status: Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
     assert_eq!(status["params"]["terminal"], "renamed/t1");
     assert_eq!(core.lock().mirrors[&machine.id]["renamed/t1"]["status"]["state"], "blocked");
-    core.lock().machines.clear();
-    mirror_event(&core, &machine, json!({"type": "doc", "data": {"name": "app", "version": 1}}));
-    assert!(rx.try_recv().is_err(), "removed machines must not emit doc events");
     drop(core);
     std::fs::remove_dir_all(root).unwrap();
 }

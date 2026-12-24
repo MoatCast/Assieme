@@ -469,6 +469,46 @@ fn losing_the_holder_finishes_everything() {
 }
 
 #[test]
+fn a_kill_that_meets_a_dying_holder_still_reads_as_killed() {
+    let s = Session::new();
+    let t = run(&s, &["sleep", "100"]);
+    let holder = holder_pid(&s);
+    unsafe { libc::kill(holder as i32, libc::SIGSTOP) };
+    let kill = s.cmd().args(["--json", "kill", &t]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    kill9(holder);
+    let out = kill.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let r: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!((r["state"].as_str(), r["reason"].as_str()), (Some("finished"), Some("killed")), "{r}");
+}
+
+#[test]
+fn a_waited_run_says_which_signal_ended_its_program() {
+    let s = Session::new();
+    s.json(&["server", "start"]);
+    let r = s.connect().call(1, "terminal.run", serde_json::json!({"argv": ["sh", "-c", "kill -9 $$"], "wait": true}));
+    let wait = &r["result"]["wait"];
+    assert_eq!((wait["reason"].as_str(), wait["signal"].as_i64()), (Some("exit"), Some(9)), "{r}");
+}
+
+#[test]
+fn a_screen_saved_for_an_update_does_not_come_back_after_a_later_power_cut() {
+    let s = Session::new();
+    let t = run(&s, &["sh", "-c", "printf 'before-the-update\\n'; exec sleep 100"]);
+    wait_text(&s, &t, "before-the-update");
+    s.json(&["server", "restart"]);
+    assert_eq!(get(&s, &t)["screen"], "exact");
+    // Nothing gets saved now.
+    let (core, holder) = (status(&s)["pid"].as_i64().unwrap(), holder_pid(&s));
+    kill9(core);
+    kill9(holder);
+    wait_until("core gone", || !s.connect_ok());
+    assert_eq!(get(&s, &t)["state"], "finished");
+    assert!(!text(&s, &t).contains("before-the-update"), "a screen from before the update came back");
+}
+
+#[test]
 fn a_turn_that_starts_and_ends_in_one_burst_survives_losing_the_holder() {
     let s = Session::new();
     // Idle before and after: only the reports in between show the turn.

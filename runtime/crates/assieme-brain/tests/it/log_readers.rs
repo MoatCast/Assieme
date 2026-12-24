@@ -165,7 +165,6 @@ fn call(root: &Path, f: &str, a: &Value) -> Value {
         "adapters.codex" => sessions(adapters::codex(&p("codex"), since(), show, None)),
         "adapters.gemini" => sessions(adapters::gemini(&p("gemini"), since(), show)),
         "adapters.opencode" => sessions(adapters::opencode(&p("opencode.db"), since(), show)),
-        "adapters.box_metrics" => Value::Array(adapters::box_metrics(&p("boxes.jsonl"), since())),
         "status.collect" => {
             let running: Option<BTreeSet<String>> =
                 a["running"].as_array().map(|r| r.iter().map(|x| x.as_str().unwrap().into()).collect());
@@ -195,7 +194,7 @@ fn call(root: &Path, f: &str, a: &Value) -> Value {
 /// Order-free where the recorded order came from the folder listing.
 fn expected(f: &str, out: &Value) -> Value {
     let out = as_kept(out, "");
-    if f.starts_with("adapters.") && f != "adapters.box_metrics" { sorted(out) } else { out }
+    if f.starts_with("adapters.") { sorted(out) } else { out }
 }
 
 fn strings(data: &Value) -> Vec<String> {

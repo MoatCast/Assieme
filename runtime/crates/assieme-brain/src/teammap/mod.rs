@@ -1213,13 +1213,6 @@ impl Brain {
                 settings::check(key, value)?;
                 activity::change_practice(sub, value == true, &self.rt, None, None)?;
             }
-            Some(("pause_rules", rule)) => {
-                settings::check(key, value)?;
-                if value == true {
-                    crate::ladder::pauserules::turn_on(&quiet::state_dir(), rule).map_err(BrainError::new)?;
-                }
-                settings::set_value(key, value, None)?;
-            }
             _ => drop(settings::set_value(key, value, None)?),
         }
         Ok(settings::load(None))

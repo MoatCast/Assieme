@@ -5,9 +5,7 @@ use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop, typed};
 use crate::util::lock;
-use crate::{
-    actions, activity, bridge, bringover, connect, live, machine, menubar, newteam, preview, quiet, remote, review,
-};
+use crate::{actions, activity, bridge, bringover, connect, live, menubar, newteam, preview, quiet, remote, review};
 use crate::{schedule, scripts, serve, settings, setup, status, tasks, team, teammap};
 use serde::Deserialize;
 use serde_json::json;
@@ -306,12 +304,6 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let changer = brain.clone();
     let (b, w) = (brain, watching.clone());
     steps.step("brain", Box::new(move || drop(b.tick(None, (!w()).then_some(&live::notify as &Notify)))));
-    steps.step(
-        "machine",
-        Box::new(|| {
-            let _ = machine::tick(status::now_utc(), None);
-        }),
-    );
     // The intelligence ladder gets its own loop: its log reads and tree hashes never delay
     // notifications or the steps below.
     let shadow = shadow::Runner::with_nudges(Thresholds::default(), gate, outbox);

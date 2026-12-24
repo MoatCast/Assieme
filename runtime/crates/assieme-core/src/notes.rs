@@ -61,9 +61,9 @@ fn can_take_note(st: &State, t: &Terminal) -> bool {
     t.is_live() && t.reported && !blocked(t) && st.check_reach(t).is_ok()
 }
 
-/// `t7 reviewer`: address, then name or template.
+/// `t7 reviewer`: address, then name.
 pub fn who(t: &Terminal) -> String {
-    match t.name.as_ref().or(t.template.as_ref()) {
+    match &t.name {
         Some(name) => format!("{} {name}", t.address),
         None => t.address.clone(),
     }
@@ -108,7 +108,7 @@ fn note(t: &Terminal, address: &str, last: &[String]) -> String {
         };
         (format!("exited ({how})"), "Read")
     };
-    let name = t.name.as_ref().or(t.template.as_ref()).map(|n| format!(" {n}")).unwrap_or_default();
+    let name = t.name.as_ref().map(|n| format!(" {n}")).unwrap_or_default();
     let gap = match last.is_empty() {
         true => ". ".to_string(),
         false => format!(". Last lines:\n{}\n", last.join("\n")),
@@ -160,8 +160,8 @@ impl Core {
 
     /// Text from the agent `from` (a caller address) to the agent `to`, wrapped in
     /// a tag that says who sent it. As is when either isn't an agent: a person,
-    /// a shell, a dialog. `reach`: also say how to answer (a worker's first message).
-    pub fn tagged(&self, from: Option<&str>, to: u32, text: &str, reach: bool) -> String {
+    /// a shell, a dialog.
+    pub fn tagged(&self, from: Option<&str>, to: u32, text: &str) -> String {
         // `notes = false`: nothing asm adds on its own, tags included.
         if !self.notes_on() {
             return text.to_string();
@@ -177,9 +177,6 @@ impl Core {
             return format!("<asm from=\"{afar}\">{said}</asm>");
         }
         match sender.filter(|s| s.reported && target.is_some_and(|t| t.reported)) {
-            Some(s) if reach => {
-                format!("<asm from=\"{}\" reach=\"asm send {} when done or stuck\">{said}</asm>", who(s), s.address)
-            }
             Some(s) => format!("<asm from=\"{}\">{said}</asm>", who(s)),
             None => text.to_string(),
         }
@@ -429,24 +426,15 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_parent_without_a_program_takes_no_note_until_it_has_one() {
+    fn a_parent_whose_holder_is_not_linked_takes_no_note() {
         let mut st = State::default();
-        let id = st.reg.create(NewTerminal { argv: vec!["x".into()], keep: true, ..Default::default() }, 0).unwrap();
+        let id = st.reg.create(NewTerminal { argv: vec!["x".into()], ..Default::default() }, 0).unwrap();
         let mut takes = |change: &dyn Fn(&mut Terminal)| {
             change(st.reg.terminals.get_mut(&id).unwrap());
             can_take_note(&st, &st.reg.terminals[&id])
         };
-        assert!(takes(&|t| (t.reported, t.pid) = (true, Some(42))));
-        for reason in ["signaled", "spawn_pending"] {
-            let took = takes(&|t| (t.pid, t.reason) = (None, Some(reason.into())));
-            assert!(!took, "{reason}: typing would fail, and the delivery loop would retry at once");
-        }
-        // a fresh shell, as recovery leaves it
-        assert!(!takes(&|t| (t.pid, t.reason, t.reported) = (Some(43), None, false)));
-        assert!(takes(&|t| t.reported = true), "its new program reported");
-        assert!(
-            !takes(&|t| t.holder = Some("away".into())),
-            "its holder is not linked: the loop would retry at once too"
-        );
+        assert!(!takes(&|t| t.pid = Some(42)), "it has not reported yet");
+        assert!(takes(&|t| t.reported = true));
+        assert!(!takes(&|t| t.holder = Some("away".into())), "typing would fail, and the loop would retry at once");
     }
 }

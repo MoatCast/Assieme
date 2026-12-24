@@ -420,10 +420,9 @@ impl Menubar {
                 };
                 if p["paused_by_fix"] == true {
                     // it usually reads idle after Esc
-                    let body = match (self::text(f, "why"), self::text(f, "reason")) {
-                        ("", "" | "nudge") => "Assieme’s fix didn’t work. Give it a hint.".to_string(),
-                        ("", _) => text.to_string(), // a pause rule: no fix was tried
-                        (why, _) => {
+                    let body = match self::text(f, "why") {
+                        "" => "Assieme’s fix didn’t work. Give it a hint.".to_string(),
+                        why => {
                             format!("Assieme’s fix didn’t work: {}. Give it a hint.", why.trim_end_matches('.'))
                         }
                     };
@@ -1545,18 +1544,12 @@ mod tests {
         };
         let why = "test_retry_backoff still fails.";
         assert_eq!(
-            body(json!({"text": "No progress.", "reason": "nudge", "why": why})),
+            body(json!({"text": "No progress.", "why": why})),
             (json!("Assieme’s fix didn’t work: test_retry_backoff still fails. Give it a hint."), json!(why))
         );
         assert_eq!(
-            body(json!({"text": "No progress.", "reason": "nudge"})),
+            body(json!({"text": "No progress."})),
             (json!("Assieme’s fix didn’t work. Give it a hint."), json!("No progress."))
-        );
-        let rule = "Used 2M tokens over its last 20 steps.";
-        assert_eq!(
-            body(json!({"text": rule, "reason": "high_tokens"})),
-            (json!(rule), json!(rule)),
-            "no fix was tried"
         );
     }
 

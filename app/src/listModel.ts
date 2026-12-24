@@ -92,8 +92,6 @@ export function stateWord(p: Pane, helping: boolean, review: boolean): string {
 /** `review`: commits waiting for the person's review; that work stays under Done (decision D2). */
 function needsLine(p: Pane, review: boolean): string | null {
   if (p.fix?.budget) return p.fix.budget === "*" ? "Paused at the team’s limit" : p.fix.limit ? `Paused at its ${tokens(p.fix.limit)} limit` : "Paused at its daily limit";
-  if (p.fix?.pause?.reason === "high_tokens") return "Paused: high token use";
-  if (p.fix?.pause?.reason === "keeps_acting") return "Paused: it can’t fix a failure";
   if (p.paused_by_fix || p.fix?.pause) return "Paused: Assieme’s fix didn’t work";
   if (p.state === "asking") return p.fix ? `Asking: ${lowerFirst(short(p.fix.text))}` : "Asking you";
   if (p.state === "stuck") return plain(p.fix?.text || p.detail || "Seems stuck");

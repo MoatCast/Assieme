@@ -255,14 +255,6 @@ impl Core {
 
     pub fn status_changed(&self, st: &mut State, id: u32, change: crate::status::Change) {
         let t = st.reg.terminals.get_mut(&id).expect("reported terminal");
-        let first_task_finished = t.first_task_turn.is_some_and(|turn| {
-            t.turn > turn
-                || (change.root_report
-                    && t.status.as_ref().is_some_and(|s| matches!(s.state.as_str(), "done" | "blocked" | "error")))
-        });
-        if first_task_finished {
-            t.first_task_turn = None;
-        }
         if !crate::status::mid_turn(t) {
             st.messages.remove(&id);
         }
@@ -279,7 +271,7 @@ impl Core {
             let state = status.map(|s| s.state);
             self.emit(st, "turn", id, serde_json::json!({"turn": turn, "state": state}));
         }
-        if (change.turn_ended || change.stuck || first_task_finished) && st.reg.terminals[&id].is_live() {
+        if (change.turn_ended || change.stuck) && st.reg.terminals[&id].is_live() {
             self.news(st, id);
         }
     }

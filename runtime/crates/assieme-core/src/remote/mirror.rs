@@ -67,7 +67,6 @@ pub(super) fn mirror_events(core: &Core, m: &Machine, line: &Line, payload: &[u8
             Some("event") => mirror_event(core, m, msg["params"].clone()),
             Some("missed") => {
                 mirror_replace(core, m, msg["params"]["terminals"].as_array().cloned().unwrap_or_default());
-                core.documents_missed(&mut core.lock());
             }
             _ => {}
         }
@@ -80,16 +79,9 @@ pub(super) fn mirror_event(core: &Core, m: &Machine, p: Value) {
     let p = localize_in(core, &st, &name, &[], p);
     let (kind, address, data) =
         (p["type"].as_str().unwrap_or_default(), p["terminal"].as_str().unwrap_or_default(), p["data"].clone());
-    if kind == "doc" {
-        // Only this machine, not docs it in turn watches on a third core.
-        if p.get("machine").is_none() {
-            core.doc_event(&mut st, data, Some(&name));
-        }
-        return;
-    }
     let mirror = st.mirrors.entry(m.id.clone()).or_default();
     let (record, was) = match kind {
-        "created" | "restarted" => {
+        "created" => {
             mirror.insert(address.into(), data.clone());
             (data.clone(), None)
         }
@@ -111,11 +103,8 @@ pub(super) fn mirror_event(core: &Core, m: &Machine, p: Value) {
 fn apply(record: &mut Value, kind: &str, data: &Value) {
     let set = |record: &mut Value, keys: &[&str]| keys.iter().for_each(|k| record[*k] = data[*k].clone());
     match kind {
-        "finished" | "lost" => {
-            record["state"] = if kind == "lost" { "live" } else { "finished" }.into();
-            if kind == "lost" {
-                record["pid"] = Value::Null;
-            }
+        "finished" => {
+            record["state"] = "finished".into();
             set(record, &["reason", "exit_code", "signal", "finished_ms"]);
             record.as_object_mut().map(|r| r.remove("foreground"));
         }
@@ -123,7 +112,6 @@ fn apply(record: &mut Value, kind: &str, data: &Value) {
         "turn" => set(record, &["turn"]),
         "title" => set(record, &["title"]),
         "labels" => set(record, &["labels"]),
-        "keep" => set(record, &["keep"]),
         "size" => set(record, &["cols", "rows"]),
         "foreground" => record["foreground"] = data.clone(),
         _ => {}

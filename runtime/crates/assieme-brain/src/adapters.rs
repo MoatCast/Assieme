@@ -242,32 +242,9 @@ pub(crate) fn joined(content: Option<&Value>, sep: &str) -> Read<String> {
     }
 }
 
-/// F10: where a metrics source writes, one row per reading.
-pub fn box_path() -> PathBuf {
-    crate::quiet::state_dir().join("boxes.jsonl")
-}
-
 /// `rules::home` as a path.
 pub(crate) fn home() -> PathBuf {
     PathBuf::from(crate::rules::home())
-}
-
-/// `{"ts", "box", "cpu", "rate", "usd_per_hour"}` rows since then; `"box": "local"` is the baseline. `ts` is
-/// returned as a number of seconds since 1970, `box` as text.
-pub fn box_metrics(path: &Path, since: Timestamp) -> Vec<Value> {
-    let Ok(rows) = try_rows(path) else { return vec![] };
-    let mut out = vec![];
-    for mut r in rows {
-        let Some(ts) = r.get("ts").and_then(parse_ts) else { continue };
-        if ts < since || !r.get("box").is_some_and(util::is_set) {
-            continue;
-        }
-        let name = as_text(&r["box"]);
-        r.insert("ts".into(), seconds(ts).into());
-        r.insert("box".into(), name.into());
-        out.push(Value::Object(r));
-    }
-    out
 }
 
 /// `(a - b).total_seconds()`.

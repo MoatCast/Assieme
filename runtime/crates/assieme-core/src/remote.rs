@@ -425,10 +425,6 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
                     None if message["id"] == mirror_call => {
                         lock(&line.mirror).1 = message["result"]["channel"].as_u64().map(|c| c as u32);
                         mirror_replace(core, m, message["result"]["terminals"].as_array().cloned().unwrap_or_default());
-                        if message["result"]["channel"].is_u64() {
-                            // Docs are not in terminal snapshots: readers must refetch after a gap.
-                            core.documents_missed(&mut core.lock());
-                        }
                     }
                     None => line.take_reply(message),
                     Some("$/cancelRequest") => {

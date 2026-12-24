@@ -17,7 +17,7 @@ const mins = (s: number | null) => (s === null || s < 60 ? "" : `${Math.round(s 
 /** The card of an agent that needs the person, or that Assieme is helping: a question, a limit, a pause, a stuck agent
  *  or several stopped by one cause. `place`: in the agent's own panel, or on Team overview, where the label names it.
  *  null when it needs no card. */
-export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, onTerminal, onChanged, onSent, onActed, onHinted, onNote, onOpenFixes, keys, faded }: {
+export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, onTerminal, onChanged, onSent, onActed, onHinted, onNote, keys, faded }: {
   team: string; pane: Pane; panes: Pane[];
   /** The task it works on, for a question no Board card waits for. */
   doing?: string | null;
@@ -32,8 +32,6 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
   onSent: (label: string, held?: HeldAnswer) => void; onHinted: (h: Sent) => void; onNote: (text: string) => void;
   /** Another of its buttons went through ("Keep paused", "Don't allow", "Resume"). */
   onActed?: (b: PaneButton) => void;
-  /** Settings › Fixes, for "Change this rule"; left out where there are no settings. */
-  onOpenFixes?: () => void;
   /** Digits answer; false while another question owns them. */
   keys?: boolean;
   /** Typing goes to the terminal: the answers' numbers are dimmed. */
@@ -58,7 +56,7 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
   if (pause)
     return (
       <QuestionCard testId="card" tone="needs" badge={<AssiemeBadge />} label={place === "team" ? `${code(role)} was ${lowerFirst(pausedBy(pause))}` : pausedBy(pause)} end={end} question={fix.text}
-        actions={buttons(onOpenFixes && pause.reason && pause.reason !== "nudge" && <TextAction onClick={onOpenFixes}>Change this rule</TextAction>)}>
+        actions={buttons()}>
         {fix.detail && <p className="card-sub">{withCode(fix.detail)}</p>}
       </QuestionCard>
     );
@@ -141,12 +139,8 @@ function Return({ cut: { team, cause }, agent: { role, problem }, end, onChanged
   );
 }
 
-const RULES = { high_tokens: "high token use", keeps_acting: "it kept working after a failure it can’t fix" } as const;
-/** The pause card's label: Assieme's own pause after a suggestion, or what the rule that paused it saw (Paper "pause card"). */
-const pausedBy = (p: { at: string; reason?: string }) => {
-  const rule = RULES[p.reason as keyof typeof RULES];
-  return rule ? `Paused at ${p.at}: ${rule}` : `Paused by Assieme at ${p.at}: no progress after a suggestion`;
-};
+/** The pause card's label (Paper "pause card"). */
+const pausedBy = (p: { at: string }) => `Paused by Assieme at ${p.at}: no progress after a suggestion`;
 
 /** "HH:MM" minus some minutes. */
 function before(at: string, minutes: number) {

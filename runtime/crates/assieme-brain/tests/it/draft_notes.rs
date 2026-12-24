@@ -256,7 +256,7 @@ fn a_round_does_not_wait_for_the_agents_next_turn() {
 /// `planner` paused at a daily limit (`budgets.json`), or after a fix (`fixes.json`).
 fn pause(name: &str) {
     let agent = json!({"at": quiet::stamp(Timestamp::now()), "of": "n1", "address": "t7", "stopped": true, "notes": [],
-                       "measured": {}, "reason": "nudge"});
+                       "measured": {}});
     let state = match name {
         "fixes.json" => json!({"paused": {"shop/planner": agent}}),
         _ => json!({"shop": {"limits": {"*": 1}, "paused": {"*": {"at": agent["at"],

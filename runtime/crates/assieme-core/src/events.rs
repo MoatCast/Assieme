@@ -121,23 +121,10 @@ impl Core {
     /// One fact change about the terminal at `address` to every subscriber it
     /// concerns: `record` is it now (or as it was, when removed), `was` before.
     pub fn deliver(&self, st: &mut State, kind: &str, address: &str, data: Value, record: &Value, was: Option<&Value>) {
-        let params = json!({"type": kind, "terminal": address, "data": data});
-        self.deliver_event(st, params, record, was);
-    }
-
-    /// Documents concern only unfiltered subscribers, never a terminal selection.
-    pub fn doc_event(&self, st: &mut State, data: Value, machine: Option<&str>) {
-        let mut params = json!({"type": "doc", "data": data});
-        if let Some(machine) = machine {
-            params["machine"] = machine.into();
-        }
-        self.deliver_event(st, params, &Value::Null, None);
-    }
-
-    fn deliver_event(&self, st: &mut State, mut params: Value, record: &Value, was: Option<&Value>) {
+        let mut params = json!({"type": kind, "terminal": address, "data": data});
         st.events.seq += 1;
         params["seq"] = st.events.seq.into();
-        let afar = params["machine"].is_string() || params["terminal"].as_str().is_some_and(|a| a.contains('/'));
+        let afar = address.contains('/');
         let plain = notification("event", params.clone());
         let with_record = || {
             let mut params = params.clone();
@@ -174,38 +161,6 @@ impl Core {
         });
         st.events.subs = subs;
         self.changed.notify_waiters();
-    }
-
-    /// A machine lost changes: document readers must refetch, with our sequence,
-    /// not the remote stream's. Terminal mirrors have already been refreshed.
-    pub fn documents_missed(&self, st: &mut State) {
-        let mut subs = std::mem::take(&mut st.events.subs);
-        subs.retain(|sub| {
-            if !sub.filter.matches(&Value::Null) || sub.filter.here_only {
-                return true;
-            }
-            let line = notification("missed", self.snapshot(st, &sub.filter));
-            match &sub.sink {
-                Sink::Framed { conn, channel } => {
-                    conn.with(|out| {
-                        if !out.data_lines(*channel, line.as_bytes()) {
-                            out.data(*channel, line.as_bytes());
-                        }
-                    });
-                    true
-                }
-                Sink::Plain { tx, behind } => match tx.try_send(line) {
-                    Ok(()) => true,
-                    Err(mpsc::error::TrySendError::Full(_)) => {
-                        behind.store(true, Ordering::SeqCst);
-                        true
-                    }
-                    Err(mpsc::error::TrySendError::Closed(_)) => false,
-                },
-                Sink::Waiter(_) => true,
-            }
-        });
-        st.events.subs = subs;
     }
 
     /// The line a plain subscriber that fell behind gets instead of its backlog.

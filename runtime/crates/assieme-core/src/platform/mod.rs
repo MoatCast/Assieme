@@ -130,51 +130,6 @@ pub fn core_executable(exe: &std::path::Path) -> std::path::PathBuf {
     exe.to_path_buf()
 }
 
-/// `argv`, but unable to run the `denied` programs, however they are called.
-/// The kernel enforces it, so naming a program in text is fine and running it
-/// through a script, a shell or an absolute path is not. Reading it is denied too:
-/// `sh launcher` only reads a script, and `cp` is how a renamed copy gets made.
-/// shortcut: macOS only. A copy made beforehand still runs, and `python -m x` names no
-/// file of ours. macOS refuses a sandbox inside a sandbox, so an agent that applies its
-/// own (Codex by default, Claude Code with its sandbox on) can't run its commands here.
-#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-pub fn deny_programs(
-    denied: &[String],
-    env: &std::collections::BTreeMap<String, String>,
-    argv: Vec<String>,
-) -> Result<Vec<String>, crate::rpc::RpcError> {
-    use crate::rpc::RpcError;
-    #[cfg(target_os = "macos")]
-    {
-        let mut rules = vec!["(version 1)".to_string(), "(allow default)".to_string()];
-        for name in denied {
-            if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || "._+-/".contains(c)) {
-                return Err(RpcError::invalid_params(format!("{name:?} is not a program name")));
-            }
-            let base = name.rsplit('/').next().unwrap_or(name);
-            rules.push(format!(
-                "(deny process-exec file-read-data (regex #\"/{}$\"))",
-                base.replace('.', "\\.").replace('+', "\\+")
-            ));
-            // The kernel sees where a link leads, so a link's target is denied too.
-            let path = env.get("PATH").cloned().or_else(|| std::env::var("PATH").ok()).unwrap_or_default();
-            let found = std::env::split_paths(&path).map(|dir| dir.join(name)).chain([std::path::PathBuf::from(name)]);
-            let mut targets: Vec<_> = found.filter_map(|p| p.canonicalize().ok()).collect();
-            targets.sort();
-            targets.dedup();
-            for target in targets {
-                let target = target.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
-                rules.push(format!("(deny process-exec file-read-data (literal \"{target}\"))"));
-            }
-        }
-        let mut wrapped = vec!["/usr/bin/sandbox-exec".to_string(), "-p".to_string(), rules.join("")];
-        wrapped.extend(argv);
-        Ok(wrapped)
-    }
-    #[cfg(not(target_os = "macos"))]
-    Err(RpcError::new("unavailable", "deny_programs needs macOS", "start it without deny_programs"))
-}
-
 /// macOS cores leave the app's process coalition; holders inherit the core's.
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub fn spawn_core_job(cmd: &mut std::process::Command, log: &std::path::Path) -> bool {

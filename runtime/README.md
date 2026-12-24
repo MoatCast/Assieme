@@ -37,9 +37,8 @@ cd runtime && ZIG=$PWD/scripts/zig-stub.sh cargo check --all-targets
 |---|---|---|
 | Delivery control | `terminal.send` with `deliver: "next_turn"`, reported by `delivery` events | Works; tested with a fake agent, not a real one |
 | Pushed status | `terminal.status.set` with a `source` | Works; tested with a fake agent |
-| Permission by intent (A6) | `terminal.run` with `deny_programs` | macOS only; breaks agents that apply their own sandbox. See the spec |
 
-Docs: [commands](docs/commands.md), [machines](docs/machines.md), [templates](docs/templates.md),
+Docs: [commands](docs/commands.md), [machines](docs/machines.md),
 [security](docs/security.md), [API](schema/README.md).
 
 ## Upstream

@@ -41,14 +41,8 @@ struct Edge {
 }
 
 /// Sessions -> per-agent totals, the wake graph, refusals and flags. now/hours describe the window; with them,
-/// edges also get hourly rates and a last-hour count. `boxes` and `machine` are the F10 metrics and F6 samples.
-pub fn aggregate(
-    sessions: &[Session],
-    now: Option<Timestamp>,
-    hours: Option<f64>,
-    boxes: &[Value],
-    machine: &[Value],
-) -> Value {
+/// edges also get hourly rates and a last-hour count.
+pub fn aggregate(sessions: &[Session], now: Option<Timestamp>, hours: Option<f64>) -> Value {
     use crate::detect::slot;
     let mut agents: Vec<(&str, Totals)> = vec![];
     let mut edges: Vec<((&str, &str), Edge)> = vec![];
@@ -143,7 +137,7 @@ pub fn aggregate(
                "share": share, "text": text})
         })
         .collect();
-    let mut found = crate::detect::analyse(sessions, now, boxes, machine);
+    let mut found = crate::detect::analyse(sessions, now);
     for (name, a) in agents.iter_mut() {
         a.found = found["agents"][*name].as_object().cloned().unwrap_or_default();
     }
@@ -179,7 +173,7 @@ mod tests {
         let mut all =
             crate::adapters::claude_code(&d.path().join("claude"), since, false, Some(&rules), None, &[], None);
         all.extend(crate::adapters::codex(&d.path().join("codex"), since, false, None));
-        aggregate(&all, None, None, &[], &[])
+        aggregate(&all, None, None)
     }
 
     /// A Claude Code log: per turn its sender ("" is the person) and, per call, the tools it used.

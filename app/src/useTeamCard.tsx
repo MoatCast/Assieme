@@ -19,7 +19,7 @@ type Stop = { role: string; row: Row; pane?: Pane; gone?: CutOffAgent; held?: bo
 const shares = (a: Pane, b: Pane, panes: Pane[]) =>
   (a.fix?.budget === "*" && b.fix?.budget === "*") || groupOf(panes, a).some((p) => p.role === b.role);
 
-export function useTeamCard({ team, map, model, cut, watchOnly, answers, onAnswer, onMessage, onChanged, onFailed, onOpenFixes }: {
+export function useTeamCard({ team, map, model, cut, watchOnly, answers, onAnswer, onMessage, onChanged, onFailed }: {
   team: string; map: TeamMap; model: ListModel; cut?: CutOffTeam;
   /** Assieme only watches the team: its agents are answered in their own terminals. */
   watchOnly: boolean;
@@ -28,7 +28,6 @@ export function useTeamCard({ team, map, model, cut, watchOnly, answers, onAnswe
   onMessage: (role: string) => void; onChanged: () => void;
   /** What went wrong, or "" once an action worked. */
   onFailed: (text: string) => void;
-  onOpenFixes: () => void;
 }): { card: ReactNode; notice: ReactNode } {
   const [shown, setShown] = useState("");
   const [openedAt] = useState(Date.now);
@@ -117,7 +116,7 @@ export function useTeamCard({ team, map, model, cut, watchOnly, answers, onAnswe
       <div className="overview-card" ref={box}>
         {gone && cut ? <ReturnCard cut={cut} agent={gone} end={end} onChanged={onChanged} onNote={onFailed} />
           : own ? <NeedsCard team={team} pane={pane} panes={map.panes} doing={work?.of === showing ? work.task : null} place="team" end={end} keys={!settling}
-              fixes={map.done.filter((r) => r.agent === role && r.day === dayKey())} onTerminal={reply} onChanged={onChanged} onNote={onFailed} onOpenFixes={onOpenFixes}
+              fixes={map.done.filter((r) => r.agent === role && r.day === dayKey())} onTerminal={reply} onChanged={onChanged} onNote={onFailed}
               onSent={(label, held) => answered(label, held)} onActed={(b) => answered(null, null, b.kind === "keep")}
               onHinted={(h) => (h.waiting ? reply() : answered(null))} />
           : <QuestionCard testId="card" tone="needs" label={`\`${role}\` needs you`} end={end}

@@ -1,8 +1,8 @@
 //! Ladder nudges (row C, step 4): what the gate hook hands an agent at its next tool call when a fixed rule saw it
 //! loop or keep hitting a blocker. The text lives only in memory and in Activity; the logs hold no text.
 use super::blockers::Blocker;
+use super::blockers::blocker_of;
 use super::events::{self, CallText};
-use super::ticket::blocker_of;
 use crate::prelude::*;
 use crate::util::lock;
 use regex::Regex;
@@ -92,7 +92,7 @@ fn name_of(c: &CallText) -> (String, bool) {
     if c.command.trim().is_empty() { (clean(&c.tool, COMMAND_MAX), false) } else { (normalise(&c.command), true) }
 }
 
-/// The evidence for `detector`'s alarm at `at`, from the turn's calls up to it (as `ticket::build` reads them).
+/// The evidence for `detector`'s alarm at `at`, from the turn's calls up to it.
 pub fn evidence(rows: &[Map<String, Value>], source: &str, detector: &str, at: Timestamp) -> Evidence {
     let steps = super::window::steps(rows);
     let started = steps.iter().rev().find(|s| s.asked().is_some() && s.at.is_some_and(|t| t <= at)).and_then(|s| s.at);
@@ -268,14 +268,12 @@ pub fn load_stages(dir: &Path) -> Value {
     if !v.is_object() {
         v = serde_json::json!({});
     }
-    for (key, kinds) in [("nudges", &KINDS[..]), ("pause_rules", &["high_tokens", "keeps_acting"][..])] {
-        if !v[key].is_object() {
-            v[key] = serde_json::json!({});
-        }
-        for k in kinds {
-            if serde_json::from_value::<Stage>(v[key][*k].clone()).is_err() {
-                v[key][*k] = serde_json::json!(Stage::Shadow);
-            }
+    if !v["nudges"].is_object() {
+        v["nudges"] = serde_json::json!({});
+    }
+    for k in KINDS {
+        if serde_json::from_value::<Stage>(v["nudges"][k].clone()).is_err() {
+            v["nudges"][k] = serde_json::json!(Stage::Shadow);
         }
     }
     if serde_json::from_value::<Stage>(v["attention"].clone()).is_err() {
@@ -373,12 +371,6 @@ pub enum Act {
         session: String,
         id: String,
         detector: String,
-    },
-    Pause {
-        agent: PathBuf,
-        session: String,
-        rule: crate::fixes::Reason,
-        measured: Value,
     },
 }
 
@@ -497,12 +489,6 @@ pub fn log_path(dir: &Path) -> PathBuf {
 impl Tracker {
     pub fn new(gate: crate::gate::Gate, outbox: Arc<Outbox>) -> Tracker {
         Tracker { gate, outbox, cases: vec![], last: BTreeMap::new() }
-    }
-
-    /// The Assieme team and role of the agent whose gate hook ran with `session`; none for an agent found outside
-    /// Assieme.
-    pub fn team_of(&self, session: &str) -> Option<(String, String)> {
-        self.outbox.team_of(&self.gate.terminal_of(session)?)
     }
 
     /// Why an alarm may not nudge, checked before any arm is drawn; None when it may.
@@ -838,8 +824,7 @@ fn harm_stop(dir: &Path, now: Timestamp) -> Vec<&'static str> {
             if t.1 >= HARM_MIN && h.1 >= HARM_MIN {
                 let p = super::certify::fisher_less(t.0, t.1, h.0, h.1);
                 if p <= 0.05 {
-                    let block = counts(&rows, kind, "template", &["live"]).1 + counts(&rows, kind, "none", &["live"]).1;
-                    super::drift::back_to_shadow(dir, &rule, block, t.1, t.1 - t.0, p, now);
+                    super::drift::back_to_shadow(dir, kind, t.1, t.1 - t.0, p, now);
                     stopped.push(kind);
                 }
             }

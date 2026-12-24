@@ -41,15 +41,6 @@ static REFUSAL_RE: LazyLock<Regex> = LazyLock::new(|| {
 impl Blocker {
     pub const ALL: [Blocker; 4] = [Blocker::Permission, Blocker::Credential, Blocker::Network, Blocker::MissingTool];
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Blocker::Permission => "permission",
-            Blocker::Credential => "credential",
-            Blocker::Network => "network",
-            Blocker::MissingTool => "missing_tool",
-        }
-    }
-
     /// The `counting::DETECTORS` name.
     pub fn detector(self) -> &'static str {
         match self {
@@ -60,8 +51,7 @@ impl Blocker {
         }
     }
 
-    /// What a nudge tells the agent: the person's part, and what the agent must not do instead. `needs` speaks to the
-    /// person.
+    /// What a nudge tells the agent: the person's part, and what the agent must not do instead.
     pub fn agent_need(self) -> &'static str {
         match self {
             Blocker::Permission => "The person must allow this command; do not try to get around the refusal.",
@@ -74,39 +64,11 @@ impl Blocker {
             Blocker::MissingTool => "The person must install the tool or name another; do not install it yourself.",
         }
     }
+}
 
-    /// How the pause card names it: "… failed: no network access."
-    pub fn class(self) -> &'static str {
-        match self {
-            Blocker::Permission => "no permission to run it",
-            Blocker::Credential => "a sign-in or credential is missing",
-            Blocker::Network => "no network access",
-            Blocker::MissingTool => "a tool is missing",
-        }
-    }
-
-    /// When a hint can help: "Give it a hint once the network is back".
-    pub fn once(self) -> &'static str {
-        match self {
-            Blocker::Permission => "once you have allowed the command",
-            Blocker::Credential => "once you have signed in",
-            Blocker::Network => "once the network is back",
-            Blocker::MissingTool => "once the tool is installed",
-        }
-    }
-
-    pub fn of_name(name: &str) -> Option<Blocker> {
-        Blocker::ALL.into_iter().find(|b| b.name() == name)
-    }
-
-    pub fn needs(self) -> &'static str {
-        match self {
-            Blocker::Permission => "Allow this command, or run it yourself and tell the agent the result.",
-            Blocker::Credential => "Sign in or provide the credential the command needs.",
-            Blocker::Network => "Check that the service is running and reachable from this Mac.",
-            Blocker::MissingTool => "Install the missing tool, or tell the agent which one to use instead.",
-        }
-    }
+/// "blocked_<class>" names a class.
+pub fn blocker_of(detector: &str) -> Option<Blocker> {
+    Blocker::ALL.into_iter().find(|b| b.detector() == detector)
 }
 
 /// The class of a call's output, checked in the order of the enum. A refusal (`REFUSAL_RE`,
@@ -207,12 +169,5 @@ mod tests {
     #[test]
     fn permission_wins_over_credential() {
         assert_eq!(classify(true, "403 Forbidden: permission denied"), Some(Blocker::Permission));
-    }
-
-    #[test]
-    fn the_needs_sentences_avoid_vague_words() {
-        for b in Blocker::ALL {
-            assert!(!b.needs().to_lowercase().contains("thing"));
-        }
     }
 }

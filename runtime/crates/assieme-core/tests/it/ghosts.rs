@@ -200,16 +200,16 @@ impl Drop for Survivors {
 }
 
 #[test]
-fn kept_recovery_does_not_sweep_after_a_normal_stop() {
+fn the_next_start_does_not_sweep_after_a_normal_stop() {
     let s = Session::new();
     let script = format!("{} sleep 300", stubborn(&s, "detached", true));
-    s.json(&["run", "--bg", "--keep", "sh", "-c", &script]);
+    run(&s, &script);
     let survivors = Survivors(started(&s, &["detached"]));
     s.json(&["server", "stop"]);
     assert!(survivors.0.iter().all(|p| running(*p)), "stop killed a detached program");
     s.json(&["server", "status"]);
     s.json(&["server", "restart"]);
-    assert!(survivors.0.iter().all(|p| running(*p)), "recovery killed a detached program");
+    assert!(survivors.0.iter().all(|p| running(*p)), "the next start killed a detached program");
 }
 
 /// "Stop agents and quit": Codex runs each command in a session of its own, so a normal stop spares it.
@@ -265,18 +265,20 @@ fn closing_detached_terminals_releases_the_holders_pty_masters() {
 }
 
 #[test]
-fn a_replacement_whose_holder_was_lost_is_recovered_and_cleaned_up() {
+fn a_program_whose_holder_was_lost_before_it_reported_is_cleaned_up() {
     let s = Session::new();
-    let t = s.json(&["run", "--bg", "--keep", "sleep", "300"])["address"].as_str().unwrap().to_string();
+    let t = run(&s, "sleep 300");
     s.json(&["server", "stop"]);
-    // What a crash leaves: a holder had claimed the replacement program but
+    // What a crash leaves: a holder had claimed the program but
     // never reported it started, and something it launched is still running.
     let path = s.root.join("state/assieme-core/test/terminals.json");
     let mut reg: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let token = format!("0-replacement-{}", std::process::id());
     let rec = reg["terminals"].as_object_mut().unwrap().values_mut().next().unwrap();
     rec["pid"] = serde_json::Value::Null;
-    rec["reason"] = "server_stop".into();
+    rec["state"] = "live".into();
+    rec["reason"] = serde_json::Value::Null;
+    rec["finished_ms"] = serde_json::Value::Null;
     rec["holder"] = "a-holder-that-is-gone".into();
     rec["scope"] = token.clone().into();
     std::fs::write(&path, serde_json::to_vec(&reg).unwrap()).unwrap();
@@ -289,7 +291,8 @@ fn a_replacement_whose_holder_was_lost_is_recovered_and_cleaned_up() {
     let left = started(&s, &["left"]);
     s.json(&["server", "status"]);
     gone(&left);
-    wait_until("the kept terminal got a new shell", || get(&s, &t)["pid"].is_number());
+    let r = get(&s, &t);
+    assert_eq!((r["state"].as_str(), r["reason"].as_str()), (Some("finished"), Some("stopped_by_restart")), "{r}");
 }
 
 #[test]

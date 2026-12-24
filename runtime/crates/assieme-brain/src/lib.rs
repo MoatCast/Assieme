@@ -41,7 +41,6 @@ pub mod ladder;
 pub mod launch;
 pub mod limits;
 pub mod live;
-pub mod machine;
 pub mod mcpserver;
 pub mod mcptools;
 pub mod mcpwait;

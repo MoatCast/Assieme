@@ -3,7 +3,7 @@
 mod agent_path;
 mod agent_start;
 mod board;
-mod bridge_and_sampler;
+mod bridge;
 mod budget;
 mod budget_empty_panes;
 mod budget_midnight;

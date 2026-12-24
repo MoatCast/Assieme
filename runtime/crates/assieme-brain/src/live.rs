@@ -385,19 +385,14 @@ pub fn suggest(
             ));
         }
     }
-    let warnings = crate::status::warnings(agents, now);
+    let warnings = crate::detect::live_findings(agents, now);
     for w in &warnings {
-        // F6, F7: told once per agent, after any refusal loop; F10 is the owner's to fix
+        // F6, F7: told once per agent, after any refusal loop
         let agent = w["agent"].as_str().unwrap_or("");
         let what = w["what"].as_str().unwrap_or("").to_string();
         if let Some(message) = w["message"].as_str().filter(|m| !m.is_empty()) {
             let mut s = suggestion(what, agent, addr.get(agent), Some("tell"), message);
             s.insert("label".into(), w["label"].clone());
-            add(s);
-        } else if w["kind"] == "box" {
-            let mut s = suggestion(what, agent, None, None, "");
-            s.insert("hint".into(), w["fix"].clone());
-            s.insert("yours".into(), json!(true));
             add(s);
         }
     }
@@ -542,11 +537,7 @@ mod tests {
                 }
             }
             let dir = crate::quiet::state_dir();
-            let paths = [
-                (crate::adapters::box_path(), "boxes.jsonl"),
-                (crate::live::log_path(), "actions.jsonl"),
-                (crate::scripts::state_file(), "scripts-ok.json"),
-            ];
+            let paths = [(crate::live::log_path(), "actions.jsonl"), (crate::scripts::state_file(), "scripts-ok.json")];
             for (path, name) in paths {
                 assert_eq!(path, dir.join(name), "HOME {value:?}");
                 assert!(path.is_absolute(), "HOME {value:?}: {path:?}");

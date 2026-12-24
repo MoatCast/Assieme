@@ -14,7 +14,7 @@ Usage: asm <command> [options]
        asm               pick a terminal and attach (new… on top)
 
 Terminals
-  run <cmd|template> [task]   run it and wait like a shell (--bg: don't wait)
+  run <cmd>                   run it and wait like a shell (--bg: don't wait)
   ls                          list live terminals (--all: finished too)
   get <t>                     show one terminal
   attach [t]                  put this terminal on it (ctrl+\ detaches)
@@ -22,8 +22,6 @@ Terminals
   kill <t>                    end its program
   rm <t>                      remove a finished terminal
   label <t> k=v...            set labels
-  keep <t> [--off]            replace lost programs with a shell (also run --keep)
-                              signal death recovers too; streams end on loss, reattach
 
 Talk to programs
   send <t> <text>             paste text and press enter
@@ -41,10 +39,8 @@ No terminal
                               in, or replace exact text (--old X --new Y)
 
 More
-  templates                   list templates
   events                      follow changes live
   server start|stop|status|restart
-                              stop parks kept terminals; next core start gives them shells
   update --from <file>   swap in another build (terminals keep running)
   machine add|ls|login|update|rename|rm   other machines, over ssh or a command
                               (--via 'fly ssh console -a x --pty=false -C')
@@ -58,13 +54,12 @@ Options: --json (default when piped; run and read print text), -V --version,
 Per command: asm <command> --help
 Settings: ~/.config/assieme-core/config.toml. notes = false: asm types nothing
 on its own (no notes to parent agents, no <asm> tags on messages).
-shell = ["nu"] overrides the shell for new terminals and keep recovery.
+shell = ["nu"] overrides the shell for new terminals.
 
 Examples
   asm run --on vps "cd app && npm test"     like ssh, in a terminal that stays
   asm run --bg claude                       Claude Code in a new terminal
   asm attach t3                             take it over
-  asm run reviewer "review src/x.rs"        a template with a task
 
 Agent? Run: asm --skill
 ```
@@ -236,22 +231,6 @@ Options:
       --json               JSON output even in a terminal
       --timeout <TIMEOUT>  Seconds to watch for an effect (default 10)
   -h, --help               Print help
-```
-
-## asm keep
-
-```text
-Keep a live terminal after loss (--off disables)
-
-Usage: asm keep [OPTIONS] <TERMINAL>
-
-Arguments:
-  <TERMINAL>  The terminal: `t7`, a name, or `machine/t7`
-
-Options:
-      --json  JSON output even in a terminal
-      --off   Keep this live terminal after loss. Existing streams end with the loss reason; reattach after `restarted`
-  -h, --help  Print help
 ```
 
 ## asm keys
@@ -479,15 +458,14 @@ Options:
 ## asm run
 
 ```text
-Start a program, or a template by name with its task: asm run reviewer "review src/x.rs"
+Start a program: asm run --bg claude
 
 Usage: asm run [OPTIONS] [ARGV]...
 
 Arguments:
-  [ARGV]...  Program and arguments, or a template name and its task. With neither argv nor line: that machine's own shell
+  [ARGV]...  Program and arguments. With neither argv nor line: that machine's own shell
 
 Options:
-      --deny <PROGRAM>     A program it may not run, however it is called (repeatable; macOS)
       --json               JSON output even in a terminal
       --name <NAME>        Name, unique among live terminals: 1-32 of a-z 0-9 - _ 
       --cwd <CWD>          Working directory (default: where asm runs; through the API, the core's; with --on, that machine's home)
@@ -498,7 +476,6 @@ Options:
       --no-notify          Don't type notes about it into its parent
       --outlive-parent     Keep it running when its parent's program ends (by default it ends too)
       --rm                 Remove it right after it exits (once a waiting parent has the exit code)
-      --keep               Replace lost programs with a shell in place, never re-run the original command
       --bg                 Start it and come back at once (a server, several workers)
       --timeout <TIMEOUT>  Seconds before a wait checks in, leaving it running (default: config `wait_timeout`, else 180)
   -h, --help               Print help
@@ -599,18 +576,6 @@ Options:
   -h, --help  Print help
 ```
 
-## asm templates
-
-```text
-Templates you can run by name (~/.config/assieme-core/templates)
-
-Usage: asm templates [OPTIONS]
-
-Options:
-      --json  JSON output even in a terminal
-  -h, --help  Print help
-```
-
 ## asm update
 
 ```text
@@ -640,7 +605,7 @@ Options:
       --children <CHILDREN>
           Wait on children instead: all = until none is working, any = next news or a message to you.
           
-          `all`: until none of the children is working (one that hasn't reported yet counts as working). `any`: the parent's unseen news (a turn ended, it blocked, it hit an error, it exited), else the next child to stop working; for the parent itself, also a message typed into it while it worked (reason `message`). A child with a sent launch task counts as working until its turn advances past delivery, or it reports done, blocked, error, or exits. Startup idle does not complete that task in either mode. Without a launch task, idle still counts as stopped.
+          `all`: until none of the children is working (one that hasn't reported yet counts as working). `any`: the parent's unseen news (a turn ended, it blocked, it hit an error, it exited), else the next child to stop working; for the parent itself, also a message typed into it while it worked (reason `message`). An idle child counts as stopped, also one that has not begun the task you just sent it.
           
           [possible values: any, all]
 

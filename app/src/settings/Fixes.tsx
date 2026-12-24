@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { ladderStatus, quietPairs, quietSet, type FixMode, type LadderStatus, type QuietPair, type Settings as Values } from "../bridge";
+import { quietPairs, quietSet, type FixMode, type QuietPair, type Settings as Values } from "../bridge";
 import { errorText } from "../format";
-import { Dropdown, Key, TextAction, TextField, Toggle } from "../ui";
+import { Dropdown, Key, TextAction, TextField } from "../ui";
 import { Head, Row } from "./parts";
 
 const FIXES = [
@@ -48,40 +48,6 @@ function withField(sub: string, values: Values, set: (k: string, v: unknown) => 
   const name = m[2] as Threshold;
   return (
     <span className="threshold-line">{m[1]} <ThresholdField name={name} saved={values.thresholds?.[name] ?? THRESHOLD_DEFAULTS[name]} set={set} /> {m[3]}</span>
-  );
-}
-
-/** Settings › Fixes, "Pause an agent": the two pause rules. */
-function PauseRules({ values, set }: { values: Values; set: (k: string, v: unknown) => void }) {
-  const [status, setStatus] = useState<LadderStatus | null>(null);
-  useEffect(() => { void ladderStatus().then(setStatus).catch(() => {}); }, [values.pause_rules]);
-  const bound = status?.bound ?? 3;
-  const rules = [
-    ["high_tokens", "High token use", `Pause an agent whose last 20 steps used ${bound} times this repository’s usual tokens.`],
-    ["keeps_acting", "Keeps acting when blocked", `Pause an agent that runs ${status?.after_blocked ?? 5} more commands after a command failed in a way it cannot fix.`],
-  ] as const;
-  return (
-    <div className="set-block">
-      <div className="set-sub">
-        <h2>Pause an agent</h2>
-        <p>Assieme pauses the agent and asks you, at most 3 times a day for each rule and team. Each rule stays off until you turn it on.</p>
-      </div>
-      <div className="set-list">
-        {rules.map(([id, title, sub]) => {
-          const r = status?.rules[id];
-          const on = (values.pause_rules?.[id] ?? false) && !!r?.live; // a rule moved back to learning no longer acts
-          const state = r && (r.ready ? `Ready to turn on: tested on ${status.target} earlier runs, it paused an agent that was fine at most 1 time in 10.`
-            : r.scored >= status.target ? `Not ready: tested on ${r.scored} earlier runs, it paused an agent that was fine ${r.wrong} ${r.wrong === 1 ? "time" : "times"}. It can be turned on once its results show that this happens at most 1 time in 10.`
-            : id === "high_tokens" ? `Learning this repository’s usual token use: ${r.scored} of ${status.target} runs seen`
-              : `Learning from earlier runs: ${r.scored} of ${status.target} seen`);
-          return (
-            <Row key={id} title={title} sub={<>{sub}{state && <div className={r.ready ? "rule-state ready" : "rule-state"}>{state}</div>}</>}>
-              <Toggle label={title} checked={on} disabled={!on && !r?.ready} onChange={(to) => set(`pause_rules.${id}`, to)} />
-            </Row>
-          );
-        })}
-      </div>
-    </div>
   );
 }
 
@@ -169,7 +135,6 @@ export function Fixes({ values, set, team }: { values: Values; set: (k: string, 
         </div>
         {pairError && <p className="set-error">{pairError}</p>}
       </div>
-      <PauseRules values={values} set={set} />
     </>
   );
 }

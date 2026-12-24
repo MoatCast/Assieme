@@ -107,7 +107,7 @@ const waits = (p: Pane) => `${p.state}/${p.fix?.id ?? ""}`;
 const sentOf = (a: Answer, p: Pane) => ({ label: a.label!, at: a.held?.at ?? clock(new Date(a.nonce)), held: a.held, was: waits(p) });
 const ASKS = ".agent-panel > .ui-card.needs, .agent-panel > .ui-card.note";
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, cut, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, onAnswered, focusTell, delivery, queue, mark, onActivity, onOpenFixes, onMerged }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, cut, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, onAnswered, focusTell, delivery, queue, mark, onActivity, onMerged }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -151,8 +151,6 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   mark?: { on: boolean; toggle: () => void };
   /** The narrow window's "Assieme: 1 ›": Activity, where Assieme's work on it is listed. */
   onActivity?: () => void;
-  /** Settings › Fixes, for "Change this rule" on a pause card. */
-  onOpenFixes?: () => void;
   /** A merge from the finished card (its claim check answered). */
   onMerged?: (m: MergeResult) => void;
 }) {
@@ -313,7 +311,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     }
     if (pane.fix || (pane.state === "stuck" && fixes.some((r) => r.outcome === "checking")))
       return <NeedsCard team={team} pane={pane} panes={panes} doing={work?.doing ? work.task : null} fixes={fixes} place="agent" reply={replyHere} faded={typing}
-        onTerminal={reply} onChanged={onChanged} onHinted={setHinted} onNote={setNote} onOpenFixes={onOpenFixes}
+        onTerminal={reply} onChanged={onChanged} onHinted={setHinted} onNote={setNote}
         onSent={(label, held) => {
           const a = { role, label, held: held ?? null, nonce: Date.now(), key: asked(pane) };
           setSent(sentOf(a, pane));

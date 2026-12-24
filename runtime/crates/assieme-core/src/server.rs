@@ -90,14 +90,6 @@ pub fn serve() -> io::Result<()> {
         let mut listener = AsyncListener::serve(bound)?;
         platform::start_logout_linger();
         crate::restart::discard(&core.paths);
-        let kept = core.clone();
-        tokio::spawn(async move {
-            kept.clone().recover_kept(true).await;
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                kept.clone().recover_kept(false).await;
-            }
-        });
         if let Some(jobs) = core.jobs_rx.lock().unwrap_or_else(|p| p.into_inner()).take() {
             tokio::spawn(core.clone().run_jobs(jobs));
         }
@@ -162,7 +154,7 @@ struct Identity {
 
 /// What a copy of another machine's disk must not bring along: that
 /// machine's terminals, screens, files, execs and the cores that dialed it.
-/// Kept: the machines it reaches and the clients' docs (settings, not life).
+/// Kept: the machines it reaches (a setting, not life).
 const CLONE_FORGETS: &[&str] = &["terminals.json", "peers.json", "screens", "files", "execs"];
 
 /// Permanent core identity: created on first start, kept until state is
@@ -588,7 +580,7 @@ mod tests {
         assert_eq!(id(Some("a")), first, "the same machine keeps its id");
         assert_eq!(id(None), first, "none readable: kept");
 
-        for f in ["terminals.json", "peers.json", "machines.json", "docs.json"] {
+        for f in ["terminals.json", "peers.json", "machines.json"] {
             std::fs::write(dir.join(f), "{}").unwrap();
         }
         let copy = id(Some("b"));
@@ -596,7 +588,7 @@ mod tests {
         assert_eq!(id(Some("b")), copy);
         let left = |f: &str| dir.join(f).exists();
         assert!(!left("terminals.json") && !left("peers.json") && !left("screens"), "its life forgotten");
-        assert!(left("machines.json") && left("docs.json"), "its settings kept");
+        assert!(left("machines.json"), "its settings kept");
 
         // A core.json from before machine ids adopts the current one, same id.
         std::fs::write(dir.join("core.json"), r#"{"id":"old","name":"x"}"#).unwrap();

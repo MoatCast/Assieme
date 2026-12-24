@@ -79,7 +79,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           review={waiting.find((x) => x.team === team && x.role === selectedPane.role) ?? null}
           done={agentFinished(model, selectedPane.role)}
           onFindings={findings?.findings.some((f) => isOpen(f) && f.by === selectedPane.role) ? () => onFindings() : undefined} // its key would hand over the click
-          cut={cut} onOpenFixes={onOpenFixes}
+          cut={cut}
           onChanged={refresh} onReview={onReview} answered={answers[`${team}/${selectedPane.role}`]} onAnswered={(a) => onAnswer(selectedPane.role, a)} focusTell={focusTell} delivery={delivery}
           queue={{ order: model.order, onSelect: onSelectAgent }}
           mark={{ on: marks.on.includes(selectedPane.role), toggle: () => marks.toggle(selectedPane.role) }}

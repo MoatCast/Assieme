@@ -192,36 +192,6 @@ pub struct StatusResult {
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub struct DocGetParams {
-    /// Document name, using the terminal name rules.
-    pub name: String,
-    /// Another machine; omitted for this core.
-    pub on: Option<String>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-pub struct DocSetParams {
-    pub name: String,
-    /// Any JSON value, at most 1 MiB when serialized; null deletes it.
-    pub value: serde_json::Value,
-    /// Current version from doc.get; zero for a name never written.
-    pub version: u64,
-    pub on: Option<String>,
-}
-
-#[derive(Clone, Default, Serialize, Deserialize, JsonSchema)]
-pub struct DocGetResult {
-    pub value: serde_json::Value,
-    /// Zero when never written. Deletions retain their version.
-    pub version: u64,
-}
-
-#[derive(Serialize, JsonSchema)]
-pub struct DocSetResult {
-    pub version: u64,
-}
-
-#[derive(Deserialize, JsonSchema)]
 pub struct RestartParams {
     /// Replacement environment for the next core; requires PATH. Omit to preserve
     /// this core's environment. Normal startup filtering applies; session paths
@@ -254,12 +224,8 @@ pub struct InitialSize {
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct RunParams {
-    /// A program it may not run, however it is called (repeatable; macOS).
-    #[arg(long = "deny", value_name = "PROGRAM")]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub deny_programs: Vec<String>,
-    /// Program and arguments, or a template name and its task. With neither
-    /// argv nor line: that machine's own shell.
+    /// Program and arguments. With neither argv nor line: that machine's own
+    /// shell.
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     #[serde(default)]
     pub argv: Vec<String>,
@@ -314,18 +280,10 @@ pub struct RunParams {
     #[arg(long)]
     #[serde(default)]
     pub outlive_parent: bool,
-    /// Ignored: children end with their parent unless `outlive_parent`.
-    #[arg(long, hide = true)]
-    #[serde(default)]
-    pub die_with_parent: bool,
     /// Remove it right after it exits (once a waiting parent has the exit code).
     #[arg(long)]
     #[serde(default)]
     pub rm: bool,
-    /// Replace lost programs with a shell in place, never re-run the original command.
-    #[arg(long)]
-    #[serde(default)]
-    pub keep: bool,
     /// Then wait until it is not working, like `terminal.wait`, and return its
     /// output (the CLI waits unless --bg).
     #[arg(skip)]
@@ -411,15 +369,6 @@ pub struct LabelParams {
     #[serde(with = "label_map")]
     #[schemars(with = "BTreeMap<String, String>")]
     pub labels: Vec<Label>,
-}
-
-#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
-pub struct KeepParams {
-    /// The terminal: `t7`, a name, or `machine/t7`.
-    pub terminal: String,
-    /// Keep this live terminal after loss. Existing streams end with the loss reason; reattach after `restarted`.
-    #[arg(long = "off", action = clap::ArgAction::SetFalse, default_value_t = true)]
-    pub keep: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -614,10 +563,8 @@ pub struct WaitParams {
     /// yet counts as working). `any`: the parent's unseen news (a turn ended, it
     /// blocked, it hit an error, it exited), else the next child to stop working; for the parent
     /// itself, also a message typed into it while it worked (reason `message`).
-    /// A child with a sent launch task counts as working until its turn advances
-    /// past delivery, or it reports done, blocked, error, or exits. Startup idle
-    /// does not complete that task in either mode. Without a launch task, idle
-    /// still counts as stopped.
+    /// An idle child counts as stopped, also one that has not begun the task
+    /// you just sent it.
     #[arg(long)]
     pub children: Option<Children>,
     /// For programs, not agents: end when output printed after the wait started
@@ -926,9 +873,6 @@ pub struct MachineListResult {
 pub struct RunResult {
     #[serde(flatten)]
     pub terminal: Public,
-    /// Template runs: whether the first message went in.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub first_message: Option<crate::templates::FirstMessage>,
     /// With `wait`: how the wait ended (exit, a status, or timeout: still running).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait: Option<WaitResult>,
@@ -936,9 +880,4 @@ pub struct RunResult {
     /// history unless it is a full-screen app).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
-}
-
-#[derive(Serialize, JsonSchema)]
-pub struct TemplatesResult {
-    pub templates: Vec<crate::templates::TemplateInfo>,
 }

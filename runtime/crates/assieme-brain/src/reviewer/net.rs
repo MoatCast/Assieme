@@ -47,9 +47,9 @@ pub enum NetError {
 
 /// The scheme, host (without IPv6 brackets) and port of a base address.
 fn parts(base: &str) -> Result<(String, String, u16), NetError> {
-    let uri: Uri = base.parse().map_err(|_| NetError::NotAllowed("the address is not a valid URL"))?;
+    let uri: Uri = base.parse().map_err(|_| NetError::NotAllowed("the address is not valid"))?;
     let scheme = uri.scheme_str().unwrap_or_default().to_ascii_lowercase();
-    let host = uri.host().ok_or(NetError::NotAllowed("the address has no host"))?;
+    let host = uri.host().ok_or(NetError::NotAllowed("the address is not valid"))?;
     let host = host.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
     let port = uri.port_u16().unwrap_or(if scheme == "https" { 443 } else { 80 });
     Ok((scheme, host, port))
@@ -92,13 +92,17 @@ pub fn allowed(base: &str, has_key: bool) -> Result<(), NetError> {
     let ip = host.parse::<IpAddr>().ok();
     match scheme.as_str() {
         "https" => Err(NetError::NotAllowed(
-            "HTTPS model servers are not supported yet; use the computer's private address with a key.",
+            "HTTPS model servers are not supported yet; use the computer's private address with a key",
         )),
         "http" if host == "localhost" || ip.is_some_and(|ip| ip.to_canonical().is_loopback()) => Ok(()),
-        "http" if !has_key => Err(NetError::NotAllowed("plain HTTP needs a key")),
+        "http" if !has_key => {
+            Err(NetError::NotAllowed("the model server needs a key: set one there, then enter it here"))
+        }
         "http" if ip.map_or(host.ends_with(".local"), private) => Ok(()),
-        "http" => Err(NetError::NotAllowed("plain HTTP needs a private address")),
-        _ => Err(NetError::NotAllowed("the address must start with http or https")),
+        "http" => Err(NetError::NotAllowed(
+            "enter the computer's IP address on your own network or on Tailscale, or its name ending in .local",
+        )),
+        _ => Err(NetError::NotAllowed("the address must start with http")),
     }
 }
 
@@ -113,7 +117,7 @@ fn pick(ips: Vec<IpAddr>, need_private: bool, pin: Option<IpAddr>) -> Result<IpA
         .collect();
     let first = *ips.iter().find(|ip| ip.is_ipv4()).or(ips.first()).ok_or(NetError::Bad(UNRESOLVED.into()))?;
     if need_private && !ips.iter().all(|ip| private_or_loopback(*ip)) {
-        return Err(NetError::NotAllowed("the server's name resolves to an address that is not private"));
+        return Err(NetError::NotAllowed("the computer's name leads to an address outside your own network"));
     }
     match pin {
         Some(pin) if ips.contains(&pin.to_canonical()) => Ok(pin.to_canonical()),

@@ -34,6 +34,7 @@
 .state.bad { color: var(--color-needs-you-text); }
 .settings .set-error, .modal .set-error, .ui-sheet .set-error { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-needs-you-text); }
 .set-mute { color: var(--color-text-mute); }
+.set-form { display: flex; flex-direction: column; gap: var(--spacing-4); }
 .set-off { display: flex; align-items: center; gap: var(--spacing-3); margin-top: var(--spacing-2); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text); }
 .set-empty { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 .set-block { display: flex; flex-direction: column; gap: var(--spacing-1); padding-top: var(--spacing-3); }
@@ -62,8 +63,6 @@
 .pair code { font-family: var(--font-code); color: var(--color-text); }
 .pair .arrow { color: var(--color-text-mute); }
 .pair .saved { font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-mute); }
-.rule-state { padding-top: var(--spacing-1); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-mute); }
-.rule-state.ready { color: var(--color-working); }
 
 /* Team rules: a switch per rule, a group's rules nested under it, and the Always on card beside the list. */
 .settings-rules-layout { display: flex; align-items: flex-start; gap: var(--spacing-6); }

@@ -25,7 +25,7 @@ pub struct WaitResult {
     pub terminal: String,
     /// False on timeout: a check-in, the terminal is still running.
     pub ended: bool,
-    /// status, exit (including program loss in a kept terminal), output, timeout,
+    /// status, exit, output, timeout,
     /// or not_started (after a send: it did not start working; a plain wait
     /// still follows that send's turn); with
     /// `children`: children; message (someone messaged the waiter, any
@@ -194,7 +194,7 @@ impl Core {
         let _registered = Registered { core: self, id, events: tx, output: out_tx };
         let result =
             |ended: bool, reason: &str, word: Option<Option<String>>| self.wait_result(id, ended, reason, word);
-        let Some(start) = start.filter(|t| t.is_live() && !t.program_lost()) else {
+        let Some(start) = start.filter(|t| t.is_live()) else {
             return result(true, "exit", None);
         };
         if spec.after_turn.is_some_and(|k| start.turn > k) {
@@ -230,14 +230,14 @@ impl Core {
                             let new = event["data"]["status"]["state"].as_str().map(String::from);
                             let stop = if spec.output.is_some() { stuck(new.as_deref()) } else { ends(prev.as_deref(), new.as_deref()) };
                             // A finish clears the status just before it says how the program
-                            // ended: that is an exit, and its finished or lost event follows.
-                            let gone = || !self.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live() && !t.program_lost());
+                            // ended: that is an exit, and its finished event follows.
+                            let gone = || !self.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live());
                             if stop && !(new.is_none() && gone()) {
                                 return result(true, "status", Some(new));
                             }
                             prev = new;
                         }
-                        Some("finished") | Some("lost") | Some("removed") => {
+                        Some("finished") | Some("removed") => {
                             // With --rm the record may already be gone: the event says how it ended.
                             let mut r = result(true, "exit", Some(None));
                             let data = &event["data"];

@@ -195,7 +195,7 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
   // the end of a finished team, as the Score's axis has it
   const over = finished && day.timeline && day.timeline.ready !== false ? scoreModel({ map: shown, timeline: day.timeline, now: day.now, finished, range: "day" }) : null;
   const ended = !finished ? undefined : over?.rows.some((r) => r.bars.length) ? over.to : null;
-  const { card, notice: sent } = useTeamCard({ team, map, model, cut, watchOnly, answers, onAnswer, onMessage, onChanged: onRefresh, onFailed, onOpenFixes });
+  const { card, notice: sent } = useTeamCard({ team, map, model, cut, watchOnly, answers, onAnswer, onMessage, onChanged: onRefresh, onFailed });
 
   return (
     <div className="overview">

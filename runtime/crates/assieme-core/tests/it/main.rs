@@ -3,17 +3,12 @@
 mod child_notes;
 mod cli_docs;
 mod common;
-mod compat;
 mod core_lifecycle;
-mod documents;
 mod environment;
 mod exec;
 mod files;
-mod first_message_retry;
-mod first_task;
 mod foreground;
 mod ghosts;
-mod keep;
 mod list_and_read;
 mod login_environment;
 mod machines;

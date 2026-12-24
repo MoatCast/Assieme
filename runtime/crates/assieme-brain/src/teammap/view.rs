@@ -114,7 +114,7 @@ pub(super) fn aliases(rows: &[Value]) -> BTreeMap<String, String> {
 pub fn team_report(rows: &[Value], today: &[Session], now: Timestamp) -> Value {
     let mine = sessions_of(rows, today);
     let hours = ((now - midnight(now)).as_secs_f64() / 3600.0).max(1.0);
-    report::aggregate(&mine, Some(now), Some(hours), &[], &[])
+    report::aggregate(&mine, Some(now), Some(hours))
 }
 
 /// Today's sessions of a team's agents, each named by its role.

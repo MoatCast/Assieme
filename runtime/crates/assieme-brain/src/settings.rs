@@ -53,8 +53,6 @@ fn reviewer_ok(v: &Value) -> bool {
 
 /// The ladder's rules that have a switch back to today's: `"ladder"` (default) or `"today"`.
 const LADDER: [&str; 2] = ["nudges", "attention"];
-/// The ladder's pause rules, each off until switched on.
-const PAUSE_RULES: [&str; 2] = ["high_tokens", "keeps_acting"];
 
 /// Whether the ladder's `rule` acts, rather than today's rule.
 pub fn ladder_on(st: &Value, rule: &str) -> bool {
@@ -75,8 +73,7 @@ pub fn defaults() -> Value {
            "fixes_notice": true,
            "reviewer": {"source": {"kind": "none"}, "plan_cap": PLAN_CAP},
            "thresholds": {"quiet_minutes": 10, "memory_full": 0.75},
-           "ladder": {"nudges": "ladder", "attention": "ladder"},
-           "pause_rules": {"high_tokens": false, "keeps_acting": false}})
+           "ladder": {"nudges": "ladder", "attention": "ladder"}})
 }
 
 pub fn path() -> PathBuf {
@@ -147,11 +144,6 @@ fn clean(raw: &Map<String, Value>) -> Value {
     // only once set, so older files read as before
     if let Some(until) = reviewer.get("not_now_until").filter(|v| v.is_string() && not_now_ok(v)) {
         s["reviewer"]["not_now_until"] = until.clone();
-    }
-    // the pause rules are off until switched on
-    let pause_rules = dict(raw, "pause_rules");
-    for k in PAUSE_RULES {
-        s["pause_rules"][k] = json!(pause_rules.get(k) == Some(&Value::Bool(true)));
     }
     // the switch back to today's rule, per ladder rule
     let ladder = dict(raw, "ladder");
@@ -304,7 +296,6 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
         },
         "thresholds" => BOUNDS.iter().any(|b| b.0 == sub),
         "ladder" => LADDER.contains(&sub) && (value == "ladder" || value == "today"),
-        "pause_rules" => PAUSE_RULES.contains(&sub) && value.is_boolean(),
         _ => false,
     };
     if !good {

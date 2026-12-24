@@ -1,8 +1,8 @@
-//! The bridge's tickets, the sampler's spacing and cap, and a call routed to another machine's brain.
+//! The bridge's tickets, and a call routed to another machine's brain.
 use crate::testkit;
 use assieme_brain::runtime::Runtime;
 use assieme_brain::server::{By, Call, Methods};
-use assieme_brain::{bridge, machine, remote::Remotes};
+use assieme_brain::{bridge, remote::Remotes};
 use assieme_core::put;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -72,25 +72,6 @@ fn a_restart_keeps_the_bridges_port() {
     let other = bridge::start(Arc::new(Methods::default()), "127.0.0.1");
     assert_ne!(other, free, "the port is taken");
     assert_eq!(bridge::port(), Some(other));
-}
-
-#[test]
-fn the_sampler_writes_once_a_minute_and_stays_small() {
-    let home = home();
-    let file = home.0.join("machine.jsonl");
-    let at = |s: i64| jiff::Timestamp::from_second(1_800_000_000 + s).unwrap();
-    assert!([(0, true), (30, false), (61, true)].iter().all(|&(s, wrote)| machine::tick(at(s), Some(&file)) == wrote));
-    assert_eq!(std::fs::read_to_string(&file).unwrap().lines().count(), 2);
-    let old = "{\"at\":\"2020-01-01T00:00:00Z\",\"free_pct\":1,\"load\":1,\"cpus\":1}\n";
-    std::fs::write(&file, old.repeat(5000)).unwrap();
-    assert!(machine::tick(at(0), Some(&file)));
-    let text = std::fs::read_to_string(&file).unwrap();
-    assert!(
-        text.len() < 256 * 1024 && text.lines().all(|l| serde_json::from_str::<Value>(l).is_ok()),
-        "{}",
-        text.len()
-    );
-    assert!(text.lines().last().unwrap().contains("2027"));
 }
 
 #[test]

@@ -1,25 +1,17 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE.
-//! `terminal.run`: start a program or template, and with `wait` see it through like a shell.
+//! `terminal.run`: start a program, and with `wait` see it through like a shell.
 
 use super::*;
 
 pub(super) async fn terminal_run(core: Ctx<'_>, mut p: RunParams) -> Result<RunResult, RpcError> {
-    // A template is found only by template lookup, never by terminal name.
-    let template = match p.argv.first() {
-        Some(name) => crate::templates::load(&core.paths, name)?,
-        None => None,
-    };
-    let first = template.as_ref().map(|t| crate::templates::first_message(t, &p.argv[1..].join(" ")));
-    match (&template, p.line.take(), p.argv.is_empty()) {
+    match (p.line.take(), p.argv.is_empty()) {
         // A shell line (VAR=value prefixes, quotes, ~); sh replaces itself with a single command.
-        (Some(t), None, _) => p.argv = vec!["sh".into(), "-c".into(), t.command.clone()],
         // The shell is this machine's: the caller may be on another kind.
-        (None, Some(line), true) => p.argv = crate::platform::shell_line(&line),
-        (None, None, true) => p.argv = crate::config::load(&core.paths.config)?.shell()?,
-        (None, None, false) => {}
-        _ => return Err(RpcError::invalid_params("give argv or line, not both")),
+        (Some(line), true) => p.argv = crate::platform::shell_line(&line),
+        (None, true) => p.argv = crate::config::load(&core.paths.config)?.shell()?,
+        (None, false) => {}
+        (Some(_), false) => return Err(RpcError::invalid_params("give argv or line, not both")),
     }
-    let quiet_ready = template.as_ref().is_some_and(|t| t.ready_when_quiet);
     let caller = p.caller.clone();
     let timeout = if p.wait { Some(wait_timeout(core, p.timeout)?) } else { None }; // checked before it starts
     if p.wait {
@@ -28,25 +20,12 @@ pub(super) async fn terminal_run(core: Ctx<'_>, mut p: RunParams) -> Result<RunR
             p.env.insert(pager.into(), "cat".into());
         }
     }
-    let (started, removal) = start(core, p, template).await?;
+    let (started, removal) = start(core, p).await?;
     let id = started.id();
-    let first_message = match first.filter(|text| !text.is_empty()) {
-        Some(text) => Some(core.first_message(id, quiet_ready, &text, caller.as_deref()).await),
-        None => None,
-    };
-    if let Some(failed) = first_message.as_ref().filter(|f| !f.sent) {
-        let mut st = core.lock();
-        if let Some(t) = st.reg.terminals.get_mut(&id) {
-            t.first_message = Some(failed.clone());
-            core.save(&st);
-        }
-    }
     let waited = match timeout {
         None => Ok((None, None)),
         Some(timeout) => {
-            // A template's task: wait for the turn it started, not the idle before it.
-            let after_turn = first_message.as_ref().and_then(|f| f.turn);
-            let spec = WaitSpec { output: None, timeout, after_turn };
+            let spec = WaitSpec { output: None, timeout, after_turn: None };
             tokio::select! {
                 biased;
                 () = crate::server::request_cancelled() => Err(crate::server::cancelled()),
@@ -67,7 +46,7 @@ pub(super) async fn terminal_run(core: Ctx<'_>, mut p: RunParams) -> Result<RunR
     drop(removal);
     core.flush_saved().await?;
     let (wait, output) = waited?;
-    Ok(RunResult { terminal: Public(started), first_message, wait, output })
+    Ok(RunResult { terminal: Public(started), wait, output })
 }
 
 /// Output a run hands back: at most `RUN_OUTPUT` bytes, whole lines from the
@@ -112,11 +91,7 @@ impl Drop for RemoveAfterRun<'_> {
     }
 }
 
-async fn start<'a>(
-    core: &'a Arc<Core>,
-    mut p: RunParams,
-    template: Option<crate::templates::Template>,
-) -> Result<(Terminal, Option<RemoveAfterRun<'a>>), RpcError> {
+async fn start<'a>(core: &'a Arc<Core>, p: RunParams) -> Result<(Terminal, Option<RemoveAfterRun<'a>>), RpcError> {
     not_stopping(&core.lock())?;
     core.ensure_holder().await.map_err(|e| {
         RpcError::new(
@@ -134,7 +109,7 @@ async fn start<'a>(
     // A caller on another machine has no folder here: home, then.
     let from_afar = p.caller.as_deref().is_some_and(|c| c.contains('/'));
     let cwd = crate::exec::folder(p.cwd.as_deref(), from_afar);
-    let env = child_env(crate::platform::program_env().await, p.env.clone());
+    let env = child_env(crate::platform::program_env().await, p.env);
     let identity = format!(
         "{} {}",
         env.get("TERM_PROGRAM").map_or("", String::as_str),
@@ -168,23 +143,11 @@ async fn start<'a>(
             })?
             .instance
             .clone();
-        // A child can't escape its parent's rule by asking the core to start the program.
-        let inherited = parent.as_deref().and_then(crate::terminals::parse_id).and_then(|id| st.reg.terminals.get(&id));
-        let mut denied = inherited.map(|t| t.denied.clone()).unwrap_or_default();
-        denied.extend(p.deny_programs.iter().cloned());
-        denied.sort();
-        denied.dedup();
-        if !denied.is_empty() {
-            p.argv = crate::platform::deny_programs(&denied, &env, std::mem::take(&mut p.argv))?;
-        }
         let new = NewTerminal {
-            denied,
-            template,
             die_with_parent: parent.is_some() && !p.outlive_parent,
             parent,
             notify: !p.no_notify,
             rm: p.rm,
-            keep: p.keep,
             name: p.name,
             labels: labels(&p.labels),
             argv: p.argv.clone(),
@@ -204,7 +167,6 @@ async fn start<'a>(
         st.reg.terminals.get_mut(&id).expect("just created").scope = Some(scope);
         let (tx, rx) = tokio::sync::oneshot::channel();
         st.pending.insert(id, tx);
-        st.reg.terminals.get_mut(&id).expect("just created").restart_env = p.env;
         if p.wait && p.rm {
             st.waited_removals.insert(id);
         }
@@ -224,24 +186,13 @@ async fn start<'a>(
         Ok(Ok(Ok(started))) => Ok((started, removal)),
         other => {
             st.pending.remove(&id);
-            let keep = st.reg.terminals.get(&id).is_some_and(|t| {
-                t.keep && t.is_live() && (t.reason.is_some() || t.pid.is_some() || !matches!(&other, Ok(Ok(Err(_)))))
-            });
-            if keep {
-                let t = st.reg.terminals.get_mut(&id).expect("kept live record");
-                if t.pid.is_none() && t.reason.is_none() {
-                    t.reason = Some("spawn_pending".into());
-                    core.save(&st);
-                }
-            } else {
-                st.screens.remove(&id);
-                st.relays.remove(&id);
-                // Viewers that attached while it was starting: their streams end with it.
-                for v in st.viewers.remove(&id).unwrap_or_default() {
-                    v.conn.with(|out| out.finish(v.channel, b""));
-                }
-                core.remove(&mut st, id);
+            st.screens.remove(&id);
+            st.relays.remove(&id);
+            // Viewers that attached while it was starting: their streams end with it.
+            for v in st.viewers.remove(&id).unwrap_or_default() {
+                v.conn.with(|out| out.finish(v.channel, b""));
             }
+            core.remove(&mut st, id);
             let error = match other {
                 Ok(Ok(Err(e))) => e,
                 _ => "the holder did not answer".into(),
@@ -251,8 +202,8 @@ async fn start<'a>(
     }
 }
 
-/// Per-program runtime fields, shared by initial runs and replacement shells.
-pub(crate) fn terminal_env(
+/// Per-program runtime fields.
+fn terminal_env(
     core: &Core,
     id: u32,
     cwd: &str,
@@ -268,7 +219,7 @@ pub(crate) fn terminal_env(
 }
 
 /// The core's environment with its own terminal identity and explicit client overrides.
-pub(crate) fn child_env(base: BTreeMap<String, String>, extra: BTreeMap<String, String>) -> BTreeMap<String, String> {
+fn child_env(base: BTreeMap<String, String>, extra: BTreeMap<String, String>) -> BTreeMap<String, String> {
     let mut env: BTreeMap<String, String> = base
         .into_iter()
         .filter(|(k, _)| {

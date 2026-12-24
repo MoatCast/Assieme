@@ -101,16 +101,12 @@ impl Core {
         }
         let mut st = self.lock();
         let reached: HashSet<String> = st.holders.iter().map(|l| l.instance.clone()).collect();
-        // Kept records already waiting for a shell retain why they stopped.
-        // A normal stop must not turn into crash cleanup on the next start.
-        // A replacement still claimed by a holder (holder set, no pid yet) is
-        // not waiting: if that holder is gone, it was lost like any other.
         // With a holder skipped, only records of a holder that answered are known to be lost.
         let lost: Vec<u32> = st
             .reg
             .terminals
             .values()
-            .filter(|t| t.is_live() && !(t.program_lost() && t.holder.is_none()) && !adopted.contains(&t.id()))
+            .filter(|t| t.is_live() && !adopted.contains(&t.id()))
             .filter(|t| !skipped || t.holder.as_ref().is_some_and(|h| reached.contains(h)))
             .map(|t| t.id())
             .collect();
@@ -381,7 +377,7 @@ impl Core {
             rec.cols = h.cols;
             rec.rows = h.rows;
             rec.screen = if exact { "exact" } else { "inexact" }.into();
-            let spawning = rec.reason.is_some() || st.pending.contains_key(&id);
+            let spawning = st.pending.contains_key(&id);
             if exact {
                 // Every handover report is fresh, including endpoints followed by idle.
                 for r in &reports {
@@ -404,12 +400,9 @@ impl Core {
                 if now == was {
                     (rec.status_ms, rec.report_ms) = (since, said);
                 }
-                // Only a changed final word/turn proves new activity in a crash replay.
-                // A repeated done, or done -> idle, entirely during downtime can remain unobservable.
-                let root_report = rec.turn != turn || now != was;
                 // Subscribers hear the final facts once, and only if the replay changed them.
                 let status = facts(rec) != heard;
-                self.status_changed(st, id, crate::status::Change { status, root_report, ..Default::default() });
+                self.status_changed(st, id, crate::status::Change { status, ..Default::default() });
             }
             if spawning {
                 self.spawn_result(st, instance, id, Ok(h.pid));
@@ -563,15 +556,10 @@ impl Core {
         let waiting = st.pending.get(&id).is_some_and(|tx| !tx.is_closed());
         let result = match (result, st.reg.terminals.get_mut(&id)) {
             (Ok(pid), Some(t)) if t.is_live() => {
-                let restarted = t.reason.is_some();
                 t.pid = Some(pid);
-                t.program_started_ms = Some(now_ms());
-                t.reason = None;
-                t.exit_code = None;
-                t.signal = None;
                 let created = t.clone();
                 let public = serde_json::to_value(crate::terminals::Public(created.clone())).unwrap_or_default();
-                self.emit(st, if restarted { "restarted" } else { "created" }, id, public);
+                self.emit(st, "created", id, public);
                 self.save(st);
                 Ok(created)
             }
@@ -583,8 +571,11 @@ impl Core {
                 }
                 Err("removed while starting".into())
             }
-            (Err(e), Some(t)) if t.is_live() && (t.reason.is_some() || !waiting) => {
-                self.spawn_failed(st, id);
+            (Err(e), Some(t)) if t.is_live() && !waiting => {
+                (t.holder, t.pid) = (None, None);
+                self.record_finish(st, id, Exit { code: None, signal: None }, "holder_lost");
+                self.save(st);
+                self.changed.notify_waiters();
                 Err(e)
             }
             (Err(e), _) => Err(e),

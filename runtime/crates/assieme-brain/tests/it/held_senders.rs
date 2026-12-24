@@ -325,7 +325,7 @@ fn a_resume_after_a_limit_is_held_behind_text() {
 fn a_resume_after_a_fix_is_held_behind_text() {
     let w = world();
     let pause = json!({"at": quiet::stamp(jiff::Timestamp::now()), "of": "n1", "address": "t7", "stopped": true,
-                       "notes": [{"from": "builder-1", "text": "Tests pass"}], "measured": {}, "reason": "nudge"});
+                       "notes": [{"from": "builder-1", "text": "Tests pass"}], "measured": {}});
     quiet::write_json(&quiet::path(&["fixes.json"]), &json!({"paused": {"shop/planner": pause}})).unwrap();
     assert_eq!(fixes::resume("shop", "planner", &w.rt, None, None, "you")["ok"], true);
     let held = held();

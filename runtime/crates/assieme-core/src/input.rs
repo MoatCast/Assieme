@@ -16,8 +16,6 @@ use std::time::{Duration, Instant};
 pub const PASTE_GAP: Duration = Duration::from_millis(200);
 /// Pause between keys, so ESC then x isn't read as alt+x.
 const KEY_GAP: Duration = Duration::from_millis(30);
-/// A program whose output stopped this long ago has finished drawing (`ready: quiet`).
-pub const OUTPUT_SETTLE: Duration = Duration::from_millis(800);
 /// How long after start an agent may still be setting itself up.
 const STARTUP_MS: u64 = 10_000;
 /// How often a wait looks again.
@@ -375,7 +373,6 @@ impl Gate {
 }
 
 pub enum Step {
-    FirstTask(Vec<u8>),
     Write(Vec<u8>),
     Pause(Duration),
     EndDraft(Vec<u8>),
@@ -502,13 +499,7 @@ fn still(st: &State, t: &Terminal) -> bool {
 /// A message as it is typed: the paste, the pause after it, and the key that submits it.
 fn message(st: &State, t: &Terminal, text: &str) -> Result<(Vec<u8>, Duration, Vec<u8>), RpcError> {
     let screen = st.screens.get(&t.id()).expect("live terminal has a screen");
-    // A template may say how its agent submits (default: Enter after 200 ms).
-    let submit = match &t.submit {
-        Some(key) => crate::keys::encode(screen, key)?,
-        None => b"\r".to_vec(),
-    };
-    let gap = t.paste_gap_ms.map_or(PASTE_GAP, Duration::from_millis);
-    Ok((paste(screen.dec_mode(2004), text), gap, submit))
+    Ok((paste(screen.dec_mode(2004), text), PASTE_GAP, b"\r".to_vec()))
 }
 
 /// How long `send` watches for the program to start working.
@@ -632,17 +623,6 @@ impl Core {
         };
         for step in steps {
             match step {
-                Step::FirstTask(bytes) => {
-                    let mut st = self.lock();
-                    if st.link(id).is_some() {
-                        if let Some(t) = st.reg.terminals.get_mut(&id) {
-                            t.first_task_turn = Some(t.turn);
-                        }
-                        st.link(id).expect("delivery link").input(id, &bytes);
-                        self.save(&st);
-                        self.changed.notify_waiters();
-                    }
-                }
                 Step::Write(bytes) | Step::EndDraft(bytes) => {
                     if let Some(link) = self.lock().link(id) {
                         link.input(id, &bytes);
@@ -677,21 +657,6 @@ impl Core {
     /// Paste + Enter, after a person has paused typing. Refuses while their unsent text is in the prompt, and a
     /// blocked program (typing would answer its dialog) unless `force`.
     pub async fn send(&self, id: u32, text: &str, force: bool, only_if: Option<&str>) -> Result<Sent, RpcError> {
-        self.send_message(id, text, force, only_if, false).await
-    }
-
-    pub(crate) async fn send_first_task(&self, id: u32, text: &str) -> Result<Sent, RpcError> {
-        self.send_message(id, text, false, None, true).await
-    }
-
-    async fn send_message(
-        &self,
-        id: u32,
-        text: &str,
-        force: bool,
-        only_if: Option<&str>,
-        first_task: bool,
-    ) -> Result<Sent, RpcError> {
         self.check_reach(id)?;
         self.settle(id).await?;
         let (status, turn, reported) = self
@@ -714,8 +679,7 @@ impl Core {
                     ));
                 }
                 let (bytes, gap, submit) = message(st, t, text)?;
-                let paste = if first_task { Step::FirstTask(bytes) } else { Step::Write(bytes) };
-                let steps = vec![paste, Step::Pause(gap), Step::Write(submit)];
+                let steps = vec![Step::Write(bytes), Step::Pause(gap), Step::Write(submit)];
                 Ok(((word, t.turn, t.reported), steps))
             })
             .await?;
@@ -925,9 +889,8 @@ impl Core {
         };
         let before = if reported { -1 } else { self.foreground(id).await };
         let key = self
-            .type_in(id, Duration::ZERO, false, |st, t| {
-                let default = if reported { "esc" } else { "ctrl+c" };
-                let key = t.stop.clone().unwrap_or_else(|| default.into());
+            .type_in(id, Duration::ZERO, false, |st, _| {
+                let key = String::from(if reported { "esc" } else { "ctrl+c" });
                 let screen = st.screens.get(&id).expect("live terminal has a screen");
                 let bytes = crate::keys::encode(screen, &key)?;
                 Ok((key, vec![Step::Write(bytes)]))

@@ -426,7 +426,7 @@ fn view(address: &str, state: &str) -> Value {
 pub(crate) fn pause_lead(since: i64) {
     let notes = json!([{"from": "builder", "text": "Ready for review"}]);
     let fix = json!({"at": quiet::stamp(at(since)), "of": "n1", "address": "t1", "stopped": true, "notes": notes,
-                     "measured": {}, "reason": "nudge"});
+                     "measured": {}});
     quiet::write_json(&quiet::path(&["fixes.json"]), &json!({"paused": {"shop/lead": fix}})).unwrap();
     let limit = json!({"at": quiet::stamp(at(since)), "roles": {"lead": {"address": "t1", "stopped": true}}});
     quiet::write_json(&quiet::path(&["budgets.json"]), &json!({"shop": {"limits": {"*": 1}, "paused": {"*": limit}}}))
@@ -465,7 +465,7 @@ fn a_pause_still_to_press_waits_for_the_agent() {
         let st = quiet::read_json(&quiet::path(&["fixes.json"]), Value::Null);
         st["pending_pauses"]["shop/lead"]["address"] == address
     };
-    fixes::request_pause("shop", "lead", "t1", None, fixes::Reason::Nudge, "n1", &json!({}), at(ms()), Some(&log));
+    fixes::request_pause("shop", "lead", "t1", None, "n1", &json!({}), at(ms()), Some(&log));
     assert!(!fixes::is_paused("shop", "lead"), "queued is not paused");
     w.cut("a", "b", &[dead("lead", "t1", "stopped_by_restart")]);
     let later = at(ms() + 3 * 86_400_000);
@@ -918,7 +918,7 @@ fn one_click_brings_the_team_back() {
     own_addresses(&core);
     cut_team(&k, &rt, &[("lead", "working"), ("builder", "idle"), ("codexer", "working")]);
     let pause = json!({"at": quiet::stamp(at(ms())), "of": "n1", "address": "t-old-codexer", "stopped": true,
-                       "notes": [], "measured": {}, "reason": "nudge"});
+                       "notes": [], "measured": {}});
     quiet::write_json(&quiet::path(&["fixes.json"]), &json!({"paused": {"shop/codexer": pause}})).unwrap();
     let s = starter(&k, &rt);
     let offer = &s.cut_off()[0];

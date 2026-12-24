@@ -29,8 +29,6 @@ beforeEach(() => {
   b.setSetting.mockImplementation(async (k: string, v: unknown) => ({ ...VALUES, fixes: { ...VALUES.fixes, [k.split(".")[1]]: v } }));
   b.quietPairs.mockResolvedValue({ pairs: [], agents: [{ role: "a", cwd: "/w/a" }, { role: "b", cwd: "/w/b" }], held: 0 });
   b.quietSet.mockResolvedValue({ ok: true });
-  b.ladderStatus.mockResolvedValue({ bound: 3, after_blocked: 5, target: 22,
-    rules: { high_tokens: { scored: 9, wrong: 0, ready: false, live: false }, keeps_acting: { scored: 22, wrong: 0, ready: true, live: false } } });
   b.listTeams.mockResolvedValue({ teams: [], found_agents: [] });
   b.serviceRunning.mockResolvedValue(true);
   b.updateState.mockResolvedValue({ state: "latest", version: null, current: "0.4.0", checked_at: "2026-12-21T14:02:00" });
@@ -310,6 +308,34 @@ test("Privacy: two models on one server are two choices, and the one clicked is 
   fireEvent.click(source("LM Studio on this Mac llama · no cost"));
   await flush();
   expect(b.reviewerChoose).toHaveBeenCalledWith("", other);
+});
+
+test("Privacy: pairing a computer checks it first, then asks which of its models to use", async () => {
+  b.reviewerSources.mockResolvedValue({ sources: [{ kind: "claude" }] });
+  b.reviewerPair.mockRejectedValueOnce(new Error("The computer refused the key."));
+  b.reviewerPair.mockResolvedValue({ models: ["qwen", "gemma"], warning: "This connection is not encrypted." });
+  await open("Privacy");
+  fireEvent.click(screen.getByRole("button", { name: "Pair a computer…" }));
+  const pair = () => screen.getByRole("button", { name: "Pair" });
+  expect(screen.getByLabelText("Address")).toHaveFocus();
+  fireEvent.change(screen.getByLabelText("Address"), { target: { value: "192.168.1.20:1234" } });
+  expect(pair()).toBeDisabled(); // no key yet
+  expect(screen.getByLabelText("Key")).toHaveAttribute("type", "password");
+  fireEvent.change(screen.getByLabelText("Key"), { target: { value: "secret" } });
+  fireEvent.click(pair());
+  await flush();
+  screen.getByText("The computer refused the key.");
+  fireEvent.keyDown(screen.getByLabelText("Key"), { key: "Enter" });
+  await flush();
+  screen.getByText("This connection is not encrypted.");
+  expect(b.reviewerPair).toHaveBeenLastCalledWith("192.168.1.20:1234", "secret"); // no model: it only looked
+  fireEvent.click(screen.getByRole("button", { name: /^Model that checks what agents say/ }));
+  fireEvent.click(source("gemma"));
+  fireEvent.click(screen.getByRole("button", { name: "Use this model" }));
+  await flush();
+  expect(b.reviewerPair).toHaveBeenLastCalledWith("192.168.1.20:1234", "secret", "gemma");
+  expect(screen.queryByText("Choose a model")).toBeNull();
+  expect(claims()).toHaveTextContent("Your paired computer");
 });
 
 test("Privacy: Delete logs asks, and the ivory key keeps them", async () => {
@@ -673,47 +699,6 @@ test("Teams: agents started outside Assieme are hidden until the switch is on, a
   expect(b.setSetting).toHaveBeenCalledWith("show_found_teams", true);
   expect(b.listTeams).toHaveBeenCalledTimes(2);
   expect(screen.getByRole("button", { name: "Change the groups" })).toBeInTheDocument();
-});
-
-test("pause rules are off by default and show their evidence state", async () => {
-  await open("Fixes");
-  const tokens = screen.getByRole("switch", { name: "High token use" });
-  const acting = screen.getByRole("switch", { name: "Keeps acting when blocked" });
-  expect([tokens.getAttribute("aria-checked"), acting.getAttribute("aria-checked")]).toEqual(["false", "false"]);
-  expect(screen.getByText("Pause an agent whose last 20 steps used 3 times this repository’s usual tokens.")).toBeInTheDocument();
-  expect(screen.getByText("Pause an agent that runs 5 more commands after a command failed in a way it cannot fix.")).toBeInTheDocument();
-  expect(screen.getByText("Learning this repository’s usual token use: 9 of 22 runs seen")).toBeInTheDocument();
-  expect(screen.getByText("Ready to turn on: tested on 22 earlier runs, it paused an agent that was fine at most 1 time in 10.")).toBeInTheDocument();
-  expect(tokens).toBeDisabled(); // it can't act before it has learned
-  fireEvent.click(acting);
-  await flush();
-  expect(b.setSetting).toHaveBeenCalledWith("pause_rules.keeps_acting", true);
-});
-
-test("a pause rule that saw enough runs says why it is not ready", async () => {
-  b.ladderStatus.mockResolvedValue({ bound: 3, after_blocked: 5, target: 22,
-    rules: { high_tokens: { scored: 40, wrong: 6, ready: false, live: false }, keeps_acting: { scored: 23, wrong: 1, ready: false, live: false } } });
-  await open("Fixes");
-  const why = "It can be turned on once its results show that this happens at most 1 time in 10.";
-  expect(screen.getByText(`Not ready: tested on 40 earlier runs, it paused an agent that was fine 6 times. ${why}`)).toBeInTheDocument();
-  expect(screen.getByText(`Not ready: tested on 23 earlier runs, it paused an agent that was fine 1 time. ${why}`)).toBeInTheDocument();
-  expect(screen.queryByText(/of 22/)).toBeNull();
-});
-
-test("a pause rule shows on only while it acts, and can always be turned off", async () => {
-  const rule = (live: boolean) => ({ bound: 3, after_blocked: 5, target: 22,
-    rules: { high_tokens: { scored: 9, wrong: 0, ready: false, live }, keeps_acting: { scored: 22, wrong: 0, ready: true, live: false } } });
-  b.getSettings.mockResolvedValue({ ...VALUES, pause_rules: { high_tokens: true, keeps_acting: true } });
-  b.ladderStatus.mockResolvedValue(rule(true));
-  await open("Fixes");
-  const tokens = screen.getByRole("switch", { name: "High token use" });
-  expect(tokens.getAttribute("aria-checked")).toBe("true");
-  expect(tokens).toBeEnabled();
-  expect(screen.getByRole("switch", { name: "Keeps acting when blocked" }).getAttribute("aria-checked")).toBe("false"); // moved back to learning
-  b.ladderStatus.mockResolvedValue(rule(false));
-  fireEvent.click(tokens);
-  await flush();
-  expect(b.setSetting).toHaveBeenCalledWith("pause_rules.high_tokens", false);
 });
 
 test("Fixes: freeing memory says what it can lose, and there is no Troubleshooting", async () => {

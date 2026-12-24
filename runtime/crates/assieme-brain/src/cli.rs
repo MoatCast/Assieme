@@ -169,23 +169,13 @@ enum Cmd {
         #[arg(long, value_name = "DIR", global = true)]
         state: Option<PathBuf>,
     },
-    /// Each acting rule's realised wrong-action rate and moves back to shadow, escalations per agent-hour, and the
-    /// unsure rate. Prints counts and rates only.
+    /// Each kind of nudge's moves back to shadow, notifications per agent-hour, and the unsure rate. Prints counts
+    /// and rates only.
     #[command(hide = true)]
     LadderDrift {
         #[command(subcommand)]
         cmd: DriftCmd,
         /// The state folder of the shadow logs and `ladder-drift.jsonl` (default: the brain's).
-        #[arg(long, value_name = "DIR", global = true)]
-        state: Option<PathBuf>,
-    },
-    /// The pause rules: replay recordings for B and K, report the shadow log, or move a rule's stage. Prints counts
-    /// and rates only.
-    #[command(hide = true)]
-    LadderPause {
-        #[command(subcommand)]
-        cmd: PauseCmd,
-        /// The state folder of `shadow-pause.jsonl` and `ladder-stage.json` (default: the brain's).
         #[arg(long, value_name = "DIR", global = true)]
         state: Option<PathBuf>,
     },
@@ -317,31 +307,8 @@ enum TrainlogCmd {
 }
 
 #[derive(Subcommand)]
-enum PauseCmd {
-    /// For B in 2 to 10 and K in 3 to 11: would-pause counts per agent-hour and the wrong share. Writes nothing.
-    Measure {
-        #[arg(long)]
-        claude_dir: Option<PathBuf>,
-        #[arg(long)]
-        codex_dir: Option<PathBuf>,
-        /// Folders of public sessions, each holding `claude` and `codex`.
-        #[arg(long)]
-        public_dir: Vec<PathBuf>,
-    },
-    /// Per rule: shadow pauses, scored outcomes, wrong ones and whether the shadow target is met.
-    Report,
-    /// Move a rule to live (once its shadow target is met) or back to shadow.
-    Stage {
-        #[arg(value_parser = ["high_tokens", "keeps_acting"])]
-        rule: String,
-        #[arg(value_parser = ["shadow", "live"])]
-        to: String,
-    },
-}
-
-#[derive(Subcommand)]
 enum DriftCmd {
-    /// Per acting rule: settled outcomes, the newest block of 22 and moves back to shadow; escalations; unsure rate.
+    /// Moves back to shadow, notifications per agent-hour and the unsure rate.
     Report,
 }
 
@@ -489,37 +456,17 @@ pub fn main(args: Vec<String>) -> i32 {
             }
         },
         Cmd::LadderTrainlog { cmd } => trainlog_command(cmd, &home),
-        Cmd::LadderPause { cmd, state } => {
-            use crate::ladder::pauserules;
-            let dir = state.unwrap_or_else(crate::quiet::state_dir);
-            let result = match cmd {
-                PauseCmd::Measure { claude_dir, codex_dir, public_dir } => {
-                    let logs = ladder_logs(&home, claude_dir, codex_dir, public_dir);
-                    Ok(serde_json::to_string_pretty(&pauserules::measure(&logs)).unwrap_or_default())
-                }
-                PauseCmd::Report => {
-                    Ok(serde_json::to_string_pretty(&pauserules::report(&dir, &crate::settings::load(None)))
-                        .unwrap_or_default())
-                }
-                PauseCmd::Stage { rule, to } => serde_json::from_value(Value::from(to))
-                    .map_err(|e| e.to_string())
-                    .and_then(|to| pauserules::set_stage(&dir, &rule, to)),
-            };
-            print_text(result)
-        }
         Cmd::LadderDrift { cmd: DriftCmd::Report, state } => {
             let dir = state.unwrap_or_else(crate::quiet::state_dir);
             // the hours since the first escalation the logs hold
-            let first = [crate::attention::log_path(&dir), dir.join("shadow-pause.jsonl")]
-                .iter()
-                .filter_map(|f| crate::adapters::rows(f).first()?.get("at")?.as_str()?.parse::<Timestamp>().ok())
-                .min();
+            let first = crate::adapters::rows(&crate::attention::log_path(&dir))
+                .first()
+                .and_then(|r| r.get("at")?.as_str()?.parse::<Timestamp>().ok());
             let dirs = [(home.join(".claude/projects"), "claude-code"), (home.join(".codex/sessions"), "codex")];
             let hours = first.map(|t| crate::attention::agent_hours_since(&dirs, t));
-            let pauses = crate::ladder::drift::pause_outcomes(&dir);
             println!(
                 "{}",
-                serde_json::to_string_pretty(&crate::ladder::drift::report(&dir, &pauses, hours)).unwrap_or_default()
+                serde_json::to_string_pretty(&crate::ladder::drift::report(&dir, hours)).unwrap_or_default()
             );
             0
         }

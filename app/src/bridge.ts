@@ -435,7 +435,7 @@ export type Pane = {
   cause?: string | null;
   /** This problem, for Not a problem; a new problem has a new key. */
   key?: string;
-  fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; who?: string; detail?: string; pause?: { at: string; of: string; reason?: "nudge" | "high_tokens" | "keeps_acting" };
+  fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; who?: string; detail?: string; pause?: { at: string; of: string };
     ask?: FixAsk;
     /** Why the person's last answer to it never arrived, once its hold ended. */
     failed?: string | null;
@@ -897,6 +897,9 @@ export const reviewerSources = (team: string) => call<{ sources: ReviewerSource[
 /** `{kind: "none"}` turns claim checks off. */
 export const reviewerChoose = (team: string, source: ReviewerSource | { kind: "none" }) =>
   call<{ source: ReviewerSource }>("reviewer.choose", { team, source });
+/** Asks a computer's model server for its models. With `model` it also saves the pairing on this Mac and uses that model. */
+export const reviewerPair = (address: string, key: string, model?: string) =>
+  call<{ models: string[]; warning: string | null }>("reviewer.pair", { address, key, ...(model ? { model } : {}) }, 30);
 export const reviewerLater = (team: string) => call<Record<string, never>>("reviewer.later", { team });
 
 // ---- Previews
@@ -1102,8 +1105,6 @@ export type Settings = {
   defaults?: TeamDefaults;
   /** "ladder" (the current rules) or "today" (the earlier rule), for suggestions to agents and for notifications. */
   ladder?: { nudges: "ladder" | "today"; attention: "ladder" | "today" };
-  /** The two pause rules, off until the person turns them on. */
-  pause_rules?: { high_tokens: boolean; keeps_acting: boolean };
   /** The This Mac menu's order: loose teams and folders of teams, each folder open or closed. Absent until set. */
   folders?: FolderEntry[];
   /** B3: agents still to get the latest team rule change, at their next task ("Waiting: 4 agents get your latest change"). */
@@ -1127,11 +1128,6 @@ export const keepAwake = (on: boolean) => setSetting("keep_awake", on);
 export type TeamDefaults = { agent: AgentKind | null; model: string | null; level: Level | null; container: boolean;
   daily_limit?: number | null };
 export const setTeamDefaults = (d: TeamDefaults) => setSetting("defaults", d);
-/** The pause rules' shadow evidence: counts only. `ready` once a rule has `target` checks with at most 1 in 10 wrong,
- *  so a rule with more checks than that and too many `wrong` is not ready. */
-export type LadderStatus = { bound: number; after_blocked: number; target: number;
-  rules: Record<"high_tokens" | "keeps_acting", { scored: number; wrong: number; ready: boolean; live: boolean }> };
-export const ladderStatus = () => call<LadderStatus>("ladder.status");
 /** `team`: the pair's own team; null when no team Assieme knows works there. */
 export type QuietPair = { from_cwd: string; to_cwd: string; label: string; saved: number | null; team?: string | null };
 export const quietPairs = (team: string | null) =>

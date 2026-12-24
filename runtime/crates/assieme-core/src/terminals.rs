@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 
 pub const RETAIN_MS: u64 = 24 * 60 * 60 * 1000;
 pub const MAX_FINISHED: usize = 500;
-pub const KEEP_RETRY_MS: u64 = 1500;
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
 pub struct Terminal {
@@ -19,31 +18,14 @@ pub struct Terminal {
     pub labels: BTreeMap<String, String>,
     pub argv: Vec<String>,
     pub cwd: String,
-    /// Replace a lost program with this machine’s shell, in place. Exit with a code and kill remain final.
-    #[serde(default)]
-    pub keep: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_cwd: Option<String>,
-    /// Only caller overrides, never the inherited core environment.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub restart_env: BTreeMap<String, String>,
-    #[serde(default)]
-    pub restart_after_ms: u64,
-    #[serde(default)]
-    pub restart_delay_ms: u64,
-    #[serde(default)]
-    pub program_started_ms: Option<u64>,
     /// "live" or "finished".
     pub state: String,
     pub pid: Option<u32>,
     pub exit_code: Option<i32>,
     pub signal: Option<i32>,
-    /// Why its program ended or is pending (`spawn_pending` means its initial
-    /// spawn timed out, but the holder may still be starting it):
-    /// exited, killed, server_stop, host_shutdown (the computer is shutting
-    /// down), signaled (a kept program
-    /// died by signal without an exit code), holder_lost (its holder
-    /// died), stopped_by_restart (nothing ran it any more after a restart).
+    /// Why its program ended: exited, killed, server_stop, host_shutdown (the
+    /// computer is shutting down), holder_lost (its holder died),
+    /// stopped_by_restart (nothing ran it any more after a restart).
     pub reason: Option<String>,
     pub created_ms: u64,
     pub finished_ms: Option<u64>,
@@ -76,12 +58,6 @@ pub struct Terminal {
     pub held: Vec<crate::delivery::Held>,
     #[serde(default)]
     pub held_seq: u64,
-    /// Programs this terminal may not run (`deny_programs`); its children inherit them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub denied: Vec<String>,
-    /// A sent launch task still awaiting its first completed turn (private).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub first_task_turn: Option<u64>,
     /// Whether the program ever sent a 7501 report.
     #[serde(default)]
     pub reported: bool,
@@ -133,23 +109,9 @@ pub struct Terminal {
     pub scope: Option<String>,
     #[serde(default)]
     pub seen_ms: Option<u64>,
-    /// The template that started it.
-    #[serde(default)]
-    pub template: Option<String>,
-    /// A template first message that was not sent; retained for later inspection.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub first_message: Option<crate::templates::FirstMessage>,
     /// The holder (its instance) that runs it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holder: Option<String>,
-    /// Template overrides: the key that submits a message, the stop key, the pause
-    /// between paste and submit.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub submit: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stop: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paste_gap_ms: Option<u64>,
     /// What runs in it right now and where (null once it has finished).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<crate::foreground::Foreground>,
@@ -164,21 +126,6 @@ impl Terminal {
     }
     pub fn is_live(&self) -> bool {
         self.state == "live"
-    }
-
-    pub(crate) fn program_lost(&self) -> bool {
-        self.is_live() && self.pid.is_none() && self.reason.as_deref().is_some_and(|r| r != "spawn_pending")
-    }
-
-    pub fn check_program(&self) -> Result<(), RpcError> {
-        if self.is_live() && self.pid.is_none() && self.reason.is_some() {
-            return Err(RpcError::new(
-                "unavailable",
-                format!("{} is lost, waiting for its new shell", self.address),
-                "retry after the restarted event",
-            ));
-        }
-        Ok(())
     }
 }
 
@@ -244,13 +191,10 @@ const AFAR_HEARD: usize = 256;
 
 #[derive(Default)]
 pub struct NewTerminal {
-    pub denied: Vec<String>,
-    pub template: Option<crate::templates::Template>,
     pub parent: Option<String>,
     pub notify: bool,
     pub die_with_parent: bool,
     pub rm: bool,
-    pub keep: bool,
     pub name: Option<String>,
     pub labels: BTreeMap<String, String>,
     pub argv: Vec<String>,
@@ -302,12 +246,6 @@ impl Registry {
                 labels: new.labels.into_iter().filter(|(_, v)| !v.is_empty()).collect(),
                 argv: new.argv,
                 cwd: new.cwd,
-                keep: new.keep,
-                last_cwd: None,
-                restart_env: BTreeMap::new(),
-                restart_after_ms: 0,
-                restart_delay_ms: 0,
-                program_started_ms: None,
                 state: "live".into(),
                 pid: None,
                 exit_code: None,
@@ -326,8 +264,6 @@ impl Registry {
                 turn: 0,
                 held: Vec::new(),
                 held_seq: 0,
-                denied: new.denied,
-                first_task_turn: None,
                 reported: false,
                 title: String::new(),
                 parent: new.parent,
@@ -345,13 +281,8 @@ impl Registry {
                 typed: false,
                 prompt_read: false,
                 seen_ms: None,
-                submit: new.template.as_ref().and_then(|t| t.submit.clone()),
-                stop: new.template.as_ref().and_then(|t| t.stop.clone()),
-                paste_gap_ms: new.template.as_ref().and_then(|t| t.paste_gap_ms),
                 foreground: None,
                 afar: Default::default(),
-                template: new.template.map(|t| t.name),
-                first_message: None,
                 holder: None,
             },
         );
@@ -378,24 +309,11 @@ impl Registry {
 
     pub fn finish(&mut self, id: u32, code: Option<i32>, signal: Option<i32>, reason: &str, now_ms: u64) {
         if let Some(t) = self.terminals.get_mut(&id).filter(|t| t.is_live()) {
-            let pending = t.keep
-                && matches!(
-                    reason,
-                    "holder_lost" | "stopped_by_restart" | "server_stop" | "host_shutdown" | "signaled"
-                );
-            t.state = if pending { "live" } else { "finished" }.into();
-            if let Some(f) = &t.foreground {
-                t.last_cwd = Some(f.cwd.clone());
-            }
-            if pending {
-                t.schedule_restart(now_ms);
-                t.pid = None;
-                t.holder = None;
-            }
+            t.state = "finished".into();
             t.exit_code = code;
             t.signal = signal;
             t.reason = Some(reason.into());
-            t.finished_ms = (!pending).then_some(now_ms);
+            t.finished_ms = Some(now_ms);
             t.foreground = None;
         }
     }
@@ -452,7 +370,6 @@ impl Registry {
 /// The core's own bookkeeping in the record: saved with it, never shown.
 const PRIVATE: &[&str] = &[
     "held_seq",
-    "first_task_turn",
     "news",
     "seen",
     "noted",
@@ -466,11 +383,6 @@ const PRIVATE: &[&str] = &[
     "typed",
     "prompt_read",
     "afar",
-    "last_cwd",
-    "restart_env",
-    "restart_after_ms",
-    "restart_delay_ms",
-    "program_started_ms",
 ];
 
 /// A terminal as clients see it (API results, events): its facts, without
@@ -527,23 +439,6 @@ mod tests {
 
     fn new(name: Option<&str>) -> NewTerminal {
         NewTerminal { name: name.map(Into::into), argv: vec!["true".into()], cwd: "/".into(), ..Default::default() }
-    }
-
-    #[test]
-    fn keep_preserves_losses_without_retention_or_rm_but_exit_and_kill_are_final() {
-        for reason in
-            ["holder_lost", "stopped_by_restart", "host_shutdown", "server_stop", "signaled", "exited", "killed"]
-        {
-            for keep in [false, true] {
-                let mut r = Registry::default();
-                let id = r.create(NewTerminal { keep, rm: true, ..new(None) }, 0).unwrap();
-                r.finish(id, Some(3), None, reason, 5);
-                let pending = keep && !matches!(reason, "exited" | "killed");
-                assert_eq!(r.terminals[&id].is_live(), pending, "{reason}, keep={keep}");
-                assert_eq!(r.expired(RETAIN_MS * 5).is_empty(), pending);
-                assert_eq!(r.terminals[&id].finished_ms.is_none(), pending);
-            }
-        }
     }
 
     #[test]

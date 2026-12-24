@@ -67,8 +67,6 @@ impl Status {
 #[derive(Default, Debug, PartialEq)]
 pub struct Change {
     pub status: bool,
-    /// A fresh root report, not a child record or an unchanged recovery replay.
-    pub root_report: bool,
     pub turn_ended: bool,
     /// It just got stuck: blocked on the user or errored (wasn't that before).
     pub stuck: bool,
@@ -133,7 +131,6 @@ pub fn apply(t: &mut Terminal, r: &StatusReport) -> Change {
     stamp(t, was_word);
     Change {
         status: true,
-        root_report: r.id.is_empty(),
         turn_ended: end_turn(t, was_working),
         stuck: stuck(t).is_some() && stuck(t) != was.as_deref(),
     }

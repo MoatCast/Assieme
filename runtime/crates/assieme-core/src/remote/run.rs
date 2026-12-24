@@ -63,8 +63,7 @@ impl Drop for RunGrant<'_> {
 /// In particular, spawn timeouts and persistence errors can follow a real spawn.
 fn not_started(e: &RpcError) -> bool {
     match e.kind.as_str() {
-        "invalid_params" | "invalid_template" | "config" | "name_taken" | "not_found" | "machine_unknown"
-        | "unknown_method" => true,
+        "invalid_params" | "config" | "name_taken" | "not_found" | "machine_unknown" | "unknown_method" => true,
         "spawn_failed" => e.message != "the holder did not answer",
         "unavailable" => {
             e.message == "the core is stopping"
@@ -75,11 +74,7 @@ fn not_started(e: &RpcError) -> bool {
     }
 }
 
-pub(super) async fn forward_once(core: &Core, m: &Machine, method: &str, mut params: Value) -> Result<Value, RpcError> {
-    if method == "terminal.run" {
-        // An older core ends a child with its parent only when asked to.
-        params["die_with_parent"] = json!(params["outlive_parent"] != true);
-    }
+pub(super) async fn forward_once(core: &Core, m: &Machine, method: &str, params: Value) -> Result<Value, RpcError> {
     let deadline = if method == "terminal.send" { Duration::MAX } else { deadline_for(core, method, &params) };
     let line = line(core, m).await?;
     // An older core would read no program as "nothing to run".
@@ -104,6 +99,5 @@ pub(super) async fn forward_once(core: &Core, m: &Machine, method: &str, mut par
         ),
         _ => e,
     })?;
-    // Document contents are opaque: address-shaped keys belong to the client.
-    Ok(if method.starts_with("doc.") { reply } else { localize(core, &m.name, &[], reply) })
+    Ok(localize(core, &m.name, &[], reply))
 }

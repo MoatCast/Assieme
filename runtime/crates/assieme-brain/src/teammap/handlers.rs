@@ -143,7 +143,6 @@ impl Brain {
         add("settings.get", Box::new(|_, _| Ok(with_pending(settings::load(None)))));
         add("settings.set", Box::new(|b, p| b.change_setting(arg(p, "key")?, &p["value"]).map(with_pending)));
         add("quiet.pairs", Box::new(|b, p| Ok(b.pairs(p["team"].as_str()))));
-        add("ladder.status", Box::new(|_, _| Ok(crate::ladder::pauserules::status(&crate::quiet::state_dir()))));
         add(
             "quiet.set",
             Box::new(|b, p| {

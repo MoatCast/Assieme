@@ -50,7 +50,6 @@ pub struct Core {
 #[derive(Default)]
 pub struct State {
     pub reg: Registry,
-    pub docs: std::collections::BTreeMap<String, crate::api::DocGetResult>,
     pub screens: HashMap<u32, Screen>,
     pub relays: HashMap<u32, Relay>,
     /// One deadline per terminal; image streams replace it instead of spawning timers.
@@ -134,14 +133,8 @@ impl State {
         self.holders.iter().find(|l| l.instance == instance)
     }
 
-    /// Refuses what needs a program to type into or show.
-    pub fn check_reach(&self, t: &crate::terminals::Terminal) -> Result<(), crate::rpc::RpcError> {
-        t.check_program()?;
-        self.check_link(t)
-    }
-
     /// Refuses what only `t`'s holder can do while it is not linked.
-    pub fn check_link(&self, t: &crate::terminals::Terminal) -> Result<(), crate::rpc::RpcError> {
+    pub fn check_reach(&self, t: &crate::terminals::Terminal) -> Result<(), crate::rpc::RpcError> {
         if t.is_live() && t.holder.is_some() && self.link(t.id()).is_none() {
             return Err(crate::rpc::RpcError::new(
                 "unavailable",
@@ -210,14 +203,6 @@ fn finish_reason(killed: bool, stopping: bool, host_shutdown: bool) -> &'static 
 impl Core {
     pub fn start(paths: Paths, info: CoreInfo) -> io::Result<Arc<Core>> {
         let reg: Registry = read_state(&paths.state.join("terminals.json"))?;
-        let docs_path = paths.state.join("docs.json");
-        let docs = read_state(&docs_path).unwrap_or_else(|e| {
-            logln!("core: cannot load documents, starting empty: {e}");
-            if let Err(e) = std::fs::rename(&docs_path, paths.state.join("docs.json.bad")) {
-                logln!("core: cannot quarantine documents: {e}");
-            }
-            Default::default()
-        });
         std::fs::create_dir_all(paths.state.join("screens"))?;
         let machines = read_state(&paths.state.join("machines.json"))?;
         let peers = read_state(&paths.state.join("peers.json"))?;
@@ -230,7 +215,7 @@ impl Core {
             restart: Default::default(),
             registry_writer: RegistryWriter::new(paths.state.join("terminals.json"))?,
             paths,
-            state: Mutex::new(State { reg, docs, machines, peers, ..Default::default() }),
+            state: Mutex::new(State { reg, machines, peers, ..Default::default() }),
             changed: Notify::new(),
             jobs,
             jobs_rx: Mutex::new(Some(jobs_rx)),
@@ -330,32 +315,18 @@ impl Core {
         if !st.reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
             return;
         }
-        let reason = if st.killing.remove(&id) {
-            "killed"
-        } else if reason == "exited" && st.reg.terminals[&id].keep && exit.code.is_none() && exit.signal.is_some() {
-            "signaled"
-        } else {
-            reason
-        };
+        let reason = if st.killing.remove(&id) { "killed" } else { reason };
         if let Some(t) = st.reg.terminals.get_mut(&id) {
-            t.first_task_turn = None;
             let change = crate::status::reset(t);
             self.status_changed(st, id, change);
         }
         st.reg.finish(id, exit.code, exit.signal, reason, now_ms());
         let finished_ms = st.reg.terminals.get(&id).and_then(|t| t.finished_ms);
         let end = serde_json::json!({"reason": reason, "exit_code": exit.code, "signal": exit.signal, "finished_ms": finished_ms});
-        let pending = st.reg.terminals[&id].is_live();
-        self.emit(st, if pending { "lost" } else { "finished" }, id, end.clone());
-        if pending {
-            let t = st.reg.terminals.get_mut(&id).expect("lost");
-            t.news += 1;
-            t.told_parent = false;
-        } else {
-            self.news(st, id);
-            let _ = self.jobs.send(crate::notes::Job::Orphaned(id));
-            crate::remote::orphaned_afar(self, st, id); // before `--rm` forgets where it reached
-        }
+        self.emit(st, "finished", id, end.clone());
+        self.news(st, id);
+        let _ = self.jobs.send(crate::notes::Job::Orphaned(id));
+        crate::remote::orphaned_afar(self, st, id); // before `--rm` forgets where it reached
         if let (Some(relay), Some(screen)) = (st.relays.get_mut(&id), st.screens.get_mut(&id)) {
             relay.flush(screen);
         }
@@ -453,17 +424,8 @@ impl Core {
         {
             let mut st = self.lock();
             for &id in ids {
-                if st
-                    .reg
-                    .terminals
-                    .get(&id)
-                    .is_some_and(|t| t.is_live() && (t.holder.is_none() || (t.reason.is_some() && t.pid.is_none())))
-                {
+                if st.reg.terminals.get(&id).is_some_and(|t| t.is_live() && t.holder.is_none()) {
                     let reason = if st.killing.contains(&id) { "killed" } else { "server_stop" };
-                    if let Some(link) = st.link(id) {
-                        link.send(&proto::json_frame(proto::SIGNAL, id, &proto::Signal { signal: signal::KILL }));
-                        link.send(&proto::frame(proto::RELEASE, id, &[]));
-                    }
                     self.record_finish(&mut st, id, Exit { code: None, signal: None }, reason);
                 }
             }

@@ -246,56 +246,10 @@ fn an_agents_repository_normal_stays_as_at_first_sight() {
 }
 
 #[test]
-fn a_blocked_alarm_writes_one_private_ticket() {
+fn a_private_log_is_capped_and_stays_private() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
-    let (mut t, agents, log) = setup(&tmp);
-    t.prompt();
-    let r = Runner::new(Thresholds::default());
-    r.tick(&agents, at(100), Some(&log));
-    t.denied("./deploy.sh");
-    t.denied("sh deploy.sh");
-    let written = r.tick(&agents, at(100), Some(&log));
-    assert_eq!(written.iter().map(|d| d.detector.as_str()).collect::<Vec<_>>(), ["blocked_permission"]);
-    let tickets = tmp.path().join("blocked-tickets.jsonl");
-    let text = std::fs::read_to_string(&tickets).unwrap();
-    let ticket: Value = serde_json::from_str(text.trim_end()).unwrap();
-    assert_eq!((text.lines().count(), ticket["blocker"].as_str()), (1, Some("permission")));
-    assert_eq!(ticket["evidence"][0]["command"], "./deploy.sh");
-    assert_eq!(std::fs::metadata(&tickets).unwrap().permissions().mode() & 0o777, 0o600);
-    let shadow = std::fs::read_to_string(&log).unwrap();
-    assert!(!shadow.contains("deploy.sh") && !shadow.contains("Permission denied"));
-}
-
-#[test]
-fn five_calls_after_a_blocked_alarm_log_a_shadow_keeps_acting_pause() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (mut t, agents, log) = setup(&tmp);
-    t.prompt();
-    let r = Runner::new(Thresholds::default());
-    r.tick(&agents, at(100), Some(&log));
-    t.denied("./deploy.sh");
-    t.denied("sh deploy.sh");
-    (0..4).for_each(|i| t.call("Read", json!({"file_path": format!("src/{i}.rs")})));
-    r.tick(&agents, at(100), Some(&log));
-    let pauses = tmp.path().join("shadow-pause.jsonl");
-    assert!(!pauses.exists(), "four calls after it");
-    t.call("Read", json!({"file_path": "src/4.rs"}));
-    r.tick(&agents, at(100), Some(&log));
-    let rows = crate::adapters::rows(&pauses);
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    let row = &rows[0];
-    assert_eq!(
-        (&row["rule"], &row["value"], &row["acted"], &row["ours"]),
-        (&json!("keeps_acting"), &json!(5.0), &json!(false), &json!(false))
-    );
-}
-
-#[test]
-fn the_ticket_file_is_capped() {
-    use std::os::unix::fs::PermissionsExt;
-    let tmp = tempfile::tempdir().unwrap();
-    let file = tmp.path().join("blocked-tickets.jsonl");
+    let file = tmp.path().join("private.jsonl");
     let line = format!("{{\"n\":\"{}\"}}", "x".repeat(99));
     let full = format!("{line}\n").repeat(100);
     let mode = |f: &Path| std::fs::metadata(f).unwrap().permissions().mode() & 0o777;
@@ -309,7 +263,7 @@ fn the_ticket_file_is_capped() {
     assert!(text.len() < full.len());
     assert!(text.lines().next().unwrap().ends_with("xx\"}") && text.ends_with("{\"n\":\"last\"}\n"));
     assert_eq!(mode(&file), 0o600);
-    // a ticket file readable by all is made private on the next append
+    // a file readable by all is made private on the next append
     open_to_all(&file);
     assert!(append_capped(&file, "{}", full.len() as u64 * 2, true));
     assert_eq!(mode(&file), 0o600);
@@ -571,4 +525,19 @@ fn live_events_match_today_s_tail_read() {
         assert!(today.len() > 20, "{source}");
         assert_eq!(stream_of(source, &rows).events, today, "{source}");
     }
+}
+
+#[test]
+fn a_blocked_alarm_logs_no_command_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut t, agents, log) = setup(&tmp);
+    t.prompt();
+    let r = Runner::new(Thresholds::default());
+    r.tick(&agents, at(100), Some(&log));
+    t.denied("./deploy.sh");
+    t.denied("sh deploy.sh");
+    let written = r.tick(&agents, at(100), Some(&log));
+    assert_eq!(written.iter().map(|d| d.detector.as_str()).collect::<Vec<_>>(), ["blocked_permission"]);
+    let shadow = std::fs::read_to_string(&log).unwrap();
+    assert!(!shadow.contains("deploy.sh") && !shadow.contains("Permission denied"));
 }

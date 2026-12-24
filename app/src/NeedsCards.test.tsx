@@ -221,7 +221,7 @@ test("what was said on an agent's question stays off its limit card, and off its
 test("a permission request recommends no answer, and a pause that needs you isn't covered by Assieme's card", () => {
   const { rerender } = card({ pane: asking({ fix: { ...Q("Run it?")!, ask: "permission", buttons: [{ id: "y", label: "Allow once", kind: "menu", recommended: true }] } }) });
   expect(screen.queryByText(/Recommended by the agent/)).toBeNull();
-  rerender({ pane: { ...stuck("a"), fix: { ...stuck("a").fix!, pause: { at: "14:32", of: "f1", reason: "nudge" } } }, fixes: [fixRow("a", "checking", "14:22")] });
+  rerender({ pane: { ...stuck("a"), fix: { ...stuck("a").fix!, pause: { at: "14:32", of: "f1" } } }, fixes: [fixRow("a", "checking", "14:22")] });
   expect(screen.getByTestId("card")).toHaveClass("needs");
   expect(label()).toContain("Paused by Assieme at 14:32");
 });
@@ -233,22 +233,12 @@ test("Not a problem is on a stuck agent's card, not on a question", () => {
   expect(buttons()).toEqual(["Ask it to try another way", "Write a reply", "Not a problem"].map((t, i) => (i ? t : `1${t}`)));
 });
 
-test("a rule's pause ends with Change this rule, where there are settings; Assieme's own does not", () => {
-  const paused = (reason: "nudge" | "high_tokens" | "keeps_acting") => pane("builder-3", { state: "idle", fix: { id: "p", text: "Used 412k tokens.", ask: "assieme",
-    pause: { at: "14:32", of: "f1", reason }, buttons: [{ id: "hint", label: "Give it a hint", kind: "reply" }, { id: "resume", label: "Resume without a hint", kind: "action" }] } });
-  const onOpenFixes = vi.fn();
-  const { rerender } = card({ pane: paused("high_tokens"), onOpenFixes });
-  expect(buttons()).toEqual(["Give it a hint", "Resume without a hint", "Change this rule"]);
+test("a pause asks for a hint first, then offers to resume without one", () => {
+  card({ pane: pane("builder-3", { state: "idle", fix: { id: "p", text: "Still no progress.", ask: "assieme", pause: { at: "14:32", of: "f1" },
+    buttons: [{ id: "hint", label: "Give it a hint", kind: "reply" }, { id: "resume", label: "Resume without a hint", kind: "action" }] } }) });
+  expect(buttons()).toEqual(["Give it a hint", "Resume without a hint"]);
   expect(screen.getByRole("button", { name: "Give it a hint" }).className).toContain("ui-key-primary");
   expect(screen.getByRole("button", { name: "Resume without a hint" }).className).not.toContain("primary");
-  fireEvent.click(screen.getByRole("button", { name: "Change this rule" }));
-  expect(onOpenFixes).toHaveBeenCalledTimes(1);
-  rerender({ pane: paused("keeps_acting"), onOpenFixes });
-  expect(buttons()).toContain("Change this rule");
-  rerender({ pane: paused("keeps_acting") });
-  expect(buttons()).not.toContain("Change this rule");
-  rerender({ pane: paused("nudge"), onOpenFixes });
-  expect(buttons()).not.toContain("Change this rule");
 });
 
 test("one agent's answer, note and open hint stay off the next agent's card", async () => {
@@ -398,11 +388,9 @@ test("returnReason: the list's few words", () => {
 });
 
 test("on Team overview a pause names its agent; in the agent's own panel it doesn't", () => {
-  const paused = (reason: "nudge" | "high_tokens") => pane("builder-3", { state: "idle", paused_by_fix: true, fix: { ...Q("Still no progress.")!, pause: { at: "14:32", of: "f1", reason } } });
-  const { rerender } = card({ pane: paused("nudge"), place: "team" });
+  const paused = pane("builder-3", { state: "idle", paused_by_fix: true, fix: { ...Q("Still no progress.")!, pause: { at: "14:32", of: "f1" } } });
+  const { rerender } = card({ pane: paused, place: "team" });
   expect(label()).toBe("builder-3 was paused by Assieme at 14:32: no progress after a suggestion");
-  rerender({ pane: paused("high_tokens"), place: "team" });
-  expect(label()).toBe("builder-3 was paused at 14:32: high token use");
-  rerender({ pane: paused("nudge"), place: "agent" });
+  rerender({ pane: paused, place: "agent" });
   expect(label()).toBe("Paused by Assieme at 14:32: no progress after a suggestion");
 });
