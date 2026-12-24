@@ -1,4 +1,4 @@
-use super::claim::{claimed, verdict};
+use super::claim::{claimed, every_failing, verdict};
 use super::*;
 use crate::testkit::{self, FakeCore, Temp};
 
@@ -2110,6 +2110,7 @@ fn a_report_says_which_tests_already_fail_on_main() {
     assert_eq!(names("test_retry_jitter no longer fails on main."), None, "negated");
     assert_eq!(names("test_retry_jitter fails on my branch."), None, "not the base branch");
     assert_eq!(names("All tests pass."), None);
+    assert_eq!(names("tests/test_retry.py already fails on main."), Some(vec!["test_retry.py".into()]), "a file");
 }
 
 #[test]
@@ -2156,6 +2157,163 @@ fn a_claimed_failure_is_checked_on_main() {
     };
     assert_eq!(settled["state"], "matches", "{settled}");
     assert_eq!(w.review.get(&w.team, "dev", false, false).unwrap()["claim_check"]["state"], "matches");
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
+const PRINTS: &str = "#!/bin/sh\ncat out.txt; exit 1\n";
+const PYTEST: &str = "=== short test summary info ===\n";
+
+/// The failing tests are known only from a run that names each one it counted and that nothing cut short.
+#[test]
+fn a_run_names_every_failing_test_or_none() {
+    let words = |c: &str| c.split(' ').map(String::from).collect::<Vec<_>>();
+    let all = |c: &str, rc: i32, out: &str, n: i64| every_failing(&words(c), rc, out, n);
+    let py = |lines: &str, n: i64| all("uv run pytest -q", 1, &format!("FAILED x\n{PYTEST}{lines}"), n);
+    let ids = |names: &[&str]| Some(names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+    assert_eq!(
+        py("FAILED t/a.py::test_x - assert 1 == 2\nFAILED t/a.py::test_y[a b]\n2 failed, 5 passed in 1s", 2),
+        ids(&["t/a.py::test_x", "t/a.py::test_y[a b]"])
+    );
+    assert_eq!(py("FAILED t/a.py::test_x\n2 failed, 5 passed", 2), None, "one is not named");
+    assert_eq!(py("FAILED t/a.py::test_x\nERROR t/b.py\n1 failed, 5 passed, 1 error", 1), None, "a file did not load");
+    assert_eq!(py("FAILED t/a.py::test_x\n1 failed, 5 passed, 1 error in 1s", 1), None);
+    assert_eq!(py("FAILED t/a.py::test_x\n!!! stopping after 1 failures !!!\n1 failed", 1), None, "stopped early");
+    assert_eq!(py("FAILED t/a.py::test_x\nFAIL Required test coverage of 80% not reached.\n1 failed", 1), None);
+    let covered = format!("FAIL Required test coverage of 80% not reached.\n{PYTEST}FAILED t/a.py::test_x\n1 failed");
+    assert_eq!(all("pytest", 1, &covered, 1), None, "the coverage check failed too");
+    assert_eq!(all("pytest", 2, &format!("{PYTEST}FAILED t/a.py::test_x\n1 failed"), 1), None, "interrupted");
+    assert_eq!(all("pytest", 1, "FAILED t/a.py::test_x\n1 failed", 1), None, "no summary");
+    let nextest = |out: &str, n: i64| all("cargo nextest run -p a", 100, out, n);
+    let fail = "  FAIL [   0.010s] (3/4) a b::test_x\n";
+    let ended = |summary: &str| format!("{fail}  Summary [ 1s] {summary}\n{fail}");
+    assert_eq!(nextest(&ended("4 tests run: 3 passed, 1 failed, 2 skipped"), 1), ids(&["a b::test_x"]));
+    assert_eq!(nextest(&ended("3/4 tests run: 2 passed, 1 failed"), 1), None, "stopped early");
+    assert_eq!(nextest(&ended("4 tests run: 2 passed, 1 failed, 1 timed out"), 1), None);
+    assert_eq!(nextest(fail, 1), None, "cut off");
+    // cargo test stops at the first program with a failing test; the others say too little
+    assert_eq!(all("cargo test", 101, "test a::test_x ... FAILED\n3 passed; 1 failed", 1), None);
+    assert_eq!(all("npm test --silent", 1, "FAIL a.test.ts > x\nTests 1 failed", 1), None);
+}
+
+/// What the runs on main and on the branch print, in a project whose `./pytest` prints `out.txt`, and the claim once
+/// both have ended. The caller holds testkit::ENV and has set XDG_STATE_HOME.
+fn claim_after(w: &World, main: &str, branch: &str, report: &str) -> Value {
+    let out = |lines: &str| format!("{}\n{PYTEST}{lines}\n", uuid::Uuid::new_v4());
+    if !w.project.join("pytest").exists() {
+        std::fs::write(w.project.join("pytest"), PRINTS).unwrap();
+        std::fs::set_permissions(w.project.join("pytest"), std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        sh(&w.project, &["add", "pytest"]);
+        w.review.set_test_command(&w.team, "./pytest").unwrap();
+    }
+    commit(&w.project, "out.txt", &out(main));
+    sh(&w.dev, &["merge", "-q", "-X", "theirs", "main"]);
+    commit(&w.dev, "out.txt", &out(branch));
+    crate::reports::finish(&w.team, "dev", report, None, None);
+    both_ended(w)
+}
+
+/// The claim once the branch's tests and the run on main have both ended.
+fn both_ended(w: &World) -> Value {
+    let at = std::time::Instant::now();
+    loop {
+        w.review.get(&w.team, "dev", false, true).unwrap();
+        let c = w.review.claim_check(&w.team, "dev");
+        let ran = w.review.stored_tests(p(w), &w.tip()).unwrap();
+        if c["state"] != "pending" && ran["state"] != "running" {
+            return c;
+        }
+        assert!(at.elapsed() < Duration::from_secs(30), "the check never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// `covers` only when each test that failed on the branch is one the agent named and fails on main as well.
+#[test]
+fn a_claim_covers_a_branch_only_when_every_failing_test_fails_on_main_too() {
+    let _env = lock(&crate::testkit::ENV);
+    let w = world("covers", false);
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    let (x, y, z) = ("FAILED t/a.py::test_x - no\n", "FAILED t/a.py::test_y - no\n", "FAILED t/b.py::test_z\n");
+    let (one, two) = ("test_x already fails on main.", "test_x and test_y already fail on main.");
+    let none = Value::Null;
+    #[rustfmt::skip]
+    let cases = [
+        ("the same test", format!("{x}1 failed, 9 passed"), format!("{x}1 failed, 10 passed"), one, true, none.clone()),
+        ("both named", format!("{x}{y}2 failed"), format!("{y}{x}2 failed, 3 passed"), two, true, none.clone()),
+        ("two more", format!("{x}1 failed"), format!("{x}{y}{z}3 failed, 648 passed"), one, false, json!(2)),
+        ("one passed, another failed", format!("{x}{y}2 failed"), format!("{x}{z}2 failed"), two, false, json!(1)),
+        ("a named one passed", format!("{x}{y}2 failed"), format!("{x}1 failed"), two, false, none.clone()),
+        ("another file's", format!("{x}1 failed"), "FAILED t/b.py::test_x\n1 failed".into(), one, false, json!(1)),
+        ("a file did not load", format!("{x}1 failed"), format!("{x}ERROR t/b.py\n1 failed, 1 error"), one, false, none.clone()),
+        ("no count", format!("{x}1 failed"), x.into(), one, false, none.clone()),
+        ("cut off", format!("{x}1 failed"), format!("{x}3 failed"), one, false, json!(2)),
+        ("a named file", format!("{x}1 failed"), format!("{x}{y}2 failed"), "t/a.test.ts already fails on main.", false, none),
+    ];
+    for (case, main, branch, report, covers, others) in cases {
+        let named = |out: String| if case == "a named file" { out.replace("a.py", "a.test.ts") } else { out };
+        let c = claim_after(&w, &named(main), &named(branch), report);
+        assert_eq!(
+            (&c["state"], &c["covers"], &c["others"]),
+            (&json!("matches"), &json!(covers), &others),
+            "{case}: {c}"
+        );
+        let merged = w.review.merged(&w.team, "dev", &w.tip(), false, &[]);
+        if covers {
+            w.review.undo(merged.unwrap()["undo"].as_str().unwrap()).unwrap();
+        } else {
+            assert_eq!(merged.unwrap_err().message, "The tests have not passed on this branch.", "{case}");
+        }
+    }
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
+/// `covers` is read again when the merge happens: for the branch and for main as they are then.
+#[test]
+fn a_covered_merge_is_checked_again_when_it_happens() {
+    let _env = lock(&crate::testkit::ENV);
+    let w = world("recheck", false);
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    let (x, one) = ("FAILED t/a.py::test_x\n1 failed", "test_x already fails on main.");
+    let merge = || w.review.merged(&w.team, "dev", &w.tip(), false, &[]).unwrap_err().message;
+    let failed = "The tests have not passed on this branch.";
+    assert_eq!(claim_after(&w, x, x, one)["covers"], true);
+    // main has a newer commit: its own check has not ended, and then its test passes
+    commit(&w.project, "pytest", "#!/bin/sh\necho 5 passed\n");
+    assert_eq!(merge(), failed);
+    assert_eq!(both_ended(&w)["covers"], false);
+    assert_eq!(merge(), failed);
+    // the branch has one: its tests have not run
+    commit(&w.project, "pytest", PRINTS);
+    assert_eq!(claim_after(&w, x, x, one)["covers"], true);
+    let old = w.tip();
+    commit(&w.dev, "c", "c\n");
+    assert!(w.review.merged(&w.team, "dev", &old, false, &[]).is_err());
+    assert!(merge().starts_with("The tests have not run on this commit yet."));
+    assert_eq!(both_ended(&w)["covers"], true);
+    // uncommitted changes, and any other result
+    std::fs::write(w.dev.join("c"), "edited\n").unwrap();
+    assert!(merge().starts_with("dev has uncommitted changes."));
+    sh(&w.dev, &["checkout", "-q", "--", "c"]);
+    let key = (p(&w).to_string(), w.tip());
+    let kept = w.review.stored_tests(p(&w), &w.tip()).unwrap();
+    let set = |v: Value| drop(lock(&w.review.state).tests.insert(key.clone(), v));
+    set(json!({"state": "running"}));
+    assert_eq!(merge(), failed);
+    set(json!({"state": "none"}));
+    assert!(merge().starts_with("The tests did not run on this change."));
+    let mut beside = kept.clone();
+    beside["extra"] = json!({"state": "bad"});
+    set(beside);
+    assert_eq!(merge(), failed, "another command failed too");
+    set(kept);
+    // the team's command is another one now, which has not run here
+    w.review.set_test_command(&w.team, "./pytest -q").unwrap();
+    assert_eq!(merge(), failed);
+    w.review.set_test_command(&w.team, "./pytest").unwrap();
+    assert!(w.review.merged(&w.team, "dev", &w.tip(), false, &[]).is_ok());
     unsafe { std::env::remove_var("XDG_STATE_HOME") };
 }
 

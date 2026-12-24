@@ -759,8 +759,11 @@ export type ReviewData = {
   /** The reviewer that reads this change now. */
   reading?: string | null;
 };
-/** "Assieme is running test_retry_jitter on main": `tests` names them; `failing` counts the ones that fail on the branch. */
-export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_tell"; tests: string[]; failing: number };
+/** "Assieme is running test_retry_jitter on main": `tests` names them; `failing` counts the ones that fail on the branch.
+ *  `covers`: proven that every test that failed on the branch is one of `tests` and fails on main too, so the card may
+ *  merge. `others`: how many failed on the branch besides them, null when not known. */
+export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_tell"; tests: string[]; failing: number;
+  covers?: boolean; others?: number | null };
 /** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any. */
 export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number; tip?: string; at?: number;
   files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null } | null };

@@ -347,7 +347,7 @@ pub(super) fn run_in_checkout(
 }
 
 /// Puts the command on a check of one command's run.
-fn name_command(check: &mut Value, runs: &[(PathBuf, Vec<String>)]) {
+pub(super) fn name_command(check: &mut Value, runs: &[(PathBuf, Vec<String>)]) {
     if let [(dir, cmd)] = runs {
         let c = crate::reviewer::runs::Command { dir: dir.to_string_lossy().into_owned(), argv: cmd.clone() };
         check["command"] = json!(c.text());
@@ -372,6 +372,7 @@ pub(super) fn run_tests(
     let mut result = match run_in_checkout(project, path, tip, runs) {
         None => check("none", "Couldn't run the tests", "Assieme couldn't make a checkout of this commit to test it."),
         Some(ran) => {
+            let failing = claim::all_failing(&ran).filter(|_| blocked.is_empty());
             let results = ran
                 .into_iter()
                 .map(|(dir, cmd, ran)| {
@@ -383,7 +384,11 @@ pub(super) fn run_tests(
                     (dir, one)
                 })
                 .collect();
-            combine(results, blocked)
+            let mut one = combine(results, blocked);
+            if let Some(names) = failing {
+                one["failing"] = json!(names);
+            }
+            one
         }
     };
     name_command(&mut result, runs);

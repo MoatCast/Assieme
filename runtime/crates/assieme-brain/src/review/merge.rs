@@ -552,7 +552,7 @@ impl Review {
         commit: &[String],
     ) -> Result<Value, ReviewError> {
         let _op = lock(&self.lock);
-        let (project, _, branch, path) = self.worktree(team, role)?;
+        let (project, compared, branch, path) = self.worktree(team, role)?;
         Self::same_tip(&project, &branch, expected, role)?;
         let base = self.goes_to(&project, &branch)?;
         if self.ahead(&project, &base, &own_from(&project, &base, expected), expected) == 0 {
@@ -573,10 +573,16 @@ impl Review {
         let tests = self.stored_tests(&project, expected).filter(|t| t["untested"] != true).map(|t| t["state"].clone());
         let agent = self.agent(team, role)?; // known even when forced: a core that doesn't answer is never "not running"
         if !force {
+            // the branch is no worse than its base, proven for both as they are now
+            let covered = || {
+                tip(&project, &compared) == tip(&project, &base)
+                    && self.claim_check_at(team, role, Some(expected))["covers"] == true
+            };
             match &tests {
                 None => {
                     return Err(err("The tests have not run on this commit yet. Open Review to run them, then merge."));
                 }
+                Some(s) if s == "bad" && covered() => {}
                 Some(s) if s == "bad" || s == "running" => {
                     return Err(err("The tests have not passed on this branch."));
                 }

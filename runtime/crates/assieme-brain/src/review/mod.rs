@@ -97,7 +97,7 @@ struct State {
     test_locks: BTreeMap<String, Arc<Mutex<()>>>,
     undos: BTreeMap<String, Undo>,
     /// (project, "<base tip> <tests>") -> how the "already failing on main" check of those tests stands.
-    claims: BTreeMap<(String, String), &'static str>,
+    claims: BTreeMap<(String, String), claim::Checked>,
     transcripts: BTreeMap<PathBuf, Heard>,
     /// The folder each Codex session works in, from its first line, which never changes.
     codex_folders: BTreeMap<PathBuf, String>,
