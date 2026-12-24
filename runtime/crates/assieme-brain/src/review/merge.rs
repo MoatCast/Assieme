@@ -68,8 +68,6 @@ pub(super) fn edits_message(files: &[String]) -> String {
 }
 
 /// The person's edits as a commit on `base` that no branch has, and the lines `theirs` changes too.
-/// shortcut: in a file saved for the team, where the person took a saved change out again, the lines can be counted
-/// with that change; number them by the file itself if someone is sent to a wrong line
 fn compared(
     project: &str,
     base: &str,
@@ -78,7 +76,7 @@ fn compared(
     theirs: &str,
 ) -> Result<(String, Vec<Clash>), String> {
     let mine = look_at(checkout, &tip(project, base), edits, &edits_message(edits))?;
-    let onto = joined(project, &mine, theirs).map_or(mine.clone(), |j| j.commit);
+    let onto = joined(project, &mine, theirs, edits).map_or(mine.clone(), |j| j.commit);
     Ok((mine, clashes(project, &onto, theirs)?))
 }
 
@@ -91,7 +89,12 @@ impl Review {
     /// How `commit` merges into `base`. The person's uncommitted edits in the checkout of `base` keep it back, except
     /// the ones saved for the team and unchanged since: those are committed first (owner, 22 Dec).
     pub(super) fn plan(&self, project: &str, base: &str, commit: &str) -> Result<Plan, ReviewError> {
-        let joined = joined(project, base, commit);
+        self.plan_after(project, base, commit, &[])
+    }
+
+    /// [`Self::plan`] once `base` has the person's edits in the files `own`.
+    fn plan_after(&self, project: &str, base: &str, commit: &str, own: &[String]) -> Result<Plan, ReviewError> {
+        let joined = joined(project, base, commit, own);
         let has_them = joined.as_ref().filter(|j| j.brings.is_empty());
         let merging = merge_files(project, has_them.map_or(base, |j| &j.commit), commit);
         let checkout = checkout_of(project, base);
@@ -103,7 +106,8 @@ impl Review {
         let mut plan = Plan { edits, merging, ..Plan::default() };
         let Some(Joined { commit: onto, brings }) = joined else { return Ok(plan) };
         if brings.is_empty() {
-            let needed = conflicts(project, base, commit).is_none_or(|f| !f.is_empty());
+            // without it, a saved line the person took out would come back with no conflict to tell
+            let needed = !own.is_empty() || conflicts(project, base, commit).is_none_or(|f| !f.is_empty());
             plan.onto = needed.then_some(onto);
             return Ok(plan);
         }
@@ -113,9 +117,9 @@ impl Review {
             } else {
                 // name what keeps it back, not the saved files that would be committed
                 let same = |e: &String| brings.contains(e) && same_as_commit(&c, &onto, std::slice::from_ref(e));
-                let own: Vec<String> = plan.edits.iter().filter(|e| !same(e)).cloned().collect();
-                if !own.is_empty() {
-                    plan.edits = own;
+                let since: Vec<String> = plan.edits.iter().filter(|e| !same(e)).cloned().collect();
+                if !since.is_empty() {
+                    plan.edits = since;
                 }
             }
         }
@@ -339,7 +343,14 @@ impl Review {
         if let Some(checkout) = checkout_of(project, base) {
             let merging = |c: &str| git(c, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).ok();
             let clean = !dirty(&checkout);
-            let r = git_for(&checkout, &["merge", "--no-ff", "--no-edit", "-m", &message, commit], TESTS_TIMEOUT);
+            // a conflict is for git merge to report
+            let result = git(project, &["merge-tree", "--write-tree", base, commit]);
+            if result.ok() {
+                can_write(&checkout, base, result.out.trim())
+                    .map_err(|e| err(format!("Couldn't merge: git can't write the files. {e}")))?;
+            }
+            let args = ["merge", "--no-ff", "--no-edit", "-m", &message, commit];
+            let r = run(&checkout, &args, &[], vec![], TESTS_TIMEOUT);
             if !r.ok() {
                 let said = format!("{}{}", r.err, r.out);
                 let new = tip(project, base);
@@ -435,7 +446,7 @@ impl Review {
         }
         let base = start_own_branch(&project, &base).map_err(err)?;
         let checkout = checkout_of(&project, &base);
-        if checkout.as_ref().is_some_and(|c| unfinished(c)) {
+        if under_way(&project, &base, checkout.as_deref()) {
             return Err(err(format!(
                 "Your {base} checkout is in the middle of a merge or rebase. Finish it, then merge again."
             )));
@@ -472,33 +483,43 @@ impl Review {
         // the person's own edits: never stashed, reset or merged over, whatever `force` says
         let committed = std::mem::take(&mut plan.edits);
         let mut own = None;
+        // uncommitted again, as before
+        let take_back = |now: &str, to: &str, e: ReviewError| match move_base(&project, &base, now, to) {
+            Ok(()) => e,
+            Err(_) => {
+                ReviewError { message: format!("{} Your edits stay committed on {base}.", e.message), detail: e.detail }
+            }
+        };
         if let Some(checkout) = checkout.filter(|_| !committed.is_empty()) {
             plan.edits = committed.clone();
             let (made, old) = self.commit_own([team, role], [&project, &base, &checkout], &plan, expected, commit)?;
             // what the merge does now that they are committed; a check may also have changed another file
-            let again = self.plan(&project, &base, expected).and_then(|p| match p.edits.is_empty() {
-                true => Self::no_conflict(&project, &base, &p, expected, role).map(|()| p),
-                false => Err(err(EDITS_CHANGED)),
+            let again = self.plan_after(&project, &base, expected, &committed).and_then(|p| match &p.edits[..] {
+                [] => Self::no_conflict(&project, &base, &p, expected, role).map(|()| p),
+                // the list is not new, so asking again would not help
+                left if left.iter().all(|f| committed.contains(f)) => Err(err(format!(
+                    "Git could not commit your edits. Still uncommitted: {}.",
+                    util::and_list(left, 3)
+                ))),
+                _ => Err(err(EDITS_CHANGED)),
             });
-            plan = again.inspect_err(|_| {
-                let _ = move_base(&project, &base, &made, &old); // uncommitted again, as before
-            })?;
+            plan = again.map_err(|e| take_back(&made, &old, e))?;
             own = Some((made, old));
         }
         let Plan { onto, saved, .. } = plan;
-        let uncommit = |now: Option<&String>, before: Option<&String>| {
+        let uncommit = |now: Option<&String>, before: Option<&String>, e: ReviewError| {
             let to = own.as_ref().map(|(_, old)| old).or(before);
-            if let (Some(now), Some(to)) = (now.or(own.as_ref().map(|(made, _)| made)), to) {
-                let _ = move_base(&project, &base, now, to);
+            match (now.or(own.as_ref().map(|(made, _)| made)), to) {
+                (Some(now), Some(to)) => take_back(now, to, e),
+                _ => e,
             }
         };
         let before = onto.as_ref().map(|o| take_in(&project, &base, o)).transpose().map_err(|e| {
-            uncommit(None, None);
-            err(format!("Couldn't commit your saved files, so nothing was merged: {e}"))
+            uncommit(None, None, err(format!("Couldn't commit your saved files, so nothing was merged: {e}")))
         })?;
         let (at, new) = self
             .do_merge(&project, &base, &branch, expected, role)
-            .inspect_err(|_| uncommit(onto.as_ref(), before.as_ref()))?;
+            .map_err(|e| uncommit(onto.as_ref(), before.as_ref(), e))?;
         let (made, old) = own.unzip();
         let old = old.or(before).unwrap_or(at);
         let took_in = onto.filter(|_| !saved.is_empty());
@@ -549,11 +570,6 @@ impl Review {
     /// The person's edits an undo from `new` to `back` must keep. Refused before any change when git could not keep
     /// them: another git operation under way, a staged version of its own, or an untracked file where the undo writes.
     fn can_go_back(&self, checkout: &str, base: &str, new: &str, back: &str) -> Result<Vec<String>, ReviewError> {
-        if unfinished(checkout) {
-            return Err(err(format!(
-                "Your {base} checkout is in the middle of a merge or rebase. Finish it, then undo again."
-            )));
-        }
         let unread = || err(format!("Couldn't read your {base} checkout with git, so nothing was undone."));
         let made = git(checkout, &["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", new, back]);
         let made: Vec<String> = made.out.split('\0').filter(|f| !f.is_empty() && made.ok()).map(String::from).collect();
@@ -591,7 +607,10 @@ impl Review {
         }
         let rec = lock(&self.state).undos.get(id).cloned().ok_or_else(|| err("This can no longer be undone here."))?;
         let Undo { project, base, branch, path, .. } = &rec;
-        if tip(project, base) != rec.new {
+        let back = rec.saved.as_ref().unwrap_or(&rec.old);
+        // an undo that was stopped right after it moved the branch: what is left is to bring the agent's work back
+        let moved = tip(project, base) == *back && !has_branch(project, branch);
+        if !moved && tip(project, base) != rec.new {
             return Err(err(format!("{base} has moved on since the merge, so it can't be undone here.")));
         }
         let remote = format!("refs/remotes/origin/{base}");
@@ -604,7 +623,11 @@ impl Review {
             return Err(err(format!("{} has started again, so this can't be undone here.", rec.role)));
         }
         let checkout = checkout_of(project, base);
-        let back = rec.saved.as_ref().unwrap_or(&rec.old);
+        if under_way(project, base, checkout.as_deref()) {
+            return Err(err(format!(
+                "Your {base} checkout is in the middle of a merge or rebase. Finish it, then undo again."
+            )));
+        }
         let point = || {
             let r = git(project, &["update-ref", &format!("refs/heads/{base}"), back, &rec.new]);
             if r.ok() { Ok(()) } else { Err(r.err.trim().to_string()) }
@@ -614,12 +637,14 @@ impl Review {
             detail,
         };
         let mut kept = vec![];
-        if let Some(checkout) = &checkout {
+        if let Some(checkout) = checkout.as_ref().filter(|_| !moved) {
             let edits = self.can_go_back(checkout, base, &rec.new, back)?;
+            can_write(checkout, &rec.new, back).map_err(failed)?;
             // enough while no edited file is in the merge; it changes no file when it refuses
-            let r = git_for(checkout, &["reset", "--keep", back], TESTS_TIMEOUT);
+            let r = run(checkout, &["reset", "--keep", back], &[], vec![], TESTS_TIMEOUT);
             if !r.ok() {
-                if edits.is_empty() {
+                // with other edits now, it stopped while writing: those are not the person's to carry
+                if edits.is_empty() || folder_edits(checkout, &[]).as_ref() != Some(&edits) {
                     return Err(failed(r.err));
                 }
                 let name = kept_name(&rec.team, &rec.role);
@@ -629,7 +654,7 @@ impl Review {
                 }
                 kept = edits;
             }
-        } else {
+        } else if !moved {
             point().map_err(failed)?;
         }
         // the edits it committed are uncommitted again, unless no folder is there to hold them

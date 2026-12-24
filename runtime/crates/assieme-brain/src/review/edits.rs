@@ -23,7 +23,7 @@ const STOPPED: i32 = -2;
 
 /// git as in the person's terminal: with their login shell's PATH, which hooks and filters look their programs up in,
 /// and with input. Never in a container agent's copy, whose own settings and hooks must not run here.
-fn run(checkout: &str, args: &[&str], env: &[(&str, &OsStr)], input: Vec<u8>, limit: Duration) -> GitResult {
+pub(super) fn run(checkout: &str, args: &[&str], env: &[(&str, &OsStr)], input: Vec<u8>, limit: Duration) -> GitResult {
     let said = |code, err| GitResult { code, out: String::new(), err };
     if worktree::is_clone(checkout) {
         return said(-1, "This copy belongs to a container.".into());
@@ -55,7 +55,7 @@ fn literal(files: &[String]) -> Vec<u8> {
 
 /// The files with a staged version that differs from the file itself; one of the two would be lost.
 pub(super) fn two_versions(checkout: &str, files: &[String]) -> Result<Vec<String>, String> {
-    let r = git(checkout, &["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no"]);
+    let r = git(checkout, &STATUS);
     if !r.ok() {
         return Err(r.err.trim().to_string());
     }
@@ -111,6 +111,45 @@ fn snapshot_at(
     step(&[identity(checkout), &["commit-tree", &tree, "-p", parent, "-m", message]].concat(), vec![])
 }
 
+/// `tree` with `files` as commit `from` has them.
+pub(super) fn with_files(project: &str, tree: &str, from: &str, files: &[String]) -> Result<String, String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let index = dir.path().join("index");
+    let step = |args: &[&str], input: String| {
+        let env = [("GIT_INDEX_FILE", index.as_os_str())];
+        let r = run(project, args, &env, input.into_bytes(), REVIEW_GIT_TIMEOUT);
+        if r.ok() { Ok(r.out) } else { Err(r.err.trim().to_string()) }
+    };
+    // `:<mode> <mode> <id> <id> <status>`, then the file
+    let differ = step(&["diff-tree", "-r", "-z", "--no-renames", "--no-abbrev", tree, from], String::new())?;
+    let mut entries = String::new();
+    let differ: Vec<&str> = names(&differ).collect();
+    for [about, file] in differ.as_chunks::<2>().0.iter().filter(|[_, file]| files.iter().any(|f| f == file)) {
+        let about: Vec<&str> = about.split(' ').collect();
+        entries += &format!("{} {}\t{file}\0", about[1], about[3]);
+    }
+    step(&["read-tree", tree], String::new())?;
+    step(&["update-index", "-z", "--replace", "--index-info"], entries)?;
+    Ok(step(&["write-tree"], String::new())?.trim().to_string())
+}
+
+/// Whether git can write the files that differ in `to`, tried in a folder of its own: a filter that fails or a full
+/// disk stops git half way, with some files written and others gone.
+pub(super) fn can_write(checkout: &str, from: &str, to: &str) -> Result<(), String> {
+    let (_dir, index) = index_copy(checkout).map_err(|e| e.to_string())?;
+    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let env = [("GIT_INDEX_FILE", index.as_os_str())];
+    let step = |args: &[&str], input: String, limit: Duration| {
+        let r = run(checkout, args, &env, input.into_bytes(), limit);
+        if r.ok() { Ok(r.out) } else { Err(r.err.trim().to_string()) }
+    };
+    let args = ["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--diff-filter=d", from, to];
+    let files = step(&args, String::new(), REVIEW_GIT_TIMEOUT)?;
+    step(&["read-tree", to], String::new(), REVIEW_GIT_TIMEOUT)?;
+    let prefix = format!("--prefix={}/", scratch.path().display());
+    step(&["checkout-index", "--quiet", &prefix, "-z", "--stdin"], files, TESTS_TIMEOUT).map(drop)
+}
+
 pub(super) fn kept_name(team: &str, role: &str) -> String {
     format!("refs/assieme/edits/{team}/{role}/{}", uuid::Uuid::new_v4().simple())
 }
@@ -137,7 +176,10 @@ pub(super) fn clashes(project: &str, mine: &str, theirs: &str) -> Result<Vec<Cla
         let (from, to) = (format!("{mine}:{f}"), format!("{tree}:{f}"));
         // fails when a side has no such file, which has no lines to name either
         let d = git(project, &["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", &from, &to]);
-        Clash { file: f.to_string(), lines: if d.ok() { clash_lines(&d.out) } else { vec![] } }
+        // a file where the other side has a folder is listed as `file~side`
+        let sides = [mine, theirs].map(|side| format!("~{}", side.replace('/', "_")));
+        let file = sides.iter().find_map(|side| f.strip_suffix(side.as_str())).unwrap_or(f);
+        Clash { file: file.to_string(), lines: if d.ok() { clash_lines(&d.out) } else { vec![] } }
     };
     Ok(listed.map(clash).collect())
 }
@@ -188,6 +230,7 @@ pub(super) fn carry(
         return Ok(found);
     }
     let result = git(&["merge-tree", "--write-tree", &mine, &theirs])?.trim().to_string();
+    can_write(checkout, &mine, &result)?;
     git(&["update-ref", kept, &mine])?;
 
     let index = git(&["rev-parse", "--git-path", "index"])?;
@@ -201,19 +244,31 @@ pub(super) fn carry(
     });
     let moved = ready.and_then(|()| step(&["read-tree", "-m", "-u", &mine, &result], vec![], TESTS_TIMEOUT));
     if let Err(e) = moved {
-        std::fs::copy(&was, Path::new(checkout).join(index.trim())).map_err(|e| e.to_string())?;
-        return Err(e);
+        let _ = std::fs::copy(&was, Path::new(checkout).join(index.trim()));
+        return Err(format!("{e}\nYour edits from before are kept in git as {kept}."));
     }
     point()?;
-    git(&["reset", "--quiet"])?;
-    let there: HashSet<String> = names(&git(&["ls-files", "-z"])?).map(String::from).collect();
+    // the branch has moved: from here on a failure only leaves edits staged or hidden files showing. A lock another
+    // git holds for a moment is waited for
+    let again = |f: &dyn Fn() -> bool| {
+        for _ in 0..10 {
+            if f() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    again(&|| git(&["reset", "--quiet"]).is_ok());
+    let there: HashSet<String> = names(&git(&["ls-files", "-z"]).unwrap_or_default()).map(String::from).collect();
     let hide = |mark: &str, is: fn(char) -> bool| {
         let of = names(&marks).filter_map(|l| l.split_once(' ')).filter(|(m, _)| m.starts_with(is));
         let files = of.map(|(_, f)| f).filter(|f| there.contains(*f)).map(|f| format!("{f}\0")).collect::<String>();
-        step(&["update-index", mark, "-z", "--stdin"], files.into_bytes(), REVIEW_GIT_TIMEOUT)
+        again(&|| {
+            step(&["update-index", mark, "-z", "--stdin"], files.clone().into_bytes(), REVIEW_GIT_TIMEOUT).is_ok()
+        });
     };
-    hide("--skip-worktree", |m| m.eq_ignore_ascii_case(&'S'))?;
-    hide("--assume-unchanged", |m| m.is_ascii_lowercase())?;
+    hide("--skip-worktree", |m| m.eq_ignore_ascii_case(&'S'));
+    hide("--assume-unchanged", |m| m.is_ascii_lowercase());
     Ok(vec![])
 }
 

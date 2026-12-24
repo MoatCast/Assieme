@@ -568,7 +568,7 @@ impl Review {
                 }
                 let theirs = snapshot(checkout, &tip(&project, &base), &edits, setup::BEFORE_TEAM_MESSAGE);
                 let theirs = theirs.map_err(err)?;
-                joined(&project, &theirs, &branch).map_or(theirs, |j| j.commit)
+                joined(&project, &theirs, &branch, &edits).map_or(theirs, |j| j.commit)
             }
             None => plan.onto.unwrap_or(base),
         };
@@ -579,6 +579,12 @@ impl Review {
         }
         let merging = || git(&path, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).ok();
         let started = !merging();
+        // another merge, or one of edits that have changed since: it does not hold the person's version
+        if !started && with_edits.is_some() && !git(&path, &["diff", "--quiet", "MERGE_HEAD", &onto, "--"]).ok() {
+            return Err(err(format!(
+                "`{role}`'s copy is in the middle of a merge or rebase. Ask it to finish that first."
+            )));
+        }
         if started {
             if self.agent(team, role)?["working"] == true {
                 return Err(err(format!("{role} is still working. Ask it again when it has finished.")));
@@ -733,11 +739,13 @@ impl Review {
 
     /// Open a tracked file of the team's project folder in the person's editor.
     pub fn show_line(&self, team: &str, path: &str, line: i64) -> Result<Value, ReviewError> {
-        let project = self.project(team)?;
-        let listed = git(&project, &["ls-files", "-z", "--", &format!(":(literal){path}")]);
-        let full = Path::new(&project).join(path);
+        // the review's paths start at the root of the repository, which can be above the project
+        let root = git(&self.project(team)?, &["rev-parse", "--show-toplevel"]).out;
+        let root = root.trim_end_matches('\n');
+        let listed = git(root, &["ls-files", "-z", "--", &format!(":(literal){path}")]);
+        let full = Path::new(root).join(path);
         // the app's word isn't enough to open a path
-        if path.is_empty() || !listed.out.split('\0').any(|f| f == path) || !full.is_file() {
+        if root.is_empty() || path.is_empty() || !listed.out.split('\0').any(|f| f == path) || !full.is_file() {
             return Err(err("That file isn't in this project."));
         }
         Self::launch_editor(full.to_string_lossy().into_owned(), Some(line))
