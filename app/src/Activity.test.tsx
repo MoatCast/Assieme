@@ -229,3 +229,25 @@ test("a team that isn’t running gets no removal to start", async () => {
   await open([MERGED({ remove: false })]);
   expect(screen.queryByRole("button", { name: /^Remove it from/ })).toBeNull();
 });
+
+test("an Undo that newer edits stop opens the sheet and doesn't say it was undone", async () => {
+  b.activityUndo.mockResolvedValue({ ok: false, detail: "Not undone.", clashes: [{ file: "retry.py", lines: [[41, 48]] }] });
+  b.reviewShowLine.mockResolvedValue({});
+  await open([MERGED({ undo: { label: "Undo" }, undo_ended: null, remove: false })]);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await act(async () => {});
+  screen.getByRole("dialog", { name: "Not undone: your edits change the same lines" });
+  expect(document.body.textContent).not.toContain("Undone.");
+  fireEvent.click(screen.getByRole("button", { name: "Show the lines" }));
+  await act(async () => {});
+  expect(b.reviewShowLine).toHaveBeenCalledWith("shop", "retry.py", 41);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("an undone merge says the work is back, and which edits were kept, as the window does", async () => {
+  b.activityUndo.mockResolvedValue({ ok: true, detail: "", kept: ["retry.py"] });
+  await open([MERGED({ undo: { label: "Undo" }, undo_ended: null, remove: false })]);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await act(async () => {});
+  expect(screen.getByTestId("row-m").textContent).toContain("Undone. tester’s work is back, ready to review. Your edits in retry.py are kept.");
+});
