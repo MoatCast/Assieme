@@ -293,7 +293,7 @@ impl Review {
         };
         keep(project, team, role, &copy).map_err(|e| failed(false, &[], e))?; // from before a check can change a file
         let message = edits_message(edits);
-        steps.map_or(Ok(()), |s| s.committing(checkout, &message))?;
+        steps.map_or(Ok(()), |s| s.committing(checkout, &message, edits))?;
         let ends = || steps.is_some_and(Steps::ends);
         let made = commit_edits(checkout, edits, &message, TESTS_TIMEOUT, &ends).map_err(|e| {
             steps.and_then(|s| s.ended(&e.changed)).unwrap_or_else(|| failed(e.check, &e.changed, e.said))
@@ -558,7 +558,10 @@ impl Review {
         commit: &[String],
     ) -> Result<Value, ReviewError> {
         let steps = (!commit.is_empty()).then(|| self.begin_steps(team, role)).transpose()?;
-        let _op = lock(&self.lock);
+        let _op = match &steps {
+            Some(s) => s.turn(&self.lock)?,
+            None => lock(&self.lock),
+        };
         let (project, compared, branch, path) = self.worktree(team, role)?;
         Self::same_tip(&project, &branch, expected, role)?;
         let base = self.goes_to(&project, &branch)?;

@@ -2183,6 +2183,16 @@ fn a_run_names_every_failing_test_or_none() {
     assert_eq!(all("pytest", 1, &covered, 1), None, "the coverage check failed too");
     assert_eq!(all("pytest", 2, &format!("{PYTEST}FAILED t/a.py::test_x\n1 failed"), 1), None, "interrupted");
     assert_eq!(all("pytest", 1, "FAILED t/a.py::test_x\n1 failed", 1), None, "no summary");
+    assert_eq!(
+        py("FAILED t/a.py::test_x\n1 failed in 1s\n!!! _pytest.outcomes.Exit: no database !!!", 1),
+        None,
+        "ended by a test"
+    );
+    // " - " ends the name, and can be in it
+    assert_eq!(py("FAILED t/a.py::test_y[5 - 3] - assert 2\n1 failed", 1), None);
+    assert_eq!(py("FAILED t/a.py::test_y[a] - b] - assert 2\n1 failed", 1), None);
+    assert_eq!(py("FAILED my - t/a.py::test_x - assert 2\n1 failed", 1), None);
+    assert_eq!(py("FAILED t/a.py::test_y[1] - assert 2\n1 failed", 1), ids(&["t/a.py::test_y[1]"]));
     let nextest = |out: &str, n: i64| all("cargo nextest run -p a", 100, out, n);
     let fail = "  FAIL [   0.010s] (3/4) a b::test_x\n";
     let ended = |summary: &str| format!("{fail}  Summary [ 1s] {summary}\n{fail}");
@@ -2190,6 +2200,11 @@ fn a_run_names_every_failing_test_or_none() {
     assert_eq!(nextest(&ended("3/4 tests run: 2 passed, 1 failed"), 1), None, "stopped early");
     assert_eq!(nextest(&ended("4 tests run: 2 passed, 1 failed, 1 timed out"), 1), None);
     assert_eq!(nextest(fail, 1), None, "cut off");
+    let flaky = "  TRY 1 FAIL [ 1s] (3/4) a b::test_x\n  Summary [ 1s] 4 tests run: 3 passed (1 flaky), 1 failed\n";
+    let last = |line: &str| nextest(&format!("{flaky}{line}"), 1);
+    assert_eq!(last("  FLAKY 2/2 [ 1s] (3/4) a b::test_x\n  TRY 2 FAIL [ 1s] (2/4) a b::test_y\n"), None);
+    assert_eq!(last("  TRY 2 ABRT [ 1s] (2/4) a b::test_y\n"), None);
+    assert_eq!(last("  TRY 2 FAIL [ 1s] (2/4) a b::test_y\n"), ids(&["a b::test_y"]), "the others passed in the end");
     // cargo test stops at the first program with a failing test; the others say too little
     assert_eq!(all("cargo test", 101, "test a::test_x ... FAILED\n3 passed; 1 failed", 1), None);
     assert_eq!(all("npm test --silent", 1, "FAIL a.test.ts > x\nTests 1 failed", 1), None);
@@ -2248,7 +2263,7 @@ fn a_claim_covers_a_branch_only_when_every_failing_test_fails_on_main_too() {
         ("another file's", format!("{x}1 failed"), "FAILED t/b.py::test_x\n1 failed".into(), one, false, json!(1)),
         ("a file did not load", format!("{x}1 failed"), format!("{x}ERROR t/b.py\n1 failed, 1 error"), one, false, none.clone()),
         ("no count", format!("{x}1 failed"), x.into(), one, false, none.clone()),
-        ("cut off", format!("{x}1 failed"), format!("{x}3 failed"), one, false, json!(2)),
+        ("cut off", format!("{x}1 failed"), format!("{x}3 failed"), one, false, none.clone()),
         ("a named file", format!("{x}1 failed"), format!("{x}{y}2 failed"), "t/a.test.ts already fails on main.", false, none),
     ];
     for (case, main, branch, report, covers, others) in cases {
@@ -2266,6 +2281,65 @@ fn a_claim_covers_a_branch_only_when_every_failing_test_fails_on_main_too() {
             assert_eq!(merged.unwrap_err().message, "The tests have not passed on this branch.", "{case}");
         }
     }
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
+/// The run on main answers only for the command and folder it ran: two packages can have a test of the same name.
+#[test]
+fn a_claim_is_checked_with_the_command_that_tests_the_branch() {
+    let _env = lock(&crate::testkit::ENV);
+    let w = world("folders", false);
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    let x = format!("{PYTEST}FAILED t/a.py::test_x\n1 failed, 3 passed\n");
+    for (dir, out) in [("api", x.as_str()), ("web", "4 passed\n")] {
+        std::fs::create_dir_all(w.project.join(dir)).unwrap();
+        let script = w.project.join(dir).join("pytest");
+        std::fs::write(&script, "#!/bin/sh\ncat out.txt\n! grep -q failed out.txt\n").unwrap();
+        std::fs::set_permissions(script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::write(w.project.join(dir).join("out.txt"), out).unwrap();
+        std::fs::write(w.project.join(dir).join("a.py"), "def test_x(): ...").unwrap();
+    }
+    sh(&w.project, &["add", "."]);
+    sh(&w.project, &["commit", "-q", "-m", "two packages"]);
+    sh(&w.dev, &["merge", "-q", "main"]);
+    crate::reports::finish(&w.team, "dev", "test_x already fails on main.", None, None);
+    w.review.set_test_command(&w.team, "cd api && ./pytest").unwrap();
+    commit(&w.dev, "api/new", "x");
+    assert_eq!(both_ended(&w)["covers"], true);
+    w.review.set_test_command(&w.team, "cd web && ./pytest").unwrap();
+    commit(&w.dev, "web/out.txt", &x);
+    let c = both_ended(&w);
+    assert_eq!((&c["state"], &c["covers"]), (&json!("mismatch"), &json!(false)));
+    let e = w.review.merged(&w.team, "dev", &w.tip(), false, &[]).unwrap_err();
+    assert_eq!(e.message, "The tests have not passed on this branch.");
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
+/// The run on main borrows the agent's `.venv`. With an editable install that one can import the agent's own code.
+#[test]
+fn a_run_on_main_that_could_import_the_agents_code_proves_no_claim() {
+    let _env = lock(&crate::testkit::ENV);
+    let w = world("venv", false);
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.venv\n").unwrap();
+    let packages = w.dev.join(".venv/lib/python3.13/site-packages");
+    std::fs::create_dir_all(&packages).unwrap();
+    let x = "FAILED t/a.py::test_x\n1 failed";
+    let claim = || claim_after(&w, x, x, "test_x already fails on main.");
+    assert_eq!(claim()["covers"], true);
+    for (file, folder) in [("_shop.pth", &w.dev), ("__editable___shop_finder.py", &w.dev), ("shop.pth", &w.project)] {
+        std::fs::write(packages.join(file), format!("MAPPING = {{'shop': '{}/src/shop'}}\n", folder.display()))
+            .unwrap();
+        let c = claim();
+        assert_eq!((&c["state"], &c["covers"]), (&json!("cannot_tell"), &json!(false)), "{file}");
+        std::fs::remove_file(packages.join(file)).unwrap();
+    }
+    // uv installs the package again for the checkout it runs in
+    let script = "#!/bin/sh\npwd > .venv/lib/python3.13/site-packages/_shop.pth\ncat out.txt\nexit 1\n";
+    commit(&w.project, "pytest", script);
+    assert_eq!(claim()["covers"], true);
     unsafe { std::env::remove_var("XDG_STATE_HOME") };
 }
 
@@ -4396,6 +4470,31 @@ fn a_merge_past_the_commit_goes_on() {
     }
 }
 
+/// A `commit-msg` hook can write the message anew: the commit is still the person's edits.
+#[test]
+fn a_commit_a_hook_gave_another_message_is_there_all_the_same() {
+    let (w, files) = mine_and_work("subject");
+    hook(&w, "commit-msg", "echo 'chore: save' > \"$1\"");
+    hook(&w, "post-commit", &waits(&w, ""));
+    let merged = while_merging(
+        &w,
+        &files,
+        || runs(&w),
+        || {
+            assert_eq!(step(&w), "merge");
+            let e = w.review.merge_stop(&w.team, "dev").unwrap_err();
+            assert_eq!(e.message, "Your edits are committed, so the merge goes on.");
+            std::fs::write(w._tmp.0.join("go"), "").unwrap();
+        },
+    );
+    assert_eq!(merged.unwrap()["committed"], json!(files));
+    // a time-out after the commit finds it too
+    let (w, files) = mine_and_work("subject-late");
+    hook(&w, "commit-msg", "echo 'chore: save' > \"$1\"");
+    hook(&w, "post-commit", "sleep 30");
+    commit_edits(p(&w), &files, "m", Duration::from_secs(1), &|| false).unwrap();
+}
+
 /// A stopped merge leaves the folder, the index, the branches and the agent's copy as they were, and no process.
 #[test]
 #[allow(clippy::type_complexity)]
@@ -4513,13 +4612,12 @@ fn a_stop_never_touches_another_agents_merge() {
                 let second = s.spawn(|| w.review.merged(&w.team, "other", &tip, false, &files));
                 soon("the second merge", || !w.review.merge_step(&w.team, "other").unwrap().is_null());
                 assert_eq!(w.review.merge_step(&w.team, "other").unwrap()["step"], Value::Null, "it has not begun");
-                let at = std::time::Instant::now();
                 assert_eq!(w.review.merge_stop(&w.team, "other").unwrap(), json!({"changed": []}));
-                assert!(at.elapsed() < Duration::from_secs(2));
-                assert_eq!(step(&w), "checks", "dev's goes on");
-                std::fs::write(w._tmp.0.join("go"), "").unwrap();
+                soon("the stopped merge to answer", || second.is_finished()); // the person waits for it, not for dev's
                 let e = second.join().unwrap().unwrap_err();
                 assert_eq!(e.message, "The merge was stopped before your edits were committed.");
+                assert_eq!(step(&w), "checks", "dev's goes on");
+                std::fs::write(w._tmp.0.join("go"), "").unwrap();
             });
         },
     );

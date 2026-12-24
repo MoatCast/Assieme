@@ -378,6 +378,25 @@ pub(super) fn made(checkout: &str, since: &str) -> Vec<(String, String)> {
     lines.map(|(id, said)| (id.to_string(), said.to_string())).collect()
 }
 
+/// The one of the commits `made` that took the edits in `files`: by its message, or by its files when a hook wrote
+/// another message. A commit a hook makes of its own is neither.
+pub(super) fn ours<'a>(
+    checkout: &str,
+    made: &'a [(String, String)],
+    message: &str,
+    files: &[String],
+) -> Option<&'a String> {
+    let subject = message.lines().next().unwrap_or_default();
+    let takes_all = |id: &str| {
+        let args = ["diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", id];
+        let r = run(checkout, &args, &[], vec![], REVIEW_GIT_TIMEOUT);
+        let taken: HashSet<_> = names(&r.out).collect();
+        r.ok() && !files.is_empty() && files.iter().all(|f| taken.contains(f.as_str()))
+    };
+    let said = made.iter().find(|(_, said)| said.contains(subject));
+    said.or_else(|| made.iter().find(|(id, _)| takes_all(id))).map(|(id, _)| id)
+}
+
 /// Whether the project has a hook that can refuse a commit.
 pub(super) fn has_checks(checkout: &str) -> bool {
     let at = run(checkout, &["rev-parse", "--git-path", "hooks"], &[], vec![], REVIEW_GIT_TIMEOUT).out;
@@ -435,9 +454,7 @@ pub(super) fn commit_edits(
 
     // a hook that fails or hangs after the commit was made does not undo it, and may add commits of its own
     let made = made(checkout, &since);
-    let subject = message.lines().next().unwrap_or_default();
-    let ours = made.iter().find(|(_, said)| said.contains(subject)).or(made.last().filter(|_| r.ok()));
-    if let Some((commit, _)) = ours {
+    if let Some(commit) = ours(checkout, &made, message, files).or(made.last().map(|c| &c.0).filter(|_| r.ok())) {
         // hooks work on an index of git's own: what they formatted or added is not in the folder's index yet
         let theirs: HashSet<_> = names(&staged.out).collect();
         let whole = git(&["diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", commit]);

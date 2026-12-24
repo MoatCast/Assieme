@@ -69,9 +69,10 @@ pub(super) fn verdict(names: &[String], ran: &[(PathBuf, Vec<String>, tests_run:
 }
 
 static ERRORS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b\d+ errors?\b").expect("a pattern"));
-static NEXTEST_FAIL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*(?:TRY \d+ )?FAIL \[[^\]]*\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S.*)$").expect("a pattern")
-});
+/// How a test ended and its name: `TRY 2 FAIL [ 0.01s] (3/4) crate module::test_x`.
+static NEXTEST_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*(\S.*?) \[\s*[\d.]+s\]\s+(?:\(\s*\d+/\d+\)\s+)?(\S.*)$").expect("a pattern"));
+static NEXTEST_FAILED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(TRY \d+ )?FAIL$").expect("a pattern"));
 /// Every test ran, and each one that did not pass failed: with tests left out it says `12/651 tests run`.
 static NEXTEST_WHOLE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -87,25 +88,60 @@ pub(super) fn every_failing(cmd: &[String], rc: i32, output: &str, failed: i64) 
     let core = crate::shell::core(cmd);
     let names: BTreeSet<String> = match (util::base_name(core.first()?), core.get(1).map(String::as_str), rc) {
         ("pytest", _, 1) => {
-            // printed before the summary: a coverage limit that was not reached
-            if output.lines().any(|l| l.starts_with("FAIL ") || l.starts_with("ERROR: ")) {
+            // a coverage limit that was not reached, and `!!!` with why the run ended early
+            if output.lines().any(|l| ["FAIL ", "ERROR: ", "!!!"].iter().any(|s| l.starts_with(s))) {
                 return None;
             }
             let (_, end) = output.rsplit_once("short test summary info")?;
-            if ERRORS.is_match(end) || end.contains("stopping after") || end.lines().any(|l| l.starts_with("ERROR")) {
+            if ERRORS.is_match(end) || end.lines().any(|l| l.starts_with("ERROR")) {
                 return None;
             }
-            let named = end.lines().filter_map(|l| l.strip_prefix("FAILED "));
-            named.map(|l| l.split(" - ").next().unwrap_or(l).trim().to_string()).collect()
+            end.lines().filter_map(|l| l.strip_prefix("FAILED ")).map(pytest_id).collect::<Option<_>>()?
         }
         ("cargo", Some("nextest"), 100) => {
-            let mut ends = output.lines().filter(|l| l.trim_start().starts_with("Summary ["));
-            ends.next().filter(|l| NEXTEST_WHOLE.is_match(l) && ends.next().is_none())?;
-            output.lines().filter_map(|l| NEXTEST_FAIL.captures(l)).map(|c| c[1].trim().to_string()).collect()
+            let sums = |l: &&str| l.trim_start().starts_with("Summary [");
+            let mut lines = output.lines().skip_while(|l| !sums(l));
+            // a second one is a test's own output
+            lines.next().filter(|l| NEXTEST_WHOLE.is_match(l) && output.lines().filter(sums).count() == 1)?;
+            // the list after it says how each test ended in the end; one that crashed counts as failed too
+            let ends = lines.filter_map(|l| NEXTEST_END.captures(l));
+            ends.map(|c| NEXTEST_FAILED.is_match(&c[1]).then(|| c[2].trim().to_string())).collect::<Option<_>>()?
         }
         _ => return None,
     };
     (failed > 0 && names.len() as i64 == failed).then(|| names.into_iter().collect())
+}
+
+/// The test of a `FAILED` line, without the message after " - "; None when parameters could hold a " - " themselves.
+fn pytest_id(line: &str) -> Option<String> {
+    let (id, message) = line.split_once(" - ").unwrap_or((line, ""));
+    let id = id.trim();
+    let whole = !id.contains('[') || (id.ends_with(']') && !message.contains(']'));
+    (whole && id.contains("::")).then(|| id.to_string())
+}
+
+/// Whether the packages the agent installed, which a run on `main` borrows, import code from the project folder or an
+/// agent's copy instead of `main`'s: an editable install names that folder in a `.pth` file or an `__editable__` one.
+fn borrows_code(project: &str, path: &str, main: &str, runs: &[(PathBuf, Vec<String>)]) -> bool {
+    let mut roots = vec![project.to_string(), path.to_string()];
+    roots.extend([project, path].iter().filter_map(|p| Some(Path::new(p).canonicalize().ok()?.display().to_string())));
+    let own = format!("/.assieme/test-runs/{main}");
+    let elsewhere = |text: &str| {
+        roots
+            .iter()
+            .any(|root| text.match_indices(root.as_str()).any(|(i, _)| !text[i + root.len()..].starts_with(&own)))
+    };
+    let folders = |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+    let tops = runs.iter().flat_map(|(dir, _)| [Path::new(path).to_path_buf(), Path::new(path).join(dir)]);
+    tops.flat_map(|top| [".venv", "venv"].map(|v| top.join(v).join("lib")))
+        .flat_map(folders)
+        .flat_map(|python| folders(python.join("site-packages")))
+        .filter(|f| {
+            let name = util::file_name(&f.to_string_lossy());
+            name.ends_with(".pth") || (name.starts_with("__editable__") && name.ends_with(".py"))
+        })
+        // one that can't be read proves nothing
+        .any(|f| std::fs::read(f).map_or(true, |b| elsewhere(&String::from_utf8_lossy(&b))))
 }
 
 /// Whether the agent's `name` is the test `id`, or the one whose parameters `id` adds: `test_x` is `t/a.py::test_x[1]`.
@@ -143,7 +179,7 @@ impl Review {
         let of = of.map_or_else(|| tip(&project, &branch), String::from);
         let stored = self.stored_tests(&project, &of).unwrap_or_default();
         let failed = stored["failed"].as_i64();
-        let runs = || {
+        let runs = {
             let files = self.files(&project, &own_from(&project, &base, &branch), &branch);
             let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
             self.runs_for(team, &path, &changed)
@@ -164,13 +200,10 @@ impl Review {
                     && stored["state"] == "bad"
                     && (stored["extra"].is_null() || stored["extra"]["state"] == "ok")
                     // the command that ran is still the one that tests this work
-                    && is_whole(&stored, &runs());
+                    && is_whole(&stored, &runs);
                 let is_file = |t: &String| t.contains(".test.") || t.contains(".spec.") || t.ends_with(".py");
-                others = match (tests.iter().any(is_file), here.is_empty()) {
-                    (true, _) => 0, // it does not say how many of the failing tests it means
-                    (_, true) => failed.map_or(0, |n| (n - tests.len() as i64).max(0)),
-                    _ => besides,
-                };
+                // a file does not say how many of the failing tests it means
+                others = if tests.iter().any(is_file) { 0 } else { besides };
             }
             json!({"state": c.state, "tests": tests, "failing": failed.unwrap_or(tests.len() as i64), "covers": covers,
                    "others": Some(others).filter(|n| *n > 0)})
@@ -180,22 +213,26 @@ impl Review {
         if tests.is_empty() || main.is_empty() || worktree::is_clone(&path) {
             return shown(&ended("cannot_tell")); // nothing named to run, or a container's copy whose tests never run here
         }
-        let key = (project.clone(), format!("{main} {}", tests.join(" ")));
+        // another command or folder is another check
+        let key = (project.clone(), json!([main, tests, runs.0]).to_string());
         let known = lock(&self.state).claims.get(&key).cloned();
         if let Some(c) = known {
             return shown(&c);
         }
-        let (runs, _) = runs();
+        let runs = runs.0.clone();
         if runs.is_empty() {
             return shown(&ended("cannot_tell"));
         }
         lock(&self.state).claims.insert(key.clone(), ended("pending"));
-        let (state, names, project, path) = (self.state.clone(), tests.clone(), project.clone(), path.clone());
+        let (state, names, project, path) = (self.state.clone(), tests.clone(), project, path);
         std::thread::spawn(move || {
             let gate = lock(&state).test_locks.entry(project.clone()).or_default().clone();
             let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let _one_suite_at_a_time = lock(&gate);
                 let Some(ran) = run_in_checkout(&project, &path, &main, &runs) else { return ended("cannot_tell") };
+                if borrows_code(&project, &path, &main, &runs) {
+                    return ended("cannot_tell");
+                }
                 let found = verdict(&names, &ran);
                 // a clean run speaks only for the tests in the folders it ran
                 let ran_there = |name: &String| {

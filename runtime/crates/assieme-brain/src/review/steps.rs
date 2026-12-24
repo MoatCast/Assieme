@@ -1,5 +1,6 @@
 //! The steps of a merge that commits the person's own edits first: which one runs now, and a stop before the commit.
 use super::*;
+use std::sync::{MutexGuard, TryLockError};
 use std::time::Instant;
 
 /// `step`: `checks` while the project's own hooks can stop the commit, `commit` without such hooks, `merge` once the
@@ -7,8 +8,9 @@ use std::time::Instant;
 pub(super) struct Now {
     step: Option<&'static str>,
     at: Instant,
-    /// The checkout, the commits to look among, and the first line of the one that takes the edits.
+    /// The checkout, the commits to look among, and the message of the one that takes the edits in `files`.
     commit: [String; 3],
+    files: Vec<String>,
     stop: bool,
     changed: Vec<String>,
     ended: bool,
@@ -22,9 +24,9 @@ impl Now {
     /// git runs the hooks and the commit as one command, and a hook after the commit can hold it up: git's log says
     /// whether the commit is there.
     fn look(&mut self) {
-        let [checkout, since, subject] = &self.commit;
+        let [checkout, since, message] = &self.commit;
         if matches!(self.step, Some("checks" | "commit"))
-            && made(checkout, since).iter().any(|(_, s)| s.contains(subject))
+            && ours(checkout, &made(checkout, since), message, &self.files).is_some()
         {
             self.go("merge");
         }
@@ -40,16 +42,8 @@ pub(super) struct Steps {
 
 impl Drop for Steps {
     fn drop(&mut self) {
-        forget(&self.state, &self.key, &self.now);
+        lock(&self.state).merging.remove(&self.key);
         lock(&self.now).ended = true;
-    }
-}
-
-/// Off the list, unless a later merge of the agent took its place.
-fn forget(state: &Mutex<State>, key: &(String, String), now: &Arc<Mutex<Now>>) {
-    let mut st = lock(state);
-    if st.merging.get(key).is_some_and(|n| Arc::ptr_eq(n, now)) {
-        st.merging.remove(key);
     }
 }
 
@@ -59,14 +53,27 @@ fn stopped(changed: &[String]) -> ReviewError {
 }
 
 impl Steps {
+    /// Waits until no other merge runs, or for a stop.
+    pub(super) fn turn<'a>(&self, one_at_a_time: &'a Mutex<()>) -> Result<MutexGuard<'a, ()>, ReviewError> {
+        loop {
+            match one_at_a_time.try_lock() {
+                Ok(turn) => return Ok(turn),
+                Err(TryLockError::Poisoned(e)) => return Ok(e.into_inner()),
+                Err(TryLockError::WouldBlock) if lock(&self.now).stop => return Err(stopped(&[])),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+    }
+
     /// Right before the edits are committed on what `checkout` has now.
-    pub(super) fn committing(&self, checkout: &str, message: &str) -> Result<(), ReviewError> {
+    pub(super) fn committing(&self, checkout: &str, message: &str, files: &[String]) -> Result<(), ReviewError> {
         let mut now = lock(&self.now);
         if now.stop {
             return Err(stopped(&[]));
         }
         let since = format!("{}..HEAD", git(checkout, &["rev-parse", "HEAD"]).out.trim());
-        now.commit = [checkout.into(), since, message.lines().next().unwrap_or_default().into()];
+        now.commit = [checkout.into(), since, message.into()];
+        now.files = files.to_vec();
         now.go(if has_checks(checkout) { "checks" } else { "commit" });
         Ok(())
     }
@@ -112,6 +119,7 @@ impl Review {
             step: None,
             at: Instant::now(),
             commit: Default::default(),
+            files: vec![],
             stop: false,
             changed: vec![],
             ended: false,
@@ -139,16 +147,10 @@ impl Review {
     pub fn merge_stop(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
         let none = || err(format!("No merge of {role} is waiting for your project's checks."));
         let now = self.merging_now(team, role).ok_or_else(none)?;
-        let begun = {
+        {
             let mut now = lock(&now);
             now.look();
             now.stop = now.step != Some("merge");
-            now.step.is_some()
-        };
-        if !begun {
-            // it still waits for another merge, and stops when its turn comes: the person can start it again at once
-            forget(&self.state, &(team.to_string(), role.to_string()), &now);
-            return Ok(json!({"changed": []}));
         }
         let until = Instant::now() + Duration::from_secs(15);
         while Instant::now() < until {
