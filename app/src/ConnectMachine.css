@@ -51,5 +51,6 @@
 .cm-box-label { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .cm-command { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--spacing-3); padding-right: var(--spacing-1); }
 .cm-line.mute, .cm-steps .mute { color: var(--color-text-mute); }
+.cm-why { overflow-wrap: anywhere; }
 .cm-steps p { display: flex; align-items: center; gap: var(--spacing-2); margin: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .cm-steps p.cm-note { display: block; padding-top: var(--spacing-1); color: var(--color-text-mute); }
