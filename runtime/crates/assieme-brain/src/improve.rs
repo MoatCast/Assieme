@@ -63,6 +63,18 @@ fn action(id: &str, restart: bool) -> &'static str {
     }
 }
 
+/// `x`: a pair of `report`'s `send_less`.
+fn no_new_work(x: &Value) -> String {
+    let from = x["from"].as_str().unwrap_or("");
+    let share = (x["share"].as_f64().unwrap_or(0.0) * 100.0).round_ties_even();
+    format!(
+        "{from} messaged {} {} times today and {} of those messages did no work ({share}% of today’s tokens). Give {from} the rules for fewer, cheaper messages.",
+        x["to"].as_str().unwrap_or(""),
+        x["wakes"],
+        x["empty"]
+    )
+}
+
 fn finding(id: &str, title: &str, detail: &str, to: &[String], restart: bool) -> Value {
     json!({"id": id, "title": title, "detail": detail, "to": to, "restart": restart, "copy": null, "action": action(id, restart)})
 }
@@ -117,14 +129,12 @@ fn findings(
     let shared: Vec<&Vec<String>> =
         in_folder.iter().filter(|(c, ns)| c.is_some() && ns.len() > 1).map(|(_, ns)| ns).collect();
     for ns in &shared {
-        let detail = format!(
-            "{} work in the same folder, so they can edit the same files. Give each its own branch.",
-            names(ns)
-        );
-        findings.push(finding(&format!("folder:{}", ns[0]), "Agents share one folder", &detail, &[], true));
+        let detail =
+            format!("{} work in the same copy, so they can edit the same files. Give each its own copy.", names(ns));
+        findings.push(finding(&format!("folder:{}", ns[0]), "Agents share one copy", &detail, &[], true));
     }
     if in_folder.len() > 1 && shared.is_empty() {
-        in_place.push("each agent has its own folder".into());
+        in_place.push("each agent has its own copy".into());
     }
 
     // What today's sessions show: wake-ups for nothing, loops, review rounds, heavy runs, refusals.
@@ -137,18 +147,11 @@ fn findings(
         rep["send_less"].as_array().into_iter().flatten().filter(|x| has(x, "from") && has(x, "to")).collect();
     for x in &wasted {
         let from = x["from"].as_str().unwrap_or("");
-        let share = (x["share"].as_f64().unwrap_or(0.0) * 100.0).round_ties_even();
-        let detail = format!(
-            "{from} woke {} {} times today and {} of those did no work ({share}% of today’s tokens). Give {from} the rules for fewer, cheaper messages.",
-            x["to"].as_str().unwrap_or(""),
-            x["wakes"],
-            x["empty"]
-        );
-        let (id, title) = (format!("messages:{from}"), "Agents wake each other for nothing");
-        findings.extend(rules_finding(&id, title, &detail, &names_of[from], &group("messages")));
+        let (id, title) = (format!("messages:{from}"), "Agents message each other with no new work");
+        findings.extend(rules_finding(&id, title, &no_new_work(x), &names_of[from], &group("messages")));
     }
     if talk && wasted.is_empty() {
-        in_place.push("no wasted wake-ups".into());
+        in_place.push("no messages without new work".into());
     }
     let mine: Vec<Agent> = agents.iter().filter(|a| roles.contains(&a.name)).cloned().collect();
     let mut seen: BTreeSet<(&str, String)> = BTreeSet::new();
@@ -182,7 +185,7 @@ fn findings(
         if roles.contains(&agent.to_string()) && x["count"].as_i64().unwrap_or(0) >= crate::report::REPEATED_REFUSALS {
             let (command, why) = (x["command"].as_str().unwrap_or(""), x["why"].as_str().unwrap_or(""));
             let detail = format!(
-                "{agent} tried `{command}` {} times and {why} refused it each time. Check whether it should be allowed, or change the brief so it stops trying.",
+                "{agent} tried `{command}` {} times and {why} refused it each time. Check whether it should be allowed, or change the team brief so it stops trying.",
                 x["count"]
             );
             // never a one-click allow: widening a rule is the person's call
@@ -198,15 +201,13 @@ fn findings(
 
     // The practices themselves: a team started outside Assieme was given none.
     let everyone: Vec<String> = in_folder.into_iter().flat_map(|(_, ns)| ns).collect();
-    let it = if everyone.len() == 1 { "it doesn’t" } else { "they don’t" };
-    let detail = format!(
-        "{} started outside Assieme, so {it} follow the {} practice group{} you have on.",
-        names(&everyone),
-        on.len(),
-        if on.len() != 1 { "s" } else { "" }
-    );
+    let (title, verb) = match everyone.len() {
+        1 => ("An agent doesn’t have the team rules", "doesn’t"),
+        _ => ("Agents don’t have the team rules", "don’t"),
+    };
+    let detail = format!("{} started outside Assieme and {verb} have the team rules.", names(&everyone));
     let all_on: Vec<&Group> = on.iter().collect();
-    findings.extend(rules_finding("practices", "Agents don’t have the team practices", &detail, &everyone, &all_on));
+    findings.extend(rules_finding("practices", title, &detail, &everyone, &all_on));
     (findings, in_place)
 }
 
@@ -246,10 +247,58 @@ mod tests {
         let (got, _) = super::findings(&on, &[row("a"), row("b")], &[], &[], now);
         assert_eq!(got.iter().map(|f| f["id"].as_str().unwrap()).collect::<Vec<_>>(), ["folder:a", "practices"]);
         assert_eq!((&got[0]["restart"], &got[0]["copy"]), (&json!(true), &json!(null)));
+        assert_eq!(got[0]["title"], "Agents share one copy");
+        let detail = "a and b work in the same copy, so they can edit the same files. Give each its own copy.";
+        assert_eq!(got[0]["detail"], detail);
         assert_eq!(got[1]["to"], json!(["a", "b"]));
+        assert_eq!(got[1]["title"], "Agents don’t have the team rules");
+        let detail = got[1]["detail"].as_str().unwrap();
+        assert!(detail.starts_with("a and b started outside Assieme and don’t have the team rules. "), "{detail}");
         assert!(got[1]["copy"].as_str().unwrap().ends_with("follow them:\n- Send less."), "{}", got[1]);
         // no rules on: only the folders are left to fix
         let (got, _) = super::findings(&[], &[row("a"), row("b")], &[], &[], now);
         assert_eq!(got.len(), 1);
+        // one agent, and what is in place already
+        let (got, _) = super::findings(&on, &[row("a")], &[], &[], now);
+        assert_eq!(got[0]["title"], "An agent doesn’t have the team rules");
+        let mut other = row("b");
+        other["cwd"] = json!("/usr");
+        let (_, in_place) = super::findings(&on, &[row("a"), other], &[], &[], now);
+        assert_eq!(in_place, ["each agent has its own copy"]);
+    }
+
+    /// "message", never "wake": what the person reads about messages between agents.
+    #[test]
+    fn messages_without_new_work_are_told_as_messages() {
+        let x = serde_json::json!({"from": "reviewer", "to": "builder", "wakes": 14, "empty": 11, "share": 0.18});
+        assert_eq!(
+            super::no_new_work(&x),
+            "reviewer messaged builder 14 times today and 11 of those messages did no work (18% of today’s tokens). \
+             Give reviewer the rules for fewer, cheaper messages."
+        );
+    }
+
+    /// Settings › Team rules, word for word as Paper has it: each line names who does it.
+    #[test]
+    fn practices_say_who_does_what() {
+        let p = crate::preset::practices(None);
+        let texts = |list: &str, key: &str| -> Vec<String> {
+            p[list].as_array().unwrap().iter().map(|x| x[key].as_str().unwrap().to_string()).collect()
+        };
+        let (basics, summaries) = (texts("basics", "title"), texts("groups", "summary"));
+        for said in [
+            "Assieme blocks pushing for every agent, unless you turn that rule off",
+            "Assieme reads an agent’s latest output before it acts",
+            "Assieme never answers a permission request for you",
+        ] {
+            assert!(basics.iter().any(|b| b == said), "{said}: {basics:?}");
+        }
+        assert_eq!(basics.len(), 10);
+        for said in [
+            "One command at a time, no downloads, blocks programs by name, not by wording.",
+            "Leave 2 cores free, only the relevant tests until the end.",
+        ] {
+            assert!(summaries.iter().any(|b| b == said), "{said}: {summaries:?}");
+        }
     }
 }

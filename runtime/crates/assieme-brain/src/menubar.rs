@@ -117,6 +117,48 @@ impl<'a> Ladder<'a> {
     }
 }
 
+/// What Assieme does by itself about an agent without progress, for the two notifications about that.
+struct Nudging {
+    auto: bool,
+    now: Timestamp,
+    log: std::cell::OnceCell<Vec<Value>>,
+}
+
+impl Nudging {
+    fn new(st: &Value, now: Timestamp) -> Nudging {
+        Nudging { auto: st["fixes"]["nudge"] == "auto", now, log: Default::default() }
+    }
+
+    /// Whether Assieme still takes care of it: its nudge is still to come or being checked. Not for an agent it can't
+    /// message, a fix the person decides on, or a nudge already judged: there is one per problem. `began`: when the
+    /// progress stopped.
+    fn on_it(&self, team: &str, built: &Value, p: &Value, began: Timestamp) -> bool {
+        if !self.auto || built["found"] == true || p["reachable"] == false {
+            return false;
+        }
+        let log = self.log.get_or_init(|| live::recent_actions(None, 500));
+        let since = began - jiff::SignedDuration::from_mins(1); // it jitters
+        let tried = log.iter().rev().find(|e| {
+            e["action"] == "nudge"
+                && !e["check_until"].is_null() // not the ladder's own hint, which gets no outcome
+                && e["by"] == "auto"
+                && e["team"] == team
+                && e["agent"] == p["role"]
+                && status::parse_ts(&e["at"]).is_some_and(|at| at >= since)
+        });
+        match tried {
+            Some(e) => e["ok"] != false && !log.iter().any(|o| o["action"] == "outcome" && o["of"] == e["id"]),
+            None => {
+                let will = |b: &Value| b["action"] == "nudge" && b["ask"] != true;
+                // unsent text in the agent's prompt holds the nudge back: past the time its check takes, say so
+                let late = crate::settings::threshold("quiet_minutes") * 60.0 + crate::fixes::CHECK_S as f64;
+                (self.now - began).as_secs_f64() < late
+                    && (p["state"] != panes::STUCK || p["fix"]["buttons"].as_array().into_iter().flatten().any(will))
+            }
+        }
+    }
+}
+
 /// The last `max` bytes of `file`, from a whole line; empty when it can't be read.
 pub(crate) fn tail(file: &Path, max: u64) -> String {
     use std::io::{Read, Seek, SeekFrom};
@@ -314,7 +356,9 @@ impl Menubar {
                 .filter(|p| needs_you(p))
                 .map(|p| {
                     let asking = p["state"] == panes::ASKING || p["paused_by_fix"] == true;
-                    let body = Some(text(&p["fix"], "text")).filter(|t| !t.is_empty()).unwrap_or(text(p, "detail"));
+                    let f = &p["fix"]; // after a failed fix, what still fails
+                    let body = [text(f, "why"), text(f, "text")].into_iter().find(|t| !t.is_empty());
+                    let body = body.unwrap_or(text(p, "detail"));
                     json!({"role": p["role"], "state": p["state"], "since_s": p["since_s"], "text": if asking { short(body, MAX_BODY) } else { String::new() },
                            "says": says(text(p, "state")), "fix": p["fix"]["id"], "buttons": plain(&p["fix"]["buttons"]),
                            "failed": p["fix"]["failed"]})
@@ -350,7 +394,7 @@ impl Menubar {
         self.panel(&self.teams(status::now_utc()), &settings::load(None), &self.reviews.waiting())
     }
 
-    fn needs(teams: &Teams) -> Events {
+    fn needs(teams: &Teams, nudging: &Nudging, now: Timestamp) -> Events {
         let mut out = vec![];
         for (name, built, _) in teams {
             for p in
@@ -376,10 +420,14 @@ impl Menubar {
                 };
                 if p["paused_by_fix"] == true {
                     // it usually reads idle after Esc
-                    out.push((
-                        format!("need|{name}|{role}|paused|"),
-                        mk(&format!("{role} is paused"), "Assieme’s fix didn’t work. It needs a hint from you."),
-                    ));
+                    let body = match (self::text(f, "why"), self::text(f, "reason")) {
+                        ("", "" | "nudge") => "Assieme’s fix didn’t work. Give it a hint.".to_string(),
+                        ("", _) => text.to_string(), // a pause rule: no fix was tried
+                        (why, _) => {
+                            format!("Assieme’s fix didn’t work: {}. Give it a hint.", why.trim_end_matches('.'))
+                        }
+                    };
+                    out.push((format!("need|{name}|{role}|paused|"), mk(&format!("{role} is paused"), &body)));
                     continue;
                 }
                 if p["asks_fix"] == true {
@@ -401,7 +449,11 @@ impl Menubar {
                         mk(&format!("{role} is asking you"), text),
                     ));
                 } else if p["moving"] == true {
-                    let min = p["since_s"].as_i64().unwrap_or(0) / 60;
+                    let quiet_s = p["since_s"].as_i64().unwrap_or(0);
+                    if nudging.on_it(name, built, p, now - jiff::SignedDuration::from_secs(quiet_s)) {
+                        continue;
+                    }
+                    let min = quiet_s / 60;
                     let body = format!("{role} in {name} has had no saved edit or passing test for {min} minutes.");
                     out.push((
                         format!("need|{name}|{role}|{state}|"),
@@ -511,7 +563,7 @@ impl Menubar {
                 out.push((
                     key,
                     event(
-                        "finished",
+                        "needs_you",
                         Some(name),
                         Some(role),
                         Some("terminals"),
@@ -598,14 +650,19 @@ impl Menubar {
     }
 
     /// "Not making progress": each working agent's tail row, once per alarm. An agent shown as stuck gets its stuck
-    /// notification alone, and one that has recovered, or never edits (a reviewer, a planner), gets none.
-    fn progress(teams: &Teams, tails: &[Tail]) -> Events {
+    /// notification alone, and one that has recovered, that never edits (a reviewer, a planner), or that Assieme is
+    /// helping gets none.
+    fn progress(teams: &Teams, tails: &[Tail], nudging: &Nudging) -> Events {
         let mut out = vec![];
         for (name, built, matched) in teams {
             for p in panes_of(built).filter(|p| p["state"] == panes::WORKING && p["edits"] != false) {
                 let Some(a) = matched.get(text(p, "address")) else { continue };
                 let path = a.path.to_string_lossy();
                 let Some(t) = tails.iter().find(|t| t.agent == path) else { continue };
+                let began = t.alarm - jiff::SignedDuration::from_secs(60 * i64::try_from(t.minutes).unwrap_or(0));
+                if nudging.on_it(name, built, p, began) {
+                    continue;
+                }
                 let role = text(p, "role");
                 let body = format!("{role} in {name} has had no saved edit or passing test for {} minutes.", t.minutes);
                 out.push((
@@ -624,6 +681,26 @@ impl Menubar {
             }
         }
         out
+    }
+
+    /// A scheduled run that didn't start, until the person has seen it. Nothing else says so while the app is open.
+    fn schedules() -> Events {
+        let failed = crate::schedule::unseen(crate::schedule::load());
+        let one = |s: Value| {
+            let (last, title) = (&s["last"], format!("{} didn’t start", text(&s, "name")));
+            let e = event(
+                "needs_you",
+                None,
+                None,
+                Some("schedules"),
+                &Value::Null,
+                &title,
+                text(last, "detail"),
+                vec![json!({"id": "open", "label": "Open"})],
+            );
+            (format!("sched|{}|{}", text(&s, "id"), text(last, "at")), e)
+        };
+        failed.into_iter().map(one).collect()
     }
 
     fn stalls(stalls: &[Value]) -> Events {
@@ -666,14 +743,16 @@ impl Menubar {
             waiting.iter().map(|w| (text(w, "team").to_string(), text(w, "role").to_string())).collect();
         let paused = pause_until();
         let showing = paused.is_none() && st["notify"]["finished"] != false;
-        let mut found = Self::needs(teams);
+        let nudging = Nudging::new(st, now);
+        let mut found = Self::needs(teams, &nudging, now);
+        found.extend(Self::schedules());
         found.extend(Self::budgets(teams));
         found.extend(self.stops(teams, &ready_roles));
         found.extend(self.ready(waiting, teams, now, &self.load(), showing));
         found.extend(Self::stalls(stalls));
         if st["notify"]["needs_you"] != false {
             let dir = self.store.parent().unwrap_or(Path::new("."));
-            found.extend(Self::progress(teams, &tails(&dir.join("shadow.jsonl"), now)));
+            found.extend(Self::progress(teams, &tails(&dir.join("shadow.jsonl"), now), &nudging));
         }
         found.extend(Self::limits(teams, plan_limits, now));
         let _lock = lock(&self.lock);
@@ -728,6 +807,7 @@ impl Menubar {
             Some(&st["notify"]),
         );
         let waiting = self.reviews.waiting();
+        self.brain.note_to_review(&waiting);
         let panel = self.panel(&teams, &st, &waiting);
         let events = self.events(&teams, &waiting, &stalls, now, &st, &panel["limits"]);
         json!({"count": panel["count"], "panel": panel, "events": events})
@@ -860,7 +940,8 @@ mod tests {
     fn a_fix_that_asks_first_is_a_notification() {
         let pane = json!({"role": "dev", "state": "working", "since_s": 60, "key": "working|1", "asks_fix": true,
                           "fix": {"id": "f", "text": "dev: `git push` refused 2 times", "buttons": []}});
-        let found = Menubar::needs(&vec![("shop".to_string(), json!({"panes": [pane]}), BTreeMap::new())]);
+        let teams = vec![("shop".to_string(), json!({"panes": [pane]}), BTreeMap::new())];
+        let found = Menubar::needs(&teams, &Nudging::new(&json!({}), now()), now());
         assert_eq!((found.len(), found[0].0.as_str()), (1, "need|shop|dev|fix|working|1"));
         assert_eq!(found[0].1["title"], "Assieme can fix a problem with dev");
         assert_eq!(found[0].1["body"], "dev: `git push` refused 2 times");
@@ -1287,5 +1368,227 @@ mod tests {
             assert_eq!(log_mark(&file, &p, now()), refused, "{p}");
         }
         assert!(!file.exists());
+    }
+
+    /// Team `t` with `solo` stuck without progress for 12 minutes, still at work.
+    fn no_progress() -> Teams {
+        let nudge = json!({"id": "b", "kind": "action", "action": "nudge", "label": "Ask it to try another way"});
+        let built = json!({"panes": [{"role": "solo", "state": "stuck", "moving": true, "address": "w1", "since_s": 720,
+                                      "reachable": true, "fix": {"id": "f", "text": "", "buttons": [nudge]}}]});
+        vec![("t".to_string(), built, BTreeMap::new())]
+    }
+
+    fn nudged(outcome: Option<&str>) {
+        let at = |s: i64| Some(now() - jiff::SignedDuration::from_secs(s));
+        let extra = json!({"check_until": crate::fixes::check_until(now())}).as_object().cloned().unwrap();
+        let e = live::record(live::Record {
+            action: "nudge",
+            agent: "solo",
+            team: Some("t"),
+            by: "auto",
+            now: at(60),
+            extra,
+            ..Default::default()
+        });
+        if let Some(result) = outcome {
+            let extra = json!({"of": e["id"], "result": result}).as_object().cloned().unwrap();
+            live::record(live::Record {
+                action: "outcome",
+                agent: "solo",
+                team: Some("t"),
+                by: "auto",
+                now: at(5),
+                extra,
+                ..Default::default()
+            });
+        }
+    }
+
+    fn fixes_nudge(mode: &str) -> Value {
+        json!({"fixes": {"nudge": mode}})
+    }
+
+    #[test]
+    fn no_progress_is_quiet_while_assieme_fixes_it() {
+        let _env = lock(&ENV);
+        for (mode, sent) in [("auto", 0), ("ask", 1), ("off", 1)] {
+            let tmp = Temp::new();
+            let (bar, working, _home) = bar(&tmp, "working");
+            let st = fixes_nudge(mode);
+            assert_eq!(poll(&bar, &no_progress(), &st).len(), sent, "{mode}: a nudge still to come");
+            tail_row(&tmp, "/logs/solo.jsonl", 10);
+            assert_eq!(poll(&bar, &working, &st).len(), sent, "{mode}: the alarm of an agent at work");
+        }
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "stuck");
+        nudged(None);
+        assert!(poll(&bar, &no_progress(), &fixes_nudge("auto")).is_empty(), "being checked");
+    }
+
+    #[test]
+    fn a_fix_that_did_not_work_notifies() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "stuck");
+        nudged(Some("still_stuck"));
+        let st = fixes_nudge("auto");
+        let sent = poll(&bar, &no_progress(), &st);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0]["title"], "solo is not making progress");
+        assert!(poll(&bar, &no_progress(), &st).is_empty(), "once");
+    }
+
+    /// One nudge per problem: whatever its check said, an agent still without progress is the person's to look at.
+    #[test]
+    fn a_nudge_that_is_no_longer_checked_leaves_it_to_the_person() {
+        let _env = lock(&ENV);
+        for outcome in ["fixed", "stopped"] {
+            let tmp = Temp::new();
+            let (bar, _, _home) = bar(&tmp, "stuck");
+            nudged(Some(outcome));
+            assert_eq!(poll(&bar, &no_progress(), &fixes_nudge("auto")).len(), 1, "{outcome}");
+        }
+    }
+
+    /// The ladder's own hints are nudges by Assieme too, but no fix that `check_outcomes` judges.
+    #[test]
+    fn a_later_hint_does_not_hide_a_fix_that_failed() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "stuck");
+        nudged(Some("still_stuck"));
+        live::record(live::Record {
+            action: "nudge",
+            agent: "solo",
+            team: Some("t"),
+            by: "auto",
+            now: Some(now()),
+            ..Default::default()
+        });
+        assert_eq!(poll(&bar, &no_progress(), &fixes_nudge("auto")).len(), 1);
+    }
+
+    /// Text the person left in the agent's prompt holds the nudge back for as long as it is there.
+    #[test]
+    fn a_nudge_that_does_not_come_notifies() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "stuck");
+        let mut teams = no_progress();
+        teams[0].1["panes"][0]["since_s"] = json!(21 * 60); // due after 10 minutes, and 10 more have passed
+        assert_eq!(poll(&bar, &teams, &fixes_nudge("auto")).len(), 1);
+    }
+
+    /// `run_automatic` logs a nudge it could not send with a check time all the same, and it never gets an outcome.
+    #[test]
+    fn a_nudge_that_could_not_be_sent_notifies_at_once() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "stuck");
+        live::record(live::Record {
+            action: "nudge",
+            agent: "solo",
+            failed: true,
+            team: Some("t"),
+            by: "auto",
+            now: Some(now()),
+            extra: json!({"check_until": crate::fixes::check_until(now())}).as_object().cloned().unwrap(),
+            ..Default::default()
+        });
+        assert_eq!(poll(&bar, &no_progress(), &fixes_nudge("auto")).len(), 1);
+    }
+
+    #[test]
+    fn an_agent_assieme_cannot_nudge_notifies() {
+        let _env = lock(&ENV);
+        let st = fixes_nudge("auto");
+        // a team of the person's own terminals, one read from its log alone, and a second hang, which is theirs to decide
+        for (at, value) in
+            [("/found", json!(true)), ("/panes/0/reachable", json!(false)), ("/panes/0/fix/buttons/0/ask", json!(true))]
+        {
+            let tmp = Temp::new();
+            let (bar, _, _home) = bar(&tmp, "stuck");
+            let mut teams = no_progress();
+            teams[0].1["found"] = json!(false);
+            teams[0].1["panes"][0]["fix"]["buttons"][0]["ask"] = json!(false);
+            *teams[0].1.pointer_mut(at).unwrap() = value;
+            assert_eq!(poll(&bar, &teams, &st).len(), 1, "{at}");
+        }
+    }
+
+    #[test]
+    fn a_stopped_agent_is_needs_you() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "exited");
+        let ended = (now() - jiff::SignedDuration::from_secs(30)).as_millisecond();
+        let built =
+            json!({"panes": [{"role": "solo", "state": "exited", "address": "w1", "since_s": 30, "ended_ms": ended}]});
+        let teams: Teams = vec![("t".to_string(), built, BTreeMap::new())];
+        assert!(poll(&bar, &teams, &json!({"notify": {"needs_you": false}})).is_empty());
+        let sent = poll(&bar, &teams, &json!({"notify": {"finished": false}}));
+        assert_eq!((sent.len(), &sent[0]["kind"]), (1, &json!("needs_you")), "{sent:?}");
+        assert_eq!(attention::kind_of(text(&sent[0], "key")), "waiting");
+    }
+
+    #[test]
+    fn a_paused_agent_says_what_still_fails() {
+        let _env = lock(&ENV);
+        let body = |fix: Value| {
+            let tmp = Temp::new();
+            let (bar, _, _home) = bar(&tmp, "idle");
+            let built =
+                json!({"panes": [{"role": "solo", "state": "idle", "paused_by_fix": true, "since_s": 60, "fix": fix}]});
+            let teams: Teams = vec![("t".to_string(), built, BTreeMap::new())];
+            let shown = bar.panel(&teams, &json!({}), &[])["teams"][0]["items"][0]["text"].clone();
+            (poll(&bar, &teams, &json!({}))[0]["body"].clone(), shown)
+        };
+        let why = "test_retry_backoff still fails.";
+        assert_eq!(
+            body(json!({"text": "No progress.", "reason": "nudge", "why": why})),
+            (json!("Assieme’s fix didn’t work: test_retry_backoff still fails. Give it a hint."), json!(why))
+        );
+        assert_eq!(
+            body(json!({"text": "No progress.", "reason": "nudge"})),
+            (json!("Assieme’s fix didn’t work. Give it a hint."), json!("No progress."))
+        );
+        let rule = "Used 2M tokens over its last 20 steps.";
+        assert_eq!(
+            body(json!({"text": rule, "reason": "high_tokens"})),
+            (json!(rule), json!(rule)),
+            "no fix was tried"
+        );
+    }
+
+    #[test]
+    fn a_schedule_that_did_not_start_is_told_once() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "idle");
+        let save = |seen: Value| {
+            let last = json!({"at": "2026-12-21T07:00:00Z", "result": "failed", "detail": "A team was already running in shop-api.", "seen": seen});
+            let s = json!([{"id": "s1", "name": "Update dependencies", "team": "deps", "last": last}]);
+            quiet::write_json(&quiet::path(&["schedules.json"]), &s).unwrap();
+        };
+        save(json!(false));
+        *lock(&bar.polled) = Some(status::now_utc()); // the app is watching
+        assert!(poll(&bar, &vec![], &json!({"notify": {"needs_you": false}})).is_empty());
+        let sent = poll(&bar, &vec![], &json!({}));
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        let e = &sent[0];
+        assert_eq!(
+            (text(e, "key"), text(e, "title"), text(e, "body"), text(e, "view")),
+            (
+                "sched|s1|2026-12-21T07:00:00Z",
+                "Update dependencies didn’t start",
+                "A team was already running in shop-api.",
+                "schedules"
+            )
+        );
+        assert_eq!(attention::kind_of(text(e, "key")), "waiting");
+        assert!(poll(&bar, &vec![], &json!({})).is_empty(), "once");
+        std::fs::remove_file(&bar.store).unwrap();
+        save(json!(true));
+        assert!(poll(&bar, &vec![], &json!({})).is_empty(), "seen in Scheduled runs");
     }
 }

@@ -165,6 +165,23 @@ fn strings<S: AsRef<str>>(v: &[S]) -> Vec<String> {
     v.iter().map(|s| s.as_ref().to_string()).collect()
 }
 
+/// The status line that tells the brain how much of the plan is used. A session's `--settings` win over the person's own
+/// files, so the line they set up there goes along: its other keys stay and its command runs after `--then`. Their files
+/// are only read. None when it can't be quoted: their own line then works as before.
+fn status_line(cwd: Option<&str>, exe: Option<&str>) -> Option<Value> {
+    let project = cwd.filter(|c| !c.is_empty()).map(|c| Path::new(c).join(".claude"));
+    let files = project.iter().flat_map(|d| [d.join("settings.local.json"), d.join("settings.json")]);
+    let user = Path::new(&crate::rules::home()).join(".claude/settings.json");
+    let own = files.chain([user]).map(|f| crate::quiet::read_json(&f, Value::Null)["statusLine"].take());
+    let mut line = own.into_iter().find(Value::is_object).unwrap_or_else(|| json!({}));
+    let mut command = hook_command("usage", exe);
+    if let Some(theirs) = line["command"].as_str().filter(|c| !c.trim().is_empty()) {
+        command = format!("{command} --then {}", shlex::try_quote(theirs).ok()?);
+    }
+    (line["type"], line["command"]) = (json!("command"), json!(command));
+    Some(line)
+}
+
 fn claude(role: &Role, cwd: Option<&str>, exe: Option<&str>) -> Vec<String> {
     // Its own team's message and report tools: asking the person about each one would defeat them.
     let test = test_for(role, cwd);
@@ -179,6 +196,12 @@ fn claude(role: &Role, cwd: Option<&str>, exe: Option<&str>) -> Vec<String> {
         .map(|(e, s)| (e.to_string(), json!([{"hooks": [{"type": "command", "command": hook_command(s, exe)}]}])))
         .collect();
     let mut settings = json!({"hooks": hooks, "permissions": perms});
+    // a container has no brain to tell, and none of the programs the person's own line may run
+    if !role.container
+        && let Some(line) = status_line(cwd, exe)
+    {
+        settings["statusLine"] = line;
+    }
     let off = limits(role, cwd);
     if !off_of(&off, "server").is_empty() {
         // removes the server and its tools for this session; no server settings are copied
@@ -1094,5 +1117,53 @@ mod tests {
         unmerge(&p);
         assert_eq!(std::fs::read_to_string(format!("{p}/.gemini/settings.json")).unwrap(), original);
         assert!(run(&p, &["status", "--porcelain"]).out.is_empty());
+    }
+
+    fn status_line(role: &Role, cwd: &Path) -> Value {
+        let a = claude(role, cwd.to_str(), Some("asm"));
+        serde_json::from_str::<Value>(&a[a.iter().position(|x| x == "--settings").unwrap() + 1]).unwrap()["statusLine"]
+            .clone()
+    }
+
+    #[test]
+    fn a_claude_agent_reports_its_plan() {
+        let _env = lock(&crate::testkit::ENV);
+        let t = crate::testkit::Temp::new();
+        // SAFETY: under ENV
+        unsafe { std::env::set_var("HOME", &t.0) };
+        let role = Role::new("b", "claude");
+        assert_eq!(status_line(&role, &t.0), json!({"type": "command", "command": "asm hook usage"}));
+        let boxed = Role { container: true, ..Role::new("b", "claude") };
+        assert_eq!(status_line(&boxed, &t.0), Value::Null, "no brain to tell inside a container");
+    }
+
+    #[test]
+    fn the_persons_own_status_line_stays() {
+        let _env = lock(&crate::testkit::ENV);
+        let t = crate::testkit::Temp::new();
+        // SAFETY: under ENV
+        unsafe { std::env::set_var("HOME", t.0.join("home")) };
+        let cwd = t.0.join("proj");
+        let put = |file: &Path, line: Value| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, json!({"model": "opus", "statusLine": line}).to_string()).unwrap();
+        };
+        let role = Role::new("b", "claude");
+        let line = |command: &str| json!({"type": "command", "command": command, "padding": 2, "refreshInterval": 5});
+        let now = |own: &str| {
+            let got = status_line(&role, &cwd);
+            assert_eq!((&got["padding"], &got["refreshInterval"]), (&json!(2), &json!(5)), "{got}");
+            let words = shlex::split(got["command"].as_str().unwrap()).unwrap();
+            assert_eq!(words, ["asm", "hook", "usage", "--then", own]);
+        };
+        let users = t.0.join("home/.claude/settings.json");
+        put(&users, line("jq -r '.model.display_name' | sed \"s/x/y/\""));
+        now("jq -r '.model.display_name' | sed \"s/x/y/\"");
+        put(&cwd.join(".claude/settings.json"), line("echo project"));
+        now("echo project");
+        put(&cwd.join(".claude/settings.local.json"), line("echo mine"));
+        now("echo mine");
+        let kept: Value = serde_json::from_slice(&std::fs::read(&users).unwrap()).unwrap();
+        assert_eq!(kept["statusLine"]["command"], "jq -r '.model.display_name' | sed \"s/x/y/\"", "never written to");
     }
 }

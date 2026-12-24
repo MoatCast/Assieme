@@ -201,6 +201,23 @@ fn hhmm(t: Option<Timestamp>) -> Value {
     t.map_or(Value::Null, |t| json!(t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string()))
 }
 
+/// The names in a held-notes row's label: "reviewer to planner" (Assieme's), or "reviewer -> planner" (Settings').
+fn held_names(label: &str) -> Option<(&str, &str)> {
+    label.split_once(" -> ").or_else(|| label.split_once(" to "))
+}
+
+/// When a held-notes row's messages reached their agent: the first later delivery between the same two folders.
+fn delivered(held: &Value, later: &[Value]) -> Option<Timestamp> {
+    let folder = |i: usize| quiet::real_opt(held["pair"][i].as_str());
+    let (from, to) = (folder(0)?, folder(1)?);
+    let sent = |k: &String| Path::new(k).starts_with(&from); // the sender may run from a subfolder, as in `is_quiet`
+    later
+        .iter()
+        .filter(|e| e["action"] == "deliver" && e["to_cwd"] == to.as_str())
+        .find(|e| e["from"].as_object().is_some_and(|m| m.keys().any(sent)))
+        .and_then(|e| status::parse_ts(&e["at"]))
+}
+
 /// The action log as rows, newest first. `filter` is "all", "you", "auto" or "agent".
 pub fn list_rows(team: Option<&str>, filter: &str, path: Option<&Path>, now: Option<Timestamp>) -> Value {
     list_rows_of(team, filter, None, path, now)
@@ -225,7 +242,7 @@ pub fn list_rows_of(
     let outcomes: BTreeMap<&str, &Value> =
         entries.iter().filter(|e| e["action"] == "outcome").filter_map(|e| Some((e["of"].as_str()?, e))).collect();
     let mut rows = vec![];
-    for e in entries.iter().rev().filter(|e| e["action"] != "outcome") {
+    for (i, e) in entries.iter().enumerate().rev().filter(|(_, e)| e["action"] != "outcome") {
         let by = match e["by"].as_str().unwrap_or("you") {
             "assieme" => "auto", // some rows name Assieme itself: they are "By Assieme" too
             by => by,
@@ -270,7 +287,9 @@ pub fn list_rows_of(
             }
             u
         });
-        rows.push(json!({
+        let held = e["pair"][2].as_str().filter(|_| action == "quiet");
+        let names = held.and_then(held_names);
+        let mut row = json!({
             "id": e["id"], "at": at.as_ref().map_or(String::new(), |t| t.strftime("%H:%M").to_string()),
             "day": at.as_ref().map_or(String::new(), |t| t.strftime("%Y-%m-%d").to_string()),
             "title": told(title(e), by), "reason": reason, "by": by, "ok": ok(e), "agent": e["agent"], "action": e["action"],
@@ -278,10 +297,18 @@ pub fn list_rows_of(
             "check_until": hhmm(until), "measured": e["measured"], "problem": e["problem"], "sent": e["sent"], "undo": undo,
             "undo_until": undo_until, "undo_ended": ended(e, &entries, &undone, now),
             "team": e["team"],
-            // a held-notes row: who the notes are held for, the last name of its "from -> to" label
-            "held_for": e["pair"][2].as_str().and_then(|p| p.rsplit(" -> ").next()).filter(|_| action == "quiet"),
+            // a held-notes row: who sent them, who they are held for, and when they were delivered
+            "from": names.map(|n| n.0), "held_for": names.map(|n| n.1).or(held),
+            "held_until": held.map_or(Value::Null, |_| hhmm(delivered(e, &entries[i + 1..]))),
+            "count": e["count"],
             "kind": match action { "finished" | "merge" | "discard" => action, "menu" | "answer" => "answer", _ => "fix" },
-        }));
+        });
+        for k in ["from", "count"] {
+            if row[k].is_null() {
+                row.as_object_mut().unwrap().remove(k); // the app's type has them present or absent, never null
+            }
+        }
+        rows.push(row);
     }
     json!({"rows": rows})
 }
@@ -642,6 +669,59 @@ mod tests {
         std::fs::remove_dir(&in_the_way).unwrap();
         assert_eq!(undo(&id, &rt, Some(&log), None)["ok"], true, "it can be tried again");
         assert!(is_on());
+    }
+
+    /// A held message names both agents, and says when it was delivered: the first delivery between the same folders.
+    #[test]
+    fn a_held_message_names_both_agents_and_its_end() {
+        let tmp = Temp::new();
+        let log = tmp.0.join("actions.jsonl");
+        let held = |label: &str| {
+            json!({"id": "q", "at": "2026-12-21T11:00:00Z", "action": "quiet", "agent": label, "team": "t",
+                   "by": "auto", "pair": ["/w/reviewer", "/w/planner", label]})
+        };
+        let deliver = |at: &str, from: &str, to: &str| {
+            json!({"id": at, "at": at, "action": "deliver", "agent": "x", "team": "t", "by": "auto", "to_cwd": to,
+                   "from": {from: 1}})
+        };
+        let row = |entries: &[Value]| {
+            write(&log, entries);
+            let got = list_rows(Some("t"), "all", Some(&log), Some(ts("2026-12-21T15:00:00Z")));
+            let row = got["rows"].as_array().unwrap().iter().find(|r| r["id"] == "q").unwrap().clone();
+            assert_eq!((&row["from"], &row["held_for"]), (&json!("reviewer"), &json!("planner")), "{row}");
+            row["held_until"].clone()
+        };
+        let label = "reviewer to planner";
+        let before = deliver("2026-12-21T10:00:00Z", "/w/reviewer", "/w/planner");
+        let (first, later) = ("2026-12-21T12:58:00Z", "2026-12-21T13:30:00Z");
+        assert_eq!(row(&[before.clone(), held(label)]), Value::Null, "an earlier delivery is another hold's");
+        assert_eq!(row(&[held("reviewer -> planner")]), Value::Null, "one turned on in Settings");
+        assert_eq!(row(&[held(label), deliver(first, "/w/reviewer", "/w/tester")]), Value::Null, "another receiver");
+        assert_eq!(row(&[held(label), deliver(first, "/w/tester", "/w/planner")]), Value::Null, "another sender");
+        let to_planner = |at, from| deliver(at, from, "/w/planner");
+        let told = [held(label), to_planner(first, "/w/reviewer"), to_planner(later, "/w/reviewer")];
+        assert_eq!(row(&told), hhmm(Some(ts(first))));
+        assert_eq!(
+            row(&[held(label), to_planner(first, "/w/reviewer/src")]),
+            hhmm(Some(ts(first))),
+            "from a subfolder"
+        );
+        write(&log, &[before]);
+        let other = &list_rows(Some("t"), "all", Some(&log), Some(ts("2026-12-21T15:00:00Z")))["rows"][0];
+        assert!(other.get("held_until").is_none_or(Value::is_null) && other.get("from").is_none(), "{other}");
+        assert!(other.get("count").is_none(), "{other}");
+    }
+
+    /// A start's rows keep how many agents or rules they are about.
+    #[test]
+    fn a_start_row_keeps_its_count() {
+        let tmp = Temp::new();
+        let log = tmp.0.join("actions.jsonl");
+        write(
+            &log,
+            &[json!({"id": "s", "at": "2026-12-21T11:00:00Z", "action": "start_copies", "team": "t", "count": 2})],
+        );
+        assert_eq!(list_rows(Some("t"), "all", Some(&log), Some(ts("2026-12-21T12:00:00Z")))["rows"][0]["count"], 2);
     }
 
     /// "Waiting: 4 agents get your latest change at their next task": agents with a rule change still held.

@@ -80,7 +80,7 @@ fn a_waiting_agent_removed_from_the_team_never_starts_and_a_stopped_team_starts_
 
 /// A late agent is briefed like the ones that started with the team: the team's rules, and the task when it leads.
 #[test]
-fn a_waiting_lead_gets_the_team_rules_and_the_task_when_it_starts() {
+fn a_waiting_lead_keeps_its_task_in_to_do_and_gets_it_with_the_rules_when_it_starts() {
     let k = kit_with("", &[], &["claude", "codex"]);
     let sock = k.t.0.join("core.sock");
     let core = crate::testkit::FakeCore::start(&sock, answers(vec![]));
@@ -97,6 +97,7 @@ fn a_waiting_lead_gets_the_team_rules_and_the_task_when_it_starts() {
         (&json!("Ship the export"), &json!("lead")),
         "its task's card is its own"
     );
+    assert_eq!(card["status"], "todo", "a lead that waits keeps it in To do");
     for _ in 0..200 {
         if starter.records().iter().any(|r| r["team"] == "crew" && r["done"] == true) {
             break;

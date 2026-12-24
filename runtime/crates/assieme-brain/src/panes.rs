@@ -486,6 +486,7 @@ pub fn view(
             .filter(|s| ACTIONS.contains(&s["action"].as_str().unwrap_or("")))
             .partition(|s| modes[s["action"].as_str().unwrap_or("")] == "off");
     let (mut out, mut strip) = (vec![], vec![]);
+    let team: BTreeSet<&str> = rows.iter().map(role_of).collect();
     for r in &rows {
         let role = role_of(r);
         let address = r["address"].as_str().unwrap_or("");
@@ -544,11 +545,15 @@ pub fn view(
             "role": role, "agent": kind, "address": address, "state": state, "since_s": since(r, a, state, now),
             "detail": "", "live": state != EXITED, "fix": null, "command": null,
             "memory_full": a.is_some_and(|a| status::memory_limit(a).is_some_and(|l| a.context as f64 > l as f64 * memory_full)),
+            "memory_pct": a.and_then(memory_pct), // brain-only: what a compact row says
             // for fixes::check_outcomes only: Brain::map strips it, as a label can hold command arguments
             "refused": refusals,
             "turn_at": a.and_then(|a| a.turn_start).map(stamp), // brain-only too
             // brain-only: a teammate's message started the turn, not the person
             "turn_from_agent": a.and_then(|a| a.turn_by.as_deref()).is_some_and(|b| b != crate::model::HUMAN),
+            // brain-only: the teammate whose message started the turn that runs. Null once the log shows it ended: a
+            // hook can say "working" on the next one before the log has it
+            "turn_by": a.filter(|a| a.ended.is_none()).and_then(|a| a.turn_by.as_deref()).filter(|b| team.contains(b)),
             "session_id": a.map(status::session_id), // brain-only: which transcript the folder guess picked
             // it goes on working without progress: a fix that didn't help asks the person, and never pauses it
             "moving": state == STUCK && report.is_none() && a.is_some_and(|a| a.detail == status::NO_PROGRESS),
@@ -639,10 +644,7 @@ pub fn view(
             // no number keys on these: a stray digit must never allow one
             let permission = !ours.is_empty() || trust.is_some() || prompts::is_codex_approval(&menu);
             if !review {
-                // a reply goes before "Don't allow", which stands apart at the right
-                let reply = button(role, "reply", "Reply", None, "");
-                let at = buttons.iter().position(|b| b["kind"] == "deny").unwrap_or(buttons.len());
-                buttons.insert(at, reply);
+                buttons.push(button(role, "reply", "Reply", None, "")); // after the answers: allow, don't allow
             }
             let blocks = a.and_then(|a| holds.get(a.name.as_str())).map_or(0, Vec::len);
             p["detail"] = json!(if blocks > 0 {
@@ -809,6 +811,12 @@ pub fn view(
     }
     strip.sort_by_key(|x| NEEDS_YOU.iter().position(|u| x["state"] == *u));
     json!({"team": team_name, "panes": out, "strip": strip})
+}
+
+/// How full an agent's memory is, in percent; None when its limit isn't known.
+pub(crate) fn memory_pct(a: &Agent) -> Option<i64> {
+    let limit = status::memory_limit(a).filter(|_| a.context != 0)?;
+    Some((100.0 * a.context as f64 / limit as f64).round().min(100.0) as i64)
 }
 
 /// Carry out one button, only if it is still on the pane right now (the person may have answered in the terminal
@@ -1131,7 +1139,7 @@ mod trust_tests {
         assert!(command.starts_with("Bash command\nPrint the date\ndate -u\n"), "not the lines before it: {command}");
     }
 
-    /// 21 Dec: a permission card's No is "Don't allow", at the right after the reply; an agent's own question keeps its
+    /// 23 Dec: a permission card's No is "Don't allow", beside "Allow once"; an agent's own question keeps its
     /// words, and the choice it marked "(Recommended)" says so.
     #[test]
     fn a_permission_card_has_dont_allow_and_a_question_its_recommended_choice() {
@@ -1163,11 +1171,11 @@ mod trust_tests {
             [
                 ("Allow once", "menu"),
                 ("Always allow for this agent", "menu"),
-                ("Reply", "reply"),
-                ("Don't allow", "deny")
+                ("Don't allow", "deny"),
+                ("Reply", "reply")
             ]
         );
-        assert_eq!((&fix["ask"], &fix["buttons"][3]["send"]), (&json!("permission"), &json!("3")));
+        assert_eq!((&fix["ask"], &fix["buttons"][2]["send"]), (&json!("permission"), &json!("3")));
 
         let fix = ask("⏺ Where should the flag go?\n ❯ 1. Behind a flag (Recommended)\n   2. To main\n");
         let keys: Vec<(&str, bool)> = fix["buttons"]
@@ -1209,7 +1217,7 @@ mod trust_tests {
         assert_eq!(pane(own, "a question"), (asked, json!("question"), json!(false), Value::Null));
         for (menu, kind) in [(without, "a question"), (own, ""), (own, "a plan to approve")] {
             let (labels, ask, permission, _) = pane(menu, kind);
-            assert_eq!(labels, ["Allow once", "Reply", "Don't allow"], "{kind:?} {menu}");
+            assert_eq!(labels, ["Allow once", "Don't allow", "Reply"], "{kind:?} {menu}");
             assert_eq!((ask, permission), (json!("permission"), json!(true)), "{kind:?} {menu}");
         }
     }

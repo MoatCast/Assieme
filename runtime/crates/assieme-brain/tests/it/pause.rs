@@ -239,6 +239,34 @@ fn a_queued_pause_waits_through_a_turn_a_teammate_started() {
 }
 
 #[test]
+fn a_failed_nudge_says_what_still_fails() {
+    let s = scratch("card-nudge");
+    let _seen = listing_core(&s.dir.join("asm.sock"), json!([]));
+    let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
+    let log = s.dir.join("actions.jsonl");
+    let card = |reason: Reason, measured: Value| {
+        assert!(fixes::request_pause("shop", "dev", "w1", None, reason, "", &measured, t0(), Some(&log)));
+        fixes::press_pending(&view("idle", true, &[]), &rt, t0(), Some(&log));
+        let card = fixes::pane_fix("shop", "dev", t0()).unwrap();
+        fixes::resume("shop", "dev", &rt, Some(&log), Some(t0()), "you");
+        card
+    };
+    let then = "Resume lets dev try again. Assieme keeps watching.";
+    let failing = "test_retry_backoff still fails (assert 3 == 4)";
+    let c = card(Reason::Nudge, json!({"what": failing, "minutes": 12, "tokens": 40_000}));
+    assert_eq!(c["why"], failing);
+    assert_eq!(c["detail"], format!("Before the fix: {failing}. 40K tokens used on it. {then}"));
+    let c = card(Reason::Nudge, json!({"what": "", "minutes": 12, "tokens": null}));
+    assert!(c.get("why").is_none(), "{c}");
+    assert_eq!(c["detail"], format!("Before the fix: no progress for 12 min. {then}"));
+    // the ladder's own nudge measures its pattern only
+    let c = card(Reason::Nudge, json!({"pattern": "repeat_same"}));
+    assert_eq!((c.get("why"), &c["detail"]), (None, &json!(then)));
+    let c = card(Reason::HighTokens, json!({"what": "x"}));
+    assert!(c.get("why").is_none(), "no fix was tried: {c}");
+}
+
+#[test]
 fn the_card_names_its_rule_and_measurement() {
     let s = scratch("card-measure");
     let _seen = listing_core(&s.dir.join("asm.sock"), json!([]));

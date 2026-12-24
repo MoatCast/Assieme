@@ -454,7 +454,10 @@ fn budget_pauses(pane_list: &mut [Value], nodes: &mut [Value], bud: &mut Value) 
             // 21 Dec: keeping the pause is the recommended answer; it changes nothing until midnight
             let mut keep = panes::button(&role, "keep", text(&ask, "keep"), ask["scope"].as_str(), "");
             keep["recommended"] = json!(true);
-            let mut f = panes::fix(&role, vec![keep, b], text(&ask, "text"), None);
+            let mut f = panes::fix(&role, vec![b, keep], text(&ask, "text"), None);
+            if ask["limit"].is_i64() {
+                f["limit"] = ask["limit"].clone();
+            }
             f["ask"] = json!("assieme");
             f["budget"] = ask["scope"].clone();
             f["who"] = ask["who"].clone();
@@ -557,8 +560,26 @@ pub(super) fn headline(pane_list: &[Value], map_groups: &Option<Vec<Value>>, bud
     (title, sub)
 }
 
+/// An agent that asks names the Board card that waits for the person: its own, or one it made that nobody has yet.
+fn name_waiting_cards(pane_list: &mut [Value], cards: &[Value]) {
+    for p in pane_list.iter_mut().filter(|p| p["state"] == panes::ASKING) {
+        let whose = |c: &Value| if util::is_set(&c["role"]) { c["role"] == p["role"] } else { c["by"] == p["role"] };
+        let card = cards.iter().find(|c| c["status"] != "done" && c["needs_you"] == true && whose(c));
+        if let Some(title) = card.map(|c| c["title"].clone()) {
+            p["holds"] = title;
+        }
+    }
+}
+
+/// The Board's tasks as the team's header counts them, without the team's own first card; None when it has no others.
+fn task_counts(cards: &[Value]) -> Option<Value> {
+    let others: Vec<&Value> = cards.iter().filter(|c| c["own"] != true).collect();
+    let count = |status: &str| others.iter().filter(|c| c["status"] == status).count();
+    (!others.is_empty()).then(|| json!({"done": count("done"), "review": count("review"), "total": others.len()}))
+}
+
 /// How the team's run stands, and the Activity rows of what was done for the person.
-fn run_summary(team_name: &str, rows: &[Value], now: Timestamp) -> (Value, Vec<Value>) {
+fn run_summary(team_name: &str, rows: &[Value], cards: &[Value], now: Timestamp) -> (Value, Vec<Value>) {
     let today_date = local(now).strftime("%Y-%m-%d").to_string();
     let all = per_view("activity", || Rc::new(objects(&activity::list_rows(None, "all", None, Some(now)), "rows")));
     let every: Vec<Value> = all.iter().filter(|r| activity::is_of(r, team_name)).cloned().collect();
@@ -570,8 +591,7 @@ fn run_summary(team_name: &str, rows: &[Value], now: Timestamp) -> (Value, Vec<V
     let stopped = !rows.iter().any(|r| r["state"] == "live");
     let today_ms = local(now).start_of_day().map_or(0, |d| d.timestamp().as_millisecond());
     let last = last_row(&every, rows, stopped, today_ms);
-    let mut open_tasks = objects(&tasks::board(team_name), "cards");
-    open_tasks.retain(|c| c["status"] != "done");
+    let open_tasks: Vec<&Value> = cards.iter().filter(|c| c["status"] != "done").collect();
     let run = json!({
         "stopped": stopped, "fixes_today": fixes_today,
         "last_at": last.map_or(Value::Null, |r| r["at"].clone()),
@@ -642,7 +662,9 @@ pub(super) fn build(
     limit_pauses(&mut pane_list, &mut nodes, &mut strip, plan_limits, now);
     ask_first(team_name, &mut pane_list, &tips, st, now);
     let (title, sub) = headline(&pane_list, &map_groups, &bud);
-    let (run, done) = run_summary(team_name, rows, now);
+    let cards = objects(&tasks::board(team_name), "cards");
+    name_waiting_cards(&mut pane_list, &cards);
+    let (run, done) = run_summary(team_name, rows, &cards, now);
     let shares: Map<String, Value> = if total == 0 {
         Map::new()
     } else {
@@ -663,6 +685,9 @@ pub(super) fn build(
         // brain-only (Brain::map strips it): the sessions with a tool call still open, for a pause's tool boundary
         "open_calls": agents.iter().filter(|a| !a.pending.is_empty()).map(status::session_id).collect::<Vec<_>>(),
     });
+    if let Some(counts) = task_counts(&cards) {
+        out["tasks"] = counts;
+    }
     if found {
         out["run_by_assieme"] = json!(st["run_found"][team_name] == true);
     }
@@ -679,6 +704,30 @@ pub(super) fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_limit_pause_offers_more_first() {
+        let pause = |scope: &str, label: &str, keep: &str, limit: Value| {
+            let mut bud = json!({"asks": [{"scope": scope, "who": "dev", "roles": ["dev"], "text": "t", "detail": "d",
+                                           "label": label, "keep": keep, "add": 1, "limit": limit}]});
+            let mut panes = [json!({"role": "dev", "state": panes::IDLE})];
+            budget_pauses(&mut panes, &mut [json!({})], &mut bud);
+            let fix = panes[0]["fix"].take();
+            let labels: Vec<String> = objects(&fix, "buttons").iter().map(|b| text(b, "label").to_string()).collect();
+            assert_eq!(bud["asks"][0]["buttons"], fix["buttons"]);
+            (labels.join(", "), fix.get("limit").cloned())
+        };
+        let (one, team) = ("Keep it paused until midnight", "Keep paused");
+        assert_eq!(
+            pause("dev", "Allow 1M more", one, json!(3_000_000)),
+            (format!("Allow 1M more, {one}"), Some(json!(3_000_000)))
+        );
+        assert_eq!(
+            pause("*", "Allow 2M more", team, json!(10_000_000)),
+            (format!("Allow 2M more, {team}"), Some(json!(10_000_000)))
+        );
+        assert_eq!(pause("dev", "Carry on", one, Value::Null).1, None, "its limit no longer applies");
+    }
 
     #[test]
     fn a_limit_that_resets_another_day_names_the_day() {
@@ -702,9 +751,10 @@ mod tests {
         }
         VIEW_MEMO.with(|s| *s.borrow_mut() = Some(ViewMemo::new()));
         let _end = ViewMemoGuard;
-        let last = |team: &str| run_summary(team, &[], now).0["last_at"].clone();
-        let agents =
-            |team: &str| run_summary(team, &[], now).1.iter().map(|r| text(r, "agent").to_string()).collect::<Vec<_>>();
+        let last = |team: &str| run_summary(team, &[], &[], now).0["last_at"].clone();
+        let agents = |team: &str| {
+            run_summary(team, &[], &[], now).1.iter().map(|r| text(r, "agent").to_string()).collect::<Vec<_>>()
+        };
         assert_eq!(agents("one"), ["one"]);
         assert!(last("none").is_string(), "a change to a setting is every team's");
         std::fs::remove_file(live::log_path()).unwrap();

@@ -96,6 +96,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
             let mut out = serve::snapshot(&claude, &codex, now, &rt, starter.records())?;
             out["draft"] = json!(tools.draft_next());
             out["scheduled_teams"] = json!(sched.run_teams());
+            out["failed_schedules"] = json!(schedule::Scheduler::failed_unseen());
             out["cut_off"] = json!(starter.cut_off());
             Ok(out)
         }
@@ -148,11 +149,9 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
             crate::findings::fresh(&team_name); // and its findings
             if !p.task.trim().is_empty() {
                 // its task as the first card, for its lead to move (start added one; the fresh board dropped it)
-                let lead = roles
-                    .iter()
-                    .find(|r| r["parent"].as_str().is_none_or(str::is_empty))
-                    .and_then(|r| r["name"].as_str());
-                let _ = tasks::add_once(&team_name, p.task.trim(), lead);
+                let lead = roles.iter().find(|r| r["parent"].as_str().is_none_or(str::is_empty));
+                let starts = lead.is_some_and(|r| !r["wait_for"].is_object());
+                let _ = tasks::add_once(&team_name, p.task.trim(), lead.and_then(|r| r["name"].as_str()), starts);
             }
             if let Some(o) = &p.origin {
                 let origin = json!({"tool": o.tool, "label": o.label});
@@ -230,7 +229,19 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     ));
     table.extend(teammap::Brain::handlers(brain.clone()));
     let note_reviews = reviews.clone();
-    table.extend(review::Review::handlers(reviews));
+    let counts = brain.clone();
+    table.extend(review::Review::handlers(reviews).into_iter().map(|(name, h)| {
+        if name != "review.waiting" {
+            return (name, h);
+        }
+        let counts = counts.clone();
+        let noted: Handler = Box::new(move |p, c| {
+            let got = h(p, c)?;
+            counts.note_to_review(got.as_array().map_or(&[], Vec::as_slice)); // `teams.list` counts from it
+            Ok(got)
+        });
+        (name, noted)
+    }));
     table.extend(crate::reviewer::sources::handlers(Arc::new(crate::reviewer::sources::Reviewer {
         reviews: note_reviews,
     })));
