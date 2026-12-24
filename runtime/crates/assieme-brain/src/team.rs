@@ -581,7 +581,7 @@ fn watch(dir: PathBuf, k: String) {
 /// Every 2 s at first; an agent not ready after 10 minutes is looked at every 30 s, and given up after a day, but
 /// never while a person's unsent text is what it waits for (`draft`). A typed brief stays recorded until its label is
 /// set or its terminal ends: after a day, every 5 minutes.
-fn poll_every(waited_ms: i64, sent: bool, draft: bool) -> Option<Duration> {
+pub(crate) fn poll_every(waited_ms: i64, sent: bool, draft: bool) -> Option<Duration> {
     if waited_ms < 600_000 {
         Some(Duration::from_secs(2))
     } else if waited_ms < 86_400_000 || draft {

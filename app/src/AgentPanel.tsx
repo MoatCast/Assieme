@@ -77,15 +77,21 @@ function OutsideCard({ pane, onChanged, onNotice }: { pane: Pane; onChanged: () 
   const [state, setState] = useState<"idle" | "busy" | "done">("idle");
   const [error, setError] = useState("");
   const [now, setNow] = useState<Awaited<ReturnType<typeof agentBringIn>> | null>(null);
-  const keptText = (name: string) => <><code>{name}</code> runs in Assieme. Its old session couldn’t be identified and may still run; close it yourself</>;
-  const kept = now?.old === "kept" && keptText(now.role);
+  /** What the old session still does: null once it has stopped. `kept` is left to the person; the others end by themselves. */
+  const oldText = ({ old, role }: NonNullable<typeof now>) => (old === "kept" ? <><code>{role}</code> runs in Assieme. Its old session couldn’t be identified and may still run; close it yourself</>
+    : old === "starting" ? <><code>{role}</code> is still starting. Its Terminal session stops once it runs</>
+    : old === "asks" ? <><code>{role}</code> has a question for you first. Its Terminal session stops once you answer</> : null);
   const refused = <>Assieme couldn’t start its <code>{pane.role}</code>; the Terminal session still runs.</>;
   // The card goes once the new agent takes this row, also before the service has answered: what is left for the person to
   // do stays in a notice.
-  const tell = (state: "note" | "failed", text: ReactNode) => onNotice?.(<Notice state={state} ms={0} onDone={() => onNotice(null)}>{text}</Notice>);
+  const tell = (state: "note" | "failed" | "needs", text: ReactNode, ms?: number) => onNotice?.(<Notice state={state} ms={ms} onDone={() => onNotice(null)}>{text}</Notice>);
+  const tellOld = (got: typeof now) => {
+    const text = got && oldText(got);
+    if (text) tell(got.old === "asks" ? "needs" : "note", text, got.old === "kept" ? 0 : undefined);
+  };
   const gone = useRef(false);
   const left = useRef(() => {});
-  left.current = () => { if (kept) tell("note", kept); };
+  left.current = () => tellOld(now);
   useEffect(() => {
     gone.current = false;
     if (bringing.has(pane.role)) void bring(); // the person came back to it
@@ -99,12 +105,12 @@ function OutsideCard({ pane, onChanged, onNotice }: { pane: Pane; onChanged: () 
       const call = bringing.get(name) ?? agentBringIn(name).finally(() => bringing.delete(name));
       bringing.set(name, call);
       const got = await call;
-      if (gone.current && got.old === "kept") tell("note", keptText(got.role));
+      if (gone.current) tellOld(got);
       setNow(got);
       setState("done");
       onChanged();
     } catch (e) {
-      if (gone.current) tell("failed", <>{refused} {errorText(e)}</>);
+      if (gone.current) tell("failed", <>{refused} {errorText(e)}</>, 0);
       setState("idle");
       setError(errorText(e));
     }
@@ -124,7 +130,7 @@ function OutsideCard({ pane, onChanged, onNotice }: { pane: Pane; onChanged: () 
           stops once the new <code>{pane.role}</code> runs.</p>
         <CheckRow state="running">Starting <code>{pane.role}</code> in Assieme…</CheckRow>
       </>}
-      {state === "done" && now && (kept ? <CheckRow state="note">{kept}</CheckRow>
+      {state === "done" && now && (oldText(now) ? <CheckRow state={now.old === "starting" ? "running" : now.old === "asks" ? "warn" : "note"}>{oldText(now)}</CheckRow>
         : <CheckRow state="done"><code>{now.role}</code> runs in Assieme{now.old ? ", and its Terminal session has stopped" : ". Assieme can now answer and fix it"}</CheckRow>)}
       {error && <CheckRow state="failed" detail={error}>{refused} <TextAction onClick={() => void bring()}>Try again</TextAction></CheckRow>}
     </div>

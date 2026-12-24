@@ -145,9 +145,10 @@ export async function teamsByMachine(): Promise<{ machines: MachineTeams[] }> {
 }
 export const runFound = (team: string, on: boolean) => call<{ ok: boolean }>("team.run_found", { team, on });
 /** Bring an agent started outside Assieme in: a new agent in its own copy, same task, conversation and unsaved edits. Its old
- *  session stops once the new agent runs; `old` says whether it did, and is absent from an older service. */
+ *  session stops once the new agent runs; `old` says whether it did, or stops later: the new agent is still `starting`, or
+ *  `asks` something first. It is absent from an older service. */
 export const agentBringIn = (name: string) =>
-  call<{ team: string; role: string; old?: "stopped" | "kept" }>("agent.bring_in", { name, stop_old: true }, 180);
+  call<{ team: string; role: string; old?: "stopped" | "starting" | "asks" | "kept" }>("agent.bring_in", { name, stop_old: true }, 180);
 /** "Bring notes into Assieme?" (B3): every agent of a team found on this Mac starts again in Assieme, each in its own
  *  copy with the team rules, and each old session stops once its new agent runs. */
 export const teamBringIn = (team: string) =>
@@ -768,7 +769,7 @@ export type ReviewData = {
 export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_tell"; tests: string[]; failing: number;
   covers?: boolean; others?: number | null };
 /** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any. */
-export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number; tip?: string; at?: number;
+export type ReviewWaiting = { machine?: string; team: string; project: string; role: string; branch: string; ahead: number; tip?: string; at?: number;
   files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null } | null };
 /** `undo_until` (B1): ISO, "You can undo it until tomorrow, 14:32." `committed`: the person's own edits the merge
  *  committed first; Undo reverses both. */

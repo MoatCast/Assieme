@@ -514,6 +514,8 @@ test("a refused Bring back says why and can be tried again", async () => {
 
 test.each([
   ["stopped", "Done: builder-2 runs in Assieme, and its Terminal session has stopped"],
+  ["starting", "In progress: builder-2 is still starting. Its Terminal session stops once it runs"],
+  ["asks", "Needs you: builder-2 has a question for you first. Its Terminal session stops once you answer"],
   ["kept", "Note: builder-2 runs in Assieme. Its old session couldn’t be identified and may still run; close it yourself"],
   [undefined, "Done: builder-2 runs in Assieme. Assieme can now answer and fix it"], // an older service doesn't say
 ] as const)("bringing an outside agent in: its old session %s", async (old, said) => {
@@ -531,8 +533,12 @@ test.each([
   expect(props.onChanged).toHaveBeenCalled();
   expect(onNotice).not.toHaveBeenCalled();
   unmount(); // the new agent takes its row: only what is left to do is said on
-  expect(onNotice).toHaveBeenCalledTimes(old === "kept" ? 1 : 0);
-  if (old === "kept") expect(render(onNotice.mock.calls[0][0]).container.textContent).toContain("may still run; close it yourself");
+  const left = old && old !== "stopped";
+  expect(onNotice).toHaveBeenCalledTimes(left ? 1 : 0);
+  if (!left) return;
+  const notice = onNotice.mock.calls[0][0];
+  expect(notice.props.ms).toBe(old === "kept" ? 0 : undefined); // only what the person has to do stays
+  expect(render(notice).container.textContent).toContain(said.replace(/^[^:]+: /, ""));
 });
 
 test("an outside agent that can't be brought in says why, and Try again asks again", async () => {
@@ -1003,7 +1009,7 @@ test("an unsent reply and an unsent hint are there again after another agent was
   expect(screen.getByRole("button", { name: "Give it a hint" })).toBeInTheDocument();
 });
 
-test.each(["kept", "refused"])("an outside agent whose card has gone before the answer: the notice still says it (%s)", async (how) => {
+test.each(["kept", "asks", "refused"])("an outside agent whose card has gone before the answer: the notice still says it (%s)", async (how) => {
   let end = { ok: (_: object) => {}, no: (_: Error) => {} };
   b.agentBringIn.mockReturnValue(new Promise((ok, no) => { end = { ok, no }; }));
   const onNotice = vi.fn();
@@ -1011,10 +1017,11 @@ test.each(["kept", "refused"])("an outside agent whose card has gone before the 
   fireEvent.click(screen.getByRole("button", { name: "Bring it into Assieme" }));
   unmount();
   expect(onNotice).not.toHaveBeenCalled();
-  await act(async () => (how === "kept" ? end.ok({ team: "shop", role: "builder-2", old: "kept" }) : end.no(new Error("builder didn't start."))));
+  await act(async () => (how !== "refused" ? end.ok({ team: "shop", role: "builder-2", old: how }) : end.no(new Error("builder didn't start."))));
   expect(onNotice).toHaveBeenCalledTimes(1);
   expect(render(onNotice.mock.calls[0][0]).container.textContent).toContain(how === "kept"
     ? "builder-2 runs in Assieme. Its old session couldn’t be identified and may still run; close it yourself"
+    : how === "asks" ? "builder-2 has a question for you first. Its Terminal session stops once you answer"
     : "Assieme couldn’t start its builder; the Terminal session still runs. builder didn't start.");
 });
 

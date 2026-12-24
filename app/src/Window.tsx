@@ -1,7 +1,7 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { asked, type Answer } from "./answers";
-import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamBringBack, teamStartAgain, type CutOffTeam, type DiscardResult, type MergeResult, type RecentTeam, type Starting, type TaskDraft, type TeamMap } from "./bridge";
+import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamBringBack, teamStartAgain, type CutOffTeam, type DiscardResult, type MergeResult, type RecentTeam, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import { useDelivery } from "./MessageWaiting";
 import WindowPanel, { ReadyToReview } from "./WindowPanel";
 import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
@@ -84,7 +84,7 @@ function useWindowSize() {
 }
 
 export default function Window({ team, opening = null, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded, undone,
-  onOpenFixes = () => {}, onSettings = () => {}, onHelp = () => {}, onAddAgent, onStopTeam, onTeamBrief, onFolders, onAddTasks, onOtherApps, cutOff = [], onCutOffStarted = () => {} }: {
+  onOpenFixes = () => {}, onSettings = () => {}, onHelp = () => {}, onAddAgent, onStopTeam, onTeamBrief, onFolders, onWaiting, onAddTasks, onOtherApps, cutOff = [], onCutOffStarted = () => {} }: {
   team: string | null;
   /** Without a team: the one just started, until the service says what runs. */
   opening?: string | null;
@@ -122,8 +122,11 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   onTeamBrief?: () => void;
   /** The team menu, where folders are made. */
   onFolders?: () => void;
+  /** Every team's work to review, for the team menu. */
+  onWaiting?: (waiting: ReviewWaiting[]) => void;
 }) {
   const { map, answeredAt, waiting, offline, error, refresh } = useTeamMap(team, pollMs);
+  useEffect(() => onWaiting?.(waiting), [waiting]); // eslint-disable-line react-hooks/exhaustive-deps -- once an answer
   const { width, height } = useWindowSize();
   const narrow = width < NARROW_BELOW || undefined;
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());

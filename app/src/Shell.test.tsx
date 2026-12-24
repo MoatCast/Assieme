@@ -19,14 +19,15 @@ vi.mock("./FirstRun", async () => {
   };
 });
 vi.mock("./Window", () => ({
-  default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onAddTasks, onOtherApps, onHelp, onMerged, onDiscarded }: {
-    team: string | null; opening: string | null; cutOff: { team: string }[]; onCutOffStarted: (t: string) => void; open: { role: string | null; view: string | null } | null; boardKey: number;
+  default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onAddTasks, onOtherApps, onHelp, onMerged, onDiscarded, onWaiting }: {
+    onWaiting: (w: object[]) => void; team: string | null; opening: string | null; cutOff: { team: string }[]; onCutOffStarted: (t: string) => void; open: { role: string | null; view: string | null } | null; boardKey: number;
     onNewTeam: () => void; onNewTask: () => void; onAddTasks: (d: object[]) => void; onOtherApps: () => void; onHelp?: () => void; onMerged: (m: object, of: string) => void; onDiscarded: (t: string, r: object | undefined, of: string) => void;
   }) => (
     <div>
       <span>window for {team ?? "none"}</span>{opening && <span>opening {opening}</span>}<span>read {boardKey}</span>{open?.role && <span>selected {open.role}</span>}
       {cutOff.map((t) => <button type="button" key={t.team} onClick={() => onCutOffStarted(t.team)}>offer for {t.team}</button>)}
       <span data-testid="open-view">{open?.view ?? ""}</span>
+      <button type="button" onClick={() => onWaiting([["payments-api", "tester"], ["alpha", "a"], ["payments-api", "builder"], ["beta", "b"], ["ml-pipeline", "x", "gpu-box"]].map(([team, role, machine]) => ({ team, role, machine })))}>read work to review</button>
       <button type="button" onClick={onNewTeam}>empty new team</button>
       <button type="button" onClick={onNewTask}>board new task</button>
       <button type="button" onClick={onOtherApps}>other apps</button>
@@ -475,6 +476,58 @@ test("the dot: another team has changes to review, said in words; news takes its
   pick("docs-site"); // alpha has changes of its own
   act(() => snap.report!(SNAP([row("alpha", "a"), row("docs-site", "b"), row("infra", "c")])));
   expect(dot()?.getAttribute("title")).toBe("alpha has 4 changes to review");
+});
+
+test("a stopped team's changes to review: in the menu while another team runs, and its first review opens over that team", async () => {
+  snap.current = SNAP([row("alpha", "a"), row("beta", "b")]);
+  render(<Shell />);
+  await flush();
+  pick("alpha");
+  fireEvent.click(switcher());
+  expect(screen.queryByRole("group", { name: "Stopped" })).toBeNull(); // no heading without a team under it
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  fireEvent.click(screen.getByText("read work to review"));
+  expect(switcher().getAttribute("aria-label")).toBe("Team: alpha, payments-api, stopped, has 2 changes to review");
+  expect(switcher().querySelector(".dot")).not.toBeNull();
+  fireEvent.click(switcher());
+  const item = within(screen.getByRole("group", { name: "Stopped" })).getAllByRole("menuitem"); // the teams that run are not in it
+  expect(item.map((x) => x.textContent)).toEqual(["payments-api2 changes to review"]);
+  leave.hold = true; // unsaved details ask first
+  onTestFinished(() => { leave.hold = false; });
+  fireEvent.click(item[0]);
+  expect(leave.to).toEqual({ team: "payments-api", role: "tester", review: true });
+  expect(screen.getByTestId("open-view").textContent).toBe("");
+  act(() => leave.held!());
+  expect(screen.getByText("window for alpha")).toBeInTheDocument();
+  expect(screen.getByText("selected tester")).toBeInTheDocument();
+  expect(screen.getByTestId("open-view").textContent).toBe("review");
+  // it starts again: its row comes back among the teams that run
+  act(() => snap.report!(SNAP([row("alpha", "a"), row("beta", "b")], { starting: [{ team: "payments-api", project: "/p", done: false, error: null, roles: [] }] as never })));
+  fireEvent.click(switcher());
+  expect(screen.queryByRole("group", { name: "Stopped" })).toBeNull();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  // cut off by a restart: it is offered back first, and not named twice
+  act(() => snap.report!(SNAP([row("alpha", "a"), row("beta", "b")], { cut_off: [{ team: "payments-api", cause: "mac_restart", live: 0, agents: [] }] })));
+  fireEvent.click(switcher());
+  expect(screen.queryByRole("group", { name: "Stopped" })).toBeNull();
+});
+
+test("a team that stopped while it is shown, and a window without a team, show no Stopped group: their page lists the work", async () => {
+  snap.current = SNAP([row("payments-api", "a"), row("alpha", "a"), row("beta", "b")]);
+  render(<Shell />);
+  await flush();
+  pick("payments-api");
+  fireEvent.click(screen.getByText("read work to review"));
+  act(() => snap.report!(SNAP([{ ...row("payments-api", "a"), state: "exited" }, row("alpha", "a"), row("beta", "b")])));
+  expect(screen.getByText("window for payments-api")).toBeInTheDocument();
+  fireEvent.click(switcher());
+  expect(screen.queryByRole("group", { name: "Stopped" })).toBeNull();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  act(() => snap.report!(SNAP([])));
+  expect(screen.getByText("window for none")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "No team running" }));
+  expect(screen.getByRole("menuitem", { name: /New team/ })).toBeInTheDocument();
+  expect(screen.queryByRole("group", { name: "Stopped" })).toBeNull();
 });
 
 test("only a team on another machine names its machine", async () => {

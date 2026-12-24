@@ -654,6 +654,19 @@ test("a stopped team lists its own work waiting in the agents' copies, with Revi
   expect(screen.getByTestId("panel-review").textContent).toContain("review of builder");
 });
 
+test("a stopped team's review, chosen in the team menu, opens over the team shown, which stays", async () => {
+  b.reviewWaiting.mockResolvedValue([{ team: "other", role: "writer", ahead: 2 }]);
+  const { rerender, props } = await show(QUIET);
+  const onWaiting = vi.fn();
+  rerender(<Window {...props} onWaiting={onWaiting} pollMs={100001} />);
+  await flush();
+  expect(onWaiting).toHaveBeenLastCalledWith([{ team: "other", role: "writer", ahead: 2 }]);
+  rerender(<Window {...props} open={{ team: "other", role: "writer", view: "review", nonce: 1 }} pollMs={100001} />);
+  await flush();
+  expect(screen.getByTestId("panel-review").textContent).toContain("review of writer");
+  expect(screen.getByRole("button", { name: /builder-1, working/ })).toBeInTheDocument();
+});
+
 test("an unreachable machine keeps the rows, hollow, and says when it went", async () => {
   const away = { name: "Mac mini", target: "mini", state: "unreachable" as const, since_ms: new Date(2026, 10, 20, 14, 2).getTime() };
   await show(MAP({ unreachable: away, panes: [pane("a"), pane("b", { state: "idle" })] }));

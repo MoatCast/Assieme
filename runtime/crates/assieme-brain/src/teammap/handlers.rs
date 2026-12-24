@@ -169,7 +169,6 @@ impl Brain {
             }),
         );
         add("agent.hint", Box::new(|b, p| b.hint(arg(p, "team")?, arg(p, "role")?, arg(p, "text")?)));
-        add("agent.bring_in", Box::new(|b, p| b.bring_in(arg(p, "name")?, p["stop_old"] == true)));
         add("team.timeline", Box::new(|b, p| b.timeline(arg(p, "team")?)));
         add("held.send_now", Box::new(|b, p| b.send_held(arg(p, "team")?, arg(p, "role")?)));
         add(
@@ -201,6 +200,11 @@ impl Brain {
         out.push((
             "agent.signin",
             Box::new(move |p: Value, _: &crate::server::Call| b.signin(arg(&p, "team")?, arg(&p, "role")?)),
+        ));
+        let b = this.clone();
+        out.push((
+            "agent.bring_in",
+            Box::new(move |p: Value, _: &crate::server::Call| b.bring_in(arg(&p, "name")?, p["stop_old"] == true)),
         ));
         let b = this.clone();
         out.push((

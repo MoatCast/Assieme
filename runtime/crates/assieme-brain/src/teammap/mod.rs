@@ -129,8 +129,68 @@ struct Olds {
     roles: Vec<String>,
     /// (kind, folder)
     from: Vec<(String, String)>,
+    /// Their processes as the bring-in found them: only these may be stopped, as hours later another session of the
+    /// person's, or an agent of Assieme's, can be the only one in the folder.
+    pids: BTreeSet<i32>,
+    /// Their conversations' logs, each with its size when the new agent's copy was made; a Codex one has no copy.
+    logs: Vec<(PathBuf, Option<u64>)>,
     saved: Saved,
 }
+
+/// Bring-ins whose old sessions stop later, by the old conversation's log, with the answer they gave: asked for again, no
+/// second agent takes the conversation, and its copy isn't written over.
+static BRINGING: Mutex<BTreeMap<PathBuf, Value>> = Mutex::new(BTreeMap::new());
+
+/// An agent's log and its size now, for `Olds::logs`.
+fn log_now(a: &status::Agent) -> (PathBuf, Option<u64>) {
+    let size = || std::fs::metadata(&a.path).map_or(0, |m| m.len());
+    (a.path.clone(), (kind_of(a) == "claude").then(size))
+}
+
+/// Ends its entries however the watch ends.
+struct Brought(Vec<PathBuf>);
+
+impl Drop for Brought {
+    fn drop(&mut self) {
+        let mut all = lock(&BRINGING);
+        self.0.iter().for_each(|log| drop(all.remove(log)));
+    }
+}
+
+/// Whether a terminal's agent went on with an earlier conversation, as its command says.
+fn resumed(row: &Value) -> bool {
+    let argv = row["argv"].as_array().into_iter().flatten();
+    argv.filter_map(Value::as_str).any(|a| ["--resume", "--continue", "resume"].contains(&a))
+}
+
+impl Olds {
+    fn row(&self, action: &str, title: &str, why: &str) {
+        live::record(live::Record {
+            action,
+            agent: &self.group,
+            reason: why,
+            team: Some(&self.team),
+            by: "assieme",
+            extra: json!({"title": title}).as_object().cloned().unwrap_or_default(),
+            ..Default::default()
+        });
+    }
+
+    fn kept(&self, which: &str, why: &str) {
+        self.row("bring_in_kept", &format!("Kept {which} of {} running", self.group), why);
+    }
+
+    fn agents(&self) -> &'static str {
+        if self.from.len() == 1 { "the old agent" } else { "the old agents" }
+    }
+
+    fn names(&self) -> Vec<&str> {
+        self.roles.iter().map(String::as_str).collect()
+    }
+}
+
+/// How long a new agent may be away, as while its core starts again, before its old one is left running for good.
+const NEW_AGENT_GONE: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 2 } else { 60 });
 
 /// A folder whose unsaved files are on `assieme/start`.
 struct Saved {
@@ -850,14 +910,20 @@ impl Brain {
 
     /// Bring an agent started outside Assieme in: a new agent in its own copy that picks up the same conversation.
     /// Its folder's unsaved edits come along. `stop_old`: the outside session stops once the new agent runs, which this
-    /// waits for; it says whether it did. Otherwise it is left running.
-    pub fn bring_in(&self, name: &str, stop_old: bool) -> Result<Value, BrainError> {
+    /// waits for. `old` says how that went: `stopped`; `starting` or `asks`, when it stops later; or `kept`.
+    pub fn bring_in(self: &Arc<Self>, name: &str, stop_old: bool) -> Result<Value, BrainError> {
         let (_, groups) = self.found(status::now_utc());
         let Some((group, a)) = groups.iter().find_map(|(g, xs)| xs.iter().find(|a| a.name == name).map(|a| (g, a)))
         else {
             return Err(BrainError::new(format!("{name} isn't running outside Assieme any more.")));
         };
+        if let Some(answer) = lock(&BRINGING).get(&a.path) {
+            return Ok(answer.clone());
+        }
         let top = Self::project_of_agent(a)?;
+        let from = vec![(kind_of(a).to_string(), real(a.cwd.as_deref()).unwrap_or_default())];
+        let pids = old_agents(&crate::bringover::running_agents(), &from).0.into_iter().collect();
+        let logs = vec![log_now(a)];
         let saved = Saved::save(&top)?;
         // a running team of that name joins only when it works in the same project: elsewhere `--resume` wouldn't
         // find the conversation copied for this project's copy
@@ -883,13 +949,13 @@ impl Brain {
             )?
         };
         let team = got["team"].as_str().unwrap_or(group).to_string();
-        let mut stopped = false;
+        let mut old = "kept";
         if stop_old {
-            let from = vec![(kind_of(a).to_string(), real(a.cwd.as_deref()).unwrap_or_default())];
-            let olds = Olds { team: team.clone(), group: group.clone(), roles: vec![role_name.clone()], from, saved };
-            stopped = self.stop_old_after_start(&olds)?;
+            let roles = vec![role_name.clone()];
+            let olds = Olds { team: team.clone(), group: group.clone(), roles, from, pids, logs, saved };
+            old = self.stop_old_after_start(olds)?;
         }
-        Ok(json!({"team": team, "role": role_name, "old": if stopped { "stopped" } else { "kept" }}))
+        Ok(json!({"team": team, "role": role_name, "old": old}))
     }
 
     /// The git project an agent started outside Assieme works in; only Claude Code and Codex conversations go on.
@@ -937,6 +1003,9 @@ impl Brain {
         let Some((_, agents)) = groups.into_iter().find(|(g, _)| g == group) else {
             return Err(BrainError::new(format!("{group} isn't running outside Assieme any more.")));
         };
+        if agents.iter().any(|a| lock(&BRINGING).contains_key(&a.path)) {
+            return Err(BrainError::new(format!("{group} is already being brought into Assieme.")));
+        }
         let mut picked: Vec<(&status::Agent, String)> = vec![];
         for a in &agents {
             picked.push((a, Self::project_of_agent(a)?));
@@ -949,6 +1018,10 @@ impl Brain {
                 "{group}'s agents work in different projects. Bring them in one at a time."
             )));
         }
+        let from: Vec<(String, String)> =
+            agents.iter().filter_map(|a| Some((kind_of(a).to_string(), real(a.cwd.as_deref())?))).collect();
+        let pids = old_agents(&crate::bringover::running_agents(), &from).0.into_iter().collect();
+        let logs = agents.iter().map(log_now).collect();
         let saved = Saved::save(&top)?;
         let mut taken = BTreeSet::new();
         let roles: Vec<Value> = picked
@@ -969,45 +1042,102 @@ impl Brain {
         let got = self.starter.start(&top, "", &newteam::one_lead(&roles), &json!({}), name, None, &[])?;
         let team = got["team"].as_str().unwrap_or(group).to_string();
         if stop_old {
-            let from = agents.iter().filter_map(|a| Some((kind_of(a).to_string(), real(a.cwd.as_deref())?))).collect();
             let roles = roles.iter().map(|r| text(r, "name").to_string()).collect();
-            let olds = Olds { team: team.clone(), group: group.to_string(), roles, from, saved };
+            let olds = Olds { team: team.clone(), group: group.to_string(), roles, from, pids, logs, saved };
             let brain = self.clone();
-            std::thread::spawn(move || brain.stop_old_after_start(&olds));
+            std::thread::spawn(move || brain.stop_old_after_start(olds));
         }
         Ok(json!({"team": team, "agents": roles.len()}))
     }
 
-    /// Stops the old agents once the new ones run, and says whether each has ended: one whose program can't be told
-    /// from another in its folder is left running, which Activity says. Err when the new ones didn't start.
-    fn stop_old_after_start(&self, olds: &Olds) -> Result<bool, BrainError> {
-        let Olds { team, group, roles, from, saved } = olds;
-        let row = |action: &str, title: &str, why: &str| {
-            live::record(live::Record {
-                action,
-                agent: group,
-                reason: why,
-                team: Some(team),
-                by: "assieme",
-                extra: json!({"title": title}).as_object().cloned().unwrap_or_default(),
-                ..Default::default()
-            });
-        };
-        let kept = |which: &str, why: &str| row("bring_in_kept", &format!("Kept {which} of {group} running"), why);
-        let agents = if from.len() == 1 { "the old agent" } else { "the old agents" };
-        let names: Vec<&str> = roles.iter().map(String::as_str).collect();
-        match start_settled(team, &names, &|| self.starter.records(), 120, std::time::Duration::from_secs(1)) {
-            Ok(()) => {}
+    /// Stops the old agents once the new ones run, and says how that went (`bring_in`'s `old`). New ones that are slow or
+    /// ask first are followed on: the old ones stop later. Err when the new ones didn't start.
+    fn stop_old_after_start(self: &Arc<Self>, olds: Olds) -> Result<&'static str, BrainError> {
+        let names = olds.names();
+        let first = std::time::Duration::from_secs(1);
+        let (old, why) = match start_settled(&olds.team, &names, &|| self.starter.records(), 120, first) {
+            Ok(()) => return Ok(if self.stop_olds(&olds) { "stopped" } else { "kept" }),
             Err(NotSettled::Failed) => {
-                kept(agents, "The new team didn't start, so the old agents keep running.");
+                olds.kept(olds.agents(), "The new team didn't start, so the old agents keep running.");
                 let who = if let [one] = &names[..] { one } else { "The new team" };
                 return Err(BrainError::new(format!("{who} didn't start, so its old session keeps running.")));
             }
-            Err(NotSettled::Unknown(why)) => {
-                kept(agents, why);
-                return Ok(false);
+            Err(NotSettled::Lost) => {
+                let why = "Assieme lost track of the new team's start, so the old agents keep running.";
+                olds.kept(olds.agents(), why);
+                return Ok("kept");
             }
+            Err(NotSettled::Asks) => ("asks", "A new agent has a question for you first."),
+            Err(NotSettled::Slow | NotSettled::Quiet) => ("starting", "The new agent takes long to start."),
+        };
+        let then = if names.len() == 1 { "the new one runs" } else { "all new ones run" };
+        olds.kept(olds.agents(), &format!("{why} Assieme stops {} once {then}.", olds.agents()));
+        let answer = |role: &str| json!({"team": olds.team, "role": role, "old": old});
+        let logs: Vec<PathBuf> = olds.logs.iter().map(|(log, _)| log.clone()).collect();
+        lock(&BRINGING).extend(logs.iter().cloned().zip(names.iter().map(|n| answer(n))));
+        let (brain, brought) = (self.clone(), Brought(logs));
+        std::thread::spawn(move || {
+            let _brought = brought;
+            brain.stop_old_later(&olds);
+        });
+        Ok(old)
+    }
+
+    /// Follows new agents that were slow or asked first: the old ones stop once each new one goes on with its conversation and
+    /// has its first instruction. They stay when a new one ends before that, starts afresh or needs more than a day, and when an
+    /// old one went on working, which the new one doesn't know.
+    /// shortcut: a service started again forgets this and the old ones stay, until people are seen to meet that.
+    fn stop_old_later(&self, olds: &Olds) {
+        let (names, since, mut gone) = (olds.names(), std::time::Instant::now(), None::<std::time::Instant>);
+        let stays = loop {
+            let never = "The new agent never got to work. Close the old one in its own terminal if you don't need it.";
+            let Some(every) = team::poll_every(since.elapsed().as_millis() as i64, false, false) else {
+                break Some(never);
+            };
+            std::thread::sleep(every);
+            // The start's record says only that it failed: it stays at a question, goes after a while, and may be of another
+            // start of that team. Whether the new ones work, their terminals tell.
+            let records = self.starter.records();
+            if start_settled(&olds.team, &names, &|| records.clone(), 1, std::time::Duration::ZERO)
+                == Err(NotSettled::Failed)
+            {
+                break Some(never);
+            }
+            let rows: Vec<Value> = names.iter().filter_map(|n| self.live_row(&olds.team, n)).collect();
+            let mut briefed = rows.iter().filter(|r| r["labels"][team::BRIEFED] == "1");
+            if briefed.clone().any(|r| !resumed(r)) {
+                break Some("The new agent started without the conversation, so the old one keeps running.");
+            }
+            if briefed.by_ref().count() == names.len() {
+                let longer = |(log, was): &(PathBuf, Option<u64>)| {
+                    was.is_some_and(|was| std::fs::metadata(log).is_ok_and(|m| m.len() > was))
+                };
+                let more = "The old conversation went on after the move, and the new agent doesn't know that part. Close the old one in its own terminal when you're done with it.";
+                break olds.logs.iter().any(longer).then_some(more);
+            }
+            let starts = records.iter().any(|r| r["team"] == olds.team.as_str() && r["done"] == false);
+            if starts || rows.len() == names.len() {
+                gone = None;
+            } else if gone.get_or_insert_with(std::time::Instant::now).elapsed() >= NEW_AGENT_GONE {
+                break Some(never);
+            }
+        };
+        if let Some(why) = stays {
+            olds.kept(olds.agents(), why);
+        } else if self.stop_olds(olds) {
+            olds.row(
+                "bring_in_stopped",
+                &format!("Stopped {} of {}", olds.agents(), olds.group),
+                "It runs in Assieme now.",
+            );
         }
+    }
+
+    /// Stops the old agents and says whether each has ended: one whose program can't be told from another in its folder is
+    /// left running, which Activity says.
+    fn stop_olds(&self, olds: &Olds) -> bool {
+        let Olds { roles, from, saved, .. } = olds;
+        let agents = olds.agents();
         // Both lists must have the folder: this one knows whole command lines, the other also programs whose name only
         // begins like an agent's.
         let running = status::running_cwds()
@@ -1016,16 +1146,16 @@ impl Brain {
         let (seen, unseen): (Vec<_>, Vec<_>) =
             from.iter().cloned().partition(|(_, f)| running.as_ref().is_some_and(|all| all.contains(f)));
         let (alone, shared) = old_agents(&procs, &seen);
-        let alone: BTreeSet<i32> = alone.into_iter().collect();
+        let alone: BTreeSet<i32> = alone.into_iter().filter(|pid| olds.pids.contains(pid)).collect();
         let mut stopped = end_all(&alone);
         if !stopped {
-            kept(agents, "It didn't close when Assieme asked it to. Close it in its own terminal.");
+            olds.kept(agents, "It didn't close when Assieme asked it to. Close it in its own terminal.");
         }
         if shared > 0 {
             stopped = false;
             let which = if shared == 1 { "1 old agent".to_string() } else { format!("{shared} old agents") };
             let why = "Other agents run in the same folder, so Assieme can't tell which ones to stop. Stop the old ones in their own terminals.";
-            kept(&which, why);
+            olds.kept(&which, why);
         } else if stopped {
             // neither list has the folder: the session has ended by itself
             let unsure = |old: &(String, String)| {
@@ -1033,7 +1163,7 @@ impl Brain {
             };
             if alone.len() < seen.iter().collect::<BTreeSet<_>>().len() || unseen.iter().any(unsure) {
                 stopped = false;
-                kept(
+                olds.kept(
                     agents,
                     "Assieme couldn't tell which program it is. Close it in its own terminal if it still runs.",
                 );
@@ -1046,14 +1176,14 @@ impl Brain {
             let title =
                 format!("{} {stay} in the old folder of {}.", util::and_list(&files, 3), util::and_list(&named, 3));
             let why = "Files that may hold passwords or keys are not saved in git. Copy them over yourself if the new agent needs them.";
-            row("bring_in_late", &title, why);
+            olds.row("bring_in_late", &title, why);
         }
         if saved.changed() {
             let its = if named.len() == 1 { "its" } else { "their" };
             let title = format!("Edits {} made after the move stay in {its} old folder.", util::and_list(&named, 3));
-            row("bring_in_late", &title, "Copy them over yourself if the new agent needs them.");
+            olds.row("bring_in_late", &title, "Copy them over yourself if the new agent needs them.");
         }
-        Ok(stopped)
+        stopped
     }
 
     /// Sign in for an agent that couldn't start; it restarts by itself once its tool says it is signed in.
@@ -2140,7 +2270,14 @@ mod saved_team_tests {
 #[derive(Debug, PartialEq)]
 enum NotSettled {
     Failed,
-    Unknown(&'static str),
+    /// A new agent has a question for the person first.
+    Asks,
+    /// Still starting at the last look.
+    Slow,
+    /// It started and had not reported when the start ended: it runs, and gets its first instruction once it does.
+    Quiet,
+    /// No record of the start.
+    Lost,
 }
 
 /// Whether a bring-in may stop the old agents: only once `team`'s latest start with one of `roles` is found and done
@@ -2157,21 +2294,19 @@ fn start_settled(
     let asks = |x: &Value| x["state"] == "needs-you" && roles.contains(&text(x, "role"));
     for n in 0..tries {
         match records().into_iter().rfind(ours) {
-            None => {
-                let why = "Assieme lost track of the new team's start, so the old agents keep running.";
-                return Err(NotSettled::Unknown(why));
+            None => return Err(NotSettled::Lost),
+            Some(r) if r["done"] == true && newteam::start_failed(&r) => {
+                let bad = |x: &Value| ["failed", "exited"].contains(&text(x, "state"));
+                let ended = !r["error"].is_null() || objects(&r, "roles").iter().any(bad);
+                return Err(if ended { NotSettled::Failed } else { NotSettled::Quiet });
             }
-            Some(r) if r["done"] == true && newteam::start_failed(&r) => return Err(NotSettled::Failed),
-            Some(r) if objects(&r, "roles").iter().any(asks) => {
-                let why = "A new agent has a question for you first, so the old agents keep running.";
-                return Err(NotSettled::Unknown(why));
-            }
+            Some(r) if objects(&r, "roles").iter().any(asks) => return Err(NotSettled::Asks),
             Some(r) if r["done"] == true => return Ok(()),
             Some(_) if n + 1 < tries => std::thread::sleep(pause),
             Some(_) => {}
         }
     }
-    Err(NotSettled::Unknown("The new team was still starting after 2 minutes, so the old agents keep running."))
+    Err(NotSettled::Slow)
 }
 
 /// The first of builder, builder-2, … not in `taken`.
@@ -2196,14 +2331,15 @@ mod bring_in_tests {
     fn the_old_agents_stop_only_after_a_good_start() {
         let pause = std::time::Duration::ZERO;
         let settled = |recs: Vec<Value>| start_settled("notes-2", &["builder"], &move || recs.clone(), 3, pause);
-        let why = |recs: Vec<Value>| match settled(recs) {
-            Err(NotSettled::Unknown(why)) => why,
-            other => panic!("{other:?}"),
-        };
         assert_eq!(settled(vec![rec(true, false)]), Ok(()));
         assert!(settled(vec![rec(true, true)]) == Err(NotSettled::Failed));
-        assert!(why(vec![rec(false, false)]).contains("still starting"));
-        assert!(why(vec![json!({"team": "other", "done": true})]).contains("lost track"));
+        let mut quiet = rec(true, false);
+        quiet["roles"][0]["state"] = json!("not-reporting");
+        assert_eq!(settled(vec![quiet.clone()]), Err(NotSettled::Quiet), "it runs, and may report later");
+        quiet["error"] = json!("no folder");
+        assert_eq!(settled(vec![quiet]), Err(NotSettled::Failed));
+        assert_eq!(settled(vec![rec(false, false)]), Err(NotSettled::Slow));
+        assert_eq!(settled(vec![json!({"team": "other", "done": true})]), Err(NotSettled::Lost));
         // done on the third look: it waits for it
         let looks = std::sync::atomic::AtomicU32::new(0);
         let later = || vec![rec(looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 2, false)];
@@ -2409,15 +2545,93 @@ mod bring_in_tests {
         assert_eq!(o.alive(), [true]);
     }
 
-    /// It asks to sign in, about a long conversation or for a review of its hooks: it may never get to work.
+    impl Outside {
+        /// Brought in, and the new one asks first.
+        fn asks(&self) -> Value {
+            self.core.answer("terminal.get", json!({"state": "live", "status": {"state": "blocked"}}));
+            let got = self.bring_in(true).unwrap();
+            assert_eq!(got["old"], "asks");
+            got
+        }
+
+        /// The new one's terminal from now on: whether it has its first instruction, and its command.
+        fn new_one(&self, got: &Value, briefed: &str, argv: &[&str]) {
+            let labels = json!({team::TEAM: got["team"], team::ROLE: "builder", team::BRIEFED: briefed});
+            let row = json!({"address": "t-new", "state": "live", "labels": labels, "argv": argv});
+            self.core.answer("terminal.list", json!({"terminals": [row]}));
+        }
+    }
+
+    const RESUMED: [&str; 3] = ["claude", "--resume", "old"];
+
+    fn said(what: &str) -> bool {
+        let row = |r: &Value| text(r, "title").contains(what) || text(r, "reason").contains(what);
+        live::recent_actions(None, 0).iter().any(row)
+    }
+
+    /// It asks to sign in, about a long conversation or for a review of its hooks: the old one stays until the new one has
+    /// its first instruction.
     #[test]
-    fn the_old_session_stays_while_the_new_one_only_asks() {
+    fn the_old_session_stops_once_the_new_ones_question_is_answered() {
         let o = outside(1);
-        o.core.answer("terminal.get", json!({"state": "live", "status": {"state": "blocked"}}));
-        assert_eq!(o.bring_in(true).unwrap()["old"], "kept");
+        let (agent, group) = o.names();
+        let got = o.asks();
+        o.new_one(&got, "0", &RESUMED);
+        assert!(said("has a question for you first"), "{:?}", live::recent_actions(None, 0));
+        let again = o.call("agent.bring_in", json!({"name": agent, "stop_old": true})).unwrap();
+        assert_eq!(again, got, "asked again: the same answer");
+        assert!(o.call("team.bring_in", json!({"team": group})).unwrap_err().message.contains("already being"));
+        assert_eq!(o.core.calls("terminal.run").len(), 1, "and no second agent");
+        std::thread::sleep(NEW_AGENT_GONE + Duration::from_secs(3)); // looked at twice, and there all the time
         assert_eq!(o.alive(), [true]);
-        let why = |r: &Value| text(r, "reason").contains("has a question for you first");
-        assert!(live::recent_actions(None, 0).iter().any(why), "{:?}", live::recent_actions(None, 0));
+        o.new_one(&got, "1", &RESUMED);
+        wait_until("the old one's stop", Duration::from_secs(20), || o.alive() == [false]);
+        wait_until("its row", Duration::from_secs(20), || said("Stopped the old agent of"));
+        wait_until("the end of the watch", Duration::from_secs(20), || lock(&BRINGING).is_empty());
+    }
+
+    /// The person stopped the new one at its question: what they do in the old one from then on is not cut short.
+    #[test]
+    fn the_old_session_stays_when_the_new_one_ends_at_its_question() {
+        let o = outside(1);
+        o.asks();
+        wait_until("the end of the watch", Duration::from_secs(20), || said("never got to work"));
+        assert_eq!(o.alive(), [true]);
+    }
+
+    /// Start fresh, or a second restart: the new one works, and doesn't know the conversation.
+    #[test]
+    fn the_old_session_stays_when_the_new_one_starts_without_the_conversation() {
+        let o = outside(1);
+        let got = o.asks();
+        o.new_one(&got, "1", &["claude"]);
+        wait_until("the end of the watch", Duration::from_secs(20), || said("without the conversation"));
+        assert_eq!(o.alive(), [true]);
+    }
+
+    /// The person kept working in the old one while the question waited: its last part is only there.
+    #[test]
+    fn the_old_session_stays_when_its_conversation_went_on() {
+        let o = outside(1);
+        let got = o.asks();
+        let log = std::fs::OpenOptions::new().append(true).open(o.tmp.0.join("claude/-proj/old.jsonl"));
+        std::io::Write::write_all(&mut log.unwrap(), b"{}\n").unwrap();
+        o.new_one(&got, "1", &RESUMED);
+        wait_until("the end of the watch", Duration::from_secs(20), || said("went on after the move"));
+        assert_eq!(o.alive(), [true]);
+    }
+
+    /// The person closed the old one while the question waited, and began another in the same folder.
+    #[test]
+    fn a_session_begun_since_is_never_stopped() {
+        let mut o = outside(1);
+        let got = o.asks();
+        o.new_one(&got, "0", &RESUMED);
+        assert!(end_all(&o.pids.iter().copied().collect()));
+        o.also_runs("claude", "2.1.99");
+        o.new_one(&got, "1", &RESUMED);
+        wait_until("the end of the watch", Duration::from_secs(20), || lock(&BRINGING).is_empty());
+        assert_eq!(o.alive(), [false, true]);
     }
 
     #[test]

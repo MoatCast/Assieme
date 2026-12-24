@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { activityUndo, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, recentTeams, teamBringBack, teamLeaveStopped, teamStartAgain, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type Clash, type CutOffTeam, type MergeResult, type FolderEntry, type RecentTeam, type Snapshot, type TaskDraft, type TeamDraft, type TeamListing, type UndoEdits } from "./bridge";
+import { activityUndo, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, recentTeams, teamBringBack, teamLeaveStopped, teamStartAgain, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type Clash, type CutOffTeam, type MergeResult, type FolderEntry, type RecentTeam, type ReviewWaiting, type Snapshot, type TaskDraft, type TeamDraft, type TeamListing, type UndoEdits } from "./bridge";
 import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, trimName, type Ref, type Row, type TeamRow } from "./folders";
 import { useMenuReorder } from "./useMenuReorder";
 import { installedOf } from "./kinds";
@@ -133,6 +133,7 @@ export default function Shell() {
   const [merged, setMerged] = useState<(MergeResult & { team: string }) | null>(null);
   const [clash, setClash] = useState<{ team: string; role: string; clashes: Clash[] } | null>(null); // an undo that newer edits stopped
   const [undone, setUndone] = useState<Undone | null>(null);
+  const [toReviewAll, setToReviewAll] = useState<ReviewWaiting[]>([]); // every team's work to review, as the window reads it
   const [discarded, setDiscarded] = useState<{ text: string; team: string; role: string; undo: string } | null>(null);
   const [notice, setNotice] = useState("");
   const [refused, setRefused] = useState(""); // a merge that was refused after the person left its review
@@ -341,7 +342,14 @@ export default function Shell() {
   const stoppedTeams = team ? cutOff.filter((t) => !t.live) : [];
   const failedRuns = snap?.failed_schedules ?? [];
   const news = slotOf(elsewhere.filter((t) => t.needs > 0).map((t) => t.name), failedRuns, stoppedTeams);
-  const toReview = news ? "" : andList(elsewhere.filter((t) => t.review).map((t) => `${t.name} has ${plural(t.review!, "change")} to review`));
+  // A stopped team's changes, while another team's window is open: with no team running the panel lists them. A team cut off
+  // is offered back first. One on another machine is left out: once its terminals are gone, its review can't be reached.
+  const ownWork = toReviewAll.filter((w) => !w.machine);
+  const stoppedWork = !team ? [] : [...new Set(ownWork.map((w) => w.team))]
+    .filter((t) => t !== team && !names.includes(t) && !startingTeams.includes(t) && !cutOff.some((c) => c.team === t))
+    .map((name) => ({ name, roles: ownWork.filter((w) => w.team === name).map((w) => w.role) }));
+  const toReview = news ? "" : andList([...elsewhere.map((t) => ({ name: t.name, n: t.review ?? 0 })), ...stoppedWork.map((t) => ({ name: `${t.name}, stopped,`, n: t.roles.length }))]
+    .filter((t) => t.n).map((t) => `${t.name} has ${plural(t.n, "change")} to review`));
   const canStop = shown === "window" && started && !away && !covered;
   const canStopAll = !covered && (snap?.teams ?? []).some((t) => t.state === "live" && !t.machine);
   useEffect(() => { void stopMenu(canStop, canStopAll).catch(() => {}); }, [canStop, canStopAll]);
@@ -444,6 +452,11 @@ export default function Shell() {
       </div>
     );
   };
+  /** The review opens over the team shown: a stopped team has no window to go to. */
+  const reviewStopped = (t: string, role: string) => leaveDetails({ team: t, role, review: true }, () => {
+    setOpen({ team: t, role, view: "review", nonce: Date.now() });
+    setTab("window");
+  });
   // The This Mac menu, opened by the team switcher.
   const thisMac = <>
             <div {...reorder} onKeyDown={altArrow}>
@@ -462,6 +475,15 @@ export default function Shell() {
               ))}
             </div>
             {stoppedTeams.map(cutOffRows)}
+            {stoppedWork.length > 0 && (
+              <div role="group" aria-label="Stopped" className="menu-stopped">
+                <MenuDivider />
+                <MenuHeading>Stopped</MenuHeading>
+                {stoppedWork.map(({ name, roles }) => (
+                  <MenuItem key={name} mono hint={`${plural(roles.length, "change")} to review`} onSelect={() => reviewStopped(name, roles[0])}>{name}</MenuItem>
+                ))}
+              </div>
+            )}
             {failedRuns.length > 0 && <>
               {names.length > 0 && <MenuDivider />}
               {failedRuns.map((f) => <MenuItem key={f.id} detail="See why in Scheduled runs" onSelect={() => openSettings("schedules")}>{f.name} didn’t start</MenuItem>)}
@@ -514,6 +536,7 @@ export default function Shell() {
             onAddAgent={started && !away ? () => setAdding(true) : undefined}
             onStopTeam={canStop ? () => setStopping(true) : undefined}
             onTeamBrief={started && !away ? brief : undefined}
+            onWaiting={setToReviewAll}
             onFolders={() => document.querySelector<HTMLElement>(".team-switch")?.click()} />
         </div>
       )}
