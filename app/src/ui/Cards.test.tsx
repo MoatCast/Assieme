@@ -1,6 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { InlineNote, Key, QuestionCard } from ".";
+import { Checkbox, CheckRow, InlineNote, Key, QuestionCard, TextAction } from ".";
+import tokensCss from "../tokens.css?raw";
+import uiCss from "./ui.css?raw";
+
+const css = tokensCss + uiCss;
 
 const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
@@ -47,4 +51,23 @@ test("InlineNote: a mark only when asked, said aloud since a note's colour is no
   expect(container.querySelector("svg")).toBeNull();
   rerender(<InlineNote tone="note" mark="note" text="main moved on by 2 commits." />);
   expect(screen.getByRole("img", { name: "Note" })).toBeTruthy();
+});
+
+test("a Checkbox in a coral card keeps its own look", () => {
+  const { container } = render(<><style>{css}</style><QuestionCard tone="needs" label="Asking you"><Checkbox checked={false} onChange={() => {}} aria-label="Always" /></QuestionCard></>);
+  const fill = (q: string) => getComputedStyle(container.querySelector(q)!).backgroundColor;
+  expect(fill(".ui-checkbox .square")).toBe(fill(".ui-checkbox")); // unfilled, as its row is
+  expect(fill(".ui-card-label .square")).not.toBe(fill(".ui-checkbox"));
+});
+
+test("InlineNote: a name in it keeps the note's colour where the sheet around it colours names", () => {
+  const { container } = render(<><style>{css + " .ui-sheet-body code { color: var(--color-text); }"}</style>
+    <div className="ui-sheet-body"><InlineNote tone="needs" title="`reviewer` can’t start yet" /></div></>);
+  expect(getComputedStyle(container.querySelector("code")!).color).toBe(getComputedStyle(container.querySelector(".title")!).color);
+});
+
+test("CheckRow: a link inside its text doesn't make the line taller, so the mark stays beside it", () => {
+  const { container } = render(<><style>{css}</style><CheckRow state="running">Waiting. <TextAction>Open the page again</TextAction></CheckRow></>);
+  const link = getComputedStyle(container.querySelector(".ui-text-action")!);
+  expect([link.marginTop, link.marginBottom]).toEqual(["-8px", "-8px"]);
 });

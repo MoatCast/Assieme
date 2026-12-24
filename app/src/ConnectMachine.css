@@ -18,7 +18,7 @@
 .cm-host code { flex-shrink: 0; width: 110px; font: var(--text-sm)/var(--leading-body) var(--font-code); color: var(--color-text); }
 .cm-host.off code { color: var(--color-text-mute); }
 .cm-host span { flex: 1; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.cm-radio { flex-shrink: 0; width: 14px; height: 14px; box-sizing: border-box; border-radius: var(--radius-sm); box-shadow: var(--color-control-edge) 0 0 0 1.5px inset; }
+.cm-radio { flex-shrink: 0; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; box-shadow: var(--color-control-edge) 0 0 0 1.5px inset; }
 .cm-radio.hidden { visibility: hidden; }
 .on > .cm-radio { box-shadow: var(--color-text) 0 0 0 4px inset; }
 .cm-host:focus-visible, .cm-choice:focus-visible, .cm-group:focus-visible, .cm-input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }

@@ -15,8 +15,8 @@ export function TextAction({ size = "md", align, className = "", type = "button"
   return <button type={type} className={`ui-text-action${size === "sm" ? " sm" : ""}${align ? ` align-${align}` : ""} ${className}`.trim()} {...rest} />;
 }
 
-/** Typing in these keeps its digits; the terminal's own input is a textarea too. */
-const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+/** Typing in these keeps its digits; the terminal's own input is a textarea too. A radio is an input, but takes no text. */
+const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || t.matches('input:not([type="radio"]), textarea, select'));
 
 /** What a set of answers replies to. Only an agent's ordinary `question` takes number keys: a permission or sandbox
  *  request and Assieme's own cards never answer to a digit. */

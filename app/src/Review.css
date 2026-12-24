@@ -191,7 +191,7 @@
 .review .evidence-source:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .review .evidence-source > span { display: flex; flex-direction: column; }
 .review .evidence-source-cost { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.review .evidence-radio { flex-shrink: 0; width: 14px; height: 14px; margin-top: var(--spacing-0_5); box-sizing: border-box; border-radius: var(--radius-sm); /* half of 14 px: a circle, as .cm-radio */
+.review .evidence-radio { flex-shrink: 0; width: 14px; height: 14px; margin-top: var(--spacing-0_5); box-sizing: border-box; border-radius: 50%; /* a circle, as .cm-radio */
   box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 .review .evidence-source.on .evidence-radio { box-shadow: var(--color-assieme) 0 0 0 4px inset; }
 .review .evidence-choice-actions { display: flex; align-items: center; gap: var(--spacing-3); }

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
-import { AnswerKeys, CheckRow, Dropdown, IconButton, Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, Segmented, Sheet, SidePanel, StatusMark, TerminalFrame, TextAction, Toggle } from ".";
+import { AnswerKeys, CheckRow, Dropdown, IconButton, Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, Radio, Segmented, Sheet, SidePanel, StatusMark, TerminalFrame, TextAction, Toggle } from ".";
 import uiCss from "./ui.css?raw";
 
 /** Draws with the parts' own CSS, so a test can read what is dimmed. */
@@ -539,4 +539,21 @@ test("AnswerKeys: faded dims only the numbers, and a click still answers", () =>
   expect([key, screen.getByText("1")].map(opacity)).toEqual(["1", "0.4"]);
   fireEvent.click(key);
   expect(onAnswer).toHaveBeenCalledWith(0);
+});
+
+test("AnswerKeys: a chosen radio elsewhere types nothing, so the digits still answer", () => {
+  const onAnswer = vi.fn();
+  render(<><Radio name="who" checked onChange={() => {}} aria-label="Claude Code" /><input aria-label="Reply" />
+    <AnswerKeys answers={["Behind a flag", "To main"]} onAnswer={onAnswer} /></>);
+  fireEvent.keyDown(screen.getByLabelText("Reply"), { key: "2" });
+  expect(onAnswer).not.toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByRole("radio"), { key: "2" });
+  expect(onAnswer).toHaveBeenCalledExactlyOnceWith(1);
+});
+
+test("TextAction `align` and StatusMark `inLine` ask for their place", () => {
+  const { container } = render(<><TextAction align="start">Undo</TextAction><TextAction align="end">Show</TextAction><StatusMark state="note" inLine /></>);
+  expect(screen.getByRole("button", { name: "Undo" })).toHaveClass("align-start");
+  expect(screen.getByRole("button", { name: "Show" })).toHaveClass("align-end");
+  expect(container.querySelector(".ui-mark")).toHaveClass("in-line");
 });
