@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { FindingsData, ReviewWaiting } from "./bridge";
 import { b } from "./test/bridgeMock";
-import { finding, FOUR } from "./test/fixtures/findings";
+import { finding, FOUR, task } from "./test/fixtures/findings";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
@@ -31,14 +31,22 @@ beforeEach(() => {
   b.agentWork.mockImplementation(async (_: string, role: string) => ({ task: null, part: null, ...work[role] }));
 });
 
-test("open findings: the counts, the two that matter most and the last agent's finish", async () => {
+const texts = (selector: string) => [...document.querySelectorAll(selector)].map((e) => e.textContent);
+const change = (role: string, files: number, tests: ReviewWaiting["tests"] = { state: "ok", passed: 9, failed: 0 }): ReviewWaiting =>
+  ({ ...waitingFor(role, 1), files: Array.from({ length: files }, (_, i) => `${role}-${i}.py`), tests });
+const MEANS = FOUR[0].explanation;
+
+test("open findings: the counts, the three that matter most and the last agent's finish", async () => {
   const { calls, container } = await show({ findings: [...FOUR].reverse(), files_changed: false });
   expect(headline()).toBe("4 findings · 2 high priority · No files changed");
   expect(screen.getByText("Finished at 14:31")).toBeInTheDocument();
   expect([...container.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
-    "HighSign-in accepts unlimited password attemptsauth/login.py, line 42Confirmed by reviewer",
-    "HighFailed sign-ins write the password to the logauth/login.py, line 57Confirmed by reviewer",
+    `HighSign-in accepts unlimited password attempts ›auth/login.py, line 42${MEANS}Confirmed by reviewer`,
+    `HighFailed sign-ins write the password to the log ›auth/login.py, line 57${MEANS}Confirmed by reviewer`,
+    `MediumSessions stay valid for an hour after sign-out ›auth/session.py, line 88${MEANS}Confirmed by reviewer`,
   ]);
+  fireEvent.click(button("Failed sign-ins write the password to the log ›"));
+  expect(calls.onFindings).toHaveBeenLastCalledWith(2);
   expect(primary()).toEqual(["View all findings"]);
   fireEvent.click(button("View all findings"));
   expect(calls.onFindings).toHaveBeenCalled();
@@ -65,11 +73,58 @@ test("changes to review and open findings: Review changes is the main key", asyn
   const waiting = [waitingFor("builder", 2), waitingFor("reviewer", 5, "other")];
   const { calls, container } = await show({ findings: [FOUR[2], FOUR[3]], files_changed: true }, waiting);
   expect(headline()).toBe("2 changes to review · 2 findings open");
-  expect(container.querySelectorAll("li")).toHaveLength(2);
+  expect(container.querySelectorAll("li")).toHaveLength(1); // the other team's change is not this one's
   expect(primary()).toEqual(["Review changes"]);
   fireEvent.click(button("Review changes"));
   expect(calls.onReview).toHaveBeenCalledWith("builder");
   expect(button("View all findings")).toBeInTheDocument();
+});
+
+test("changes are listed by agent with their task, files and tests, and no finding item", async () => {
+  b.agentWork.mockImplementation(async (_: string, role: string) =>
+    ({ part: null, ...work[role], task: role === "builder" ? "Limit password attempts" : null }));
+  await show({ findings: [FOUR[2], FOUR[3]], files_changed: true }, [change("builder", 2), change("reviewer", 1)]);
+  expect(headline()).toBe("2 changes to review · 2 findings open");
+  expect(texts(".result-changes li")).toEqual(["reviewer1 change1 fileTests pass", "builderLimit password attempts2 filesTests pass"]); // review order: smaller first
+  expect(document.querySelectorAll(".result-changes .ui-mark")).toHaveLength(2);
+  expect(document.querySelector(".finding-item")).toBeNull();
+});
+
+test("failed tests say how many, and unknown tests say nothing", async () => {
+  await show({ findings: [], files_changed: true },
+    [change("builder", 2, { state: "bad", passed: 7, failed: 2 }), change("reviewer", 1, null)]);
+  expect(texts(".result-changes li")).toEqual(["reviewer1 change1 file", "builder1 change2 files2 tests failed"]);
+  expect(document.querySelectorAll(".result-changes .ui-mark")).toHaveLength(1);
+});
+
+test("a stopped agent's change has a row too", async () => {
+  b.agentWork.mockImplementation(async (_: string, role: string) =>
+    ({ part: null, summary: null, finished_at: "14:00", task: `${role}'s task` }));
+  const stopped = MAP({ panes: [pane("builder", { state: "exited" }), pane("reviewer", { state: "idle" })] });
+  render(<ResultCard team="shop" map={stopped} model={listModel(stopped, [change("builder", 2)], [], {})} data={null}
+    waiting={[change("builder", 2)]} onFindings={vi.fn()} onReview={vi.fn()} onTerminal={vi.fn()} />);
+  await flush();
+  expect(texts(".result-changes li")).toEqual(["builderbuilder's task2 filesTests pass"]);
+});
+
+test("more than three changes: three rows and how many more", async () => {
+  await show({ findings: [], files_changed: true }, ["builder", "reviewer", "tester", "docs"].map((role) => change(role, 1)));
+  expect(document.querySelectorAll(".result-changes li")).toHaveLength(3);
+  expect(screen.getByText("1 more")).toBeInTheDocument();
+});
+
+test("high priority fixes among the changes are named until they are merged", async () => {
+  const fixed = (id: number, over = {}) => finding({ id, state: "fixed", task: task({ status: "done" }), ...over });
+  const two = await show({ findings: [fixed(1), fixed(2), fixed(3, { priority: "medium" })], files_changed: true }, [change("builder", 2)]);
+  expect(screen.getByText("Includes 2 high priority fixes, not merged yet")).toBeInTheDocument();
+  expect(primary()).toEqual(["Review changes"]);
+  two.unmount();
+  const one = await show({ findings: [fixed(1)], files_changed: true }, [change("builder", 2)]);
+  expect(screen.getByText("Includes 1 high priority fix, not merged yet")).toBeInTheDocument();
+  one.unmount();
+  await show({ findings: [fixed(1, { task: task({ status: "done", merged: true }) }), fixed(3, { priority: "medium" })], files_changed: true },
+    [change("builder", 2)]);
+  expect(document.querySelector(".result-note")).toBeNull();
 });
 
 test("changes and no findings", async () => {
@@ -99,6 +154,22 @@ test("the findings line counts the open ones, and is absent without any", () => 
   expect(onOpen).toHaveBeenCalled();
   one.rerender(<FindingsLine all={[finding({ state: "fixed" })]} onOpen={onOpen} />);
   expect(one.container.textContent).toBe("");
+});
+
+test("with items, the findings line lists the first of them by priority, and each title opens its own", () => {
+  const onOpen = vi.fn();
+  const seven = [4, 3, 5, 6, 7].map((id) => ({ ...FOUR[3], id })).concat(FOUR[1], FOUR[0]);
+  const r = render(<FindingsLine all={seven} items={3} onOpen={onOpen} />);
+  expect(r.container.querySelector(".findings-line")?.textContent).toBe("7 findings · 2 high priorityView all findings ›");
+  expect(texts(".finding-item-what button")).toEqual([`${FOUR[0].title} ›`, `${FOUR[1].title} ›`, `${FOUR[3].title} ›`]);
+  expect(screen.getAllByText("Not confirmed by another agent")).toHaveLength(1);
+  expect(document.querySelectorAll(".finding-item .ui-mark")).toHaveLength(2);
+  fireEvent.click(button(`${FOUR[1].title} ›`));
+  expect(onOpen).toHaveBeenLastCalledWith(2);
+  fireEvent.click(button("View all findings ›"));
+  expect(onOpen).toHaveBeenLastCalledWith();
+  r.rerender(<FindingsLine all={seven} onOpen={onOpen} />);
+  expect(document.querySelector(".finding-item")).toBeNull();
 });
 
 test("the last agent finished without a report: its own last activity is the finish", async () => {

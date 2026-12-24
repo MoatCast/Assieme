@@ -5,7 +5,7 @@ import {
   boardRemove, boardUndo, findingIgnore, findingStep, findingsList, isNotAvailableYet, terminalOpenFile,
   type BoardStatus, type FindingCheck, type FindingStep, type FindingsData, type FindingTask, type ReviewWaiting, type TaskDraft, type TeamFinding,
 } from "./bridge";
-import { atTime, closedByYou, confirmation, countLine, isOpen, lastFix, PRIORITY, sorted, stamp, taskDraft, verdict } from "./findingText";
+import { atTime, closedByYou, confirmation, countLine, isOpen, lastFix, PRIORITY, punct, sorted, stamp, taskDraft, verdict } from "./findingText";
 import { errorText, plural } from "./format";
 import { StepPane, type OpenStep } from "./ReviewDiff";
 import { Checkbox, Key, Notice, StatusMark, TextAction } from "./ui";
@@ -112,14 +112,15 @@ export default function Findings({ team, data, waiting, open, narrow, onOpen, on
     try {
       const { told } = await boardRemove(team, task.id);
       const title = `Fix: ${f.title}`; // shortcut: the title Assieme filled in; a title the person edited isn't known here
+      const stopped = !!task.role && told === "now";
       const undo = () => {
         onRemoved(null);
         boardUndo(team, task.id).then(refreshFindings, (e) =>
           onRemoved(<Notice key={Date.now()} state="failed" onDone={() => onRemoved(null)}>{errorText(e)}</Notice>));
       };
       onRemoved(
-        <Notice key={Date.now()} ms={UNDO_MS} onDone={() => onRemoved(null)} action={<TextAction size="sm" onClick={undo}>Undo</TextAction>}>
-          {task.role && told === "now"
+        <Notice key={Date.now()} ms={UNDO_MS} onDone={() => onRemoved(null)} action={<TextAction size="sm" onClick={undo}>{stopped ? "Put it back" : "Undo"}</TextAction>}>
+          {stopped
             ? <>Removed “{title}”. <code>{task.role}</code> stopped this task and stays stopped. Its edits stay in its copy.</>
             : `Removed “${title}”.`}
         </Notice>);
@@ -207,8 +208,9 @@ export default function Findings({ team, data, waiting, open, narrow, onOpen, on
                       {f.state !== "ignored" && f.task && (
                         <span className="finding-on-board">
                           Task: {COLUMN[f.task.status]}{f.task.role && <>, <code>{f.task.role}</code></>}
-                          {isOpen(f) && f.task.role && f.task.told_ms == null && ["question", "paused", "brief", "unsent_text", "no_brief", "not_running"].includes(f.task.told)
-                            && " not told yet"}
+                          {isOpen(f) && (f.task.discarded_ms != null ? " · fix discarded"
+                            : f.task.role && f.task.told_ms == null && ["question", "paused", "brief", "unsent_text", "no_brief", "not_running"].includes(f.task.told)
+                              && " not told yet")}
                         </span>
                       )}
                     </span>
@@ -319,30 +321,39 @@ function Foot({ chosen, current, team, waiting, onAdd, onIgnore, onClear, onOpen
   onAdd: (findings: TeamFinding[]) => void; onIgnore: (findings: TeamFinding[]) => void; onClear: () => void;
   onOpenBoard: () => void; onReview: (role: string) => void; onRemove: (finding: TeamFinding, task: FindingTask) => void;
 }) {
-  const row = (left: ReactNode, note: ReactNode, key: ReactNode) => (
-    <footer className="findings-foot"><span className="left">{left}</span><p className="note">{note}</p><span className="key">{key}</span></footer>
+  const row = (left: ReactNode, leftNote: ReactNode, note: ReactNode, key: ReactNode) => (
+    <footer className="findings-foot">
+      {leftNote && <p className="left-note">{leftNote}</p>}
+      <span className="left">{left}</span><p className="note">{note}</p><span className="key">{key}</span>
+    </footer>
   );
   const n = chosen.length;
   if (n) {
     return row(
       <TextAction onClick={() => onIgnore(chosen)}>Ignore {plural(n, "finding")}</TextAction>,
-      <>{n === 1 ? "1 finding chosen." : `${n} findings chosen. Each becomes its own Board task.`} <TextAction size="sm" onClick={onClear}>Clear</TextAction></>,
+      null,
+      <>{n === 1 ? `1 finding chosen: ${punct(chosen[0].title)}` : `${n} findings chosen. Each becomes its own Board task.`} <TextAction size="sm" onClick={onClear}>Clear</TextAction></>,
       <Key kind="primary" onClick={() => onAdd(chosen)}>Add {plural(n, "task")}…</Key>);
   }
   if (!current || current.state === "ignored") return null;
   const { task } = current;
   if (current.state === "open") {
     if (!task) {
-      return row(<TextAction onClick={() => onIgnore([current])}>Ignore this finding</TextAction>, "Opens a Board task with this finding filled in.",
+      return row(<TextAction onClick={() => onIgnore([current])}>Ignore this finding</TextAction>, null, "Opens a new task, filled in from this finding.",
         <Key kind="primary" onClick={() => onAdd([current])}>Add task…</Key>);
     }
+    const discarded = task.discarded_ms != null && task.status === "todo" ? task.discarded_ms : null;
+    const stops = discarded === null && task.role && task.told_ms != null && (task.status === "todo" || task.status === "doing");
     return row(<TextAction onClick={() => onRemove(current, task)}>Remove task</TextAction>,
-      <>The task is in {COLUMN[task.status]} on the Board.{toldLine(task)}</>, <Key onClick={onOpenBoard}>Open Board</Key>);
+      stops ? <><code>{task.role}</code> stops this task. Its edits stay in its copy.</> : null,
+      discarded === null ? <>The task is in {COLUMN[task.status]} on the Board.{toldLine(task)}</>
+        : `You discarded the fix ${atTime(discarded)}, so this finding is open again. Its task is back in To do.`,
+      <Key onClick={onOpenBoard}>Open Board</Key>);
   }
   const fix = lastFix(current);
   const closed = closedByYou(current);
   const toReview = waiting.some((w) => w.team === team && w.role === task?.role);
-  return row(null, !closed && (
+  return row(null, null, !closed && (
     <>
       {task?.role && task.finished_ms != null && <><code>{task.role}</code> finished the fix {atTime(task.finished_ms)}. </>}
       {fix?.result === "fixed" ? <><code>{fix.by}</code> checked it {atTime(fix.at_ms)}.</> : "No other agent has checked it."}
