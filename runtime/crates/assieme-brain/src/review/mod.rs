@@ -566,6 +566,18 @@ impl Review {
                 if !staged.is_empty() {
                     return Err(err(staged_refusal(&staged, "merge")));
                 }
+                // before any copy of them is made: they can hold passwords (owner, 24 Dec)
+                let private = ignored(checkout, &edits).map_err(err)?;
+                if !private.is_empty() {
+                    let named: Vec<String> = private.iter().map(|f| format!("`{f}`")).collect();
+                    let (is, they, them) =
+                        if named.len() == 1 { ("is", "it is", "it") } else { ("are", "they are", "them") };
+                    return Err(err(format!(
+                        "{} in your project folder {is} ignored by git, so {they} not sent to `{role}`. Move {them}, then \
+                         ask again.",
+                        util::and_list(&named, 3)
+                    )));
+                }
                 let theirs = snapshot(checkout, &tip(&project, &base), &edits, setup::BEFORE_TEAM_MESSAGE);
                 let theirs = theirs.map_err(err)?;
                 joined(&project, &theirs, &branch, &edits).map_or(theirs, |j| j.commit)

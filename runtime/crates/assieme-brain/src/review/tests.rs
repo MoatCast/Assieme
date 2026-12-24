@@ -2225,8 +2225,10 @@ fn an_ignored_file_the_merge_would_write_is_an_edit() {
     assert_eq!(watched, json!({"files": [".env"], "clashes": [{"file": ".env", "lines": [[1, 1]]}]}));
     let before = state(&w);
     w.merge().unwrap_err();
-    w.merge_with(&[".env".into()]).unwrap_err();
+    let e = w.merge_with(&[".env".into()]).unwrap_err();
+    assert_eq!(e.message, "Your uncommitted edits and dev's work change the same lines in .env.");
     assert_eq!((state(&w), read(&w, ".env")), (before, "KEY=mine\n".into()));
+    assert_eq!(sh(&w.project, &["for-each-ref", "refs/assieme/edits"]), "", "nor in a copy git keeps");
 }
 
 #[test]
@@ -3225,4 +3227,87 @@ fn a_file_name_with_gits_own_signs_names_one_file() {
     w.merge_with(&["[a]*.py".into()]).unwrap();
     assert_eq!(sh(&w.project, &["show", "--format=%s", "--name-only", "HEAD^"]), "Edits to [a]*.py\n\n[a]*.py");
     assert_eq!(sh(&w.project, &["status", "--porcelain"]), "?? aa.py");
+}
+
+/// Files git ignores are never sent to an agent (owner, 24 Dec).
+fn not_sent(w: &World, says: &str) {
+    let all = |w: &World| {
+        let objects = sh(&w.project, &["cat-file", "--batch-all-objects", "--batch-check"]);
+        let refs = sh(&w.project, &["for-each-ref"]);
+        (state(w), folder_bytes(&w.dev), sh(&w.dev, &["status", "--porcelain"]), refs, objects)
+    };
+    let before = all(w);
+    assert_eq!(w.review.start_resolving(&w.team, "dev", true).err().map(|e| e.message).as_deref(), Some(says));
+    assert_eq!(all(w), before);
+}
+
+/// dev commits `files`, which the person has too, ignored in one of git's three ways.
+fn also_ignored(w: &World, files: &[&str], by: &str) {
+    for file in files {
+        std::fs::write(w.dev.join(file), "KEY=dev\n").unwrap();
+        sh(&w.dev, &["add", "-f", file]);
+        std::fs::write(w.project.join(file), "KEY=mine\n").unwrap();
+    }
+    sh(&w.dev, &["commit", "-q", "-m", "env"]);
+    let patterns = files.join("\n").replace('[', "\\[").replace('*', "\\*");
+    let to = match by {
+        "exclude" => w.project.join(".git/info/exclude"),
+        "gitignore" => w.project.join(".gitignore"),
+        _ => {
+            let global = w._tmp.0.join("global-ignore");
+            sh(&w.project, &["config", "core.excludesFile", global.to_str().unwrap()]);
+            global
+        }
+    };
+    std::fs::write(to, format!(".assieme/\n{patterns}\n")).unwrap();
+}
+
+#[test]
+fn a_file_git_ignores_is_not_sent_to_an_agent() {
+    for by in ["exclude", "gitignore", "global"] {
+        let w = world(&format!("not-sent-{by}"), false);
+        hide_assieme(&w);
+        also_ignored(&w, &[".env"], by);
+        not_sent(
+            &w,
+            "`.env` in your project folder is ignored by git, so it is not sent to `dev`. Move it, then ask again.",
+        );
+    }
+}
+
+#[test]
+fn an_ignored_file_next_to_a_normal_clash_is_not_sent_either() {
+    let (w, _) = same_lines_world("not-sent-both");
+    also_ignored(&w, &["a.env", "b.env", "c.env", "d.env"], "exclude");
+    not_sent(
+        &w,
+        "`a.env`, `b.env`, `c.env` and 1 more in your project folder are ignored by git, so they are not sent to `dev`. \
+         Move them, then ask again.",
+    );
+}
+
+/// As a pattern, `[a]*.py` would also name the tracked `aa.py`, and pass for tracked.
+#[test]
+fn an_ignored_file_with_gits_own_signs_is_not_sent() {
+    let w = world("not-sent-signs", false);
+    hide_assieme(&w);
+    commit(&w.project, "aa.py", "tracked\n");
+    also_ignored(&w, &["[a]*.py"], "exclude");
+    not_sent(
+        &w,
+        "`[a]*.py` in your project folder is ignored by git, so it is not sent to `dev`. Move it, then ask again.",
+    );
+}
+
+/// A tracked file that matches a pattern is not ignored, and an untracked one without a pattern is the person's work.
+#[test]
+fn other_edits_are_still_sent_to_an_agent() {
+    let (w, _) = same_lines_world("still-sent");
+    commit(&w.dev, "notes", "dev\n");
+    std::fs::write(w.project.join("notes"), "mine\n").unwrap();
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\nretry.py\n").unwrap();
+    w.review.start_resolving(&w.team, "dev", true).unwrap();
+    for file in ["notes", "retry.py"] {
+        assert_eq!(sh(&w.dev, &["show", &format!("MERGE_HEAD:{file}")]), read(&w, file).trim_end());
+    }
 }

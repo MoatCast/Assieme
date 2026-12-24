@@ -90,6 +90,20 @@ pub(super) fn two_versions(checkout: &str, files: &[String]) -> Result<Vec<Strin
     Ok(both.into_iter().collect())
 }
 
+/// Those of `files` that are untracked and that git ignores, by any of its lists.
+pub(super) fn ignored(checkout: &str, files: &[String]) -> Result<Vec<String>, String> {
+    let mut there = untracked(checkout, files).ok_or("git could not list the files.")?;
+    there.retain(|f| files.contains(f));
+    // without the index, in which `[a]*.py` would also find a tracked `aa.py`; `./` as a name can start with `:`
+    let args = ["check-ignore", "--no-index", "-z", "--stdin"];
+    let input: String = there.iter().map(|f| format!("./{f}\0")).collect();
+    let r = run(checkout, &args, &[], input.into_bytes(), REVIEW_GIT_TIMEOUT);
+    match r.code {
+        0 | 1 => Ok(names(&r.out).filter_map(|f| f.strip_prefix("./")).map(String::from).collect()),
+        _ => Err(r.err.trim().to_string()),
+    }
+}
+
 /// `parent` with `files` as they are in `checkout`, as a commit no branch has. No file, index or branch changes, and no
 /// hook runs.
 pub(super) fn snapshot(checkout: &str, parent: &str, files: &[String], message: &str) -> Result<String, String> {
