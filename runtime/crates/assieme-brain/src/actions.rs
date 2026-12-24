@@ -79,6 +79,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("findings.step", "Shows the command an agent ran before it checked a finding.", &[("team", "team name"), ("id", "the finding’s number"), ("check", "the check’s place in the finding’s checks, from 0")], false),
     ("review.conflicts", "Shows what an agent's work conflicts with in main.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("review.compare", "Compares an agent's work with another agent's in the files both changed.", &[("team", "team name"), ("role", "agent name in the team"), ("other", "the other agent")], false),
+    ("review.show_line", "Opens a file of the project folder at a line in the person's editor.", &[("team", "team name"), ("path", "file in the project"), ("line", "line number")], false),
     ("review.unsaved", "Shows the changes an agent has not committed yet.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("app.open", "Shows Assieme's window, on an agent, its review, Settings or New team.", &[("team", "optional team name"), ("role", "optional agent name in the team"), ("view", "optional: terminals, review, settings or new_team")], true),
     ("app.quit", "Quits Assieme as Stop agents and quit does: its agents on this Mac and its background service stop, and their work stays in their copies.", &[("stops", "every agent it stops, as team/agent")], true),

@@ -125,6 +125,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "review.pull_request",
     "review.run_tests",
     "review.set_test_command",
+    "review.show_line",
     "review.test_command",
     "review.undo",
     "review.unsaved",

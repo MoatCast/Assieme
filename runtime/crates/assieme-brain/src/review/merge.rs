@@ -60,7 +60,7 @@ pub(super) struct Discarded {
 const EDITS_CHANGED: &str = "Your edits changed since.";
 
 /// The message of the commit that holds the person's own edits.
-fn edits_message(files: &[String]) -> String {
+pub(super) fn edits_message(files: &[String]) -> String {
     match files.len() {
         0..=3 => format!("Edits to {}", util::and_list(files, 3)),
         n => format!("Edits to {n} files"),
@@ -546,12 +546,42 @@ impl Review {
         }
     }
 
+    /// The person's edits an undo from `new` to `back` must keep. Refused before any change when git could not keep
+    /// them: another git operation under way, a staged version of its own, or an untracked file where the undo writes.
+    fn can_go_back(&self, checkout: &str, base: &str, new: &str, back: &str) -> Result<Vec<String>, ReviewError> {
+        if unfinished(checkout) {
+            return Err(err(format!(
+                "Your {base} checkout is in the middle of a merge or rebase. Finish it, then undo again."
+            )));
+        }
+        let unread = || err(format!("Couldn't read your {base} checkout with git, so nothing was undone."));
+        let made = git(checkout, &["diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", new, back]);
+        let made: Vec<String> = made.out.split('\0').filter(|f| !f.is_empty() && made.ok()).map(String::from).collect();
+        let in_way = untracked(checkout, &made).ok_or_else(unread)?;
+        if !in_way.is_empty() {
+            let named: Vec<String> = in_way.iter().map(|f| format!("`{f}`")).collect();
+            let (is, it) = if named.len() == 1 { ("is", "it") } else { ("are", "them") };
+            return Err(err(format!(
+                "{} in your project folder {is} in the way. Move {it}, then undo again.",
+                util::and_list(&named, 3)
+            )));
+        }
+        let edits = folder_edits(checkout, &[]).ok_or_else(unread)?;
+        match two_versions(checkout, &edits).map_err(err)?.as_slice() {
+            [] => Ok(edits),
+            staged => Err(err(staged_refusal(staged, "undo"))),
+        }
+    }
+
     pub fn undo(&self, id: &str) -> Result<Value, ReviewError> {
         let (out, team) = self.undone(id)?;
-        tasks::unmerged(&team, id, None);
+        if out["clashes"].is_null() {
+            tasks::unmerged(&team, id, None);
+        }
         Ok(out)
     }
 
+    /// With `clashes` in its answer it is not undone, and no file, index or branch has changed.
     pub(super) fn undone(&self, id: &str) -> Result<(Value, String), ReviewError> {
         let _op = lock(&self.lock);
         if !lock(&self.state).undos.contains_key(id)
@@ -575,14 +605,32 @@ impl Review {
         }
         let checkout = checkout_of(project, base);
         let back = rec.saved.as_ref().unwrap_or(&rec.old);
-        let r = match &checkout {
-            Some(checkout) => git(checkout, &["reset", "--keep", back]),
-            None => git(project, &["update-ref", &format!("refs/heads/{base}"), back, &rec.new]),
+        let point = || {
+            let r = git(project, &["update-ref", &format!("refs/heads/{base}"), back, &rec.new]);
+            if r.ok() { Ok(()) } else { Err(r.err.trim().to_string()) }
         };
-        if !r.ok() {
-            return Err(err(format!(
-                "Your {base} checkout has uncommitted changes in the same files. Commit or set them aside, then undo again."
-            )));
+        let failed = |detail: String| ReviewError {
+            message: format!("The merge could not be undone in your {base} checkout. Try again."),
+            detail,
+        };
+        let mut kept = vec![];
+        if let Some(checkout) = &checkout {
+            let edits = self.can_go_back(checkout, base, &rec.new, back)?;
+            // enough while no edited file is in the merge; it changes no file when it refuses
+            let r = git_for(checkout, &["reset", "--keep", back], TESTS_TIMEOUT);
+            if !r.ok() {
+                if edits.is_empty() {
+                    return Err(failed(r.err));
+                }
+                let name = kept_name(&rec.team, &rec.role);
+                let clashes = carry(checkout, &rec.new, back, &name, &point).map_err(failed)?;
+                if !clashes.is_empty() {
+                    return Ok((json!({"role": rec.role, "base": base, "clashes": clashes}), rec.team));
+                }
+                kept = edits;
+            }
+        } else {
+            point().map_err(failed)?;
         }
         // the edits it committed are uncommitted again, unless no folder is there to hold them
         let still =
@@ -614,7 +662,11 @@ impl Review {
                               "action": "undo-merge", "of": id, "undo": false, "title": format!("You undid the merge of {}'s work", rec.role),
                               "reason": if still { format!("Its work is back, ready to review. Your saved edits stay committed on {base}.") }
                                         else { "Its work is back, ready to review.".into() }}));
-        Ok((json!({"role": rec.role, "base": base}), rec.team))
+        let mut out = json!({"role": rec.role, "base": base});
+        if !kept.is_empty() {
+            out["kept"] = json!(kept);
+        }
+        Ok((out, rec.team))
     }
 
     pub fn discard(&self, team: &str, role: &str, tip: &str) -> Result<Value, ReviewError> {

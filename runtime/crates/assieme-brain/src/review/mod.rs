@@ -642,6 +642,18 @@ impl Review {
         Self::launch_editor(full.to_string_lossy().into_owned(), line)
     }
 
+    /// Open a tracked file of the team's project folder in the person's editor.
+    pub fn show_line(&self, team: &str, path: &str, line: i64) -> Result<Value, ReviewError> {
+        let project = self.project(team)?;
+        let listed = git(&project, &["ls-files", "-z", "--", &format!(":(literal){path}")]);
+        let full = Path::new(&project).join(path);
+        // the app's word isn't enough to open a path
+        if path.is_empty() || !listed.out.split('\0').any(|f| f == path) || !full.is_file() {
+            return Err(err("That file isn't in this project."));
+        }
+        Self::launch_editor(full.to_string_lossy().into_owned(), Some(line))
+    }
+
     fn launch_editor(full: String, line: Option<i64>) -> Result<Value, ReviewError> {
         let where_ = match line.filter(|l| *l > 0) {
             Some(l) => format!("{full}:{l}"),
@@ -715,6 +727,7 @@ impl Review {
             ),
             ("review.note", h(|r, p| r.note(&p.team, &p.role, &p.note, &p.action))),
             ("review.open_editor", h(|r, p| r.open_editor(&p.team, &p.role, &p.file, p.line))),
+            ("review.show_line", h(|r, p| r.show_line(&p.team, &p.path, p.line.unwrap_or(0)))),
             ("review.test_command", h(|r, p| r.test_command(&p.team))),
             ("review.set_test_command", h(|r, p| r.set_test_command(&p.team, &p.command))),
             ("review.run_tests", h(|r, p| r.run_agent_tests(&p.team, &p.role, &p.command, &p.dir, &p.argv))),

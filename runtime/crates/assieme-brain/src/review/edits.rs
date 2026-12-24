@@ -94,10 +94,13 @@ pub(super) fn snapshot(checkout: &str, parent: &str, files: &[String], message: 
     step(&[identity(checkout), &["commit-tree", &tree, "-p", parent, "-m", message]].concat(), vec![])
 }
 
+pub(super) fn kept_name(team: &str, role: &str) -> String {
+    format!("refs/assieme/edits/{team}/{role}/{}", uuid::Uuid::new_v4().simple())
+}
+
 /// Keep a commit no branch has under a name of its own, so git never cleans it up. Never pruned.
 pub(super) fn keep(project: &str, team: &str, role: &str, commit: &str) -> Result<(), String> {
-    let name = format!("refs/assieme/edits/{team}/{role}/{}", uuid::Uuid::new_v4().simple());
-    let r = git(project, &["update-ref", &name, commit]);
+    let r = git(project, &["update-ref", &kept_name(team, role), commit]);
     if r.ok() { Ok(()) } else { Err(r.err.trim().to_string()) }
 }
 
@@ -141,6 +144,62 @@ fn clash_lines(diff: &str) -> Vec<(u32, u32)> {
         }
     }
     out
+}
+
+/// Take the checkout's files from commit `from` to `to` and keep its uncommitted edits, now unstaged. `point` moves the
+/// branch or HEAD, after the files; the edits are kept in git as `kept` first. With a clash, no file, index or branch
+/// has changed. Ask `two_versions` and `untracked` first: neither a second version nor a file in the way is looked for.
+pub(super) fn carry(
+    checkout: &str,
+    from: &str,
+    to: &str,
+    kept: &str,
+    point: &dyn Fn() -> Result<(), String>,
+) -> Result<Vec<Clash>, String> {
+    let step = |args: &[&str], input: Vec<u8>, limit: Duration| {
+        let r = run(checkout, args, &[], input, limit);
+        if r.ok() { Ok(r.out) } else { Err(r.err.trim().to_string()) }
+    };
+    let git = |args: &[&str]| step(args, vec![], REVIEW_GIT_TIMEOUT);
+    let edits = folder_edits(checkout, &[]).ok_or("git could not read the folder.")?;
+    let mine = snapshot(checkout, from, &edits, &edits_message(&edits))?;
+    let tree = format!("{to}^{{tree}}");
+    let args = ["commit-tree", &tree, "-p", from, "-m", "The version to go to"];
+    let theirs = git(&[identity(checkout), &args].concat())?.trim().to_string();
+    let found = clashes(checkout, &mine, &theirs)?;
+    if !found.is_empty() {
+        return Ok(found);
+    }
+    let result = git(&["merge-tree", "--write-tree", &mine, &theirs])?.trim().to_string();
+    git(&["update-ref", kept, &mine])?;
+
+    let index = git(&["rev-parse", "--git-path", "index"])?;
+    let (_dir, was) = index_copy(checkout).map_err(|e| e.to_string())?;
+    // the marks `git update-index` hides a file's local edits with, by Assieme itself and by people; `read-tree` drops
+    // them, and then they would show as edits
+    let marks = git(&["ls-files", "-v", "-z"])?;
+    // the index as if the edits were committed: git now sees a file changed since then, and refuses to write over it
+    let ready = git(&["read-tree", &mine]).map(|_| {
+        run(checkout, &["update-index", "-q", "--refresh"], &[], vec![], REVIEW_GIT_TIMEOUT); // the next step tells
+    });
+    let moved = ready.and_then(|()| step(&["read-tree", "-m", "-u", &mine, &result], vec![], TESTS_TIMEOUT));
+    if let Err(e) = moved {
+        std::fs::copy(&was, Path::new(checkout).join(index.trim())).map_err(|e| e.to_string())?;
+        return Err(e);
+    }
+    point()?;
+    git(&["reset", "--quiet"])?;
+    let there: HashSet<String> = names(&git(&["ls-files", "-z"])?).map(String::from).collect();
+    let marked = |is: fn(char) -> bool| {
+        let of = names(&marks).filter_map(|l| l.split_once(' ')).filter(|(m, _)| m.starts_with(is));
+        of.map(|(_, f)| f).filter(|f| there.contains(*f)).map(|f| format!("{f}\0")).collect::<String>().into_bytes()
+    };
+    let hidden: [(&str, fn(char) -> bool); 2] =
+        [("--skip-worktree", |m| m.eq_ignore_ascii_case(&'S')), ("--assume-unchanged", |m| m.is_ascii_lowercase())];
+    for (mark, is) in hidden {
+        step(&["update-index", mark, "-z", "--stdin"], marked(is), REVIEW_GIT_TIMEOUT)?;
+    }
+    Ok(vec![])
 }
 
 /// What a file holds, to see whether a check changed it; None when it is gone.
