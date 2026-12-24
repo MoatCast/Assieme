@@ -9,7 +9,7 @@ import { b } from "./test/bridgeMock";
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 // The panels have their own tests; here each one only says which it is, and an agent's has its real waiting bar.
 const real = vi.hoisted(() => ({ on: false, card: false })); // the real Team overview and agent's panel, for the way from one to the other
-vi.mock("./Terminal", () => ({ default: () => null }));
+vi.mock("./Terminal", () => ({ default: () => <textarea aria-label="Terminal input" /> }));
 vi.mock("./AgentPanel", async (actual) => { const Real = (await actual<typeof import("./AgentPanel")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <FakePanel {...p} /> }; });
 const FakePanel = vi.hoisted(() => ({ team, pane, fixes, onReview, onFullSize, delivery }: { team: string; pane: Pane; fixes: unknown[]; onReview: (t: string, r: string) => void; onFullSize: (on: boolean) => void; delivery: Delivery }) => (
   <><MessageWaiting pane={pane} delivery={delivery} />{real.card && <div className="agent-panel"><div className="panel-usage"><div data-card><div className="ui-card-actions"><button type="button">Move remaining work</button></div></div></div><div data-card><button type="button">Next: tester ›</button><div className="ui-card-actions"><button type="button">Behind a flag</button></div></div></div>}<div data-testid="panel-agent" data-fixes={fixes.length}>{pane.role}<div data-terminal tabIndex={-1} data-testid="term" /></div>
@@ -1015,14 +1015,13 @@ const openMenu = async () => {
   fireEvent.click(screen.getByRole("button", { name: "+ New instruction" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /^Message an agent/ }));
 };
-const tell = (role: string) => screen.getByRole("textbox", { name: `Tell ${role}` });
 
-test("choosing builder-1 under Message an agent selects it, typing in its Tell field, once", async () => {
+test("choosing builder-1 under Message an agent selects it, typing in its terminal, once", async () => {
   await openMenu();
   fireEvent.click(screen.getByRole("menuitem", { name: /^builder-1/ }));
   await flush();
   expect(selectedRow()?.getAttribute("aria-label")).toMatch(/^builder-1,/);
-  expect(document.activeElement).toBe(tell("builder-1"));
+  expect(document.activeElement).toBe(screen.getByLabelText("Terminal input"));
   // a later visit doesn't take the focus
   for (const name of [/^tester, working/, /^builder-1, working/]) {
     const row = screen.getByRole("button", { name });

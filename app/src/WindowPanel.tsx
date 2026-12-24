@@ -41,7 +41,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   refresh: () => void; onSelect: (s: Selection) => void; onReview: (team: string, role: string) => void;
   onNewTask: () => void; onOpenFixes: () => void;
   onAddTasks?: (drafts: TaskDraft[]) => void; onOtherApps?: () => void;
-  /** Select an agent with typing in its "Tell …" field, or at its question; `focusTell` says so to its panel. */
+  /** Select an agent with typing in its terminal, or at its question; `focusTell` says so to its panel. */
   onMessage: (role: string) => void; focusTell?: number;
   onMerged?: (m: MergeResult) => void;
   /** The merge order's changes that are merged or left for later; `onPass` leaves one. */

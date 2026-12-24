@@ -4,7 +4,7 @@ import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
-import FixButtons, { LATE_MS, TellField } from "./FixButtons";
+import FixButtons, { LATE_MS } from "./FixButtons";
 import type { Pane } from "./bridge";
 
 const reply = { id: "r", label: "Reply", kind: "reply" as const };
@@ -74,37 +74,7 @@ test("an answer that never arrived says why, and can be given again", async () =
   expect(b.paneAct).toHaveBeenLastCalledWith({ team: "shop", role: "builder", fix: "q1", button: "b2" });
 });
 
-test("the Tell field says Sending… at once, then where it was sent (bug 54)", async () => {
-  let done!: (v: unknown) => void;
-  b.agentHint.mockReturnValue(new Promise((r) => { done = r; }));
-  render(<TellField team="shop" role="codex-1" />);
-  const field = screen.getByRole("textbox", { name: "Tell codex-1" });
-  fireEvent.change(field, { target: { value: "Go on" } });
-  await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
-  expect(screen.getByText("Sending…")).toBeInTheDocument();
-  expect(field).toBeDisabled();
-  await act(async () => { done({ ok: true, detail: "", at: "20:27" }); });
-  expect(screen.queryByText("Sending…")).toBeNull();
-  expect(screen.getByText("Sent your reply at 20:27.")).toBeInTheDocument();
-});
-
 const HELD = "Held: goes in once the prompt is empty.";
-const heldReply = { ok: true, detail: HELD, at: "20:27", waiting: true };
-
-test("the Tell field says a message is held, not sent, until it has gone in", async () => {
-  b.agentHint.mockResolvedValue(heldReply);
-  const { rerender } = render(<TellField team="shop" role="codex-1" />);
-  const field = screen.getByRole("textbox", { name: "Tell codex-1" });
-  fireEvent.change(field, { target: { value: "Go on" } });
-  await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
-  expect(field).toHaveValue("");
-  expect(screen.getByRole("status").textContent).toBe(HELD);
-  expect(screen.queryByText(/Sent your reply/)).toBeNull();
-  rerender(<TellField team="shop" role="codex-1" waiting />); // the next poll has it
-  expect(screen.getByRole("status").textContent).toBe(HELD);
-  rerender(<TellField team="shop" role="codex-1" />);
-  expect(screen.queryByRole("status")).toBeNull();
-});
 
 test("a nudge behind unsent text says it is held, once", async () => {
   b.paneAct.mockResolvedValue({ ok: true, detail: HELD, waiting: true });

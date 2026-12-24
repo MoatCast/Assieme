@@ -16,13 +16,13 @@ function state(p: Pane, model: ListModel) {
   return working.dot === "working" && working.pose === "working" ? "Working" : working.line;
 }
 
-/** The same test as the "Tell …" field under its terminal. */
+/** No terminal of its own to type in. */
 const cannotTell = (p: Pane) => !p.live || p.state === "exited" || p.reachable === false;
 
 export default function NewInstruction({ map, model, onMessage, onNewTask, onOtherApps }: {
   map: TeamMap;
   model: ListModel;
-  /** Open `role`'s page with typing in its "Tell …" field, or at its question. */
+  /** Open `role`'s page with typing in its terminal, or at its question. */
   onMessage: (role: string) => void;
   onNewTask: () => void;
   onOtherApps: () => void;

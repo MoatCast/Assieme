@@ -133,7 +133,7 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
   /** The team's agents that didn't come back after a restart, a crash or a quit. */
   cut?: CutOffTeam;
   onSelectAgent: (role: string) => void;
-  /** Open an agent with typing in its "Tell …" field, or at its question. */
+  /** Open an agent with typing in its terminal, or at its question. */
   onMessage: (role: string) => void;
   /** The findings, or one of them. */
   onFindings: (finding?: number) => void;

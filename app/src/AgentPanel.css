@@ -60,8 +60,6 @@
 .panel-lower { display: flex; gap: var(--spacing-6); flex: 1; min-height: 0; padding: var(--spacing-5) var(--spacing-7) var(--spacing-6); }
 /* the most that fits under a permission card at the window's usual 800 px; the brain reads a menu folded by a short terminal whole */
 .panel-term { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 280px; }
-/* a card that asks has its own "Write a reply", and the field would fall below the panel's edge */
-.agent-panel > .ui-card:is(.needs, .note) ~ .panel-lower .tell { display: none; }
 .panel-term > .ui-terminal { flex: 1; min-height: 0; }
 .panel-term:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-md); }
 .panel-term .terminal { flex: 1; min-height: 0; }
@@ -93,7 +91,6 @@
 
 /* Paper "Needs you: reason line, Not a problem, one card for several agents, usage (11 Dec)". */
 .panel-card + .panel-card { margin-top: var(--spacing-3); }
-.panel-term .tell { display: flex; flex-direction: column; gap: var(--spacing-2); padding-top: var(--spacing-3); }
 /* Paper "More windows 3": in the agent's own window the head is the top bar, past the Mac's window buttons. */
 .panel-head.panel-bar { align-items: center; gap: var(--spacing-2); height: var(--size-bar); box-sizing: border-box; flex-shrink: 0;
   padding: 0 var(--spacing-4) 0 84px; }
@@ -110,5 +107,5 @@
 .panel-fold .assieme { flex-shrink: 0; padding: 0; border: 0; border-radius: var(--radius-row); background: none; color: var(--color-assieme); font: inherit; cursor: pointer; }
 .panel-fold .assieme:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .window[data-narrow] .panel-lower { flex-direction: column; gap: var(--spacing-3); padding: var(--spacing-4) var(--spacing-7) var(--spacing-5); }
-.window[data-narrow] .panel-side { display: none; }
+.window[data-narrow] :is(.panel-side, .history-action) { display: none; }
 .window[data-narrow] .panel-fold { display: flex; }

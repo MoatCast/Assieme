@@ -8,7 +8,7 @@ import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agen
 import AgentDetail, { Recent } from "./AgentDetail";
 import { AgentPanelMenu, stoppedNote } from "./AgentPanelMenu";
 import FinishedCard, { type ReviewQueue } from "./FinishedCard";
-import { TellField, useUnsent, type Reply, type Sent } from "./FixButtons";
+import { useUnsent, type Reply, type Sent } from "./FixButtons";
 import { HeldLine, MessageWaiting, type Delivery } from "./MessageWaiting";
 import { NeedsCard, ReturnCard, UsageCard } from "./NeedsCards";
 import FixRow from "./FixRow";
@@ -159,6 +159,8 @@ function Stopped({ team, role, canReturn, onAct }: { team: string; role: string;
 const waits = (p: Pane) => `${p.state}/${p.fix?.id ?? ""}`;
 /** "Sent to planner at 14:31": what an answer shows until the agent moves on. */
 const sentOf = (a: Answer, p: Pane) => ({ label: a.label!, at: a.held?.at ?? clock(new Date(a.nonce)), held: a.held, was: waits(p) });
+/** What the agent and Assieme did, beside the terminal: closed until the person opens it, then the same for every agent. */
+const HISTORY_KEY = "assieme.history";
 const ASKS = ".agent-panel > .ui-card.needs, .agent-panel > .ui-card.note";
 
 export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, cut, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, onAnswered, focusTell, delivery, queue, mark, onActivity, onMerged, onNotice }: {
@@ -195,7 +197,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   answered?: Answer | null;
   /** An answer given here, or null once it is taken back. */
   onAnswered?: (a: Answer | null) => void;
-  /** Each change moves focus to its "Tell …" field, or to its question. */
+  /** Each change moves focus to its terminal, or to its question. */
   focusTell?: number;
   /** "Deliver now, keep my text", shared with ⌘⇧M. */
   delivery: Delivery;
@@ -226,6 +228,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const [readAt] = useState(() => clock(new Date()));
   const [elsewhere, setElsewhere] = useState(false); // the terminal shows in another window (Paper "More windows 4")
   const [now, setNow] = useState(Date.now());
+  const [history, setHistory] = useState(() => localStorage.getItem(HISTORY_KEY) === "1");
   const term = useRef<HTMLDivElement>(null);
   const [typing, setTyping] = useState(false); // typing goes to the terminal
   // a terminal that leaves the page with the focus in it says no blur: another agent's, or one taken by another window
@@ -272,14 +275,13 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answered]);
 
-  // "+ New instruction" opens this agent at its "Tell …" field (TellField takes it); one that needs the person opens at
-  // that card instead, which hides the field.
+  // "+ New instruction" opens this agent with typing in its terminal; one that needs the person opens at that card.
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const card = focusTell ? panel.current?.querySelector<HTMLElement>(ASKS) : null;
-    if (!card) return;
-    card.tabIndex = -1;
-    card.focus();
+    if (!focusTell) return;
+    const card = panel.current?.querySelector<HTMLElement>(ASKS);
+    if (card) card.tabIndex = -1;
+    (card ?? term.current)?.focus();
   }, [focusTell]);
 
   const reply = () => term.current?.focus();
@@ -387,6 +389,14 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       <span className="panel-flag-tip" aria-hidden="true">{mark.on ? "Remove the mark" : "Mark for follow-up"}{!alone && <kbd>⌘⇧L</kbd>}</span>
     </span>
   );
+  const beside = !full && !watchOnly && !alone; // its history has room beside the terminal
+  const showHistory = (open: boolean) => {
+    setHistory(open);
+    try { localStorage.setItem(HISTORY_KEY, open ? "1" : ""); } catch { /* not remembered */ }
+  };
+  const historyAction = beside && (
+    <TextAction size="sm" className="history-action" aria-expanded={history} onClick={() => showHistory(!history)}>{history ? "Hide history" : "Show history"}</TextAction>
+  );
   const fullSize = <TextAction size="sm" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size"}</TextAction>;
 
   return (
@@ -422,28 +432,27 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
         <div className="panel-term" ref={term} data-terminal tabIndex={-1}
           onFocus={(e) => {
             if (e.target === e.currentTarget) e.currentTarget.querySelector<HTMLElement>("textarea")?.focus();
-            else if (e.target.matches("textarea")) setTyping(true); // the terminal's own; "Tell …" and the find bar are inputs
+            else if (e.target.matches("textarea")) setTyping(true); // the terminal's own; the find bar is an input
           }}
           onBlur={(e) => { if (e.target.matches("textarea")) setTyping(false); }}>
           {watchOnly ? (
             <TerminalFrame title="Last screen, read only" action={alone ? undefined : fullSize} aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
           ) : (
             <TerminalFrame focused={typing} aside={alone || (elsewhere && !full) ? undefined : "⌘L to leave"}
-              action={alone || (elsewhere && !full) ? undefined : fullSize}
+              action={<>{historyAction}{!alone && (!elsewhere || full) && fullSize}</>}
               foot={<MessageWaiting key={role} pane={pane} delivery={delivery} />}>
               {terminal}
             </TerminalFrame>
           )}
-          {!watchOnly && pane.live && pane.reachable !== false && pane.state !== "exited" && <TellField key={role} team={team} role={role} waiting={!!pane.waiting} focus={focusTell} />}
         </div>
-        {!full && !watchOnly && !alone && (
+        {beside && (
           <div className="panel-fold">
             <span className="last">{d?.recent[0] && <><time>{d.recent[0].at}</time> <Recent text={d.recent[0].text} /></>}</span>
             <TextAction size="sm" onClick={() => setDetails(true)}>What <code>{role}</code> did ›</TextAction>
             {fixes.length > 0 && <button type="button" className="assieme" onClick={onActivity}>Assieme: {fixes.length} ›</button>}
           </div>
         )}
-        {!full && !watchOnly && !alone && (
+        {beside && history && (
           <div className="panel-side">
             <section data-testid="agent-did">
               <h3>What <code>{role}</code> did</h3>

@@ -1,7 +1,7 @@
 // One fix's buttons, on the panel's card, in agent details and on the Board (Paper "agent selected (A)", "paused after a
 // fix that didn't work", "action results (states)"). Answers are numbered keys, 1 and 2 answer directly; a reply is a
 // text action; "Give it a hint" opens a field that sends the hint and resumes the agent. A button works once.
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { agentHint, paneAct, type Done, type HeldAnswer, type Pane, type PaneButton } from "./bridge";
 import { PLAIN_TEXT, AnswerKeys, Key, StatusMark, TextAction } from "./ui";
 import { errorText } from "./format";
@@ -45,7 +45,7 @@ function watchUnsent(changed: () => void) {
 /** What the person typed for one agent of one team and hasn't sent. It outlives the field, which goes when another agent
  *  or view opens. null: no field open; one left empty is closed when the person comes back. `restored`: the words are from an
  *  earlier visit, and the person hasn't touched them since. */
-export function useUnsent(team: string, role: string, field: "tell" | "reply" | "hint" | "group") {
+export function useUnsent(team: string, role: string, field: "reply" | "hint" | "group") {
   const key = JSON.stringify([team, role, field]);
   const kept = useSyncExternalStore(watchUnsent, () => unsent.get(key));
   const [open, setOpen] = useState(false);
@@ -210,43 +210,6 @@ export function ReplyField({ team, role, reply = false, draft, restored = false,
         <TextAction onClick={onCancel}>Cancel</TextAction>
         <Key kind="primary" disabled={!text.trim() || pending} onClick={() => void send()}>{reply ? "Send" : "Send and resume"}</Key>
       </div>
-      {note && <p className="card-note" role="alert">{note}</p>}
-    </div>
-  );
-}
-
-/** The field under every agent's terminal: "Tell builder-2…" types a message into its terminal, whatever it is doing.
- *  `waiting`: a message waits for the person's unsent text. */
-export function TellField({ team, role, waiting = false, focus }: { team: string; role: string; waiting?: boolean;
-  /** Each new number puts the cursor here. */
-  focus?: number }) {
-  const field = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (focus) field.current?.focus(); }, [focus]);
-  const [kept, setText] = useUnsent(team, role, "tell");
-  const text = kept ?? "";
-  const [pending, setPending] = useState(false);
-  const [sent, setSent] = useState<Sent | null>(null);
-  useEffect(() => { if (!waiting) setSent((s) => (s?.waiting ? null : s)); }, [waiting]); // it went in: "Held" is over
-  const [note, setNote] = useState("");
-  const send = async () => {
-    if (!text.trim() || pending) return;
-    setPending(true);
-    try {
-      const r = await agentHint(team, role, text.trim());
-      if (r.ok) { setText(""); setSent(r); setNote(""); } else setNote(r.detail);
-    } catch (e) {
-      setNote(errorText(e));
-    } finally {
-      setPending(false);
-    }
-  };
-  return (
-    <div className="tell">
-      <input {...PLAIN_TEXT} ref={field} className="fix-hint-field" value={text} placeholder={`Tell ${role}…`} aria-label={`Tell ${role}`} disabled={pending}
-        onChange={(e) => { setText(e.target.value); setSent(null); }}
-        onKeyDown={(e) => { if (e.key === "Enter") void send(); if (e.key === "Escape") { e.stopPropagation(); setText(""); } }} />
-      {pending && <p className="reply-sent" role="status">Sending…</p>}
-      {sent && !text && <ReplySent {...sent} />}
       {note && <p className="card-note" role="alert">{note}</p>}
     </div>
   );
