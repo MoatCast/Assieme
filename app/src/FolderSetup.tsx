@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { folderPreview, folderSave, type FolderPreview, type ProjectCheck } from "./bridge";
 import { folderPreviewOn, folderSaveOn } from "./remote";
 import type { FileChoice } from "./newTeamHooks";
-import { Checkbox, Key, TextAction } from "./ui";
+import { Checkbox, InlineNote, Key, TextAction } from "./ui";
 import { errorText } from "./format";
 
 const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
@@ -68,16 +68,9 @@ export function folderState(check: ProjectCheck | null, setup: FolderSetupState,
   return null;
 }
 
-function Note({ warm, lead, rest, action, detail }: { warm?: boolean; lead: string; rest?: string; action?: React.ReactNode; detail?: string }) {
-  return (
-    <div className={`folder-note${warm ? " warm" : ""}`} role={warm ? "alert" : "status"}>
-      <div className="folder-note-text">
-        <span><strong>{lead}</strong>{rest}</span>
-        {detail && <span className="folder-note-detail">Details: <code>{detail}</code></span>}
-      </div>
-      {action}
-    </div>
-  );
+/** One of Paper 4b's notes. A warning is an alert, the rest a status. */
+function Note({ tone, title, text, action }: { tone: "note" | "needs" | "neutral"; title: string; text?: string; action: React.ReactNode }) {
+  return <div className="folder-state" role={tone === "neutral" ? "status" : "alert"}><InlineNote tone={tone} beside title={title} text={text} actions={action} /></div>;
 }
 
 /** The folder's unsaved files (Paper 4b, 4g): included unless the person leaves some or all of them out. Continue stays on. */
@@ -129,34 +122,34 @@ export default function FolderNote({ name, check, error, setup, onChoose, onInst
   switch (state) {
     case null: return null;
     case "checking": case "looking": return <p className="folder-checking" role="status">Checking this folder…</p>;
-    case "error": return <Note warm lead={error} action={small("Choose another folder", onChoose)} />;
-    case "large": return <Note warm lead="This folder is too large to copy for each agent." rest=" Choose the project folder inside it."
+    case "error": return <Note tone="note" title={error} action={small("Choose another folder", onChoose)} />;
+    case "large": return <Note tone="note" title="This folder is too large to copy for each agent" text="Choose the project folder inside it."
       action={small("Choose another folder", onChoose)} />;
-    case "empty": return <Note lead="This folder is empty." rest=" Assieme starts a project in it, so agents have somewhere to work."
+    case "empty": return <Note tone="neutral" title="This folder is empty" text="Assieme starts a project in it, so agents have somewhere to work."
       action={small("Start project", saveHere)} />;
-    case "tools": return <Note lead="Apple’s developer tools are needed for this folder." rest=" Assieme checks the folder again once they’re installed."
+    case "tools": return <Note tone="neutral" title="Apple’s developer tools are needed for this folder" text="Assieme checks the folder again once they’re installed."
       action={small("Install developer tools", onInstallTools)} />;
-    case "failed": return <Note warm lead="Setting up the folder didn’t work." rest=" Your files stay as they are." detail={setup.error}
+    case "failed": return <Note tone="needs" title="Setting up the folder didn’t work" text={`Your files stay as they are.\nDetails: ${setup.error}`}
       action={small("Try again", setup.preview ? saveHere : setup.retry)} />;
-    case "other": return <Note warm lead={check!.reason ?? "This folder can’t be used."} action={small("Choose another folder", onChoose)} />;
+    case "other": return <Note tone="note" title={check!.reason ?? "This folder can’t be used."} action={small("Choose another folder", onChoose)} />;
     case "running": {
       const t = check!.running_team!;
-      return <Note warm lead={`This project already has a running team: ${t}.`}
-        rest={onAddAgent ? " Add an agent to it, or stop it first from the team menu." : " Stop it first from the team menu."}
-        action={onAddAgent ? small(`Add an agent to ${t}`, () => onAddAgent(t)) : small("Choose another folder", onChoose)} />;
+      return <Note tone="note" title={`This project already has a running team: \`${t}\``}
+        text={onAddAgent ? "Add an agent to it, or stop it first from the team menu." : "Stop it first from the team menu."}
+        action={onAddAgent ? small("Add an agent", () => onAddAgent(t)) : small("Choose another folder", onChoose)} />;
     }
     case "uncommitted": return <UnsavedFiles preview={setup.preview!} choice={choice} onChoice={onFiles} />;
     case "first": {
       const p = setup.preview!;
       const out = p.left_out;
       return (
-        <div className="folder-note large first" role="status">
+        <div className="folder-note first" role="status">
           <div className="folder-note-row">
             <div className="folder-note-text">
               <strong className="folder-note-title"><code>{name}</code> has no saved version yet</strong>
               <span>Agents start from a saved version of your project, so Assieme saves one on a separate branch, <code>assieme/start</code>. Your files stay as they are.</span>
             </div>
-            <Key kind="primary" disabled={setup.busy} onClick={() => saveThen(true)}>Save and continue</Key>
+            <Key kind="primary" size="sm" disabled={setup.busy} onClick={() => saveThen(true)}>Save and continue</Key>
           </div>
           <div className="folder-note-files">
             <span>{`${files(p.files)}.`}{out.length > 0 && <> Left out: {out.slice(0, NAMES).map((n, i) => <span key={n}>{i ? ", " : ""}<code>{n}</code></span>)}

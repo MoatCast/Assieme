@@ -51,11 +51,11 @@ test("an empty folder offers Start project; a failed save keeps git's words and 
   b.folderPreview.mockResolvedValue({ ...PREVIEW, empty: true });
   b.folderSave.mockRejectedValueOnce(new Error("fatal: unable to write new index file"));
   const calls = await show({ ok: false, setup: true });
-  screen.getByText("This folder is empty.");
+  expect(screen.getByRole("status").textContent).toContain("This folder is emptyAssieme starts a project in it, so agents have somewhere to work.");
   fireEvent.click(screen.getByRole("button", { name: "Start project" }));
   await flush();
-  screen.getByText("Setting up the folder didn’t work.");
-  screen.getByText("fatal: unable to write new index file");
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Setting up the folder didn’t workYour files stay as they are.\nDetails: fatal: unable to write new index file");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await flush();
   expect(b.folderSave).toHaveBeenCalledTimes(2);
@@ -116,7 +116,7 @@ test("a project with no saved version of its own keeps its files: there is none 
 test("when the unsaved files can't be listed, Try again lists them again", async () => {
   b.folderPreview.mockRejectedValueOnce(new Error("Listing this folder took too long.")).mockResolvedValue(UNSAVED);
   await show({ ok: true, uncommitted: 3 });
-  screen.getByText("Listing this folder took too long.");
+  screen.getByText(/Details: Listing this folder took too long\./);
   fireEvent.click(button("Try again"));
   await flush();
   screen.getByText("3 unsaved files are included,");

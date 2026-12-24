@@ -11,7 +11,7 @@
 .setup-page .soft { color: var(--color-text-soft); }
 .setup-page .mute { color: var(--color-text-mute); }
 
-.starter:focus-visible, .inline-action:focus-visible, .chip-button:focus-visible, .field-chip:focus-visible,
+.inline-action:focus-visible, .chip-button:focus-visible, .field-chip:focus-visible,
 .add-agent:focus-visible, .team-option:focus-visible, .option-text.plain:focus-visible, .rules-open:focus-visible,
 .bring-go:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
@@ -67,12 +67,9 @@
 .starters { display: flex; flex-direction: column; gap: var(--spacing-3); width: 640px; }
 .starters-label { color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .starters-row { display: flex; flex-wrap: wrap; gap: var(--spacing-2); }
-.starter { padding: var(--spacing-1_5) var(--spacing-3); border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer;
-  box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.starter[aria-pressed="true"] { background: var(--color-raised); box-shadow: var(--color-text-soft) 0 0 0 1px inset; color: var(--color-text); }
-.starters-skip { margin: var(--spacing-3) 0 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
-/* 4b: one folder note under the field. */
+/* 4b: one folder note under the field: InlineNotes, and a card for a first version and for unsaved files. */
+.folder-state { width: 640px; max-width: 100%; }
 .folder-checking { margin: 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 /* The task field and its folder note. "Checking this folder…" sits in the gap under the field and takes no room, so the
    starters don't jump up when the check ends with nothing to say. */
@@ -81,10 +78,7 @@
 .folder-note { display: flex; align-items: center; gap: var(--spacing-4); width: 640px; box-sizing: border-box; padding: var(--spacing-3) var(--spacing-4);
   border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset;
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.folder-note.warm { background: var(--color-note-tint); box-shadow: var(--color-note-border) 0 0 0 1px inset; }
 .folder-note strong { font-weight: 600; color: var(--color-text); }
-.folder-note.warm strong { color: var(--color-note-text); }
-.folder-note.large { padding: var(--spacing-3) var(--spacing-4); }
 .folder-note.first { flex-direction: column; align-items: stretch; gap: var(--spacing-2_5); }
 .folder-note.unsaved { flex-direction: column; align-items: stretch; gap: var(--spacing-3); }
 .folder-note code { font-family: var(--font-code); color: var(--color-text); }
@@ -99,11 +93,8 @@
 .folder-note-text { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
 .folder-note-title { font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .folder-note-title code { font-weight: 500; }
-.folder-note-detail { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.folder-note-side { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; gap: var(--spacing-2); }
-.folder-note-side .ui-text-action { min-height: 0; padding: 0; font-size: var(--text-sm); text-decoration: none; }
 .folder-note-files .ui-text-action { display: inline; min-height: 0; padding: 0; font: inherit; }
-.folder-note-files { display: flex; justify-content: space-between; gap: var(--spacing-3); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.folder-note-files { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .folder-box { max-height: 160px; overflow: auto; white-space: pre; padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-row);
   background: var(--color-ground); color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-code); }
 
