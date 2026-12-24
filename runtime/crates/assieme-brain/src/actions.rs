@@ -102,6 +102,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("quiet.set", "Holds or stops holding routine notes between two agents.", &[("from_cwd", "sender folder"), ("to_cwd", "receiver folder"), ("label", "optional"), ("on", "optional, true or false")], true),
     ("activity.list", "Lists what Assieme did, with its reason, newest first.", &[("team", "optional team name")], false),
     ("activity.undo", "Undoes an action from Activity, where it can be undone.", &[("id", "activity id")], true),
+    ("logs.clear", "Deletes what agents reported to Assieme as they worked. It can’t be undone.", &[], true),
     ("settings.get", "Shows Assieme’s settings.", &[], false),
     ("ladder.status", "Shows how much evidence each pause rule has gathered, as counts.", &[], false),
     ("settings.set", "Changes one Assieme setting.", &[("key", "setting name, for example notify.needs_you"), ("value", "its new value")], true),
@@ -255,7 +256,7 @@ mod tests {
 
     #[test]
     fn the_new_actions_ask() {
-        for name in ["review.set_test_command", "review.run_tests", "reviewer.choose"] {
+        for name in ["review.set_test_command", "review.run_tests", "reviewer.choose", "logs.clear"] {
             assert!(asks(name), "{name}");
         }
         for name in ["review.test_command", "reviewer.sources", "reviewer.status"] {
