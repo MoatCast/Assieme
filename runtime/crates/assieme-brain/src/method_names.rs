@@ -59,6 +59,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "herdr.find",
     "herdr.import",
     "ladder.status",
+    "logs.clear",
     "mcp.answer",
     "mcp.brief",
     "mcp.draft_get",
