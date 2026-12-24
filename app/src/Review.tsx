@@ -3,16 +3,16 @@ import { parseDiff } from "react-diff-view";
 import {
   agentWork, findingsList, isNotAvailableYet, openLink, reviewAsk, reviewResolve, reviewCommitUnsaved, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewGet,
   reviewNote, reviewPullRequest, reviewUnsaved, reviewerStep,
-  type DiscardResult, type Fact, type MergeResult, type ReviewCheck, type ReviewData, type ReviewView,
+  type DiscardResult, type MergeResult, type ReviewCheck, type ReviewData, type ReviewView,
 } from "./bridge";
 import Details, { splitDetail } from "./Details";
-import { EvidenceNote } from "./EvidenceNote";
+import { called, EvidenceNote, evidenceRows, useNote, type Evidence } from "./EvidenceNote";
 import { discardLine, unmergedFixes } from "./findingText";
 import { HELD } from "./MessageWaiting";
 import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "./ReviewDiff";
 import { PreviewGroup, usePreviews } from "./Preview";
 import { TestQuestion, testsSub } from "./ReviewTests";
-import { AssiemeBadge, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, StatusMark, TextAction, TextField, type Mark } from "./ui";
+import { AssiemeBadge, Breadcrumb, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, StatusMark, TextAction, TextField, type Mark } from "./ui";
 import "./Review.css";
 import { andList, clock, errorText, NOT_YET, plural } from "./format";
 import { fileList, MergeFailed, undoUntil, undoWhen, useMerge } from "./useMerge";
@@ -134,17 +134,18 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [checkedAt, setCheckedAt] = useState("");
   const [view, setView] = useState<ReviewView | OpenStep | null>(null);
   const [cited, setCited] = useState<{ file: string; line: number } | null>(null); // the diff line a note's citation opened
-  const [agentTests, setAgentTests] = useState<Fact | undefined>(); // the evidence note's tests fact: the agent's last run
+  const [proof, setProof] = useState<string | null>(null); // the evidence row whose proof shows in the main pane
   const [narrow, setNarrow] = useState(false);
   const [handed, setHanded] = useState<"asked" | "working" | null>(null); // the agent was asked to commit, finish or resolve
   const [reopened, setReopened] = useState(false); // the choice of who checks claims, from the menu
-  const [ready, setReady] = useState(false); // the evidence note is, so there are claims to check
   const [all, setAll] = useState(false); // every file is listed
   const [mergeTip, setMergeTip] = useState(""); // the commit the question about the tests was asked for
   const [reopens, setReopens] = useState(""); // the findings this work fixes, which a discard opens again
   const root = useRef<HTMLDivElement>(null);
   const loaded = useRef(false);
   const pv = usePreviews(pollMs);
+  const { note: evidenceNote, again, mark } = useNote(team, role, data?.tip);
+  useEffect(() => setProof(null), [data?.tip]); // another commit has other rows
 
   useEffect(() => {
     const el = root.current;
@@ -208,7 +209,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   // Paper "Main window: review in the panel": back to the agent, then the task.
   const crumbs = (
     <div className="crumbs">
-      <button type="button" className="crumb" onClick={onBack}>‹ <code>{from}</code></button>
+      <Breadcrumb mono label={from} onClick={onBack} />
       <span className="crumb-sep">/</span>
       <strong>{title ?? data?.project ?? team}</strong>
     </div>
@@ -257,8 +258,28 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     if (!r.waiting) setHanded("asked");
     asked(r);
   });
-  const show = (get: () => Promise<ReviewView | OpenStep>) => act(async () => setView(await get()));
-  const pick = (path: string) => { setView(null); setCited(null); setPicked(path); };
+  const show = (get: () => Promise<ReviewView>) => act(async () => { setView(await get()); setProof(null); });
+  const back = () => { setView(null); setProof(null); };
+  const pick = (path: string) => { back(); setCited(null); setPicked(path); };
+  const rows = evidenceNote ? evidenceRows(evidenceNote, role) : [];
+  /** A row of the evidence opens its proof: a file of the diff, a step, or the agent's message. */
+  const openRow = (e: Evidence) => {
+    const o = e.open!;
+    if (o.file) {
+      pick(o.file);
+      if (o.line) setCited({ file: o.file, line: o.line });
+      return setProof(e.key);
+    }
+    void act(async () => {
+      const s = await reviewerStep(team, role, data.tip, o.message ?? e.row!);
+      setView({ ...s, n: o.step ?? 0, when: o.at ?? null, by: o.message === undefined ? undefined : role });
+      setProof(e.key);
+    });
+  };
+  const shownRow = rows.find((e) => e.key === proof);
+  const wrongKey = shownRow && !shownRow.wrong && (
+    <TextAction size="sm" align="end" disabled={busy} onClick={() => void act(() => mark(shownRow))}>This {called(shownRow)} is wrong</TextAction>
+  );
   const saved = data.saved ?? [];
   const pullRequest = () => act(async () => {
     setDialog(null); // a refusal shows on the review
@@ -307,9 +328,6 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     </>;
     return null;
   };
-  const showStep = (row: number, n: number, when: string | null) =>
-    void show(async () => ({ ...await reviewerStep(team, role, data.tip, row), n, when }));
-
   const discard = () => {
     setReopens("");
     setDialog("discard");
@@ -324,7 +342,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         links={other && link(`Compare with ${other} ›`, () => void show(() => reviewCompare(team, role, other)))} />;
     })
     : c.id === "tests" && c.ask ? <TestQuestion key={c.id} team={team} onSet={() => refresh()} />
-    : <ReviewCheckRow key={c.id} check={c} links={follow(c)} sub={c.id === "tests" ? testsSub(c, role, agentTests, showStep) : undefined} />);
+    : <ReviewCheckRow key={c.id} check={c} links={follow(c)} sub={c.id === "tests" ? testsSub(c, role, evidenceNote?.facts.find((f) => f.kind === "tests"), () => openRow(rows.find((e) => e.line === "tests")!)) : undefined} />);
   const comments = open > 0 && (
     <div className="check check-warn">
       <span className="check-mark"><StatusMark state="note" label="Note" /></span>
@@ -332,12 +350,17 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       {link("Show ›", () => pick(data.notes[0].file))}
     </div>
   );
-  const evidence = (
-    <EvidenceNote key={data.tip} team={team} role={role} tip={data.tip} stepOpen={!!view && !("diff" in view)}
-      onShowStep={showStep}
-      onShowDiff={(path, line) => { pick(path); setCited({ file: path, line }); }}
-      reopened={reopened} onReopened={setReopened}
-      onNote={(n) => { setAgentTests(n?.facts.find((f) => f.kind === "tests")); setReady(n?.state === "ready"); }} onTestsStarted={() => refresh()} />
+  const unproven = evidenceNote?.claims_state === "ready" ? rows.filter((e) => e.key.startsWith("claim") && !e.wrong) : [];
+  const claims = unproven.length > 0 && (
+    <div className="check check-warn">
+      <span className="check-mark"><StatusMark state="note" label="Note" /></span>
+      <div className="check-body"><span>{plural(unproven.length, "claim")} {unproven.length === 1 ? "has" : "have"} no evidence</span></div>
+      {unproven[0].open && link("Show ›", () => openRow(unproven[0]))}
+    </div>
+  );
+  const evidence = evidenceNote && (
+    <EvidenceNote key={data.tip} team={team} role={role} note={evidenceNote} open={proof} onOpen={openRow} onUndo={(e) => void act(() => mark(e, true))}
+      onAgain={again} reopened={reopened} onReopened={setReopened} onTestsStarted={() => refresh()} />
   );
   const counts = (f: { add: number; del: number }) => (
     <span className="count">{f.add > 0 && <i className="add">+{f.add}</i>} {f.del > 0 && <i className="del">−{f.del}</i>}</span>
@@ -353,7 +376,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         <MenuButton label={<Dots />} className="ui-icon-button" ariaLabel="More" align="end" width={312}>
           <MenuItem onSelect={() => askFor("")}>Ask for changes…</MenuItem>
           <MenuItem disabled={busy || data.ahead === 0} onSelect={() => (saved.length ? setDialog("pull") : void pullRequest())}>Open pull request</MenuItem>
-          {ready && <MenuItem onSelect={() => setReopened(true)}>Choose who checks claims…</MenuItem>}
+          {evidenceNote?.state === "ready" && <MenuItem onSelect={() => setReopened(true)}>Choose who checks claims…</MenuItem>}
           {narrow && <MenuItem disabled={busy} onSelect={discard}>{discardLabel}</MenuItem>}
         </MenuButton>
       </div>
@@ -362,7 +385,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         {narrow ? (
           <div className="review-strip">
             {checkedLine}
-            <div className="strip-checks">{checks}{comments}</div>
+            <div className="strip-checks">{claims}{checks}{comments}</div>
             {m.failed && <MergeFailed failed={m.failed} />}
             {evidence}
             <PreviewGroup team={team} role={role} pv={pv} />
@@ -383,6 +406,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
             </div>
             <div className="side-group">
               {checkedLine}
+              {claims}
               {checks}
               {comments}
               {m.failed && <MergeFailed failed={m.failed} />}
@@ -403,7 +427,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           </aside>
         )}
         <main className="review-main">
-          {view ? ("diff" in view ? <ViewPane view={view} onBack={() => setView(null)} /> : <StepPane step={view} onBack={() => setView(null)} />) : (
+          {view ? ("diff" in view ? <ViewPane view={view} onBack={back} /> : <StepPane step={view} end={wrongKey} onBack={back} />) : (
             <>
               {data.too_big && <p className="diff-message">This diff is too big to show here. Open it in your editor.</p>}
               {file && (
@@ -412,10 +436,11 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                     <span className="file-name">{file.path}</span>
                     {counts(file)}
                     <div className="grow" />
-                    <button type="button" className="open-editor" disabled={file.missing} onClick={() => act(() => {
+                    {wrongKey}
+                    <TextAction size="sm" align="end" disabled={file.missing} onClick={() => act(() => {
                       const parsed = data.diff ? fileIn(parseDiff(data.diff), file.path) : undefined;
                       return reviewEditor(team, role, file.path, parsed ? firstLine(parsed.hunks) : undefined);
-                    })}>Open in editor</button>
+                    })}>Open in editor</TextAction>
                   </div>
                   {!data.too_big && <FileDiff data={data} path={file.path} line={cited?.file === file.path ? cited.line : undefined} busy={busy} onNote={note} />}
                 </>

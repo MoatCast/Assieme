@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { ReviewData } from "./bridge";
+import type { ReviewData, ReviewerNote } from "./bridge";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
@@ -371,7 +371,7 @@ test("a branch that has gone says so, with the way back", async () => {
   b.reviewGet.mockRejectedValue("builder-1 has no branch to review.");
   await open();
   expect(screen.getByText("builder-1 has no branch to review.")).toBeInTheDocument();
-  await click("‹ builder-1");
+  await click("builder-1");
   expect(onBack).toHaveBeenCalled();
 });
 
@@ -428,7 +428,7 @@ test("the first look asks for a fresh test run, later polls don't", async () => 
 test("the back link names where you came from", async () => {
   render(<Review team="shop" role="builder-1" from="Team" onBack={onBack} onMerged={onMerged} onDiscarded={onDiscarded} />);
   await act(async () => {});
-  await click("‹ Team");
+  await click("Team");
   expect(onBack).toHaveBeenCalled();
 });
 
@@ -479,14 +479,14 @@ test("each check that needs a follow-up links to it", async () => {
   await click("Show conflicts ›");
   expect(b.reviewConflicts).toHaveBeenCalledWith("shop", "builder-1");
   expect(screen.getByText("Conflicts with main")).toBeInTheDocument();
-  await click("Back to the changes");
+  await click("Changes");
   await click("Compare with builder-2 ›");
   expect(b.reviewCompare).toHaveBeenCalledWith("shop", "builder-1", "builder-2");
   expect(screen.getByText("Compared with builder-2")).toBeInTheDocument();
-  await click("Back to the changes");
+  await click("Changes");
   await click("Show uncommitted edits ›");
   expect(b.reviewUnsaved).toHaveBeenCalledWith("shop", "builder-1");
-  await click("Back to the changes");
+  await click("Changes");
   const [, resolve] = screen.getAllByRole("button", { name: "Ask builder-1 to resolve it" });
   expect(resolve).toHaveClass("ui-key-primary"); // the conflict comes before the failing tests
   fireEvent.click(screen.getByRole("button", { name: "Ask builder-1 to fix it" }));
@@ -846,46 +846,108 @@ test("without a task the heading and the breadcrumb name the agent and the proje
   expect(screen.getByText("checkout-service", { selector: "strong" })).toBeInTheDocument();
 });
 
-test("a note's citations open the step, or the diff at the cited line", async () => {
-  b.reviewerNote.mockResolvedValue({
-    state: "ready", session: null, claims: null, claims_state: "off", reason: null, source: null, cap: 50, facts: [
-      { kind: "tests", mark: "matches", state: "passed", more: 0, text: { files: [] }, cites: [{ row: 9, file: null, line: null, step: 4, at: "14:27" }] },
-      { kind: "outside_edits", mark: "matches", state: "all_from_edits", more: 0, text: { files: [] }, cites: [{ row: 5, file: null, line: null, step: 2, at: "14:20" }] },
-      { kind: "skip_markers", mark: "mismatch", state: "added", more: 0, text: { files: ["config.py"] }, cites: [{ row: null, file: "config.py", line: 1 }] },
-    ],
-  });
+const cite = (row: number | null, step?: number, file: string | null = null, line: number | null = null) => ({ row, file, line, step, at: step ? "14:27" : null });
+const evidenceNote = (over: Partial<ReviewerNote> = {}): ReviewerNote => ({
+  state: "ready", session: null, claims: null, claims_state: "off", reason: null, source: null, cap: 50, message: { row: 90, at: "14:30" }, facts: [
+    { kind: "tests", mark: "matches", state: "passed", more: 0, text: { files: [] }, cites: [cite(9, 4)] },
+    { kind: "outside_edits", mark: "mismatch", state: "outside", more: 0, text: { files: ["auth.py"] }, cites: [cite(5, 2)] },
+    { kind: "skip_markers", mark: "mismatch", state: "added", more: 0, text: { files: ["config.py"] }, cites: [cite(null, undefined, "config.py", 1)] },
+  ], ...over });
+const said = (mark: "matches" | "mismatch" | "cannot_tell", sentence_text: string, over = {}) =>
+  ({ claim: { kind: "builds" as const, sentence: 1 }, mark, row: null, sentence_text, ...over });
+const evidenceRow = (text: string | RegExp) => screen.getByText(text, { selector: ".evidence-row .text" }).closest(".evidence-row")!;
+
+test("a row of the evidence opens its step, or the diff at its line", async () => {
+  b.reviewerNote.mockResolvedValue(evidenceNote());
   b.reviewerStep.mockResolvedValue({ title: "Bash", command: "pytest -q", at: "14:27", output: "212 passed" });
   await open();
-  await click("Step 4");
+  await click(/Tests passed after its last edit/);
   expect(b.reviewerStep).toHaveBeenCalledWith("shop", "builder-1", "abc", 9);
   // Paper "a step opened from the evidence note": ‹ Changes / Step N  HH:MM, the title, the command, the output
-  expect(document.querySelector(".step-head")!.textContent).toBe("‹ Changes/Step 414:27");
+  expect(document.querySelector(".step-head")!.textContent).toBe("‹Changes/Step 414:27This check is wrong");
   expect(screen.getByRole("heading", { name: "Ran a command" })).toBeInTheDocument();
   expect(screen.getByText("pytest -q")).toBeInTheDocument();
   expect(screen.getByText("212 passed")).toBeInTheDocument();
-  expect(screen.getByText(/^The step as the agent's session recorded it/)).toBeInTheDocument();
-  expect(screen.getByText("Tests ran after its last edit and passed").closest(".evidence-line")).toHaveClass("cited");
+  expect(screen.getByText(/^The step as the agent’s session recorded it/)).toBeInTheDocument();
+  expect(evidenceRow("Tests passed after its last edit")).toHaveClass("on");
   fireEvent.keyDown(window, { key: "Escape" });
   await flush();
   expect(screen.queryByText("pytest -q")).toBeNull();
-  expect(document.querySelectorAll(".evidence-line.cited")).toHaveLength(0);
+  expect(document.querySelectorAll(".evidence-row.on")).toHaveLength(0);
   b.reviewerStep.mockResolvedValue({ title: "apply_patch", command: "", at: "14:20", output: "" });
-  await click("Step 2");
+  await click(/no step by builder-1 edited it/);
   expect(screen.getByRole("heading", { name: "Edited a file" })).toBeInTheDocument();
-  await click("‹ Changes");
+  expect(screen.getByRole("button", { name: "This warning is wrong" })).toBeInTheDocument();
+  await click("Changes");
   b.reviewerStep.mockResolvedValue({ title: "WebFetch", command: "", at: "14:20", output: "page" });
-  await click("Step 2");
+  await click(/no step by builder-1 edited it/);
   expect(screen.getByRole("heading", { name: "WebFetch" })).toBeInTheDocument();
-  await click("‹ Changes");
+  await click("Changes");
   b.reviewerStep.mockResolvedValue({});
-  await click("Step 4");
+  await click(/Tests passed after its last edit/);
   expect(screen.getByText("Assieme could not find this step")).toBeInTheDocument();
   b.reviewerStep.mockRejectedValue(new Error("This agent's branch changed after the review opened. Open the review again to see its steps."));
-  await click("‹ Changes");
-  await click("Step 4");
+  await click("Changes");
+  await click(/Tests passed after its last edit/);
   expect(screen.getByText(/branch changed after the review opened/)).toBeInTheDocument();
-  await click("config.py, line 1");
+  await click(/Skip added in config.py/);
   expect(screen.getByText("a = 2").closest("td")).toHaveClass("diff-code-selected");
+  expect(screen.getByRole("button", { name: "This warning is wrong" })).toBeInTheDocument();
+  fireEvent.click(document.querySelector(".review-side .file")!); // another file: no longer that row's proof
+  expect(screen.queryByRole("button", { name: "This warning is wrong" })).toBeNull();
+});
+
+test("a claim without a step opens the agent's message, as plain text", async () => {
+  b.reviewerNote.mockResolvedValue(evidenceNote({ claims_state: "ready", claims: [said("cannot_tell", "It builds")] }));
+  b.reviewerStep.mockResolvedValue({ title: "message", at: "14:30", output: "Done. <b>It builds</b>." });
+  await open();
+  await click(/Said “It builds”, but no step shows it/);
+  expect(b.reviewerStep).toHaveBeenCalledWith("shop", "builder-1", "abc", 90);
+  expect(document.querySelector(".step-head")!.textContent).toBe("‹Changes/builder-1’s message14:30This warning is wrong");
+  expect(screen.getByText("Done. <b>It builds</b>.")).toBeInTheDocument();
+});
+
+test("This warning is wrong moves the row to the end, and it is still there when the review opens again", async () => {
+  const facts = evidenceNote().facts;
+  b.reviewerNote.mockResolvedValue(evidenceNote());
+  b.reviewerStep.mockResolvedValue({ title: "Bash", command: "sed", at: "14:20", output: "" });
+  await open();
+  await click(/no step by builder-1 edited it/);
+  await click("This warning is wrong");
+  expect(b.reviewerWrong).toHaveBeenCalledWith("shop", "builder-1", "abc", "outside_edits", "mismatch", 5, false);
+  expect([...document.querySelectorAll(".evidence-row")].slice(-1)[0].textContent).toBe("auth.py changed, but no step by builder-1 edited it›You marked this warning wrongUndo");
+  expect(screen.queryByRole("button", { name: "This warning is wrong" })).toBeNull();
+  cleanup();
+  b.reviewerNote.mockResolvedValue(evidenceNote({ facts: [facts[0], { ...facts[1], wrong: true }, facts[2]] }));
+  await open();
+  expect(screen.getByText("You marked this warning wrong")).toBeInTheDocument();
+  b.reviewerWrong.mockRejectedValue("Assieme could not save the Wrong mark. Try again.");
+  await click("Undo");
+  expect(screen.getByText("You marked this warning wrong")).toBeInTheDocument(); // not taken back, and the review says so
+  expect(screen.getByText(/could not save the Wrong mark/)).toBeInTheDocument();
+});
+
+test("claims without evidence are the first check, without the ones marked wrong", async () => {
+  const claims = [said("matches", "Tests pass"), said("cannot_tell", "It builds"), said("mismatch", "Lint passes", { row: 7, step: 3 })];
+  b.reviewerNote.mockResolvedValue(evidenceNote({ claims_state: "ready", claims }));
+  b.reviewerStep.mockResolvedValue({ title: "message", at: "14:30", output: "Done." });
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [] }));
+  await open();
+  expect(document.querySelector(".check")!.textContent).toBe("2 claims have no evidenceShow ›");
+  expect(screen.getByRole("button", { name: "Merge into main" })).toHaveClass("ui-key-primary"); // it does not hold Merge back
+  fireEvent.click(document.querySelector(".check button")!);
+  await flush();
+  expect(evidenceRow(/It builds/)).toHaveClass("on");
+  cleanup();
+  b.reviewerNote.mockResolvedValue(evidenceNote({ claims_state: "ready", claims: [claims[0], claims[1], { ...claims[2], wrong: true }] }));
+  await open();
+  expect(document.querySelector(".check")!.textContent).toBe("1 claim has no evidenceShow ›");
+  for (const over of [{ claims_state: "off" as const }, { claims_state: "pending" as const }, { claims_state: "ready" as const, claims: [claims[0]] }]) {
+    cleanup();
+    b.reviewerNote.mockResolvedValue(evidenceNote(over));
+    await open();
+    expect(screen.queryByText(/no evidence$/)).toBeNull();
+  }
 });
 
 const testsNote = (state: string, mark = "matches") => ({
