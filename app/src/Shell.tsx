@@ -316,7 +316,10 @@ export default function Shell() {
     if (!runs) ended.current = left.team;
     else if (ended.current === left.team) setLeft(null);
   }, [left, snap]);
-  const returnLeft = (t: string, fresh: boolean) => { setLeft(null); act(() => (fresh ? teamStartAgain(t) : teamBringBack(t)), () => startedTeam(t)); };
+  const returnLeft = (l: NonNullable<typeof left>, fresh: boolean) => {
+    setLeft(null);
+    act(() => (fresh ? teamStartAgain(l.team) : teamBringBack(l.team)).catch((e) => { setLeft(l); throw e; }), () => startedTeam(l.team)); // refused: it is still the only way back
+  };
 
   const brief = () => { setBriefing(true); void tickStep("rules"); };
   const settingsButton = (
@@ -328,7 +331,8 @@ export default function Shell() {
   const agentsHere = (snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").length;
   // Paper "stop the team (sheet)": whose question waits, and which teams on this Mac keep running.
   const asking = (team ? listed[team]?.asking : undefined) ?? (snap?.teams ?? []).filter((t) => t.team === team && t.status === "blocked" && t.role).map((t) => t.role!);
-  const others = names.filter((n) => n !== team && !(snap?.teams ?? []).some((t) => t.team === n && t.machine));
+  // `names` also has a schedule's team between its runs, which doesn't run.
+  const others = names.filter((n) => n !== team && ((snap?.teams ?? []).some((t) => t.team === n && t.state === "live" && !t.machine) || snap?.found_teams?.includes(n)));
   // Paper TopBar: the other teams' news in the switcher; without any, a dot for changes to review. A team cut off while
   // another runs is offered in its menu; with no team running the panel offers it in full.
   const machines = teamsByMachine(snap, names, listed);
@@ -526,7 +530,7 @@ export default function Shell() {
       )}
       {left && ( // kept until it is closed: while another team runs, a team that was stopped is listed nowhere else
         <Notice key={left.team} ms={0} onDone={() => setLeft(null)}
-          action={<TextAction size="sm" onClick={() => returnLeft(left.team, left.run?.bring_back === false)}>{left.run?.bring_back === false ? "Start fresh" : "Bring back"}</TextAction>}>
+          action={<TextAction size="sm" onClick={() => returnLeft(left, left.run?.bring_back === false)}>{left.run?.bring_back === false ? "Start fresh" : "Bring back"}</TextAction>}>
           <code>{left.team}</code> stopped{left.run?.tasks_done ? ` with ${plural(left.run.tasks_done, "task")} done` : ""}.
         </Notice>
       )}

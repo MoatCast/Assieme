@@ -1282,6 +1282,19 @@ test("an undo acts on the team whose work it was, not on the one shown", async (
   expect(b.reviewShowLine).toHaveBeenCalledWith("stopped-team", "a.md", 3);
 });
 
+test("an undone discard goes back to the team it was discarded from, also after another team was opened", async () => {
+  b.activityUndo.mockResolvedValue({ clashes: [{ file: "a.md", lines: [[3, 4]] }] });
+  b.reviewShowLine.mockReset().mockResolvedValue({});
+  await openReview(); // beta
+  fireEvent.click(screen.getByRole("button", { name: "discard, undo kept" }));
+  pick("gamma");
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Show the lines" }));
+  await act(async () => {});
+  expect(b.reviewShowLine).toHaveBeenCalledWith("beta", "a.md", 3);
+});
+
 test("a merge refused after its review was left is said here, until it is closed", async () => {
   await openReview();
   act(() => { window.dispatchEvent(new CustomEvent("assieme-merge-refused", { detail: "`tester` was not merged. main has moved on." })); });
@@ -1301,8 +1314,8 @@ test("a notification waits for the answer about unsaved changes", async () => {
 });
 
 /** Stops the team shown through its sheet; the window moves to another team that runs. */
-async function stopBeta() {
-  b.recentTeams.mockResolvedValue({ teams: [{ name: "beta", bring_back: true, tasks_done: 0 }] });
+async function stopBeta(bring_back = true) {
+  b.recentTeams.mockResolvedValue({ teams: [{ name: "beta", bring_back, tasks_done: 0 }] });
   render(<Shell />);
   await flush();
   pressFile("onStopTeam");
@@ -1310,6 +1323,30 @@ async function stopBeta() {
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop team" })); });
   await flush();
 }
+
+test("a stopped team without its conversations is offered as Start fresh; refused, the notice stays, with the reason", async () => {
+  b.teamStartAgain.mockReset().mockRejectedValue("The project folder isn’t there.");
+  b.teamBringBack.mockReset();
+  await stopBeta(false);
+  fireEvent.click(screen.getByRole("button", { name: "Start fresh" }));
+  await flush();
+  expect(b.teamStartAgain).toHaveBeenCalledExactlyOnceWith("beta");
+  expect(b.teamBringBack).not.toHaveBeenCalled();
+  expect(screen.getAllByTestId("notice").map((n) => n.textContent)).toEqual(["beta stopped.", "The project folder isn’t there."]);
+});
+
+test("a schedule's team between its runs doesn't run: the stop sheet doesn't say it does, and the window doesn't move to it", async () => {
+  snap.current = SNAP([row("beta", "b")], { scheduled_teams: ["nightly"] });
+  render(<Shell />);
+  await flush();
+  pressFile("onStopTeam");
+  await flush();
+  expect(screen.getByRole("dialog").textContent).not.toContain("nightly");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop team" })); });
+  await flush();
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
+  expect(screen.queryByTestId("notice")).toBeNull();
+});
 
 test("the notice of a stopped team goes once the team runs again", async () => {
   await stopBeta();

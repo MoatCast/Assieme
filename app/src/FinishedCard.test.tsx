@@ -110,6 +110,16 @@ test("the queue keeps what is merged and what was left for later, and the number
   expect(screen.getByText("Review 2 of 4 in merge order")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "2 codex-1 now reviewing" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "‹ Previous" })).toBeDisabled(); // only a merged one before it
+  const onPass = vi.fn();
+  fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
+  cleanup();
+  await show({ role: "codex-1", queue: { order, past, onSelect, onPass } });
+  fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
+  expect(onPass).toHaveBeenCalledExactlyOnceWith("codex-1");
+  cleanup();
+  await show({ role: "tester-2", queue: { order, past, onSelect, onPass } }); // merged: Next doesn't leave it for later
+  fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
+  expect(onPass).toHaveBeenCalledTimes(1);
   cleanup();
   await show({ queue: { order: [{ roles: ["builder-2"], files: [], why: null }], past: past.slice(0, 1), onSelect } });
   expect(screen.getByText("Review 2 of 2 in merge order")).toBeInTheDocument(); // the last one keeps its place

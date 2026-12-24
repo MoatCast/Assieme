@@ -940,6 +940,12 @@ test("without open findings Team overview's count is the fixes, and the team's o
   expect(viewCount("Board")).toBe("No open tasks");
 });
 
+test("with only closed findings and no fixes, Team overview has no count: findings were reported", async () => {
+  b.findingsList.mockResolvedValue({ findings: [{ ...FOUR[0], state: "fixed" }], files_changed: false });
+  await show(QUIET);
+  expect(viewCount("Team overview")).toBe("");
+});
+
 test("the counts beside the views before there is anything to count, and once the team has finished", async () => {
   b.findingsList.mockResolvedValue({ findings: [], files_changed: false });
   const asking = await show(MAP({ panes: [pane("planner", { state: "asking", since_s: 60, fix: Q("Go?") }), pane("builder")], open_tasks: 3, own_task_open: true }));
@@ -1218,11 +1224,23 @@ test("the merge order keeps what Next left for later, with its failed tests, and
   expect(queueRows().some((r) => r!.includes(open))).toBe(true);
 });
 
+test("a change left for later leaves the merge order once it no longer waits, as when it was merged elsewhere", async () => {
+  const { rerender, props } = await queueOf("tester", "docs", "api");
+  const passed = ["tester", "docs", "api"].find((r) => inPanel()!.includes(r))!;
+  fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
+  await flush();
+  expect(queueRows().find((r) => r!.includes(passed))).toContain("Left for later");
+  b.reviewWaiting.mockResolvedValue(waitsFor(...["tester", "docs", "api"].filter((r) => r !== passed)));
+  rerender(<Window {...props} pollMs={100001} />);
+  await flush();
+  expect(queueRows().some((r) => r!.includes(passed))).toBe(false);
+});
+
 /** What a key does, to run after its screen has gone: an answer that comes late. */
 const later = (key: HTMLElement) => (Object.entries(key).find(([k]) => k.startsWith("__reactProps"))![1] as { onClick: () => void }).onClick;
 
 test("a merge that answers after the person opened another agent leaves that agent open", async () => {
-  b.reviewWaiting.mockResolvedValue([{ team: "shop", project: "/p", role: "tester", branch: "b", ahead: 1 }]);
+  b.reviewWaiting.mockResolvedValue(["tester", "docs"].map((role) => ({ team: "shop", project: "/p", role, branch: role, ahead: 1 }))); // docs is next in the order
   const { props } = await show(MAP({ panes: [pane("tester", { state: "idle" }), pane("docs", { state: "idle" }), pane("api")] }));
   fireEvent.click(screen.getByRole("button", { name: /^tester,/ }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));

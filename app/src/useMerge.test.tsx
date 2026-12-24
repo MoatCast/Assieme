@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { b } from "./test/bridgeMock";
 
@@ -370,7 +370,7 @@ test("undoneText names the edits an undo kept", () => {
   expect(undoneText("tester", ["a", "b", "c", "d"])).toBe("Undone. `tester`’s work is back, ready to review. Your edits in 4 files are kept.");
 });
 
-test("a merge refused after its screen has gone is told to the window, without git's output; the person's own stop is not", async () => {
+test("a merge refused after its screen has gone is told to the window, without git's output", async () => {
   const told = vi.fn();
   const off = onLateRefusal(told);
   let no = (_: string) => {};
@@ -382,6 +382,21 @@ test("a merge refused after its screen has gone is told to the window, without g
   await flush();
   expect(told).toHaveBeenCalledExactlyOnceWith("`tester` was not merged. main has moved on since you opened this review.");
   expect(onProblem).not.toHaveBeenCalledWith(expect.stringContaining("moved on"));
+  off();
+});
+
+test("a merge the person stopped before leaving its screen isn't told to the window, unless a check changed files", async () => {
+  const told = vi.fn();
+  const off = onLateRefusal(told);
+  for (const [end, times] of [["", 0], [" Changed: retry.py.", 1]] as const) {
+    vi.useFakeTimers();
+    const m = await committing("main", { step: "checks", seconds: 5 });
+    b.reviewMergeStop.mockResolvedValue({ changed: [] });
+    await click("Stop, don’t merge");
+    cleanup();
+    await m.no(`The merge was stopped before your edits were committed.${end}`);
+    expect(told).toHaveBeenCalledTimes(times);
+  }
   off();
 });
 
