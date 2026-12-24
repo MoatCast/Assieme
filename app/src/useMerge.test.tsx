@@ -53,6 +53,31 @@ test("the person's edits: the sheet lists the files, then one key commits and me
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("while the edits are committed the sheet stays: Escape and Not now cannot hide a merge that is running", async () => {
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [] });
+  let done = (_: typeof DONE) => {};
+  b.reviewMerge.mockReturnValue(new Promise((ok) => { done = ok; }));
+  await mergeWith({ role: "tester", base: "main" });
+  await click("Commit my edits and merge");
+  const sheet = screen.getByRole("dialog", { name: "Commit your edits before merging?" });
+  fireEvent.keyDown(sheet, { key: "Escape" });
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(button("Not now")).toBeDisabled();
+  expect(button("Commit my edits and merge")).toBeDisabled();
+  done(DONE);
+  await flush();
+  expect(onMerged).toHaveBeenCalledWith(DONE);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("Escape closes the sheet, and no edit is committed", async () => {
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [] });
+  await mergeWith({ role: "tester", base: "main" });
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(b.reviewMerge).not.toHaveBeenCalled();
+});
+
 test("the same lines: neither step, and the agent can be asked", async () => {
   b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [{ file: "retry.py", lines: [[41, 48]] }] });
   b.reviewResolve.mockResolvedValue({ restarted: false });

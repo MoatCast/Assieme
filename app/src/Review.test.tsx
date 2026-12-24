@@ -652,6 +652,18 @@ test("a failing test is asked about first, then the edits; both answers reach th
   expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-1", "abc", true, ["README"]);
 });
 
+test("the open question about failing tests turns its merge key off when the agent's copy gets uncommitted edits", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [FAILING[0], OK[1], OK[2]] as ReviewData["checks"] }));
+  await open();
+  await click("Merge into main");
+  expect(screen.getByRole("button", { name: "Merge anyway" })).toBeEnabled();
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [FAILING[0], OK[1], OK[2], FAILING[3]] as ReviewData["checks"] }));
+  await later();
+  expect(screen.getByRole("button", { name: "Merge anyway" })).toBeDisabled();
+  await click("Merge anyway");
+  expect(b.reviewMerge).not.toHaveBeenCalled();
+});
+
 test("a question about failing tests merges the commit it was asked about", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ checks: [{ ...OK[0], state: "bad", text: "3 of 212 tests fail" }, OK[1], OK[2]] as ReviewData["checks"] }));
   await open();
