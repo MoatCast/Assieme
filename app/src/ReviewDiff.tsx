@@ -21,7 +21,7 @@ function NoteCard({ note, role, away, busy, onAct }: {
   // Paper "Review: a note for a line no longer in the diff": the mark, "commented on", and Hide in place of Ignore.
   if (away)
     return (
-      <div className="note away">
+      <div className="line-note away">
         <div className="note-head"><StatusMark state="note" /><span><code>{note.author}</code> commented on {away === "file" && <><code>{note.file}</code>, </>}line {note.line}, which this change {away === "file" ? "doesn’t touch" : "no longer includes"}:</span></div>
         <div className="note-text">{note.text}</div>
         <div className="note-actions">
@@ -31,7 +31,7 @@ function NoteCard({ note, role, away, busy, onAct }: {
       </div>
     );
   return (
-    <div className="note">
+    <div className="line-note">
       <div className="note-head"><span><code>{note.author}</code> on line {note.line}</span></div>
       <div className="note-text">{note.text}</div>
       <div className="note-actions">

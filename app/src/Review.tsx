@@ -32,11 +32,11 @@ const MARKS: Record<ReviewCheck["state"], { state: Mark; label: string }> = {
 
 /** File names inside a check's words are set in the code face, as in Paper. */
 function rich(id: string, text: string): ReactNode {
-  const conflicts = id === "conflicts" && text.match(/^(Conflicts with \S+ in )(.+)$/);
-  if (conflicts) return <>{conflicts[1]}<code>{conflicts[2]}</code></>;
+  const conflicts = id === "conflicts" && text.match(/^(Conflicts with )(\S+) in (.+)$/);
+  if (conflicts) return <>{conflicts[1]}<code>{conflicts[2]}</code> in <code>{conflicts[3]}</code></>;
   const also = text.match(/^(\S+) also changed (.+)$/);
   if (also) return <><code>{also[1]}</code> also changed <code>{also[2]}</code></>;
-  const dirty = text.match(/^(\S+)( has uncommitted edits in its copy)$/);
+  const dirty = text.match(/^(\S+)( has uncommitted edits in its copy| is still reading)$/);
   if (dirty) return <><code>{dirty[1]}</code>{dirty[2]}</>;
   return text;
 }
@@ -58,6 +58,52 @@ function ReviewCheckRow({ check, links, sub }: { check: ReviewCheck; links?: Rea
 const NARROW = 640;
 
 export { undoWhen };
+
+/** The files an open review lists before "Show all 14 files". */
+const FEW = 5;
+
+/** The line above Merge and the keys beside it, from Paper "Review: footer": the first reason wins. `next` is the ivory
+ *  key, or "changes", the brown one beside an ivory Merge. `asked`: the agent was asked to commit, finish or resolve. */
+export function footer(d: ReviewData, s: { comments: number; edits: string[]; until: string; asked: boolean }): {
+  line: ReactNode; spin?: boolean; next: "resolve" | "commit" | "finish" | "comments" | "tests" | "changes" | null;
+  mergeKind: "primary" | "secondary"; mergeOff: boolean;
+} {
+  const me = <code>{d.role}</code>;
+  const base = <code>{d.base}</code>;
+  const check = (id: string) => d.checks.find((c) => c.id === id);
+  const bad = (id: string) => (check(id)?.state === "bad" ? check(id) : undefined);
+  const wait = (line: ReactNode, spin = false) => ({ line, next: null, mergeKind: "primary" as const, mergeOff: true, ...(spin && { spin }) });
+  const first = <T extends string>(next: T, line: ReactNode, mergeOff = true) => ({ line, next, mergeKind: "secondary" as const, mergeOff });
+
+  if (d.claim_check?.state === "pending") return wait(<>Checking on {base}…</>, true);
+  const gone = bad("base");
+  if (gone) return wait(gone.text);
+  const conflict = bad("conflicts");
+  if (d.unsaved === "resolving" || (s.asked && (d.unsaved === "finish" || (!d.unsaved && conflict))))
+    return wait(<>{me} is resolving the conflict…</>, true);
+  if (d.unsaved && s.asked) return wait(<>{me} is committing its edits…</>, true);
+  if (d.unsaved === "finish") return first("finish", <>{me} has stopped in the middle of a merge in its copy.</>);
+  if (d.unsaved === "ask") return first("commit", <>{me} has uncommitted edits, which this merge would leave out.</>);
+  if (d.unsaved === "commit") return first("commit", <>{me} has stopped and left uncommitted edits. Assieme can commit them for you to review.</>);
+  if (conflict && d.container) return wait(<>{me} works in a container. Merge {base} into its branch with git, then merge here.</>);
+  if (conflict) {
+    const files = d.conflicts ?? [];
+    return first("resolve", !files.length ? <>{rich("conflicts", conflict.text)}.</>
+      : <>{me} and {base} both changed {files.length > 3 ? `${files.length} files` : fileList(files)}.</>);
+  }
+  if (d.ahead === 0) return wait(<>{me} has no changes to merge.</>);
+  const left = check("uncommitted");
+  if (left) return wait(<>{rich("uncommitted", left.text)}.</>);
+
+  const merging = <>Merging adds {me}’s {plural(d.files.length, "file")} to {base} and stops {me}. You can undo it until {s.until}.</>;
+  if (s.comments) return first("comments", merging, false);
+  const tests = bad("tests");
+  if (tests) return first("tests", <>{tests.failed ? `${tests.failed} of ${tests.failed + (tests.passed ?? 0)} tests fail` : "The tests fail"}. You can still merge, after a confirmation.</>, false);
+  const on = { next: null, mergeKind: "primary" as const, mergeOff: false };
+  if (s.edits.length) return { ...on, line: <>You have uncommitted edits in {s.edits.length > 3 ? `${s.edits.length} files` : fileList(s.edits)}. Merge asks to commit them first.</> };
+  if (d.reading) return { ...on, mergeKind: "secondary", line: <><code>{d.reading}</code> is still reading. You can merge now, and undo it until {s.until}.</> };
+  return { ...on, line: merging, next: "changes" };
+}
 
 type Dialog = "ask" | "discard" | "merge" | "pull" | null;
 
@@ -90,7 +136,10 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [cited, setCited] = useState<{ file: string; line: number } | null>(null); // the diff line a note's citation opened
   const [agentTests, setAgentTests] = useState<Fact | undefined>(); // the evidence note's tests fact: the agent's last run
   const [narrow, setNarrow] = useState(false);
-  const [committing, setCommitting] = useState<"asked" | "working" | null>(null); // the agent was asked to commit its edits
+  const [handed, setHanded] = useState<"asked" | "working" | null>(null); // the agent was asked to commit, finish or resolve
+  const [reopened, setReopened] = useState(false); // the choice of who checks claims, from the menu
+  const [ready, setReady] = useState(false); // the evidence note is, so there are claims to check
+  const [all, setAll] = useState(false); // every file is listed
   const [mergeTip, setMergeTip] = useState(""); // the commit the question about the tests was asked for
   const [reopens, setReopens] = useState(""); // the findings this work fixes, which a discard opens again
   const root = useRef<HTMLDivElement>(null);
@@ -121,9 +170,9 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     }
   }, pollMs, [team, role]);
 
-  // Asked to commit its edits: over once they are committed, or once the agent has worked and stopped with them still there.
+  // Handed to the agent: over once its copy is clean, or once it has worked and stopped with the edits still there.
   useEffect(() => {
-    setCommitting((was) => !was || !data?.unsaved || data.unsaved === "commit" ? null
+    setHanded((was) => !was || !data?.unsaved || data.unsaved === "commit" ? null
       : data.agent.working ? "working" : was === "working" ? null : was);
   }, [data]);
 
@@ -173,8 +222,9 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     );
 
   const file = data.files.find((f) => f.path === picked) ?? data.files[0];
+  const few = data.files.slice(0, FEW);
+  const shown = all ? data.files : !file || few.includes(file) ? few : [...few.slice(0, -1), file];
   const check = (id: string) => data.checks.find((c) => c.id === id);
-  const blocked = check("conflicts")?.state === "bad" || check("base")?.state === "bad" || !!check("uncommitted") || data.ahead === 0;
   const testCheck = check("tests");
   const tests = testCheck?.state;
   const working = data.agent.working;
@@ -183,8 +233,6 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     setProblem("");
     void m.merge(tip, force);
   };
-  const edits = data.uncommitted ?? []; // the person's own, which Merge asks to commit first
-  const claim = data.claim_check?.state === "pending";
   const open = data.notes.length; // reviewer comments not yet sent or ignored
   const note = (id: string, action: "fix" | "ignore") => act(async () => {
     const r = await reviewNote(team, role, id, action);
@@ -204,9 +252,9 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const askTests = () => askFor(testCheck?.detail
     ? `${testCheck.text}. ${testCheck.command ? `Assieme ran \`${testCheck.command}\`, and its` : "The"} output ends with:\n\n${testCheck.detail}\n\nPlease fix this and commit.`
     : `${testCheck?.text}. Please fix this and commit.`);
-  const askCommit = (text: string) => act(async () => {
-    const r = await reviewAsk(team, role, text);
-    if (!r.waiting) setCommitting("asked");
+  const hand = (ask: () => Promise<{ restarted: boolean; waiting?: boolean }>) => act(async () => {
+    const r = await ask();
+    if (!r.waiting) setHanded("asked");
     asked(r);
   });
   const show = (get: () => Promise<ReviewView | OpenStep>) => act(async () => setView(await get()));
@@ -221,53 +269,24 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   });
   const link = (text: string, onClick: () => void) => <TextAction size="sm" className="check-link" disabled={busy} onClick={onClick}>{text}</TextAction>;
   /** The follow-up beside a check that needs one. */
-  const follow = (c: ReviewCheck): ReactNode => {
-    if (c.id === "tests" && c.state === "bad") return link(`Ask ${role} to fix it`, askTests);
-    if (c.id === "conflicts" && c.state === "bad") return <>
-      {link("Show conflicts ›", () => void show(() => reviewConflicts(team, role)))}
-      {link(`Ask ${role} to resolve it`, () => void act(async () => asked(await reviewResolve(team, role))))}
-    </>;
-    if (c.id === "uncommitted") return <>
-      {link("Show uncommitted edits ›", () => void show(() => reviewUnsaved(team, role)))}
-      {data.unsaved === "ask" && !committing && link(`Ask ${role} to commit them`, () => void askCommit(COMMIT))}
-    </>;
-    return null;
-  };
-  const showStep = (row: number, n: number, when: string | null) =>
-    void show(async () => ({ ...await reviewerStep(team, role, data.tip, row), n, when }));
-
-  // The footer, from Paper "Review: footer": the consequence over the keys, the key for the next step filled.
   const until = undoUntil();
   const failing = testCheck?.failed ?? 0;
-  const ran = failing + (testCheck?.passed ?? 0);
   const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} in this copy` : "The tests fail in this copy";
-  const caption = `Merging stops ${role} and cleans up its copy. You can undo it until ${until}.`;
-  const me = <code>{role}</code>;
-  const spin = (text: ReactNode) => <><Spinner label={null} /><span>{text}</span></>;
-  const unsaved = data.unsaved ?? null;
-  const resolving = unsaved === "resolving" || (unsaved === "finish" && !!committing);
-  const line = claim ? spin("Checking on main…")
-    : resolving ? spin(<>{me} is resolving the conflict…</>)
-    : committing && unsaved ? spin(<>{me} is committing its edits…</>)
-    : unsaved === "finish" ? <>{me} has stopped in the middle of a merge in its copy.</>
-    : unsaved === "ask" ? <>{me} has uncommitted edits, which this merge would leave out.</>
-    : unsaved === "commit" ? <>{me} has stopped and left uncommitted edits. Assieme can commit them for you to review.</>
-    : open === 0 && tests === "bad"
-    ? <>{failing ? `${failing} of ${ran} tests fail` : "The tests fail"}. Merge asks first, in “{failWords}”.</>
-    : open === 0 && check("uncommitted") ? <>{me} has uncommitted edits in its copy.</>
-    : open === 0 && edits.length ? <>You have uncommitted edits in {edits.length > 3 ? `${edits.length} files` : fileList(edits)}. Merge asks to commit them first.</>
-    : open === 0 && data.reading ? <><code>{data.reading}</code> is still reading. You can merge now, and undo it until {until}.</>
-    : caption;
-  const nextKey = unsaved ? (resolving || committing ? null
-      : unsaved === "ask" ? <Key kind="primary" disabled={busy} onClick={() => askCommit(COMMIT)}>Ask {role} to commit them</Key>
-      : unsaved === "finish" ? <Key kind="primary" disabled={busy} onClick={() => askCommit(FINISH)}>Ask {role} to finish it</Key>
-      : <Key kind="primary" disabled={busy} onClick={() => act(async () => { await reviewCommitUnsaved(team, role, data.tip); refresh(); })}>Commit its edits</Key>)
-    : open > 0 ? <Key kind="primary" disabled={busy} onClick={fixAll}>Ask {role} to fix {plural(open, "comment")}</Key>
-    : tests === "bad" ? <Key kind="primary" disabled={busy} onClick={askTests}>Ask {role} to fix it</Key>
-    : null;
-  const mergeOff = blocked || claim || !!unsaved;
+  const foot = footer(data, { comments: open, edits: data.uncommitted ?? [], until, asked: !!handed });
+  const resolve = () => void hand(() => reviewResolve(team, role));
+  const commit = () => void (data.unsaved === "commit" ? act(async () => { await reviewCommitUnsaved(team, role, data.tip); refresh(); })
+    : hand(() => reviewAsk(team, role, COMMIT)));
+  const ivory = (text: string, onClick: () => void) => <Key kind="primary" disabled={busy} onClick={onClick}>{text}</Key>;
+  const nextKey = foot.next && {
+    resolve: () => ivory(`Ask ${role} to resolve it`, resolve),
+    commit: () => ivory(data.unsaved === "commit" ? "Commit its edits" : `Ask ${role} to commit them`, commit),
+    finish: () => ivory(`Ask ${role} to finish it`, () => void hand(() => reviewAsk(team, role, FINISH))),
+    comments: () => ivory(`Ask ${role} to fix ${plural(open, "comment")}`, () => void fixAll()),
+    tests: () => ivory(`Ask ${role} to fix it`, askTests),
+    changes: () => <Key disabled={busy} onClick={() => askFor("")}>Ask for changes…</Key>,
+  }[foot.next]();
   const mergeKey = (
-    <Key kind={nextKey || data.reading ? "secondary" : "primary"} disabled={busy || mergeOff}
+    <Key kind={foot.mergeKind} disabled={busy || foot.mergeOff}
       onClick={() => {
         if (tests !== "bad" && tests !== "running" && tests !== "none" && !working) return merge(data.tip, false);
         setMergeTip(data.tip);
@@ -276,6 +295,21 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       Merge into {data.base}
     </Key>
   );
+  const follow = (c: ReviewCheck): ReactNode => {
+    if (c.id === "tests" && c.state === "bad") return link(`Ask ${role} to fix it`, askTests);
+    if (c.id === "conflicts" && c.state === "bad") return <>
+      {link("Show conflicts ›", () => void show(() => reviewConflicts(team, role)))}
+      {foot.next === "resolve" && link(`Ask ${role} to resolve it`, resolve)}
+    </>;
+    if (c.id === "uncommitted") return <>
+      {link("Show uncommitted edits ›", () => void show(() => reviewUnsaved(team, role)))}
+      {foot.next === "commit" && data.unsaved === "ask" && link(`Ask ${role} to commit them`, commit)}
+    </>;
+    return null;
+  };
+  const showStep = (row: number, n: number, when: string | null) =>
+    void show(async () => ({ ...await reviewerStep(team, role, data.tip, row), n, when }));
+
   const discard = () => {
     setReopens("");
     setDialog("discard");
@@ -294,15 +328,16 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const comments = open > 0 && (
     <div className="check check-warn">
       <span className="check-mark"><StatusMark state="note" label="Note" /></span>
-      <div className="check-body"><span>{plural(open, "reviewer comment")} open</span>
-        {link("Show ›", () => pick(data.notes[0].file))}</div>
+      <div className="check-body"><span>{plural(open, "reviewer comment")} open</span></div>
+      {link("Show ›", () => pick(data.notes[0].file))}
     </div>
   );
   const evidence = (
     <EvidenceNote key={data.tip} team={team} role={role} tip={data.tip} stepOpen={!!view && !("diff" in view)}
       onShowStep={showStep}
       onShowDiff={(path, line) => { pick(path); setCited({ file: path, line }); }}
-      onNote={(n) => setAgentTests(n?.facts.find((f) => f.kind === "tests"))} onTestsStarted={() => refresh()} />
+      reopened={reopened} onReopened={setReopened}
+      onNote={(n) => { setAgentTests(n?.facts.find((f) => f.kind === "tests")); setReady(n?.state === "ready"); }} onTestsStarted={() => refresh()} />
   );
   const counts = (f: { add: number; del: number }) => (
     <span className="count">{f.add > 0 && <i className="add">+{f.add}</i>} {f.del > 0 && <i className="del">−{f.del}</i>}</span>
@@ -316,8 +351,9 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       <div className="review-head">
         {crumbs}
         <MenuButton label={<Dots />} className="ui-icon-button" ariaLabel="More" align="end" width={312}>
-          <MenuItem onSelect={() => askFor("")}>Ask for changes</MenuItem>
+          <MenuItem onSelect={() => askFor("")}>Ask for changes…</MenuItem>
           <MenuItem disabled={busy || data.ahead === 0} onSelect={() => (saved.length ? setDialog("pull") : void pullRequest())}>Open pull request</MenuItem>
+          {ready && <MenuItem onSelect={() => setReopened(true)}>Choose who checks claims…</MenuItem>}
           {narrow && <MenuItem disabled={busy} onSelect={discard}>{discardLabel}</MenuItem>}
         </MenuButton>
       </div>
@@ -351,18 +387,19 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
               {comments}
               {m.failed && <MergeFailed failed={m.failed} />}
             </div>
-            {evidence}
-            <PreviewGroup team={team} role={role} pv={pv} />
             <div className="side-group files">
               <h2>Files</h2>
-              {data.files.map((f) => (
+              {shown.map((f) => (
                 <button key={f.path} type="button" className={`file${f === file ? " on" : ""}`} aria-current={f === file}
                   onClick={() => pick(f.path)}>
                   <span className="file-path">{f.path}</span>{counts(f)}
                 </button>
               ))}
+              {shown.length < data.files.length && <TextAction size="sm" className="all-files" onClick={() => setAll(true)}>Show all {data.files.length} files</TextAction>}
               {data.files.length === 0 && <p className="nothing">No changes yet.</p>}
             </div>
+            {evidence}
+            <PreviewGroup team={team} role={role} pv={pv} />
           </aside>
         )}
         <main className="review-main">
@@ -390,8 +427,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       <footer className="review-foot">
         {!narrow && <TextAction className="review-discard" disabled={busy} onClick={discard}>{discardLabel}</TextAction>}
         <div className="review-foot-end">
-          <p className="review-foot-line">{line}</p>
-          <div className="review-keys">{mergeKey}{nextKey}</div>
+          <p className="review-foot-line">{foot.spin && <Spinner label={null} />}<span>{foot.line}</span></p>
+          <div className="review-keys">{foot.next === "changes" ? <>{nextKey}{mergeKey}</> : <>{mergeKey}{nextKey}</>}</div>
         </div>
       </footer>
 
@@ -436,10 +473,10 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         <Sheet title={tests === "bad" ? failWords : tests === "running" ? "The tests are still running" : tests === "none" ? "The tests did not run" : <><code>{role}</code> is still working</>}
           onClose={() => !busy && setDialog(null)}
           actions={<>
-            <Key disabled={busy || mergeOff} onClick={() => merge(mergeTip, true)}>{tests === "bad" && failing ? `Merge with ${plural(failing, "failing test")}` : "Merge anyway"}</Key>
+            <Key disabled={busy || foot.mergeOff} onClick={() => merge(mergeTip, true)}>{tests === "bad" && failing ? `Merge with ${plural(failing, "failing test")}` : "Merge anyway"}</Key>
             <Key kind="primary" disabled={busy} onClick={() => setDialog(null)}>Not yet</Key>
           </>}>
-          <p>{tests === "bad" && failing ? `${failing} of ${ran} tests fail. ` : ""}Merging also stops <code>{role}</code> and cleans up its copy. You can undo this until {until}, from its row in Activity.</p>
+          <p>{tests === "bad" && failing ? <>{failing} of {failing + (testCheck?.passed ?? 0)} tests fail{testCheck?.named && <>, including <code>{testCheck.named}</code></>}. </> : ""}Merging also stops <code>{role}</code> and cleans up its copy. You can undo this until {until}, from its row in Activity.</p>
         </Sheet>
       )}
       {sent && <Notice key={sent} ms={6000} onDone={() => setSent("")}>{sent}</Notice>}

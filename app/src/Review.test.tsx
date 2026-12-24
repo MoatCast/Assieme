@@ -5,7 +5,7 @@ import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
-import Review, { undoWhen } from "./Review";
+import Review, { footer, undoWhen } from "./Review";
 import { flush } from "./test/helpers";
 
 const DIFF = `diff --git a/retry.py b/retry.py
@@ -32,7 +32,7 @@ index 3333333..4444444 100644
 const OK = [
   { id: "tests", state: "ok", text: "Tests pass, 212 of 212", detail: "" },
   { id: "conflicts", state: "ok", text: "No conflicts with main", detail: "" },
-  { id: "own-files", state: "ok", text: "Only touched its own files", detail: "" },
+  { id: "own-files", state: "ok", text: "Changes test files only", detail: "" },
 ];
 const DATA: ReviewData = {
   team: "shop", role: "builder-1", project: "checkout-service", base: "main", branch: "assieme/shop/builder-1", tip: "abc", ahead: 3,
@@ -44,6 +44,7 @@ const DATA: ReviewData = {
   ],
   agent: { live: true, working: false, address: "t1" },
 };
+const READY = { state: "ready", facts: [], claims: null, claims_state: "off", reason: null, source: null, cap: 50 };
 const withChecks = (over: Partial<ReviewData>) => ({ ...DATA, ...over });
 const onBack = vi.fn();
 const onMerged = vi.fn();
@@ -116,7 +117,7 @@ test("a note sits under its line; one whose line has gone sits at the top", asyn
   const row = screen.getByText("def backoff():").closest("tr")!;
   expect(within(row.nextElementSibling as HTMLElement).getByText("cap at 6s?")).toBeInTheDocument();
   expect(screen.getByText(/which this change no longer includes/)).toBeInTheDocument();
-  expect(screen.getByText("logs nothing").closest(".note")!.parentElement).toHaveClass("diff-area");
+  expect(screen.getByText("logs nothing").closest(".line-note")!.parentElement).toHaveClass("diff-area");
 });
 
 test("Ignore on a note under its line, and Hide on one whose line has gone, call the brain", async () => {
@@ -147,7 +148,7 @@ test("merging with good checks needs no confirmation", async () => {
 test("failing tests and a working agent ask first", async () => {
   b.reviewGet.mockResolvedValue(withChecks({
     agent: { live: true, working: true, address: "t1" },
-    checks: [{ id: "tests", state: "bad", text: "Tests fail, 3 of 212", detail: "E boom" }, OK[1], OK[2]] as ReviewData["checks"],
+    checks: [{ id: "tests", state: "bad", text: "3 of 212 tests fail", detail: "E boom" }, OK[1], OK[2]] as ReviewData["checks"],
   }));
   await open();
   expect(screen.getByText("E boom")).toBeInTheDocument();
@@ -173,7 +174,7 @@ test("a starting branch that is gone turns Merge off", async () => {
   const text = "This work started from feature, which is no longer a branch in this project. Make feature again, then merge.";
   b.reviewGet.mockResolvedValue(withChecks({ checks: [OK[0], { id: "base", state: "bad", text, detail: "" }, OK[2]] as ReviewData["checks"] }));
   await open();
-  expect(screen.getByText(text)).toBeInTheDocument();
+  expect(screen.getAllByText(text)).toHaveLength(2); // the check, and the line above Merge
   expect(screen.getByRole("button", { name: /^Merge into/ })).toBeDisabled();
 });
 
@@ -198,7 +199,7 @@ test("a refused merge shows the brain's words and keeps the screen", async () =>
 test("shows git's text under Details", async () => {
   b.reviewAsk.mockRejectedValue("builder-1 has stopped and couldn't start again: Assieme couldn't make builder-1's copy.\n\nDetails:\ngit worktree add\nfatal: no");
   await open();
-  await menu("Ask for changes");
+  await menu("Ask for changes…");
   fireEvent.change(screen.getByLabelText("Your request"), { target: { value: "cap at 6s" } });
   await click("Send to builder-1");
   screen.getByText(/couldn't make builder-1's copy\.$/);
@@ -255,7 +256,7 @@ test("Discard says that a container agent's uncommitted edits don't come back", 
 
 test("Ask for changes sends the words and needs some", async () => {
   await open();
-  await menu("Ask for changes");
+  await menu("Ask for changes…");
   expect(screen.getByRole("button", { name: "Send to builder-1" })).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Your request"), { target: { value: "cap at 6s" } });
   await click("Send to builder-1");
@@ -266,14 +267,14 @@ test("Ask for changes sends the words and needs some", async () => {
 
 test("asking for a failing test's fix starts from what failed, and never replaces the person's own words", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [
-    { id: "tests", state: "bad", text: "Tests fail, 3 of 212", detail: "E boom", command: "npm test" }, OK[1], OK[2]] as ReviewData["checks"] }));
+    { id: "tests", state: "bad", text: "3 of 212 tests fail", detail: "E boom", command: "npm test" }, OK[1], OK[2]] as ReviewData["checks"] }));
   await open();
   const words = () => (screen.getByLabelText("Your request") as HTMLTextAreaElement).value;
   const ask = () => fireEvent.click(screen.getAllByRole("button", { name: "Ask builder-1 to fix it" })[0]);
   ask();
-  expect(words()).toBe("Tests fail, 3 of 212. Assieme ran `npm test`, and its output ends with:\n\nE boom\n\nPlease fix this and commit.");
+  expect(words()).toBe("3 of 212 tests fail. Assieme ran `npm test`, and its output ends with:\n\nE boom\n\nPlease fix this and commit.");
   await click("Cancel");
-  await menu("Ask for changes"); // another request starts empty
+  await menu("Ask for changes…"); // another request starts empty
   expect(words()).toBe("");
   fireEvent.change(screen.getByLabelText("Your request"), { target: { value: "cap at 6s" } });
   await click("Cancel");
@@ -285,7 +286,8 @@ test("a conflict is sent to the agent to resolve", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ checks: [OK[0], { id: "conflicts", state: "bad", text: "Conflicts with main in a.py", detail: "" }, OK[2]] as ReviewData["checks"] }));
   b.reviewResolve.mockResolvedValue({ restarted: true });
   await open();
-  await click("Ask builder-1 to resolve it");
+  fireEvent.click(screen.getAllByRole("button", { name: "Ask builder-1 to resolve it" })[1]); // the footer's key
+  await flush();
   expect(b.reviewResolve).toHaveBeenCalledWith("shop", "builder-1");
   expect(screen.getByText("builder-1 started again with your request.")).toBeInTheDocument();
 });
@@ -302,7 +304,7 @@ test("tests that did not run ask first", async () => {
 
 test("Escape closes a question", async () => {
   await open();
-  await menu("Ask for changes");
+  await menu("Ask for changes…");
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   await flush();
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -457,11 +459,11 @@ test("with no comment open, Merge is the filled key, with what follows under it"
   await open();
   expect(screen.queryByText(/reviewer comment/)).toBeNull();
   expect(screen.getByRole("button", { name: "Merge into main" })).toHaveClass("ui-key-primary");
-  expect(screen.getByText(/You can undo it until/).textContent).toMatch(/^Merging stops builder-1 and cleans up its copy\. You can undo it until tomorrow, \d\d:\d\d\.$/);
+  expect(screen.getByText(/You can undo it until/).textContent).toMatch(/^Merging adds builder-1’s 2 files to main and stops builder-1\. You can undo it until tomorrow, \d\d:\d\d\.$/);
 });
 
 const FAILING = [
-  { id: "tests", state: "bad", text: "Tests fail, 3 of 212", detail: "" },
+  { id: "tests", state: "bad", text: "3 of 212 tests fail", detail: "" },
   { id: "conflicts", state: "bad", text: "Conflicts with main in retry.py", detail: "" },
   { id: "own-files", state: "warn", text: "builder-2 also changed config.py", detail: "" },
   { id: "uncommitted", state: "bad", text: "builder-1 has uncommitted edits in its copy", detail: "" },
@@ -485,9 +487,9 @@ test("each check that needs a follow-up links to it", async () => {
   await click("Show uncommitted edits ›");
   expect(b.reviewUnsaved).toHaveBeenCalledWith("shop", "builder-1");
   await click("Back to the changes");
-  const [inCheck, inFooter] = screen.getAllByRole("button", { name: "Ask builder-1 to fix it" });
-  expect(inFooter).toHaveClass("ui-key-primary"); // failing tests: asking for the fix is the next step
-  fireEvent.click(inCheck);
+  const [, resolve] = screen.getAllByRole("button", { name: "Ask builder-1 to resolve it" });
+  expect(resolve).toHaveClass("ui-key-primary"); // the conflict comes before the failing tests
+  fireEvent.click(screen.getByRole("button", { name: "Ask builder-1 to fix it" }));
   await flush();
   expect(screen.getByRole("dialog", { name: "What should builder-1 change?" })).toBeInTheDocument();
 });
@@ -499,6 +501,126 @@ test("merge anyway after a failing test run forces the merge", async () => {
   expect(screen.getByRole("button", { name: "Not yet" })).toHaveClass("ui-key-primary"); // the safe key is the filled one
   await click("Merge anyway");
   expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-1", "abc", true);
+});
+
+/** What the footer shows for a review: its line as text, the second key, Merge's kind and whether it is off. */
+const foot = (over: Partial<ReviewData> = {}, s: Partial<Parameters<typeof footer>[1]> = {}) => {
+  const d = withChecks({ role: "tester", files: [...DATA.files, { ...DATA.files[0], path: "c.py" }], notes: [], ...over });
+  const f = footer(d, { comments: 0, edits: [], until: "tomorrow, 14:32", asked: false, ...s });
+  const { container, unmount } = render(<>{f.line}</>);
+  const text = container.textContent;
+  unmount();
+  return [text, f.next, f.mergeKind, f.mergeOff ? "off" : "on", ...(f.spin ? ["spinner"] : [])];
+};
+const bad = (id: string, text: string, over = {}) => ({ id, state: "bad" as const, text, detail: "", ...over });
+const CONFLICT = { conflicts: ["retry.py"], checks: [bad("conflicts", "Conflicts with main in retry.py")] };
+const FAILS = { checks: [bad("tests", "3 of 212 tests fail", { passed: 209, failed: 3 })] };
+const GONE = "This work started from feature, which is no longer a branch in this project. Make feature again, then merge.";
+const LEFT = bad("uncommitted", "tester has uncommitted edits in its copy");
+const MERGE = "Merging adds tester’s 3 files to main and stops tester. You can undo it until tomorrow, 14:32.";
+
+test.each([
+  ["the claim check runs", { claim_check: { state: "pending", tests: [], failing: 1 } }, {}, ["Checking on main…", null, "primary", "off", "spinner"]],
+  ["the target branch is missing", { checks: [bad("base", GONE)] }, {}, [GONE, null, "primary", "off"]],
+  ["the conflict is being resolved", { unsaved: "resolving", checks: [LEFT] }, {}, ["tester is resolving the conflict…", null, "primary", "off", "spinner"]],
+  ["a merge was left unfinished", { unsaved: "finish", checks: [LEFT] }, {}, ["tester has stopped in the middle of a merge in its copy.", "finish", "secondary", "off"]],
+  ["asked to finish it", { unsaved: "finish", checks: [LEFT] }, { asked: true }, ["tester is resolving the conflict…", null, "primary", "off", "spinner"]],
+  ["it has uncommitted edits", { unsaved: "ask", checks: [LEFT] }, {}, ["tester has uncommitted edits, which this merge would leave out.", "commit", "secondary", "off"]],
+  ["asked to commit them", { unsaved: "ask", checks: [LEFT] }, { asked: true }, ["tester is committing its edits…", null, "primary", "off", "spinner"]],
+  ["it stopped with uncommitted edits", { unsaved: "commit", checks: [LEFT] }, {},
+    ["tester has stopped and left uncommitted edits. Assieme can commit them for you to review.", "commit", "secondary", "off"]],
+  ["a conflict in a container", { ...CONFLICT, container: true }, {},
+    ["tester works in a container. Merge main into its branch with git, then merge here.", null, "primary", "off"]],
+  ["a conflict", CONFLICT, {}, ["tester and main both changed retry.py.", "resolve", "secondary", "off"]],
+  ["asked to resolve it", CONFLICT, { asked: true }, ["tester is resolving the conflict…", null, "primary", "off", "spinner"]],
+  ["no changes", { ahead: 0, files: [], checks: [] }, {}, ["tester has no changes to merge.", null, "primary", "off"]],
+  ["edits that can't be committed here", { checks: [LEFT] }, {}, ["tester has uncommitted edits in its copy.", null, "primary", "off"]],
+  ["open comments", {}, { comments: 1 }, [MERGE, "comments", "secondary", "on"]],
+  ["failing tests", FAILS, {}, ["3 of 212 tests fail. You can still merge, after a confirmation.", "tests", "secondary", "on"]],
+  ["the person's edits", {}, { edits: ["retry.py", "config.py"] },
+    ["You have uncommitted edits in retry.py and config.py. Merge asks to commit them first.", null, "primary", "on"]],
+  ["a reviewer reads", { reading: "reviewer" }, {}, ["reviewer is still reading. You can merge now, and undo it until tomorrow, 14:32.", null, "secondary", "on"]],
+  ["every check passes", {}, {}, [MERGE, "changes", "primary", "on"]],
+] as [string, Partial<ReviewData>, Partial<Parameters<typeof footer>[1]>, unknown[]][])("the footer when %s", (_, over, s, shows) => {
+  expect(foot(over, s)).toEqual(shows);
+});
+
+test("the footer names the first reason: each state wins over every one after it", () => {
+  const all = { claim_check: { state: "pending" as const, tests: [], failing: 1 }, reading: "reviewer" };
+  const busy = { comments: 1, edits: ["a.py"] };
+  const checks = [bad("base", GONE), ...CONFLICT.checks, LEFT, ...FAILS.checks];
+  const line = (over: Partial<ReviewData>, s = busy as Partial<Parameters<typeof footer>[1]>) => foot({ reading: "reviewer", conflicts: ["retry.py"], ...over }, s)[0];
+  expect(line({ ...all, unsaved: "ask", checks })).toBe("Checking on main…");
+  expect(line({ unsaved: "ask", checks })).toBe(GONE);
+  expect(line({ unsaved: "ask", checks: checks.slice(1) })).toBe("tester has uncommitted edits, which this merge would leave out.");
+  expect(line({ checks: checks.slice(1) })).toBe("tester and main both changed retry.py.");
+  expect(line({ checks: checks.slice(2), ahead: 0 })).toBe("tester has no changes to merge.");
+  expect(line({ checks: checks.slice(2) })).toBe("tester has uncommitted edits in its copy.");
+  expect(foot({ checks: checks.slice(3), reading: "reviewer" }, busy).slice(0, 2)).toEqual([MERGE, "comments"]);
+  expect(line({ checks: checks.slice(3) }, { edits: ["a.py"] })).toBe("3 of 212 tests fail. You can still merge, after a confirmation.");
+  expect(line({ checks: [] }, { edits: ["a.py"] })).toBe("You have uncommitted edits in a.py. Merge asks to commit them first.");
+});
+
+test("Merge is on in the footer only for the states that say so, also when a service sends less", () => {
+  expect(foot({ checks: [bad("conflicts", "Conflicts with main in retry.py")] })).toEqual(["Conflicts with main in retry.py.", "resolve", "secondary", "off"]);
+  expect(foot({ checks: [bad("tests", "Tests fail")] }).slice(0, 2)).toEqual(["The tests fail. You can still merge, after a confirmation.", "tests"]);
+  expect(foot({ files: DATA.files.slice(0, 1) })[0]).toMatch(/^Merging adds tester’s 1 file to main/);
+});
+
+test("a conflict in a container offers no key that can't work", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ ...CONFLICT, notes: [], container: true }));
+  await open();
+  expect(screen.getByRole("button", { name: "Show conflicts ›" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /to resolve it/ })).toBeNull();
+  expect(mergeKey()).toBeDisabled();
+});
+
+test("Files stand right under the checks: five of 14, the open one among them, then all", async () => {
+  const files = Array.from({ length: 14 }, (_, i) => ({ path: `f${i + 1}.py`, add: 1, del: 0, binary: false, missing: false }));
+  b.reviewGet.mockResolvedValue(withChecks({ files, notes: [{ id: "n", author: "reviewer", file: "f9.py", line: 1, text: "why?" }] }));
+  b.reviewerNote.mockResolvedValue(READY);
+  await open();
+  const side = document.querySelector(".review-side")!;
+  const rows = () => [...side.querySelectorAll(".file-path")].map((f) => f.textContent);
+  expect([...side.children].map((c) => c.querySelector("h2, .evidence-heading")?.textContent ?? "").slice(0, 4)).toEqual(["", "", "Files", "What builder-1 did"]);
+  expect(rows()).toEqual(["f1.py", "f2.py", "f3.py", "f4.py", "f5.py"]);
+  await click("Show ›"); // the comment's file is the ninth
+  expect(rows()).toEqual(["f1.py", "f2.py", "f3.py", "f4.py", "f9.py"]);
+  await click("Show all 14 files");
+  expect(rows()).toHaveLength(14);
+  expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+});
+
+test("the menu offers to choose who checks claims once the note is ready; Not now only closes the choice", async () => {
+  b.reviewerSources.mockResolvedValue({ sources: [{ kind: "claude" }] });
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Ask for changes…", "Open pull request"]);
+  cleanup();
+  b.reviewerNote.mockResolvedValue(READY);
+  await open();
+  await menu("Choose who checks claims…");
+  expect(screen.getByText("Check what agents say against what they did?")).toBeInTheDocument();
+  await click("Not now");
+  expect(screen.queryByText("Check what agents say against what they did?")).toBeNull();
+  expect(b.reviewerChoose).not.toHaveBeenCalled();
+  expect(b.reviewerLater).not.toHaveBeenCalled();
+});
+
+test("the question about failing tests names the first one, when the service knows it", async () => {
+  const checks = (named?: string) => [bad("tests", "3 of 212 tests fail", { passed: 209, failed: 3, named }), OK[1]] as ReviewData["checks"];
+  b.reviewGet.mockResolvedValue(withChecks({ checks: checks("test_backoff_timing") }));
+  await open();
+  await click("Merge into main");
+  const said = () => screen.getByRole("dialog", { name: "3 tests fail in this copy" }).querySelector("p")!.textContent;
+  expect(said()).toMatch(/^3 of 212 tests fail, including test_backoff_timing\. Merging also stops builder-1 and cleans up its copy\. You can undo this until tomorrow, \d\d:\d\d, from its row in Activity\.$/);
+  expect(screen.getByText("test_backoff_timing").tagName).toBe("CODE");
+  expect(screen.getByRole("button", { name: "Merge with 3 failing tests" })).toBeInTheDocument();
+  cleanup();
+  b.reviewGet.mockResolvedValue(withChecks({ checks: checks() }));
+  await open();
+  await click("Merge into main");
+  expect(said()).toMatch(/^3 of 212 tests fail\. Merging also stops/);
 });
 
 const footLine = () => document.querySelector(".review-foot-line")!.textContent;
@@ -519,7 +641,7 @@ test("the person's uncommitted edits: Merge asks to commit them, and merges with
 });
 
 test("a failing test is asked about first, then the edits; both answers reach the merge", async () => {
-  b.reviewGet.mockResolvedValue(withChecks({ checks: [{ ...OK[0], state: "bad", text: "Tests fail, 3 of 212" }, OK[1], OK[2]] as ReviewData["checks"] }));
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [{ ...OK[0], state: "bad", text: "3 of 212 tests fail" }, OK[1], OK[2]] as ReviewData["checks"] }));
   b.reviewFolderEdits.mockResolvedValue({ files: ["README"], ignored: [], clashes: [] });
   await open();
   await click("Merge into main");
@@ -531,7 +653,7 @@ test("a failing test is asked about first, then the edits; both answers reach th
 });
 
 test("a question about failing tests merges the commit it was asked about", async () => {
-  b.reviewGet.mockResolvedValue(withChecks({ checks: [{ ...OK[0], state: "bad", text: "Tests fail, 3 of 212" }, OK[1], OK[2]] as ReviewData["checks"] }));
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [{ ...OK[0], state: "bad", text: "3 of 212 tests fail" }, OK[1], OK[2]] as ReviewData["checks"] }));
   await open();
   await click("Merge into main");
   b.reviewGet.mockResolvedValue(withChecks({ tip: "newer", checks: [{ ...OK[0], state: "bad", text: "Tests fail, 9 of 212" }, OK[1], OK[2]] as ReviewData["checks"] }));
@@ -660,12 +782,12 @@ test("a reviewer that is still reading: Merge is on, in brown", async () => {
 test("while the claim is checked on main, Merge waits", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ notes: [], claim_check: { state: "pending", tests: ["test_retry_jitter"], failing: 1 } }));
   await open();
-  expect(screen.getByText("Checking on main…")).toBeInTheDocument();
+  expect(footLine()).toBe("Checking on main…");
   expect(screen.getByRole("button", { name: "Merge into main" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Merge into main" })).toHaveClass("ui-key-primary");
   b.reviewGet.mockResolvedValue(withChecks({ notes: [], claim_check: { state: "matches", tests: ["test_retry_jitter"], failing: 1 } }));
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  expect(screen.queryByText("Checking on main…")).toBeNull();
+  expect(footLine()).not.toBe("Checking on main…");
   expect(screen.getByRole("button", { name: "Merge into main" })).toBeEnabled();
 });
 
@@ -699,7 +821,7 @@ test("at 750 px the panel stacks, and the footer stays pinned under the diff wit
     expect(foot.parentElement).toBe(review); // outside the body that scrolls
     expect(review.querySelector(".review-body")!.contains(foot)).toBe(false);
     expect(within(foot as HTMLElement).getByRole("button", { name: "Merge into main" })).toHaveClass("ui-key-primary");
-    expect(foot.textContent).toMatch(/^Merging stops builder-1 and cleans up its copy\. You can undo it until tomorrow, \d\d:\d\d\.Merge into main$/);
+    expect(foot.textContent).toMatch(/^Merging adds builder-1’s 2 files to main and stops builder-1\. You can undo it until tomorrow, \d\d:\d\d\.Ask for changes…Merge into main$/);
     expect(screen.getByText(/^Checked by Assieme at \d\d:\d\d · 3 changes · 2 files$/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^config\.py/ })).toHaveClass("file-chip");
     await menu("Discard builder-1’s work…"); // Discard moves into •••
@@ -831,7 +953,7 @@ test("a request or a note behind unsent text says it is held, not sent", async (
   b.reviewAsk.mockResolvedValue({ restarted: false, waiting: true });
   b.reviewNote.mockResolvedValueOnce({ ok: true, waiting: true }).mockResolvedValue({ ok: true });
   await open();
-  await menu("Ask for changes");
+  await menu("Ask for changes…");
   fireEvent.change(screen.getByLabelText("Your request"), { target: { value: "cap at 6s" } });
   await click("Send to builder-1");
   expect(screen.getByRole("status").textContent).toBe(HELD);

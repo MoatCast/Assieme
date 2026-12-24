@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ReviewerNote } from "./bridge";
 import { b } from "./test/bridgeMock";
@@ -27,8 +28,16 @@ const READY: ReviewerNote = {
 };
 const onShowStep = vi.fn();
 const onShowDiff = vi.fn();
+/** The review around the note: its menu opens the choice again. */
+function Host({ stepOpen }: { stepOpen: boolean }) {
+  const [reopened, setReopened] = useState(false);
+  return <>
+    <button type="button" onClick={() => setReopened(true)}>Choose who checks claims…</button>
+    <EvidenceNote team="shop" role="tester" tip="abc" stepOpen={stepOpen} reopened={reopened} onReopened={setReopened} onShowStep={onShowStep} onShowDiff={onShowDiff} />
+  </>;
+}
 const show = async (stepOpen = false) => {
-  render(<EvidenceNote team="shop" role="tester" tip="abc" stepOpen={stepOpen} onShowStep={onShowStep} onShowDiff={onShowDiff} />);
+  render(<Host stepOpen={stepOpen} />);
   await flush();
 };
 /** The innermost element whose whole text, across its links and code, is `text`. */
@@ -170,7 +179,7 @@ test("Not now calls reviewerLater", async () => {
 
 test("the reopened choice selects the source in use", async () => {
   await show();
-  fireEvent.click(screen.getByRole("button", { name: "your Claude plan" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose who checks claims…" }));
   await flush();
   expect(screen.getByRole("radio", { name: /Your Claude plan/ })).toHaveAttribute("aria-checked", "true");
   expect(screen.getByRole("radio", { name: /LM Studio on this Mac/ })).toHaveAttribute("aria-checked", "false");
@@ -179,9 +188,9 @@ test("the reopened choice selects the source in use", async () => {
   expect(b.reviewerChoose).toHaveBeenCalledWith("shop", { kind: "claude" });
 });
 
-test("the source link reopens the choice", async () => {
+test("the review's menu reopens the choice", async () => {
   await show();
-  fireEvent.click(screen.getByRole("button", { name: "your Claude plan" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose who checks claims…" }));
   await flush();
   expect(screen.getByText("Check what agents say against what they did?")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("radio", { name: /Your Claude plan/ }));
@@ -191,16 +200,15 @@ test("the source link reopens the choice", async () => {
   expect(b.reviewerLater).not.toHaveBeenCalled();
 });
 
-test("Not now on the reopened choice turns claim checks off", async () => {
-  b.reviewerNote.mockResolvedValueOnce(READY).mockResolvedValue({ ...NOTE, claims_state: "off", source: null });
+test("Not now on the reopened choice only closes it: the checks stay as they are", async () => {
   await show();
-  fireEvent.click(screen.getByRole("button", { name: "your Claude plan" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose who checks claims…" }));
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "Not now" }));
   await flush();
-  expect(b.reviewerChoose).toHaveBeenCalledWith("shop", { kind: "none" });
-  expect(b.reviewerLater).toHaveBeenCalled();
-  expect(screen.queryByText(is("What tester said"))).toBeNull();
+  expect(screen.queryByText("Check what agents say against what they did?")).toBeNull();
+  expect(b.reviewerChoose).not.toHaveBeenCalled();
+  expect(b.reviewerLater).not.toHaveBeenCalled();
 });
 
 test("skipped claims say why, with the plan's own cap", async () => {

@@ -228,11 +228,13 @@ function Choice({ team, machine, cap, current, onChoose, onNotNow }: {
 
 /** The brain's evidence note, from Paper "Main window: review with an evidence note (row D, 7 Dec)": what the agent
  *  did, from its steps, and what it said, each claim checked. Every line cites its step and has a "Mark as wrong" link. */
-export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, onShowDiff, onNote, onTestsStarted }: {
+export function EvidenceNote({ team, role, tip, stepOpen = false, reopened = false, onReopened, onShowStep, onShowDiff, onNote, onTestsStarted }: {
   team: string;
   role: string;
   tip: string;
   stepOpen?: boolean; // a step this note cited shows in the main pane
+  reopened?: boolean; // the person opened the choice of who checks claims again
+  onReopened?: (on: boolean) => void;
   onShowStep: ShowStep;
   onShowDiff: (file: string, line: number) => void;
   onNote?: (note: ReviewerNote | null) => void; // the Review's Tests line reads the agent's last run from it
@@ -240,7 +242,6 @@ export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, on
 }) {
   const [note, setNote] = useState<ReviewerNote | null>(null);
   const [asked, setAsked] = useState(0); // a new value fetches the note again
-  const [reopened, setReopened] = useState(false);
   const [marked, setMarked] = useState<Set<string>>(new Set());
   const [opened, setOpened] = useState(""); // the line whose citation opened the step
   const [running, setRunning] = useState(false);
@@ -346,16 +347,15 @@ export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, on
       {factLines}
       {choosing ? (
         <Choice team={team} machine={note.machine} cap={note.cap} current={note.source}
-          onChoose={async (s) => { await reviewerChoose(team, s); setReopened(false); setAsked((n) => n + 1); }}
+          onChoose={async (s) => { await reviewerChoose(team, s); onReopened?.(false); setAsked((n) => n + 1); }}
           onNotNow={async () => {
-            if (reopened) await reviewerChoose(team, { kind: "none" }); // reopened from "listed by": Not now turns the checks off
+            if (reopened) return onReopened?.(false); // reopened from the menu: it only closes; Settings turns the checks off
             await reviewerLater(team);
-            setReopened(false);
             setAsked((n) => n + 1);
           }} />
       ) : note.claims_state !== "off" && (
         <>
-          {heading("said", note.source && <>listed by <button type="button" className="evidence-link" onClick={() => setReopened(true)}>{onMachine(note.source, note.machine)}</button></>)}
+          {heading("said", note.source && <>listed by <button type="button" className="evidence-link" onClick={() => onReopened?.(true)}>{onMachine(note.source, note.machine)}</button></>)}
           {said()}
         </>
       )}

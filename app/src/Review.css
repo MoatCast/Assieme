@@ -43,12 +43,12 @@
 /* Checks: Paper StatusMark in a 16 × 20 cell, the follow-up after the words. */
 .review .check { display: flex; align-items: flex-start; gap: var(--spacing-2); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text); }
 .review .check-mark { flex-shrink: 0; display: flex; align-items: center; justify-content: center; width: 16px; height: 20px; }
-.review .check-body { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--spacing-2); min-width: 0; }
+.review .check-body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-1); min-width: 0; }
 .review .check-bad { color: var(--color-needs-you-text); }
 .review .check-warn, .review .check-none { color: var(--color-note-text); }
 .review .check-running { color: var(--color-text-mute); }
-.review .check-link { margin-block: calc(-1 * var(--spacing-1)); margin-inline: calc(-1 * var(--spacing-2)); color: var(--color-text);
-  text-decoration: underline 1px; text-underline-position: from-font; }
+.review .check-body .check-link { margin-left: calc(-1 * var(--spacing-2)); }
+.review .check > .check-link { margin: calc(-1 * var(--spacing-1)) calc(-1 * var(--spacing-2)) calc(-1 * var(--spacing-1)) auto; } /* at the row's end, on its line */
 /* The one Tests line's second line: what Assieme ran, then the agent's last run; in the note colour when they disagree. */
 .review .check-sub { display: block; padding-top: var(--spacing-0_5); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .review .check-sub.differ { color: var(--color-note-text); }
@@ -70,8 +70,9 @@
   font: var(--text-xs)/var(--leading-code) var(--font-code); color: var(--color-terminal-text); white-space: pre-wrap; }
 
 /* Files: the chosen one raised. */
-.review .side-group.files { gap: 0; }
+.review .side-group.files { gap: var(--spacing-0_5); }
 .review .side-group.files h2 { padding-bottom: var(--spacing-2); }
+.review .all-files { align-self: flex-start; margin: var(--spacing-1) 0 var(--spacing-1) var(--spacing-1); }
 .review .file { display: flex; justify-content: space-between; align-items: baseline; gap: var(--spacing-2); padding: var(--spacing-2) var(--spacing-3); text-align: left;
   border-radius: var(--radius-row); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 .review .file.on { background: var(--color-raised); color: var(--color-text); }
@@ -196,19 +197,19 @@
 .review .evidence-problem { margin: 0; color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
 /* A reviewer's comment under its line. */
-.review .note { display: flex; flex-direction: column; gap: var(--spacing-2); margin: var(--spacing-2) var(--spacing-6) var(--spacing-2) 52px; padding: var(--spacing-3) var(--spacing-4);
+.review .line-note { display: flex; flex-direction: column; gap: var(--spacing-2); margin: var(--spacing-2) var(--spacing-6) var(--spacing-2) 52px; padding: var(--spacing-3) var(--spacing-4);
   border-radius: var(--radius-card); background: var(--color-note-tint); box-shadow: inset 0 0 0 1px var(--color-note-border); }
-.review .note.away { margin-left: var(--spacing-5); }
+.review .line-note.away { margin-left: var(--spacing-5); }
 /* on the text lane after the mark; an action's own side padding puts its words there */
-.review .note.away .note-text { margin-left: calc(16px + var(--spacing-2)); }
-.review .note.away .note-actions { margin-left: 16px; }
+.review .line-note.away .note-text { margin-left: calc(16px + var(--spacing-2)); }
+.review .line-note.away .note-actions { margin-left: 16px; }
 .review .note-head { display: flex; gap: var(--spacing-2); color: var(--color-note-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .review .note-head .ui-mark { margin-top: 3px; }
 .review .note-head code { font-weight: 600; }
 .review .note-text { color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .review .note-actions { display: flex; align-items: center; gap: var(--spacing-4); margin-left: calc(-1 * var(--spacing-2)); }
 .review .note-actions .ui-text-action { color: var(--color-text-soft); }
-.review .note.away .note-actions .ui-text-action:first-child { color: var(--color-text); }
+.review .line-note.away .note-actions .ui-text-action:first-child { color: var(--color-text); }
 
 /* A view a check links to: conflicts, a comparison, unsaved changes. */
 .review .view-head { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3) var(--spacing-5); border-bottom: 1px solid var(--color-border); }
