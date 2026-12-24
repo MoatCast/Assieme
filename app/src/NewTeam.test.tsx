@@ -1030,6 +1030,16 @@ test("a brought-over card of a removed agent belongs to nobody, and is its again
   expect(sent().cards.map((c: { role: string | null }) => c.role)).toEqual(["builder", "tester"]);
 });
 
+test("a new agent that takes a removed agent's name doesn't get its brought-over cards", async () => {
+  await open({ draft: { ...BROUGHT, roles: CREW } });
+  removeAgent("builder");
+  fireEvent.click(button("Add an agent"));
+  fireEvent.click(button("Start 3 agents"));
+  await flush();
+  expect(sent().roles.map((x: RoleDraft) => x.name)).toContain("builder"); // the free name, taken again
+  expect(sent().cards.map((c: { role: string | null }) => c.role)).toEqual([null, "tester"]);
+});
+
 test("a brought-over card follows its agent's new name, and goes to nobody when own words remove the agent", async () => {
   await open({ draft: { ...BROUGHT, roles: CREW } });
   fireEvent.click(button(/^Role of tester/));
