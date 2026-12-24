@@ -496,11 +496,15 @@ test("VoiceOver is told why an agent can't return after each try, though the off
   const line = document.querySelector(".window > .sr-only")!; // there before its words, or they are not spoken
   expect(line).toHaveAttribute("role", "status");
   rerender(<Window {...props} cutOff={[CUT]} />);
-  for (const name of ["Bring the team back", "Try again, reviewer"]) {
+  real.on = true; // the agent's own card tries again
+  b.getSettings.mockResolvedValue({ fixes: {} });
+  b.teamTask.mockResolvedValue({ task: null });
+  b.teamTimeline.mockResolvedValue({ roles: [], handovers: [] });
+  for (const name of ["Bring the team back", "Try again"]) {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
-    expect(line.textContent).toBe("");
     rerender(<Window {...props} team="proj" cutOff={[]} />);
     await flush();
+    expect(line.textContent).toBe("");
     rerender(<Window {...props} team="proj" cutOff={[lost]} />);
     await flush();
     expect(line.textContent).toBe("reviewer: Codex isn't installed.");
@@ -965,6 +969,41 @@ test("Add task… on a finding fills the New task panel with its draft", async (
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "Add task…" }));
   expect(onAddTasks).toHaveBeenCalledWith([expect.objectContaining({ finding: 1, title: "Fix: Sign-in accepts unlimited password attempts", by: "builder", confirmedBy: "reviewer" })]);
+});
+
+const overviewReads = () => {
+  real.on = true;
+  b.findingStep.mockResolvedValue(null);
+  b.agentWork.mockResolvedValue({ task: null, part: null, summary: null, finished_at: null });
+  b.getSettings.mockResolvedValue({ fixes: {} });
+  b.teamTask.mockResolvedValue({ task: null });
+  b.teamTimeline.mockResolvedValue({ roles: [], handovers: [] });
+};
+
+test("a finding's title on Team overview opens that finding, not the list", async () => {
+  overviewReads();
+  b.findingsList.mockResolvedValue({ findings: FOUR, files_changed: false });
+  await show(MAP({ panes: [pane("builder"), pane("reviewer")] }));
+  const second = document.querySelectorAll<HTMLButtonElement>(".finding-item button")[1];
+  const title = second.textContent!.replace(" ›", "");
+  fireEvent.click(second);
+  await flush();
+  expect(title).toBe("Failed sign-ins write the password to the log");
+  expect(document.querySelector("[data-testid=panel-overview], .overview")).toBeNull();
+  expect(screen.getByRole("heading", { name: title })).toBeInTheDocument(); // the open one, not the first
+});
+
+test("an agent that didn't come back has its card on Team overview and in its own panel, not a strip; another team keeps its strip", async () => {
+  overviewReads();
+  const { props, rerender } = await show(MAP({ panes: [pane("builder"), pane("reviewer", { state: "exited", live: false })] }));
+  const gone = { ...CUT, team: "shop", live: 1, agents: [{ ...CUT.agents[0], role: "reviewer", problem: { text: "x", fresh: true, why: "conversation" as const } }] };
+  rerender(<Window {...props} cutOff={[gone, { ...gone, team: "other", agents: [{ ...gone.agents[0], role: "tester" }] }]} />);
+  await flush();
+  expect([...document.querySelectorAll(".cut-off h2")].map((x) => x.textContent)).toEqual(["1 agent in other didn’t come back."]);
+  expect(document.querySelector(".overview-card")!.textContent).toContain("reviewer didn’t come back after the restart");
+  fireEvent.click(document.querySelector<HTMLElement>("[data-entry='agent:reviewer']")!);
+  await flush();
+  expect(document.querySelector(".agent-panel [data-card]")!.textContent).toContain("reviewer didn’t come back after the restart");
 });
 
 test("a finished agent's View findings opens Findings", async () => {

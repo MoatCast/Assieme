@@ -179,17 +179,20 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
 
   // An offer leaves while its team starts, so why an agent didn't return is said here once the offer is back.
   const tried = useRef(new Set<string>());
+  const offered = useRef<string[]>([]);
   useEffect(() => {
+    // it left the list, so it starts: from the offer, or from an agent's own card
+    const left = offered.current.filter((t) => !cutOff.some((c) => c.team === t));
+    offered.current = cutOff.map((t) => t.team);
+    left.forEach((t) => tried.current.add(t));
+    if (left.length) setSaid(""); // the same reason twice is said twice
     const back = cutOff.filter((t) => tried.current.has(t.team) && t.agents.some((a) => a.problem));
     if (!back.length) return;
     back.forEach((t) => tried.current.delete(t.team));
     setSaid(back.flatMap((t) => t.agents.filter((a) => a.problem).map(reason)).join(" "));
   }, [cutOff]);
-  const triedAgain = (t: string) => {
-    tried.current.add(t);
-    setSaid(""); // the same reason twice is said twice
-    onCutOffStarted(t);
-  };
+  // This team runs again: its agents that didn't come back have their own cards, not a strip.
+  const cut = cutOff.find((t) => t.team === team && t.live);
 
   const selectedRole = sel?.kind === "agent" ? sel.role : null;
   const toReview = team ? waiting.find((w) => w.team === team && w.role === selectedRole) ?? waiting.find((w) => w.team === team) ?? null : null;
@@ -243,7 +246,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
       onDiscarded={(text, result) => { closeReview(); onDiscarded(text, result); refresh(); }} />
   );
 
-  const offer = <CutOff teams={cutOff} full={!team} onStarted={triedAgain} />;
+  const offer = <CutOff teams={cutOff.filter((t) => t !== cut)} full={!team} onStarted={onCutOffStarted} />;
   // Keyed, and in every state: VoiceOver speaks only a line that was there before its words.
   const spoken = <div key="said" role="status" aria-live="polite" className="sr-only">{said}</div>;
   if (!team && !opening) {
@@ -321,7 +324,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
           failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} full={full} setFull={setFull}
           answered={answered} delivery={delivery} boardKey={boardKey} marks={marks} refresh={refresh} onSelect={select} onReview={onReview}
           onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => { showMerged(m); onMerged(m); refresh(); }}
-          findings={findings} narrow={!!narrow} onAddTasks={onAddTasks} onOtherApps={onOtherApps} onMessage={message} focusTell={told ? telling.nonce : undefined} onRemoved={setNotice} />
+          findings={findings} cut={cut} narrow={!!narrow} onAddTasks={onAddTasks} onOtherApps={onOtherApps} onMessage={message} focusTell={told ? telling.nonce : undefined} onRemoved={setNotice} />
       </div>
       {notice}
       {spoken}

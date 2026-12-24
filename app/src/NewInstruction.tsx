@@ -27,14 +27,14 @@ export default function NewInstruction({ map, model, onMessage, onNewTask, onOth
   onNewTask: () => void;
   onOtherApps: () => void;
 }) {
-  // only a running team that Assieme runs, as the list of agents says it
-  if (model.stopped || model.failed || model.stale || (map.found && !map.run_by_assieme)) return null;
+  if (map.found && !map.run_by_assieme) return null; // Assieme only watches it
+  const off = model.stopped || !!model.failed || model.stale || !map.panes.some((p) => p.live && p.state !== "exited");
   const planner = map.panes.find((p) => p.kind === "planner");
   const needs = (p: Pane) => (state(p, model) === "Needs you" ? "Needs you" : undefined);
   const gone = (p: Pane) => cannotTell(p) && p.state !== "asking";
   return (
     <span className="new-instruction">
-      <MenuButton className="ui-key ui-key-secondary ui-key-sm" label="+ New instruction" align="end" width={360}>
+      <MenuButton className="ui-key ui-key-secondary ui-key-sm" label="+ New instruction" buttonProps={{ disabled: off }} align="end" width={360}>
         {planner && (
           <MenuItem strong disabled={gone(planner)} needs={needs(planner)} onSelect={() => onMessage(planner.role)}
             detail={planner.state === "asking" ? `${planner.role} is waiting for your answer. This opens its question.`

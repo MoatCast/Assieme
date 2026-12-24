@@ -82,17 +82,16 @@ test("an agent that isn't working in the Working list keeps that list's words", 
 test.each([
   ["stopped", { stopped: true, panes: [pane("builder", { state: "exited", live: false })] }],
   ["unreachable", { unreachable: "The other Mac is asleep", panes: [pane("builder")] }],
-  ["found and not run by Assieme", { found: true, panes: [pane("builder")] }],
-] as [string, Partial<TeamMap>][])("there is no key for a team that is %s", (_, over) => {
+  ["still starting", { panes: [] }],
+] as [string, Partial<TeamMap>][])("the key can't be used while a team is %s", (_, over) => {
   show(over);
-  expect(screen.queryByRole("button", { name: "+ New instruction" })).toBeNull();
+  expect(screen.getByRole("button", { name: "+ New instruction" })).toBeDisabled();
 });
 
-test("a found team that Assieme runs has the key, and one that didn't start has not", () => {
+test("a found team has the key once Assieme runs it", () => {
   show({ found: true, run_by_assieme: true, panes: [pane("builder")] });
-  expect(screen.getByRole("button", { name: "+ New instruction" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "+ New instruction" })).toBeEnabled();
   document.body.innerHTML = "";
-  show({ panes: [] }, [starting([{ role: "builder", state: "failed" }], { done: true, error: "Docker isn’t running",
-    cause: { kind: "other", steps: [], at: "2026-12-23T10:00:00" } })]);
+  show({ found: true, panes: [pane("builder")] });
   expect(screen.queryByRole("button", { name: "+ New instruction" })).toBeNull();
 });
