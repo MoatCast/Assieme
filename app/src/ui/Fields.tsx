@@ -1,20 +1,29 @@
 import { useId, type InputHTMLAttributes, type ReactNode } from "react";
 import { PLAIN_TEXT } from "./Controls";
 import { MenuButton, MenuItem } from "./Menu";
-import { StatusMark } from "./Status";
+import { coded, StatusMark } from "./Status";
 import "./ui.css";
 
 /** What is wrong and how to fix it, under a field: a failed mark and 14 px coral text. */
 const Message = ({ id, children }: { id: string; children: ReactNode }) => (
-  <div id={id} className="ui-field-message"><StatusMark state="failed" /><span>{children}</span></div>
+  <div id={id} className="ui-field-message"><StatusMark state="failed" inLine /><span>{children}</span></div>
+);
+
+/** What a Dropdown's field shows: the chosen label and the chevron. For a menu richer than a list of options, give it to a
+ *  MenuButton with the class `ui-dropdown-field`, inside a `ui-dropdown` (and `inline`) box. */
+export const DropdownLabel = ({ children }: { children: ReactNode }) => (
+  <><span className="value">{children}</span>
+    <svg className="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" /></svg></>
 );
 
 /** Paper Dropdown: one choice from a menu, in place of a native select. md (36 px) sits in forms; inline (24 px) inside a
  *  sentence or a row, with only an underline until pointed at. Arrow Down or a click opens the menu on the chosen item;
- *  arrows, Home and End move; Escape closes. `label` names it for a screen reader (the row names it on screen); `error`
- *  marks it invalid and is read with it. */
-export function Dropdown<T extends string>({ options, value, onChange, label, size = "md", error, mono, disabled, wide }: {
-  options: { value: T; label: ReactNode; detail?: ReactNode; disabled?: boolean }[];
+ *  arrows, Home and End move; Escape closes. `label` names it for a screen reader (the row names it on screen), or
+ *  above the field too with `showLabel`; `error` marks it invalid and is read with it. */
+export function Dropdown<T extends string>({ options, value, onChange, label, size = "md", error, mono, disabled, wide, showLabel }: {
+  /** `hint`: a quiet word at the end of the option's row, such as an agent's state. */
+  options: { value: T; label: ReactNode; detail?: ReactNode; hint?: ReactNode; disabled?: boolean }[];
   value: T;
   onChange: (value: T) => void;
   label: string;
@@ -24,20 +33,19 @@ export function Dropdown<T extends string>({ options, value, onChange, label, si
   disabled?: boolean;
   /** The 360 px menu, for lists of teams or machines. */
   wide?: boolean;
+  showLabel?: boolean;
 }) {
   const id = useId();
   const chosen = options.find((o) => o.value === value);
   return (
     <div className={`ui-dropdown ${size}`}>
-      <span id={`${id}-name`} hidden>{label}</span>
+      <span id={`${id}-name`} className="ui-field-label" hidden={!showLabel}>{label}</span>
       <MenuButton className={`ui-dropdown-field${mono ? " mono" : ""}`} width={wide ? 360 : undefined}
-        label={<><span id={`${id}-value`} className="value">{chosen?.label}</span>
-          <svg className="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5"
-            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3" /></svg></>}
+        label={<DropdownLabel><span id={`${id}-value`}>{coded(chosen?.label)}</span></DropdownLabel>}
         buttonProps={{ disabled, "aria-labelledby": `${id}-name ${id}-value`, "aria-invalid": error ? true : undefined,
           "aria-describedby": error ? `${id}-error` : undefined }}>
         {options.map((o) => (
-          <MenuItem key={o.value} checked={o.value === value} disabled={o.disabled} detail={o.detail} mono={mono} onSelect={() => onChange(o.value)}>
+          <MenuItem key={o.value} checked={o.value === value} disabled={o.disabled} detail={o.detail} hint={o.hint} mono={mono} onSelect={() => onChange(o.value)}>
             {o.label}
           </MenuItem>
         ))}
@@ -50,7 +58,7 @@ export function Dropdown<T extends string>({ options, value, onChange, label, si
 type FieldProps = Omit<InputHTMLAttributes<HTMLInputElement & HTMLTextAreaElement>, "onChange" | "value" | "size">;
 
 /** Paper TextField: a 14/20 field on the ground with the control edge, 1 to 8 `lines` (a textarea past 1). `label` sits
- *  above it at 500; leave it out where the row names the field and pass `aria-label`. `error` marks it invalid and is
+ *  above it at 600; leave it out where the row names the field and pass `aria-label`. `error` marks it invalid and is
  *  read with it. `mono` for names, paths and commands, which also turns off autocorrect. */
 export function TextField({ value, onChange, label, error, mono, lines = 1, className = "", id: given, ...rest }:
   FieldProps & { value: string; onChange: (value: string) => void; label?: ReactNode; error?: string | null; mono?: boolean; lines?: number }) {
@@ -63,7 +71,7 @@ export function TextField({ value, onChange, label, error, mono, lines = 1, clas
   };
   return (
     <div className={`ui-text-field ${className}`.trim()}>
-      {label && <label htmlFor={id} className="ui-text-field-label">{label}</label>}
+      {label && <label htmlFor={id} className="ui-field-label">{label}</label>}
       {lines > 1 ? <textarea {...field} rows={Math.min(lines, 8)} /> : <input type="text" {...field} />}
       {error && <Message id={`${id}-error`}>{error}</Message>}
     </div>

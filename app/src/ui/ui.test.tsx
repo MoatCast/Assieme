@@ -1,6 +1,12 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
-import { AnswerKeys, CheckRow, IconButton, Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, Segmented, Sheet, SidePanel, TextAction, Toggle } from ".";
+import { AnswerKeys, CheckRow, Dropdown, IconButton, Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, Segmented, Sheet, SidePanel, StatusMark, TerminalFrame, TextAction, Toggle } from ".";
+import uiCss from "./ui.css?raw";
+
+/** Draws with the parts' own CSS, so a test can read what is dimmed. */
+const withCss = (ui: ReactNode) => render(<><style>{uiCss}</style>{ui}</>);
+const opacity = (el: Element) => getComputedStyle(el).opacity || "1";
 
 
 test("Key: primary and secondary, md, sm and xs, disabled; a button that never submits by accident", () => {
@@ -486,4 +492,51 @@ test("a submenu opens on pointing without taking focus, a click keeps it open, a
   expect(screen.queryByRole("menuitemradio", { name: "Northwind" })).not.toBeNull();
   fireEvent.mouseOver(screen.getByRole("menuitem", { name: "Remove from folder" }));
   expect(screen.queryByRole("menuitemradio", { name: "Northwind" })).toBeNull();
+});
+
+test("a limit is a plain × without a ring", () => {
+  const { container } = render(<><StatusMark state="limit" label="Not allowed" /><MenuItem refused="Pushes to main">Safe</MenuItem></>);
+  expect(container.querySelector("circle")).toBeNull();
+  expect(screen.getAllByRole("img", { name: "Not allowed" })).toHaveLength(2); // the menu's refused lines are limits, not failures
+});
+
+test("a disabled row with a reason keeps the reason readable", () => {
+  withCss(<Dropdown label="Give it to" value="" onChange={() => {}} options={[{ value: "", label: "Not assigned yet" },
+    { value: "reviewer", label: "reviewer", detail: "Only reads", disabled: true }, { value: "tester", label: "tester", disabled: true }]} />);
+  fireEvent.click(screen.getByRole("button", { name: /Give it to/ }));
+  const row = screen.getByRole("menuitemradio", { name: /reviewer/ });
+  expect(row).toHaveAttribute("aria-disabled", "true");
+  expect([row, screen.getByText("Only reads"), screen.getByText("reviewer")].map(opacity)).toEqual(["1", "1", "0.5"]);
+  expect(opacity(screen.getByRole("menuitemradio", { name: "tester" }))).toBe("0.5"); // no reason: the whole row dims
+});
+
+test("names in backticks are set in the code font, in rows and check lines", () => {
+  render(<><MenuItem detail="Stops `planner`" hint="on `main`">Restart `planner`</MenuItem><CheckRow state="done" detail="on `shop`">Installed on `mini`</CheckRow></>);
+  expect(document.body.textContent).not.toContain("`");
+  expect([...document.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["planner", "planner", "main", "mini", "shop"]);
+});
+
+test("CheckRow: an action and a › stand at its end", () => {
+  const { container } = render(<CheckRow state="failed" opens action={<TextAction size="sm">Undo</TextAction>}>1 test failed</CheckRow>);
+  const row = container.querySelector(".ui-check")!;
+  expect([...row.children].slice(-2).map((e) => e.textContent)).toEqual(["Undo", "›"]);
+  expect(row.lastElementChild).toHaveAttribute("aria-hidden", "true");
+});
+
+test("the leave hint shows only while typing goes to the terminal", () => {
+  const { rerender } = render(<TerminalFrame aside="⌘L to leave" focused={false}>x</TerminalFrame>);
+  expect(screen.queryByText("⌘L to leave")).toBeNull();
+  rerender(<TerminalFrame aside="⌘L to leave" focused>x</TerminalFrame>);
+  expect(screen.getByText("⌘L to leave").closest(".ui-terminal")).toHaveClass("focused");
+  rerender(<TerminalFrame aside="Read at 14:20">x</TerminalFrame>); // another note, on a frame that says nothing of focus
+  expect(screen.getByText("Read at 14:20").closest(".ui-terminal")).not.toHaveClass("focused");
+});
+
+test("AnswerKeys: faded dims only the numbers, and a click still answers", () => {
+  const onAnswer = vi.fn();
+  withCss(<AnswerKeys faded answers={["Behind a flag"]} onAnswer={onAnswer} />);
+  const key = screen.getByRole("button", { name: "Behind a flag" });
+  expect([key, screen.getByText("1")].map(opacity)).toEqual(["1", "0.4"]);
+  fireEvent.click(key);
+  expect(onAnswer).toHaveBeenCalledWith(0);
 });

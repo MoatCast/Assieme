@@ -26,10 +26,13 @@
   background: none; cursor: pointer; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap;
   text-decoration: underline 1px var(--color-text-mute); text-underline-position: from-font; }
 .ui-text-action.sm { padding-block: var(--spacing-1); }
+.ui-text-action.align-start { margin-left: calc(-1 * var(--spacing-2)); } /* its words, not its hit area, on the edge */
+.ui-text-action.align-end { margin-right: calc(-1 * var(--spacing-2)); }
 .ui-text-action:hover:not(:disabled) { background: var(--color-raised); }
 .ui-text-action:disabled { opacity: 0.5; cursor: default; }
 
 .ui-answers-keys { display: contents; }
+.ui-answers-keys.faded .ui-key-number { opacity: 0.4; }
 
 /* Paper IconButton: × close, ••• more, the follow-up flag; 24 px hit area. */
 .ui-icon-button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: var(--size-hit); height: var(--size-hit);
@@ -94,15 +97,16 @@
   background: var(--color-border-strong); box-shadow: var(--color-control-edge) 0 0 0 1px inset; --quiet: var(--color-text-soft); outline: none; }
 .ui-menu-item:focus-visible:not([role="menu"] *) { box-shadow: var(--color-focus) 0 0 0 2px inset; }
 .ui-menu-item:disabled { opacity: 0.5; cursor: default; }
+.ui-menu-item.says-why:disabled { opacity: 1; } /* its reason stays readable */
+.ui-menu-item.says-why .label { opacity: 0.5; }
 .ui-menu-item .check { display: flex; align-self: flex-start; flex-shrink: 0; width: 14px; padding-top: 3px; }
 .ui-menu-item .label { flex: 1; min-width: 0; }
-.ui-menu-item .label.mono { font-family: var(--font-code); }
+.ui-menu-item :is(.label.mono, code) { font-family: var(--font-code); }
 .ui-menu-item .label.strong { font-weight: 600; }
 .ui-menu-item .text { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
 .ui-menu-item .detail { color: var(--quiet); }
 .ui-menu-item .line { display: flex; align-items: flex-start; gap: var(--spacing-1_5); color: var(--color-text-soft); }
-.ui-menu-item .line .ui-mark { height: var(--leading-body); align-items: center; }
-.ui-menu-item .hint { flex-shrink: 0; max-width: 160px; color: var(--quiet); text-align: right; } /* a long hint wraps */
+.ui-menu-item .hint { flex-shrink: 0; max-width: 180px; color: var(--quiet); text-align: right; } /* a long hint wraps */
 .ui-menu-item > .chevron { flex-shrink: 0; align-self: center; color: var(--quiet); }
 .ui-menu-row { position: relative; }
 .ui-menu-row, .ui-menu-folder { -webkit-user-select: none; user-select: none; } /* a Control-click opens the row menu, never a text selection */
@@ -177,13 +181,17 @@
 
 /* Paper StatusMark and CheckRow. */
 .ui-mark { display: inline-flex; flex-shrink: 0; width: 14px; height: 14px; }
-.ui-check { display: flex; align-items: baseline; gap: var(--spacing-2); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.ui-check .mark { display: flex; justify-content: center; align-items: center; flex-shrink: 0; width: 14px; align-self: center; }
+.ui-mark.in-line { align-items: center; height: var(--leading-body); }
+.ui-check { display: flex; align-items: flex-start; gap: var(--spacing-2); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.ui-check .mark { display: flex; justify-content: center; align-items: center; flex-shrink: 0; width: 14px; height: var(--leading-body); }
 .ui-check .text { flex: 1; min-width: 0; }
+.ui-check code { font-family: var(--font-code); }
+.ui-check.note { color: var(--color-note-text); }
 .ui-check.done { color: var(--color-text-soft); }
 .ui-check.pending { color: var(--color-text-mute); }
 .ui-check .detail { color: var(--color-text-mute); }
-.ui-check.two-line .mark { align-self: flex-start; height: var(--leading-body); }
+.ui-check .action { display: flex; align-items: center; flex-shrink: 0; height: var(--leading-body); }
+.ui-check .opens { flex-shrink: 0; color: var(--color-text-soft); }
 .ui-check.two-line .text { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
 .ui-check.two-line .title { font-weight: 600; }
 
@@ -196,6 +204,7 @@
 /* Paper TerminalFrame: dark and neutral in every mode. */
 .ui-terminal { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: clip; background: var(--color-terminal);
   border-radius: var(--radius-md); }
+.ui-terminal.focused { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .ui-terminal-head { display: flex; align-items: center; gap: var(--spacing-3); min-height: 36px; box-sizing: border-box;
   padding: var(--spacing-1) var(--spacing-1) var(--spacing-1) var(--spacing-3); border-bottom: 1px solid var(--color-border);
   color: var(--color-terminal-dim); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
@@ -229,6 +238,12 @@
   color: var(--color-text); box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 14px 36px;
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .notice .notice-text { flex: 1 1 0; min-width: 0; }
+/* Two actions go under the message, with the mark and the × on its first line. */
+.notice.tall { align-items: flex-start; padding-block: var(--spacing-3); }
+.notice.tall > .ui-icon-button { margin-top: -2px; }
+.notice .notice-lines { display: flex; flex-direction: column; gap: var(--spacing-1); flex: 1 1 0; min-width: 0; }
+.notice .notice-lines .notice-text { flex: none; }
+.notice .below { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-1); }
 .notice .notice-text strong, .notice code { font-family: var(--font-code); font-weight: 400; }
 
 /* Paper Dropdown, TextField and Checkbox. Fields sit on the ground with the control edge; invalid turns the edge coral
@@ -251,7 +266,7 @@
 .ui-dropdown-field:disabled { opacity: 0.5; cursor: default; }
 
 .ui-text-field { display: flex; flex-direction: column; gap: var(--spacing-1_5); min-width: 0; }
-.ui-text-field-label { color: var(--color-text-soft); font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.ui-field-label { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .ui-text-field-input { box-sizing: border-box; width: 100%; min-width: 0; margin: 0; padding: var(--spacing-2) var(--spacing-3); border: 0;
   border-radius: var(--radius-row); background: var(--color-ground); box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); resize: vertical; }
@@ -263,7 +278,6 @@
 
 .ui-field-message { display: flex; align-items: flex-start; gap: var(--spacing-1_5); color: var(--color-needs-you-text);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.ui-field-message .ui-mark { height: var(--leading-body); align-items: center; }
 
 /* The 16 px box sits in a 24 px hit area with -4 px margins, so the row keeps its height. */
 .ui-checkbox { display: inline-flex; align-items: center; gap: var(--spacing-2); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui);

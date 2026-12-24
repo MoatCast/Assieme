@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
 import { PLAIN_TEXT } from "./Controls";
-import { StatusMark } from "./Status";
+import { coded, StatusMark } from "./Status";
 import "./ui.css";
 
 const ITEMS = '[role^="menuitem"]:not(:disabled)';
@@ -244,7 +244,8 @@ const CHEVRON = <svg className="chevron" width="12" height="12" viewBox="0 0 12 
 
 /** Paper MenuItem. `checked` makes it a radio item with a ✓ at the start; `hint` is the right-hand text (a shortcut or
  *  a status), and `needs` follows it in the needs-you colour. Lines under the label: `detail` (what choosing it does),
- *  `allowed` and `refused` (with a done or failed mark). `strong`: a 600 label. `keepOpen`: choosing it changes the open
+ *  `allowed` and `refused` (with a done or limit mark). A disabled
+ *  row with a `detail` dims only its label, so the reason stays readable. `strong`: a 600 label. `keepOpen`: choosing it changes the open
  *  menu (shows more items) instead of closing it. `second`: another action of the same row, an item of its own drawn
  *  over the hint while the row is pointed at or holds focus (Paper "More windows 1"). It is hidden with opacity, so the
  *  arrow keys still reach it. `indent`: a team inside an open folder. `rowMenu`: the items of its row menu; `submenu`:
@@ -269,22 +270,22 @@ export function MenuItem({ children, onSelect, checked, hint, needs, detail, all
   submenu?: ReactNode;
 }) {
   const radio = checked !== undefined;
-  const label = <span className={`label${mono ? " mono" : ""}${strong ? " strong" : ""}`}>{children}</span>;
+  const label = <span className={`label${mono ? " mono" : ""}${strong ? " strong" : ""}`}>{coded(children)}</span>;
   return (
     <MenuRow rowMenu={rowMenu} submenu={submenu}
       extra={second && <button type="button" role="menuitem" tabIndex={-1} className="ui-menu-second" aria-label={second.spoken} onClick={second.onSelect}>{second.label}</button>}
       item={({ onClick, ...p }) => (
         <button type="button" role={radio ? "menuitemradio" : "menuitem"} aria-checked={radio ? checked : undefined} tabIndex={-1}
-          className={`ui-menu-item${indent ? " indent" : ""}`} disabled={disabled} onClick={() => { onClick?.(); onSelect?.(); }}
+          className={`ui-menu-item${indent ? " indent" : ""}${disabled && detail ? " says-why" : ""}`} disabled={disabled} aria-disabled={disabled || undefined} onClick={() => { onClick?.(); onSelect?.(); }}
           data-keep-open={keepOpen || submenu ? true : undefined} {...p}>
           {radio && <span className="check">{checked && TICK}</span>}
           {detail || allowed || refused
             ? <span className="text">
               {/* The spaces between lines are not drawn in the column; they keep the words apart for a screen reader. */}
               {label}
-              {detail && <>{" "}<span className="detail">{detail}</span></>}
-              {allowed && <>{" "}<span className="line"><StatusMark state="done" label="Allowed" /> {allowed}</span></>}
-              {refused && <>{" "}<span className="line"><StatusMark state="failed" label="Not allowed" /> {refused}</span></>}
+              {detail && <>{" "}<span className="detail">{coded(detail)}</span></>}
+              {allowed && <>{" "}<span className="line"><StatusMark state="done" label="Allowed" inLine /> {allowed}</span></>}
+              {refused && <>{" "}<span className="line"><StatusMark state="limit" label="Not allowed" inLine /> {refused}</span></>}
             </span>
             : label}
           <Hint hint={hint} needs={needs} />
@@ -297,7 +298,7 @@ export function MenuItem({ children, onSelect, checked, hint, needs, detail, all
 /** The right-hand text, then " · " and `needs` in the needs-you colour. */
 function Hint({ hint, needs }: { hint?: ReactNode; needs?: string }) {
   if (hint === undefined && !needs) return null;
-  return <span className="hint">{hint}{hint !== undefined && needs ? " · " : ""}{needs && <span className="needs">{needs}</span>}</span>;
+  return <span className="hint">{coded(hint)}{hint !== undefined && needs ? " · " : ""}{needs && <span className="needs">{needs}</span>}</span>;
 }
 
 /** A folder of teams (Paper MenuFolder): a chevron, its name, and when closed how many teams it holds and how many need

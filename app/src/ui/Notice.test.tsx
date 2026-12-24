@@ -54,3 +54,15 @@ test("× and Escape close it at once; its mark says what happened", () => {
   fireEvent.keyDown(screen.getByRole("button", { name: "Close" }), { key: "Escape" });
   expect(done).toHaveBeenCalledTimes(2);
 });
+
+test("two actions stand under the message, and the notice waits 10 s", async () => {
+  const done = vi.fn();
+  const { container } = render(<Notice onDone={done} actionBelow={<button>Move back</button>}>Moved `Add retry` to Done.</Notice>);
+  expect(screen.getByRole("button", { name: "Move back" }).closest(".below")).toBeTruthy();
+  expect(container.querySelector(".notice-text")!.nextElementSibling).toHaveClass("below");
+  expect(container.querySelector(".notice-text code")!.textContent).toBe("Add retry");
+  await wait(9999);
+  expect(done).not.toHaveBeenCalled();
+  await wait(1);
+  expect(done).toHaveBeenCalledOnce();
+});
