@@ -6,14 +6,13 @@ export type CardTone = "needs" | "note" | "assieme" | "neutral";
 
 /** Paper QuestionCard: a question or a message with what the person can do about it. `label` says whose it is (in the
  *  tone's colour, with a square; `neutral` has none), `badge` stands before it and `end` at the end of its row.
- *  `children` is the detail between the question and `actions`; `more` stands under the actions. `compact` is the menu
- *  bar's size. */
-export function QuestionCard({ tone, size = "md", label, badge, end, question, children, actions, more, testId }: {
-  tone: CardTone; size?: "md" | "compact"; label: ReactNode; badge?: ReactNode; end?: ReactNode; question?: ReactNode;
+ *  `children` is the detail between the question and `actions`; `more` stands under the actions. */
+export function QuestionCard({ tone, label, badge, end, question, children, actions, more, testId }: {
+  tone: CardTone; label: ReactNode; badge?: ReactNode; end?: ReactNode; question?: ReactNode;
   children?: ReactNode; actions?: ReactNode; more?: ReactNode; testId?: string;
 }) {
   return (
-    <div className={`ui-card ${tone}${size === "compact" ? " compact" : ""}`} data-card data-testid={testId}>
+    <div className={`ui-card ${tone}`} data-card data-testid={testId}>
       {label && (
         <div className="ui-card-head">
           <div className="ui-card-label">

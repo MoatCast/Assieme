@@ -579,7 +579,7 @@ pub(super) fn finish(rec: &Shared, outcome: std::thread::Result<Result<(), Brain
     (r["error"], r["done"], r["done_at"]) = (json!(error), json!(true), json!(now()));
 }
 
-/// What a new team's start did, for "What Assieme did today" and Activity.
+/// What a new team's start did, for Assieme's notes in Team overview and Activity.
 /// `count`: how many agents or rules it is about.
 fn started(team: &str, action: &str, title: String, count: usize) {
     crate::live::record(crate::live::Record {

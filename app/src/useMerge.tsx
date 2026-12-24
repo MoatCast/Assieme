@@ -72,7 +72,7 @@ const stoppedCard = (changed: string, role: string): MergeFailure => ({
   said: "",
 });
 
-/** Paper "Decision 5: your project's checks run": the lines of a merge that commits the person's edits first. */
+/** Paper "Merge: your project's checks run": the lines of a merge that commits the person's edits first. */
 function steps(now: Doing, files: string[], role: string, base?: string) {
   const minutes = Math.floor(now.seconds / 60);
   const at = now.step === "merge" ? 2 : now.step === "commit" ? 1 : now.step === "checks" ? 0 : -1;

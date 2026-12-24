@@ -17,7 +17,7 @@ beforeEach(() => vi.clearAllMocks());
 test("Antigravity before it is connected opens Connect, and is picked only once it is", async () => {
   b.setupStatus.mockResolvedValue({ git: true, agents: { antigravity: { installed: true, signed_in: true, connected: false, connect_command: "/opt/agy plugin install /state/agy-plugin" } } });
   const onChange = vi.fn();
-  render(<AgentKindPicker look="field" value="claude" installed={{ claude: true, antigravity: true }} onChange={onChange} onInstall={() => {}} />);
+  render(<AgentKindPicker value="claude" installed={{ claude: true, antigravity: true }} onChange={onChange} onInstall={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: /Agent: Claude Code/ }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /Antigravity/ }));
   await flush();
@@ -29,11 +29,11 @@ test("Antigravity before it is connected opens Connect, and is picked only once 
 test("Antigravity already connected is picked straight away", async () => {
   b.setupStatus.mockResolvedValue(status(true));
   const onChange = vi.fn();
-  render(<AgentKindPicker look="field" value="claude" installed={{ claude: true, antigravity: true }} onChange={onChange} onInstall={() => {}} />);
+  render(<AgentKindPicker value="claude" installed={{ claude: true, antigravity: true }} onChange={onChange} onInstall={() => {}} />);
   fireEvent.click(screen.getByRole("button", { name: /Agent: Claude Code/ }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /Antigravity/ }));
   await flush();
-  expect(onChange).toHaveBeenCalledWith({ agent: "antigravity" });
+  expect(onChange).toHaveBeenCalledWith("antigravity");
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -115,7 +115,7 @@ test("the Coding agent chip keeps its caret beside the label, whatever other she
   const style = document.createElement("style");
   style.textContent = boardCss; // it stacks its fields in a column
   document.head.append(style);
-  render(<AgentKindPicker look="field" value="claude" installed={{ claude: true }} onChange={() => {}} onInstall={() => {}} />);
+  render(<AgentKindPicker value="claude" installed={{ claude: true }} onChange={() => {}} onInstall={() => {}} />);
   const btn = screen.getByRole("button", { name: /Agent: Claude Code/ });
   expect(getComputedStyle(btn).flexDirection).not.toBe("column");
   style.remove();

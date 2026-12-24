@@ -82,7 +82,7 @@ pieces live in `app/src/ui/`; use them instead of new CSS.
 ## Cards, notes and navigation
 
 - `QuestionCard` is the one card for a question or a message with actions: `needs` coral, `note` yellow, `assieme` blue,
-  `neutral` raised with a green label and no square. `compact` is the menu bar's size.
+  `neutral` raised with a green label and no square.
 - `InlineNote` stays inside a page or sheet until its cause is gone; a message that leaves by itself is a `Notice`.
 - `Breadcrumb` goes back one level, `PanelHeader` names a panel, `Radio` is one choice out of several (a chosen one has the
   thick ivory ring). Put a question's radios in a `radiogroup` with a `name` of their own.

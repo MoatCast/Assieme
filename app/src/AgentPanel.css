@@ -1,9 +1,6 @@
 /* Paper "Main window: agent selected (A)", node "Panel": header, card, then the terminal beside a 260 px history. */
 .agent-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; font-family: var(--font-ui); }
 .panel-head { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-6) var(--spacing-7) var(--spacing-4); }
-.panel-who { display: flex; flex-direction: column; gap: var(--spacing-1); flex: 1; min-width: 0; }
-.panel-who h2 { margin: 0; overflow: hidden; color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-code); white-space: nowrap; text-overflow: ellipsis; }
-.panel-who p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .panel-more { border: 0; cursor: pointer; }
 .panel-more[aria-expanded="true"] { background: var(--color-raised); color: var(--color-text); }
 /* The follow-up mark (Paper "Follow-up mark"), with its name and key on pointing at it or tabbing to it. */
@@ -20,11 +17,10 @@
 .agent-panel > .ui-card, .panel-usage > .ui-card { margin: 0 var(--spacing-7); }
 :is(.panel-card, .ui-card):focus { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .panel-card.needs { background: var(--color-needs-you-tint); box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
-.panel-card.finished, .panel-card.watch { background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-border); }
+.panel-card.watch { background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-border); }
 .panel-card.watch { gap: var(--spacing-3); }
 .card-who { display: flex; align-items: center; gap: var(--spacing-2); font-size: var(--text-sm); font-weight: 600; line-height: var(--leading-body); }
 .card-who.needs { color: var(--color-needs-you-text); }
-.card-who.finished { color: var(--color-working); }
 .card-dot { flex-shrink: 0; width: 8px; height: 8px; background: var(--color-needs-you); }
 .card-big { color: var(--color-text); font-size: var(--text-xl); font-weight: 500; line-height: var(--leading-heading); }
 /* FixButtons in a QuestionCard: its keys join the card's row; a note or a field above or in place of them has its own. */
@@ -54,7 +50,7 @@
   color: var(--color-terminal-text); font: var(--text-xs)/var(--leading-code) var(--font-code); white-space: pre-wrap; }
 .card-result { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text); }
 .card-result .ui-check { color: var(--color-text); }
-.card-result .ui-check.failed, .card-result.bad { color: var(--color-needs-you-text); }
+.card-result .ui-check.failed { color: var(--color-needs-you-text); }
 .panel-said { margin: 0 var(--spacing-7); padding: var(--spacing-4) var(--spacing-6); border-radius: var(--radius-card); background: var(--color-surface);
   box-shadow: inset 0 0 0 1px var(--color-border); color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 .panel-said.stopped { display: flex; align-items: center; gap: var(--spacing-3); }

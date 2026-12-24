@@ -223,7 +223,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
           <div className="sp-row top">
             <span className="sp-label">Coding agent</span>
             <div className="sp-grow">
-            <AgentKindPicker look="field" value={agent} installed={clis ?? {}} label={codingAgent} onChange={(c) => c.agent && switchCli(c.agent)} onInstall={setInstalling}>
+            <AgentKindPicker value={agent} installed={clis ?? {}} label={codingAgent} onChange={switchCli} onInstall={setInstalling}>
               {cli && (
                 <>
                   <MenuHeading>{kindName(agent)} settings</MenuHeading>

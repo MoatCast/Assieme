@@ -24,13 +24,13 @@ test("QuestionCard: its tone, its label's row, and the question before what the 
   for (let i = 1; i < order.length; i++) expect(before(order[i - 1], order[i]), String(i)).toBe(true);
 });
 
-test("QuestionCard: a neutral card has no square; compact is a size of its own; parts left out draw no empty boxes", () => {
+test("QuestionCard: a neutral card has no square; parts left out draw no empty boxes", () => {
   const { container, rerender } = render(<QuestionCard tone="needs" label="Asking you" />);
   const card = () => container.firstElementChild!;
   expect(card().querySelector(".square")).not.toBeNull();
   expect(card().children).toHaveLength(1);
-  rerender(<QuestionCard tone="neutral" size="compact" label="Finished" />);
-  expect(card()).toHaveClass("neutral", "compact");
+  rerender(<QuestionCard tone="neutral" label="Finished" />);
+  expect(card()).toHaveClass("neutral");
   expect(card().querySelector(".square")).toBeNull();
 });
 

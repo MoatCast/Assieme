@@ -54,10 +54,9 @@ const MARK: Record<Check, Mark> = { done: "done", failed: "failed", warn: "needs
 const SAID: Record<Check, string> = { done: "Done", failed: "Failed", warn: "Needs you", note: "Note", running: "In progress", pending: "Not started" };
 
 /** One line of a checklist (Ready check, connecting a machine, installing). `detail` is quieter text after it; with
- *  `twoLine` the label is a 600 title and the detail its own line under it. `action`: a TextAction sm or a small key at
- *  the end, which doesn't make the row taller. `opens`: a › at the end, for a row that opens more. */
-export function CheckRow({ state, children, detail, twoLine, action, opens }: {
-  state: Check; children: ReactNode; detail?: ReactNode; twoLine?: boolean; action?: ReactNode; opens?: boolean;
+ *  `twoLine` the label is a 600 title and the detail its own line under it. */
+export function CheckRow({ state, children, detail, twoLine }: {
+  state: Check; children: ReactNode; detail?: ReactNode; twoLine?: boolean;
 }) {
   return (
     <div className={`ui-check ${state}${twoLine ? " two-line" : ""}`}>
@@ -66,8 +65,6 @@ export function CheckRow({ state, children, detail, twoLine, action, opens }: {
       {twoLine
         ? <span className="text"><span className="title">{coded(children)}</span>{detail && <span className="detail">{coded(detail)}</span>}</span>
         : <span className="text">{coded(children)}{detail && <> <span className="detail">{coded(detail)}</span></>}</span>}
-      {action && <span className="action">{action}</span>}
-      {opens && <span className="opens" aria-hidden="true">›</span>}
     </div>
   );
 }

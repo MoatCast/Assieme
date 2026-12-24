@@ -319,8 +319,8 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
                 </div>
                 <div className="ad-row">
                   <span aria-hidden="true">Coding agent</span>
-                  <AgentKindPicker look="field" value={agent} installed={installed} label={codingAgent}
-                    onChange={(c) => c.agent && pickAgent(c.agent)} onInstall={setInstalling}>
+                  <AgentKindPicker value={agent} installed={installed} label={codingAgent}
+                    onChange={pickAgent} onInstall={setInstalling}>
                     {cli && (
                       <>
                         <MenuHeading>{kindName(agent)} settings</MenuHeading>

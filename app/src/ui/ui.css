@@ -137,13 +137,6 @@
 .ui-menu-field input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .ui-menu-field .error { padding-inline: var(--spacing-1_5); color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
-/* Choices three to a row (Paper "Team and start: the four menus", Thinking effort); the chosen one raised with a
-   text-mute edge, as a chosen segment. */
-.ui-menu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--spacing-0_5); padding: 0 var(--spacing-0_5); }
-.ui-menu-grid .ui-menu-item { justify-content: center; text-align: center; padding-inline: 0; }
-.ui-menu-grid .ui-menu-item .check { display: none; }
-.ui-menu-grid .ui-menu-item .label { flex: none; }
-.ui-menu-grid .ui-menu-item[aria-checked="true"] { background: var(--color-surface); box-shadow: var(--color-text-mute) 0 0 0 1px inset; font-weight: 600; }
 
 /* Paper Segmented and Segment: the chosen segment raised with a text-mute edge; md 36, sm 28. Focus rings the control. */
 .ui-seg { display: inline-flex; flex-shrink: 0; gap: var(--spacing-0_5); padding: var(--spacing-0_5); box-sizing: border-box; background: var(--color-surface);
@@ -192,8 +185,6 @@
 .ui-check.done { color: var(--color-text-soft); }
 .ui-check.pending { color: var(--color-text-mute); }
 .ui-check .detail { color: var(--color-text-mute); }
-.ui-check .action { display: flex; align-items: center; flex-shrink: 0; height: var(--leading-body); }
-.ui-check .opens { flex-shrink: 0; color: var(--color-text-soft); }
 .ui-check.two-line .text { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
 .ui-check.two-line .title { font-weight: 600; }
 
@@ -313,9 +304,6 @@
 .ui-card-label .label { flex: 1; min-width: 0; }
 .ui-card-question { font-size: var(--text-xl); line-height: var(--leading-heading); font-weight: 500; }
 .ui-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3); padding-top: var(--spacing-0_5); }
-.ui-card.compact { gap: var(--spacing-2); padding: var(--spacing-3) var(--spacing-3) var(--spacing-3) var(--spacing-2); }
-.ui-card.compact .ui-card-question { font-size: var(--text-sm); line-height: var(--leading-body); font-weight: 400; }
-.ui-card.compact .ui-card-actions { gap: var(--spacing-2); padding-top: 0; }
 
 /* Paper InlineNote. */
 .ui-note { display: flex; align-items: flex-start; gap: var(--spacing-2); box-sizing: border-box; min-width: 0; padding: var(--spacing-3) var(--spacing-4);

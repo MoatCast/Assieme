@@ -62,7 +62,7 @@ const openStrip = async () => {
   fireEvent.click(within(instrument()).getByRole("button", { name: "Change…" }));
   await flush();
 };
-const writes = () => [b.agentSetRole, b.agentSetTools, b.agentSetMusician, b.agentRestart];
+const writes = () => [b.agentSetRole, b.agentRestart];
 
 test("Save sends what changed, once", async () => {
   const calls = await open(D());
@@ -365,7 +365,7 @@ test("instruments: names on pointing and focus; another agent's is dimmed and ca
   expect(screen.getByText("French horn")).toBeInTheDocument();
   fireEvent.click(cello);
   expect(cello).toHaveAttribute("aria-pressed", "true");
-  expect(b.agentSetMusician).not.toHaveBeenCalled();
+  expect(b.agentSetRole).not.toHaveBeenCalled();
   await click("Hide");
   expect(screen.queryByRole("group", { name: "Instrument" })).toBeNull();
 });

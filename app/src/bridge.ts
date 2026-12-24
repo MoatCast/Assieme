@@ -619,8 +619,6 @@ export const agentRemove = (team: string, role: string) => call<Done>("agent.rem
 export const agentSignin = (team: string, role: string) => call<{ address: string }>("agent.signin", { team, role });
 /** Stop Assieme's fix on this agent; the agent is left as it is. */
 export const fixStop = (team: string, role: string) => call<Done>("fix.stop", { team, role });
-export const agentSetMusician = (team: string, role: string, musician: string) =>
-  call<{ ok: true }>("agent.set_musician", { team, role, musician });
 
 // ---- Skills and servers (step 32)
 /** Step 32: one skill, plugin, extension or MCP server an agent kind has installed. Names only, never its settings. */
@@ -634,8 +632,6 @@ export const toolsSuggest = (role_kind: string | null, kind: AgentKind, project:
 export type AgentTools = { items: ToolItem[]; notices: string[]; value: ToolChoice; suggested: string[];
   role_kind: string | null; agent: AgentKind };
 export const agentTools = (team: string, role: string) => call<AgentTools>("agent.tools", { team, role });
-export const agentSetTools = (team: string, role: string, choice: ToolChoice) =>
-  call<{ ok: boolean; id: string }>("agent.set_tools", { team, role, ...choice });
 
 // ---- Team brief
 /** `options` (B4): the answers the decision offered, for its inline Dropdown; absent when it had none. */

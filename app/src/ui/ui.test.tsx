@@ -516,13 +516,6 @@ test("names in backticks are set in the code font, in rows and check lines", () 
   expect([...document.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["planner", "planner", "main", "mini", "shop"]);
 });
 
-test("CheckRow: an action and a › stand at its end", () => {
-  const { container } = render(<CheckRow state="failed" opens action={<TextAction size="sm">Undo</TextAction>}>1 test failed</CheckRow>);
-  const row = container.querySelector(".ui-check")!;
-  expect([...row.children].slice(-2).map((e) => e.textContent)).toEqual(["Undo", "›"]);
-  expect(row.lastElementChild).toHaveAttribute("aria-hidden", "true");
-});
-
 test("the leave hint shows only while typing goes to the terminal", () => {
   const { rerender } = render(<TerminalFrame aside="⌘L to leave" focused={false}>x</TerminalFrame>);
   expect(screen.queryByText("⌘L to leave")).toBeNull();
