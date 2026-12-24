@@ -9,9 +9,9 @@ import FixButtons, { takesDigits } from "./FixButtons";
 import { GiveTo, heldLine, TitleField, words } from "./NewTask";
 import Musician from "./Musician";
 import { guessSeat, useBand } from "./band";
-import { PLAIN_TEXT, Checkbox, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Notice, Sheet, Spinner, StatusMark, TextAction } from "./ui";
+import { PLAIN_TEXT, Checkbox, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Notice, Sheet, Spinner, StatusMark, TextAction, withCode } from "./ui";
 import "./Board.css";
-import { andList, plural } from "./format";
+import { andList, clock, plural } from "./format";
 import { useCardDrag } from "./useCardDrag";
 import { useQueuedPoll } from "./usePoll";
 import { typing } from "./useShortcuts";
@@ -31,6 +31,26 @@ function since(s: number): string {
   if (s < 3600) return `${Math.floor(s / 60)} min`;
   return plural(Math.floor(s / 3600), "hour");
 }
+
+/** A moment `s` seconds ago, as "13:06". */
+const at = (s: number) => clock(new Date(Date.now() - s * 1000));
+
+/** The card's agent has commits that aren't merged. */
+const unmerged = (c: BoardCard) => !!c.role && (c.branch?.ahead ?? 0) > 0;
+
+/** The agent that plans the team's work: its own card says so. */
+const plans = (role: string) => /plan/i.test(role);
+const plannersOwn = (c: BoardCard) => !!c.own && !!c.role && plans(c.role);
+
+/** Why a card in Doing waits while its agent is paused; null when it isn't. */
+function pausedLine(card: BoardCard): ReactNode {
+  const fix = card.status === "doing" ? card.agent?.fix : null;
+  if (fix?.pause) return <>Paused at {fix.pause.at}. The task waits until <code>{card.role}</code> resumes.</>;
+  return fix?.budget ? "Paused at the daily limit" : null;
+}
+
+/** What Done does, said in its menus and its drop place before the person lets go. */
+const toldDone = (card: BoardCard) => <><code>{card.role}</code> is told the task is done.{unmerged(card) && " Its changes are not merged."}</>;
 
 /** Who left notes on a branch, as "reviewer left 2 comments". */
 function noted(authors: string[]) {
@@ -54,7 +74,7 @@ function Seat({ team, role, state }: { team: string; role: string; state: string
 }
 
 /** What a change says after it is done, and the words of its Undo ("Move back", "Put it back"). */
-type Said = { text: ReactNode; undo?: string };
+type Said = { text: ReactNode; undo?: string; review?: string };
 type Run = (card: BoardCard, change: () => Promise<unknown>, done: (told: Told) => Said) => Promise<void>;
 const LABEL = Object.fromEntries(COLUMNS) as Record<BoardStatus, string>;
 
@@ -81,7 +101,7 @@ function CardMenu({ card, onMove, onRemove, onGive, onEdit }: {
       <MenuHeading>Move to</MenuHeading>
       {COLUMNS.map(([id, label], i) => (
         <MenuItem key={id} checked={card.status === id} disabled={card.status === id} hint={`⌘${i + 1}`}
-          detail={id === "done" && card.role && card.status !== "done" ? <><code>{card.role}</code> is told the task is done</> : undefined}
+          detail={id === "done" && card.role && card.status !== "done" ? toldDone(card) : undefined}
           onSelect={() => onMove(id)}>
           {label}
         </MenuItem>
@@ -140,12 +160,16 @@ const columnKey = (e: React.KeyboardEvent) => (e.metaKey || e.ctrlKey ? COLUMNS[
 /** Whether the card's agent waits for the person: only a card in Doing shows it. */
 const asks = (card: BoardCard) => card.status === "doing" && !!card.agent && !!SAYS[card.agent.state];
 
-function Task({ team, card, pv, digits, onChanged, onOpenTerminal, onReview, onMove, onRemove, onGive, onEdit, chosen, choosing, onChoose, dragging }: {
+function Task({ team, card, pv, digits, helping, made, onChanged, onOpenTerminal, onReview, onMove, onRemove, onGive, onEdit, chosen, choosing, onChoose, dragging }: {
   team: string;
   card: BoardCard;
   pv: Previews;
   /** Its question is the one that 1, 2… answer. */
   digits: boolean;
+  /** Assieme is working on its agent's stall. */
+  helping: boolean;
+  /** How many tasks its agent added: the planner's own card says so once it is done. */
+  made: number;
   onChanged: () => void;
   onOpenTerminal: (role: string) => void;
   onReview: (team: string, role: string) => void;
@@ -161,14 +185,27 @@ function Task({ team, card, pv, digits, onChanged, onOpenTerminal, onReview, onM
 }) {
   const agent = card.status === "doing" ? card.agent ?? null : null;
   const branch = card.status === "review" ? card.branch ?? null : null;
-  const needs = asks(card);
+  const paused = pausedLine(card);
+  const helped = !!agent && !paused && helping;
+  const needs = !paused && !helped && asks(card);
   const done = card.status === "done";
-  const line = agent ? (agent.state === "working" ? `Working for ${since(agent.since_s ?? 0)}` : [DOING[agent.state], since(agent.since_s ?? 0)].join(" · "))
-    : done ? [card.said, card.moved_s < 60 ? "just now" : `${since(card.moved_s)} ago`].filter(Boolean).join(" · ") : "";
+  const merged = done && card.said.startsWith("merged into");
+  const latest = card.said ? (branch ? "" : card.said) : card.note; // beside a branch its facts say what the line would
+  let line = "";
+  if (agent && !paused && !helped) {
+    const s = agent.since_s ?? 0;
+    line = agent.state !== "working" ? [DOING[agent.state], since(s)].join(" · ")
+      : plannersOwn(card) ? `Planning for ${since(s)}. Its tasks appear here as it adds them.`
+      : s < 3600 ? `Working for ${since(s)}` : `Working since ${at(s)}`;
+  } else if (done) {
+    const ago = card.moved_s < 60 ? "just now" : `${since(card.moved_s)} ago`;
+    line = made && plannersOwn(card) ? `${plural(made, "task")} made ${ago}`
+      : merged ? `Merged at ${at(card.moved_s)}` : [card.said, ago].filter(Boolean).join(" · ");
+  }
   const shown = branch && branch.ahead > 0 && card.role ? card.role : null; // Paper "Preview: states"
   const pr = shown ? pv.of(team, shown) : undefined;
   const asker = card.role ?? (card.by !== "you" ? card.by : null); // who waits for the answer
-  const classes = ["task", needs && "needs", done && "finished", done && card.said.startsWith("merged into") && card.moved_s < MERGED_GLOW_S && "merged",
+  const classes = ["task", needs && "needs", (done || paused) && "resting", merged && card.moved_s < MERGED_GLOW_S && "merged",
     chosen && "chosen", dragging && "dragging"];
   // The card's own keys, as its menu shows them: ⌘1–⌘4 move it, ⌫ removes it. In the open menu they click its item,
   // which also closes the menu.
@@ -214,13 +251,15 @@ function Task({ team, card, pv, digits, onChanged, onOpenTerminal, onReview, onM
       )}
       {(card.role || line) && (
         <div className="task-who">
-          {card.role && <Seat team={team} role={card.role} state={cardState(card, agent?.state)} />}
+          {card.role && <Seat team={team} role={card.role} state={paused ? "idle" : helped ? "working" : cardState(card, agent?.state)} />}
           {branch ? <span>{plural(branch.files, "file")} · <b className="add">+{branch.add}</b> <b className="del">−{branch.del}</b></span>
             : line && <span className={needs ? "says" : ""}>{line}</span>}
         </div>
       )}
-      {!done && !card.needs_you && (card.said || card.note) && <div>{card.said || card.note}</div>}
-      {agent?.state === "asking" && agent.fix && <div>“{agent.fix.text}”</div>}
+      {!done && !card.needs_you && latest && <div>{latest}</div>}
+      {paused && <div className="task-paused">{paused}</div>}
+      {helped && <div className="task-line task-helped"><StatusMark state="checking" /><span>Assieme is helping it</span></div>}
+      {needs && agent?.state === "asking" && agent.fix && <div>“{agent.fix.text}”</div>}
       {branch && (branch.tests || branch.notes.length > 0 || pr) && (
         <div className="task-checks">
           {branch.tests && (
@@ -233,8 +272,10 @@ function Task({ team, card, pv, digits, onChanged, onOpenTerminal, onReview, onM
             <div key={author} className="task-line check-warn"><StatusMark state="note" /><span><code>{author}</code> left {plural(n, "comment")}</span></div>
           ))}
           {pr?.state === "running" && (
-            <div className="task-line"><StatusMark state="checking" label="Running" /><span>Preview running at <code>{host(pr)}</code></span>
-              <TextAction size="sm" disabled={pv.busy} onClick={() => pv.stop(team, shown!)}>Stop preview</TextAction></div>
+            <div className="task-line"><StatusMark state="done" />
+              <div className="task-preview"><span>Preview running at <code>{host(pr)}</code></span>
+                <TextAction size="sm" align="start" disabled={pv.busy} onClick={() => pv.stop(team, shown!)}>Stop preview</TextAction></div>
+            </div>
           )}
           {pr?.state === "starting" && <div className="task-line check-running"><StatusMark state="checking" label="Starting" /><span>Starting the preview…</span></div>}
           {pr?.state === "failed" && <div className="task-line check-bad"><StatusMark state="failed" /><span>The preview didn’t start</span></div>}
@@ -244,30 +285,35 @@ function Task({ team, card, pv, digits, onChanged, onOpenTerminal, onReview, onM
       {shown && (
         <div className="card-buttons">
           <Key size="sm" onClick={() => onReview(team, shown)}>Review changes</Key>
-          {!pr && <TextAction size="sm" disabled={pv.busy} onClick={() => pv.start(team, shown)}>Start preview</TextAction>}
-          {pr?.state === "running" && <TextAction size="sm" onClick={() => pr.url && openLink(pr.url)}>Open preview</TextAction>}
-          {pr?.state === "failed" && <TextAction size="sm" onClick={() => onReview(team, shown)}>See why</TextAction>}
+          {!pr && <TextAction size="sm" align="start" disabled={pv.busy} onClick={() => pv.start(team, shown)}>Start preview</TextAction>}
+          {pr?.state === "running" && <TextAction size="sm" align="start" onClick={() => pr.url && openLink(pr.url)}>Open preview</TextAction>}
+          {pr?.state === "failed" && <TextAction size="sm" align="start" onClick={() => onReview(team, shown)}>See why</TextAction>}
         </div>
+      )}
+      {paused && card.role && (
+        <div className="card-buttons"><TextAction size="sm" align="start" onClick={() => onOpenTerminal(card.role!)}>Resume {card.role}</TextAction></div>
       )}
     </div>
   );
 }
 
 /** The Board tab: what the team is doing, as cards the agents and the person move through four columns. */
-export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNewTask, onOpenTerminal, onReview }: {
+export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, helping, onNewTask, onOpenTerminal, onReview }: {
   team: string;
   pollMs?: number;
   /** Changes when a card was added from outside, so the board reads again at once. */
   refreshKey?: number;
   /** Who a card can be given to; the agents on the board when the window does not say. */
   roles?: string[];
+  /** The agents whose stall Assieme is working on. */
+  helping: string[];
   onNewTask: () => void;
   onOpenTerminal: (role: string) => void;
   onReview: (team: string, role: string) => void;
 }) {
   const [data, setData] = useState<BoardData | null>(null);
   const [offline, setOffline] = useState(false);
-  const [toast, setToast] = useState<{ text: ReactNode; cards?: string[]; undo?: string; n: number; failed?: boolean } | null>(null);
+  const [toast, setToast] = useState<(Said & { cards?: string[]; n: number; failed?: boolean }) | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [focused, setFocused] = useState<string | null>(null); // the card that holds focus
   const { drag, over, props: dragProps } = useCardDrag((id, to) => {
@@ -317,14 +363,15 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
   const cards = data.cards;
   const planners = [...new Set(cards.map((c) => c.by).filter((by) => by !== "you"))];
   // Digits answer one question: the card in focus, else the first; two cards must not both take "1".
-  const questions = cards.filter((c) => asks(c) && takesDigits(c.agent!.fix));
+  const questions = cards.filter((c) => asks(c) && !pausedLine(c) && !helping.includes(c.role!) && takesDigits(c.agent!.fix));
   const keyed = (questions.find((c) => c.id === focused) ?? questions[0])?.id;
   const count = (s: string) => cards.filter((c) => c.status === s).length;
+  const listed = cards.filter((c) => !plannersOwn(c)); // the head counts the work, not the planning of it
   const givable = roles ?? [...new Set(cards.map((c) => c.role).filter((r): r is string => !!r))];
-  const planner = planners[0] ?? givable.find((r) => /plan/i.test(r)); // who the empty board names
   const dropping = drag ? cards.find((c) => c.id === drag.id) ?? null : null;
   const picked = cards.filter((c) => chosen.has(c.id));
-  const toldRoles = [...new Set(picked.filter((c) => c.status !== "done" && c.role).map((c) => c.role!))];
+  const told = picked.filter((c) => c.status !== "done" && c.role);
+  const toldRoles = [...new Set(told.map((c) => c.role!))];
 
   /** A change to a card: what the brain says back is the toast, with Undo for as long as the brain keeps it. */
   const run: Run = async (card, change, done) => {
@@ -342,7 +389,10 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
     return line ? <><code>{card.role}</code>{line.slice(card.role!.length)}</> : null;
   };
   const move = (card: BoardCard, status: BoardStatus) => run(card, () => boardMoveTell(team, card.id, status), (told) =>
-    status === "done" && card.role && told === "now"
+    status === "done" && unmerged(card)
+      ? { text: <>Moved to Done. {later(card, told) ? <>{later(card, told)} Its changes are not merged.</> : <><code>{card.role}</code>’s changes are not merged.</>}</>,
+        undo: "Move back", review: card.role! }
+    : status === "done" && card.role && told === "now"
       ? { text: <>Moved to Done. <code>{card.role}</code> was told the task is done.</>, undo: "Move back" }
       : status === "done" && later(card, told) ? { text: <>Moved to Done. {later(card, told)}</>, undo: "Move back" }
       : { text: `Moved to ${LABEL[status]}.` });
@@ -353,7 +403,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
       : { text: `Removed “${card.title}”.` });
   /** The chosen cards to one column, each told as one card would be; one Undo takes them all back. */
   const moveChosen = async (status: BoardStatus) => {
-    const ids = cards.filter((c) => chosen.has(c.id) && c.status !== status).map((c) => c.id);
+    const moving = cards.filter((c) => chosen.has(c.id) && c.status !== status);
+    const ids = moving.map((c) => c.id);
     const moved: string[] = [];
     setChosen(new Set());
     try {
@@ -361,7 +412,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
         await boardMoveTell(team, id, status);
         moved.push(id);
       }
-      setToast({ text: `Moved ${plural(moved.length, "task")} to ${LABEL[status]}.`, cards: moved, n: ++shown.current });
+      const left = status === "done" && moving.some(unmerged) ? ` ${moved.length === 1 ? "Its" : "Their"} changes are not merged.` : "";
+      setToast({ text: `Moved ${plural(moved.length, "task")} to ${LABEL[status]}.${left}`, cards: moved, n: ++shown.current });
     } catch (e) {
       setToast({ text: moved.length ? `Moved ${moved.length} of ${plural(ids.length, "task")} to ${LABEL[status]}. ${words(e)}` : words(e),
         cards: moved.length ? moved : undefined, n: ++shown.current, failed: true });
@@ -387,13 +439,15 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
     refresh();
   };
 
+  const back = toast?.cards && <TextAction size="sm" onClick={() => { setToast(null); void undo(); }}>{toast.undo ?? "Undo"}</TextAction>;
+
   return (
     <div className="board">
       {offline && <Offline team />}
       <div className="board-body">
         <div className="board-head">
           <h1>{data.title || "Board"}</h1>
-          {cards.length > 0 && <p>{plural(cards.length, "task")}{planners.length > 0 && <> planned by <code>{planners.join(", ")}</code></>}, {count("done")} done</p>}
+          {listed.length > 0 && <p>{plural(listed.length, "task")}{planners.length > 0 && <> planned by <code>{planners.join(", ")}</code></>}, {listed.filter((c) => c.status === "done").length} done</p>}
         </div>
         <div className={`board-columns${choosing ? " choosing" : ""}`} {...dragProps}
           onFocus={(e) => setFocused(e.target.closest("[data-card-id]")?.getAttribute("data-card-id") ?? null)} onBlur={() => setFocused(null)}>
@@ -407,7 +461,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
               </div>
               <div className="board-cards">
                 {cards.filter((c) => c.status === id).map((c) => (
-                  <Task key={c.id} team={data.team} card={c} pv={pv} digits={c.id === keyed} onChanged={refresh} onOpenTerminal={onOpenTerminal}
+                  <Task key={c.id} team={data.team} card={c} pv={pv} digits={c.id === keyed} helping={!!c.role && helping.includes(c.role)}
+                    made={c.own ? cards.filter((x) => x !== c && x.by === c.role).length : 0} onChanged={refresh} onOpenTerminal={onOpenTerminal}
                     onReview={onReview} onMove={(to) => void move(c, to)} onRemove={() => void remove(c)}
                     onGive={() => setGiving(c)} onEdit={() => setEditing(c)}
                     chosen={chosen.has(c.id)} choosing={choosing} onChoose={() => setChosen((was) => {
@@ -419,18 +474,15 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
                 ))}
                 {dropping && over === id && dropping.status !== id && (
                   <div className="board-drop" style={{ height: drag!.height }}>
-                    {id === "done" && dropping.role && <span><code>{dropping.role}</code> is told the task is done</span>}
+                    {id === "done" && dropping.role && <span>{toldDone(dropping)}</span>}
                   </div>
                 )}
                 {id === "todo" && cards.length === 0 && (
                   <div className="board-empty">
                     <h3>No tasks yet</h3>
-                    <p>{planner ? <><code>{planner}</code> adds tasks here when it plans the work.</> : "Agents add tasks here when they plan the work."} You can add one yourself.</p>
+                    <p>Tasks you add appear here, and any agent can take one.</p>
                     <Key size="sm" onClick={onNewTask}>+ New task</Key>
                   </div>
-                )}
-                {id === "review" && cards.length > 0 && count(id) === 0 && (
-                  <div className="board-none">No work to review yet. Finished work lands here with its diff and checks.</div>
                 )}
               </div>
             </section>
@@ -475,8 +527,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
               return (
                 <MenuItem key={id} checked={all} disabled={all} hint={`⌘${i + 1}`} onSelect={() => void moveChosen(id)}
                   detail={id === "done" && toldRoles.length ? (toldRoles.length === 1
-                    ? <><code>{toldRoles[0]}</code> is told the task is done</>
-                    : <>{andList(toldRoles)} are told their tasks are done</>) : undefined}>
+                    ? <><code>{toldRoles[0]}</code> is told the task is done.{told.some(unmerged) && " Its changes are not merged."}</>
+                    : <>{withCode(andList(toldRoles.map((r) => `\`${r}\``)))} are told their tasks are done.{told.some(unmerged) && " Their changes are not merged."}</>) : undefined}>
                   {label}
                 </MenuItem>
               );
@@ -487,7 +539,10 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, onNe
       )}
       {toast && (
         <Notice key={toast.n} ms={UNDO_MS} state={toast.failed ? "failed" : "done"} onDone={() => setToast(null)}
-          action={toast.cards && <TextAction size="sm" onClick={() => { setToast(null); void undo(); }}>{toast.undo ?? "Undo"}</TextAction>}>
+          action={!toast.review && back}
+          actionBelow={toast.review && (
+            <><TextAction size="sm" align="start" onClick={() => { setToast(null); onReview(data.team, toast.review!); }}>Review changes</TextAction>{back}</>
+          )}>
           {toast.text}
         </Notice>
       )}
