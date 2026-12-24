@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Handover, Pane, Span, TeamMap, Timeline } from "./bridge";
 import { MAP, fixRow, pane } from "./test/fixtures/window";
-import { details, flowLayout, flowModel, gaps, scoreModel, ticks, when, type Range } from "./teamView";
+import { details, fixNotes, flowLayout, flowModel, gaps, noteLayout, scoreModel, ticks, when, type Range } from "./teamView";
 
 const DAY = "2026-12-23";
 const t = (hm: string, day = DAY) => new Date(`${day}T${hm}:00`).getTime();
@@ -125,7 +125,7 @@ test("no progress: a stuck agent now, and an earlier fix with its minutes, endin
     { from: t("12:00"), to: t("13:21"), kind: "working" }, { from: t("13:21"), to: t("13:30"), kind: "no_progress" }, { from: t("13:30"), to: t("14:32"), kind: "working" }]);
   expect(m.rows[1].bars).toEqual([
     { from: t("12:00"), to: t("14:13"), kind: "working" }, { from: t("14:13"), to: t("14:22"), kind: "no_progress" }, { from: t("14:22"), to: t("14:30"), kind: "working" }]);
-  expect(m.helps).toEqual([{ role: "a", at: t("13:30") }, { role: "b", at: t("14:22") }]);
+  expect(m.helps).toMatchObject([{ role: "a", at: t("13:30") }, { role: "b", at: t("14:22") }]);
 });
 
 test("help is Assieme's own fix on an agent of this run: no setup step, no click of yours, no failed send, no earlier run", () => {
@@ -315,4 +315,64 @@ test("the map needs room between its columns, or the view is a list", () => {
   const two = flow({ panes: [pane("a"), pane("b")] }, steps({ a: 1, b: 2 }, [gave("a", "b", "09:00")]));
   expect(flowLayout(two, 600, t("17:00"))).not.toBeNull();
   expect(flowLayout(two, 300, t("17:00"))).toBeNull();
+});
+
+// ---- Assieme's notes
+
+test("a line goes straight down, or bends into its note", () => {
+  expect(noteLayout([295, 408, 527], 556)).toEqual([
+    { left: 0, width: 236, path: "M295 5V16Q295 20 291 20H232Q228 20 228 24V32" },
+    { left: 256, width: 236, path: "M408 5V32" },
+    { left: 512, width: 236, path: "M527 5V32" }]);
+});
+test("right bends mirror left ones", () =>
+  expect(noteLayout([20, 100, 527], 556)[1].path).toBe("M100 5V16Q100 20 104 20H260Q264 20 264 24V32"));
+test("two bends that overlap use two lanes, the outer one above", () => {
+  const [a, b, c] = noteLayout([500, 510, 520], 556).map((p) => p.path);
+  expect(a).toBe("M500 5V8Q500 12 496 12H232Q228 12 228 16V32");
+  expect(b).toBe("M510 5V16Q510 20 506 20H488Q484 20 484 24V32");
+  expect(c).toBe("M520 5V32");
+});
+test("one note stands under its dot, two share the width", () => {
+  expect(noteLayout([100], 556)[0]).toMatchObject({ left: 0, width: 236 });
+  expect(noteLayout([200], 556)[0].left).toBe(0);     // stays left while its dot is within the note
+  expect(noteLayout([400], 556)[0].left).toBe(282);   // else centred under the dot, kept inside the area
+  expect(noteLayout([100, 500], 556).map((p) => [p.left, p.width])).toEqual([[0, 364], [384, 364]]);
+});
+test("a fix before the range has a note without a line", () =>
+  expect(noteLayout([null, 408, 527], 556)[0].path).toBeNull());
+
+const noted = (...done: TeamMap["done"]) => fixNotes(MAP({ panes: [pane("tester"), pane("reviewer"), pane("planner")], done }), t("14:32"));
+const measured = (over: object) => ({ minutes: null, what: "", tokens: null, ...over });
+
+test("a note says why and what: full memory, with its share when it is known", () => {
+  const full = (over: object) => noted(fix("tester", "fixed", "13:02", { action: "compact", measured: measured(over) }))[0];
+  expect(full({ memory_pct: 88 })).toMatchObject({ kind: "fix", role: "tester", at: t("13:02"), result: "fixed",
+    text: "Its memory was 88% full, so it was freed before its next task" });
+  expect(full({}).text).toBe("Its memory was full, so it was freed before its next task");
+});
+
+test("a note says why and what: no progress, and a hint before a step", () => {
+  expect(noted(fix("tester", "checking", "14:22", { measured: measured({ minutes: 10 }) }))[0]).toMatchObject({
+    text: "It made no progress for 10 min, so it was asked to try another way", result: "checking", until: "14:32" });
+  expect(noted(fix("tester", "still_stuck", "14:22"))[0].result).toBe("stuck");
+  expect(noted(fixRow("tester", null, "14:22", { day: DAY, measured: null }))[0]).toMatchObject({ text: "Assieme gave it a hint before its next step", result: null });
+});
+
+test("a note says why and what: a refused command, or the warning's own reason", () => {
+  expect(noted(fix("tester", "fixed", "14:05", { action: "tell", measured: measured({ times: 3 }) }))[0].text)
+    .toBe("It repeated a refused command 3 times, so it was told what it may run");
+  expect(noted(fix("tester", "fixed", "14:05", { action: "tell", measured: measured({}), reason: "It reads `big.log` again and again" }))[0].text)
+    .toBe("It reads `big.log` again and again");
+});
+
+test("a note says why and what: a held message, before and after it is delivered, belongs to its sender", () => {
+  const held = (held_until: string | null) => noted(fixRow("reviewer to planner", null, "13:41", { day: DAY, action: "quiet", from: "reviewer", held_for: "planner", held_until, measured: null }))[0];
+  expect(held(null)).toMatchObject({ role: "reviewer", result: "fixed", text: "Its message to `planner` had no new work, so it is held until `planner` is working" });
+  expect(held("13:58")).toMatchObject({ role: "reviewer", result: "fixed", text: "Its message to `planner` had no new work, so it was held until 13:58" });
+});
+
+test("the notes are today's, oldest to newest, also within one minute", () => {
+  const found = noted(fix("planner", "fixed", "13:30"), fix("tester", "fixed", "13:30"), fix("reviewer", "fixed", "09:10"), fix("tester", "fixed", "13:00", { day: "2026-12-22" }));
+  expect(found.map((n) => n.role)).toEqual(["reviewer", "tester", "planner"]); // the brain gives the newest first
 });

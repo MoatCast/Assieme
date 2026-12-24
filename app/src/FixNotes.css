@@ -1,0 +1,25 @@
+/* Paper "Main window", "What Assieme did" under the Score and Flow. One height, so the page stays still while a fix is checked. */
+.fix-notes { position: relative; display: flex; flex-shrink: 0; gap: var(--spacing-3); box-sizing: border-box; height: 109px; padding: var(--spacing-4) var(--spacing-7) 0; background: var(--color-surface); font-family: var(--font-ui); }
+.fix-notes.bare { height: auto; }
+.fix-links { display: flex; flex-direction: column; align-items: flex-start; flex-shrink: 0; width: 132px; padding-top: var(--spacing-1); }
+/* 16 px of text in a 24 px target */
+.fix-links button { min-height: var(--size-hit); padding: 0; border: 0; background: none; color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-ui); white-space: nowrap; cursor: pointer; }
+.fix-links button.strong { color: var(--color-text); font-weight: 500; }
+.fix-links button:hover { text-decoration: underline; }
+.fix-notes ul { position: relative; display: flex; flex: 1; gap: var(--spacing-5); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.fix-note-item { display: flex; flex: 1 1 0; flex-direction: column; box-sizing: border-box; min-width: 0; padding-top: var(--spacing-2); border-top: 1px solid var(--color-assieme-border);
+  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.fix-note-item .who { display: flex; align-items: baseline; gap: var(--spacing-2); color: var(--color-text-mute); }
+.fix-note-item .who code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); }
+.fix-note-item .why { display: -webkit-box; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.fix-note-item code { font-family: var(--font-code); }
+.fix-note-item .result { display: flex; align-items: center; gap: var(--spacing-1_5); padding-top: var(--spacing-1); }
+.fix-note-item .result.checking { color: var(--color-assieme); }
+.fix-note-item .result.stuck { color: var(--color-needs-you-text); }
+/* From the middle of Assieme's line, 16 px above this block, down to the notes. */
+.fix-lines { position: absolute; top: calc(var(--spacing-4) * -1); left: calc(var(--spacing-7) + 132px + var(--spacing-3)); width: calc(100% - 2 * var(--spacing-7) - 132px - var(--spacing-3)); pointer-events: none; }
+.fix-lines path { fill: none; stroke: var(--color-assieme-border); }
+/* Narrow: one below the other, the newest first. */
+.fix-notes.stacked { flex-direction: column-reverse; justify-content: flex-end; height: auto; }
+.fix-notes.stacked ul { flex-direction: column; gap: var(--spacing-4); }
+.fix-notes.stacked .fix-links { flex-direction: row; gap: var(--spacing-5); width: auto; }

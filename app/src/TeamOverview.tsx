@@ -1,19 +1,17 @@
 // Team overview (Paper "Main window": team overview, team starting, first team, all quiet with the one-time notice):
-// the task and the day's tokens, how the team is doing or its result, the findings, Score or Flow, then what Assieme did
-// today (Paper "Main window", the "team overview" frames of 23 Dec).
+// the task and the day's tokens, how the team is doing or its result, the findings, then Score or Flow with what
+// Assieme did today (Paper "Main window", the "team overview" frames of 23 Dec).
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getSettings, runFound, teamTask, type FindingsData, type ReviewWaiting, type TeamMap } from "./bridge";
 import DailyLimits, { earlyWarning } from "./DailyLimits";
-import FixRow from "./FixRow";
 import Flow from "./Flow";
 import { dayKey, sentence, tokens } from "./format";
 import { isGroup, teamFinished, type ListModel, type Row } from "./listModel";
 import NewInstruction from "./NewInstruction";
 import ResultCard, { FindingsLine } from "./ResultCard";
-import Score from "./Score";
+import Score, { type ViewProps } from "./Score";
 import { useTimeline } from "./TeamMap";
-import { withAgent } from "./Activity";
-import { AssiemeBadge, Key, Segmented, StatusMark, TextAction, withCode } from "./ui";
+import { AssiemeBadge, Key, Segmented, TextAction, withCode } from "./ui";
 import "./TeamOverview.css";
 import { clock, errorText, plural } from "./format";
 
@@ -87,9 +85,9 @@ function useView(): [View, (v: View) => void] {
 }
 
 /** The team over the day, as Score or Flow, from one reading of the timeline. */
-function TeamView({ team, map, model, onSelect }: {
-  team: string; map: TeamMap; model: ListModel; onSelect: (role: string) => void;
-}) {
+function TeamView({ team, map, model, ...rest }: {
+  team: string; map: TeamMap; model: ListModel;
+} & Pick<ViewProps, "onSelect" | "fixesOn" | "onActivity" | "onOpenFixes">) {
   const [view, setView] = useView();
   const day = useTimeline(team, map);
   // The control sits in the view it changes: focus follows it into the next one.
@@ -100,7 +98,7 @@ function TeamView({ team, map, model, onSelect }: {
     moved.current = false;
   }, [view]);
   const props = {
-    team, map, ...day, finished: teamFinished(model), onSelect,
+    team, map, ...rest, ...day, finished: teamFinished(model),
     switcher: <Segmented size="sm" label="View" value={view} onChange={(v) => { moved.current = v !== view; setView(v); }}
       options={VIEWS.map((v) => ({ value: v.value, label: <span title={v.tip}>{v.name}</span> }))} />,
   };
@@ -161,8 +159,6 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
     onRefresh();
   };
 
-  const fixed = map.fixes_today?.fixed ?? 0;
-  const checking = map.fixes_today?.checking ?? 0;
   const live = map.panes.filter((p) => p.state !== "exited");
   const budget = map.budget ?? null;
   const cap = budget?.allowed ?? budget?.limit ?? null;
@@ -173,13 +169,6 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
   const watchOnly = map.found && !map.run_by_assieme;
   const finished = teamFinished(model);
   const note = finished || starting || model.stale ? null : teamNote(map, model); // away: how it is doing isn't known
-  const quietSoFar = !starting && !fixes.length;
-  // Paper "all quiet": nobody waits on you and nobody is stuck, so the checks can all say yes. The brain's needs-you
-  // (asking, stuck, waiting, or paused after a fix), and an agent held at a limit isn't making progress either.
-  const allQuiet = !live.some((p) => ["asking", "stuck", "waiting", "at-limit"].includes(p.state) || p.paused_by_fix || p.asks_fix);
-  const heading = fixed || checking
-    ? `What Assieme did today: ${[fixed && `${fixed} fixed`, checking && `${checking} checking`].filter(Boolean).join(", ")}`
-    : "What Assieme did today";
 
   return (
     <div className="overview">
@@ -223,36 +212,8 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
         ? <ResultCard team={team} map={map} model={model} data={findings} waiting={waiting} onFindings={onFindings}
             onReview={(role) => onReview(team, role)} onTerminal={onSelectAgent} />
         : findings && <FindingsLine all={findings.findings} onOpen={onFindings} />}
-      {map.panes.length > 0 && <TeamView team={team} map={map} model={model} onSelect={onSelectAgent} />}
-      <section className="overview-did" data-testid="assieme-today" aria-label="What Assieme did today">
-        <div className="overview-did-head">
-          <AssiemeBadge />
-          <span className="grow">{heading}</span>
-          {!watchOnly && <button type="button" className="overview-link" onClick={onOpenFixes}>Automatic fixes: {fixesOn ? "on" : "off"} ›</button>}
-          {fixes.length > 0 && <button type="button" className="overview-link strong" onClick={onSeeAll}>See all in Activity ›</button>}
-        </div>
-        {!fixes.length && todays.filter((r) => !FIXES.includes(r.action)).slice(0, 3).reverse().map((r, i) => (
-          <div className="overview-step" key={r.id ?? `s${i}`}><span className="fix-at">{r.at}</span><span className="grow">{withAgent(r.title, r.agent)}</span><span className="done"><StatusMark state="done" />Done</span></div>
-        ))}
-        {fixes.slice(0, 3).map((r, i) => <FixRow key={r.id ?? i} row={r} team={team} onChanged={onRefresh} />)}
-        {starting && (
-          <>
-            <div className="overview-step"><span className="fix-at" /><span className="grow">Watching your agents</span><span className="done"><StatusMark state="done" />Watching</span></div>
-            <p className="overview-explain">When an agent makes no progress, repeats a refused command or fills its memory, Assieme fixes it on its own and
-              lists what it did here. If a fix doesn’t work, Assieme pauses the agent and asks you.</p>
-          </>
-        )}
-        {quietSoFar && allQuiet && !finished && !watchOnly && live.length > 0 && (
-          <div className="overview-watching">
-            <span className="watching-head"><AssiemeBadge /> Watching {plural(live.length, "agent")}</span>
-            <span className="watching-checks">
-              <span><StatusMark state="done" />Every agent making progress</span>
-              <span><StatusMark state="done" />No refused commands</span>
-              <span><StatusMark state="done" />No agent’s memory is full</span>
-            </span>
-          </div>
-        )}
-      </section>
+      {map.panes.length > 0 && <TeamView team={team} map={map} model={model} onSelect={onSelectAgent} fixesOn={fixesOn}
+        onActivity={onSeeAll} onOpenFixes={watchOnly ? undefined : onOpenFixes} />}
       {others.length > 0 && (
         <div className="overview-others">
           <span className="grow">Ready to review in other teams: <code>{otherTeams[0]}</code>{otherTeams.length > 1 && ` and ${plural(otherTeams.length - 1, "other")}`}, {plural(others.reduce((n, w) => n + w.ahead, 0), "change")}</span>

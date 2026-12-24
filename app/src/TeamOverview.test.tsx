@@ -1,7 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
-import { dayKey } from "./format";
 import { FOUR } from "./test/fixtures/findings";
 import { MAP, Q, fixRow, pane, starting, waitingFor } from "./test/fixtures/window";
 import { b } from "./test/bridgeMock";
@@ -56,44 +55,6 @@ test("a team with no brief leaves the task line out", async () => {
   expect(screen.getByRole("heading", { name: "Team overview" }).nextElementSibling!.textContent).toBe("1 agent");
 });
 
-test("What Assieme did today counts the fixes and the ones being checked", async () => {
-  await show(MAP({ panes: [pane("a")], fixes_today: { fixed: 2, checking: 1 } }));
-  expect(screen.getByText("What Assieme did today: 2 fixed, 1 checking")).toBeInTheDocument();
-});
-
-test("no fixes yet: Assieme says what it is watching for", async () => {
-  await show(MAP({ panes: [pane("a"), pane("b")] }));
-  const did = screen.getByTestId("assieme-today");
-  expect(within(did).getByText("What Assieme did today")).toBeInTheDocument();
-  expect(within(did).getByText("Watching 2 agents")).toBeInTheDocument();
-  for (const t of ["Every agent making progress", "No refused commands", "No agent’s memory is full"]) expect(within(did).getByText(t, { exact: false })).toBeTruthy();
-  expect(within(did).queryByRole("button", { name: "See all in Activity ›" })).toBeNull();
-});
-
-test("a team's start shows in order until Assieme has fixed a problem", async () => {
-  const step = (action: string, title: string) => ({ ...fixRow("", "fixed", "11:20"), action, title, agent: null, outcome: null });
-  const start = [step("start_rules", "Added the 14 team rules to each agent’s instructions"), step("start_copies", "Gave 2 agents their own copy of shop")]; // newest first
-  await show(MAP({ panes: [pane("a")], done: start }));
-  const steps = () => [...document.querySelectorAll(".overview-step .grow")].map((x) => x.textContent);
-  expect(steps()).toEqual(["Gave 2 agents their own copy of shop", "Added the 14 team rules to each agent’s instructions"]);
-  cleanup();
-  await show(MAP({ panes: [pane("a")], done: [fixRow("a", "fixed", "13:00"), ...start] }));
-  expect(steps()).toEqual([]);
-});
-
-test("the all-quiet checks don't show while an agent waits on you", async () => {
-  await show(MAP({ panes: [pane("a"), pane("b", { state: "asking" })] }));
-  expect(within(screen.getByTestId("assieme-today")).queryByText("Every agent making progress", { exact: false })).toBeNull();
-});
-
-test("no progress is claimed for an agent paused after a fix or held at a limit", async () => {
-  for (const b of [pane("b", { state: "idle", paused_by_fix: true }), pane("b", { state: "at-limit" })]) {
-    await show(MAP({ panes: [pane("a"), b] }));
-    expect(within(screen.getByTestId("assieme-today")).queryByText("Every agent making progress", { exact: false })).toBeNull();
-    cleanup();
-  }
-});
-
 test("started at: the brain's start time, not now minus whole minutes", async () => {
   const started = new Date(2026, 10, 29, 15, 46, 50).getTime();
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -104,23 +65,20 @@ test("started at: the brain's start time, not now minus whole minutes", async ()
   } finally { vi.useRealTimers(); }
 });
 
-test("what Assieme did: at most three rows, then See all in Activity", async () => {
-  const done = ["a", "b", "c", "d"].map((r, i) => fixRow(r, "fixed", `13:0${i}`));
-  const props = await show(MAP({ panes: [pane("a")], done, fixes_today: { fixed: 4, checking: 0 } }));
-  const did = screen.getByTestId("assieme-today");
-  expect(within(did).getByText("What Assieme did today: 4 fixed")).toBeInTheDocument();
-  expect(within(did).getAllByText("Fixed")).toHaveLength(3);
-  fireEvent.click(within(did).getByRole("button", { name: "See all in Activity ›" }));
-  expect(props.onSeeAll).toHaveBeenCalled();
-  fireEvent.click(within(did).getByRole("button", { name: "Automatic fixes: on ›" }));
-  expect(props.onOpenFixes).toHaveBeenCalled();
-});
-
-test("while the team starts it says what Assieme will do", async () => {
-  await show(MAP({ panes: [pane("a")], nodes: [node("a"), node("b")] }), { starting: true });
-  expect(screen.getByText("No problems yet")).toBeInTheDocument();
-  expect(screen.getByText("Watching your agents")).toBeInTheDocument();
-  expect(screen.getByText(/^When an agent makes no progress, repeats a refused command or fills its memory, Assieme fixes it on its own/)).toBeInTheDocument();
+test("what Assieme did stands under the view, once: at most three notes, the link to all, and the fixes' settings", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 23, 14, 32));
+  try {
+    const done = ["a", "b", "c", "d"].map((r, i) => fixRow(r, "fixed", `13:0${i}`)).reverse();
+    const props = await show(MAP({ panes: ["a", "b", "c", "d"].map((r) => pane(r)), done: [...done, fixRow("a", "fixed", "13:00", { day: "2026-12-22" })], fixes_today: { fixed: 4, checking: 0 } }));
+    expect(screen.queryByText(/What Assieme did today/)).toBeNull();
+    const score = within(document.querySelector<HTMLElement>(".overview-view > :not([inert])")!);
+    expect(score.getAllByText("Fixed")).toHaveLength(3);
+    fireEvent.click(score.getByRole("button", { name: "See all 4 in Activity ›" })); // yesterday's isn't one of them
+    expect(props.onSeeAll).toHaveBeenCalled();
+    fireEvent.click(score.getByRole("button", { name: "Automatic fixes: on ›" }));
+    expect(props.onOpenFixes).toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
 });
 
 test("a herdr team not handed over yet can be", async () => {
@@ -143,13 +101,13 @@ test("an agent in the view selects it; the stage and its keys are gone", async (
 });
 
 const TWO = [pane("builder", { state: "idle" }), pane("reviewer", { state: "idle" })];
-const ORDER = [".overview-head", ".overview-note", ".result", ".findings-line", ".overview-view", ".overview-did", ".overview-others"];
+const ORDER = [".overview-head", ".overview-note", ".result", ".findings-line", ".overview-view", ".overview-others"];
 /** The parts of the page, as they stand in it. */
 const parts = () => [...document.querySelector(".overview")!.children].map((x) => ORDER.find((c) => x.matches(c)));
 
-test("the order: header, note, findings line, the view, what Assieme did, other teams", async () => {
+test("the order: header, note, findings line, the view, other teams", async () => {
   const props = await show(MAP({ panes: [pane("builder"), TWO[1]] }), { findings: { findings: FOUR, files_changed: false }, waiting: [waitingFor("docs-writer", 3, "website")] });
-  expect(parts()).toEqual([".overview-head", ".overview-note", ".findings-line", ".overview-view", ".overview-did", ".overview-others"]);
+  expect(parts()).toEqual([".overview-head", ".overview-note", ".findings-line", ".overview-view", ".overview-others"]);
   expect(screen.getByText("4 findings · 2 high priority")).toBeInTheDocument();
   fireEvent.click(button("View all findings ›"));
   expect(props.onFindings).toHaveBeenCalled();
@@ -157,7 +115,7 @@ test("the order: header, note, findings line, the view, what Assieme did, other 
 
 test("a finished team shows its result card, and no note or findings line", async () => {
   const props = await show(MAP({ panes: TWO }), { findings: { findings: FOUR, files_changed: false } });
-  expect(parts()).toEqual([".overview-head", ".result", ".overview-view", ".overview-did"]);
+  expect(parts()).toEqual([".overview-head", ".result", ".overview-view"]);
   expect(screen.queryByText("Every agent making progress")).toBeNull(); // they have finished
   fireEvent.click(button("View all findings"));
   expect(props.onFindings).toHaveBeenCalled();
@@ -280,13 +238,6 @@ test("other teams' work to review sits at the bottom, only when there is some", 
   cleanup();
   await show(MAP({ panes: [pane("a")] }), { waiting: [waitingFor("a", 2)] });
   expect(screen.queryByText(/Ready to review in other teams/)).toBeNull();
-});
-
-test("What Assieme did today leaves out earlier days", async () => {
-  const y = new Date(); y.setDate(y.getDate() - 1);
-  await show(MAP({ panes: [pane("a")], done: [fixRow("a", "fixed", "13:00", { day: dayKey(y) })] }));
-  expect(screen.queryByText("Fixed")).toBeNull();
-  expect(screen.getByText("Watching 1 agent")).toBeInTheDocument();
 });
 
 test("Let Assieme run this team says why when it fails, and clears that on the next try", async () => {

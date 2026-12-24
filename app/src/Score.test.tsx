@@ -10,7 +10,6 @@ import Score from "./Score";
 import scoreCss from "./Score.css?raw";
 import flowCss from "./Flow.css?raw";
 import { flush } from "./test/helpers";
-import { VIEW_HEIGHT } from "./teamView";
 
 const DAY = "2026-12-23";
 const t = (hm: string) => new Date(`${DAY}T${hm}:00`).getTime();
@@ -29,7 +28,7 @@ const LINE: Timeline = {
   handovers: [gave("planner", "builder-1", "11:39"), gave("planner", "builder-2", "11:39"), gave("builder-2", "reviewer", "13:34")],
 };
 const show = async (over: Partial<Parameters<typeof Score>[0]> = {}, map: Partial<TeamMap> = {}) => {
-  const props = { team: "shop", map: { ...TEAM, ...map }, timeline: LINE, finished: false, now: t("14:32"), onSelect: vi.fn(), ...over };
+  const props = { team: "shop", map: { ...TEAM, ...map }, timeline: LINE, finished: false, now: t("14:32"), onSelect: vi.fn(), onActivity: vi.fn(), onOpenFixes: vi.fn(), ...over };
   const view = render(<Score {...props} />);
   await flush();
   return { ...props, view };
@@ -51,13 +50,13 @@ beforeEach(() => {
 
 test("each agent is one button that says its state and opens it", async () => {
   const { onSelect } = await show();
-  expect(screen.getAllByRole("button").map((x) => x.getAttribute("aria-label"))).toEqual([
+  expect([...document.querySelectorAll("button.score-row")].map((x) => x.getAttribute("aria-label"))).toEqual([
     "planner, waiting for you, 12 min, handed work to builder-1 and builder-2", "builder-1, working since 13:06",
     "builder-2, finished at 14:20, handed work to reviewer", "reviewer, working since 13:34"]);
   expect(agent(/^builder-2/)).toHaveAccessibleDescription(/^No activity recorded 11:20 to 11:39\. Working 11:39 to 14:20\. Work received from planner at 11:39\.$/);
   fireEvent.click(agent(/^reviewer/));
   expect(onSelect).toHaveBeenCalledWith("reviewer");
-  expect(screen.getByRole("region", { name: "Today, agent by agent" })).toHaveStyle({ maxHeight: `${VIEW_HEIGHT}px` });
+  expect(screen.getByRole("region", { name: "Today, agent by agent" }).style.maxHeight).toBe(""); // the page scrolls, not the view
   expect(screen.getByRole("region", { name: "Today, agent by agent" }).style.height).toBe(""); // a small team leaves no empty space
 });
 
@@ -71,11 +70,27 @@ test("Assieme's line: the agents it helped, or that none needed help", async () 
   expect(agent(/^reviewer/)).toHaveAccessibleDescription(/Assieme helped at 13:41\.$/);
 });
 
+test("Assieme's row counts what it fixed and what it checks, with the notes under it", async () => {
+  await show({}, { fixes_today: { fixed: 2, checking: 1 }, done: [fixRow("builder-1", "checking", "14:22", { day: DAY }), fixRow("reviewer", "fixed", "13:41", { day: DAY }), fixRow("planner", "fixed", "13:02", { day: DAY })] });
+  expect(document.querySelector(".score-row.assieme .view-state")!.textContent).toBe("2 fixed, 1 checking");
+  expect(screen.getAllByRole("listitem").filter((x) => x.closest(".fix-notes")).map((x) => x.querySelector(".who")!.textContent)).toEqual(["planner 13:02", "reviewer 13:41", "builder-1 14:22"]);
+  // Paper's own numbers: 13:02 stands at 295 of 556, and each line starts at its dot
+  const dots = [...document.querySelectorAll<HTMLElement>("[data-help]")].map((x) => x.style.left);
+  expect(dots).toEqual(["295px", "408px", "527px"]);
+  expect([...document.querySelectorAll(".fix-lines path")].map((x) => x.getAttribute("d")!.split(" ")[0])).toEqual(["M295", "M408", "M527"]);
+});
+
+test("the times stand above the agents", async () => {
+  await show();
+  const [axis, rows] = [document.querySelector(".score-axis")!, document.querySelector(".score-grid ul")!];
+  expect(axis.compareDocumentPosition(rows) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 test("no activity today is one line in place of the view, and not while today's logs are still read", async () => {
   const none: Timeline = { roles: [{ role: "planner", spans: [], step: 1 }], handovers: [] };
   const { view, ...props } = await show({ timeline: none });
   expect(screen.getByText("No activity recorded today")).toBeInTheDocument();
-  expect(screen.queryAllByRole("button")).toEqual([]);
+  expect(document.querySelectorAll("button.score-row")).toHaveLength(0);
   view.rerender(<Score {...props} timeline={{ ...none, ready: false }} />);
   expect(screen.queryByText("No activity recorded today")).toBeNull();
   expect(screen.getByText("Reading today’s logs…")).toBeInTheDocument();

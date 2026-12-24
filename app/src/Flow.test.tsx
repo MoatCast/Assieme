@@ -8,7 +8,6 @@ vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import Flow from "./Flow";
 import { flush } from "./test/helpers";
-import { VIEW_HEIGHT } from "./teamView";
 
 const DAY = "2026-12-23";
 const t = (hm: string) => new Date(`${DAY}T${hm}:00`).getTime();
@@ -19,7 +18,7 @@ const roles = (n: number) => Array.from({ length: n }, (_, i) => `a${i}`);
 const line = (n: number): Timeline => ({ roles: roles(n).map((role, i) => ({ role, step: i ? 2 : 1, spans: [{ from: iso("09:00"), to: null, state: "busy" }] })),
   handovers: roles(n).slice(1).map((r) => gave("a0", r, "09:30")) });
 const show = async (over: Partial<Parameters<typeof Flow>[0]> = {}) => {
-  const props = { team: "shop", map: MAP({ panes: roles(8).map((r) => pane(r)) }), timeline: line(8), finished: false, now: t("14:32"), onSelect: vi.fn(), ...over };
+  const props = { team: "shop", map: MAP({ panes: roles(8).map((r) => pane(r)) }), timeline: line(8), finished: false, now: t("14:32"), onSelect: vi.fn(), onActivity: vi.fn(), onOpenFixes: vi.fn(), ...over };
   const view = render(<Flow {...props} />);
   await flush();
   return { ...props, view };
@@ -43,7 +42,7 @@ test("eight agents at full width show the map", async () => {
   expect(isMap()).toBe(true);
   expect(document.querySelectorAll("[data-line]")).toHaveLength(7);
   expect(screen.getByText("Work handed over, and when")).toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "How work moves through the team" })).toHaveStyle({ maxHeight: `${VIEW_HEIGHT}px` });
+  expect(screen.getByRole("region", { name: "How work moves through the team" }).style.maxHeight).toBe(""); // the page scrolls, not the view
 });
 
 test("nine agents, or a width under the map's, show the list in numbered steps", async () => {
