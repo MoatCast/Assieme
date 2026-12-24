@@ -643,10 +643,7 @@ pub fn view(
             // no number keys on these: a stray digit must never allow one
             let permission = !ours.is_empty() || trust.is_some() || prompts::is_codex_approval(&menu);
             if !review {
-                // a reply goes before "Don't allow", which stands apart at the right
-                let reply = button(role, "reply", "Reply", None, "");
-                let at = buttons.iter().position(|b| b["kind"] == "deny").unwrap_or(buttons.len());
-                buttons.insert(at, reply);
+                buttons.push(button(role, "reply", "Reply", None, "")); // after the answers: allow, don't allow
             }
             let blocks = a.and_then(|a| holds.get(a.name.as_str())).map_or(0, Vec::len);
             p["detail"] = json!(if blocks > 0 {
@@ -1135,7 +1132,7 @@ mod trust_tests {
         assert!(command.starts_with("Bash command\nPrint the date\ndate -u\n"), "not the lines before it: {command}");
     }
 
-    /// 21 Dec: a permission card's No is "Don't allow", at the right after the reply; an agent's own question keeps its
+    /// 23 Dec: a permission card's No is "Don't allow", beside "Allow once"; an agent's own question keeps its
     /// words, and the choice it marked "(Recommended)" says so.
     #[test]
     fn a_permission_card_has_dont_allow_and_a_question_its_recommended_choice() {
@@ -1167,11 +1164,11 @@ mod trust_tests {
             [
                 ("Allow once", "menu"),
                 ("Always allow for this agent", "menu"),
-                ("Reply", "reply"),
-                ("Don't allow", "deny")
+                ("Don't allow", "deny"),
+                ("Reply", "reply")
             ]
         );
-        assert_eq!((&fix["ask"], &fix["buttons"][3]["send"]), (&json!("permission"), &json!("3")));
+        assert_eq!((&fix["ask"], &fix["buttons"][2]["send"]), (&json!("permission"), &json!("3")));
 
         let fix = ask("⏺ Where should the flag go?\n ❯ 1. Behind a flag (Recommended)\n   2. To main\n");
         let keys: Vec<(&str, bool)> = fix["buttons"]
@@ -1213,7 +1210,7 @@ mod trust_tests {
         assert_eq!(pane(own, "a question"), (asked, json!("question"), json!(false), Value::Null));
         for (menu, kind) in [(without, "a question"), (own, ""), (own, "a plan to approve")] {
             let (labels, ask, permission, _) = pane(menu, kind);
-            assert_eq!(labels, ["Allow once", "Reply", "Don't allow"], "{kind:?} {menu}");
+            assert_eq!(labels, ["Allow once", "Don't allow", "Reply"], "{kind:?} {menu}");
             assert_eq!((ask, permission), (json!("permission"), json!(true)), "{kind:?} {menu}");
         }
     }

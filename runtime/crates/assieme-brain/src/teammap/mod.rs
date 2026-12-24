@@ -1386,7 +1386,7 @@ mod briefed_tests {
             assert_eq!(p["command"], "Bash command\ndate -u", "{p}");
             let kinds: Vec<&str> =
                 p["fix"]["buttons"].as_array().unwrap().iter().filter_map(|b| b["kind"].as_str()).collect();
-            assert_eq!(kinds, ["menu", "reply", "deny"], "{p}");
+            assert_eq!(kinds, ["menu", "deny", "reply"], "{p}");
         }
         assert_eq!(core.calls("terminal.attach").len(), 1, "three polls, one tall reading");
         brain.act("crew", "builder", "none", "none", "person").unwrap();
