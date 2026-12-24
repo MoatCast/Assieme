@@ -234,4 +234,5 @@
 
 /* A sheet's code words. */
 .ui-sheet-title code, .ui-sheet-body code { font-family: var(--font-code); }
-
+/* The findings a discard opens again, over what it does. */
+.ui-sheet-body .reopens { margin-bottom: var(--spacing-2); color: var(--color-text); }

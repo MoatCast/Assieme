@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { parseDiff } from "react-diff-view";
 import {
-  agentWork, isNotAvailableYet, openLink, reviewAsk, reviewResolve, reviewCommitUnsaved, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewGet,
+  agentWork, findingsList, isNotAvailableYet, openLink, reviewAsk, reviewResolve, reviewCommitUnsaved, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewGet,
   reviewNote, reviewPullRequest, reviewUnsaved, reviewerStep,
   type DiscardResult, type Fact, type MergeResult, type ReviewCheck, type ReviewData, type ReviewView,
 } from "./bridge";
 import Details, { splitDetail } from "./Details";
 import { EvidenceNote } from "./EvidenceNote";
+import { discardLine, unmergedFixes } from "./findingText";
 import { HELD } from "./MessageWaiting";
 import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "./ReviewDiff";
 import { PreviewGroup, usePreviews } from "./Preview";
@@ -91,6 +92,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [narrow, setNarrow] = useState(false);
   const [committing, setCommitting] = useState<"asked" | "working" | null>(null); // the agent was asked to commit its edits
   const [mergeTip, setMergeTip] = useState(""); // the commit the question about the tests was asked for
+  const [reopens, setReopens] = useState(""); // the findings this work fixes, which a discard opens again
   const root = useRef<HTMLDivElement>(null);
   const loaded = useRef(false);
   const pv = usePreviews(pollMs);
@@ -274,6 +276,11 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       Merge into {data.base}
     </Key>
   );
+  const discard = () => {
+    setReopens("");
+    setDialog("discard");
+    findingsList(team).then((f) => setReopens(discardLine(unmergedFixes(f.findings, [role]))), () => {}); // the sheet stands without the line
+  };
   const discardLabel = `Discard ${role}’s work…`;
 
   const checks = data.checks.map((c) => c.id === "own-files" && c.state === "warn"
@@ -311,7 +318,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         <MenuButton label={<Dots />} className="ui-icon-button" ariaLabel="More" align="end" width={312}>
           <MenuItem onSelect={() => askFor("")}>Ask for changes</MenuItem>
           <MenuItem disabled={busy || data.ahead === 0} onSelect={() => (saved.length ? setDialog("pull") : void pullRequest())}>Open pull request</MenuItem>
-          {narrow && <MenuItem disabled={busy} onSelect={() => setDialog("discard")}>{discardLabel}</MenuItem>}
+          {narrow && <MenuItem disabled={busy} onSelect={discard}>{discardLabel}</MenuItem>}
         </MenuButton>
       </div>
       {problem && <Refused text={problem} />}
@@ -381,7 +388,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         </main>
       </div>
       <footer className="review-foot">
-        {!narrow && <TextAction className="review-discard" disabled={busy} onClick={() => setDialog("discard")}>{discardLabel}</TextAction>}
+        {!narrow && <TextAction className="review-discard" disabled={busy} onClick={discard}>{discardLabel}</TextAction>}
         <div className="review-foot-end">
           <p className="review-foot-line">{line}</p>
           <div className="review-keys">{mergeKey}{nextKey}</div>
@@ -411,8 +418,9 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
             })}>Discard {plural(data.ahead, "change")}</Key>
             <Key kind="primary" disabled={busy} onClick={() => setDialog(null)}>Keep it</Key>
           </>}>
-          <p>This stops <code>{role}</code> and removes its copy. Undo brings back its {plural(data.ahead, "change")}{data.container ? "" : " and its unsaved edits"} until {until}, from its row in Activity.
-            {data.container && " Its unsaved edits are deleted for good, because it works in a container."}</p>
+          {reopens && <p className="reopens">{reopens}</p>}
+          <p>This stops <code>{role}</code> and removes its copy. Undo brings back its {plural(data.ahead, "change")}{data.container ? "" : " and its uncommitted edits"} until {until}, from its row in Activity.
+            {data.container && " Its uncommitted edits are deleted for good, because it works in a container."}</p>
         </Sheet>
       )}
       {dialog === "pull" && (

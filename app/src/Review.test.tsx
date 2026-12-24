@@ -71,6 +71,7 @@ beforeEach(() => {
   b.reviewGet.mockResolvedValue(DATA);
   b.reviewMerge.mockResolvedValue({ role: "builder-1", base: "main", problem: null, undo: "u1" });
   b.reviewFolderEdits.mockResolvedValue({ files: [], ignored: [], clashes: [] });
+  b.findingsList.mockResolvedValue({ findings: [], files_changed: false });
   b.reviewDiscard.mockResolvedValue({ role: "builder-1", problem: null });
   b.reviewAsk.mockResolvedValue({ restarted: false });
   b.reviewNote.mockResolvedValue({ ok: true });
@@ -217,7 +218,7 @@ test("Discard asks first and says what goes", async () => {
   await click("Discard builder-1’s work…");
   expect(screen.getByRole("dialog", { name: "Discard builder-1’s work?" })).toBeInTheDocument();
   expect(within(screen.getByRole("dialog")).getByText(/This stops/).textContent).toMatch(
-    /^This stops builder-1 and removes its copy\. Undo brings back its 3 changes and its unsaved edits until tomorrow, \d\d:\d\d, from its row in Activity\.$/);
+    /^This stops builder-1 and removes its copy\. Undo brings back its 3 changes and its uncommitted edits until tomorrow, \d\d:\d\d, from its row in Activity\.$/);
   await click("Keep it");
   expect(b.reviewDiscard).not.toHaveBeenCalled();
   await click("Discard builder-1’s work…");
@@ -227,13 +228,29 @@ test("Discard asks first and says what goes", async () => {
   expect(onDiscarded).toHaveBeenCalledWith("Discarded builder-1’s work.", { role: "builder-1", problem: null });
 });
 
-test("Discard says that a container agent's unsaved edits don't come back", async () => {
+test("Discard first says which fixed findings open again, and opens without that line when they can't be read", async () => {
+  const fix = (id: number, priority: string, over = {}) => ({ id, priority, state: "fixed", checks: [], title: "t", task: { role: "builder-1", merged: false, ...over } });
+  b.findingsList.mockResolvedValue({ files_changed: false, findings: [
+    fix(1, "high"), fix(2, "high"), fix(3, "high", { merged: true }), fix(4, "low", { role: "builder-2" }), { ...fix(5, "low"), state: "open" }] });
+  await open();
+  await click("Discard builder-1’s work…");
+  expect(b.findingsList).toHaveBeenCalledWith("shop");
+  expect([...screen.getByRole("dialog").querySelectorAll("p")].map((p) => p.textContent!.split(". ")[0])).toEqual([
+    "2 high priority findings are fixed in this work", "This stops builder-1 and removes its copy"]);
+  await click("Keep it");
+  b.findingsList.mockRejectedValue("timed out");
+  await click("Discard builder-1’s work…");
+  expect(screen.getByRole("dialog").querySelectorAll("p")).toHaveLength(1);
+  expect(screen.queryByText("timed out")).toBeNull();
+});
+
+test("Discard says that a container agent's uncommitted edits don't come back", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ container: true }));
   await open();
   await click("Discard builder-1’s work…");
   const sheet = screen.getByRole("dialog");
   expect(sheet).toHaveTextContent("Undo brings back its 3 changes until");
-  expect(sheet).toHaveTextContent("Its unsaved edits are deleted for good, because it works in a container.");
+  expect(sheet).toHaveTextContent("Its uncommitted edits are deleted for good, because it works in a container.");
 });
 
 test("Ask for changes sends the words and needs some", async () => {
