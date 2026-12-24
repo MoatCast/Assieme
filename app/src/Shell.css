@@ -10,10 +10,15 @@
 .shell-bar .chevron { flex-shrink: 0; }
 .shell-bar .brand { flex-shrink: 0; image-rendering: pixelated; }
 .shell-bar .team-name { overflow: hidden; color: var(--color-text); font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
-.shell-bar .where { margin-left: var(--spacing-1_5); color: var(--color-text-mute); white-space: nowrap; }
+.shell-bar .where { flex-shrink: 0; margin-left: var(--spacing-1_5); color: var(--color-text-mute); white-space: nowrap; }
+/* The other teams' news, after a line; a narrow window shortens it before the open team's name. */
+.shell-bar .news { display: flex; flex-shrink: 100000; align-items: center; gap: var(--spacing-1_5); min-width: 96px; padding-left: var(--spacing-1); color: var(--color-text); font-weight: 500; }
+.shell-bar .news::before { content: ""; flex-shrink: 0; width: 1px; height: 14px; margin-right: var(--spacing-1_5); background: var(--color-border-strong); }
+.shell-bar .news > span:last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.shell-bar .news.needs { color: var(--color-needs-you-text); }
+.shell-bar .dot { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--color-text); }
 .shell-bar > .ui-menu-anchor { min-width: 0; } /* a narrow window shortens the names, never the actions */
-.shell-bar > .ui-menu-anchor:has(> .slot-pill) { min-width: 96px; flex-shrink: 100000; } /* the notice first, then the open team's name: at 1000 the name lost 0.06 px, which cut it */
-@media (max-width: 900px) { .shell-bar:has(.slot-pill) .where { display: none; } } /* the notice needs the room; the menu names the machine */
+.shell-bar > .ui-menu-anchor:has(> .update-pill) { flex-shrink: 0; }
 .shell-actions { display: flex; flex-shrink: 0; align-items: center; gap: var(--spacing-1_5); }
 /* Paper BarAction: raised fill under the pointer or while its menu is open. */
 .bar-action { flex-shrink: 0; min-height: var(--size-hit); padding: var(--spacing-1) var(--spacing-3); border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer;
@@ -25,6 +30,10 @@
 .shell-bar .ui-menu code, .ui-sheet code { font-family: var(--font-code); }
 .shell-bar .ui-menu .needs { color: var(--color-needs-you-text); }
 .shell-bar .ui-menu .ok { color: var(--color-working); }
+/* A stopped team that isn't in the window: a row to read, in the place of a team's row. */
+.cut-off-team { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-2); min-height: 36px; box-sizing: border-box;
+  padding: var(--spacing-2) var(--spacing-3) var(--spacing-2) calc(var(--spacing-3) + 14px + var(--spacing-2)); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.cut-off-team span { color: var(--color-text-mute); }
 .window-strip { height: 40px; flex-shrink: 0; display: flex; align-items: center; justify-content: flex-end; padding-right: var(--spacing-4); } /* First run has no bar: the window buttons and dragging need a place */
 .shell-page { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 .shell-page[hidden], .shell-bar[hidden] { display: none; }
@@ -41,13 +50,3 @@
   right: var(--spacing-2_5); height: var(--spacing-0_5); background: var(--color-border-strong); pointer-events: none; }
 .shell-bar .reorder-row.drop-before::before { top: calc(var(--spacing-0_5) / -2); }
 .shell-bar .reorder-row.drop-after::after { bottom: calc(var(--spacing-0_5) / -2); }
-/* The notice slot after the switcher (Paper TopBar): another team needs you, a stopped team; the update notices style
-   themselves (UpdateNotice.css). */
-.slot-pill { display: inline-flex; align-items: center; gap: var(--spacing-2); box-sizing: border-box; min-height: var(--size-hit);
-  min-width: 0; padding: var(--spacing-1) var(--spacing-3); border: 0; border-radius: var(--radius-sm); background: var(--color-raised);
-  box-shadow: inset 0 0 0 1px var(--color-border-strong); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui);
-  cursor: pointer; white-space: nowrap; }
-.slot-pill > span { overflow: hidden; text-overflow: ellipsis; }
-.slot-pill code { font: 500 var(--text-sm)/var(--leading-body) var(--font-code); }
-.slot-pill.needs { background: var(--color-needs-you-tint); box-shadow: inset 0 0 0 1px var(--color-needs-you-border); color: var(--color-needs-you-text); }
-.slot-pill:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }

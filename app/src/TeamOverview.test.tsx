@@ -158,13 +158,14 @@ test("an agent in the view selects it; the stage and its keys are gone", async (
 });
 
 const TWO = [pane("builder", { state: "idle" }), pane("reviewer", { state: "idle" })];
-const ORDER = [".overview-notice", ".overview-head", ".overview-card", ".result", ".findings-line", ".findings-block", ".overview-view", ".overview-others"];
+const ORDER = [".overview-notice", ".overview-head", ".overview-card", ".result", ".findings-line", ".findings-block", ".overview-view"];
 /** The parts of the page, as they stand in it. */
 const parts = () => [...document.querySelector(".overview")!.children].map((x) => ORDER.find((c) => x.matches(c)));
 
-test("the order: header, findings, the view, other teams; with a card it stands first and the findings are one line", async () => {
+test("the order: header, findings, the view, and no line about other teams; with a card it stands first and the findings are one line", async () => {
   const props = await show(MAP({ panes: [pane("builder"), TWO[1]] }), { findings: { findings: FOUR, files_changed: false }, waiting: [waitingFor("docs-writer", 3, "website")] });
-  expect(parts()).toEqual([".overview-head", ".findings-block", ".overview-view", ".overview-others"]);
+  expect(parts()).toEqual([".overview-head", ".findings-block", ".overview-view"]);
+  expect(document.body.textContent).not.toContain("website"); // the team switcher says it
   expect(screen.getByText("4 findings · 2 high priority")).toBeInTheDocument();
   expect(document.querySelectorAll(".finding-item")).toHaveLength(3);
   fireEvent.click(button("View all findings ›"));
@@ -391,14 +392,10 @@ test("the notice about automatic fixes stands first until it is closed, for good
   expect(screen.queryByText(/Assieme now fixes problems/)).toBeNull();
 });
 
-test("other teams' work to review sits at the bottom, only when there is some", async () => {
-  const props = await show(MAP({ panes: [pane("a")] }), { waiting: [waitingFor("a", 2), waitingFor("docs-writer", 3, "website")] });
-  expect(screen.getByText(/^Ready to review in other teams:/).textContent).toBe("Ready to review in other teams: website, 3 changes");
-  fireEvent.click(screen.getByRole("button", { name: "Review ›" }));
-  expect(props.onReview).toHaveBeenCalledWith("website", "docs-writer");
-  cleanup();
-  await show(MAP({ panes: [pane("a")] }), { waiting: [waitingFor("a", 2)] });
-  expect(screen.queryByText(/Ready to review in other teams/)).toBeNull();
+test("other teams' work to review has no line here: the team switcher and its menu say it", async () => {
+  await show(MAP({ panes: [pane("a")] }), { waiting: [waitingFor("a", 2), waitingFor("docs-writer", 3, "website")] });
+  expect(screen.queryByText(/other teams/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Review ›" })).toBeNull();
 });
 
 test("Let Assieme run this team says why when it fails, and clears that on the next try", async () => {

@@ -106,7 +106,7 @@ export const snapshot = () => call<Snapshot>("brain.snapshot");
 export type TeamListing = { name: string; kind: "assieme" | "found"; agents: number } & TeamListingMore;
 /** Fuller rows for `listTeams` (filled in B2; absent from an older service). */
 export type TeamListingMore = { need?: number; host?: string | null; roles?: string[]; asking?: string[];
-  /** Agents with changes to review. */
+  /** Its changes to review, one for each agent with commits main doesn't have. */
   to_review?: number };
 export type FoundAgent = { name: string; cwd: string; group: string };
 export const listTeams = () => call<{ teams: TeamListing[]; found_agents: FoundAgent[] }>("teams.list");

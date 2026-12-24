@@ -179,8 +179,6 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
 
   const live = map.panes.filter((p) => p.state !== "exited");
   const budget = map.budget ?? null;
-  const others = waiting.filter((w) => w.team !== team);
-  const otherTeams = [...new Set(others.map((w) => w.team))];
   const watchOnly = map.found && !map.run_by_assieme;
   const finished = teamFinished(model);
   // An agent that starts has no terminal yet: it stands in the views from the first moment, in the team's own order.
@@ -224,12 +222,6 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
         : !card && (starting || findings) && <p className="overview-place">{starting ? "Each agent’s line begins when it starts work." : "Questions and findings from your agents appear here"}</p>}
       {agents.length > 0 && <TeamView team={team} map={shown} day={day} finished={finished} starting={startingRoles} watch={watch} onSelect={onSelectAgent} fixesOn={fixesOn}
         onActivity={onSeeAll} onOpenFixes={watchOnly ? undefined : onOpenFixes} />}
-      {others.length > 0 && (
-        <div className="overview-others">
-          <span className="grow">Ready to review in other teams: <code>{otherTeams[0]}</code>{otherTeams.length > 1 && ` and ${plural(otherTeams.length - 1, "other")}`}, {plural(others.reduce((n, w) => n + w.ahead, 0), "change")}</span>
-          <TextAction onClick={() => onReview(others[0].team, others[0].role)}>Review ›</TextAction>
-        </div>
-      )}
       {limits && budget && <DailyLimits team={team} budget={budget} onClose={() => { setLimits(false); onRefresh(); }} />}
       {sent}
     </div>
