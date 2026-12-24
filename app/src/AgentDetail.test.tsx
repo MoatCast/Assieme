@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { AgentDetail as Detail } from "./bridge";
 import { b } from "./test/bridgeMock";
@@ -9,136 +9,244 @@ import AgentDetail from "./AgentDetail";
 import { forgetBand } from "./band";
 
 const D = (over: Partial<Detail> = {}): Detail => ({
-  role: "builder-3", cli: "codex", job: "tests the backoff", state: "working", since_s: 40, detail: "", fix: null, reachable: true, command: null,
-  memory: null, recent: [], wakers: [], empty_wakes: 0, ...over,
+  role: "planner", cli: "claude", job: "splits the retry work and hands it out", state: "working", since_s: 40, detail: "", fix: null,
+  reachable: true, command: null, memory: null, recent: [], wakers: [], empty_wakes: 0, brief: "Split the retry work into parts.",
+  level: "read-only", rules: [], model: "opus", effort: "high", project: "/p/checkout-service", pending: null, ...over,
 });
-const open = async (d: Detail) => {
-  b.agentDetail.mockResolvedValue(d);
-  const calls = { close: vi.fn(), term: vi.fn(), changed: vi.fn() };
-  render(<AgentDetail team="shop" role="builder-3" pollMs={100000} onClose={calls.close} onChanged={calls.changed} />);
-  await act(async () => {});
-  return calls;
+/** An agent brought in from outside: no saved team, so no saved settings. */
+const outside = (over: Partial<Detail> = {}): Detail => {
+  const { brief: _b, level: _l, rules: _r, model: _m, effort: _e, project: _p, pending: _w, ...d } = D(over);
+  return d;
 };
 
-beforeEach(() => { vi.resetAllMocks(); });
+const items = ["skill:gsap-core", "skill:gsap-timeline", "server:context7"].map((id) => ({
+  id, type: id.split(":")[0] as "skill" | "server", name: id.split(":")[1], description: "", locked: false, why: "" }));
 
-test("closes on X and on Escape", async () => {
-  const calls = await open(D());
-  fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-  expect(calls.close).toHaveBeenCalledTimes(2);
+beforeEach(() => {
+  vi.resetAllMocks();
+  localStorage.clear();
+  forgetBand();
+  b.teamBand.mockResolvedValue({ planner: { musician: "piano", palette: 0 }, "builder-1": { musician: "cello", palette: 0 } });
+  b.agentTools.mockResolvedValue({ items, notices: [], value: { tools_off: [], tools_new: true }, suggested: [], role_kind: "planner", agent: "claude" });
+  b.teamPresets.mockResolvedValue({
+    models: { claude: { models: [{ id: "opus", label: "Opus", efforts: ["high"] }], efforts: ["high"] },
+      codex: { models: [{ id: "gpt", label: "GPT", efforts: [] }], efforts: [] } },
+    permissions: { levels: [{ id: "read-only", title: "Read only", about: "", allowed: [], blocked: [] },
+      { id: "safe", title: "Safe", about: "", allowed: [], blocked: [] }], items: {} },
+  });
+  b.setupStatus.mockResolvedValue({ git: true, agents: { claude: { installed: true, signed_in: true }, codex: { installed: true, signed_in: true } } });
+  b.teamMap.mockResolvedValue({ nodes: [] });
+  b.agentSetRole.mockResolvedValue({ ok: true, id: "x", when: "next_task", new_conversation: false });
 });
 
-test("skills and servers: change them, then restart with them or later", async () => {
-  const items = ["skill:gsap-core", "skill:gsap-timeline", "server:context7"].map((id) => ({
-    id, type: id.split(":")[0] as "skill" | "server", name: id.split(":")[1], description: "", locked: false, why: "" }));
-  b.agentTools.mockResolvedValue({ items, notices: [], value: { tools_off: [], tools_new: true }, suggested: [],
-    role_kind: "builder", agent: "codex" });
-  b.agentSetTools.mockResolvedValue({ ok: true, id: "x" });
-  b.agentRestart.mockResolvedValue({ ok: true, detail: "" });
+const flush = () => act(async () => {});
+const open = async (d: Detail, pollMs = 100000) => {
+  b.agentDetail.mockResolvedValue(d);
+  const calls = { close: vi.fn(), changed: vi.fn() };
+  render(<AgentDetail team="shop" role="planner" pollMs={pollMs} onClose={calls.close} onChanged={calls.changed} />);
+  await flush();
+  await flush();
+  return calls;
+};
+const click = async (name: string | RegExp, role = "button") => {
+  fireEvent.click(screen.getByRole(role, { name }));
+  await flush();
+};
+/** Choose from one of the panel's menus. */
+const choose = async (menu: RegExp, option: string) => {
+  await click(menu);
+  await click(option, "menuitemradio");
+};
+const instrument = () => screen.getByText("Instrument:").closest("section")!;
+const openStrip = async () => {
+  fireEvent.click(within(instrument()).getByRole("button", { name: "Change…" }));
+  await flush();
+};
+const writes = () => [b.agentSetRole, b.agentSetTools, b.agentSetMusician, b.agentRestart];
+
+test("Save sends what changed, once", async () => {
   const calls = await open(D());
-  expect(screen.getByText("3 of 3 on.")).toBeInTheDocument();
-  fireEvent.click(screen.getByText("Change…"));
-  fireEvent.click(screen.getByRole("checkbox", { name: "gsap-timeline" }));
-  fireEvent.click(screen.getByText("Done"));
-  await act(async () => {});
-  expect(b.agentSetTools).toHaveBeenCalledWith("shop", "builder-3", { tools_off: ["skill:gsap-timeline"], tools_new: true });
-  expect(screen.getByText("2 of 3 on. You turned off gsap-timeline.")).toBeInTheDocument();
-  expect(screen.getByText(/This applies when builder-3 next starts/)).toBeInTheDocument();
-  fireEvent.click(screen.getByText("Restart with these"));
-  await act(async () => {});
-  expect(b.agentRestart).toHaveBeenCalledWith("shop", "builder-3");
+  await choose(/^Permissions /, "Safe");
+  await openStrip();
+  await click("Violin");
+  const save = screen.getByRole("button", { name: "Save" });
+  fireEvent.click(save);
+  fireEvent.click(save);
+  await flush();
+  expect(b.agentSetRole).toHaveBeenCalledTimes(1);
+  expect(b.agentSetRole).toHaveBeenCalledWith("shop", "planner", { level: "safe", musician: "violin" });
   expect(calls.changed).toHaveBeenCalled();
-  expect(screen.queryByText(/This applies when builder-3 next starts/)).toBeNull();
+  expect(calls.close).toHaveBeenCalled();
 });
 
-test("a double click on Restart with these restarts once", async () => {
-  const items = [{ id: "server:a", type: "server" as const, name: "a", description: "", locked: false, why: "" }];
-  b.agentTools.mockResolvedValue({ items, notices: [], value: { tools_off: [], tools_new: true }, suggested: [], role_kind: null, agent: "claude" });
-  b.agentSetTools.mockResolvedValue({ ok: true, id: "x" });
-  b.agentRestart.mockReturnValue(new Promise(() => {}));
+test("Cancel, × and Escape send no change", async () => {
+  const calls = await open(D());
+  await choose(/^Permissions /, "Safe");
+  await click("Cancel");
+  await click("Close");
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(calls.close).toHaveBeenCalledTimes(3);
+  for (const write of writes()) expect(write).not.toHaveBeenCalled();
+});
+
+test("Save with nothing changed only closes; a choice put back is no change", async () => {
+  const calls = await open(D());
+  await choose(/^Permissions /, "Safe");
+  await choose(/^Permissions /, "Read only");
+  await click("Save");
+  expect(b.agentSetRole).not.toHaveBeenCalled();
+  expect(calls.close).toHaveBeenCalled();
+});
+
+test("the five sections, with what they say", async () => {
+  await open(D({ memory: { pct: 88, amber: true }, wakers: [{ role: "reviewer", count: 5 }, { role: "builder-1", count: 1 }], empty_wakes: 1 }));
+  expect(screen.getByRole("dialog", { name: "planner" })).toHaveTextContent("Claude Code: splits the retry work and hands it out");
+  expect(screen.getByText("Split the retry work into parts.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Permissions Read only" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Agent: Claude Code" })).toHaveTextContent("Claude Code, Opus, High");
+  expect(screen.getByText("3 of 3 on.")).toBeInTheDocument();
+  expect(screen.getByText("88% full")).toBeInTheDocument();
+  expect(screen.getByText(/Assieme can have it sum up its conversation so far to make room/)).toBeInTheDocument();
+  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["reviewer 5 times", "builder-1 1 time"]);
+  expect(screen.getByText("All in the last hour. One of today’s messages did no work.")).toBeInTheDocument();
+  expect(instrument()).toHaveTextContent("Instrument: Piano");
+  expect(screen.getByText(/^Changes reach/)).toHaveTextContent("Changes reach planner at its next task, never mid-work.");
+});
+
+test("a memory that isn't nearly full only shows how full it is; no messages says so", async () => {
+  await open(D({ memory: { pct: 40, amber: false } }));
+  expect(screen.getByText("40% full")).toBeInTheDocument();
+  expect(screen.queryByText(/sum up its conversation/)).toBeNull();
+  expect(screen.getByText("No agent messaged it in the last hour.")).toBeInTheDocument();
+});
+
+test("a poll while the panel is open keeps the draft", async () => {
+  await open(D(), 10);
+  await choose(/^Permissions /, "Safe");
+  b.agentDetail.mockResolvedValue(D({ job: "polled again" }));
+  await act(() => new Promise((r) => setTimeout(r, 60)));
+  expect(screen.getByRole("dialog")).toHaveTextContent("polled again");
+  expect(screen.getByRole("button", { name: "Permissions Safe" })).toBeInTheDocument();
+});
+
+test("another coding agent says before Save that it starts a new conversation, and takes no model or tools along", async () => {
   await open(D());
-  fireEvent.click(screen.getByText("Change…"));
-  fireEvent.click(screen.getByRole("checkbox", { name: "a" }));
-  fireEvent.click(screen.getByText("Done"));
-  await act(async () => {});
-  const button = screen.getByText("Restart with these");
-  fireEvent.click(button);
-  fireEvent.click(button);
-  expect(b.agentRestart).toHaveBeenCalledTimes(1);
+  await click("Agent: Claude Code");
+  await click(/^Codex/, "menuitemradio");
+  expect(screen.getByText(/starts a new conversation with Codex/)).toHaveTextContent(
+    "planner starts a new conversation with Codex. Its copy and changes stay.");
+  expect(screen.queryByText("3 of 3 on.")).toBeNull();
+  await click("Save");
+  expect(b.agentSetRole).toHaveBeenCalledWith("shop", "planner", { agent: "codex" });
 });
 
-test("no tools section when the brain has none for this agent", async () => {
+test("tools: what is turned off waits for Save", async () => {
+  await open(D());
+  fireEvent.click(within(screen.getByRole("heading", { name: "Tools" }).closest("section")!).getByRole("button", { name: "Change…" }));
+  await flush();
+  fireEvent.click(screen.getByRole("checkbox", { name: "gsap-timeline" }));
+  await click("Done");
+  expect(screen.getByText("2 of 3 on. You turned off gsap-timeline.")).toBeInTheDocument();
+  for (const write of writes()) expect(write).not.toHaveBeenCalled();
+  await click("Save");
+  expect(b.agentSetRole).toHaveBeenCalledWith("shop", "planner", { tools_off: ["skill:gsap-timeline"] });
+});
+
+test("tools the brain can't choose show why", async () => {
   b.agentTools.mockResolvedValue({ items: [], notices: ["Antigravity can't be given its own set of skills and servers yet: it gets everything installed."],
     value: { tools_off: [], tools_new: true }, suggested: [], role_kind: null, agent: "antigravity" });
-  await open(D());
+  await open(D({ cli: "antigravity", model: null, effort: null }));
   expect(screen.getByText(/Antigravity can't be given its own set/)).toBeInTheDocument();
-  expect(screen.queryByText("Change…")).toBeNull();
 });
 
-test("instrument: picking Cello saves it and the face changes; a refusal shows its message", async () => { // step 31
-  forgetBand();
-  b.teamBand.mockResolvedValue({ "builder-3": { musician: "bass", palette: 0 } });
-  b.agentSetMusician.mockResolvedValue({ ok: true });
+test("instructions: Done keeps them for Save", async () => {
   await open(D());
+  await click("Edit…");
+  expect(screen.getByRole("dialog", { name: "Instructions for planner" })).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("textbox", { name: "Instructions" }), { target: { value: "Read the brief first." } });
+  await click("Done");
+  expect(screen.getByText("Read the brief first.")).toBeInTheDocument();
+  expect(b.agentSetRole).not.toHaveBeenCalled();
+  await click("Save");
+  expect(b.agentSetRole).toHaveBeenCalledWith("shop", "planner", { brief: "Read the brief first." });
+});
+
+test("instructions: Escape closes only their sheet, and empty ones are refused", async () => {
+  const calls = await open(D());
+  await click("Edit…");
+  const box = screen.getByRole("textbox", { name: "Instructions" });
+  fireEvent.change(box, { target: { value: " " } });
+  await click("Done");
+  expect(screen.getByText("Every agent needs a brief.")).toBeInTheDocument();
+  fireEvent.keyDown(box, { key: "Escape" });
+  await flush();
+  expect(screen.queryByRole("textbox", { name: "Instructions" })).toBeNull();
+  expect(calls.close).not.toHaveBeenCalled();
+});
+
+test("your own rules are kept for Save with their level", async () => {
+  await open(D());
+  await choose(/^Permissions /, "Your own rules…");
+  const editor = screen.getByRole("dialog", { name: "What planner may do" });
+  fireEvent.click(within(editor).getByRole("radio", { name: /^Safe/ }));
+  fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+  await flush();
+  expect(b.agentSetRole).not.toHaveBeenCalled();
+  await click("Save");
+  expect(b.agentSetRole).toHaveBeenCalledWith("shop", "planner", { level: "safe" });
+});
+
+test("a change that waits, and an agent that isn't running, say when it applies", async () => {
+  await open(D({ pending: { restart: true, new_conversation: false } }));
+  expect(screen.getByText(/^Waiting:/)).toHaveTextContent("Waiting: planner gets your change at its next task.");
+});
+
+test("an agent that isn't running takes the change when it next starts", async () => {
+  await open(D({ state: "exited" }));
+  expect(screen.getByText(/^Changes apply/)).toHaveTextContent("Changes apply when planner next starts.");
+});
+
+test("a refusal keeps the panel open with the reason", async () => {
+  b.agentSetRole.mockRejectedValue(new Error("not installed: codex. Install it, then change planner."));
+  const calls = await open(D());
+  await choose(/^Permissions /, "Safe");
+  await click("Save");
+  expect(screen.getByRole("alert")).toHaveTextContent("Install it, then change planner.");
+  expect(calls.close).not.toHaveBeenCalled();
+  await click("Save");
+  expect(b.agentSetRole).toHaveBeenCalledTimes(2);
+});
+
+test("an agent without a saved team shows only Memory and Who messages it", async () => {
+  await open(outside({ memory: { pct: 40, amber: false } }));
+  expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Memory", "Who messages it"]);
+  expect(screen.queryByText("Instrument:")).toBeNull();
+});
+
+test("instruments: names on pointing and focus; another agent's is dimmed and can still be chosen", async () => {
+  await open(D());
+  await openStrip();
   const group = screen.getByRole("group", { name: "Instrument" });
-  expect(group.querySelector("[aria-pressed=true]")?.getAttribute("aria-label")).toBe("Bass");
-  b.teamBand.mockResolvedValue({ "builder-3": { musician: "cello", palette: 0 } });
-  fireEvent.click(screen.getByRole("button", { name: "Cello" }));
-  await act(async () => {});
-  expect(b.agentSetMusician).toHaveBeenCalledWith("shop", "builder-3", "cello");
-  expect(screen.getByRole("button", { name: "Cello" }).getAttribute("aria-pressed")).toBe("true");
-  b.agentSetMusician.mockRejectedValue(new Error("That instrument isn't one Assieme draws."));
-  fireEvent.click(screen.getByRole("button", { name: "Flute" }));
-  await act(async () => {});
-  expect(screen.getByRole("alert").textContent).toContain("isn't one Assieme draws");
-});
-
-test("instrument: the caption says why the rule chose it, and nothing once the person picked another", async () => { // Paper
-  forgetBand();
-  b.teamBand.mockResolvedValue({ "builder-3": { musician: "bass", palette: 0, chosen_for: "the third builder" } });
-  await open(D());
-  expect(screen.getByText("Bass, chosen for the third builder. Changing it changes only how builder-3 looks.")).toBeInTheDocument();
-  forgetBand();
-  b.teamBand.mockResolvedValue({ "builder-3": { musician: "flute", palette: 0, chosen_for: null } });
-  await act(async () => {});
-  expect(screen.getByText("Flute. Changing it changes only how builder-3 looks.")).toBeInTheDocument();
-});
-
-test("instrument: no saved team, no choice", async () => { // step 31
-  forgetBand();
-  b.teamBand.mockResolvedValue({});
-  await open(D());
+  expect(within(group).getAllByRole("button")).toHaveLength(12);
+  const cello = within(group).getByRole("button", { name: "Cello" });
+  expect(cello).toHaveClass("taken");
+  expect(within(group).getByRole("button", { name: "Violin" })).not.toHaveClass("taken");
+  fireEvent.mouseEnter(within(group).getByRole("button", { name: "Violin" }));
+  expect(screen.getByText("Violin")).toBeInTheDocument();
+  fireEvent.mouseLeave(within(group).getByRole("button", { name: "Violin" }));
+  expect(screen.queryByText("Violin")).toBeNull();
+  fireEvent.focus(within(group).getByRole("button", { name: "French horn" }));
+  expect(screen.getByText("French horn")).toBeInTheDocument();
+  fireEvent.click(cello);
+  expect(cello).toHaveAttribute("aria-pressed", "true");
+  expect(b.agentSetMusician).not.toHaveBeenCalled();
+  await click("Hide");
   expect(screen.queryByRole("group", { name: "Instrument" })).toBeNull();
 });
 
-test("Musicians Off: no instrument choice and no picture in the sheet, as before", async () => { // step 31, final review
-  forgetBand();
+test("Musicians Off: no instrument choice and no picture", async () => {
   localStorage.setItem("assieme.musicians", "off");
-  b.teamBand.mockResolvedValue({ "builder-3": { musician: "bass", palette: 0 } });
   await open(D({ state: "stuck" }));
-  expect(screen.queryByRole("group", { name: "Instrument" })).toBeNull();
-  expect(screen.queryByRole("img", { name: /^builder-3, / })).toBeNull();
-  localStorage.clear();
-});
-
-test("the panel's ••• shows only settings: no fix, memory, history or wakers", async () => {
-  b.agentDetail.mockResolvedValue(D({ memory: { pct: 40, amber: false }, recent: [{ at: "14:20", text: "Edited retry.py" }],
-    wakers: [{ role: "planner", count: 2 }], fix: { id: "f", text: "Go?", buttons: [] }, state: "asking" }));
-  render(<AgentDetail team="shop" role="builder-3" pollMs={100000} onClose={vi.fn()} onChanged={vi.fn()} />);
-  await act(async () => {});
-  expect(screen.getByRole("dialog", { name: "builder-3" })).toBeInTheDocument();
-  for (const gone of ["Memory", "Who wakes it", "What it’s been doing", "Asking you"]) expect(screen.queryByText(gone)).toBeNull();
-});
-
-test("changed tools of an agent that can't continue its conversation: the restart line says it starts a new one", async () => {
-  const items = [{ id: "server:a", type: "server" as const, name: "a", description: "", locked: false, why: "" }];
-  b.agentTools.mockResolvedValue({ items, notices: [], value: { tools_off: [], tools_new: true }, suggested: [], role_kind: null, agent: "gemini" });
-  b.agentSetTools.mockResolvedValue({ ok: true, id: "x" });
-  await open(D());
-  fireEvent.click(screen.getByText("Change…"));
-  fireEvent.click(screen.getByRole("checkbox", { name: "a" }));
-  fireEvent.click(screen.getByText("Done"));
-  await act(async () => {});
-  expect(screen.getByText("This applies when builder-3 next starts. Restarting now stops what it is doing and starts a new conversation.")).toBeInTheDocument();
+  expect(screen.queryByText("Instrument:")).toBeNull();
+  expect(screen.queryByRole("img", { hidden: true, name: /^planner, / })).toBeNull();
 });
