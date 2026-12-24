@@ -62,6 +62,9 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
         crate::comeback::withdraw(team, Some(role));
         stopper.stop(team, role)
     }));
+    let reads = brain.clone();
+    // a view: the sessions are read once in 5 s, not at every look at a review
+    reviews.set_reading(Box::new(move |team, role| reads.one_view(|| reads.reviewer_reading(team, role))));
     let menu = Arc::new(menubar::Menubar::new(brain.clone(), reviews.clone()));
     let watching = {
         let menu = menu.clone();

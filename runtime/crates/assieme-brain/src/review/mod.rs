@@ -106,6 +106,8 @@ struct State {
 
 /// Tells the preview of (team, role) to stop; what it answers says whether one was running.
 pub type OnArchive = dyn Fn(&str, &str) -> Value + Send + Sync;
+/// The reviewer that reads the work of (team, role) now, if any.
+pub type Reading = dyn Fn(&str, &str) -> Option<String> + Send + Sync;
 
 /// Review: each agent's branch, its checks, merge, undo and discard.
 pub struct Review {
@@ -114,6 +116,7 @@ pub struct Review {
     lock: Mutex<()>, // one merge, undo or discard at a time
     state: Arc<Mutex<State>>,
     on_archive: Mutex<Box<OnArchive>>,
+    reading: Mutex<Box<Reading>>,
     /// The Activity log; None is the brain's own.
     pub log: Option<PathBuf>,
     /// Each team's test command, as the person chose it (§15).
@@ -128,6 +131,7 @@ impl Review {
             lock: Mutex::new(()),
             state: Arc::default(),
             on_archive: Mutex::new(Box::new(|_, _| Value::Null)),
+            reading: Mutex::new(Box::new(|_, _| None)),
             log: None,
             team_tests: crate::quiet::state_dir().join(TEAM_TESTS),
         }
@@ -136,6 +140,11 @@ impl Review {
     /// The brain stops the agent's preview before its folder goes.
     pub fn set_on_archive(&self, f: Box<OnArchive>) {
         *lock(&self.on_archive) = f;
+    }
+
+    /// The brain knows from the agents' sessions which reviewer reads whose work.
+    pub fn set_reading(&self, f: Box<Reading>) {
+        *lock(&self.reading) = f;
     }
 
     fn rows(&self, name: Option<&str>) -> Result<Vec<Value>, ReviewError> {
@@ -463,13 +472,17 @@ impl Review {
                 format!("Merging {does} the edits you saved for this team in {}", util::and_list(&plan.saved, 3));
             checks.push(json!({"id": "saved-edits", "state": "warn", "text": text, "detail": ""}));
         }
+        let reading = (lock(&self.reading))(team, role);
+        if let Some(reader) = &reading {
+            checks.push(json!({"id": "reviewer", "state": "running", "text": format!("{reader} is still reading"), "detail": ""}));
+        }
         let agent = self.agent(team, role).ok();
         Ok(
             json!({"team": team, "role": role, "project": util::file_name(&project), "base": own, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &from, &branch), "files": files, "diff": if too_big { "" } else { &diff },
                   "too_big": too_big, "checks": checks, "conflicts": conflicting, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "saved": plan.saved,
                   "unsaved": Self::unsaved(&path, &branch, agent.as_ref()), "container": worktree::is_clone(&path),
-                  "claim_check": self.claim_check(team, role),
+                  "claim_check": self.claim_check(team, role), "reading": reading,
                   "agent": agent.unwrap_or_else(|| json!({"live": false, "working": false, "address": null}))}),
         )
     }

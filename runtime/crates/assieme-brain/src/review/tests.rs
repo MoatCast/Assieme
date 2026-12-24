@@ -651,6 +651,21 @@ fn check_of(w: &World, id: &str) -> Option<Value> {
     got["checks"].as_array().unwrap().iter().find(|c| c["id"] == id).cloned()
 }
 
+/// A reviewer still reading is said last, and never holds the merge.
+#[test]
+fn a_reviewer_still_reading_is_a_check_and_never_holds_a_merge() {
+    let w = world("reading", false);
+    commit(&w.dev, "work.txt", "done\n");
+    assert_eq!(got(&w)["reading"], Value::Null);
+    assert_eq!(check_of(&w, "reviewer"), None, "nobody reads it");
+    w.review.set_reading(Box::new(|team, role| (team == "reading" && role == "dev").then(|| "reviewer".to_string())));
+    let now = got(&w);
+    assert_eq!(now["reading"], "reviewer");
+    let said = json!({"id": "reviewer", "state": "running", "text": "reviewer is still reading", "detail": ""});
+    assert_eq!(now["checks"].as_array().unwrap().last(), Some(&said));
+    w.merge().unwrap();
+}
+
 /// Edits saved for a team and unchanged since are committed by the merge (owner, 22 Dec); an edit made since is the
 /// person's to commit, and the refusal names that one alone.
 #[test]
