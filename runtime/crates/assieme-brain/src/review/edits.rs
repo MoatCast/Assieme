@@ -300,3 +300,39 @@ pub(super) fn commit_edits(
     let said = [r.err.trim(), r.out.trim()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
     Err(NotCommitted { said, check, changed })
 }
+
+/// Commit every edit in an agent's copy, new files too, without the project's checks: the work still goes through the
+/// tests and the person's review. When it fails, the copy is as it was.
+pub(super) fn commit_all(copy: &str, message: &str) -> Result<(), String> {
+    let git = |args: &[&str]| run(copy, args, &[], vec![], REVIEW_GIT_TIMEOUT);
+    let head = || git(&["rev-parse", "--verify", "HEAD"]).out;
+    let (before, had) = (head(), locks(copy));
+    let index = Path::new(copy).join(git(&["rev-parse", "--git-path", "index"]).out.trim());
+    let (_dir, was) = index_copy(copy).map_err(|e| e.to_string())?;
+    let step = |args: &[&str]| {
+        let r = git(args);
+        for lock in locks(copy).difference(&had).filter(|_| r.code == STOPPED) {
+            let _ = std::fs::remove_file(lock);
+        }
+        let said = [r.err.trim(), r.out.trim()].into_iter().find(|s| !s.is_empty()).unwrap_or_default().to_string();
+        if r.ok() { Ok(r.out) } else { Err(said) }
+    };
+    let done = step(&["add", "-A"]).and_then(|_| {
+        // git commits a repository inside the copy as a link only: its files would go with the copy at the merge
+        let staged = step(&["diff", "--cached", "--raw", "--no-renames", "-z"])?;
+        let staged: Vec<&str> = names(&staged).collect();
+        let inner = staged.chunks(2).find(|c| c[0].split(' ').nth(1) == Some("160000")).map(|c| c[1]);
+        if let Some(inner) = inner {
+            return Err(format!("{inner} is a git repository of its own."));
+        }
+        step(&[identity(copy), &["commit", "--no-verify", "--quiet", "-m", message]].concat())
+    });
+    // a hook that fails or hangs after the commit was made does not undo it
+    match done {
+        Err(e) if head() == before => {
+            std::fs::copy(&was, index).map_err(|io| format!("{e} {io}"))?;
+            Err(e)
+        }
+        _ => Ok(()),
+    }
+}

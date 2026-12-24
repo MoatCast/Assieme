@@ -329,8 +329,13 @@ pub(super) fn staged_refusal(files: &[String], again: &str) -> String {
 
 /// Whether the checkout is in the middle of a merge, rebase or the like, by what git leaves in its folder.
 pub(super) fn unfinished(checkout: &str) -> bool {
-    let dir = git(checkout, &["rev-parse", "--absolute-git-dir"]).out;
-    setup::UNFINISHED.iter().any(|m| Path::new(dir.trim()).join(m).exists())
+    // `git` reads a container's copy through a git folder of its own, without these
+    let dir = match worktree::clone_root(checkout) {
+        Some(root) => root.join(".git"),
+        None => PathBuf::from(git(checkout, &["rev-parse", "--absolute-git-dir"]).out.trim()),
+    };
+    // conflicts without a marker: `git stash pop` leaves those
+    setup::UNFINISHED.iter().any(|m| dir.join(m).exists()) || !git(checkout, &["ls-files", "-u"]).out.is_empty()
 }
 
 /// The files a refusal names: those the merge changes, else every uncommitted edit.

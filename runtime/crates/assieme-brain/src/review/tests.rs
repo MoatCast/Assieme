@@ -2581,3 +2581,146 @@ fn a_staged_version_that_differs_is_not_sent_to_an_agent() {
     assert!(e.message.starts_with("`retry.py` has a staged version that differs"), "{}", e.message);
     assert_eq!(sh(&w.dev, &["status", "--porcelain"]), "");
 }
+
+fn got(w: &World) -> Value {
+    w.review.get(&w.team, "dev", false, false).unwrap()
+}
+
+/// dev's copy in the middle of a merge of main, with conflict markers in README.
+fn conflicted_copy(name: &str, state: Option<&str>) -> World {
+    let w = world_as(name, state);
+    commit(&w.dev, "README", "dev\n");
+    commit(&w.project, "README", "main\n");
+    let merge = Command::new("git").arg("-C").arg(&w.dev).args(["merge", "-q", "main"]).output().unwrap();
+    assert!(!merge.status.success());
+    w
+}
+
+#[test]
+fn a_stopped_agents_unsaved_edits_are_committed_for_review() {
+    let w = world("left", false);
+    commit(&w.dev, "a", "a\n");
+    assert_eq!(got(&w)["unsaved"], Value::Null);
+    std::fs::write(w.dev.join("a"), "a, changed\n").unwrap();
+    std::fs::write(w.dev.join("new"), "new\n").unwrap();
+    assert_eq!(got(&w)["unsaved"], "commit");
+    let said = check_of(&w, "uncommitted").unwrap();
+    assert_eq!((&said["state"], &said["text"]), (&json!("bad"), &json!("dev has uncommitted edits in its copy")));
+
+    // a hook that stops the commit leaves the copy as it was
+    hook(&w, "prepare-commit-msg", "exit 1");
+    let (tip, before) = (w.tip(), (folder_bytes(&w.dev), sh(&w.dev, &["status", "--porcelain"])));
+    assert!(w.review.commit_unsaved(&w.team, "dev", &tip).is_err());
+    assert_eq!((w.tip(), (folder_bytes(&w.dev), sh(&w.dev, &["status", "--porcelain"]))), (tip.clone(), before));
+    std::fs::remove_file(w.project.join(".git/hooks/prepare-commit-msg")).unwrap();
+    assert!(w.review.commit_unsaved(&w.team, "dev", &w.main()).is_err(), "only on the commit the person saw");
+
+    hook(&w, "pre-commit", "exit 1"); // not asked: the work still goes through the tests and the review
+    let tip = w.review.commit_unsaved(&w.team, "dev", &w.tip()).unwrap()["tip"].clone();
+    assert_eq!((json!(w.tip()), got(&w)["unsaved"].clone()), (tip, Value::Null));
+    let made = sh(&w.dev, &["show", "--format=%s", "--name-only", "HEAD"]);
+    assert_eq!(made, "Uncommitted edits, committed by Assieme\n\na\nnew");
+    assert_eq!(sh(&w.dev, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn an_unfinished_merge_in_its_copy_is_never_committed() {
+    for state in [None, Some("idle")] {
+        let w = conflicted_copy(&format!("half-{}", state.unwrap_or("stopped")), state);
+        let before = folder_bytes(&w.dev);
+        assert_eq!(got(&w)["unsaved"], "finish", "{state:?}");
+        assert!(w.review.commit_unsaved(&w.team, "dev", &w.tip()).is_err());
+        assert_eq!(folder_bytes(&w.dev), before);
+        assert!(!sh(&w.dev, &["ls-files", "-u"]).is_empty(), "still unresolved");
+    }
+}
+
+/// `git stash pop` leaves conflict markers and no MERGE_HEAD.
+#[test]
+fn conflict_markers_of_a_stash_are_never_committed() {
+    let w = world("popped", false);
+    commit(&w.dev, "a", "a\n");
+    std::fs::write(w.dev.join("a"), "stashed\n").unwrap();
+    sh(&w.dev, &["stash", "-q"]);
+    commit(&w.dev, "a", "committed\n");
+    let pop = Command::new("git").arg("-C").arg(&w.dev).args(["stash", "pop", "-q"]).output().unwrap();
+    assert!(!pop.status.success());
+    assert_eq!(got(&w)["unsaved"], "finish");
+    let tip = w.tip();
+    assert!(w.review.commit_unsaved(&w.team, "dev", &tip).is_err());
+    assert_eq!(w.tip(), tip);
+}
+
+/// git would commit only a link to it, and the merge then removes the copy with its files.
+#[test]
+fn a_repository_inside_the_copy_is_never_committed_as_a_link() {
+    let w = world("inner", false);
+    commit(&w.dev, "a", "a\n");
+    let inner = w.dev.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    sh(&inner, &["init", "-q"]);
+    sh(&inner, &["config", "user.name", "t"]);
+    sh(&inner, &["config", "user.email", "t@t"]);
+    commit(&inner, "kept", "kept\n");
+    let (tip, before) = (w.tip(), sh(&w.dev, &["status", "--porcelain"]));
+    let e = w.review.commit_unsaved(&w.team, "dev", &tip).unwrap_err();
+    assert_eq!(e.detail, "inner is a git repository of its own.");
+    assert_eq!((w.tip(), sh(&w.dev, &["status", "--porcelain"])), (tip, before));
+}
+
+#[test]
+fn an_agent_at_work_on_a_merge_is_resolving_it() {
+    let w = conflicted_copy("resolving", Some("working"));
+    assert_eq!(got(&w)["unsaved"], "resolving");
+    assert_eq!(check_of(&w, "uncommitted").unwrap()["state"], "bad", "Merge stays off");
+}
+
+#[test]
+fn a_copy_on_another_branch_is_never_committed_to() {
+    let w = world("elsewhere", false);
+    commit(&w.dev, "a", "a\n");
+    let tip = w.tip();
+    for (to, says) in [(vec!["-b", "fix-login"], "on `fix-login`"), (vec!["--detach"], "on no branch")] {
+        sh(&w.dev, &[&["checkout", "-q"], &to[..]].concat());
+        std::fs::write(w.dev.join("a"), "a, changed\n").unwrap();
+        assert_eq!(got(&w)["unsaved"], Value::Null);
+        assert_eq!(check_of(&w, "uncommitted").unwrap()["state"], "bad");
+        let e = w.review.commit_unsaved(&w.team, "dev", &tip).unwrap_err();
+        let says = format!("`dev`'s copy is {says}, so its edits can't be committed for this work.");
+        assert_eq!(e.message, says);
+        assert_eq!((w.tip(), sh(&w.project, &["rev-parse", "fix-login"])), (tip.clone(), tip.clone()));
+    }
+}
+
+#[test]
+fn a_silent_runtime_never_means_a_stopped_agent() {
+    let w = world_core_down("silent");
+    commit(&w.dev, "a", "a\n");
+    std::fs::write(w.dev.join("a"), "a, changed\n").unwrap();
+    assert_eq!(got(&w)["unsaved"], Value::Null);
+    let tip = w.tip();
+    assert!(w.review.commit_unsaved(&w.team, "dev", &tip).is_err());
+    assert_eq!((w.tip(), sh(&w.dev, &["status", "--porcelain"])), (tip, "M a".into()));
+}
+
+#[test]
+fn a_running_or_a_container_agent_is_asked_to_commit() {
+    let _env = lock(&testkit::ENV);
+    let w = world("asked", true);
+    commit(&w.dev, "a", "a\n");
+    std::fs::write(w.dev.join("a"), "a, changed\n").unwrap();
+    assert_eq!(got(&w)["unsaved"], "ask");
+    let e = w.review.commit_unsaved(&w.team, "dev", &w.tip()).unwrap_err();
+    assert_eq!(e.message, "dev is running. Ask it to commit them.");
+
+    let (w, clone, _, _) = container_world("asked-box");
+    std::fs::write(format!("{clone}/late.txt"), "changed\n").unwrap();
+    let unsaved = || w.review.get(&w.team, "box", false, false).unwrap()["unsaved"].clone();
+    assert_eq!(unsaved(), "ask");
+    let tip = sh(&w.project, &["rev-parse", &format!("assieme/{}/box", w.team)]);
+    let e = w.review.commit_unsaved(&w.team, "box", &tip).unwrap_err();
+    assert_eq!(e.message, "box works in a container. Ask it to commit them.");
+    assert_eq!(sh(Path::new(&clone), &["status", "--porcelain"]), "M late.txt");
+    std::fs::write(format!("{clone}/.git/MERGE_HEAD"), &tip).unwrap();
+    assert_eq!(unsaved(), "finish");
+}

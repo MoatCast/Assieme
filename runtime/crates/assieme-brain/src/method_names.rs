@@ -114,6 +114,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "remote.trust_host",
     "remote.version",
     "review.ask",
+    "review.commit_unsaved",
     "review.compare",
     "review.conflicts",
     "review.discard",

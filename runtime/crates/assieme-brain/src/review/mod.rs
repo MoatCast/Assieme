@@ -448,7 +448,7 @@ impl Review {
         let text = if overlaps.is_empty() { "Only touched its own files".to_string() } else { overlaps.join("; ") };
         checks.push(json!({"id": "own-files", "state": if overlaps.is_empty() { "ok" } else { "warn" }, "text": text, "detail": ""}));
         if dirty(&path) {
-            checks.push(json!({"id": "uncommitted", "state": "bad", "text": "Has uncommitted changes", "detail": ""}));
+            checks.push(json!({"id": "uncommitted", "state": "bad", "text": format!("{role} has uncommitted edits in its copy"), "detail": ""}));
         }
         // the diff leaves the saved edits out, so they are named; with other edits in the folder the merge waits anyway
         if !plan.saved.is_empty() && plan.edits.is_empty() {
@@ -457,13 +457,14 @@ impl Review {
                 format!("Merging {does} the edits you saved for this team in {}", util::and_list(&plan.saved, 3));
             checks.push(json!({"id": "saved-edits", "state": "warn", "text": text, "detail": ""}));
         }
+        let agent = self.agent(team, role).ok();
         Ok(
             json!({"team": team, "role": role, "project": util::file_name(&project), "base": own, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &from, &branch), "files": files, "diff": if too_big { "" } else { &diff },
                   "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "saved": plan.saved,
-                  "container": worktree::is_clone(&path),
+                  "unsaved": Self::unsaved(&path, &branch, agent.as_ref()), "container": worktree::is_clone(&path),
                   "claim_check": self.claim_check(team, role),
-                  "agent": self.agent(team, role).unwrap_or_else(|_| json!({"live": false, "working": false, "address": null}))}),
+                  "agent": agent.unwrap_or_else(|| json!({"live": false, "working": false, "address": null}))}),
         )
     }
 
@@ -600,6 +601,59 @@ impl Review {
              Don't run git merge: it is blocked for you."
         );
         Ok(Resolving { path, text, started })
+    }
+
+    /// What can be done about the uncommitted edits in an agent's copy; None also when the copy is on another branch or
+    /// the agent's state is unknown.
+    fn unsaved(path: &str, branch: &str, agent: Option<&Value>) -> Option<&'static str> {
+        let agent = agent.filter(|_| dirty(path))?;
+        let on = git(path, &["branch", "--show-current"]).out;
+        if !["", branch].contains(&on.trim()) {
+            return None;
+        }
+        if unfinished(path) {
+            return Some(if agent["working"] == true { "resolving" } else { "finish" });
+        }
+        if on.trim().is_empty() {
+            return None;
+        }
+        Some(if agent["live"] == true || worktree::is_clone(path) { "ask" } else { "commit" })
+    }
+
+    /// Commit what a stopped agent left uncommitted in its copy, on the commit the person looked at.
+    pub fn commit_unsaved(&self, team: &str, role: &str, expected: &str) -> Result<Value, ReviewError> {
+        let _op = lock(&self.lock);
+        let (project, _, branch, path) = self.worktree(team, role)?;
+        Self::same_tip(&project, &branch, expected, role)?;
+        if self.agent(team, role)?["live"] == true {
+            return Err(err(format!("{role} is running. Ask it to commit them.")));
+        }
+        if worktree::is_clone(&path) {
+            return Err(err(format!("{role} works in a container. Ask it to commit them.")));
+        }
+        let on = git(&path, &["branch", "--show-current"]);
+        let on = if on.ok() { on.out.trim() } else { return Err(err(format!("{role}'s copy can't be read."))) };
+        if !["", &branch].contains(&on) {
+            return Err(err(format!("`{role}`'s copy is on `{on}`, so its edits can't be committed for this work.")));
+        }
+        if unfinished(&path) {
+            return Err(err(format!(
+                "`{role}`'s copy is in the middle of a merge or rebase. Ask it to finish that first."
+            )));
+        }
+        if on.is_empty() {
+            return Err(err(format!(
+                "`{role}`'s copy is on no branch, so its edits can't be committed for this work."
+            )));
+        }
+        if status(&path) != Some(true) {
+            return Err(err(format!("{role} has no uncommitted edits.")));
+        }
+        commit_all(&path, "Uncommitted edits, committed by Assieme").map_err(|detail| ReviewError {
+            message: format!("Git could not commit {role}'s edits. Its copy is unchanged."),
+            detail,
+        })?;
+        Ok(json!({"tip": tip(&project, &branch)}))
     }
 
     pub fn note(&self, team: &str, role: &str, note: &str, action: &str) -> Result<Value, ReviewError> {
@@ -761,6 +815,7 @@ impl Review {
             ),
             ("review.note", h(|r, p| r.note(&p.team, &p.role, &p.note, &p.action))),
             ("review.open_editor", h(|r, p| r.open_editor(&p.team, &p.role, &p.file, p.line))),
+            ("review.commit_unsaved", h(|r, p| r.commit_unsaved(&p.team, &p.role, &p.tip))),
             ("review.show_line", h(|r, p| r.show_line(&p.team, &p.path, p.line.unwrap_or(0)))),
             ("review.test_command", h(|r, p| r.test_command(&p.team))),
             ("review.set_test_command", h(|r, p| r.set_test_command(&p.team, &p.command))),
