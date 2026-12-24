@@ -56,6 +56,70 @@ pub(super) struct Discarded {
     notes: BTreeSet<String>,
 }
 
+/// Why a merge or discard can no longer be undone.
+enum Ended {
+    MovedOn,
+    Pushed,
+    StartedAgain,
+    Gone,
+}
+
+/// What this merge's Undo can never get past again, unlike an edit in the way; None while it can work. Undo asks it
+/// before anything else and Activity before it offers one, so no row offers an Undo that fails for one of these.
+fn merge_ended(rec: &Undo) -> Option<Ended> {
+    let Undo { project, base, branch, path, .. } = rec;
+    let back = rec.saved.as_ref().unwrap_or(&rec.old);
+    let now = tip(project, base);
+    if now.is_empty() {
+        return Some(Ended::Gone);
+    }
+    // an undo that was stopped right after it moved the branch: what is left is to bring the agent's work back
+    let moved = now == *back && !has_branch(project, branch);
+    if !moved && now != rec.new {
+        return Some(Ended::MovedOn);
+    }
+    let remote = format!("refs/remotes/origin/{base}");
+    if git(project, &["rev-parse", "--verify", "--quiet", &remote]).ok()
+        && git(project, &["merge-base", "--is-ancestor", &rec.new, &remote]).ok()
+    {
+        return Some(Ended::Pushed);
+    }
+    (rec.archived && (has_branch(project, branch) || Path::new(path).exists())).then_some(Ended::StartedAgain)
+}
+
+fn discard_ended(rec: &Discarded) -> Option<Ended> {
+    let back = has_branch(&rec.project, &rec.branch) || (!rec.path.is_empty() && Path::new(&rec.path).exists());
+    match Path::new(&rec.project).is_dir() {
+        false => Some(Ended::Gone),
+        true => back.then_some(Ended::StartedAgain),
+    }
+}
+
+const GONE: &str = "this can no longer be undone here.";
+
+/// What came into the base after this merge, for "Undo has ended: …". A merge counts once, whatever it brought.
+fn since(rec: &Undo) -> String {
+    let Undo { project, base, old, new, .. } = rec;
+    if !git(project, &["merge-base", "--is-ancestor", new, base]).ok() {
+        return GONE.into(); // the branch was rewritten: the merge is no longer in it
+    }
+    let quoted = ["-c", "core.quotepath=on"]; // both lists name a file the same way, one a line
+    let names = ["--name-only", "--no-renames", "--no-ext-diff"];
+    let brought = git(project, &[&quoted[..], &["diff"], &names, &[old, new, "--"]].concat()).out;
+    let brought: BTreeSet<&str> = brought.lines().collect();
+    let range = format!("{new}..{base}");
+    let log = ["log", "--first-parent", "--merges", "-m", "--format=%x00"];
+    let merges = git(project, &[&quoted[..], &log, &names, &[&range, "--"]].concat()).out;
+    let same = merges.split('\0').filter(|m| m.lines().any(|f| brought.contains(f))).count();
+    let commits = git(project, &["rev-list", "--count", "--first-parent", &range, "--"]).out;
+    match (same, commits.trim()) {
+        (1, _) => "1 later merge changes the same files.".into(),
+        (0, "1") => format!("{base} has 1 later commit."),
+        (0, n) => format!("{base} has {n} later commits."),
+        (n, _) => format!("{n} later merges change the same files."),
+    }
+}
+
 /// The app shows its list of edits again after these words.
 const EDITS_CHANGED: &str = "Your edits changed since.";
 
@@ -590,6 +654,26 @@ impl Review {
         }
     }
 
+    /// Why the merge or discard with this `restore` can't be undone although its 24 hours have not passed, in the words
+    /// after "Undo has ended: "; None while it can. It asks git each time: origin and the agent's branch move too.
+    pub fn later(&self, restore: &Value) -> Option<String> {
+        let merge: Option<Undo> = serde_json::from_value(restore.clone()).ok();
+        let role = text_of(&restore["role"]);
+        let ended = match &merge {
+            Some(rec) => merge_ended(rec)?,
+            None => match serde_json::from_value::<Discarded>(restore.clone()) {
+                Ok(rec) => discard_ended(&rec)?,
+                Err(_) => Ended::Gone,
+            },
+        };
+        Some(match (ended, &merge) {
+            (Ended::MovedOn, Some(rec)) => since(rec),
+            (Ended::Pushed, _) => "this merge has already been pushed.".into(),
+            (Ended::StartedAgain, _) => format!("{role} has started again."),
+            _ => GONE.into(),
+        })
+    }
+
     pub fn undo(&self, id: &str) -> Result<Value, ReviewError> {
         let (out, team) = self.undone(id)?;
         if out["clashes"].is_null() {
@@ -609,20 +693,15 @@ impl Review {
         let rec = lock(&self.state).undos.get(id).cloned().ok_or_else(|| err("This can no longer be undone here."))?;
         let Undo { project, base, branch, path, .. } = &rec;
         let back = rec.saved.as_ref().unwrap_or(&rec.old);
-        // an undo that was stopped right after it moved the branch: what is left is to bring the agent's work back
+        if let Some(ended) = merge_ended(&rec) {
+            return Err(err(match ended {
+                Ended::MovedOn => format!("{base} has moved on since the merge, so it can't be undone here."),
+                Ended::Pushed => "This merge has already reached origin, so it can't be undone here.".into(),
+                Ended::StartedAgain => format!("{} has started again, so this can't be undone here.", rec.role),
+                Ended::Gone => "This can no longer be undone here.".into(),
+            }));
+        }
         let moved = tip(project, base) == *back && !has_branch(project, branch);
-        if !moved && tip(project, base) != rec.new {
-            return Err(err(format!("{base} has moved on since the merge, so it can't be undone here.")));
-        }
-        let remote = format!("refs/remotes/origin/{base}");
-        if git(project, &["rev-parse", "--verify", "--quiet", &remote]).ok()
-            && git(project, &["merge-base", "--is-ancestor", &rec.new, &remote]).ok()
-        {
-            return Err(err("This merge has already reached origin, so it can't be undone here."));
-        }
-        if rec.archived && (has_branch(project, branch) || Path::new(path).exists()) {
-            return Err(err(format!("{} has started again, so this can't be undone here.", rec.role)));
-        }
         let checkout = checkout_of(project, base);
         if under_way(project, base, checkout.as_deref()) {
             return Err(err(format!(
@@ -756,8 +835,10 @@ impl Review {
         let rec: Discarded =
             serde_json::from_value(restore.clone()).map_err(|_| err("This can no longer be undone here."))?;
         let Discarded { project, base, branch, path, made, tip, unsaved, clone, role, notes, .. } = &rec;
-        if has_branch(project, branch) || (!path.is_empty() && Path::new(path).exists()) {
-            return Err(err(format!("{role} has started again, so this can't be undone here.")));
+        match discard_ended(&rec) {
+            Some(Ended::Gone) => return Err(err("This can no longer be undone here.")),
+            Some(_) => return Err(err(format!("{role} has started again, so this can't be undone here."))),
+            None => {}
         }
         let r = restore_branch(project, branch, made.as_ref().unwrap_or(base), tip);
         if !r.ok() {

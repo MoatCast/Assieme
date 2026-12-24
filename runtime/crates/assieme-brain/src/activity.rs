@@ -333,6 +333,22 @@ pub fn without_stopped(mut out: Value, rt: &Runtime) -> Value {
     out
 }
 
+/// `list_rows` without Undo on a merge or discard that git no longer lets anyone undo, with why it ended. It runs git
+/// for each, so only the Activity list asks, not every look at a team.
+pub fn without_ended(mut out: Value, path: Option<&Path>) -> Value {
+    let open = |r: &Value| matches!(text(r, "action"), "merge" | "discard") && !r["undo"].is_null();
+    let rows = out["rows"].as_array_mut().map(Vec::as_mut_slice).unwrap_or_default();
+    let Some(review) = lock(&MERGES).clone().filter(|_| rows.iter().any(open)) else { return out };
+    let entries = entries(path, None);
+    for r in rows.iter_mut().filter(|r| open(r)) {
+        let restore = entries.iter().find(|e| e["id"] == r["id"]).map_or(&Value::Null, |e| &e["restore"]);
+        if let Some(why) = review.later(restore) {
+            (r["undo"], r["undo_until"], r["undo_ended"]) = (Value::Null, Value::Null, json!(why));
+        }
+    }
+    out
+}
+
 pub fn undo(id: &str, rt: &Runtime, path: Option<&Path>, now: Option<Timestamp>) -> Value {
     let now = now.unwrap_or_else(status::now_utc);
     let entries = entries(path, Some(now));

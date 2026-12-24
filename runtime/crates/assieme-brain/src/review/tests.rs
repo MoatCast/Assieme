@@ -1149,6 +1149,110 @@ fn refuses_to_undo_over_later_changes() {
     }
 }
 
+/// The `restore` of the newest row of this action in the World's log.
+fn restore_of(w: &World, action: &str) -> Value {
+    let rows = live::recent_actions(w.review.log.as_deref(), 500);
+    rows.iter().rfind(|r| r["action"] == action).unwrap()["restore"].clone()
+}
+
+/// What Activity says instead of an Undo that can't work, and that Undo indeed refuses then.
+#[test]
+fn a_merge_that_can_no_longer_be_undone_says_why() {
+    let dev_works_on = |w: &World| {
+        let file = sh(&w.project, &["rev-list", "--count", "main"]);
+        sh(&w.project, &["checkout", "-q", "-b", &format!("work{file}")]);
+        commit(&w.project, "a", &format!("again {file}\n"));
+        sh(&w.project, &["checkout", "-q", "main"]);
+        sh(&w.project, &["merge", "-q", "--no-ff", "--no-edit", &format!("work{file}")]);
+    };
+    let same_files = |w: &World| {
+        commit(&w.project, "other", "x\n");
+        dev_works_on(w);
+    };
+    type Later<'a> = (&'a str, &'a dyn Fn(&World), &'a str);
+    let cases: [Later; 8] = [
+        ("one", &same_files, "1 later merge changes the same files."),
+        ("two", &|w| (0..2).for_each(|_| dev_works_on(w)), "2 later merges change the same files."),
+        ("elsewhere", &|w| commit(&w.project, "other", "x\n"), "main has 1 later commit."),
+        ("elsewhere-2", &|w| ["o", "p"].iter().for_each(|f| commit(&w.project, f, "x\n")), "main has 2 later commits."),
+        (
+            "pushed",
+            &|w| drop(sh(&w.project, &["update-ref", "refs/remotes/origin/main", "main"])),
+            "this merge has already been pushed.",
+        ),
+        ("again", &|w| drop(sh(&w.project, &["branch", &format!("assieme/{}/dev", w.team)])), "dev has started again."),
+        (
+            "rewritten",
+            &|w| drop(sh(&w.project, &["commit", "-q", "--amend", "--allow-empty", "-m", "x"])),
+            "this can no longer be undone here.",
+        ),
+        (
+            "gone",
+            &|w| std::fs::rename(&w.project, w.project.with_extension("gone")).unwrap(),
+            "this can no longer be undone here.",
+        ),
+    ];
+    for (name, later, says) in cases {
+        let w = world(name, false);
+        hide_assieme(&w);
+        commit(&w.dev, "a", "a\n");
+        let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+        let restore = restore_of(&w, "merge");
+        assert_eq!(w.review.later(&restore), None, "{name}: right after it");
+        std::fs::write(w.project.join("a"), "mine\n").unwrap();
+        assert_eq!(w.review.later(&restore), None, "{name}: edits don't end it");
+        std::fs::write(w.project.join("a"), "a\n").unwrap();
+        later(&w);
+        assert_eq!(w.review.later(&restore).as_deref(), Some(says), "{name}");
+        assert!(w.review.undone(&id).is_err(), "{name}");
+    }
+}
+
+/// An undo stopped half way can still be finished, so its row keeps Undo; a discard's ends when the agent is back.
+#[test]
+fn an_undo_that_still_works_is_never_said_to_have_ended() {
+    let w = world("later-half", false);
+    commit(&w.dev, "a", "a\n");
+    w.merge().unwrap();
+    let restore = restore_of(&w, "merge");
+    sh(&w.project, &["reset", "-q", "--keep", restore["old"].as_str().unwrap()]);
+    assert_eq!(w.review.later(&restore), None);
+
+    let w = world("later-discard", false);
+    commit(&w.dev, "a", "a\n");
+    w.review.discarded(&w.team, "dev", &w.tip()).unwrap();
+    let restore = restore_of(&w, "discard");
+    assert_eq!(w.review.later(&restore), None);
+    commit(&w.project, "later", "x\n");
+    assert_eq!(w.review.later(&restore), None, "a discard is not in main");
+    sh(&w.project, &["branch", &format!("assieme/{}/dev", w.team)]);
+    assert_eq!(w.review.later(&restore).as_deref(), Some("dev has started again."));
+    assert!(w.review.undo_discard(&restore).is_err());
+}
+
+/// The Activity list asks for each open merge; the button goes and the row says why.
+#[test]
+fn an_activity_row_of_an_ended_merge_has_no_undo() {
+    let w = world("later-row", false);
+    commit(&w.dev, "a", "a\n");
+    w.merge().unwrap();
+    let mut again = Review::new(w.review.rt.clone(), w.review.teams.clone());
+    again.log = w.review.log.clone();
+    crate::activity::register_merge(Arc::new(again));
+    let log = w.review.log.as_deref();
+    let row = || {
+        let rows = crate::activity::list_rows(None, "all", log, None);
+        crate::activity::without_ended(rows, log)["rows"][0].clone()
+    };
+    let open = row();
+    assert_eq!((&open["undo"]["label"], &open["undo_ended"]), (&json!("Undo"), &Value::Null), "{open}");
+    assert!(open["undo_until"].is_string());
+    commit(&w.project, "later", "x\n");
+    let ended = row();
+    assert_eq!((&ended["undo"], &ended["undo_until"]), (&Value::Null, &Value::Null), "{ended}");
+    assert_eq!(ended["undo_ended"], "main has 1 later commit.");
+}
+
 /// Failed or running tests and a working agent hold a merge back, unless the person merges anyway.
 #[test]
 fn waits_for_tests_and_the_agent_unless_forced() {
