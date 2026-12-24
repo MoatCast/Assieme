@@ -68,6 +68,15 @@ test("grid shows every pane with its state and time", async () => {
   expect(within(planner).getByTestId("term-t1").textContent).toBe("watching");
 });
 
+test("a working tile says what its agent is doing, once, and Working when that isn't known", async () => {
+  b.teamView.mockResolvedValue({ ...VIEW, panes: [P({ role: "builder-2", address: "t1", state: "working", detail: "Editing retry.py" }),
+    P({ role: "builder-1", address: "t2", state: "working" })] });
+  await show();
+  expect(screen.getByText("Editing retry.py").className).toBe("pane-state");
+  expect(screen.getByTestId("pane-builder-2").querySelector(".foot")).toBeNull();
+  expect(screen.getByTestId("pane-builder-1").querySelector(".pane-state")!.textContent).toBe("Working");
+});
+
 test("no strip: the list's heading says who needs you", async () => {
   await show();
   expect(screen.queryByText("3 need you")).toBeNull();
@@ -130,7 +139,7 @@ test("a tile Assieme is fixing says so, with no buttons of its own", async () =>
   const tile = screen.getByTestId("pane-builder-3");
   expect(tile.className).toContain("assieme");
   expect(tile.className).not.toContain("needs");
-  expect(within(tile).getByText("Assieme on it")).toBeInTheDocument();
+  expect(within(tile).getByText("Assieme is helping it")).toBeInTheDocument();
   expect(within(tile).getByText("Started at 14:22")).toBeInTheDocument();
   expect(within(tile).getByText("Checking")).toBeInTheDocument();
   expect(within(tile).queryByText(/Ask it to try another way/)).toBeNull();
@@ -199,6 +208,8 @@ test("an idle agent with commits offers Review changes; busy or asking ones don'
   await flush();
   await flush();
   const pane = within(screen.getByTestId("pane-idle-one"));
+  expect(pane.getByText("3 changes to review")).toBeTruthy(); // beside its name
+  expect(pane.getByText(/^Finished \d\d:\d\d$/)).toBeTruthy();
   expect(pane.getByText("3 changes")).toBeTruthy();
   fireEvent.click(pane.getByRole("button", { name: "Review changes" }));
   expect(onReview).toHaveBeenCalledWith("shop", "idle-one");

@@ -188,8 +188,8 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
     const answers = p.fix && !fixing ? p.fix.buttons.filter((b) => b.kind !== "reply") : [];
     const reply = p.fix && !fixing && p.fix.buttons.some((b) => b.kind === "reply");
     const done = answeredFix(p);
-    const line = notes[p.role] || (p.fix ? p.fix.failed ?? "" : p.detail);
-    const words = w && !pr ? `${changes(w.ahead)} to review` : STATE[p.state];
+    const line = notes[p.role] || (p.fix ? p.fix.failed ?? "" : p.state === "working" ? "" : p.detail); // a working one has it in its header
+    const words = w && !pr ? `${changes(w.ahead)} to review` : p.state === "working" ? p.detail || "Working" : STATE[p.state];
     const time = p.state === "exited" ? "" : p.state === "idle" && p.since_s !== null ? `Finished ${clock(p.since_s)}` : since(p.since_s);
     return (
       <div key={p.role} data-testid={`pane-${p.role}`}
@@ -197,7 +197,7 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
         <div className="pane-head" onClick={() => onSelect(p.role)}>
           {needs && <span className="dot" aria-hidden="true" />}
           <button type="button" className="pane-name">{p.role}</button>
-          {fixing ? <><span className="pane-state" /><AssiemeBadge /><span className="pane-time">Assieme on it</span></>
+          {fixing ? <><span className="pane-state" /><AssiemeBadge /><span className="pane-time">Assieme is helping it</span></>
             : <><span className="pane-state">{words}</span><span className="pane-time">{time}</span></>}
         </div>
         <div className="pane-screen">

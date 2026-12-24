@@ -8,8 +8,9 @@
 .terminals .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(220px, calc((100% - (var(--tile-columns, 3) - 1) * var(--spacing-0_5)) / var(--tile-columns, 3))), 1fr)); grid-auto-rows: minmax(240px, 1fr); gap: var(--spacing-0_5);
   flex: 1; min-height: 0; overflow-y: auto; }
 /* The dividers are the tiles' own outlines, so an empty place in the last row stays the panel's colour. */
-.terminals .pane { outline: var(--spacing-0_5) solid var(--color-border); display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--color-terminal); overflow: clip; }
-.terminals .pane.needs { box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
+.terminals .pane { position: relative; outline: var(--spacing-0_5) solid var(--color-border); display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--color-terminal); overflow: clip; }
+/* Over the tile, as the terminal's screen would cover an inset shadow; the screen's own layers stay under it. */
+.terminals .pane.needs::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 1px var(--color-needs-you-border); pointer-events: none; }
 .terminals .pane-head { display: flex; align-items: center; gap: var(--spacing-1_5); padding: var(--spacing-2_5) var(--spacing-3); cursor: pointer;
   font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-xs); }
 :where(.terminals) button { font: inherit; }
@@ -19,7 +20,7 @@
 .terminals .pane-time { color: var(--color-text-mute); white-space: nowrap; }
 .terminals .pane.needs .pane-state, .terminals .pane.needs .pane-time { color: var(--color-needs-you-text); }
 .terminals .pane.assieme .pane-time { color: var(--color-assieme); }
-.terminals .pane-screen { flex: 1; min-height: 0; overflow: hidden; display: flex; background: var(--color-terminal); }
+.terminals .pane-screen { isolation: isolate; flex: 1; min-height: 0; overflow: hidden; display: flex; background: var(--color-terminal); }
 .terminals .pane-screen .terminal { flex: 1; min-width: 0; gap: 0; }
 .terminals .pane-screen .terminal-bar { padding: var(--spacing-1) var(--spacing-3); min-height: 20px; }
 .terminals .pane-screen .terminal-screen { border-radius: 0; }
