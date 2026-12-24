@@ -42,14 +42,23 @@ impl SetupError {
 
 /// Where an agent program is installed, or None: this process's PATH, the login shell's, then ~/.local/bin.
 pub fn agent_path(name: &str) -> Option<PathBuf> {
+    agent_path_with(name, &kept_login_path)
+}
+
+/// `login_path`, read again only after `LOGIN_PATH_TTL`.
+fn kept_login_path() -> String {
     static LOGIN: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
-    agent_path_with(name, &|| {
-        let mut cache = lock(&LOGIN);
-        match &*cache {
-            Some((at, value)) if at.elapsed() < LOGIN_PATH_TTL => value.clone(),
-            _ => cache.insert((std::time::Instant::now(), login_path())).1.clone(),
-        }
-    })
+    let mut cache = lock(&LOGIN);
+    match &*cache {
+        Some((at, value)) if at.elapsed() < LOGIN_PATH_TTL => value.clone(),
+        _ => cache.insert((std::time::Instant::now(), login_path())).1.clone(),
+    }
+}
+
+/// The PATH for the person's own programs, such as a git hook's: this process's, then their login shell's.
+pub(crate) fn person_path() -> String {
+    let own = std::env::var("PATH").unwrap_or_default();
+    [own, kept_login_path()].iter().flat_map(|p| p.split(':')).filter(|d| !d.is_empty()).collect::<Vec<_>>().join(":")
 }
 
 /// How long the login shell's PATH is kept before it is read again.
@@ -308,7 +317,7 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Add and commit may run the person's hooks; just under the app's own 120 s.
 const SAVE_TIMEOUT: Duration = Duration::from_secs(110);
 /// What git leaves in its folder while a merge or similar is unfinished.
-const UNFINISHED: [&str; 6] =
+pub(crate) const UNFINISHED: [&str; 6] =
     ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply"];
 const ASSIEME_DIR: &str = ".assieme";
 pub(crate) const FIRST_MESSAGE: &str = "First version, saved by Assieme";

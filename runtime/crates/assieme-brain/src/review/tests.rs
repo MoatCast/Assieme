@@ -258,15 +258,12 @@ fn each_changed_package_is_tested_or_named() {
     );
     assert_eq!(both["text"], "Tests pass in app, app/src-tauri");
     let failed = combine(
-        vec![
-            (PathBuf::from("app"), ok("Tests pass")),
-            ("app/src-tauri".into(), check("bad", "Tests fail, 1 of 4", "")),
-        ],
+        vec![(PathBuf::from("app"), ok("Tests pass")), ("app/src-tauri".into(), check("bad", "1 of 4 tests fail", ""))],
         &[],
     );
     assert_eq!(
         (failed["state"].as_str(), failed["text"].as_str()),
-        (Some("bad"), Some("app/src-tauri: Tests fail, 1 of 4"))
+        (Some("bad"), Some("app/src-tauri: 1 of 4 tests fail"))
     );
     let partly = combine(vec![(PathBuf::new(), ok("Tests pass"))], &[PathBuf::from("web")]);
     assert_eq!((partly["state"].as_str(), partly["text"].as_str()), (Some("none"), Some("Couldn't run the tests")));
@@ -343,9 +340,12 @@ impl World {
         sh(&self.project, &["rev-parse", "refs/heads/main"])
     }
     fn merge(&self) -> Result<Value, ReviewError> {
+        self.merge_with(&[])
+    }
+    fn merge_with(&self, edits: &[String]) -> Result<Value, ReviewError> {
         let key = (self.project.display().to_string(), self.tip());
         lock(&self.review.state).tests.entry(key).or_insert_with(|| json!({"state": "good"}));
-        self.review.merged(&self.team, "dev", &self.tip(), false)
+        self.review.merged(&self.team, "dev", &self.tip(), false, edits)
     }
     fn branch_exists(&self) -> bool {
         has_branch(self.project.to_str().unwrap(), &format!("assieme/{}/dev", self.team))
@@ -492,7 +492,7 @@ fn a_narrower_pass_does_not_hide_a_failed_run() {
     assert_eq!((&shown[0]["id"], &shown[0]["state"]), (&json!("tests"), &json!("bad")), "{shown}");
     assert_eq!(shown[0]["detail"].as_str().unwrap().lines().next(), Some("broken"), "{shown}");
     assert_eq!((&shown[1]["state"], &shown[1]["text"]), (&json!("ok"), &json!("cd sub && just check: Tests pass")));
-    let refused = w.review.merged("narrow", "dev", &tip, false).unwrap_err();
+    let refused = w.review.merged("narrow", "dev", &tip, false, &[]).unwrap_err();
     assert_eq!(refused.message, "The tests have not passed on this branch.");
 
     let running = check("running", "Running the tests…", "");
@@ -522,7 +522,7 @@ fn a_narrower_pass_is_not_the_commits_result() {
         w.review.run_agent_tests("early", "dev", "cd sub && just check", "", &[]).unwrap();
         finished(&w, &project, &tip)
     };
-    let refused = || w.review.merged("early", "dev", &tip, false).unwrap_err().message;
+    let refused = || w.review.merged("early", "dev", &tip, false, &[]).unwrap_err().message;
     narrow();
     let not_yet = "The tests have not run on this commit yet. Open Review to run them, then merge.";
     assert_eq!(refused(), not_yet);
@@ -669,7 +669,10 @@ fn a_merge_waits_only_for_edits_made_since_the_team_started() {
     sh(&w.project, &["add", "README"]);
     std::fs::write(w.project.join("README"), "mine\n").unwrap();
     let (before, e) = (sh(&w.project, &["status", "--porcelain"]), w.merge().unwrap_err());
-    assert!(e.message.contains("the uncommitted edits this team started from. Commit them"), "{}", e.message);
+    assert_eq!(
+        e.message,
+        "`README` has a staged version that differs from the file. Commit or unstage it, then merge again."
+    );
     assert_eq!(sh(&w.project, &["status", "--porcelain"]), before, "a refusal changes nothing");
 }
 
@@ -748,11 +751,14 @@ fn an_agent_resolves_a_conflict_without_running_git_merge() {
         assert_eq!(check_of(w, "conflicts").unwrap()["state"], "bad", "{}", w.team);
         let (main, tip) = (w.main(), w.tip());
         // its request can't be sent: the copy goes back to what it was
-        assert!(w.review.resolve(&w.team, "dev").is_err());
+        assert!(w.review.resolve(&w.team, "dev", false).is_err());
         assert_eq!((sh(&w.dev, &["status", "--porcelain"]), w.tip()), ("".into(), tip));
-        w.review.start_resolving(&w.team, "dev").unwrap();
+        w.review.start_resolving(&w.team, "dev", false).unwrap();
         assert!(std::fs::read_to_string(w.dev.join("README")).unwrap().contains("<<<<<<<"));
-        assert!(!w.review.start_resolving(&w.team, "dev").unwrap().started, "asked again, it starts no second merge");
+        assert!(
+            !w.review.start_resolving(&w.team, "dev", false).unwrap().started,
+            "asked again, it starts no second merge"
+        );
         std::fs::write(w.dev.join("README"), "both\n").unwrap();
         sh(&w.dev, &["add", "README"]);
         sh(&w.dev, &["commit", "-q", "--no-edit"]);
@@ -767,11 +773,11 @@ fn a_conflict_is_not_started_over_work_in_progress() {
     let (busy, dirty) = (world_as("resolve-busy", Some("working")), world("resolve-dirty", true));
     for (w, says) in [(&busy, "still working"), (&dirty, "uncommitted changes")] {
         commit(&w.dev, "README", "dev\n");
-        let e = w.review.resolve(&w.team, "dev").unwrap_err();
+        let e = w.review.resolve(&w.team, "dev", false).unwrap_err();
         assert!(e.message.contains("no longer conflicts"), "{}", e.message);
         commit(&w.project, "README", "another way\n");
         std::fs::write(w.dev.join("wip"), "unsaved").unwrap();
-        let e = w.review.resolve(&w.team, "dev").unwrap_err();
+        let e = w.review.resolve(&w.team, "dev", false).unwrap_err();
         assert!(e.message.contains(says), "{}", e.message);
         assert_eq!(sh(&w.dev, &["status", "--porcelain"]), "?? wip");
     }
@@ -797,7 +803,7 @@ fn a_later_version_of_a_saved_file_is_not_a_conflict() {
 fn a_commit_made_during_the_checks_is_not_left_behind() {
     let w = saved_world("moved");
     let project = w.project.to_str().unwrap();
-    let onto = joined(project, "main", &format!("assieme/{}/dev", w.team)).unwrap().commit;
+    let onto = joined(project, "main", &format!("assieme/{}/dev", w.team), &[]).unwrap().commit;
     commit(&w.project, "other", "theirs\n");
     let main = w.main();
     assert!(take_in(project, "main", &onto).unwrap_err().contains("has a new commit"));
@@ -944,11 +950,11 @@ fn a_merge_never_touches_the_project_folder() {
     for force in [false, true] {
         let key = (w.project.display().to_string(), w.tip());
         lock(&w.review.state).tests.insert(key, json!({"state": "good"}));
-        let e = w.review.merged(&w.team, "dev", &w.tip(), force).unwrap_err();
+        let e = w.review.merged(&w.team, "dev", &w.tip(), force, &[]).unwrap_err();
         assert_eq!(
             e.message,
-            "This merge changes README, config.py and new.py, which have uncommitted edits in your folder. Assieme does \
-             not change your folder. Commit or set those edits aside.",
+            "This merge changes README, config.py and new.py, which have uncommitted edits in your folder. Merge from \
+             the review to commit those edits first.",
             "force {force}"
         );
         assert_eq!(folder_bytes(&w.project), before, "force {force}: the folder changed");
@@ -966,7 +972,11 @@ fn a_merge_never_touches_the_project_folder() {
     commit(&w.project, "other.txt", "x\n");
     std::fs::write(w.project.join("other.txt"), "edited\n").unwrap();
     let e = w.merge().unwrap_err();
-    assert!(e.message.starts_with("Your project folder has uncommitted edits in other.txt."), "{}", e.message);
+    assert!(
+        e.message.starts_with("Your project folder has uncommitted edits in other.txt. Merge from"),
+        "{}",
+        e.message
+    );
     sh(&w.project, &["checkout", "-q", "--", "other.txt"]);
     assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["files"], json!([]));
     let done = w.merge().unwrap();
@@ -1059,7 +1069,7 @@ fn refuses_a_tip_it_was_not_shown() {
     commit(&w.dev, "a", "a\n");
     let seen = w.tip();
     commit(&w.dev, "b", "b\n");
-    let e = w.review.merged(&w.team, "dev", &seen, false).unwrap_err();
+    let e = w.review.merged(&w.team, "dev", &seen, false, &[]).unwrap_err();
     assert!(e.message.contains("added commits since you looked"));
     assert_eq!(sh(&w.project, &["rev-list", "--count", "main"]), "1");
 }
@@ -1069,7 +1079,7 @@ fn refuses_a_tip_it_was_not_shown() {
 fn a_merge_without_a_tip_asks_for_it() {
     let w = world("no-tip", false);
     commit(&w.dev, "a", "a\n");
-    let e = w.review.merged(&w.team, "dev", "", false).unwrap_err();
+    let e = w.review.merged(&w.team, "dev", "", false, &[]).unwrap_err();
     assert_eq!(e.message, "Pass tip: the commit review.get shows for dev.");
 }
 
@@ -1141,7 +1151,7 @@ fn waits_for_tests_and_the_agent_unless_forced() {
         let e = w.merge().unwrap_err();
         assert!(e.message.contains(says), "{name}: {}", e.message);
         assert_eq!(w.main(), main, "{name}: main moved");
-        w.review.merged(&w.team, "dev", &w.tip(), true).unwrap();
+        w.review.merged(&w.team, "dev", &w.tip(), true, &[]).unwrap();
         assert_ne!(w.main(), main, "{name}: merge anyway");
     }
 }
@@ -1175,7 +1185,7 @@ fn unrun_world(name: &str) -> World {
 fn merge_refuses_when_tests_never_ran() {
     let w = unrun_world("untested");
     let main = w.main();
-    let e = w.review.merged(&w.team, "dev", &w.tip(), false).unwrap_err();
+    let e = w.review.merged(&w.team, "dev", &w.tip(), false, &[]).unwrap_err();
     assert_eq!(e.message, "The tests have not run on this commit yet. Open Review to run them, then merge.");
     assert_eq!(w.main(), main);
 }
@@ -1187,15 +1197,17 @@ fn container_work_merges_after_review_opens() {
     let shown = w.review.get(&w.team, "box", false, true).unwrap();
     assert_eq!(shown["container"], true, "Discard says its unsaved edits go");
     let tip = w.review.worktree(&w.team, "box").map(|(p, _, b, _)| tip(&p, &b)).unwrap();
-    assert!(w.review.merged(&w.team, "box", &tip, false).unwrap_err().message.starts_with("The tests did not run"));
-    let out = w.review.merged(&w.team, "box", &tip, true).unwrap();
+    assert!(
+        w.review.merged(&w.team, "box", &tip, false, &[]).unwrap_err().message.starts_with("The tests did not run")
+    );
+    let out = w.review.merged(&w.team, "box", &tip, true, &[]).unwrap();
     assert_eq!(out["tests"], "none", "{out}");
 }
 
 #[test]
 fn merge_with_force_skips_missing_tests() {
     let w = unrun_world("forced-untested");
-    let out = w.review.merged(&w.team, "dev", &w.tip(), true).unwrap();
+    let out = w.review.merged(&w.team, "dev", &w.tip(), true, &[]).unwrap();
     assert_eq!(out["tests"], Value::Null);
 }
 
@@ -1207,7 +1219,7 @@ fn merge_asks_first_when_the_tests_did_not_run() {
     let e = w.merge().unwrap_err();
     assert_eq!(e.message, "The tests did not run on this change. Open Review to see why, then merge.");
     assert_eq!(w.main(), main);
-    assert_eq!(w.review.merged(&w.team, "dev", &w.tip(), true).unwrap()["tests"], "none");
+    assert_eq!(w.review.merged(&w.team, "dev", &w.tip(), true, &[]).unwrap()["tests"], "none");
 }
 
 /// Discarding keeps the work under refs/assieme before it removes anything, even from a dirty folder.
@@ -1302,7 +1314,7 @@ fn work_goes_back_to_the_branch_it_started_from() {
     let branch = format!("assieme/{}/two", w.team);
     let tip = sh(&w.project, &["rev-parse", &branch]);
     assert_eq!(w.review.card(&w.team, "two").unwrap()["ahead"], 1, "the person's own commit is not counted");
-    let done = w.review.merged(&w.team, "two", &tip, true).unwrap();
+    let done = w.review.merged(&w.team, "two", &tip, true, &[]).unwrap();
     assert_eq!((&done["base"], &done["problem"]), (&json!("feature"), &Value::Null), "{done}");
     assert_eq!(sh(&w.project, &["show", "feature:b"]), "b");
     assert_eq!(w.main(), main, "main was left alone");
@@ -1312,7 +1324,7 @@ fn work_goes_back_to_the_branch_it_started_from() {
     sh(&w.project, &["branch", "-D", "feature"]);
     // its branch is gone and main lacks the person's commit: merging into main would put that commit there
     let tip = sh(&w.project, &["rev-parse", &branch]);
-    let e = w.review.merged(&w.team, "two", &tip, true).unwrap_err();
+    let e = w.review.merged(&w.team, "two", &tip, true, &[]).unwrap_err();
     assert!(e.message.starts_with("This work started from feature, which is no longer a branch"), "{}", e.message);
     let got = w.review.get(&w.team, "two", false, false).unwrap();
     let check = got["checks"].as_array().unwrap().iter().find(|c| c["id"] == "base").cloned().unwrap();
@@ -1348,7 +1360,7 @@ fn work_with_no_noted_branch_goes_where_its_first_commit_is() {
     assert_eq!(base(), "renamed");
     sh(&w.project, &["branch", "second"]); // two branches hold it now
     let tip = sh(&w.project, &["rev-parse", &branch]);
-    let e = w.review.merged(&w.team, "two", &tip, true).unwrap_err();
+    let e = w.review.merged(&w.team, "two", &tip, true, &[]).unwrap_err();
     assert!(e.message.starts_with("Assieme can't tell which of your branches"), "{}", e.message);
     assert_eq!(w.review.card(&w.team, "two").unwrap()["ahead"], 1);
 }
@@ -1375,7 +1387,10 @@ fn saved_files_are_not_the_agents_work() {
         (&json!("busy"), &json!(1), &json!(["b"]))
     );
     let tip = sh(&w.project, &["rev-parse", &format!("assieme/{}/idle", w.team)]);
-    assert_eq!(w.review.merged(&w.team, "idle", &tip, true).unwrap_err().message, "idle has nothing new to merge.");
+    assert_eq!(
+        w.review.merged(&w.team, "idle", &tip, true, &[]).unwrap_err().message,
+        "idle has nothing new to merge."
+    );
 
     let get = || w.review.get(&w.team, "busy", false, false).unwrap();
     let saved = || get()["checks"].as_array().unwrap().iter().find(|c| c["id"] == "saved-edits").cloned();
@@ -1412,7 +1427,7 @@ fn work_from_saved_files_goes_back_to_the_open_branch() {
     commit(Path::new(&two), "b", "b\n");
     commit(&w.project, "mine", "unsaved\n"); // a merge waits for the person's own edits
     let tip = sh(&w.project, &["rev-parse", &format!("assieme/{}/two", w.team)]);
-    let done = w.review.merged(&w.team, "two", &tip, true).unwrap();
+    let done = w.review.merged(&w.team, "two", &tip, true, &[]).unwrap();
     assert_eq!((&done["base"], &done["problem"]), (&json!("feature"), &Value::Null), "{done}");
     assert_eq!(sh(&w.project, &["show", "feature:b"]), "b");
     assert_eq!(w.main(), main, "main was left alone");
@@ -1431,7 +1446,7 @@ fn another_teams_copy_is_never_removed() {
         let out = if discard {
             w.review.discarded(&w.team, "dev", &tip).unwrap()
         } else {
-            w.review.merged(&w.team, "dev", &tip, true).unwrap()
+            w.review.merged(&w.team, "dev", &tip, true, &[]).unwrap()
         };
         assert_eq!(out["problem"], Value::Null, "{out}");
         assert!(w.dev.join("theirs").is_file() && !w.branch_exists());
@@ -1476,7 +1491,7 @@ fn refuses_when_core_does_not_answer() {
         let w = world_core_down(&format!("down-{force}"));
         commit(&w.dev, "a.txt", "a\n");
         let (main, tip) = (w.main(), w.tip());
-        let e = w.review.merged(&w.team, "dev", &tip, force).unwrap_err();
+        let e = w.review.merged(&w.team, "dev", &tip, force, &[]).unwrap_err();
         assert_eq!(e.message, unknown, "force={force}");
         assert_eq!(w.main(), main);
         assert!(w.dev.exists() && w.branch_exists());
@@ -1537,10 +1552,10 @@ fn a_test_run_that_panics_ends_as_bad() {
     assert_eq!(w.review.tests_check("t", &project, &path, &tip, &[], true, true)["state"], "running");
 
     // an extra run beside a failed one: the failure and its text stay
-    let failed = check("bad", "Tests fail, 1 of 2", "E boom");
+    let failed = check("bad", "1 of 2 tests fail", "E boom");
     run_guarded(&w.review.state, &project, "other", Some(failed), || panic!("boom"));
     let got = w.review.stored_tests(&project, "other").unwrap();
-    assert_eq!((&got["text"], &got["detail"]), (&json!("Tests fail, 1 of 2"), &json!("E boom")), "{got}");
+    assert_eq!((&got["text"], &got["detail"]), (&json!("1 of 2 tests fail"), &json!("E boom")), "{got}");
     assert_eq!(got["extra"]["text"], "Couldn't finish the tests");
 }
 
@@ -1799,4 +1814,1500 @@ fn a_claimed_failure_in_a_subfolder_is_checked_on_main() {
     assert_eq!(settled("Added b. test_total already fails on main."), "mismatch");
     assert_eq!(settled("Added b. test_elsewhere already fails on main."), "cannot_tell");
     unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
+// --- the person's own edits (review/edits.rs) ------------------------------------------------------------------------
+
+fn p(w: &World) -> &str {
+    w.project.to_str().unwrap()
+}
+
+fn read(w: &World, file: &str) -> String {
+    std::fs::read_to_string(w.project.join(file)).unwrap_or_default()
+}
+
+fn hide_assieme(w: &World) {
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n").unwrap(); // as worktree::ensure does
+}
+
+/// The person's unsaved edits in README and `config.py`, and their names.
+fn mine(name: &str) -> (World, Vec<String>) {
+    let w = world(name, false);
+    hide_assieme(&w);
+    commit(&w.project, "config.py", "base\n");
+    std::fs::write(w.project.join("README"), "mine\n").unwrap();
+    std::fs::write(w.project.join("config.py"), "mine too\n").unwrap();
+    (w, vec!["README".into(), "config.py".into()])
+}
+
+fn hook(w: &World, name: &str, script: &str) {
+    let path = w.project.join(".git/hooks").join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+/// Every file's bytes, what is staged, what git says of the folder, and where main is. Not the bytes of `.git/index`:
+/// git may write the same content again.
+type FolderState = (Vec<(PathBuf, Vec<u8>)>, String, String, String);
+
+fn state(w: &World) -> FolderState {
+    let files = folder_bytes(&w.project).into_iter().filter(|(p, _)| !p.ends_with(".git/index")).collect();
+    let status = sh(&w.project, &["status", "--porcelain", "--untracked-files=all"]);
+    (files, sh(&w.project, &["ls-files", "-s"]), status, w.main())
+}
+
+/// `n` numbered lines, each of `changed` replaced.
+fn lines(n: usize, changed: &[(usize, &str)]) -> String {
+    let text = |i: usize| changed.iter().find(|(at, _)| *at == i).map_or(i.to_string(), |(_, t)| t.to_string());
+    (1..=n).map(|i| text(i) + "\n").collect()
+}
+
+/// A world where main and dev both start from 60 numbered lines in `file`.
+fn numbered(name: &str, file: &str) -> World {
+    let w = world(name, false);
+    hide_assieme(&w);
+    commit(&w.project, file, &lines(60, &[]));
+    sh(&w.dev, &["merge", "-q", "main"]);
+    w
+}
+
+const DEVS: [(usize, &str); 8] = [
+    (41, "dev 41"),
+    (42, "dev 42"),
+    (43, "dev 43"),
+    (44, "dev 44"),
+    (45, "dev 45"),
+    (46, "dev 46"),
+    (47, "dev 47"),
+    (48, "dev 48"),
+];
+const MINE: [(usize, &str); 9] = [
+    (41, "my 41"),
+    (42, "my 42"),
+    (43, "my 43"),
+    (44, "my 44"),
+    (45, "my 45"),
+    (46, "my 46"),
+    (47, "my 47"),
+    (48, "my 48"),
+    (55, "my 55"),
+];
+
+/// (world, the person's version of `f` as a commit, dev's).
+fn both_versions(name: &str, mine: Option<String>, devs: &str) -> (World, String, String) {
+    let w = numbered(name, "f");
+    commit(&w.dev, "f", devs);
+    match mine {
+        Some(text) => std::fs::write(w.project.join("f"), text).unwrap(),
+        None => std::fs::remove_file(w.project.join("f")).unwrap(),
+    }
+    let made = snapshot(p(&w), "main", &["f".into()], "mine").unwrap();
+    let theirs = w.tip();
+    (w, made, theirs)
+}
+
+#[test]
+fn the_persons_edits_are_committed_and_other_staged_files_stay_staged() {
+    let (w, files) = mine("commit");
+    std::fs::write(w.project.join("other"), "staged\n").unwrap();
+    sh(&w.project, &["add", "other"]);
+    let old = w.main();
+    let made = commit_edits(p(&w), &files, "Edits to README and config.py", TESTS_TIMEOUT).unwrap();
+    assert_eq!((w.main(), sh(&w.project, &["rev-parse", "main^"])), (made, old));
+    assert_eq!(sh(&w.project, &["diff", "--name-only", "main^", "main"]), "README\nconfig.py");
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "A  other");
+}
+
+#[test]
+fn a_failed_check_changes_no_file_index_or_branch() {
+    let (w, files) = mine("failed-check");
+    hook(&w, "pre-commit", "echo 'retry.py:3 unused import'; exit 1");
+    let before = state(&w);
+    let e = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap_err();
+    assert!(e.check && e.said.contains("unused import") && e.changed.is_empty(), "{e:?}");
+    assert_eq!(state(&w), before);
+}
+
+#[test]
+fn a_check_that_rewrites_a_file_and_fails_is_named() {
+    let (w, files) = mine("rewrites");
+    hook(&w, "pre-commit", "echo formatted > README; exit 1");
+    let e = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap_err();
+    assert_eq!(e.changed, ["README"]);
+    assert_eq!(read(&w, "README"), "formatted\n", "never overwritten again");
+}
+
+/// The check may also add a file it makes itself; one the person had staged in another version stays staged.
+#[test]
+fn a_check_that_formats_and_adds_leaves_a_clean_folder() {
+    let (w, files) = mine("formats");
+    hook(&w, "pre-commit", "echo formatted > README; git add README");
+    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap();
+    assert_eq!(sh(&w.project, &["show", "main:README"]), "formatted");
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
+
+    commit(&w.project, "made", "old\n");
+    commit(&w.project, "staged", "old\n");
+    std::fs::write(w.project.join("staged"), "the person's\n").unwrap();
+    sh(&w.project, &["add", "staged"]);
+    std::fs::write(w.project.join("README"), "mine again\n").unwrap();
+    hook(&w, "pre-commit", "echo built > made; git add made; echo built > staged; git add staged");
+    commit_edits(p(&w), &["README".into()], "m", TESTS_TIMEOUT).unwrap();
+    assert_eq!(sh(&w.project, &["status", "--porcelain", "--", "README", "made"]), "");
+    assert_eq!(sh(&w.project, &["show", ":staged"]), "the person's", "what they staged is still there");
+}
+
+#[test]
+fn a_staged_version_that_differs_is_named() {
+    let (w, _) = mine("two");
+    sh(&w.project, &["checkout", "-q", "--", "."]);
+    for f in ["both", "g", "staged", "edited"] {
+        commit(&w.project, f, "one\n");
+    }
+    let write = |f: &str, text: &str| std::fs::write(w.project.join(f), text).unwrap();
+    for f in ["both", "staged", "n"] {
+        write(f, "two\n");
+        sh(&w.project, &["add", f]);
+    }
+    write("both", "three\n");
+    write("edited", "two\n");
+    std::fs::remove_file(w.project.join("n")).unwrap();
+    sh(&w.project, &["rm", "-q", "--cached", "g"]);
+    let all: Vec<String> = ["both", "edited", "g", "n", "staged"].map(String::from).into();
+    assert_eq!(two_versions(p(&w), &all).unwrap(), ["both", "g", "n"]);
+    assert_eq!(two_versions(p(&w), &all[1..2]).unwrap(), Vec::<String>::new(), "only of the files asked about");
+}
+
+#[test]
+fn a_commit_stopped_at_the_limit_leaves_no_lock() {
+    let (w, files) = mine("limit");
+    hook(&w, "pre-commit", "sleep 5");
+    let before = state(&w);
+    let e = commit_edits(p(&w), &files, "m", Duration::from_secs(1)).unwrap_err();
+    assert!(e.said.contains("took longer"), "{e:?}");
+    assert_eq!(state(&w), before);
+    let left = std::fs::read_dir(w.project.join(".git")).unwrap().flatten().map(|e| e.path());
+    assert_eq!(left.filter(|p| p.extension().is_some_and(|x| x == "lock")).count(), 0);
+    sh(&w.project, &["add", "README"]);
+}
+
+/// A git command of the person's own holds the index: its lock is theirs.
+#[test]
+fn a_lock_of_another_git_command_is_left_alone() {
+    let (w, files) = mine("lock");
+    let lock = w.project.join(".git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap_err();
+    assert!(lock.exists());
+}
+
+#[test]
+fn a_commit_without_a_git_identity_is_made_by_assieme() {
+    let _env = lock(&testkit::ENV);
+    // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+    unsafe {
+        std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+    }
+    let (w, files) = mine("nobody");
+    for key in ["user.name", "user.email"] {
+        sh(&w.project, &["config", "--unset", key]);
+    }
+    let made = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT);
+    let kept = snapshot(p(&w), "main", &files, "kept");
+    let by = sh(&w.project, &["log", "-1", "--format=%an", "main"]);
+    unsafe {
+        std::env::remove_var("GIT_CONFIG_GLOBAL");
+        std::env::remove_var("GIT_CONFIG_NOSYSTEM");
+    }
+    assert!(made.is_ok() && kept.is_ok(), "{made:?} {kept:?}");
+    assert_eq!(by, "Assieme");
+}
+
+#[test]
+fn a_file_with_an_accent_in_its_name_clashes_by_name() {
+    let w = numbered("accent", "é.txt");
+    commit(&w.dev, "é.txt", &lines(60, &[(3, "dev")]));
+    std::fs::write(w.project.join("é.txt"), lines(60, &[(3, "mine")])).unwrap();
+    let mine = snapshot(p(&w), "main", &["é.txt".into()], "mine").unwrap();
+    let want = [Clash { file: "é.txt".into(), lines: vec![(3, 3)] }];
+    assert_eq!(clashes(p(&w), &mine, &w.tip()).unwrap(), want);
+}
+
+#[test]
+fn a_commit_made_before_a_slow_post_commit_hook_is_stopped_counts() {
+    let (w, files) = mine("slow-post");
+    hook(&w, "post-commit", "sleep 5");
+    let old = w.main();
+    let made = commit_edits(p(&w), &files, "m", Duration::from_secs(1)).unwrap();
+    assert_eq!((w.main(), sh(&w.project, &["rev-parse", "main^"])), (made, old));
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_renamed_a_deleted_and_an_untracked_file_are_committed() {
+    let (w, _) = mine("moves");
+    sh(&w.project, &["checkout", "-q", "--", "."]);
+    commit(&w.project, "gone", "g\n");
+    sh(&w.project, &["mv", "config.py", "settings.py"]);
+    std::fs::remove_file(w.project.join("gone")).unwrap();
+    std::fs::write(w.project.join("new *.py"), "new\n").unwrap();
+    let files = folder_edits(p(&w), &["new *.py".into()]).unwrap();
+    assert_eq!(files, ["config.py", "gone", "new *.py", "settings.py"], "a renamed file under both its names");
+    hook(&w, "pre-commit", "exit 1");
+    let before = state(&w);
+    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap_err();
+    assert_eq!(state(&w), before);
+    assert!(before.2.contains("?? \"new *.py\""), "{}", before.2);
+    std::fs::remove_file(w.project.join(".git/hooks/pre-commit")).unwrap();
+    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap();
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
+    assert_eq!(sh(&w.project, &["ls-tree", "--name-only", "main"]), "README\nnew *.py\nsettings.py");
+}
+
+/// Assieme opened from Finder has a short PATH. The check runs as in the person's terminal: with the tools their login
+/// shell finds, and with patterns that still match.
+#[test]
+fn a_check_finds_tools_on_the_login_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let _env = lock(&testkit::ENV);
+    let (w, files) = mine("login");
+    let bin = w._tmp.0.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let program = |name: &str, text: String| {
+        std::fs::write(bin.join(name), text).unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    program("only-here", "#!/bin/sh\nexit 0\n".into());
+    program("shell", format!("#!/bin/sh\necho __assieme_path__={}\n", bin.display()));
+    let was = std::env::var_os("SHELL");
+    // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("SHELL", bin.join("shell")) };
+    hook(&w, "pre-commit", "only-here && git diff --cached --name-only -- '*.py' | grep -q config.py");
+    let made = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT);
+    let path = crate::setup::person_path();
+    unsafe {
+        match was {
+            Some(s) => std::env::set_var("SHELL", s),
+            None => std::env::remove_var("SHELL"),
+        }
+    }
+    assert!(made.is_ok(), "{made:?}");
+    assert!(path.ends_with(&format!(":{}", bin.display())), "{path}");
+}
+
+#[test]
+fn clashes_name_the_lines_of_the_persons_version() {
+    let above = lines(60, &DEVS).replacen("5\n", "above\nabove\n5\n", 1);
+    let (w, mine, theirs) = both_versions("lines", Some(lines(60, &MINE)), &above);
+    assert_eq!(clashes(p(&w), &mine, &theirs).unwrap(), [Clash { file: "f".into(), lines: vec![(41, 48)] }]);
+    // the person's own setting for how git writes a conflict changes no number
+    sh(&w.project, &["config", "merge.conflictStyle", "diff3"]);
+    assert_eq!(clashes(p(&w), &mine, &theirs).unwrap()[0].lines, [(41, 48)]);
+    // one side deletes the file, the other edits it: a clash without lines
+    let (w, mine, theirs) = both_versions("gone", None, &lines(60, &DEVS));
+    assert_eq!(clashes(p(&w), &mine, &theirs).unwrap(), [Clash { file: "f".into(), lines: vec![] }]);
+    // the person deleted the lines the agent changed: there is no line of theirs to name
+    let cut = (1..=60).filter(|i| !(41..=48).contains(i)).map(|i| format!("{i}\n")).collect();
+    let (w, mine, theirs) = both_versions("cut", Some(cut), &lines(60, &DEVS));
+    assert_eq!(clashes(p(&w), &mine, &theirs).unwrap(), [Clash { file: "f".into(), lines: vec![] }]);
+    // other lines of the same file are no clash
+    let (w, mine, theirs) = both_versions("apart", Some(lines(60, &[(3, "mine")])), &lines(60, &DEVS));
+    assert_eq!(clashes(p(&w), &mine, &theirs).unwrap(), []);
+}
+
+#[test]
+fn a_snapshot_changes_no_file_index_or_branch_and_is_kept() {
+    let (w, files) = mine("snap");
+    sh(&w.project, &["add", "README"]);
+    let before = state(&w);
+    let made = snapshot(p(&w), "main", &files, "kept").unwrap();
+    keep(p(&w), &w.team, "dev", &made).unwrap();
+    assert_eq!(state(&w), before);
+    assert_eq!(sh(&w.project, &["show", &format!("{made}:config.py")]), "mine too");
+    assert_eq!(sh(&w.project, &["for-each-ref", "--format=%(objectname)", "refs/assieme/edits/snap/dev/"]), made);
+}
+
+/// git overwrites an ignored file without a word, also one that stands where a merge writes a folder, or in a folder
+/// where it writes a file.
+#[test]
+fn ignored_files_a_merge_would_write_over_are_edits() {
+    let (w, _) = mine("ignored");
+    sh(&w.project, &["checkout", "-q", "--", "."]);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\nbuild\ndist\nREADME\n").unwrap();
+    std::fs::write(w.project.join(".env"), "KEY=mine\n").unwrap();
+    std::fs::write(w.project.join("build"), "a file\n").unwrap();
+    std::fs::create_dir(w.project.join("dist")).unwrap();
+    std::fs::write(w.project.join("dist/a"), "a\n").unwrap();
+    let edits = |f: &[&str]| folder_edits(p(&w), &f.iter().map(|f| f.to_string()).collect::<Vec<_>>()).unwrap();
+    assert_eq!(edits(&[".env", "build/x", "dist", "README"]), [".env", "build", "dist/a"]);
+    assert_eq!(edits(&["Readme"]), Vec::<String>::new(), "another spelling of a tracked file on a Mac's disk");
+    assert_eq!(edits(&[]), Vec::<String>::new());
+}
+
+/// The person's unsaved edits in README and config.py, and `dev`'s work in new.py.
+fn mine_and_work(name: &str) -> (World, Vec<String>) {
+    let (w, files) = mine(name);
+    commit(&w.dev, "new.py", "dev\n");
+    (w, files)
+}
+
+fn now(w: &World) -> (String, String, String) {
+    (w.main(), sh(&w.project, &["status", "--porcelain", "--untracked-files=all"]), read(w, "README"))
+}
+
+#[test]
+fn a_merge_commits_the_listed_edits_and_one_undo_reverses_both() {
+    let (w, files) = mine_and_work("both");
+    let before = now(&w);
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "clashes": []}));
+    let done = w.merge_with(&files).unwrap();
+    assert_eq!(done["committed"], json!(["README", "config.py"]));
+    let log = sh(&w.project, &["log", "--first-parent", "--format=%s", "-2"]);
+    assert_eq!(log, format!("Merge dev's work (assieme/{}/dev)\nEdits to README and config.py", w.team));
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
+    let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+    assert!(logged.contains("Your edits in README and config.py were committed first."), "{logged}");
+    w.review.undone(done["undo"].as_str().unwrap()).unwrap();
+    assert_eq!(now(&w), before);
+}
+
+#[test]
+fn edits_the_sheet_did_not_list_are_never_committed() {
+    let (w, files) = mine_and_work("list");
+    std::fs::write(w.project.join("later.py"), "typed after the sheet opened\n").unwrap();
+    sh(&w.project, &["add", "later.py"]);
+    let before = state(&w);
+    assert!(w.merge_with(&files).unwrap_err().message.starts_with("Your edits changed since."));
+    assert_eq!(state(&w), before);
+}
+
+/// dev's work and the person's unsaved edits both change lines 41 to 48 of retry.py.
+fn same_lines_world(name: &str) -> (World, Vec<String>) {
+    let w = numbered(name, "retry.py");
+    commit(&w.dev, "retry.py", &lines(60, &DEVS));
+    std::fs::write(w.project.join("retry.py"), lines(60, &MINE[..8])).unwrap();
+    (w, vec!["retry.py".into()])
+}
+
+#[test]
+fn the_same_lines_are_named_and_neither_step_runs() {
+    let (w, files) = same_lines_world("same");
+    let before = state(&w);
+    let clash = json!([{"file": "retry.py", "lines": [[41, 48]]}]);
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["clashes"], clash);
+    let e = w.merge_with(&files).unwrap_err();
+    assert_eq!(e.message, "Your uncommitted edits and dev's work change the same lines in retry.py.");
+    assert_eq!(state(&w), before);
+}
+
+#[test]
+fn a_staged_version_that_differs_stops_the_merge() {
+    let (w, files) = mine_and_work("staged");
+    sh(&w.project, &["add", "README"]);
+    std::fs::write(w.project.join("README"), "mine, later\n").unwrap();
+    let before = state(&w);
+    let says = "`README` has a staged version that differs from the file. Commit or unstage it, then merge again.";
+    assert_eq!(w.merge_with(&files).unwrap_err().message, says);
+    assert_eq!(state(&w), before);
+}
+
+#[test]
+fn an_ignored_file_the_merge_would_write_is_an_edit() {
+    let w = world("env", false);
+    std::fs::write(w.dev.join(".env"), "KEY=dev\n").unwrap();
+    sh(&w.dev, &["add", "-f", ".env"]);
+    sh(&w.dev, &["commit", "-q", "-m", "env"]);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\n").unwrap();
+    std::fs::write(w.project.join(".env"), "KEY=mine\n").unwrap();
+    let watched = w.review.folder_edits(&w.team, "dev").unwrap();
+    assert_eq!(watched, json!({"files": [".env"], "clashes": [{"file": ".env", "lines": [[1, 1]]}]}));
+    let before = state(&w);
+    w.merge().unwrap_err();
+    let e = w.merge_with(&[".env".into()]).unwrap_err();
+    assert_eq!(e.message, "Your uncommitted edits and dev's work change the same lines in .env.");
+    assert_eq!((state(&w), read(&w, ".env")), (before, "KEY=mine\n".into()));
+    assert_eq!(sh(&w.project, &["for-each-ref", "refs/assieme/edits"]), "", "nor in a copy git keeps");
+}
+
+#[test]
+fn a_merge_stopped_after_the_commit_makes_the_edits_uncommitted_again() {
+    let (w, files) = mine_and_work("stopped");
+    commit(&w.project, "other.py", "x\n");
+    hook(&w, "pre-merge-commit", "exit 1");
+    let before = state(&w);
+    assert!(w.merge_with(&files).unwrap_err().message.starts_with("Couldn't merge"));
+    assert_eq!(state(&w), before);
+    let kept = sh(&w.project, &["for-each-ref", "--format=%(objectname)", "refs/assieme/edits/stopped/dev/"]);
+    assert_eq!(sh(&w.project, &["show", &format!("{kept}:README")]), "mine", "a copy from before is kept");
+
+    // a check that changes a file the sheet did not list: the merge would go over it
+    std::fs::remove_file(w.project.join(".git/hooks/pre-merge-commit")).unwrap();
+    hook(&w, "pre-commit", "echo formatted > other.py");
+    assert_eq!(w.merge_with(&files).unwrap_err().message, "Your edits changed since.");
+    let edits = "M README\n M config.py\n M other.py";
+    assert_eq!((w.main(), sh(&w.project, &["status", "--porcelain"])), (before.3, edits.into()));
+}
+
+#[test]
+fn a_failed_check_refuses_the_merge_with_its_words() {
+    let (w, files) = mine_and_work("check");
+    hook(&w, "pre-commit", "echo 'retry.py:3 unused import'; exit 1");
+    let before = state(&w);
+    let e = w.merge_with(&files).unwrap_err();
+    assert_eq!(
+        (e.message.as_str(), e.detail.as_str()),
+        ("Your edits could not be committed.", "retry.py:3 unused import")
+    );
+    assert_eq!(state(&w), before);
+    hook(&w, "pre-commit", "echo formatted > README; exit 1");
+    let e = w.merge_with(&files).unwrap_err();
+    assert_eq!(e.message, "Your edits could not be committed. Changed: README.");
+    assert_eq!((w.main(), read(&w, "README")), (before.3, "formatted\n".into()));
+    std::fs::remove_file(w.project.join(".git/hooks/pre-commit")).unwrap();
+    std::fs::write(w.project.join(".git/index.lock"), "").unwrap();
+    assert_eq!(w.merge_with(&files).unwrap_err().message, "Git could not commit your edits.");
+}
+
+#[test]
+fn a_persons_own_merge_under_way_is_never_committed_into() {
+    let (w, files) = mine_and_work("own-merge");
+    for marker in ["MERGE_HEAD", "CHERRY_PICK_HEAD"] {
+        std::fs::write(w.project.join(".git").join(marker), w.main()).unwrap();
+        let before = state(&w);
+        let e = w.merge_with(&files).unwrap_err();
+        assert!(e.message.contains("in the middle of a merge"), "{marker}: {}", e.message);
+        assert_eq!(state(&w), before, "{marker}");
+        std::fs::remove_file(w.project.join(".git").join(marker)).unwrap();
+    }
+}
+
+#[test]
+fn saved_edits_and_later_ones_go_in_together() {
+    let w = saved_world("together");
+    std::fs::write(w.project.join("a.py"), "later\n").unwrap();
+    sh(&w.project, &["add", "-N", "a.py"]);
+    let before = (state(&w).0, w.main());
+    let files = vec!["a.py".to_string()];
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "clashes": []}));
+    let done = w.merge_with(&files).unwrap();
+    assert_eq!((done["committed"].clone(), sh(&w.project, &["status", "--porcelain"])), (json!(files), "".into()));
+    assert_eq!((read(&w, "README"), read(&w, "a.py")), ("mine, then dev\n".into(), "later\n".into()));
+    w.review.undone(done["undo"].as_str().unwrap()).unwrap();
+    assert_eq!((state(&w).0, w.main()), before);
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "M README\n D gone\n?? a.py\n?? new");
+}
+
+/// dev changed lines 41 to 48 of `f` and its work is merged; the merge's undo id.
+fn merged_f(name: &str) -> (World, String) {
+    let w = numbered(name, "f");
+    commit(&w.dev, "f", &lines(60, &DEVS));
+    let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+    (w, id)
+}
+
+fn edit_line(w: &World, file: &str, n: usize, text: &str) {
+    let old = read(w, file);
+    let new = old.lines().enumerate().map(|(i, l)| if i + 1 == n { text } else { l }.to_string() + "\n");
+    std::fs::write(w.project.join(file), new.collect::<String>()).unwrap();
+}
+
+fn line(w: &World, file: &str, n: usize) -> String {
+    read(w, file).lines().nth(n - 1).unwrap().to_string()
+}
+
+#[test]
+fn undo_keeps_edits_made_after_the_merge() {
+    let (w, id) = merged_f("newer");
+    let old = sh(&w.project, &["rev-parse", "main^"]);
+    edit_line(&w, "f", 3, "mine, after the merge");
+    std::fs::write(w.project.join("made"), "staged, new\n").unwrap();
+    sh(&w.project, &["add", "made"]);
+    let out = w.review.undone(&id).unwrap().0;
+    assert_eq!(out["kept"], json!(["f", "made"]));
+    assert_eq!((line(&w, "f", 3), line(&w, "f", 41)), ("mine, after the merge".into(), "41".into()));
+    assert_eq!((w.main(), sh(&w.project, &["status", "--porcelain"])), (old, "M f\n?? made".into()));
+    assert!(w.branch_exists());
+    let kept = sh(&w.project, &["for-each-ref", "--format=%(objectname)", "refs/assieme/edits/newer/dev/"]);
+    assert!(sh(&w.project, &["show", &format!("{kept}:f")]).contains("mine, after the merge"), "a copy is kept");
+}
+
+#[test]
+fn undo_over_the_same_lines_changes_no_file_and_names_them() {
+    let (w, id) = merged_f("same-lines");
+    edit_line(&w, "f", 43, "mine, on dev's line");
+    let before = state(&w);
+    let out = w.review.undone(&id).unwrap().0;
+    assert_eq!(out["clashes"][0]["file"], "f");
+    assert_eq!(state(&w), before);
+    assert!(!w.branch_exists());
+    edit_line(&w, "f", 43, "dev 43"); // taken back: the undo is still there
+    assert_eq!(w.review.undone(&id).unwrap().0["clashes"], Value::Null);
+}
+
+#[test]
+fn undo_refuses_a_file_with_two_versions() {
+    let (w, id) = merged_f("undo-two");
+    edit_line(&w, "f", 3, "staged");
+    sh(&w.project, &["add", "f"]);
+    edit_line(&w, "f", 3, "and edited again");
+    let before = state(&w);
+    let says = "`f` has a staged version that differs from the file. Commit or unstage it, then undo again.";
+    assert_eq!(w.review.undone(&id).unwrap_err().message, says);
+    assert_eq!(state(&w), before);
+}
+
+/// `git update-index --skip-worktree` and `--assume-unchanged` hide a file's local edits from git.
+#[test]
+fn hidden_files_stay_hidden() {
+    let w = numbered("hidden", "f");
+    for f in ["é skipped", "assumed"] {
+        commit(&w.project, f, "theirs\n");
+    }
+    sh(&w.dev, &["merge", "-q", "main"]);
+    commit(&w.dev, "f", &lines(60, &DEVS));
+    let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+    for (f, hide) in [("é skipped", "--skip-worktree"), ("assumed", "--assume-unchanged")] {
+        std::fs::write(w.project.join(f), "mine, hidden\n").unwrap();
+        sh(&w.project, &["update-index", hide, f]);
+    }
+    let marks = || sh(&w.project, &["-c", "core.quotepath=off", "ls-files", "-v"]);
+    assert!(marks().contains("S é skipped") && marks().contains("h assumed"), "{}", marks());
+    edit_line(&w, "f", 3, "mine, after the merge");
+    assert_eq!(w.review.undone(&id).unwrap().0["kept"], json!(["f"]));
+    assert!(marks().contains("S é skipped") && marks().contains("h assumed"), "{}", marks());
+    assert_eq!((read(&w, "é skipped"), read(&w, "assumed")), ("mine, hidden\n".into(), "mine, hidden\n".into()));
+}
+
+#[test]
+fn an_undo_stopped_half_way_finishes_when_asked_again() {
+    let (w, id) = merged_f("half");
+    edit_line(&w, "f", 3, "mine, after the merge");
+    let (new, old) = (w.main(), sh(&w.project, &["rev-parse", "main^"]));
+    let stop = || Err("stopped".to_string());
+    assert_eq!(carry(p(&w), &new, &old, "refs/assieme/edits/half/dev/1", &stop).unwrap_err(), "stopped");
+    assert_eq!((w.main(), line(&w, "f", 41)), (new, "41".into()), "the files are ready, main is not");
+    w.review.undone(&id).unwrap();
+    assert_eq!((line(&w, "f", 3), line(&w, "f", 41)), ("mine, after the merge".into(), "41".into()));
+    assert_eq!((w.main(), sh(&w.project, &["status", "--porcelain"])), (old, "M f".into()));
+}
+
+#[test]
+fn undo_after_committed_edits_keeps_newer_ones_too() {
+    for staged in [false, true] {
+        let (w, files) = mine_and_work(&format!("newer-too-{staged}"));
+        let old = w.main();
+        let id = w.merge_with(&files).unwrap()["undo"].as_str().unwrap().to_string();
+        std::fs::write(w.project.join("README"), "mine, and more\n").unwrap();
+        if staged {
+            sh(&w.project, &["add", "README"]);
+        }
+        w.review.undone(&id).unwrap();
+        assert_eq!((w.main(), sh(&w.project, &["status", "--porcelain"])), (old, "M README\n M config.py".into()));
+        assert_eq!((read(&w, "README"), read(&w, "config.py")), ("mine, and more\n".into(), "mine too\n".into()));
+    }
+}
+
+#[test]
+fn an_untracked_file_in_the_way_stops_undo() {
+    let w = world("in-the-way", false);
+    commit(&w.project, "gone", "old\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    sh(&w.dev, &["rm", "-q", "gone"]);
+    sh(&w.dev, &["commit", "-q", "-m", "rm"]);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\ngone\n").unwrap();
+    let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+    std::fs::write(w.project.join("gone"), "mine, ignored\n").unwrap();
+    let before = state(&w);
+    let says = "`gone` in your project folder is in the way. Move it, then undo again.";
+    assert_eq!(w.review.undone(&id).unwrap_err().message, says);
+    assert_eq!(state(&w), before);
+}
+
+/// Carrying the edits over ends with a reset, which would forget a merge of the person's own.
+#[test]
+fn undo_waits_for_a_merge_of_the_persons_own() {
+    let (w, id) = merged_f("undo-merge");
+    edit_line(&w, "f", 3, "mine");
+    std::fs::write(w.project.join(".git/MERGE_HEAD"), w.main()).unwrap();
+    let before = state(&w);
+    let e = w.review.undone(&id).unwrap_err();
+    assert_eq!(e.message, "Your main checkout is in the middle of a merge or rebase. Finish it, then undo again.");
+    assert_eq!(state(&w), before);
+    assert!(w.project.join(".git/MERGE_HEAD").exists());
+}
+
+/// Undo in Activity: over the same lines it is not done, says so, and the board and the log stay as they are.
+#[test]
+fn an_undo_from_activity_passes_on_what_it_kept_and_what_clashed() {
+    let _env = lock(&testkit::ENV);
+    let w = numbered("from-activity", "g");
+    commit(&w.dev, "g", &lines(60, &DEVS));
+    // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    let card = tasks::add(&w.team, "Fix g", Some("dev"), "you", None).unwrap()["id"].as_str().unwrap().to_string();
+    tasks::r#move(&w.team, &card, "doing", None, false, None).unwrap();
+    let status = || {
+        let board = tasks::board(&w.team);
+        board["cards"].as_array().unwrap().iter().find(|c| c["id"] == *card).unwrap()["status"].clone()
+    };
+    let key = (w.project.display().to_string(), w.tip());
+    lock(&w.review.state).tests.insert(key, json!({"state": "good"}));
+    let id = w.review.merge(&w.team, "dev", &w.tip(), false, &[]).unwrap()["undo"].as_str().unwrap().to_string();
+    let mut again = Review::new(w.review.rt.clone(), w.review.teams.clone());
+    again.log = w.review.log.clone();
+    crate::activity::register_merge(Arc::new(again));
+    let undo = || crate::activity::undo(&id, &w.review.rt, w.review.log.as_deref(), None);
+    let rows = || std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+
+    edit_line(&w, "g", 43, "mine, on dev's line");
+    let before = rows();
+    let clashes = json!([{"file": "g", "lines": [[41, 48]]}]);
+    let says = "Not undone: your edits change the same lines in g.";
+    assert_eq!(undo(), json!({"ok": false, "detail": says, "clashes": clashes}));
+    assert_eq!((rows(), status()), (before, json!("done")));
+
+    edit_line(&w, "g", 43, "dev 43");
+    edit_line(&w, "g", 3, "mine");
+    assert_eq!(undo(), json!({"ok": true, "detail": "", "kept": ["g"]}));
+    assert_eq!(status(), "doing");
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
+#[test]
+fn show_line_opens_only_a_tracked_file_of_the_project() {
+    let _env = lock(&testkit::ENV);
+    let (w, _) = mine("show");
+    std::fs::write(w.project.join("loose"), "x").unwrap();
+    let (bin, said) = (w._tmp.0.join("bin"), w._tmp.0.join("said"));
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::write(bin.join("cursor"), format!("#!/bin/sh\necho \"$@\" > '{}'\n", said.display())).unwrap();
+    std::fs::set_permissions(bin.join("cursor"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let was = std::env::var("PATH").unwrap();
+    // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("PATH", format!("{}:{was}", bin.display())) };
+    let show = |path: &str| w.review.show_line(&w.team, path, 41);
+    let shown = show("config.py");
+    for path in ["loose", "missing", "", ".", "../secret", "/etc/hosts", "*.py"] {
+        assert_eq!(show(path).unwrap_err().message, "That file isn't in this project.", "{path}");
+    }
+    // a project below the root of its repository: the review's paths start at that root
+    std::fs::create_dir(w.project.join("app")).unwrap();
+    let file = w.review.teams.join(&w.team).join("team.toml");
+    std::fs::write(file, format!("project = {:?}\n", w.project.join("app").display())).unwrap();
+    let below = show("config.py");
+    unsafe { std::env::set_var("PATH", was) };
+    assert_eq!((shown.unwrap(), below.unwrap()), (json!({"ok": true}), json!({"ok": true})));
+    let opened = format!("--goto {}/config.py:41", sh(&w.project, &["rev-parse", "--show-toplevel"]));
+    assert_eq!(std::fs::read_to_string(said).unwrap().trim(), opened);
+}
+
+/// As the agent: resolve the file, add it, and end the merge Assieme started.
+fn settle(dev: &Path, file: &str, text: &str) {
+    std::fs::write(dev.join(file), text).unwrap();
+    sh(dev, &["add", file]);
+    sh(dev, &["commit", "-q", "--no-edit"]);
+}
+
+#[test]
+fn an_agent_fits_its_work_around_the_persons_edits() {
+    let (w, _) = same_lines_world("mine");
+    let before = state(&w);
+    let asked = w.review.start_resolving(&w.team, "dev", true).unwrap();
+    let says = "Your work and the person's own uncommitted edits change the same lines in retry.py. Assieme has started \
+                merging their version into your copy, so git status lists the files to resolve. Keep their edits and fit \
+                your work around them, remove the conflict markers, and run the tests. Then git add those files and run \
+                git commit --no-edit. Don't run git merge: it is blocked for you.";
+    assert_eq!(asked.text, says);
+    assert_eq!(state(&w), before, "the person's folder is only read");
+    assert!(std::fs::read_to_string(w.dev.join("retry.py")).unwrap().contains("<<<<<<<"));
+    settle(&w.dev, "retry.py", "mine and dev's\n");
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["files"], json!([]), "no sheet the second time");
+    let done = w.merge().unwrap();
+    assert_eq!(read(&w, "retry.py"), "mine and dev's\n");
+    w.review.undone(done["undo"].as_str().unwrap()).unwrap();
+    assert_eq!(state(&w), before);
+}
+
+#[test]
+fn edits_made_after_asking_are_committed_like_any_other() {
+    let (w, files) = same_lines_world("after-asking");
+    w.review.start_resolving(&w.team, "dev", true).unwrap();
+    let resolved: Vec<_> = MINE[..8].iter().map(|(at, _)| (*at, "both")).collect();
+    settle(&w.dev, "retry.py", &lines(60, &resolved));
+    edit_line(&w, "retry.py", 3, "mine, later");
+    let before = now(&w);
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "clashes": []}));
+    let done = w.merge_with(&files).unwrap();
+    let want = [&resolved[..], &[(3, "mine, later")]].concat();
+    assert_eq!(read(&w, "retry.py"), lines(60, &want));
+    w.review.undone(done["undo"].as_str().unwrap()).unwrap();
+    assert_eq!(now(&w), before);
+}
+
+/// The team started from a line the person had saved, and dev changed that line: no clash. A line both changed since is.
+#[test]
+fn a_team_that_started_from_saved_edits_has_no_false_conflict() {
+    let w = numbered("no-false", "f");
+    std::fs::write(w.project.join("new"), "saved too\n").unwrap();
+    edit_line(&w, "f", 10, "saved");
+    crate::setup::folder_save(p(&w)).unwrap();
+    sh(&w.dev, &["reset", "-q", "--hard", "assieme/start"]);
+    commit(&w.dev, "f", &lines(60, &[(10, "saved, then dev")]));
+    edit_line(&w, "f", 30, "mine, since");
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["clashes"], json!([]));
+    let e = w.review.start_resolving(&w.team, "dev", true).unwrap_err();
+    assert_eq!(e.message, "dev's work no longer conflicts with your edits.");
+
+    commit(&w.dev, "f", &lines(60, &[(10, "saved, then dev"), (50, "dev")]));
+    edit_line(&w, "f", 50, "mine");
+    let before = state(&w);
+    w.review.start_resolving(&w.team, "dev", true).unwrap();
+    let merging = std::fs::read_to_string(w.dev.join("f")).unwrap();
+    assert_eq!(merging.matches("<<<<<<<").count(), 1, "{merging}");
+    assert!(merging.contains("saved, then dev\n") && merging.contains("mine, since\n"));
+    let both = lines(60, &[(10, "saved, then dev"), (30, "mine, since"), (50, "both")]);
+    settle(&w.dev, "f", &both);
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["files"], json!([]), "also not for the file saved first");
+    let done = w.merge().unwrap();
+    assert_eq!((read(&w, "f"), read(&w, "new")), (both, "saved too\n".into()));
+    w.review.undone(done["undo"].as_str().unwrap()).unwrap();
+    assert_eq!(state(&w), before);
+}
+
+#[test]
+fn a_staged_version_that_differs_is_not_sent_to_an_agent() {
+    let (w, _) = same_lines_world("ask-staged");
+    sh(&w.project, &["add", "retry.py"]);
+    edit_line(&w, "retry.py", 3, "and edited again");
+    let e = w.review.start_resolving(&w.team, "dev", true).unwrap_err();
+    assert!(e.message.starts_with("`retry.py` has a staged version that differs"), "{}", e.message);
+    assert_eq!(sh(&w.dev, &["status", "--porcelain"]), "");
+}
+
+fn got(w: &World) -> Value {
+    w.review.get(&w.team, "dev", false, false).unwrap()
+}
+
+/// dev's copy in the middle of a merge of main, with conflict markers in README.
+fn conflicted_copy(name: &str, state: Option<&str>) -> World {
+    let w = world_as(name, state);
+    commit(&w.dev, "README", "dev\n");
+    commit(&w.project, "README", "main\n");
+    let merge = Command::new("git").arg("-C").arg(&w.dev).args(["merge", "-q", "main"]).output().unwrap();
+    assert!(!merge.status.success());
+    w
+}
+
+#[test]
+fn a_stopped_agents_unsaved_edits_are_committed_for_review() {
+    let w = world("left", false);
+    commit(&w.dev, "a", "a\n");
+    assert_eq!(got(&w)["unsaved"], Value::Null);
+    std::fs::write(w.dev.join("a"), "a, changed\n").unwrap();
+    std::fs::write(w.dev.join("new"), "new\n").unwrap();
+    assert_eq!(got(&w)["unsaved"], "commit");
+    let said = check_of(&w, "uncommitted").unwrap();
+    assert_eq!((&said["state"], &said["text"]), (&json!("bad"), &json!("dev has uncommitted edits in its copy")));
+
+    // a hook that stops the commit leaves the copy as it was
+    hook(&w, "prepare-commit-msg", "exit 1");
+    let (tip, before) = (w.tip(), (folder_bytes(&w.dev), sh(&w.dev, &["status", "--porcelain"])));
+    assert!(w.review.commit_unsaved(&w.team, "dev", &tip).is_err());
+    assert_eq!((w.tip(), (folder_bytes(&w.dev), sh(&w.dev, &["status", "--porcelain"]))), (tip, before));
+    std::fs::remove_file(w.project.join(".git/hooks/prepare-commit-msg")).unwrap();
+    assert!(w.review.commit_unsaved(&w.team, "dev", &w.main()).is_err(), "only on the commit the person saw");
+
+    hook(&w, "pre-commit", "exit 1"); // not asked: the work still goes through the tests and the review
+    let tip = w.review.commit_unsaved(&w.team, "dev", &w.tip()).unwrap()["tip"].clone();
+    assert_eq!((json!(w.tip()), got(&w)["unsaved"].clone()), (tip, Value::Null));
+    let made = sh(&w.dev, &["show", "--format=%s", "--name-only", "HEAD"]);
+    assert_eq!(made, "Uncommitted edits, committed by Assieme\n\na\nnew");
+    assert_eq!(sh(&w.dev, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn an_unfinished_merge_in_its_copy_is_never_committed() {
+    for state in [None, Some("idle")] {
+        let w = conflicted_copy(&format!("half-{}", state.unwrap_or("stopped")), state);
+        let before = folder_bytes(&w.dev);
+        assert_eq!(got(&w)["unsaved"], "finish", "{state:?}");
+        assert!(w.review.commit_unsaved(&w.team, "dev", &w.tip()).is_err());
+        assert_eq!(folder_bytes(&w.dev), before);
+        assert!(!sh(&w.dev, &["ls-files", "-u"]).is_empty(), "still unresolved");
+    }
+}
+
+/// `git stash pop` leaves conflict markers and no MERGE_HEAD.
+#[test]
+fn conflict_markers_of_a_stash_are_never_committed() {
+    let w = world("popped", false);
+    commit(&w.dev, "a", "a\n");
+    std::fs::write(w.dev.join("a"), "stashed\n").unwrap();
+    sh(&w.dev, &["stash", "-q"]);
+    commit(&w.dev, "a", "committed\n");
+    let pop = Command::new("git").arg("-C").arg(&w.dev).args(["stash", "pop", "-q"]).output().unwrap();
+    assert!(!pop.status.success());
+    assert_eq!(got(&w)["unsaved"], "finish");
+    let tip = w.tip();
+    assert!(w.review.commit_unsaved(&w.team, "dev", &tip).is_err());
+    assert_eq!(w.tip(), tip);
+}
+
+/// git would commit only a link to it, and the merge then removes the copy with its files.
+#[test]
+fn a_repository_inside_the_copy_is_never_committed_as_a_link() {
+    let w = world("inner", false);
+    commit(&w.dev, "a", "a\n");
+    let inner = w.dev.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    sh(&inner, &["init", "-q"]);
+    sh(&inner, &["config", "user.name", "t"]);
+    sh(&inner, &["config", "user.email", "t@t"]);
+    commit(&inner, "kept", "kept\n");
+    let (tip, before) = (w.tip(), sh(&w.dev, &["status", "--porcelain"]));
+    let e = w.review.commit_unsaved(&w.team, "dev", &tip).unwrap_err();
+    assert_eq!(e.detail, "inner is a git repository of its own.");
+    assert_eq!((w.tip(), sh(&w.dev, &["status", "--porcelain"])), (tip, before));
+}
+
+#[test]
+fn an_agent_at_work_on_a_merge_is_resolving_it() {
+    let w = conflicted_copy("resolving", Some("working"));
+    assert_eq!(got(&w)["unsaved"], "resolving");
+    assert_eq!(check_of(&w, "uncommitted").unwrap()["state"], "bad", "Merge stays off");
+}
+
+#[test]
+fn a_copy_on_another_branch_is_never_committed_to() {
+    let w = world("elsewhere", false);
+    commit(&w.dev, "a", "a\n");
+    let tip = w.tip();
+    for (to, says) in [(vec!["-b", "fix-login"], "on `fix-login`"), (vec!["--detach"], "on no branch")] {
+        sh(&w.dev, &[&["checkout", "-q"], &to[..]].concat());
+        std::fs::write(w.dev.join("a"), "a, changed\n").unwrap();
+        assert_eq!(got(&w)["unsaved"], Value::Null);
+        assert_eq!(check_of(&w, "uncommitted").unwrap()["state"], "bad");
+        let e = w.review.commit_unsaved(&w.team, "dev", &tip).unwrap_err();
+        let says = format!("`dev`'s copy is {says}, so its edits can't be committed for this work.");
+        assert_eq!(e.message, says);
+        assert_eq!((w.tip(), sh(&w.project, &["rev-parse", "fix-login"])), (tip.clone(), tip.clone()));
+    }
+}
+
+#[test]
+fn a_silent_runtime_never_means_a_stopped_agent() {
+    let w = world_core_down("silent");
+    commit(&w.dev, "a", "a\n");
+    std::fs::write(w.dev.join("a"), "a, changed\n").unwrap();
+    assert_eq!(got(&w)["unsaved"], Value::Null);
+    let tip = w.tip();
+    assert!(w.review.commit_unsaved(&w.team, "dev", &tip).is_err());
+    assert_eq!((w.tip(), sh(&w.dev, &["status", "--porcelain"])), (tip, "M a".into()));
+}
+
+#[test]
+fn a_running_or_a_container_agent_is_asked_to_commit() {
+    let _env = lock(&testkit::ENV);
+    let w = world("asked", true);
+    commit(&w.dev, "a", "a\n");
+    std::fs::write(w.dev.join("a"), "a, changed\n").unwrap();
+    assert_eq!(got(&w)["unsaved"], "ask");
+    let e = w.review.commit_unsaved(&w.team, "dev", &w.tip()).unwrap_err();
+    assert_eq!(e.message, "dev is running. Ask it to commit them.");
+
+    let (w, clone, _, _) = container_world("asked-box");
+    std::fs::write(format!("{clone}/late.txt"), "changed\n").unwrap();
+    let unsaved = || w.review.get(&w.team, "box", false, false).unwrap()["unsaved"].clone();
+    assert_eq!(unsaved(), "ask");
+    let tip = sh(&w.project, &["rev-parse", &format!("assieme/{}/box", w.team)]);
+    let e = w.review.commit_unsaved(&w.team, "box", &tip).unwrap_err();
+    assert_eq!(e.message, "box works in a container. Ask it to commit them.");
+    assert_eq!(sh(Path::new(&clone), &["status", "--porcelain"]), "M late.txt");
+    std::fs::write(format!("{clone}/.git/MERGE_HEAD"), &tip).unwrap();
+    assert_eq!(unsaved(), "finish");
+}
+
+#[test]
+fn conflicts_name_every_file() {
+    let w = world("all-conflicts", false);
+    commit(&w.dev, "z.py", "first\n");
+    assert_eq!(got(&w)["conflicts"], json!([]));
+    let files = ["README", "a.py", "b.py", "z.py", "é.py"];
+    for f in files {
+        commit(&w.dev, f, "dev\n");
+        commit(&w.project, f, "main\n");
+    }
+    assert_eq!(got(&w)["conflicts"], json!(files));
+    assert_eq!(check_of(&w, "conflicts").unwrap()["text"], "Conflicts with main in README, a.py, b.py and 2 more");
+}
+
+#[test]
+fn a_failing_run_names_its_first_test() {
+    let long = "a line of the failure\n".repeat(20);
+    let pytest = format!(
+        "tests/test_retry.py .F [100%]\n=== FAILURES ===\n___ test_backoff_timing ___\ntests/test_retry.py:33: Failed\n{long}\
+         === short test summary info ===\nFAILED tests/test_retry.py::test_backoff_timing - Failed: DID NOT RAISE\n\
+         FAILED tests/test_retry.py::test_second - assert 1 == 2\n{long}=== 2 failed, 3 passed in 0.12s ===\n"
+    );
+    let cargo = format!(
+        "running 3 tests\ntest net::error::is_read ... ok\ntest retry::tests::waits_longer ... FAILED\n\
+         test retry::tests::second ... FAILED\n\nfailures:\n{long}\
+         test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out\n"
+    );
+    let vitest = format!(
+        " ❯ src/retry.test.ts (3 tests | 1 failed) 12ms\n   × waits longer 5ms\n{long}\
+         ⎯⎯⎯ Failed Tests 1 ⎯⎯⎯\n\n FAIL  src/retry.test.ts > retry > waits longer\n{long}\
+         \n Test Files  1 failed (1)\n      Tests  1 failed | 2 passed (3)\n"
+    );
+    for (cmd, out, name, text) in [
+        ("pytest", pytest, "test_backoff_timing", "2 of 5 tests fail"),
+        ("cargo", cargo, "waits_longer", "2 of 3 tests fail"),
+        ("vitest", vitest, "retry > waits longer", "1 of 3 tests fail"),
+    ] {
+        let got = test_result(&[cmd.to_string(), "test".to_string()], 1, &out);
+        assert_eq!((&got["named"], &got["text"]), (&json!(name), &json!(text)), "{got}");
+        let in_folder = combine(vec![(PathBuf::from("app"), got)], &[]);
+        assert_eq!(in_folder["named"], name);
+    }
+    // jest names the test without its file: the file is still said
+    let jest = " FAIL  src/retry.test.ts\n  ✕ waits longer (5 ms)\nTests:       1 failed, 2 passed, 3 total\n";
+    assert_eq!(test_result(&["jest".to_string()], 1, jest)["named"], "src/retry.test.ts");
+    let none = test_result(&["cargo".to_string()], 1, "test result: FAILED. 1 passed; 2 failed; 0 ignored\n");
+    assert_eq!((&none["text"], &none["named"]), (&json!("2 of 3 tests fail"), &Value::Null));
+}
+
+#[test]
+fn only_test_files_say_so() {
+    let w = world("test-files", false);
+    assert!(check_of(&w, "own-files").is_none(), "no work, no row");
+    std::fs::create_dir(w.dev.join("tests")).unwrap();
+    commit(&w.dev, "tests/test_retry.py", "x\n");
+    let row = check_of(&w, "own-files").unwrap();
+    assert_eq!((&row["state"], &row["text"]), (&json!("ok"), &json!("Changes test files only")));
+    commit(&w.dev, "retry.py", "x\n");
+    assert!(check_of(&w, "own-files").is_none());
+}
+
+// Found by the review of the whole branch, 24 December.
+
+/// `n` calls of a git filter work, then it fails, as one whose server or disk is gone.
+fn failing_filter(w: &World, works: usize) {
+    let count = w._tmp.0.join("smudged");
+    let script = w._tmp.0.join("smudge.sh");
+    let text =
+        format!("#!/bin/sh\necho x >> '{0}'\n[ $(wc -l < '{0}') -le {works} ] || exit 1\ncat\n", count.display());
+    std::fs::write(&script, text).unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::write(w.project.join(".git/info/attributes"), "*.big filter=big\n").unwrap();
+    sh(&w.project, &["config", "filter.big.clean", "cat"]);
+    sh(&w.project, &["config", "filter.big.smudge", script.to_str().unwrap()]);
+    sh(&w.project, &["config", "filter.big.required", "true"]);
+}
+
+/// dev's merged work changed line 41 of three files, and the person has since changed line 3 of two of them.
+fn three_merged(name: &str) -> (World, String) {
+    let w = numbered(name, "a.txt");
+    for f in ["b.big", "c.txt"] {
+        commit(&w.project, f, &lines(60, &[]));
+    }
+    sh(&w.dev, &["merge", "-q", "main"]);
+    for f in ["a.txt", "b.big", "c.txt"] {
+        commit(&w.dev, f, &lines(60, &DEVS));
+    }
+    let id = w.merge().unwrap()["undo"].as_str().unwrap().to_string();
+    (w, id)
+}
+
+#[test]
+fn an_undo_git_cannot_write_changes_no_file() {
+    for edited in [vec![], vec!["c.txt"], vec!["b.big", "c.txt"]] {
+        let (w, id) = three_merged(&format!("no-write-{}", edited.len()));
+        for f in &edited {
+            edit_line(&w, f, 3, "mine");
+        }
+        failing_filter(&w, 0);
+        let before = state(&w);
+        assert!(w.review.undone(&id).unwrap_err().message.contains("could not be undone"), "{edited:?}");
+        assert_eq!(state(&w), before, "{edited:?}");
+    }
+}
+
+/// It fails only once the files are being written: the index is put back, and the message says where the edits are.
+#[test]
+fn an_undo_that_fails_while_writing_says_where_the_edits_are() {
+    let (w, id) = three_merged("half-written");
+    edit_line(&w, "b.big", 3, "mine");
+    failing_filter(&w, 2); // once for each look ahead
+    let (main, index) = (w.main(), sh(&w.project, &["ls-files", "-s"]));
+    let e = w.review.undone(&id).unwrap_err();
+    assert_eq!((w.main(), sh(&w.project, &["ls-files", "-s"])), (main, index));
+    let kept = sh(&w.project, &["for-each-ref", "--format=%(refname)", "refs/assieme/edits/"]);
+    assert!(!kept.is_empty() && e.detail.contains(&kept), "{e:?}");
+    assert!(sh(&w.project, &["show", &format!("{kept}:b.big")]).contains("mine"));
+}
+
+#[test]
+fn a_merge_git_cannot_write_changes_no_file() {
+    let (w, files) = mine_and_work("merge-no-write");
+    commit(&w.dev, "x.big", "dev\n");
+    failing_filter(&w, 0);
+    let before = state(&w);
+    assert!(w.merge_with(&files).is_err());
+    assert_eq!(state(&w), before);
+}
+
+/// Once the branch has moved, a lock held by an editor's git or a stop of Assieme no longer ends the undo.
+#[test]
+fn an_undo_whose_branch_has_moved_is_finished() {
+    let (w, id) = merged_f("locked");
+    edit_line(&w, "f", 3, "mine");
+    let (new, old) = (w.main(), sh(&w.project, &["rev-parse", "main^"]));
+    let index_lock = w.project.join(".git/index.lock");
+    let point = || {
+        sh(&w.project, &["update-ref", "refs/heads/main", &old, &new]);
+        std::fs::write(&index_lock, "").unwrap();
+        Ok(())
+    };
+    assert_eq!(carry(p(&w), &new, &old, "refs/assieme/edits/locked/dev/1", &point).unwrap(), []);
+    std::fs::remove_file(&index_lock).unwrap();
+    assert_eq!((w.main(), line(&w, "f", 3), w.branch_exists()), (old, "mine".into(), false));
+    w.review.undone(&id).unwrap(); // stopped there: asked again, it brings the agent's work back
+    assert!(w.branch_exists());
+    assert_eq!((line(&w, "f", 3), line(&w, "f", 41)), ("mine".into(), "41".into()));
+}
+
+/// The review looks every few seconds; a look must not hold the lock the person's own git, or an undo, needs.
+#[test]
+fn looking_takes_no_lock_on_the_index() {
+    let (w, _) = mine("no-lock");
+    commit(&w.project, "same", "same\n");
+    let index = w.project.join(".git/index");
+    let was = std::fs::read(&index).unwrap();
+    let file = std::fs::File::options().write(true).open(w.project.join("same")).unwrap();
+    file.set_modified(std::time::SystemTime::now() - Duration::from_secs(600)).unwrap(); // git would note the new time
+    folder_edits(p(&w), &[]).unwrap();
+    assert!(std::fs::read(&index).unwrap() == was);
+}
+
+/// On a disk that takes `Local.cfg` for `local.cfg`, as a Mac's does, and in a repository inside an ignored folder.
+#[test]
+fn an_ignored_file_git_does_not_list_is_never_written_over() {
+    let w = world("unlisted", false);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\nlocal.cfg\nvendor/\n").unwrap();
+    std::fs::write(w.project.join("local.cfg"), "mine\n").unwrap();
+    let lib = w.project.join("vendor/lib");
+    std::fs::create_dir_all(&lib).unwrap();
+    sh(&lib, &["init", "-q"]);
+    std::fs::write(lib.join("x.py"), "mine\n").unwrap();
+    std::fs::create_dir_all(w.dev.join("vendor/lib")).unwrap();
+    for f in ["Local.cfg", "vendor/lib/x.py"] {
+        std::fs::write(w.dev.join(f), "dev\n").unwrap();
+        sh(&w.dev, &["add", "-f", f]);
+    }
+    sh(&w.dev, &["commit", "-q", "-m", "dev"]);
+    let writes = ["Local.cfg", "vendor/lib/x.py"].map(String::from);
+    let insensitive = w.project.join("LOCAL.CFG").exists();
+    assert_eq!(untracked(p(&w), &writes).unwrap(), writes[usize::from(!insensitive)..]);
+    let before = w.main();
+    assert!(w.merge().is_err());
+    assert_eq!((read(&w, "local.cfg"), read(&w, "vendor/lib/x.py")), ("mine\n".into(), "mine\n".into()));
+    assert_eq!(w.main(), before);
+}
+
+/// A tracked file the agent gives other capitals is no file in the way.
+#[test]
+fn a_file_renamed_by_its_capitals_still_merges() {
+    let w = world("capitals", false);
+    sh(&w.dev, &["mv", "README", "Readme"]);
+    sh(&w.dev, &["commit", "-q", "-m", "mv"]);
+    w.merge().unwrap();
+    assert_eq!(sh(&w.project, &["ls-files"]), "Readme");
+}
+
+/// git lists the folder of a rebase as on no branch, and its end would drop the merge.
+#[test]
+fn a_rebase_of_the_branch_keeps_merge_and_undo_back() {
+    let (w, id) = merged_f("rebasing");
+    sh(&w.project, &["branch", "other", "main^"]);
+    commit(&w.project, "f", "main\n");
+    sh(&w.project, &["checkout", "-q", "other"]);
+    commit(&w.project, "f", "other\n");
+    sh(&w.project, &["checkout", "-q", "main"]);
+    let rebase = Command::new("git").arg("-C").arg(&w.project).args(["rebase", "-q", "other"]).output().unwrap();
+    assert!(!rebase.status.success());
+    assert!(under_way(p(&w), "main", None) && !under_way(p(&w), "other", None));
+    let e = w.review.undone(&id).unwrap_err().message;
+    assert!(!e.contains("middle of a merge or rebase"), "main has another commit, which is said first: {e}");
+
+    let (w, _) = mine_and_work("rebasing-merge");
+    sh(&w.project, &["stash", "-q"]);
+    sh(&w.project, &["branch", "other"]);
+    commit(&w.project, "README", "main\n");
+    sh(&w.project, &["checkout", "-q", "other"]);
+    commit(&w.project, "README", "other\n");
+    sh(&w.project, &["checkout", "-q", "main"]);
+    let main = w.main();
+    let rebase = Command::new("git").arg("-C").arg(&w.project).args(["rebase", "-q", "other"]).output().unwrap();
+    assert!(!rebase.status.success());
+    let e = w.merge().unwrap_err().message;
+    assert_eq!(e, "Your main checkout is in the middle of a merge or rebase. Finish it, then merge again.");
+    assert_eq!(w.main(), main);
+    assert!(w.branch_exists());
+}
+
+/// Saved for the team, then taken out again by the person: the merge must not bring it back.
+#[test]
+fn a_saved_line_the_person_took_out_stays_out() {
+    let w = numbered("taken-out", "f");
+    edit_line(&w, "f", 10, "DEBUG");
+    crate::setup::folder_save(p(&w)).unwrap();
+    sh(&w.dev, &["reset", "-q", "--hard", "assieme/start"]);
+    commit(&w.dev, "other", "dev\n");
+    std::fs::write(w.project.join("f"), lines(60, &[(50, "mine")])).unwrap();
+    let before = state(&w);
+    let files = vec!["f".to_string()];
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap(), json!({"files": files, "clashes": []}));
+    let id = w.merge_with(&files).unwrap()["undo"].as_str().unwrap().to_string();
+    assert_eq!(read(&w, "f"), lines(60, &[(50, "mine")]));
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
+    w.review.undone(&id).unwrap();
+    assert_eq!(state(&w), before);
+
+    // the version sent to the agent is the person's, too
+    commit(&w.dev, "f", &lines(60, &[(10, "DEBUG"), (50, "dev")]));
+    w.review.start_resolving(&w.team, "dev", true).unwrap();
+    let merging = std::fs::read_to_string(w.dev.join("f")).unwrap();
+    assert!(!merging.contains("DEBUG") && merging.contains("mine"), "{merging}");
+}
+
+/// Changes inside a submodule are not this repository's to commit, and the merge does not touch them.
+#[test]
+fn work_inside_a_submodule_does_not_keep_the_merge_back() {
+    let (w, files) = mine_and_work("submodule");
+    let lib = w._tmp.0.join("lib");
+    std::fs::create_dir(&lib).unwrap();
+    sh(&lib, &["init", "-q", "-b", "main"]);
+    sh(&lib, &["config", "user.name", "t"]);
+    sh(&lib, &["config", "user.email", "t@t"]);
+    commit(&lib, "x", "x\n");
+    sh(&w.project, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", lib.to_str().unwrap(), "sub"]);
+    sh(&w.project, &["commit", "-q", "-m", "sub", "--", ".gitmodules", "sub"]);
+    std::fs::write(w.project.join("sub/x"), "mine, inside\n").unwrap();
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["files"], json!(files));
+    w.merge_with(&files).unwrap();
+    assert_eq!(read(&w, "sub/x"), "mine, inside\n");
+}
+
+/// A check that formats only the staged version leaves the file different from the commit: said as it is, not as a
+/// list that is new, which would come back for ever.
+#[test]
+fn edits_a_commit_leaves_behind_are_named() {
+    let (w, files) = mine_and_work("left-behind");
+    hook(
+        &w,
+        "pre-commit",
+        "printf 'formatted\\n' | git hash-object -w --stdin > \"$GIT_INDEX_FILE.id\"\n\
+         git update-index --cacheinfo 100644,$(cat \"$GIT_INDEX_FILE.id\"),README; rm \"$GIT_INDEX_FILE.id\"",
+    );
+    let before = now(&w);
+    let e = w.merge_with(&files).unwrap_err().message;
+    assert_eq!(e, "Git could not commit your edits. Still uncommitted: README.");
+    assert_eq!(now(&w), before);
+}
+
+/// The commit of the edits can't be taken back when a hook added one of its own: the message says they stay committed.
+#[test]
+fn edits_that_stay_committed_are_said() {
+    let (w, files) = mine_and_work("stay");
+    hook(
+        &w,
+        "pre-merge-commit",
+        "git update-ref refs/heads/main $(git commit-tree HEAD^{tree} -p HEAD -m hook); exit 1",
+    );
+    let e = w.merge_with(&files).unwrap_err().message;
+    assert!(e.ends_with("Your edits stay committed on main."), "{e}");
+}
+
+/// Opened from Finder, Assieme has not the PATH of the person's terminal; the merge's hooks need it as the commit's do.
+#[test]
+fn the_merges_own_hooks_find_the_persons_programs() {
+    let (w, files) = mine_and_work("merge-path");
+    let seen = w._tmp.0.join("seen");
+    hook(&w, "commit-msg", &format!("echo \"$PATH\" >> '{}'", seen.display()));
+    w.merge_with(&files).unwrap();
+    let want = crate::setup::person_path();
+    let seen = std::fs::read_to_string(seen).unwrap();
+    let paths: Vec<&str> = seen.lines().collect();
+    assert_eq!(paths.len(), 2, "the commit and the merge");
+    assert!(paths.iter().all(|p| p.ends_with(&want)), "{want}: {paths:?}");
+}
+
+#[test]
+fn a_saved_file_with_two_versions_is_refused_too() {
+    let w = saved_world("saved-two");
+    commit(&w.project, "g", "g\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    std::fs::write(w.project.join("g"), "mine\n").unwrap();
+    let saved = read(&w, "README");
+    std::fs::write(w.project.join("README"), "staged\n").unwrap();
+    sh(&w.project, &["add", "README"]);
+    std::fs::write(w.project.join("README"), saved).unwrap();
+    let before = state(&w);
+    let files: Vec<String> =
+        serde_json::from_value(w.review.folder_edits(&w.team, "dev").unwrap()["files"].clone()).unwrap();
+    assert!(!files.contains(&"README".to_string()), "{files:?}");
+    let e = w.merge_with(&files).unwrap_err().message;
+    assert!(e.starts_with("`README` has a staged version that differs"), "{e}");
+    assert_eq!(state(&w), before);
+}
+
+#[test]
+fn a_file_where_the_agent_has_a_folder_is_named_as_it_is() {
+    let w = world("file-folder", false);
+    std::fs::create_dir(w.dev.join("a")).unwrap();
+    commit(&w.dev, "a/b", "dev\n");
+    std::fs::write(w.project.join("a"), "mine\n").unwrap();
+    sh(&w.project, &["add", "a"]);
+    assert_eq!(w.review.folder_edits(&w.team, "dev").unwrap()["clashes"], json!([{"file": "a", "lines": []}]));
+}
+
+/// The agent already resolves a conflict with main: nothing of the person's edits is in that merge.
+#[test]
+fn a_merge_already_under_way_is_not_said_to_hold_the_persons_edits() {
+    let (w, _) = same_lines_world("other-merge");
+    commit(&w.dev, "README", "dev\n");
+    commit(&w.project, "README", "main\n");
+    w.review.start_resolving(&w.team, "dev", false).unwrap();
+    let e = w.review.start_resolving(&w.team, "dev", true).unwrap_err().message;
+    assert_eq!(e, "`dev`'s copy is in the middle of a merge or rebase. Ask it to finish that first.");
+
+    let (w, _) = same_lines_world("same-merge");
+    w.review.start_resolving(&w.team, "dev", true).unwrap();
+    assert!(!w.review.start_resolving(&w.team, "dev", true).unwrap().started, "asked again, it stands");
+}
+
+/// Write a file again with what it holds, in another second than git last looked: its time alone is new.
+fn put_back(path: &Path) {
+    std::thread::sleep(Duration::from_millis(1200));
+    let text = std::fs::read(path).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn a_file_saved_again_unchanged_does_not_stop_undo() {
+    let (w, id) = merged_f("putback");
+    let old = sh(&w.project, &["rev-parse", "main^"]);
+    put_back(&w.project.join("f"));
+    w.review.undone(&id).unwrap();
+    assert_eq!((w.main(), read(&w, "f")), (old, lines(60, &[])));
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
+}
+
+/// An editor's git holds the index for a moment.
+#[test]
+fn an_undo_waits_for_a_lock_held_for_a_moment() {
+    let (w, id) = merged_f("moment");
+    put_back(&w.project.join("f"));
+    let index_lock = w.project.join(".git/index.lock");
+    std::fs::write(&index_lock, "").unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(700));
+            std::fs::remove_file(&index_lock).unwrap();
+        });
+        w.review.undone(&id).unwrap();
+    });
+    assert_eq!(read(&w, "f"), lines(60, &[]));
+}
+
+/// A check that saves the merge's files again before it says no: the stopped merge is still cleared.
+#[test]
+fn a_stopped_merge_is_cleared_after_a_hook_saved_its_files_again() {
+    let w = world("saved-again", false);
+    hide_assieme(&w);
+    commit(&w.dev, "README", "dev\n");
+    hook(&w, "pre-merge-commit", "sleep 1.2; cp README z; cat z > README; rm z; exit 1");
+    let before = state(&w);
+    w.merge().unwrap_err();
+    assert_eq!(state(&w), before);
+}
+
+/// The same for a hook that saves files again in a new copy.
+#[test]
+fn undo_of_a_discard_brings_edits_back_after_a_hook_saved_files_again() {
+    let w = world("discard-again", false);
+    commit(&w.dev, "a", "a\n");
+    std::fs::write(w.dev.join("a"), "a, unsaved\n").unwrap();
+    w.review.discarded(&w.team, "dev", &w.tip()).unwrap();
+    hook(&w, "post-checkout", "sleep 1.2; cp a z; cat z > a; rm z");
+    let rows = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
+    let row = rows.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).find(|r| r["action"] == "discard");
+    w.review.undo_discard(&row.unwrap()["restore"]).unwrap();
+    assert_eq!(std::fs::read_to_string(w.dev.join("a")).unwrap(), "a, unsaved\n");
+}
+
+/// The copy of the edits git keeps for good, from before a check could change them.
+#[test]
+fn a_copy_of_the_edits_is_kept_whatever_the_commit_does() {
+    for fails in [false, true] {
+        let (w, files) = mine_and_work(&format!("copy-{fails}"));
+        if fails {
+            hook(&w, "pre-commit", "echo rewritten > README; exit 1");
+        }
+        assert_eq!(w.merge_with(&files).is_err(), fails);
+        let kept = format!("refs/assieme/edits/{}/dev/", w.team);
+        let kept = sh(&w.project, &["for-each-ref", "--format=%(objectname)", &kept]);
+        assert_eq!(kept.lines().count(), 1);
+        for (file, text) in [("README", "mine"), ("config.py", "mine too")] {
+            assert_eq!(sh(&w.project, &["show", &format!("{kept}:{file}")]), text);
+        }
+        assert_eq!(read(&w, "README"), if fails { "rewritten\n" } else { "mine\n" });
+    }
+}
+
+#[test]
+fn unsaved_edits_are_committed_only_on_the_commit_the_person_saw() {
+    let w = world("seen", false);
+    commit(&w.dev, "a", "a\n");
+    let seen = w.tip();
+    commit(&w.dev, "b", "b\n");
+    std::fs::write(w.dev.join("a"), "a, changed\n").unwrap();
+    let tip = w.tip();
+    let e = w.review.commit_unsaved(&w.team, "dev", &seen).unwrap_err();
+    assert_eq!(e.message, "dev added commits since you looked. Look again first.");
+    assert_eq!((w.tip(), sh(&w.dev, &["status", "--porcelain"])), (tip, "M a".into()));
+}
+
+#[test]
+fn a_failed_commit_of_unsaved_edits_leaves_what_was_staged() {
+    let w = world("staged-before", false);
+    commit(&w.dev, "a", "a\n");
+    std::fs::write(w.dev.join("a"), "staged\n").unwrap();
+    sh(&w.dev, &["add", "a"]);
+    std::fs::write(w.dev.join("a"), "and edited again\n").unwrap();
+    std::fs::write(w.dev.join("new"), "new\n").unwrap();
+    hook(&w, "prepare-commit-msg", "exit 1");
+    let staged = || (sh(&w.dev, &["ls-files", "-s"]), sh(&w.dev, &["status", "--porcelain"]));
+    let before = staged();
+    w.review.commit_unsaved(&w.team, "dev", &w.tip()).unwrap_err();
+    assert_eq!(staged(), before);
+}
+
+#[test]
+fn a_refused_undo_leaves_the_task_board_as_it_was() {
+    let _env = lock(&testkit::ENV);
+    let w = numbered("board", "f");
+    commit(&w.dev, "f", &lines(60, &DEVS));
+    // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    let card = tasks::add(&w.team, "Fix f", Some("dev"), "you", None).unwrap()["id"].as_str().unwrap().to_string();
+    tasks::r#move(&w.team, &card, "doing", None, false, None).unwrap();
+    let key = (w.project.display().to_string(), w.tip());
+    lock(&w.review.state).tests.insert(key, json!({"state": "good"}));
+    let id = w.review.merge(&w.team, "dev", &w.tip(), false, &[]).unwrap()["undo"].as_str().unwrap().to_string();
+    edit_line(&w, "f", 43, "mine, on dev's line");
+    let before = tasks::board(&w.team);
+    assert_eq!(before["cards"][0]["status"], "done");
+    assert_eq!(w.review.undo(&id).unwrap()["clashes"][0]["file"], "f");
+    let after = tasks::board(&w.team);
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+    assert_eq!(after, before);
+}
+
+/// The merge writes `[a]*.py`, which the person has too, untracked: as a pattern it would take `aa.py` along.
+#[test]
+fn a_file_name_with_gits_own_signs_names_one_file() {
+    let w = world("signs", false);
+    hide_assieme(&w);
+    commit(&w.dev, "[a]*.py", "both\n");
+    std::fs::write(w.project.join("[a]*.py"), "both\n").unwrap();
+    std::fs::write(w.project.join("aa.py"), "loose\n").unwrap();
+    w.merge_with(&["[a]*.py".into()]).unwrap();
+    assert_eq!(sh(&w.project, &["show", "--format=%s", "--name-only", "HEAD^"]), "Edits to [a]*.py\n\n[a]*.py");
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "?? aa.py");
+}
+
+/// Files git ignores are never sent to an agent (owner, 24 Dec).
+fn not_sent(w: &World, says: &str) {
+    let all = |w: &World| {
+        let objects = sh(&w.project, &["cat-file", "--batch-all-objects", "--batch-check"]);
+        let refs = sh(&w.project, &["for-each-ref"]);
+        (state(w), folder_bytes(&w.dev), sh(&w.dev, &["status", "--porcelain"]), refs, objects)
+    };
+    let before = all(w);
+    assert_eq!(w.review.start_resolving(&w.team, "dev", true).err().map(|e| e.message).as_deref(), Some(says));
+    assert_eq!(all(w), before);
+}
+
+/// dev commits `files`, which the person has too, ignored in one of git's three ways.
+fn also_ignored(w: &World, files: &[&str], by: &str) {
+    for file in files {
+        std::fs::write(w.dev.join(file), "KEY=dev\n").unwrap();
+        sh(&w.dev, &["add", "-f", file]);
+        std::fs::write(w.project.join(file), "KEY=mine\n").unwrap();
+    }
+    sh(&w.dev, &["commit", "-q", "-m", "env"]);
+    let patterns = files.join("\n").replace('[', "\\[").replace('*', "\\*");
+    let to = match by {
+        "exclude" => w.project.join(".git/info/exclude"),
+        "gitignore" => w.project.join(".gitignore"),
+        _ => {
+            let global = w._tmp.0.join("global-ignore");
+            sh(&w.project, &["config", "core.excludesFile", global.to_str().unwrap()]);
+            global
+        }
+    };
+    std::fs::write(to, format!(".assieme/\n{patterns}\n")).unwrap();
+}
+
+#[test]
+fn a_file_git_ignores_is_not_sent_to_an_agent() {
+    for by in ["exclude", "gitignore", "global"] {
+        let w = world(&format!("not-sent-{by}"), false);
+        hide_assieme(&w);
+        also_ignored(&w, &[".env"], by);
+        not_sent(
+            &w,
+            "`.env` in your project folder is ignored by git, so it is not sent to `dev`. Move it, then ask again.",
+        );
+    }
+}
+
+#[test]
+fn an_ignored_file_next_to_a_normal_clash_is_not_sent_either() {
+    let (w, _) = same_lines_world("not-sent-both");
+    also_ignored(&w, &["a.env", "b.env", "c.env", "d.env"], "exclude");
+    not_sent(
+        &w,
+        "`a.env`, `b.env`, `c.env` and 1 more in your project folder are ignored by git, so they are not sent to `dev`. \
+         Move them, then ask again.",
+    );
+}
+
+/// As a pattern, `[a]*.py` would also name the tracked `aa.py`, and pass for tracked.
+#[test]
+fn an_ignored_file_with_gits_own_signs_is_not_sent() {
+    let w = world("not-sent-signs", false);
+    hide_assieme(&w);
+    commit(&w.project, "aa.py", "tracked\n");
+    also_ignored(&w, &["[a]*.py"], "exclude");
+    not_sent(
+        &w,
+        "`[a]*.py` in your project folder is ignored by git, so it is not sent to `dev`. Move it, then ask again.",
+    );
+}
+
+/// A tracked file that matches a pattern is not ignored, and an untracked one without a pattern is the person's work.
+#[test]
+fn other_edits_are_still_sent_to_an_agent() {
+    let (w, _) = same_lines_world("still-sent");
+    commit(&w.dev, "notes", "dev\n");
+    std::fs::write(w.project.join("notes"), "mine\n").unwrap();
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\nretry.py\n").unwrap();
+    w.review.start_resolving(&w.team, "dev", true).unwrap();
+    for file in ["notes", "retry.py"] {
+        assert_eq!(sh(&w.dev, &["show", &format!("MERGE_HEAD:{file}")]), read(&w, file).trim_end());
+    }
 }

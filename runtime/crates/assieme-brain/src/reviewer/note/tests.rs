@@ -142,7 +142,7 @@ fn the_headline_prefers_assiemes_run_then_the_agents() {
     let mut s = w.work("abc").sessions;
     s[0].path = w.dir.path().join("tested.jsonl");
     write(&s[0].path, &tested);
-    let stored = json!({"state": "bad", "text": "Tests fail, 1 of 651", "passed": 650, "failed": 1});
+    let stored = json!({"state": "bad", "text": "1 of 651 tests fail", "passed": 650, "failed": 1});
     let h = headline("t", "builder", branch(), Some(stored), &s, Timestamp::now());
     assert_eq!(h["committed"], "7a43a7a9");
     assert_eq!(h["tests"], json!({"by": "assieme", "state": "failed", "passed": 650, "total": 651}));

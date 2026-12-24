@@ -37,7 +37,9 @@ pub(super) fn git(cwd: &str, args: &[&str]) -> GitResult {
 pub(super) fn git_for(cwd: &str, args: &[&str], limit: Duration) -> GitResult {
     #[cfg(test)]
     GIT_CALLS.with(|c| c.set(c.get() + 1));
-    match worktree::git_within(cwd, args, git_limit(limit)) {
+    // only looking takes no lock: the review looks every few seconds, and an undo or the person's own git would fail on it
+    let env = [("GIT_OPTIONAL_LOCKS", std::ffi::OsStr::new("0"))];
+    match worktree::within(cwd, args, &env, git_limit(limit)) {
         Ok(o) => GitResult {
             code: o.status.code().unwrap_or(-1),
             out: String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -119,25 +121,65 @@ pub(crate) fn status(path: &str) -> Option<bool> {
     r.ok().then(|| !r.out.trim().is_empty())
 }
 
-/// The person's uncommitted edits in their checkout, which a merge never touches: every changed tracked file, and an
-/// untracked file the merge would write (`merging`). Assieme's own folder is left out. None when git can't read it.
+pub(super) const STATUS: [&str; 6] =
+    ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no", "--ignore-submodules=dirty"];
+
+/// The person's uncommitted edits in their checkout: every changed tracked file, a renamed one under both its names,
+/// and each untracked file the merge would write over (`merging`), also one git ignores. Assieme's own folder is left
+/// out, and so are changes inside a submodule, which no commit or merge here takes along. None when git can't read it.
 pub(crate) fn folder_edits(checkout: &str, merging: &[String]) -> Option<Vec<String>> {
-    let r = git(checkout, &["-c", "core.quotepath=off", "status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+    let r = git(checkout, &STATUS);
     if !r.ok() {
         return None;
     }
-    let (mut out, mut entries) = (BTreeSet::new(), r.out.split('\0'));
-    while let Some(e) = entries.next().filter(|e| e.len() > 3) {
-        let (xy, path) = e.split_at(3);
-        if xy.starts_with('R') || xy.starts_with('C') {
-            entries.next(); // the path it was renamed or copied from
-        }
-        let untracked = xy.starts_with("??");
-        if !path.starts_with(".assieme/") && (!untracked || merging.iter().any(|m| m == path)) {
-            out.insert(path.to_string());
-        }
-    }
+    let mut out: BTreeSet<String> = untracked(checkout, merging)?.into_iter().collect();
+    out.extend(r.out.split('\0').filter_map(|e| e.get(3..)).map(String::from));
+    out.retain(|f| !f.starts_with(".assieme/"));
     Some(out.into_iter().collect())
+}
+
+/// The untracked files, ignored ones too, that writing `files` in `checkout` would replace: those files themselves,
+/// what is in a folder of such a name, and a file where one of them needs a folder. One that git does not list, for the
+/// capitals in its name or a repository of its own around it, is named as in `files`.
+pub(super) fn untracked(checkout: &str, files: &[String]) -> Option<Vec<String>> {
+    let is_file = |p: &&Path| Path::new(checkout).join(p).symlink_metadata().is_ok_and(|m| !m.is_dir());
+    let above = files.iter().flat_map(|f| Path::new(f).ancestors().skip(1).filter(is_file));
+    let written: BTreeSet<&str> = files.iter().map(String::as_str).chain(above.filter_map(Path::to_str)).collect();
+    let listed = |args: &[&str], magic: &str, of: &[&str]| {
+        let mut out = vec![];
+        for some in of.chunks(500) {
+            let specs: Vec<String> = some.iter().map(|f| format!(":({magic}){f}")).collect();
+            let specs: Vec<&str> = specs.iter().map(String::as_str).collect();
+            let r = git(checkout, &[&["ls-files", "-z"], args, &["--"], &specs[..]].concat());
+            if !r.ok() {
+                return None;
+            }
+            out.extend(r.out.split('\0').filter(|f| !f.is_empty()).map(String::from));
+        }
+        Some(out)
+    };
+    let written: Vec<&str> = written.into_iter().collect();
+    let mut out: Vec<String> = listed(&["--others"], "literal", &written)?;
+    // what else is on the disk there and not git's
+    let there = |f: &&str| {
+        let path = Path::new(checkout).join(f);
+        let folder = path.symlink_metadata().map(|m| m.is_dir());
+        folder.is_ok_and(|folder| !folder || std::fs::read_dir(&path).is_ok_and(|mut d| d.next().is_some()))
+    };
+    let there: Vec<&str> = written.into_iter().filter(there).collect();
+    let tracked = listed(&[], "literal,icase", &there)?;
+    let known: std::collections::HashSet<String> = (tracked.iter().chain(&out))
+        .flat_map(|f| Path::new(f).ancestors().filter_map(Path::to_str))
+        .map(str::to_lowercase)
+        .collect();
+    out.extend(there.into_iter().filter(|f| !known.contains(&f.to_lowercase())).map(String::from));
+    Some(out)
+}
+
+/// Who a commit is by when the person set no name for git.
+pub(super) fn identity(project: &str) -> &'static [&'static str] {
+    let known = ["user.name", "user.email"].iter().all(|k| setup::configured(project, k));
+    if known { &[] } else { &["-c", "user.name=Assieme", "-c", "user.email=assieme@localhost"] }
 }
 
 /// The files a merge of `commit` into `base` changes.
@@ -149,9 +191,10 @@ pub(super) fn merge_files(project: &str, base: &str, commit: &str) -> Vec<String
 /// The commit `branch`'s team started from when it was saved on assieme/start: the branch's newest commit not on
 /// `base` that Assieme wrote (`setup::folder_save`). None for a team that started from the folder's own commits.
 pub(super) fn start_commit(project: &str, base: &str, branch: &str) -> Option<String> {
-    let listed = git(project, &["log", "--topo-order", "--format=%H %s", branch, "--not", base, "--"]);
+    // by date: of two lines merged into the branch, the files saved last (`start_resolving`)
+    let listed = git(project, &["log", "--date-order", "--format=%H %s", branch, "--not", base, "--"]);
     let mut commits = listed.out.lines().filter_map(|l| l.split_once(' '));
-    let saved = [crate::setup::FIRST_MESSAGE, crate::setup::BEFORE_TEAM_MESSAGE];
+    let saved = [setup::FIRST_MESSAGE, setup::BEFORE_TEAM_MESSAGE];
     commits.find(|(_, said)| saved.contains(said)).map(|(id, _)| id.to_string())
 }
 
@@ -173,7 +216,8 @@ pub(super) struct Joined {
     pub(super) brings: Vec<String>,
 }
 
-pub(super) fn joined(project: &str, base: &str, branch: &str) -> Option<Joined> {
+/// `later`: files whose version in `base` came after the saved one, so a saved line it lacks was taken out again.
+pub(super) fn joined(project: &str, base: &str, branch: &str, later: &[String]) -> Option<Joined> {
     let start = start_commit(project, base, branch)?;
     let line = |args: &[&str]| Some(git(project, args)).filter(|r| r.ok()).map(|r| r.out.trim().to_string());
     let now = line(&["rev-parse", "--verify", "--quiet", &format!("{base}^{{commit}}")])?;
@@ -185,7 +229,8 @@ pub(super) fn joined(project: &str, base: &str, branch: &str) -> Option<Joined> 
             0 => {
                 // the person's committed version of a saved line is the later one; git before 2.44 has no -X here
                 let tree = |x: &[&str]| line(&[&["merge-tree", "--write-tree"], x, &[&now, &start]].concat());
-                tree(&["-X", "ours"]).or_else(|| tree(&[]))?
+                let tree = tree(&["-X", "ours"]).or_else(|| tree(&[]))?;
+                if later.is_empty() { tree } else { with_files(project, &tree, &now, later).ok()? }
             }
             1 => line(&["rev-parse", &format!("{now}^{{tree}}")])?, // the person's own first commit: a later version
             _ => return None,
@@ -193,10 +238,8 @@ pub(super) fn joined(project: &str, base: &str, branch: &str) -> Option<Joined> 
         // the saved commit's date: asked again, it is the same commit, not one more
         let date = format!("{} +0000", line(&["log", "-1", "--format=%ct", &start])?);
         let env = ["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"].map(|k| (k, std::ffi::OsStr::new(&date)));
-        let who = ["-c", "user.name=Assieme", "-c", "user.email=assieme@localhost"];
-        let known = ["user.name", "user.email"].iter().all(|k| crate::setup::configured(project, k));
         let said = "Take in the files saved before starting a team";
-        let args = [if known { &[] } else { &who[..] }, &["commit-tree", &tree, "-p", &now, "-p", &start, "-m", said]];
+        let args = [identity(project), &["commit-tree", &tree, "-p", &now, "-p", &start, "-m", said]];
         let made = worktree::within(project, &args.concat(), &env, git_limit(REVIEW_GIT_TIMEOUT)).ok()?;
         made.status.success().then(|| String::from_utf8_lossy(&made.stdout).trim().to_string())?
     };
@@ -206,7 +249,7 @@ pub(super) fn joined(project: &str, base: &str, branch: &str) -> Option<Joined> 
 }
 
 /// A copy of the index of the checkout at `path`, to try a change on.
-fn index_copy(path: &str) -> std::io::Result<(tempfile::TempDir, PathBuf)> {
+pub(super) fn index_copy(path: &str) -> std::io::Result<(tempfile::TempDir, PathBuf)> {
     let dir = tempfile::tempdir()?;
     let index = dir.path().join("index");
     let at = git(path, &["rev-parse", "--git-path", "index"]).out;
@@ -262,10 +305,10 @@ pub(super) fn made_from(project: &str, branch: &str) -> Option<String> {
     // the oldest entry still in the branch: an agent may have reset it to another commit
     let held = |id: &str| git(project, &["merge-base", "--is-ancestor", id, &format!("refs/heads/{branch}")]).ok();
     let (first, said) = log.out.lines().rev().filter_map(|l| l.split_once(' ')).find(|(id, _)| held(id))?;
-    if said == crate::setup::FIRST_MESSAGE {
+    if said == setup::FIRST_MESSAGE {
         return None;
     }
-    if said != crate::setup::BEFORE_TEAM_MESSAGE {
+    if said != setup::BEFORE_TEAM_MESSAGE {
         return Some(first.to_string());
     }
     let under = git(project, &["rev-parse", "--verify", "--quiet", &format!("{first}^")]);
@@ -296,6 +339,46 @@ pub(super) fn same_as_commit(checkout: &str, commit: &str, files: &[String]) -> 
     })
 }
 
+/// What the person can do about a merge refused outside the review, by an agent's session or the command line.
+const REVIEW_COMMITS: &str = "Merge from the review to commit those edits first.";
+
+/// The refusal for files with a staged version that differs from the file (`two_versions`); `again`: merge or undo.
+pub(super) fn staged_refusal(files: &[String], again: &str) -> String {
+    let named: Vec<String> = files.iter().map(|f| format!("`{f}`")).collect();
+    let (has, it) = if files.len() == 1 { ("has", "it") } else { ("have", "them") };
+    let named = util::and_list(&named, 3);
+    format!("{named} {has} a staged version that differs from the file. Commit or unstage {it}, then {again} again.")
+}
+
+/// Whether the checkout is in the middle of a merge, rebase or the like, by what git leaves in its folder.
+pub(super) fn unfinished(checkout: &str) -> bool {
+    // `git` reads a container's copy through a git folder of its own, without these
+    let dir = match worktree::clone_root(checkout) {
+        Some(root) => root.join(".git"),
+        None => PathBuf::from(git(checkout, &["rev-parse", "--absolute-git-dir"]).out.trim()),
+    };
+    // conflicts without a marker: `git stash pop` leaves those
+    setup::UNFINISHED.iter().any(|m| dir.join(m).exists()) || !git(checkout, &["ls-files", "-u"]).out.is_empty()
+}
+
+/// Whether a merge, rebase or the like of the person's own holds `branch`, which is checked out at `checkout`. git
+/// lists the folder of a rebase or bisect as on no branch.
+pub(super) fn under_way(project: &str, branch: &str, checkout: Option<&str>) -> bool {
+    if let Some(checkout) = checkout {
+        return unfinished(checkout);
+    }
+    let holds = |folder: &str| {
+        let dir = git(folder, &["rev-parse", "--absolute-git-dir"]).out;
+        ["rebase-merge/head-name", "rebase-apply/head-name", "BISECT_START"].iter().any(|f| {
+            let held = std::fs::read_to_string(Path::new(dir.trim()).join(f)).unwrap_or_default();
+            held.trim().strip_prefix("refs/heads/").unwrap_or(held.trim()) == branch
+        })
+    };
+    let listed = git(project, &["worktree", "list", "--porcelain"]).out;
+    let mut folders = listed.split("\n\n").filter(|w| w.lines().any(|l| l == "detached"));
+    folders.any(|w| w.lines().next().and_then(|l| l.strip_prefix("worktree ")).is_some_and(holds))
+}
+
 /// The files a refusal names: those the merge changes, else every uncommitted edit.
 pub(super) fn refused_files(edits: &[String], merging: &[String]) -> Vec<String> {
     let same: Vec<String> = edits.iter().filter(|e| merging.contains(e)).cloned().collect();
@@ -305,7 +388,7 @@ pub(super) fn refused_files(edits: &[String], merging: &[String]) -> Vec<String>
 /// The refusal when every refused file still holds the uncommitted edits the team started from (assieme/start).
 pub(super) fn start_edits_refusal(files: &[String]) -> String {
     format!(
-        "{} still {} the uncommitted edits this team started from. Commit them in your folder, then merge again.",
+        "{} still {} the uncommitted edits this team started from. {REVIEW_COMMITS}",
         util::and_list(files, 3),
         if files.len() == 1 { "has" } else { "have" }
     )
@@ -320,7 +403,7 @@ pub(super) fn edits_refusal(edits: &[String], merging: &[String]) -> String {
         let verb = if same.len() == 1 { "has" } else { "have" };
         format!("This merge changes {}, which {verb} uncommitted edits in your folder.", util::and_list(&same, 3))
     };
-    format!("{first} Assieme does not change your folder. Commit or set those edits aside.")
+    format!("{first} {REVIEW_COMMITS}")
 }
 
 /// Keep the copy's unsaved changes, new files included and ignored ones left out, as a commit under `keep`. An index

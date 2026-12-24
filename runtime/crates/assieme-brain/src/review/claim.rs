@@ -9,14 +9,15 @@ static NOT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(not|never|no longer)\s+fail|n't\s+fail").expect("a pattern"));
 /// A test's name as reports write it: `test_x`, `x_test`, a pytest or Rust path with `::`, a `*.test.ts` file, or a
 /// name in backticks that says test.
-static NAME: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"`([^`\s]*[Tt]est[^`\s]*)`|\b([\w./-]+::[\w:]+|test_\w+|\w+_test|[\w./-]+\.(?:test|spec)\.[jt]sx?)\b")
         .expect("a pattern")
 });
 static SENTENCES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[.!?](\s+|$)|\n").expect("a pattern"));
-static FAIL_LINE: LazyLock<Regex> =
+pub(super) static FAIL_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bFAIL(ED|URE|S)?\b|\bERROR\b|✕|✗|×").expect("a pattern"));
-static PASS_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(ok|PASS(ED)?)\b|✓|✔").expect("a pattern"));
+pub(super) static PASS_LINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(ok|PASS(ED)?)\b|✓|✔").expect("a pattern"));
 
 /// The tests the agent's report says already fail on `base`; None when it says no such thing. Empty when it names none.
 pub(super) fn claimed(report: &str, base: &str) -> Option<Vec<String>> {

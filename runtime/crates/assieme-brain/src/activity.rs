@@ -342,9 +342,16 @@ pub fn undo(id: &str, rt: &Runtime, path: Option<&Path>, now: Option<Timestamp>)
     if let Some(why) = unavailable(e, &undone(&entries), now) {
         return json!({"ok": false, "detail": why});
     }
-    if let Err(err) = run_undo(e, rt) {
+    let done = match run_undo(e, rt) {
+        Ok(done) => done,
         // a failed Undo is a message on the row, and stays available to try again
-        return json!({"ok": false, "detail": err.message.chars().take(120).collect::<String>()});
+        Err(err) => return json!({"ok": false, "detail": err.message.chars().take(120).collect::<String>()}),
+    };
+    if let Some(clashes) = done["clashes"].as_array() {
+        let files: Vec<String> = clashes.iter().map(|c| text(c, "file").to_string()).collect();
+        let files = crate::util::and_list(&files, 3);
+        let detail = format!("Not undone: your edits change the same lines in {files}.");
+        return json!({"ok": false, "detail": detail, "clashes": clashes});
     }
     if text(e, "action") != "merge" {
         // a merge logs its own undo row
@@ -361,14 +368,19 @@ pub fn undo(id: &str, rt: &Runtime, path: Option<&Path>, now: Option<Timestamp>)
             ..Default::default()
         });
     }
-    json!({"ok": true, "detail": ""})
+    let mut out = json!({"ok": true, "detail": ""});
+    if !done["kept"].is_null() {
+        out["kept"] = done["kept"].clone();
+    }
+    out
 }
 
-fn run_undo(e: &Value, rt: &Runtime) -> Result<(), BrainError> {
+/// The undo's own answer: `kept` and `clashes` of a merge's (`Review::undo`), else null.
+fn run_undo(e: &Value, rt: &Runtime) -> Result<Value, BrainError> {
     let s = |k: &str| e[k].as_str().unwrap_or("");
     if let Some(id) = e["held"].as_str() {
         return match quiet::take_back(id) {
-            true => Ok(()),
+            true => Ok(Value::Null),
             false if quiet::joined_waits(s("team"), s("agent")) => {
                 Err(BrainError::new(format!("It was joined with {}'s other messages.", s("agent"))))
             }
@@ -416,7 +428,7 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<(), BrainError> {
         }
         "merge" => {
             let review = lock(&MERGES).clone();
-            review.ok_or_else(|| BrainError::new("This can't be undone."))?.undo(s("id"))?;
+            return Ok(review.ok_or_else(|| BrainError::new("This can't be undone."))?.undo(s("id"))?);
         }
         "discard" => {
             let review = lock(&MERGES).clone();
@@ -424,7 +436,7 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<(), BrainError> {
         }
         _ => return Err(BrainError::new("This can't be undone.")),
     }
-    Ok(())
+    Ok(Value::Null)
 }
 
 /// (title, rules it covers, whether running agents are told) for a group, rule or bigger-team key.
