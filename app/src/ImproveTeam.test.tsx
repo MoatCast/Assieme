@@ -13,7 +13,7 @@ const found = (name: string, agents = 2) => ({ name, kind: "found", agents });
 
 beforeEach(() => {
   vi.resetAllMocks();
-  b.listTeams.mockResolvedValue({ teams: [found("shop"), { name: "mine", kind: "assieme", agents: 3 }], found_agents: [] });
+  b.listTeams.mockResolvedValue({ teams: [found("shop"), { name: "mine", kind: "assieme", agents: 3 }], found_agents: [["builder", "shop"], ["writer", "docs"], ["reviewer", "shop"]].map(([name, group]) => ({ name, group, cwd: "/p" })) });
   b.teamImprove.mockResolvedValue({
     team: "shop", found: true, in_place: ["safe permissions"],
     findings: [finding("practices", { action: "Add the team rules…" }), finding("folder:a", { restart: true })],
@@ -47,38 +47,38 @@ test("a row's key is labelled with the action the runtime sends; Hide dismisses 
 test("a restart fix asks before bringing the team in, and Return keeps the agents as they are", async () => {
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Review" }));
-  screen.getByRole("dialog", { name: "Bring shop into Assieme?" });
+  const sheet = screen.getByRole("dialog", { name: "Bring shop into Assieme?" });
+  expect(sheet.textContent).toContain("builder and reviewer move into Assieme, each in its own copy and with the team rules you have on. Their conversations and unsaved edits come along."
+    + "Each old session stops once its new agent runs. If Assieme can’t tell which session is the old one, it leaves it running and tells you.");
+  expect(screen.queryByRole("switch")).toBeNull();
   const keep = screen.getByRole("button", { name: "Keep them as they are" });
   expect(keep).toHaveFocus();
-  expect(document.body.textContent).toContain("This cannot be undone.");
+  expect(document.body.textContent).not.toContain("This cannot be undone.");
   fireEvent.keyDown(keep, { key: "Enter" });
   fireEvent.click(keep);
   expect(screen.queryByRole("dialog", { name: "Bring shop into Assieme?" })).toBeNull();
   expect(b.teamBringIn).not.toHaveBeenCalled();
 });
 
-test("Escape in the Bring-in sheet keeps the agents, and Return on the toggle does too", async () => {
+test("Escape in the Bring-in sheet keeps the agents, and Return on Bring in does too", async () => {
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Review" }));
   fireEvent.keyDown(screen.getByRole("dialog", { name: "Bring shop into Assieme?" }), { key: "Escape" });
   expect(screen.queryByRole("dialog", { name: "Bring shop into Assieme?" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Review" }));
-  fireEvent.keyDown(screen.getByRole("switch", { name: "Stop the old agents when the new ones start" }), { key: "Enter" });
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "Bring shop into Assieme?" }).querySelector(".improve-confirm")!, { key: "Enter" });
   expect(screen.queryByRole("dialog", { name: "Bring shop into Assieme?" })).toBeNull();
   expect(b.teamBringIn).not.toHaveBeenCalled();
 });
 
-test("Bring in stops the old agents by default; the toggle turns that off", async () => {
-  b.teamBringIn.mockResolvedValue({ team: "shop", agents: 2 });
+test("a lone agent is spoken of as one", async () => {
+  b.listTeams.mockResolvedValue({ teams: [found("shop", 1)], found_agents: [{ name: "builder", group: "shop", cwd: "/p" }] });
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Review" }));
-  const stop = screen.getByRole("switch", { name: "Stop the old agents when the new ones start" });
-  expect(stop).toHaveAttribute("aria-checked", "true");
-  fireEvent.click(stop);
-  fireEvent.click(screen.getByRole("button", { name: "Bring 2 agents in" }));
-  await flush();
-  expect(b.teamBringIn).toHaveBeenCalledWith("shop", false);
-  screen.getByText("Brought in");
+  expect(screen.getByRole("dialog", { name: "Bring shop into Assieme?" }).textContent).toContain("builder moves into Assieme, in its own copy and with the team rules you have on. Its conversation and unsaved edits come along."
+    + "The old session stops once the new agent runs. If Assieme can’t tell which session it is, it leaves it running and tells you.");
+  screen.getByRole("button", { name: "Bring 1 agent in" });
+  screen.getByRole("button", { name: "Keep it as it is" });
 });
 
 test("the whole team comes in at once: every row that needs a restart is done", async () => {
@@ -93,13 +93,14 @@ test("the whole team comes in at once: every row that needs a restart is done", 
   expect(screen.queryByRole("button", { name: "Bring into Assieme…" })).toBeNull();
 });
 
-test("Bring in with the default stops the old agents", async () => {
+test("Bring in asks the service once for the whole team", async () => {
   b.teamBringIn.mockResolvedValue({ team: "shop", agents: 2 });
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Review" }));
   fireEvent.click(screen.getByRole("button", { name: "Bring 2 agents in" }));
   await flush();
-  expect(b.teamBringIn).toHaveBeenCalledWith("shop", true);
+  expect(b.teamBringIn).toHaveBeenCalledExactlyOnceWith("shop");
+  screen.getByText("Brought in");
 });
 
 test("a refused bring-in says why and keeps the sheet open", async () => {

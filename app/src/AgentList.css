@@ -112,8 +112,8 @@
 .recent-label { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-2); }
 .recent-label .ui-text-action { min-height: 0; padding: 0; color: var(--color-text-soft); font-size: var(--text-xs); font-weight: 400; line-height: var(--leading-xs); }
 .recent-team { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
-.recent-team-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-2); }
-.recent-team-head code { overflow: hidden; color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-code); white-space: nowrap; text-overflow: ellipsis; }
+.recent-team-head { display: flex; align-items: center; gap: var(--spacing-3); }
+.recent-team-head code { flex: 1; min-width: 0; overflow: hidden; color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-code); white-space: nowrap; text-overflow: ellipsis; }
 .recent-team p { margin: 0; color: var(--color-text-mute); font-size: var(--text-sm); line-height: var(--leading-body); }
 .recent-team .waiting { color: var(--color-needs-you-text); }
 .recent-team .fixed { display: flex; align-items: center; gap: var(--spacing-2); margin-top: var(--spacing-1); color: var(--color-assieme); font-size: var(--text-sm); line-height: var(--leading-body); }

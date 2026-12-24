@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { activityUndo, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, teamBringBack, teamLeaveStopped, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type Clash, type CutOffTeam, type MergeResult, type FolderEntry, type Snapshot, type TaskDraft, type TeamDraft, type TeamListing, type UndoEdits } from "./bridge";
+import { activityUndo, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, recentTeams, teamBringBack, teamLeaveStopped, teamStartAgain, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type Clash, type CutOffTeam, type MergeResult, type FolderEntry, type RecentTeam, type Snapshot, type TaskDraft, type TeamDraft, type TeamListing, type UndoEdits } from "./bridge";
 import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, trimName, type Ref, type Row, type TeamRow } from "./folders";
 import { useMenuReorder } from "./useMenuReorder";
 import { installedOf } from "./kinds";
@@ -12,7 +12,7 @@ import { UndoClashSheet, undoneText } from "./useMerge";
 import { useUpdateState } from "./updates";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
-import NewTask from "./NewTask";
+import NewTask, { type Draft } from "./NewTask";
 import FirstRun from "./FirstRun";
 import { refreshFindings } from "./Findings";
 import NewTeam from "./NewTeam";
@@ -113,8 +113,10 @@ export default function Shell() {
   const [creating, setCreating] = useState(false);
   const [adding, setAdding] = useState(false);
   const [briefing, setBriefing] = useState(false);
-  // The New task panel: the findings it is filled in from, none for an empty one, null while it is closed.
-  const [tasking, setTasking] = useState<TaskDraft[] | null>(null);
+  // The New task panel: the findings it is filled in from, none for an empty one, null while it is closed. `picked`: the agent
+  // just added for them; `away`: Add agent is open for them, and they come back after it.
+  const [cards, setCards] = useState<{ drafts: TaskDraft[] | Draft[]; picked?: string; away?: boolean } | null>(null);
+  const tasking = cards && !cards.away ? cards : null;
   const [boardKey, setBoardKey] = useState(0);
   const [paletteKey, setPaletteKey] = useState(0);
   const [settings, setSettings] = useState(false);
@@ -132,6 +134,7 @@ export default function Shell() {
   const [undone, setUndone] = useState<{ role: string; nonce: number } | null>(null);
   const [discarded, setDiscarded] = useState<{ text: string; role: string; undo: string } | null>(null);
   const [notice, setNotice] = useState("");
+  const [left, setLeft] = useState<{ team: string; run?: RecentTeam } | null>(null); // the team just stopped while another runs
   const [draft, setDraft] = useState<TeamDraft | null>(null);
   const [stopping, setStopping] = useState(false);
   const [stoppingAll, setStoppingAll] = useState<TeamListing[] | null>(null);
@@ -199,7 +202,7 @@ export default function Shell() {
   // Until the first snapshot answers, nothing decides: First run is what a new person should see.
   const shown: Tab = tab ?? (snap?.first_run_done ? "window" : "first-run");
   // Findings belong to their team: the panel filled in from them doesn't follow the window to another one.
-  useEffect(() => setTasking((drafts) => (drafts?.length ? null : drafts)), [team]);
+  useEffect(() => setCards((c) => (c?.away || c?.drafts.some((d) => d.finding !== undefined) ? null : c)), [team]);
 
   useEffect(() => {
     const asked = onOpenSettings((section) => openSettings(section));
@@ -288,6 +291,16 @@ export default function Shell() {
     setDiscarded(null);
     void bringBack(d.role, team ?? "", () => activityUndo(d.undo));
   };
+
+  /** Paper "After stopping checkout-service": the window moves to a team that keeps running and says what stopped. With none, it
+   *  stays, and the stopped team's own page says it. */
+  const teamStopped = async (stopped: string, next?: string) => {
+    if (!next) return;
+    setPicked(next);
+    const teams = await recentTeams().then((r) => r.teams, () => []);
+    setLeft({ team: stopped, run: teams.find((t) => t.name === stopped) });
+  };
+  const returnLeft = (t: string, fresh: boolean) => { setLeft(null); act(() => (fresh ? teamStartAgain(t) : teamBringBack(t)), () => startedTeam(t)); };
 
   const brief = () => { setBriefing(true); void tickStep("rules"); };
   const settingsButton = (
@@ -404,7 +417,7 @@ export default function Shell() {
     return (
       <div key={t} role="group" aria-label={`${t}, ${hint}`}>
         {names.includes(t) ? <MenuItem mono checked={t === team} onSelect={() => setPicked(t)} hint={hint}>{t}</MenuItem>
-          : <div className="cut-off-team" role="presentation"><code>{t}</code><span>{hint}</span></div>}
+          : <div className="menu-cut-off" role="presentation"><code>{t}</code><span>{hint}</span></div>}
         <MenuItem indent detail={n === 1 ? "1 agent goes back to its conversation and edits." : `${n} agents go back to their conversations and edits.`}
           onSelect={() => act(() => teamBringBack(t), () => startedTeam(t))}>Bring the team back</MenuItem>
         <MenuItem indent onSelect={() => act(() => teamLeaveStopped(t))}>Leave it stopped</MenuItem>
@@ -472,7 +485,7 @@ export default function Shell() {
       {shown === "window" && (
         <div className="shell-page" inert={covered}>
           <Window team={team} opening={opening} cutOff={team ? cutOff.filter((t) => t.live) : cutOff} onCutOffStarted={startedTeam} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
-            onNewTeam={() => setCreating(true)} onNewTask={() => setTasking([])} onAddTasks={setTasking}
+            onNewTeam={() => setCreating(true)} onNewTask={() => setCards({ drafts: [] })} onAddTasks={(drafts) => setCards({ drafts })}
             onOtherApps={() => openSettings("apps")}
             onMerged={(m) => { setNotice(""); setMerged({ ...m, team: team ?? "" }); void tickStep("review"); }} onDiscarded={(text, r) => { setNotice(""); setDiscarded(r?.undo ? { text, role: r.role, undo: r.undo } : null); if (!r?.undo) setNotice(text); }} undone={undone}
             onOpenFixes={() => openSettings("fixes")}
@@ -495,6 +508,12 @@ export default function Shell() {
         <Notice key={discarded.undo} ms={10_000} onDone={() => setDiscarded(null)}
           action={<TextAction size="sm" onClick={() => undoDiscard(discarded)}>Undo</TextAction>}>{discarded.text}</Notice>
       )}
+      {left && ( // kept until it is closed: while another team runs, a team that was stopped is listed nowhere else
+        <Notice key={left.team} ms={0} onDone={() => setLeft(null)}
+          action={<TextAction size="sm" onClick={() => returnLeft(left.team, left.run?.bring_back === false)}>{left.run?.bring_back === false ? "Start fresh" : "Bring back"}</TextAction>}>
+          <code>{left.team}</code> stopped{left.run?.tasks_done ? ` with ${plural(left.run.tasks_done, "task")} done` : ""}.
+        </Notice>
+      )}
       {notifyOff && (
         <Notice ms={30_000} onDone={() => setNotifyOff(false)}
           action={<TextAction size="sm" onClick={() => void notificationSettingsOpen()}>Open notification settings</TextAction>}>
@@ -512,19 +531,19 @@ export default function Shell() {
       )}
       {adding && team && (
         <AddAgent team={team} roles={(snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").map((t) => t.role ?? t.address)}
-          clis={installedOf(snap?.clis)} onClose={() => setAdding(false)} />
+          clis={installedOf(snap?.clis)} onClose={([picked]) => { setAdding(false); setCards((c) => c && { drafts: c.drafts, picked }); }} />
       )}
       {briefing && team && <TeamBrief team={team} onClose={() => setBriefing(false)} />}
       {tasking && team && (
-        <NewTask team={team} drafts={tasking} onAddAgent={() => { setTasking(null); setAdding(true); }}
+        <NewTask team={team} drafts={tasking.drafts} picked={tasking.picked} onAddAgent={(drafts) => { setCards({ drafts, away: true }); setAdding(true); }}
           onClose={(added, note) => {
-            setTasking(null);
+            setCards(null);
             if (added) { setBoardKey((k) => k + 1); refreshFindings(); void tickStep("board"); }
             if (note) setNotice(note);
           }} />
       )}
       {stopping && team && (
-        <StopTeamSheet team={team} agents={agentsHere} asking={asking} others={others} onClose={() => setStopping(false)} />
+        <StopTeamSheet team={team} agents={agentsHere} asking={asking} others={others} onClose={() => setStopping(false)} onStopped={() => void teamStopped(team, others[0])} />
       )}
       {stoppingAll && <StopAllSheet teams={stoppingAll} onClose={() => setStoppingAll(null)} />}
       {connecting && createPortal(

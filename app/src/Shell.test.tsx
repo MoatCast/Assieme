@@ -72,14 +72,16 @@ vi.mock("./Settings", async () => { const { useState } = await import("react"); 
     <button type="button" onClick={() => onOpenTeam("gamma", "r")}>open nightly review</button></div>;
 } }; });
 vi.mock("./NewTask", () => ({
-  default: ({ team, drafts, onClose, onAddAgent }: { team: string; drafts?: { title: string }[]; onClose: (added: boolean, note?: string) => void; onAddAgent: () => void }) => (
-    <div><span>new task for {team}{drafts?.length ? `: ${drafts.map((d) => d.title).join(",")}` : ""}</span>
+  default: ({ team, drafts, picked, onClose, onAddAgent }: { team: string; drafts?: { title: string }[]; picked?: string; onClose: (added: boolean, note?: string) => void; onAddAgent: (d: object[]) => void }) => (
+    <div><span>new task for {team}{drafts?.length ? `: ${drafts.map((d) => d.title).join(",")}` : ""}{picked && <i> for {picked}</i>}</span>
       <button type="button" onClick={() => onClose(true, "b wasn't told.")}>task added</button>
       <button type="button" onClick={() => onClose(false)}>closed without a task</button>
-      <button type="button" onClick={onAddAgent}>add an agent for it</button></div>
+      <button type="button" onClick={() => onAddAgent([{ finding: 1, title: "Fix: sign-in, my words", notes: "" }])}>add an agent for it</button></div>
   ),
 }));
-vi.mock("./AddAgent", () => ({ default: ({ team, roles }: { team: string; roles: string[] }) => <div>add agent to {team}: {roles.join(",")}</div> }));
+vi.mock("./AddAgent", () => ({ default: ({ team, roles, onClose }: { team: string; roles: string[]; onClose: (added: string[]) => void }) => (
+  <div><span>add agent to {team}: {roles.join(",")}</span><button type="button" onClick={() => onClose(["builder-4"])}>agent added</button><button type="button" onClick={() => onClose([])}>no agent added</button></div>
+) }));
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import { useFindings } from "./Findings";
@@ -186,6 +188,47 @@ test("findings fill the New task panel; it closes if the window moves to another
   fireEvent.click(screen.getByRole("button", { name: "add an agent for it" }));
   expect(screen.queryByText(/new task for/)).toBeNull();
   expect(screen.getByText("add agent to alpha: a")).toBeInTheDocument();
+});
+
+test("+ Add agent from a finding's task: the task comes back with the person's words, and the new agent chosen", async () => {
+  render(<Shell />);
+  await flush();
+  const add = () => {
+    fireEvent.click(screen.getByRole("button", { name: "add finding task" }));
+    fireEvent.click(screen.getByRole("button", { name: "add an agent for it" }));
+  };
+  add();
+  fireEvent.click(screen.getByRole("button", { name: "agent added" }));
+  expect(screen.queryByText(/^add agent to/)).toBeNull();
+  expect(screen.getByText(/^new task for/).textContent).toBe("new task for beta: Fix: sign-in, my words for builder-4");
+  fireEvent.click(screen.getByRole("button", { name: "closed without a task" }));
+  add();
+  fireEvent.click(screen.getByRole("button", { name: "no agent added" }));
+  expect(screen.getByText(/^new task for/).textContent).toBe("new task for beta: Fix: sign-in, my words");
+  fireEvent.click(screen.getByRole("button", { name: "closed without a task" }));
+  fireEvent.click(screen.getByRole("button", { name: "+ Add agent" })); // from the bar: no task follows
+  fireEvent.click(screen.getByRole("button", { name: "agent added" }));
+  expect(screen.queryByText(/^new task for/)).toBeNull();
+});
+
+test("after a team stops the window moves to one that keeps running, and offers the stopped one back", async () => {
+  b.recentTeams.mockResolvedValue({ teams: [{ name: "beta", tasks_done: 1, bring_back: true }] });
+  b.teamBringBack.mockReset().mockResolvedValue({ team: "beta" });
+  render(<Shell />);
+  await flush();
+  const stopIt = async () => {
+    pressFile("onStopTeam");
+    fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
+    await flush();
+  };
+  await stopIt();
+  expect(screen.getByText("window for alpha")).toBeInTheDocument();
+  expect(screen.getByTestId("notice").textContent).toBe("beta stopped with 1 task done.");
+  expect(screen.getByRole("button", { name: "notice ends after 0" })).toBeInTheDocument(); // it stays
+  fireEvent.click(screen.getByRole("button", { name: "Bring back" }));
+  await flush();
+  expect(b.teamBringBack).toHaveBeenCalledExactlyOnceWith("beta");
+  expect(screen.queryByTestId("notice")).toBeNull();
 });
 
 test("the offer shows with and without a running team, and a team brought back is shown once it starts", async () => {

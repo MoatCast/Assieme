@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { agentHint, fieldOf, listTeams, setSetting, teamBringIn, teamImprove, type Finding, type Improvement, type Settings, type TeamListing } from "./bridge";
-import { CheckRow, Key, Sheet, StatusMark, TextAction, Toggle } from "./ui";
+import { agentHint, fieldOf, listTeams, setSetting, teamBringIn, teamImprove, type Finding, type FoundAgent, type Improvement, type Settings, type TeamListing } from "./bridge";
+import { CheckRow, Key, Sheet, StatusMark, TextAction } from "./ui";
+import { names } from "./StopTeamSheet";
 import "./ImproveTeam.css";
 import { agentsCount, andList, errorText } from "./format";
 
@@ -18,15 +19,15 @@ function ReviewBox() {
 
 /** "Bring notes into Assieme?" (Paper "Improve this team: states"): the same agents start again in Assieme. Return and Escape both
  *  keep them as they are, so the one key that changes anything is chosen with the pointer or Tab. */
-function BringIn({ team, agents, onKeep, onBrought }: { team: string; agents: number; onKeep: () => void; onBrought: () => void }) {
-  const [stopOld, setStopOld] = useState(true);
+function BringIn({ team, agents, roles, onKeep, onBrought }: { team: string; agents: number; roles: string[]; onKeep: () => void; onBrought: () => void }) {
+  const one = agents === 1;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const bring = async () => {
     setBusy(true);
     setError("");
     try {
-      await teamBringIn(team, stopOld);
+      await teamBringIn(team);
       onBrought();
     } catch (e) {
       setError(fieldOf(e).message);
@@ -36,19 +37,12 @@ function BringIn({ team, agents, onKeep, onBrought }: { team: string; agents: nu
   return (
     <Sheet title={<>Bring <code>{team}</code> into Assieme?</>} size="sm" onClose={onKeep}
       actions={<>
-        <Key disabled={busy} onClick={() => void bring()}>{agents === 1 ? "Bring 1 agent in" : `Bring ${agents} agents in`}</Key>
-        <Key kind="primary" onClick={onKeep}>Keep them as they are</Key>
+        <Key disabled={busy} onClick={() => void bring()}>{one ? "Bring 1 agent in" : `Bring ${agents} agents in`}</Key>
+        <Key kind="primary" onClick={onKeep}>{one ? "Keep it as it is" : "Keep them as they are"}</Key>
       </>}>
       <div className="improve-confirm" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onKeep(); } }}>
-        <p>{AGAIN.replace("The same agents", "These agents").replace(/^These agents/, "The agents")}</p>
-        <div className="improve-switch">
-          <div>
-            <span className="text">Stop the old agents when the new ones start</span>
-            <span className="mute">Off: both sets run on one repository and both use tokens.</span>
-          </div>
-          <Toggle label="Stop the old agents when the new ones start" checked={stopOld} onChange={setStopOld} />
-        </div>
-        <p className="text">This cannot be undone.</p>
+        <p>{roles.length ? names(roles) : one ? "The agent" : "The agents"} {one ? "moves" : "move"} into Assieme, {one ? "in its" : "each in its"} own copy and with the team rules you have on. {one ? "Its conversation" : "Their conversations"} and unsaved edits come along.</p>
+        <p>{one ? "The old session stops once the new agent runs. If Assieme can’t tell which session it is" : "Each old session stops once its new agent runs. If Assieme can’t tell which session is the old one"}, it leaves it running and tells you.</p>
         {error && <p className="improve-error" role="alert">{error}</p>}
       </div>
     </Sheet>
@@ -109,6 +103,7 @@ function SendRules({ team, f, told, onTold, onClose, onSent }: {
  *  started outside Assieme; while it doesn't, the service looks for none. */
 export default function ImproveTeam({ onClose, outside, onValues }: { onClose: () => void; outside: boolean; onValues: (v: Settings) => void }) {
   const [teams, setTeams] = useState<TeamListing[] | null>(null);
+  const [agents, setAgents] = useState<FoundAgent[]>([]);
   const [team, setTeam] = useState<string | null>(null);
   const [got, setGot] = useState<Improvement | null>(null);
   const [handled, setHandled] = useState<Record<string, string>>({}); // by finding: "Brought in", "Sent"
@@ -129,6 +124,7 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
     void listTeams().then((r) => {
       const found = r.teams.filter((t) => t.kind === "found");
       setTeams(found);
+      setAgents(r.found_agents);
       if (found.length === 1) check(found[0].name);
     }).catch((e) => setError(String(e)));
   }, [outside]);
@@ -240,6 +236,7 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
       </Sheet>
       {bringing && ( // the whole team comes in, so no other row may bring it in again
         <BringIn team={got.team} agents={teams?.find((t) => t.name === got.team)?.agents ?? bringing.to.length}
+          roles={agents.filter((a) => a.group === got.team).map((a) => a.name)}
           onKeep={() => setBringing(null)} onBrought={() => done(got.findings.filter((f) => f.restart), "Brought in")} />
       )}
       {rules && <SendRules team={got.team} f={rules} told={told[rules.id] ?? []} onTold={(roles) => setTold((t) => ({ ...t, [rules.id]: roles }))}

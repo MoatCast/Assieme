@@ -313,6 +313,7 @@ test("a stopped agent says so, with Start again", async () => { // bug 18, Paper
   expect(screen.getByRole("status").textContent).toBe("builder-4 stopped. Start again");
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again" })); });
   expect(b.agentRestart).toHaveBeenCalledWith("shop", "builder-4");
+  expect(b.teamBringBack).not.toHaveBeenCalled();
 });
 
 test("a stopped agent whose change is waiting still offers it for review, as after Undo of a merge (bug 59)", async () => {
@@ -493,17 +494,69 @@ test("••• › Agent details opens the agent's settings only", async () => 
   expect(screen.getByTestId("agent-settings").textContent).toBe("builder-3 settings");
 });
 
-test("Stop agent in the ••• menu says it stopped and offers Start again", async () => {
+test("Stop agent in the ••• menu says it stopped, and offers it back once it has", async () => {
   b.agentStop.mockResolvedValue({ ok: true, detail: "" });
-  await show(pane("builder-3"));
+  b.teamBringBack.mockResolvedValue({ team: "shop" });
+  const { rerender, props } = await show(pane("builder-3"));
   fireEvent.click(screen.getByRole("button", { name: "More for builder-3" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
   expect(b.agentStop).not.toHaveBeenCalled();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop builder-3" })); });
   expect(b.agentStop).toHaveBeenCalledWith("shop", "builder-3");
-  expect(screen.getByRole("status").textContent).toContain("builder-3 stopped.");
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again" })); });
-  expect(b.agentRestart).toHaveBeenCalledWith("shop", "builder-3");
+  expect(screen.getByRole("status").textContent).toBe("builder-3 stopped.");
+  rerender(<AgentPanel {...props} pane={pane("builder-3", { state: "exited", live: false, can_return: true })} />);
+  expect(screen.getByRole("status").textContent).toBe("builder-3 stopped. Bring back"); // said once
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Bring back" })); });
+  expect(b.teamBringBack).toHaveBeenCalledExactlyOnceWith("shop", "builder-3");
+  expect(b.agentRestart).not.toHaveBeenCalled();
+});
+
+test("the ••• menu's stop sheet names the Board card that waits for the agent's question", async () => {
+  await show(pane("planner", { state: "asking", fix: { id: "q", text: "Go?", buttons: [] }, holds: "Add retry metrics to the dashboard" }));
+  fireEvent.click(screen.getByRole("button", { name: "More for planner" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop planner/ }));
+  expect(screen.getByRole("dialog", { name: "Stop planner?" }).textContent).toContain("Its copy and changes stay, ready to review. Its question stays until you bring planner back, and “Add retry metrics to the dashboard” is not handed out. The other agents keep working.");
+});
+
+test("a refused Bring back says why and can be tried again", async () => {
+  b.teamBringBack.mockRejectedValue(new Error("planner's copy is gone."));
+  await show(pane("planner", { state: "exited", live: false, can_return: true }));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Bring back" })); });
+  expect(screen.getByRole("alert").textContent).toBe("planner's copy is gone.");
+  expect(screen.getByRole("button", { name: "Bring back" })).toBeEnabled();
+});
+
+test.each([
+  ["stopped", "Done: builder-2 runs in Assieme, and its Terminal session has stopped"],
+  ["kept", "Note: builder-2 runs in Assieme. Its old session couldn’t be identified and may still run; close it yourself"],
+  [undefined, "Done: builder-2 runs in Assieme. Assieme can now answer and fix it"], // an older service doesn't say
+] as const)("bringing an outside agent in: its old session %s", async (old, said) => {
+  let answer: (v: object) => void = () => {};
+  b.agentBringIn.mockReturnValue(new Promise((r) => { answer = r; }));
+  const onNotice = vi.fn();
+  const { props, unmount } = await show(pane("builder", { reachable: false }), { watchOnly: true, onNotice });
+  fireEvent.click(screen.getByRole("button", { name: "Bring it into Assieme" }));
+  const card = screen.getByTestId("card");
+  expect(card.textContent).toMatch(/Assieme starts a new builder in its own copy, with the same task, conversation and unsaved edits\. The Terminal session\s+stops once the new builder runs\./);
+  expect(card.textContent).toContain("Starting builder in Assieme…");
+  await act(async () => answer({ team: "shop", role: "builder-2", old }));
+  expect(b.agentBringIn).toHaveBeenCalledExactlyOnceWith("builder");
+  expect(card.querySelector(".ui-check")!.textContent).toBe(said);
+  expect(props.onChanged).toHaveBeenCalled();
+  expect(onNotice).not.toHaveBeenCalled();
+  unmount(); // the new agent takes its row: only what is left to do is said on
+  expect(onNotice).toHaveBeenCalledTimes(old === "kept" ? 1 : 0);
+  if (old === "kept") expect(render(onNotice.mock.calls[0][0]).container.textContent).toContain("may still run; close it yourself");
+});
+
+test("an outside agent that can't be brought in says why, and Try again asks again", async () => {
+  b.agentBringIn.mockRejectedValueOnce(new Error("The folder is in the middle of a merge.")).mockResolvedValue({ team: "shop", role: "builder", old: "stopped" });
+  await show(pane("builder", { reachable: false }), { watchOnly: true });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Bring it into Assieme" })); });
+  expect(screen.getByTestId("card").textContent).toContain("Assieme couldn’t start its builder; the Terminal session still runs. Try again");
+  expect(screen.getByTestId("card").textContent).toContain("The folder is in the middle of a merge.");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
+  expect(screen.getByTestId("card").textContent).toContain("builder runs in Assieme, and its Terminal session has stopped");
 });
 
 test("Open full size hides the list", async () => {

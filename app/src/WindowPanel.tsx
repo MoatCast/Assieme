@@ -1,8 +1,9 @@
 // The window's right side: what the selected row shows, with the review and the notices above it.
-import { pickFolder, teamSetProject, teamStartAgain, type CutOffTeam, type FindingsData, type MergeResult, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
+import { pickFolder, teamBringBack, teamSetProject, teamStartAgain, type CutOffTeam, type FindingsData, type MergeResult, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import Activity from "./Activity";
 import type { Selection } from "./AgentList";
 import AgentPanel from "./AgentPanel";
+import { MoreMenu, StartFresh } from "./AgentPanelMenu";
 import type { Answer } from "./answers";
 import Board from "./Board";
 import Findings from "./Findings";
@@ -45,16 +46,17 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   /** The team runs again, and these agents didn't come back. */
   cut?: CutOffTeam;
   narrow: boolean;
-  /** A notice about a task removed from the Findings page. */
+  /** A notice that outlives its page: a task removed from the Findings page, an old session that may still run. */
   onRemoved: (notice: ReactNode) => void;
 }) {
   const [startingAgain, setStartingAgain] = useState<string | null>(null); // the team, as this panel stays for the next one
-  const startAgain = async () => {
+  const startAgain = async (call: (team: string) => Promise<unknown>) => {
     setFailure("");
     setStartingAgain(team);
-    await teamStartAgain(team).then(refresh, failed);
+    await call(team).then(refresh, failed);
     setStartingAgain((t) => (t === team ? null : t));
   };
+  const canReturn = map.panes.some((p) => p.can_return);
   const selectedPane = sel?.kind === "agent" ? map.panes.find((p) => p.role === sel.role) ?? bare(sel.role) : null;
   const waitsFor = map.waiting?.find((w) => w.role === selectedPane?.role && !selectedPane.live)?.for ?? null;
   const view = !review && sel?.kind === "view" ? sel.view : null;
@@ -83,7 +85,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           onChanged={refresh} onReview={onReview} answered={answers[`${team}/${selectedPane.role}`]} onAnswered={(a) => onAnswer(selectedPane.role, a)} focusTell={focusTell} delivery={delivery}
           queue={{ order: model.order, onSelect: onSelectAgent }}
           mark={{ on: marks.on.includes(selectedPane.role), toggle: () => marks.toggle(selectedPane.role) }}
-          onActivity={() => onSelect({ kind: "view", view: "activity" })} onMerged={onMerged} />
+          onActivity={() => onSelect({ kind: "view", view: "activity" })} onMerged={onMerged} onNotice={onRemoved} />
       )}
       {!review && sel?.kind === "findings" && (findings ? (
         <Findings key={team} team={team} data={findings} waiting={waiting} open={sel.finding} narrow={narrow}
@@ -97,8 +99,10 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           {map.run && <p>{[ran(map.run.minutes), `Assieme fixed ${map.run.fixed === 1 ? "1 problem" : `${map.run.fixed} problems`}`,
             map.run.tasks_done && `${map.run.tasks_done === 1 ? "1 task" : `${map.run.tasks_done} tasks`} done`].filter(Boolean).join(" · ")}</p>}
           <div className="panel-empty-buttons">
-            <Key kind="primary" disabled={startingAgain === team} onClick={() => void startAgain()}>{startingAgain === team ? "Starting…" : "Start again"}</Key>
+            <Key kind="primary" disabled={startingAgain === team} onClick={() => void startAgain(canReturn ? teamBringBack : teamStartAgain)}>
+              {startingAgain === team ? "Starting…" : canReturn ? "Bring back" : "Start fresh"}</Key>
             <Key onClick={() => onSelect({ kind: "view", view: "activity" })}>Open Activity</Key>
+            {canReturn && <MoreMenu label={`More for ${team}`} disabled={startingAgain === team}><StartFresh onSelect={() => void startAgain(teamStartAgain)} /></MoreMenu>}
           </div>
           {findings && <FindingsLine all={findings.findings} onOpen={onFindings} />}
           {/* the stop sheet promised their work stays in their copies, ready to review */}

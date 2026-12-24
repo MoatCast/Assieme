@@ -398,7 +398,7 @@ test("Review opens in the panel; Back returns to the agent; a merge closes it", 
   expect(screen.queryByTestId("panel-review")).toBeNull();
 });
 
-test("no team running: Recent teams with Start again, and the panel offers to start one", async () => {
+test("no team running: a team stopped before the update has only Start fresh, and the panel offers to start one", async () => {
   b.reviewWaiting.mockResolvedValue([{ team: "website", project: "/w", role: "docs-writer", branch: "b", ahead: 2 }]);
   b.recentTeams.mockResolvedValue({ teams: [{ name: "shop", project: "/p", task: null, stopped_at: "12:40", minutes: 192, tasks_done: 3 }] });
   b.teamStartAgain.mockResolvedValue({ team: "shop" });
@@ -406,8 +406,10 @@ test("no team running: Recent teams with Start again, and the panel offers to st
   expect(screen.queryByRole("button", { name: /Team overview/ })).toBeNull(); // no views without a team
   expect(screen.getByText("Recent teams")).toBeInTheDocument();
   expect(screen.getByText("Stopped at 12:40 with 3 tasks done.")).toBeInTheDocument();
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again ›" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start fresh" })); });
   expect(b.teamStartAgain).toHaveBeenCalledWith("shop");
+  expect(screen.queryByRole("button", { name: "Bring back" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "More for shop" })).toBeNull();
   expect(screen.getByRole("heading", { name: "Start a team" })).toBeInTheDocument();
   expect(screen.getByText(/fixes\s+problems on its own while they work\.$/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "New team" }));
@@ -547,36 +549,73 @@ test("without a team, one just started is opening, not an empty window", async (
   expect(screen.queryByText("Opening shop…")).toBeNull();
 });
 
-test("Recent teams: Clear history asks first; Keep the list keeps it, Clear history empties it", async () => {
+test("Recent teams: Clear recent teams asks first; Keep the list keeps it, Clear recent teams empties it", async () => {
   b.recentTeams.mockResolvedValue({ teams: [{ name: "shop", project: "/p", task: null, stopped_at: "12:40", minutes: 5, tasks_done: 1 },
     { name: "docs", project: "/d", task: null, stopped_at: "09:10 on 28 Nov", minutes: 5, tasks_done: 0 }] });
   b.clearRecentTeams.mockResolvedValue({ teams: [] });
   await show(MAP(), null);
-  fireEvent.click(screen.getByRole("button", { name: "Clear history" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear recent teams" }));
   screen.getByText("The 2 teams leave this list. Their copies, branches and changes to review stay.");
   fireEvent.click(screen.getByRole("button", { name: "Keep the list" }));
   expect(b.clearRecentTeams).not.toHaveBeenCalled();
   expect(screen.getByText("Stopped at 09:10 on 28 Nov.")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Clear history" }));
-  await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear history" })); });
+  fireEvent.click(screen.getByRole("button", { name: "Clear recent teams" }));
+  await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear recent teams" })); });
   expect(b.clearRecentTeams).toHaveBeenCalled();
   expect(screen.queryByText("Recent teams")).toBeNull();
 });
 
-test("Recent teams: a Start again that fails says why", async () => {
+test("Recent teams: a Start fresh that fails says why", async () => {
   b.recentTeams.mockResolvedValue({ teams: [{ name: "shop", project: "/p", task: null, stopped_at: "12:40", minutes: 5, tasks_done: 1 }] });
   b.teamStartAgain.mockRejectedValue(new Error("Not available yet."));
   await show(MAP(), null);
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again ›" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start fresh" })); });
   expect(screen.getByRole("alert").textContent).toBe("Not available yet.");
   expect(screen.getByText("Stopped at 12:40 with 1 task done.")).toBeInTheDocument();
 });
 
-test("a stopped team's Start again that fails shows why in the panel", async () => {
+test("a stopped team's Start fresh that fails shows why in the panel", async () => {
   await show(MAP({ stopped: true, panes: [pane("a", { state: "exited" })], run: { minutes: 5, fixed: 0, tasks_done: 0, stopped_at: "12:40" } }));
   b.teamStartAgain.mockRejectedValue(new Error("The project folder was moved."));
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start fresh" })); });
   expect(screen.getByRole("alert").textContent).toBe("The project folder was moved.");
+});
+
+const RECENT = (over: object) => ({ name: "shop", project: "/p", task: null, stopped_at: "14:40", minutes: 5, tasks_done: 1, bring_back: true, ...over });
+test("Recent teams: Bring back returns a team, Start fresh is in its menu, and its row says what waits and what was fixed", async () => {
+  b.recentTeams.mockResolvedValue({ teams: [RECENT({ asks: ["planner"], fixed: 2 }), RECENT({ name: "docs", asks: ["a", "b"], fixed: 1 }), RECENT({ name: "api" })] });
+  b.teamBringBack.mockResolvedValue({ team: "shop" });
+  b.teamStartAgain.mockResolvedValue({ team: "shop" });
+  const { props, rerender } = await show(MAP(), null);
+  const onCutOffStarted = vi.fn();
+  rerender(<Window {...props} onCutOffStarted={onCutOffStarted} />);
+  const rows = () => [...document.querySelectorAll<HTMLElement>(".recent-team")];
+  expect(rows()[0].textContent).toContain("Stopped at 14:40 with 1 task done.planner will ask its question againAAssieme fixed 2 problems");
+  expect(rows()[1].textContent).toContain("a and b will ask their questions againAAssieme fixed 1 problem");
+  expect(rows()[2].textContent).not.toMatch(/again|fixed/);
+  await act(async () => { fireEvent.click(within(rows()[0]).getByRole("button", { name: "Bring back" })); });
+  expect(b.teamBringBack).toHaveBeenCalledExactlyOnceWith("shop");
+  expect(onCutOffStarted).toHaveBeenCalledExactlyOnceWith("shop");
+  fireEvent.click(screen.getByRole("button", { name: "More for shop" }));
+  expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Bring back Agents return to their conversations and edits", "Start fresh The same team and task, with new conversations"]);
+  await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Start fresh/ })); });
+  expect(b.teamStartAgain).toHaveBeenCalledExactlyOnceWith("shop");
+  // a team that starts is no longer a recent one
+  rerender(<Window {...props} starting={[{ team: "shop", project: "/p", roles: [], error: null, done: false }]} />);
+  expect(rows().map((r) => r.querySelector("code")!.textContent)).toEqual(["docs", "api"]);
+});
+
+test("a stopped team that can return: Bring back is the key, Start fresh is in ···", async () => {
+  await show(MAP({ stopped: true, panes: [pane("a", { state: "exited", can_return: true }), pane("b", { state: "exited" })], run: { minutes: 5, fixed: 0, tasks_done: 0, stopped_at: "12:40" } }));
+  b.teamBringBack.mockResolvedValue({ team: "shop" });
+  b.teamStartAgain.mockResolvedValue({ team: "shop" });
+  expect(screen.queryByRole("button", { name: "Start fresh" })).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Bring back" })); });
+  expect(b.teamBringBack).toHaveBeenCalledExactlyOnceWith("shop");
+  expect(b.teamStartAgain).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "More for shop" }));
+  await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Start fresh/ })); });
+  expect(b.teamStartAgain).toHaveBeenCalledExactlyOnceWith("shop");
 });
 
 test("a stopped team: the panel says when it stopped, and its run once", async () => {
@@ -585,7 +624,7 @@ test("a stopped team: the panel says when it stopped, and its run once", async (
   expect(screen.getByText("Ran 3 h 12 min · Assieme fixed 4 problems · 3 tasks done")).toBeInTheDocument();
   expect(screen.getByText("All 2 agents stopped at 12:40.")).toBeInTheDocument();
   b.teamStartAgain.mockResolvedValue({ team: "shop" });
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start again" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Start fresh" })); });
   expect(b.teamStartAgain).toHaveBeenCalledWith("shop");
   fireEvent.click(screen.getByRole("button", { name: "Open Activity" }));
   expect(screen.getByTestId("panel-activity")).toBeInTheDocument();
@@ -1038,17 +1077,17 @@ test("a team whose data can't be read says why instead of opening without end", 
   expect(screen.queryByText("Opening shop…")).toBeNull();
 });
 
-test("a stopped team's Start again says Starting… and can't be pressed twice", async () => {
+test("a stopped team's Start fresh says Starting… and can't be pressed twice", async () => {
   await show(MAP({ stopped: true, panes: [pane("a", { state: "exited" })], run: { minutes: 5, fixed: 0, tasks_done: 0, stopped_at: "12:40" } }));
   let started: (v: unknown) => void = () => {};
   b.teamStartAgain.mockReturnValue(new Promise((r) => { started = r; }));
-  fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start fresh" }));
   const key = screen.getByRole("button", { name: "Starting…" });
   expect(key).toBeDisabled();
   fireEvent.click(key);
   expect(b.teamStartAgain).toHaveBeenCalledTimes(1);
   await act(async () => started({ team: "shop" }));
-  expect(screen.getByRole("button", { name: "Start again" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Start fresh" })).toBeEnabled();
 });
 
 test("an agent that didn't come back and has no terminal still has its row and its card", async () => {

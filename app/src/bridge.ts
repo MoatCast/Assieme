@@ -144,13 +144,14 @@ export async function teamsByMachine(): Promise<{ machines: MachineTeams[] }> {
   };
 }
 export const runFound = (team: string, on: boolean) => call<{ ok: boolean }>("team.run_found", { team, on });
-/** Bring an agent started outside Assieme in: a new agent in its own copy, same task and conversation. */
+/** Bring an agent started outside Assieme in: a new agent in its own copy, same task, conversation and unsaved edits. Its old
+ *  session stops once the new agent runs; `old` says whether it did, and is absent from an older service. */
 export const agentBringIn = (name: string) =>
-  call<{ team: string; role: string; old?: "stopped" | "kept" }>("agent.bring_in", { name }, 180);
+  call<{ team: string; role: string; old?: "stopped" | "kept" }>("agent.bring_in", { name, stop_old: true }, 180);
 /** "Bring notes into Assieme?" (B3): every agent of a team found on this Mac starts again in Assieme, each in its own
- *  copy with the team rules; `stop_old` stops the old agents once the new ones start. */
-export const teamBringIn = (team: string, stop_old: boolean) =>
-  call<{ team: string; agents: number }>("team.bring_in", { team, stop_old }, 180);
+ *  copy with the team rules, and each old session stops once its new agent runs. */
+export const teamBringIn = (team: string) =>
+  call<{ team: string; agents: number }>("team.bring_in", { team, stop_old: true }, 180);
 
 /** Recent folders and git repositories in the home folder (B3), newest first; `last_used` ISO, null when never used
  *  with Assieme. The Ready check, the project menu (4c) and Task (4e). */
@@ -602,7 +603,7 @@ export const agentWork = (team: string, role: string) => call<AgentWork>("agent.
 /** Give a paused agent a hint in the person's words and resume it. `at` is HH:MM. */
 export const agentHint = (team: string, role: string, text: string) => call<Done & { at: string }>("agent.hint", { team, role, text }, 40);
 
-/** Stop one agent: its copy and changes stay, ready to review; its question closes. */
+/** Stop one agent: its copy, changes, conversation and question stay until `teamBringBack` names it. */
 export const agentStop = (team: string, role: string) => call<Done>("agent.stop", { team, role });
 export const agentRestart = (team: string, role: string) => call<Done>("agent.restart", { team, role });
 /** Only what the person changed. */

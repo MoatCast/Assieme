@@ -1,17 +1,19 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { asked, type Answer } from "./answers";
-import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type DiscardResult, type MergeResult, type RecentTeam, type Starting, type TaskDraft, type TeamMap } from "./bridge";
+import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamBringBack, teamStartAgain, type CutOffTeam, type DiscardResult, type MergeResult, type RecentTeam, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import { useDelivery } from "./MessageWaiting";
 import WindowPanel, { ReadyToReview } from "./WindowPanel";
 import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
 import CutOff, { reason } from "./CutOff";
 import CommandPalette, { type PaletteAction } from "./CommandPalette";
 import Stage from "./Stage";
-import { Key, Sheet, Spinner, TextAction } from "./ui";
+import { AssiemeBadge, Key, MenuItem, Sheet, Spinner, TextAction } from "./ui";
+import { MoreMenu, StartFresh } from "./AgentPanelMenu";
 import Offline from "./Offline";
 import PlanBars from "./PlanBars";
 import Review from "./Review";
+import { names } from "./StopTeamSheet";
 import { useFindings } from "./Findings";
 import { isOpen } from "./findingText";
 import { listModel, teamFinished, type ListModel } from "./listModel";
@@ -258,7 +260,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   if (!team && !opening) {
     const empty: ListModel = { starting: false, stopped: true, needs: [], working: [], done: [], stale: false, toReview: 0, order: [], failed: null, notStarted: [] };
     // Keyed so it's read again when an offer goes: Leave it stopped moves the team there.
-    const recent = <RecentTeams key={cutOff.map((t) => t.team).join("\n")} />;
+    const recent = <RecentTeams key={cutOff.map((t) => t.team).join("\n")} starting={starting} onStarted={onCutOffStarted} />;
     return (
       <div className="window" data-narrow={narrow}>
         <div className="window-list">
@@ -344,8 +346,9 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
 const crowded = (m: ListModel, height: number) =>
   rows(m).length * 56 + [m.needs, m.working, m.done].filter((s) => s.length).length * 34 > height - 540;
 
-/** Recent teams when none runs (Paper "no team running"): each with Start again. */
-function RecentTeams() {
+/** Recent teams when none runs (Paper "no team running"): "Bring back" returns a team to its conversations. One stopped before
+ *  Assieme kept them can only start fresh. */
+function RecentTeams({ starting, onStarted }: { starting: Starting[]; onStarted: (team: string) => void }) {
   const [teams, setTeams] = useState<RecentTeam[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -353,11 +356,12 @@ function RecentTeams() {
   useEffect(() => {
     recentTeams().then((r) => setTeams(r.teams), (e) => { setTeams([]); setError(errorText(e)); });
   }, []);
-  const again = async (name: string) => {
+  const start = async (name: string, call: (team: string) => Promise<unknown>) => {
     setBusy(name);
     setError("");
     try {
-      await teamStartAgain(name);
+      await call(name);
+      onStarted(name);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -372,22 +376,34 @@ function RecentTeams() {
       setError(errorText(e));
     }
   };
-  if (!teams?.length && !error) return null;
+  const shown = teams?.filter((t) => !starting.some((s) => s.team === t.name && !s.done)) ?? [];
+  if (!shown.length && !error) return null;
   return (
     <div className="list-recent">
-      {teams && teams.length > 0 && <div className="list-label recent-label">Recent teams<TextAction onClick={() => setClearing(true)}>Clear history</TextAction></div>}
-      {teams?.map((t) => (
-        <div className="recent-team" key={t.name}>
-          <div className="recent-team-head"><code>{t.name}</code>
-            <TextAction disabled={busy === t.name} onClick={() => void again(t.name)}>{busy === t.name ? "Starting…" : "Start again ›"}</TextAction></div>
-          <p>Stopped at {t.stopped_at}{t.tasks_done ? ` with ${t.tasks_done === 1 ? "1 task" : `${t.tasks_done} tasks`} done` : ""}.</p>
-        </div>
-      ))}
+      {shown.length > 0 && <div className="list-label recent-label">Recent teams<TextAction onClick={() => setClearing(true)}>Clear recent teams</TextAction></div>}
+      {shown.map((t) => {
+        const back = () => void start(t.name, teamBringBack), fresh = () => void start(t.name, teamStartAgain);
+        return (
+          <div className="recent-team" key={t.name}>
+            <div className="recent-team-head"><code>{t.name}</code>
+              <TextAction size="sm" disabled={busy !== null} onClick={t.bring_back ? back : fresh}>{busy === t.name ? "Starting…" : t.bring_back ? "Bring back" : "Start fresh"}</TextAction>
+              {t.bring_back && (
+                <MoreMenu label={`More for ${t.name}`} disabled={busy !== null}>
+                  <MenuItem detail="Agents return to their conversations and edits" onSelect={back}>Bring back</MenuItem>
+                  <StartFresh onSelect={fresh} />
+                </MoreMenu>
+              )}</div>
+            <p>Stopped at {t.stopped_at}{t.tasks_done ? ` with ${plural(t.tasks_done, "task")} done` : ""}.</p>
+            {t.bring_back && !!t.asks?.length && <p className="waiting">{names(t.asks)} will ask {t.asks.length === 1 ? "its question" : "their questions"} again</p>}
+            {!!t.fixed && <p className="fixed"><AssiemeBadge />Assieme fixed {plural(t.fixed, "problem")}</p>}
+          </div>
+        );
+      })}
       {error && <p className="recent-error" role="alert">{error}</p>}
       {clearing && teams && (
         <Sheet title="Clear the recent teams?" onClose={() => setClearing(false)}
-          actions={<><Key onClick={() => void clear()}>Clear history</Key><Key kind="primary" onClick={() => setClearing(false)}>Keep the list</Key></>}>
-          <p>{`${teams.length === 1 ? "The team leaves" : `The ${teams.length} teams leave`} this list. Their copies, branches and changes to review stay.`}</p>
+          actions={<><Key onClick={() => void clear()}>Clear recent teams</Key><Key kind="primary" onClick={() => setClearing(false)}>Keep the list</Key></>}>
+          <p>{shown.length === 1 ? "The team leaves this list. Its" : `The ${shown.length} teams leave this list. Their`} copies, branches and changes to review stay.</p>
         </Sheet>
       )}
     </div>

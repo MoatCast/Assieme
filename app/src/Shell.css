@@ -31,9 +31,9 @@
 .shell-bar .ui-menu .needs { color: var(--color-needs-you-text); }
 .shell-bar .ui-menu .ok { color: var(--color-working); }
 /* A stopped team that isn't in the window: a row to read, in the place of a team's row. */
-.cut-off-team { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-2); min-height: 36px; box-sizing: border-box;
+.menu-cut-off { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-2); min-height: 36px; box-sizing: border-box;
   padding: var(--spacing-2) var(--spacing-3) var(--spacing-2) calc(var(--spacing-3) + 14px + var(--spacing-2)); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.cut-off-team span { color: var(--color-text-mute); }
+.menu-cut-off span { color: var(--color-text-mute); }
 .window-strip { height: 40px; flex-shrink: 0; display: flex; align-items: center; justify-content: flex-end; padding-right: var(--spacing-4); } /* First run has no bar: the window buttons and dragging need a place */
 .shell-page { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 .shell-page[hidden], .shell-bar[hidden] { display: none; }

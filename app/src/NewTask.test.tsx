@@ -364,3 +364,22 @@ test("New task keeps the sheet open with the reason when adding fails, and Escap
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(close).toHaveBeenCalledWith(false, undefined);
 });
+
+test("the agent just added for a finding gets it, before its terminal is listed too", async () => {
+  b.boardAdd.mockResolvedValue({ told: "not_running" });
+  team(pane("reviewer", { edits: false }));
+  const drafts = [{ finding: 3, title: "Fix: sign-in", notes: "", by: "reviewer", confirmedBy: null }];
+  const close = vi.fn();
+  const { rerender } = render(<NewTask team="shop" drafts={drafts} picked="builder-4" onClose={close} onAddAgent={vi.fn()} />);
+  await flush();
+  expect(screen.getByRole("button", { name: /Give it to/ }).textContent).toContain("builder-4");
+  expect(screen.queryByText("No agent in this team can edit files.")).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add task" })); });
+  expect(b.boardAdd).toHaveBeenCalledWith("shop", "Fix: sign-in", "builder-4", undefined, 3);
+  // one that only reads can't get it
+  team(pane("reviewer", { edits: false }), pane("reviewer-2", { edits: false }));
+  rerender(<NewTask key="again" team="shop" drafts={drafts} picked="reviewer-2" onClose={close} onAddAgent={vi.fn()} />);
+  await flush();
+  expect(screen.getByRole("button", { name: /Give it to/ }).textContent).toContain("Not assigned yet");
+  expect(screen.getByText("No agent in this team can edit files.")).toBeInTheDocument();
+});

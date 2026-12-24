@@ -2,8 +2,8 @@
 // didn't work, finished agent with preview running, failed start, agent started outside Assieme, action results): its
 // card, its live terminal, what it did and what Assieme did.
 import { asked, isAnswered, type Answer } from "./answers";
-import { useEffect, useRef, useState } from "react";
-import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, openLink, signinOutcome,
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, openLink, signinOutcome, teamBringBack,
   type ActivityRow, type AgentDetail as Detail, type AgentWork, type CutOffTeam, type HeldAnswer, type Limit, type MergeResult, type Pane, type ReviewWaiting, type SigninOutcome, type WaitFor } from "./bridge";
 import AgentDetail, { Recent } from "./AgentDetail";
 import { AgentPanelMenu } from "./AgentPanelMenu";
@@ -13,10 +13,12 @@ import { HeldLine, MessageWaiting, type Delivery } from "./MessageWaiting";
 import { NeedsCard, ReturnCard, UsageCard } from "./NeedsCards";
 import FixRow from "./FixRow";
 import { startsOnce } from "./listModel";
+import { guessSeat, useBand } from "./band";
+import Musician from "./Musician";
 import { kindName } from "./kinds";
 import { host, usePreviews } from "./Preview";
 import Terminal from "./Terminal";
-import { CheckRow, IconButton, Key, Notice, PanelHeader, QuestionCard, Sheet, StatusMark, TerminalFrame, TextAction } from "./ui";
+import { CheckRow, IconButton, Key, Notice, PanelHeader, QuestionCard, Sheet, StatusMark, TerminalFrame, TextAction, withCode } from "./ui";
 import "./AgentPanel.css";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
@@ -68,14 +70,20 @@ function SignIn({ team, pane, onChanged }: { team: string; pane: Pane; onChanged
 }
 
 /** Paper "agent started outside Assieme": Assieme only watches it; Bring it into Assieme starts it in its own copy. */
-function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void }) {
+function OutsideCard({ pane, onChanged, onNotice }: { pane: Pane; onChanged: () => void; onNotice?: (notice: ReactNode) => void }) {
   const [state, setState] = useState<"idle" | "busy" | "done">("idle");
   const [error, setError] = useState("");
+  const [now, setNow] = useState<Awaited<ReturnType<typeof agentBringIn>> | null>(null);
+  const kept = now?.old === "kept" && <><code>{now.role}</code> runs in Assieme. Its old session couldn’t be identified and may still run; close it yourself</>;
+  // The card goes once the new agent takes this row: what is left for the person to do stays in a notice.
+  const left = useRef(() => {});
+  left.current = () => { if (kept) onNotice?.(<Notice state="note" ms={0} onDone={() => onNotice(null)}>{kept}</Notice>); };
+  useEffect(() => () => left.current(), []);
   const bring = async () => {
     setState("busy");
     setError("");
     try {
-      await agentBringIn(pane.role);
+      setNow(await agentBringIn(pane.role));
       setState("done");
       onChanged();
     } catch (e) {
@@ -93,10 +101,32 @@ function OutsideCard({ pane, onChanged }: { pane: Pane; onChanged: () => void })
           <Key kind="primary" onClick={() => void bring()}>Bring it into Assieme</Key>
         </div>
       )}
-      {state === "busy" && <CheckRow state="running">Starting <code>{pane.role}</code> in Assieme…</CheckRow>}
-      {state === "done" && <CheckRow state="done"><code>{pane.role}</code> runs in Assieme. Assieme can now answer and fix it</CheckRow>}
-      {error && <p className="card-result bad">Assieme couldn’t start its {pane.role}; the Terminal session still runs. <TextAction onClick={() => void bring()}>Try again</TextAction>
-        <span className="sr-only"> {error}</span></p>}
+      {state === "busy" && <>
+        <p className="card-sub">Assieme starts a new <code>{pane.role}</code> in its own copy, with the same task, conversation and unsaved edits. The Terminal session
+          stops once the new <code>{pane.role}</code> runs.</p>
+        <CheckRow state="running">Starting <code>{pane.role}</code> in Assieme…</CheckRow>
+      </>}
+      {state === "done" && now && (kept ? <CheckRow state="note">{kept}</CheckRow>
+        : <CheckRow state="done"><code>{now.role}</code> runs in Assieme{now.old ? ", and its Terminal session has stopped" : ". Assieme can now answer and fix it"}</CheckRow>)}
+      {error && <CheckRow state="failed" detail={error}>Assieme couldn’t start its <code>{pane.role}</code>; the Terminal session still runs. <TextAction onClick={() => void bring()}>Try again</TextAction></CheckRow>}
+    </div>
+  );
+}
+
+/** Paper "After stopping planner": it returns to its conversation, or starts again where that isn't possible. */
+function Stopped({ team, role, canReturn, onAct }: { team: string; role: string; canReturn?: boolean;
+  onAct: (call: () => Promise<{ ok: boolean; detail: string }>) => Promise<void> }) {
+  const band = useBand(team);
+  const [busy, setBusy] = useState(false);
+  const back = async () => {
+    setBusy(true);
+    await onAct(() => (canReturn ? teamBringBack(team, role).then(() => ({ ok: true, detail: "" })) : agentRestart(team, role)));
+    setBusy(false);
+  };
+  return (
+    <div className="panel-said stopped">
+      <Musician instrument={(band[role] ?? guessSeat(role)).musician} role={role} state="exited" noDot />
+      <p role="status"><code>{role}</code> stopped. <TextAction disabled={busy} onClick={() => void back()}>{busy ? "Starting…" : canReturn ? "Bring back" : "Start again"}</TextAction></p>
     </div>
   );
 }
@@ -107,7 +137,7 @@ const waits = (p: Pane) => `${p.state}/${p.fix?.id ?? ""}`;
 const sentOf = (a: Answer, p: Pane) => ({ label: a.label!, at: a.held?.at ?? clock(new Date(a.nonce)), held: a.held, was: waits(p) });
 const ASKS = ".agent-panel > .ui-card.needs, .agent-panel > .ui-card.note";
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, cut, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, onAnswered, focusTell, delivery, queue, mark, onActivity, onOpenFixes, onMerged }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, cut, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, onAnswered, focusTell, delivery, queue, mark, onActivity, onOpenFixes, onMerged, onNotice }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -155,6 +185,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   onOpenFixes?: () => void;
   /** A merge from the finished card (its claim check answered). */
   onMerged?: (m: MergeResult) => void;
+  /** What stays to be said once this panel has gone. */
+  onNotice?: (notice: ReactNode) => void;
 }) {
   const [d, setD] = useState<Detail | null | undefined>(undefined); // undefined: not answered yet
   const [work, setWork] = useState<AgentWork | null>(null);
@@ -166,7 +198,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const [hinted, setHinted] = useState<Sent | null>(null);
   const [draft, setDraft, restored] = useUnsent(team, pane.role, "reply");
   const [replied, setReplied] = useState<Sent | null>(null);
-  const [said, setSaid] = useState<{ text: string; startAgain?: boolean } | null>(null);
+  const [said, setSaid] = useState("");
   const [note, setNote] = useState("");
   const [removing, setRemoving] = useState(false);
   const [readAt] = useState(() => clock(new Date()));
@@ -206,7 +238,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     first.current = was;
     setHinted(null);
     setReplied(null);
-    setSaid(null);
+    setSaid("");
   }, [was]);
   // An answer sent from the command palette shows here as if pressed on the card. Only a new one: the panel remounts
   // when another agent is chosen, and an old answer would cover the question asked since.
@@ -272,7 +304,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     );
   };
   const card = (() => {
-    if (watchOnly) return <OutsideCard pane={pane} onChanged={onChanged} />;
+    if (watchOnly) return <OutsideCard pane={pane} onChanged={onChanged} onNotice={onNotice} />;
     if (sent) return null; // answered: the Notice below says what went (Paper "after answering")
     if (hinted?.waiting) return <div className="panel-said sent"><HeldLine /></div>;
     if (hinted) return <p className="panel-said sent" role="status"><span className="ok"><StatusMark state="done" />Sent your hint at {hinted.at}. <code>{role}</code> is working again</span></p>;
@@ -306,8 +338,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           </div>
         </div>
       );
-    if (pane.state === "exited" && !said?.startAgain) { // Paper "After stopping planner"
-      const stopped = <p className="panel-said" role="status"><code>{role}</code> stopped. <TextAction onClick={() => void act(() => agentRestart(team, role))}>Start again</TextAction></p>;
+    if (pane.state === "exited") {
+      const stopped = <Stopped team={team} role={role} canReturn={pane.can_return} onAct={act} />;
       // its change stays to review after it stops, and after a merge is undone (bug 59)
       return review?.ahead ? <>{stopped}{finished()}</> : stopped;
     }
@@ -343,18 +375,18 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           <h2 data-tauri-drag-region>{role}</h2>
           <span className="panel-team" data-tauri-drag-region>{team}</span>
           {flag}
-          <AgentPanelMenu team={team} role={role} agent={pane.agent} full={false} alone question={pane.state === "asking" ? pane.fix?.text : null}
+          <AgentPanelMenu team={team} role={role} agent={pane.agent} full={false} alone question={pane.state === "asking" ? pane.fix?.text : null} holds={pane.holds}
             onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
         </div>
       ) : (
         // its line is kept while it loads, so the card's keys never move
         <PanelHeader name={role} mono line={subtitle || "\u00a0"} end={<>
           {flag}
-          <AgentPanelMenu team={team} role={role} agent={pane.agent} full={full} question={pane.state === "asking" ? pane.fix?.text : null}
+          <AgentPanelMenu team={team} role={role} agent={pane.agent} full={full} question={pane.state === "asking" ? pane.fix?.text : null} holds={pane.holds}
             onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
         </>} />
       )}
-      {said && <p className="panel-said" role="status">{said.text}{said.startAgain && <> <TextAction onClick={() => { setSaid(null); void act(() => agentRestart(team, role)); }}>Start again</TextAction></>}</p>}
+      {said && <p className="panel-said" role="status">{withCode(said)}</p>}
       {note && <p className="panel-note" role="alert">{note}</p>}
       {!watchOnly && <div className="panel-usage"><UsageCard team={team} pane={pane} panes={panes} limits={limits} onChanged={onChanged} /></div>}
       {card}

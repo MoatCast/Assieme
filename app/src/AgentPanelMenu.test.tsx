@@ -20,14 +20,14 @@ test("••• menu: Stop agent asks first in a sheet, and only Stop calls agen
   fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
   expect(b.agentStop).not.toHaveBeenCalled();
   const sheet = screen.getByRole("dialog", { name: "Stop builder-3?" });
-  expect(sheet.textContent).toContain("Its question to you closes.");
+  expect(sheet.textContent).toContain("Its copy and changes stay, ready to review. Its question stays until you bring builder-3 back. The other agents keep working.");
   fireEvent.click(screen.getByRole("button", { name: "Keep it running" }));
   expect(b.agentStop).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "More for builder-3" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop builder-3" })); });
   expect(b.agentStop).toHaveBeenCalledWith("shop", "builder-3");
-  expect(props.onNote).toHaveBeenCalledWith({ text: "builder-3 stopped.", startAgain: true });
+  expect(props.onNote).toHaveBeenCalledWith("builder-3 stopped.");
   expect(props.onChanged).toHaveBeenCalled();
 });
 
@@ -41,12 +41,18 @@ test("••• menu: each action is one line, its note under it (the item is a 
   ]);
 });
 
+test("••• menu: an agent without a question stops with nothing said about one", () => {
+  menu({ holds: "Add retry metrics" });
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
+  expect(screen.getByRole("dialog").textContent).toContain("Its copy and changes stay, ready to review. The other agents keep working.");
+});
+
 test("••• menu: a refused stop says why", async () => {
   b.agentStop.mockRejectedValue(new Error("Not available yet."));
   const props = menu();
   fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop builder-3" })); });
-  expect(props.onNote).toHaveBeenCalledWith({ text: "Not available yet." });
+  expect(props.onNote).toHaveBeenCalledWith("Not available yet.");
 });
 
 test("an agent opens in its own window", () => {
