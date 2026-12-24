@@ -38,6 +38,7 @@ button.queue-role { cursor: pointer; }
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .finished-claim b { font-weight: 600; }
 .finished-claim .ok { color: var(--color-working); }
+.finished-claim .note { color: var(--color-note-text); }
 .finished-claim .bad { color: var(--color-needs-you-text); }
 .finished-claim .ui-spinner { flex-shrink: 0; margin-top: 3px; }
 .finished .card-note .link { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }

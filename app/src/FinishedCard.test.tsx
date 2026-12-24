@@ -141,7 +141,7 @@ test("a check on main that ends while the card is open shows its result, without
     render(<FinishedCard team="shop" role="builder-2" at="14:20" ahead={1} tip="7a43a7a9ff" summary={null} preview="" onReview={vi.fn()} onMerged={vi.fn()} keys={null} />);
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByRole("button", { name: "Checking on main…" })).toBeDisabled();
-    b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "matches", tests: ["t"], failing: 1 } });
+    b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "matches", covers: true, tests: ["t"], failing: 1 } });
     await act(() => vi.advanceTimersByTimeAsync(5000));
     expect(screen.getByRole("button", { name: "Merge into main" })).toBeEnabled();
     const asked = b.reviewerHeadline.mock.calls.length;
@@ -163,7 +163,7 @@ test("the claim check: Checking on main… while the tests run there, then Merge
   expect(screen.queryByRole("button", { name: /^Merge/ })).toBeNull();
   document.body.innerHTML = "";
 
-  b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "matches", tests: ["test_retry_jitter"], failing: 1 } });
+  b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "matches", covers: true, tests: ["test_retry_jitter"], failing: 1 } });
   b.reviewMerge.mockResolvedValue({ role: "builder-2", base: "main", problem: null, undo: "u1" });
   await show({ onMerged });
   expect(document.querySelector(".finished-claim")!.textContent).toBe("Matches: the test fails on main too.");
@@ -196,7 +196,7 @@ test("the claim check: Checking on main… while the tests run there, then Merge
 
 test("a change with uncommitted edits has no Merge on the card, also when its claim matches", async () => {
   b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: true, lint: true, tests: null,
-    claim_check: { state: "matches", tests: ["test_retry_jitter"], failing: 1 } });
+    claim_check: { state: "matches", covers: true, tests: ["test_retry_jitter"], failing: 1 } });
   await show({ onMerged: vi.fn() });
   expect(question()).toBe("2 changes · Lint passed · uncommitted edits");
   expect(screen.queryByRole("button", { name: /^Merge/ })).toBeNull();
@@ -204,7 +204,7 @@ test("a change with uncommitted edits has no Merge on the card, also when its cl
 
 test("a refusal on the card shows names in the code face, and git's own words under Details", async () => {
   b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, tests: null,
-    claim_check: { state: "matches", tests: ["test_retry_jitter"], failing: 1 } });
+    claim_check: { state: "matches", covers: true, tests: ["test_retry_jitter"], failing: 1 } });
   b.reviewMerge.mockRejectedValue("This merge changes `.env`.\n\nDetails:\nfatal: x");
   await show({ onMerged: vi.fn() });
   fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
@@ -215,7 +215,7 @@ test("a refusal on the card shows names in the code face, and git's own words un
 
 test("its Merge asks for the person's uncommitted edits first, and says so when their commit fails", async () => {
   b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, tests: null,
-    claim_check: { state: "matches", tests: ["test_retry_jitter"], failing: 1 } });
+    claim_check: { state: "matches", covers: true, tests: ["test_retry_jitter"], failing: 1 } });
   b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [] });
   b.reviewMerge.mockRejectedValue("Your edits could not be committed.\n\nDetails:\nruff: E501");
   const onMerged = vi.fn();
@@ -230,4 +230,55 @@ test("its Merge asks for the person's uncommitted edits first, and says so when 
   expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-2", "7a43a7a9ff", false, ["retry.py"]);
   expect(screen.getByRole("alert").textContent).toContain("Not merged: your edits could not be committed");
   expect(onMerged).not.toHaveBeenCalled();
+});
+
+const claimed = (claim: object, passed = 648) => ({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true,
+  tests: { by: "assieme" as const, state: "failed" as const, passed, total: 651 }, claim_check: { state: "matches" as const, tests: ["test_x"], failing: 651 - passed, covers: false, ...claim } });
+const line = () => document.querySelector(".finished-claim")!;
+
+test("a claim that names only some of the failing tests partly matches: no Merge, and the agent is asked to fix the others", async () => {
+  b.reviewerHeadline.mockResolvedValue(claimed({ others: 2 }));
+  b.reviewAsk.mockResolvedValue({ restarted: false });
+  await show({ onMerged: vi.fn() });
+  expect(line().textContent).toBe("Partly matches: that test fails on main too, but 2 others failed here.");
+  expect(line().querySelector(".note")!.textContent).toBe("Partly matches:");
+  expect(line().querySelector('svg circle[fill="var(--color-note-text)"]')).not.toBeNull();
+  expect(screen.queryByRole("button", { name: /^Merge/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Ask builder-2 to fix them" }));
+  await flush();
+  expect(b.reviewAsk).toHaveBeenCalledWith("shop", "builder-2", "3 of 651 tests fail. `test_x` also fails on main. Please fix the other 2 and commit.");
+  expect(screen.getByRole("button", { name: "Ask builder-2 to fix them" })).toBeDisabled(); // once for a commit
+});
+
+test("one other failing test, beside two the agent named", async () => {
+  b.reviewerHeadline.mockResolvedValue(claimed({ others: 1, tests: ["test_x", "test_y"] }));
+  b.reviewAsk.mockResolvedValue({ restarted: false });
+  await show({ onMerged: vi.fn() });
+  expect(line().textContent).toBe("Partly matches: those tests fail on main too, but 1 other failed here.");
+  fireEvent.click(screen.getByRole("button", { name: "Ask builder-2 to fix it" }));
+  await flush();
+  expect(b.reviewAsk).toHaveBeenCalledWith("shop", "builder-2", "3 of 651 tests fail. `test_x` and `test_y` also fail on main. Please fix the other one and commit.");
+});
+
+test.each([["not proven", { others: null }], ["an older service", { covers: undefined }]])("a match that is %s has no Merge and no other count", async (_, claim) => {
+  b.reviewerHeadline.mockResolvedValue(claimed(claim));
+  await show({ onMerged: vi.fn() });
+  expect(line().textContent).toBe("Matches: the test fails on main too.");
+  expect(screen.queryByRole("button", { name: /^(Merge|Ask)/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Review changes" })).toBeEnabled();
+});
+
+test("the open commit sheet closes its key when the failing tests are no longer all main's", async () => {
+  b.reviewerHeadline.mockResolvedValue(claimed({ covers: true, others: null }, 650));
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [] });
+  const card = (tip: string) => <FinishedCard team="shop" role="builder-2" at="14:20" ahead={2} tip={tip} summary={null} preview="" onReview={vi.fn()} onMerged={vi.fn()} keys={null} />;
+  const { rerender } = render(card("7a43a7a9ff"));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
+  await flush();
+  expect(screen.getByRole("button", { name: "Commit my edits and merge" })).toBeEnabled();
+  b.reviewerHeadline.mockResolvedValue(claimed({ others: 2 }));
+  rerender(card("8b"));
+  await flush();
+  expect(screen.getByRole("button", { name: "Commit my edits and merge" })).toBeDisabled();
 });

@@ -24,13 +24,25 @@ const STOPPED: i32 = -2;
 /// git as in the person's terminal: with their login shell's PATH, which hooks and filters look their programs up in,
 /// and with input. Never in a container agent's copy, whose own settings and hooks must not run here.
 pub(super) fn run(checkout: &str, args: &[&str], env: &[(&str, &OsStr)], input: Vec<u8>, limit: Duration) -> GitResult {
+    run_until(checkout, args, env, input, limit, None)
+}
+
+/// [`run`] that also ends once `stop` says so ([`setup::run_until`]), with the code of one stopped at its limit.
+fn run_until(
+    checkout: &str,
+    args: &[&str],
+    env: &[(&str, &OsStr)],
+    input: Vec<u8>,
+    limit: Duration,
+    stop: Option<&dyn Fn() -> bool>,
+) -> GitResult {
     let said = |code, err| GitResult { code, out: String::new(), err };
     if worktree::is_clone(checkout) {
         return said(-1, "This copy belongs to a container.".into());
     }
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(checkout).args(args).env("PATH", setup::person_path()).envs(env.iter().copied());
-    match setup::run(cmd, Some(input), git_limit(limit)) {
+    match setup::run_until(cmd, Some(input), git_limit(limit), stop) {
         Ok(Some(o)) => GitResult {
             code: o.status.code().unwrap_or(-1),
             out: String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -358,22 +370,60 @@ fn locks(checkout: &str) -> HashSet<PathBuf> {
     entries.filter(|e| e.file_name().to_str().is_some_and(is_lock)).map(|e| e.path()).collect()
 }
 
+/// The commits of `since`, oldest first, each with its first line.
+pub(super) fn made(checkout: &str, since: &str) -> Vec<(String, String)> {
+    let args = ["log", "--reverse", "--first-parent", "--no-show-signature", "--format=%H %s", since];
+    let log = run(checkout, &args, &[], vec![], REVIEW_GIT_TIMEOUT);
+    let lines = log.out.lines().filter(|_| log.ok()).filter_map(|l| l.split_once(' '));
+    lines.map(|(id, said)| (id.to_string(), said.to_string())).collect()
+}
+
+/// The one of the commits `made` that took the edits in `files`: by its message, or by its files when a hook wrote
+/// another message. A commit a hook makes of its own is neither.
+pub(super) fn ours<'a>(
+    checkout: &str,
+    made: &'a [(String, String)],
+    message: &str,
+    files: &[String],
+) -> Option<&'a String> {
+    let subject = message.lines().next().unwrap_or_default();
+    let takes_all = |id: &str| {
+        let args = ["diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", id];
+        let r = run(checkout, &args, &[], vec![], REVIEW_GIT_TIMEOUT);
+        let taken: HashSet<_> = names(&r.out).collect();
+        r.ok() && !files.is_empty() && files.iter().all(|f| taken.contains(f.as_str()))
+    };
+    let said = made.iter().find(|(_, said)| said.contains(subject));
+    said.or_else(|| made.iter().find(|(id, _)| takes_all(id))).map(|(id, _)| id)
+}
+
+/// Whether the project has a hook that can refuse a commit.
+pub(super) fn has_checks(checkout: &str) -> bool {
+    let at = run(checkout, &["rev-parse", "--git-path", "hooks"], &[], vec![], REVIEW_GIT_TIMEOUT).out;
+    let hooks = Path::new(checkout).join(at.trim());
+    ["pre-commit", "commit-msg"].iter().any(|h| util::executable(&hooks.join(h)))
+}
+
 /// Commit exactly `files` as they are in `checkout`, on its branch, with the person's own hooks; the new commit. What
 /// else is staged stays staged. When it fails, no file, index or branch has changed, except what a hook itself changed.
-/// Ask `two_versions` first: a staged version that differs from its file is not kept.
+/// Ask `two_versions` first: a staged version that differs from its file is not kept. Once `stop` says so the commit
+/// ends as it does at `limit`.
 pub(super) fn commit_edits(
     checkout: &str,
     files: &[String],
     message: &str,
     limit: Duration,
+    stop: &dyn Fn() -> bool,
 ) -> Result<String, NotCommitted> {
     let refused = |said: &str| NotCommitted { said: said.trim().to_string(), check: false, changed: vec![] };
     let git = |args: &[&str]| run(checkout, args, &[], vec![], REVIEW_GIT_TIMEOUT);
     // without a file, `reset` and `commit` would take every file there is
-    let on = |args: &[&str], files: &[String], limit: Duration| {
+    let on_until = |args: &[&str], files: &[String], limit: Duration, stop: Option<&dyn Fn() -> bool>| {
         let from_input = ["--pathspec-from-file=-", "--pathspec-file-nul"];
-        (!files.is_empty()).then(|| run(checkout, &[args, &from_input].concat(), &[], literal(files), limit))
+        let args = [args, &from_input].concat();
+        (!files.is_empty()).then(|| run_until(checkout, &args, &[], literal(files), limit, stop))
     };
+    let on = |args: &[&str], files: &[String], limit: Duration| on_until(args, files, limit, None);
     let head = git(&["rev-parse", "--quiet", "--verify", "HEAD"]);
     let since = match head.code {
         0 => format!("{}..HEAD", head.out.trim()),
@@ -397,15 +447,14 @@ pub(super) fn commit_edits(
         return Err(refused(&added.err));
     }
     let commit = [identity(checkout), &["commit", "--only", "--quiet", "-m", message]].concat();
-    let Some(r) = on(&commit, files, limit) else { return Err(refused("There are no edits to commit.")) };
+    let Some(r) = on_until(&commit, files, limit, Some(stop)) else {
+        return Err(refused("There are no edits to commit."));
+    };
     unlock(&r);
 
     // a hook that fails or hangs after the commit was made does not undo it, and may add commits of its own
-    let log = git(&["log", "--reverse", "--first-parent", "--no-show-signature", "--format=%H %s", &since]);
-    let made: Vec<_> = log.out.lines().filter(|_| log.ok()).filter_map(|l| l.split_once(' ')).collect();
-    let subject = message.lines().next().unwrap_or_default();
-    let ours = made.iter().find(|(_, said)| said.contains(subject)).or(made.last().filter(|_| r.ok()));
-    if let Some((commit, _)) = ours {
+    let made = made(checkout, &since);
+    if let Some(commit) = ours(checkout, &made, message, files).or(made.last().map(|c| &c.0).filter(|_| r.ok())) {
         // hooks work on an index of git's own: what they formatted or added is not in the folder's index yet
         let theirs: HashSet<_> = names(&staged.out).collect();
         let whole = git(&["diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", commit]);
@@ -418,10 +467,8 @@ pub(super) fn commit_edits(
     on(&["reset", "--quiet"], &new, REVIEW_GIT_TIMEOUT);
     let same = |(f, was): &(&String, &Option<Vec<u8>>)| content(&Path::new(checkout).join(f)) == **was;
     let changed = files.iter().zip(&was).filter(|f| !same(f)).map(|(f, _)| f.clone()).collect();
-    let hooks = Path::new(checkout).join(git(&["rev-parse", "--git-path", "hooks"]).out.trim());
-    let check = ["pre-commit", "commit-msg"].iter().any(|h| util::executable(&hooks.join(h)));
     let said = [r.err.trim(), r.out.trim()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
-    Err(NotCommitted { said, check, changed })
+    Err(NotCommitted { said, check: has_checks(checkout), changed })
 }
 
 /// Commit every edit in an agent's copy, new files too, without the project's checks: the work still goes through the

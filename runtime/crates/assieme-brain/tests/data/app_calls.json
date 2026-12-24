@@ -249,6 +249,20 @@
   ]
  },
  {
+  "method": "review.merge_step",
+  "keys": [
+   "role",
+   "team"
+  ]
+ },
+ {
+  "method": "review.merge_stop",
+  "keys": [
+   "role",
+   "team"
+  ]
+ },
+ {
   "method": "review.open_editor",
   "keys": [
    "file",

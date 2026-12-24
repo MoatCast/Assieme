@@ -4,7 +4,7 @@ import type { Step } from "./mergeOrder";
 import { HELD } from "./MessageWaiting";
 import { Key, QuestionCard, Spinner, StatusMark, TextAction, type CardTone } from "./ui";
 import "./FinishedCard.css";
-import { errorText, plural } from "./format";
+import { andList, errorText, plural } from "./format";
 import { MergeFailed, Refusal, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
 
@@ -33,11 +33,18 @@ export function headlineText(h: Headline, ahead: number): ReactNode {
   return [plural(ahead, "change"), h.lint && "Lint passed", tests, h.uncommitted && "uncommitted edits"].filter(Boolean).join(" · ");
 }
 
-/** What the agent is asked when Assieme's run on main shows that its failing test is its own; the review asks the same. */
+/** What the agent is asked when Assieme's run on main shows that its failing test is its own; the review asks the same.
+ *  With others besides the ones that also fail on main, only for those. */
 function fixRequest(h: Headline): string {
   const failed = h.tests?.total ? h.tests.total - (h.tests.passed ?? 0) : 0;
-  return `${failed > 0 ? `${failed} of ${h.tests!.total} tests fail` : "Tests fail"}. Please fix this and commit.`;
+  const fail = failed > 0 ? `${failed} of ${h.tests!.total} tests fail` : "Tests fail";
+  const others = besides(h.claim_check), tests = h.claim_check?.tests ?? [];
+  if (!others) return `${fail}. Please fix this and commit.`;
+  return `${fail}. ${andList(tests.map((t) => `\`${t}\``))} also ${tests.length === 1 ? "fails" : "fail"} on main. Please fix the other ${others === 1 ? "one" : others} and commit.`;
 }
+
+/** How many tests failed on the branch besides the ones that fail on main too; 0 when none did or it is not known. */
+const besides = (c?: ClaimCheck | null) => (c?.state === "matches" && !c.covers && c.others) || 0;
 
 /** A change this window merged ("Merged at 14:31") or passed over ("Left for later: 2 tests failed"). */
 export type Past = { role: string; text: string };
@@ -99,6 +106,9 @@ function ClaimLine({ check }: { check: ClaimCheck }) {
   const tests = check.tests.map((t, i) => <span key={t}>{i ? (i === check.tests.length - 1 ? " and " : ", ") : ""}<code>{t}</code></span>);
   if (check.state === "pending")
     return <p className="finished-claim"><Spinner label={null} /><span><b>Not checked yet:</b> “already failing on main”. Assieme is running {tests} on main.</span></p>;
+  const others = besides(check);
+  if (others) return <p className="finished-claim"><StatusMark state="note" inLine /><span><span className="note">Partly matches:</span>{" "}
+    {check.tests.length === 1 ? "that test fails" : "those tests fail"} on main too, but {plural(others, "other")} failed here.</span></p>;
   if (check.state === "matches") return <p className="finished-claim"><StatusMark state="done" inLine /><span><span className="ok">Matches:</span> the test fails on main too.</span></p>;
   if (check.state === "mismatch") return <p className="finished-claim"><StatusMark state="failed" inLine /><span><span className="bad">Does not match:</span> the test passes on main.</span></p>;
   return null; // cannot tell: Paper draws no line for it
@@ -129,8 +139,10 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
   const [asking, setAsking] = useState(false);
   const [askedTip, setAskedTip] = useState(""); // the commit the agent was asked to fix
   const claim = headline?.claim_check ?? null;
+  const covered = claim?.state === "matches" && !!claim.covers; // the merge is refused without
+  const others = besides(claim);
   const sent = (r: { waiting?: boolean }) => setNote({ text: r.waiting ? HELD : `Sent to ${role}.` });
-  const m = useMerge({ team, role, off: !!headline && (headline.uncommitted || claim?.state !== "matches"), onMerged: (r) => onMerged?.(r),
+  const m = useMerge({ team, role, off: !!headline && (headline.uncommitted || !covered), onMerged: (r) => onMerged?.(r),
     onAsked: (r) => sent(r), onProblem: (e) => setNote({ text: errorText(e), bad: true }) });
   const askToFix = async (h: Headline) => {
     setNote(null);
@@ -174,10 +186,10 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
             {!ahead && onFindings && <Key kind="primary" onClick={onFindings}>View findings</Key>}
             {ahead > 0 && claim?.state === "pending" && <Key disabled>Checking on main…</Key>}
             {/* with uncommitted edits the review says what to do first */}
-            {ahead > 0 && onMerged && headline && claim?.state === "matches" && !headline.uncommitted
+            {ahead > 0 && onMerged && headline && covered && !headline.uncommitted
               && <Key disabled={m.busy} onClick={() => { setNote(null); void m.merge(headline.tip, false); }}>Merge into main</Key>}
-            {ahead > 0 && headline && claim?.state === "mismatch"
-              && <Key disabled={asking || askedTip === headline.tip} onClick={() => void askToFix(headline)}>Ask {role} to fix it</Key>}
+            {ahead > 0 && headline && (claim?.state === "mismatch" || others > 0)
+              && <Key disabled={asking || askedTip === headline.tip} onClick={() => void askToFix(headline)}>Ask {role} to fix {others > 1 ? "them" : "it"}</Key>}
             {keys}
           </>}>
           {quote && words && <p className={`finished-words${more ? " open" : ""}`}>{said}</p>}

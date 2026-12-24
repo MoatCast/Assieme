@@ -2006,9 +2006,9 @@
               "null"
             ],
             "format": "double",
-            "description": "Seconds before it and everything it started are ended (default 60, at most 600)."
+            "description": "Seconds before it and everything it started are ended (default 60, at most 7200)."
           },
-          "description": "Seconds before it and everything it started are ended (default 60, at most 600)."
+          "description": "Seconds before it and everything it started are ended (default 60, at most 7200)."
         },
         {
           "name": "input",

@@ -751,7 +751,7 @@ pub struct ExecParams {
     #[serde(default, with = "label_map")]
     #[schemars(with = "BTreeMap<String, String>")]
     pub env: Vec<Label>,
-    /// Seconds before it and everything it started are ended (default 60, at most 600).
+    /// Seconds before it and everything it started are ended (default 60, at most 7200).
     #[arg(long, value_parser = cli_seconds)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<f64>,

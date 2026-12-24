@@ -261,6 +261,7 @@ impl Review {
         Plan { edits, saved, merging, .. }: &Plan,
         expected: &str,
         listed: &[String],
+        steps: Option<&Steps>,
     ) -> Result<(String, String), ReviewError> {
         let staged = two_versions(checkout, &[&edits[..], &saved[..]].concat()).map_err(err)?;
         if !staged.is_empty() {
@@ -291,8 +292,13 @@ impl Review {
             ReviewError { message: format!("{first}{more}"), detail: said }
         };
         keep(project, team, role, &copy).map_err(|e| failed(false, &[], e))?; // from before a check can change a file
-        let made = commit_edits(checkout, edits, &edits_message(edits), TESTS_TIMEOUT)
-            .map_err(|e| failed(e.check, &e.changed, e.said))?;
+        let message = edits_message(edits);
+        steps.map_or(Ok(()), |s| s.committing(checkout, &message, edits))?;
+        let ends = || steps.is_some_and(Steps::ends);
+        let made = commit_edits(checkout, edits, &message, TESTS_TIMEOUT, &ends).map_err(|e| {
+            steps.and_then(|s| s.ended(&e.changed)).unwrap_or_else(|| failed(e.check, &e.changed, e.said))
+        })?;
+        steps.map_or(Ok(()), Steps::merging)?;
         let old = git(project, &["rev-parse", &format!("{made}^")]).out.trim().to_string();
         Ok((made, old))
     }
@@ -551,8 +557,12 @@ impl Review {
         force: bool,
         commit: &[String],
     ) -> Result<Value, ReviewError> {
-        let _op = lock(&self.lock);
-        let (project, _, branch, path) = self.worktree(team, role)?;
+        let steps = (!commit.is_empty()).then(|| self.begin_steps(team, role)).transpose()?;
+        let _op = match &steps {
+            Some(s) => s.turn(&self.lock)?,
+            None => lock(&self.lock),
+        };
+        let (project, compared, branch, path) = self.worktree(team, role)?;
         Self::same_tip(&project, &branch, expected, role)?;
         let base = self.goes_to(&project, &branch)?;
         if self.ahead(&project, &base, &own_from(&project, &base, expected), expected) == 0 {
@@ -573,10 +583,16 @@ impl Review {
         let tests = self.stored_tests(&project, expected).filter(|t| t["untested"] != true).map(|t| t["state"].clone());
         let agent = self.agent(team, role)?; // known even when forced: a core that doesn't answer is never "not running"
         if !force {
+            // the branch is no worse than its base, proven for both as they are now
+            let covered = || {
+                tip(&project, &compared) == tip(&project, &base)
+                    && self.claim_check_at(team, role, Some(expected))["covers"] == true
+            };
             match &tests {
                 None => {
                     return Err(err("The tests have not run on this commit yet. Open Review to run them, then merge."));
                 }
+                Some(s) if s == "bad" && covered() => {}
                 Some(s) if s == "bad" || s == "running" => {
                     return Err(err("The tests have not passed on this branch."));
                 }
@@ -613,7 +629,8 @@ impl Review {
         };
         if let Some(checkout) = checkout.filter(|_| !committed.is_empty()) {
             plan.edits = committed.clone();
-            let (made, old) = self.commit_own([team, role], [&project, &base, &checkout], &plan, expected, commit)?;
+            let (made, old) =
+                self.commit_own([team, role], [&project, &base, &checkout], &plan, expected, commit, steps.as_ref())?;
             // what the merge does now that they are committed; a check may also have changed another file
             let again = self.plan_after(&project, &base, expected, &committed).and_then(|p| match &p.edits[..] {
                 [] => Self::no_conflict(&project, &base, &p, expected, role).map(|()| p),
@@ -627,6 +644,7 @@ impl Review {
             plan = again.map_err(|e| take_back(&made, &old, e))?;
             own = Some((made, old));
         }
+        steps.as_ref().map_or(Ok(()), Steps::merging)?; // the edits it was to commit may be gone
         let Plan { onto, saved, .. } = plan;
         let uncommit = |now: Option<&String>, before: Option<&String>, e: ReviewError| {
             let to = own.as_ref().map(|(_, old)| old).or(before);

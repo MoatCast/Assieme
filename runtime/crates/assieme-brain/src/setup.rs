@@ -166,9 +166,21 @@ fn drained(rx: &std::sync::mpsc::Receiver<Vec<u8>>) -> Vec<u8> {
 /// Runs a command in a process group of its own; None when it ran past `timeout`, when the whole group is killed (a git
 /// hook's children would otherwise keep its pipes open).
 pub(crate) fn run(
+    cmd: Command,
+    stdin: Option<Vec<u8>>,
+    timeout: Duration,
+) -> std::io::Result<Option<std::process::Output>> {
+    run_until(cmd, stdin, timeout, None)
+}
+
+/// [`run`] that also ends, with None, once `stop` says so. With a `stop` the command first gets the interrupt Ctrl+C
+/// sends, and five seconds to end by itself: a hook tool that set the person's unstaged changes aside puts them back
+/// then. After that it is killed, with every process it started, also one in a group of its own.
+pub(crate) fn run_until(
     mut cmd: Command,
     stdin: Option<Vec<u8>>,
     timeout: Duration,
+    stop: Option<&dyn Fn() -> bool>,
 ) -> std::io::Result<Option<std::process::Output>> {
     use std::os::unix::process::CommandExt;
     cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -186,7 +198,10 @@ pub(crate) fn run(
         if let Some(s) = child.try_wait()? {
             break Some(s);
         }
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline || stop.is_some_and(|s| s()) {
+            if stop.is_some() {
+                interrupt(&mut child);
+            }
             // SAFETY: killpg on the group this function started.
             unsafe { libc::killpg(group, libc::SIGKILL) };
             let _ = child.wait();
@@ -197,6 +212,48 @@ pub(crate) fn run(
     let Some(status) = status else { return Ok(None) };
     let (stdout, stderr) = (drained(&out), drained(&err));
     Ok(Some(std::process::Output { status, stdout, stderr }))
+}
+
+/// The processes that `of` started, and theirs.
+fn started_by(of: &[i32]) -> Vec<i32> {
+    let mut ps = Command::new("ps");
+    ps.args(["-axo", "pid=,ppid="]);
+    let listed = run(ps, None, TIMEOUT).ok().flatten().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let pairs: Vec<(i32, i32)> = listed
+        .iter()
+        .flat_map(|l| l.lines())
+        .filter_map(|l| {
+            let mut w = l.split_whitespace().map(|n| n.parse().ok());
+            Some((w.next()??, w.next()??))
+        })
+        .collect();
+    let mut all = of.to_vec();
+    while let Some(&(pid, _)) = pairs.iter().find(|(pid, parent)| all.contains(parent) && !all.contains(pid)) {
+        all.push(pid);
+    }
+    all.split_off(of.len())
+}
+
+/// Ctrl+C for a command that leads its own group, and for what it started outside that group. What is left after five
+/// seconds outside the group is killed here, the group itself by the caller.
+fn interrupt(child: &mut std::process::Child) {
+    let group = child.id() as i32;
+    // SAFETY: only processes this command started get a signal; signal 0 sends none.
+    let alive = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
+    let mut others = started_by(&[group]);
+    unsafe { libc::killpg(group, libc::SIGINT) };
+    for pid in others.iter().filter(|p| unsafe { libc::getpgid(**p) } != group) {
+        unsafe { libc::kill(*pid, libc::SIGINT) };
+    }
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until && (child.try_wait().is_ok_and(|s| s.is_none()) || others.iter().any(|p| alive(*p))) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    others.retain(|p| alive(*p));
+    others.extend(started_by(&others));
+    for pid in others {
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
 }
 
 fn is_exec(p: &Path) -> bool {

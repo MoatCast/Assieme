@@ -123,6 +123,8 @@ pub const METHOD_NAMES: &[&str] = &[
     "review.folder_edits",
     "review.get",
     "review.merge",
+    "review.merge_step",
+    "review.merge_stop",
     "review.note",
     "review.open_editor",
     "review.pull_request",
