@@ -261,10 +261,11 @@ pub const HUNG_S: f64 = 1200.0;
 /// A second hang within this long after Assieme's rerun goes to the person.
 const RERUN_AGAIN_S: f64 = 3.0 * 3600.0;
 
-/// The CPU, in percent of one core, of the processes running `cmd` and their children, from `ps -A -o
-/// pid=,ppid=,%cpu=,command=` output; None when none runs. The command is matched by its start, up to a quote (the
-/// shell that runs it may quote the rest differently).
-fn cpu_in(ps: &str, cmd: &str) -> Option<f64> {
+/// The CPU, in percent of one core, of the processes that run `cmd` for the agent and their children, from `ps -A -o
+/// pid=,ppid=,%cpu=,command=` output; None when none runs. `agent`: the program in the agent's terminal. Its background
+/// commands stay below it, without that terminal; one that left it, or runs in a container, gives no reading. The
+/// command is matched by its start, up to a quote (the shell that runs it may quote the rest differently).
+fn cpu_in(ps: &str, agent: u32, cmd: &str) -> Option<f64> {
     let needle: String = cmd.trim().chars().take_while(|c| !matches!(c, '\'' | '"')).take(60).collect();
     let needle = needle.trim();
     if needle.is_empty() {
@@ -280,27 +281,35 @@ fn cpu_in(ps: &str, cmd: &str) -> Option<f64> {
         })
         .collect();
     // a coding agent's own command line lists the commands it may run ("Bash(npm test:*)"): it isn't one of them
-    let agent = |cmd: &str| {
+    let is_agent = |cmd: &str| {
         let bins = cmd.split_whitespace().take(2).filter_map(|w| w.rsplit('/').next());
         bins.into_iter().any(|b| launch::CLIS.iter().any(|c| c.1 == b))
     };
-    let mut ours: BTreeSet<u32> = rows.iter().filter(|r| r.3.contains(needle) && !agent(r.3)).map(|r| r.0).collect();
+    let below = |of: &BTreeSet<u32>| {
+        let mut all = of.clone();
+        loop {
+            let more: Vec<u32> =
+                rows.iter().filter(|r| all.contains(&r.1) && !all.contains(&r.0)).map(|r| r.0).collect();
+            if more.is_empty() {
+                return all;
+            }
+            all.extend(more);
+        }
+    };
+    let mut own = below(&BTreeSet::from([agent]));
+    own.remove(&agent); // a container's `docker run` lists what its agent may run
+    let ours: BTreeSet<u32> =
+        rows.iter().filter(|r| own.contains(&r.0) && r.3.contains(needle) && !is_agent(r.3)).map(|r| r.0).collect();
     if ours.is_empty() {
         return None;
     }
-    loop {
-        let more: Vec<u32> = rows.iter().filter(|r| ours.contains(&r.1) && !ours.contains(&r.0)).map(|r| r.0).collect();
-        if more.is_empty() {
-            break;
-        }
-        ours.extend(more);
-    }
+    let ours = below(&ours);
     Some(rows.iter().filter(|r| ours.contains(&r.0)).map(|r| r.2).sum())
 }
 
-fn cpu_of(cmd: &str) -> Option<f64> {
+fn cpu_of(agent: u32, cmd: &str) -> Option<f64> {
     let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,%cpu=,command="]).output().ok()?;
-    cpu_in(&String::from_utf8_lossy(&out.stdout), cmd)
+    cpu_in(&String::from_utf8_lossy(&out.stdout), agent, cmd)
 }
 
 pub(crate) fn hhmm(t: Timestamp) -> String {
@@ -732,7 +741,7 @@ pub fn view(
                 (_, Some(_)) => ("It reported that it is blocked.".to_string(), None),
                 (Some((cmd, silent)), _) => {
                     let since = hhmm(now - jiff::SignedDuration::from_secs_f64(silent));
-                    let cpu = cpu_of(cmd);
+                    let cpu = r["pid"].as_u64().and_then(|pid| cpu_of(pid as u32, cmd));
                     let idle = cpu.is_some_and(|c| c < 1.0);
                     let why = format!(
                         "`{}` runs in the background with no output{} since {since}.",
@@ -1548,6 +1557,41 @@ mod trust_tests {
         }
     }
 
+    #[test]
+    fn only_an_agents_own_idle_command_is_rerun_without_asking() {
+        let now = status::now_utc();
+        let sleep = |s: &str| std::process::Command::new("sleep").arg(s).spawn().unwrap();
+        let length = format!("30.{}", std::process::id()); // no other process on this Mac has this command
+        let (mut command, mut other) = (sleep(&length), sleep("30"));
+        let cwd = std::env::temp_dir().to_string_lossy().into_owned();
+        let asks = |pid: Value| {
+            let row = json!({"address": "t1", "state": "live", "created_ms": ago(now, 7200).as_millisecond(), "pid": pid,
+                "status": {"state": "idle"}, "cwd": cwd, "labels": {team::TEAM: "shop", team::ROLE: "builder"}, "argv": ["claude"]});
+            let shell = BackgroundShell {
+                task_id: "s".into(),
+                at: ago(now, 3600),
+                command: format!("sleep {length}"),
+                output: String::new(),
+            };
+            let a = Agent {
+                last: Some(ago(now, 3600)),
+                background: vec![shell],
+                cwd: Some(cwd.clone()),
+                ..Agent::new("b", "claude", Path::new("/x.jsonl"))
+            };
+            let v = view("shop", &[row], &[a], now, &|_: &str| String::new(), &Answers::new(), false);
+            let b = v["panes"][0]["fix"]["buttons"][0].clone();
+            assert_eq!(b["label"], "Tell it to stop and rerun", "{v}");
+            b["ask"] == true
+        };
+        let asked = [asks(json!(std::process::id())), asks(json!(other.id())), asks(Value::Null)];
+        for child in [&mut command, &mut other] {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        }
+        assert_eq!(asked, [false, true, true], "its own, someone else's, an unknown agent's");
+    }
+
     /// Log rows as the brain reads them: Claude Code's under `claude/`, Codex's under `codex/`, in a temp folder that is
     /// also the one they ran in.
     fn read_logs(claude: &[Value], codex: &[Value]) -> (tempfile::TempDir, String, Vec<Agent>) {
@@ -1898,19 +1942,45 @@ mod needs_tests {
 
     #[test]
     fn cpu_counts_the_command_and_its_children() {
-        let ps = "  10     1   0.0 /bin/zsh -c eval 'cargo test --workspace' < /dev/null\n\
+        let ps = "   5     1   2.0 claude\n\
+                  10     5   0.0 /bin/zsh -c eval 'cargo test --workspace' < /dev/null\n\
                   11    10   0.0 cargo test --workspace\n\
                   12    11  87.5 /work/target/debug/deps/brain-1a2b\n\
-                  13     1  50.0 cargo build\n";
-        assert_eq!(cpu_in(ps, "cargo test --workspace"), Some(87.5));
-        assert_eq!(cpu_in(&ps.replace("87.5", "0.0"), "cargo test --workspace"), Some(0.0));
-        assert_eq!(cpu_in(ps, "pytest -x"), None, "not running at all");
-        assert_eq!(cpu_in(ps, ""), None);
+                  13     5  50.0 cargo build\n";
+        assert_eq!(cpu_in(ps, 5, "cargo test --workspace"), Some(87.5));
+        assert_eq!(cpu_in(&ps.replace("87.5", "0.0"), 5, "cargo test --workspace"), Some(0.0));
+        assert_eq!(cpu_in(ps, 5, "pytest -x"), None, "not running at all");
+        assert_eq!(cpu_in(ps, 5, ""), None);
         // an agent allowed to run it isn't running it; what the agent does run still counts
         let allowed = "  20     1   4.3 /usr/local/bin/claude --allowedTools Bash(npm test:*)\n\
-                       21     1   3.0 node /usr/local/bin/codex -c npm test\n";
-        assert_eq!(cpu_in(allowed, "npm test"), None);
-        assert_eq!(cpu_in(&format!("{allowed}  22    20   7.0 /bin/zsh -c eval 'npm test'\n"), "npm test"), Some(7.0));
+                       21    20   3.0 node /usr/local/bin/codex -c npm test\n";
+        assert_eq!(cpu_in(allowed, 20, "npm test"), None);
+        let runs = format!("{allowed}  22    20   7.0 /bin/zsh -c eval 'npm test'\n");
+        assert_eq!(cpu_in(&runs, 20, "npm test"), Some(7.0));
+    }
+
+    #[test]
+    fn cpu_is_read_for_each_agent_though_another_runs_the_same_command() {
+        let ps = "  10     1   1.0 claude\n\
+                  11    10   0.0 /bin/zsh -c eval 'npm test'\n\
+                  12    11   0.0 npm test\n\
+                  20     1   1.0 claude\n\
+                  21    20   0.0 /bin/zsh -c eval 'npm test'\n\
+                  22    21  95.0 npm test\n";
+        assert_eq!(cpu_in(ps, 10, "npm test"), Some(0.0), "hung, whatever the other's does");
+        assert_eq!(cpu_in(ps, 20, "npm test"), Some(95.0));
+    }
+
+    #[test]
+    fn a_command_that_ended_has_no_cpu_reading_beside_an_idle_one_of_someone_else() {
+        let ps = "  10     1   1.0 claude\n\
+                  20     1   0.0 -zsh\n\
+                  21    20   0.0 npm test\n\
+                  30     1   0.0 docker run --rm assieme-claude claude --allowedTools Bash(npm test:*)\n\
+                  40     1   0.0 npm test\n";
+        assert_eq!(cpu_in(ps, 10, "npm test"), None, "the person's own, in a shell");
+        assert_eq!(cpu_in(ps, 30, "npm test"), None, "a container's processes are not on this Mac");
+        assert_eq!(cpu_in(ps, 99, "npm test"), None, "the agent's program is gone");
     }
 
     #[test]
