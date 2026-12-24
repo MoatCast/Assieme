@@ -944,9 +944,9 @@ export type FindingTask = {
   /** When the person moved it to Done, which closes the finding. */
   closed_ms: number | null;
   /** The fix reached the main branch. */
-  merged: boolean;
+  merged?: boolean;
   /** When the person discarded the fix, which opens the finding again. */
-  discarded_ms: number | null;
+  discarded_ms?: number | null;
 };
 /** A problem an agent reported. Its texts are the agents' own: show them as text only. Not the rows of
  *  "Improve this team", which are `Finding`. */

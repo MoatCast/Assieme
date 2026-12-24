@@ -187,11 +187,11 @@ function Task({ team, card, pv, digits, helping, planning, made, onChanged, onOp
   const agent = card.status === "doing" ? card.agent ?? null : null;
   const branch = card.status === "review" ? card.branch ?? null : null;
   const paused = pausedLine(card);
-  const helped = !!agent && !paused && helping;
+  const helped = agent?.state === "stuck" && !paused && helping; // the map may lag behind the card
   const needs = !paused && !helped && asks(card);
   const done = card.status === "done";
   const merged = done && card.said.startsWith("merged into");
-  const latest = card.said ? (branch ? "" : card.said) : card.note; // beside a branch its facts say what the line would
+  const latest = card.said ? (branch && branch.ahead > 0 ? "" : card.said) : card.note; // beside commits, their facts say it
   let line = "";
   if (agent && !paused && !helped) {
     const s = agent.since_s ?? 0;
@@ -244,12 +244,6 @@ function Task({ team, card, pv, digits, helping, planning, made, onChanged, onOp
           <span>{card.said || "Waiting for your answer"}</span>
         </div>
       )}
-      {!card.role && !done && (
-        <div className="task-unassigned">
-          <span className="task-quiet">Not assigned yet</span>
-          {card.needs_you && asker && <Key size="sm" onClick={() => onOpenTerminal(asker)}>Answer</Key>}
-        </div>
-      )}
       {(card.role || line) && (
         <div className="task-who">
           {card.role && <Seat team={team} role={card.role} state={paused ? "idle" : helped ? "working" : cardState(card, agent?.state)} />}
@@ -258,6 +252,12 @@ function Task({ team, card, pv, digits, helping, planning, made, onChanged, onOp
         </div>
       )}
       {!done && !card.needs_you && latest && <div>{latest}</div>}
+      {!card.role && !done && (
+        <div className="task-unassigned">
+          <span className="task-quiet">Not assigned yet</span>
+          {card.needs_you && asker && <Key size="sm" onClick={() => onOpenTerminal(asker)}>Answer</Key>}
+        </div>
+      )}
       {paused && <div className="task-paused">{paused}</div>}
       {helped && <div className="task-line task-helped"><StatusMark state="checking" /><span>Assieme is helping it</span></div>}
       {needs && agent?.state === "asking" && agent.fix && <div>“{agent.fix.text}”</div>}
@@ -367,7 +367,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
   const cards = data.cards;
   const planners = [...new Set(cards.map((c) => c.by).filter((by) => by !== "you"))];
   // Digits answer one question: the card in focus, else the first; two cards must not both take "1".
-  const questions = cards.filter((c) => asks(c) && !pausedLine(c) && !helping.includes(c.role!) && takesDigits(c.agent!.fix));
+  const questions = cards.filter((c) => asks(c) && !pausedLine(c) && !(c.agent!.state === "stuck" && helping.includes(c.role!))
+    && takesDigits(c.agent!.fix));
   const keyed = (questions.find((c) => c.id === focused) ?? questions[0])?.id;
   const count = (s: string) => cards.filter((c) => c.status === s).length;
   /** The planner's own card, the team's first: it plans, and its tasks are the work. */
@@ -413,15 +414,16 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
     const ids = moving.map((c) => c.id);
     const moved: string[] = [];
     setChosen(new Set());
+    const left = () => status === "done" && moving.slice(0, moved.length).some(unmerged)
+      ? ` ${moved.length === 1 ? "Its" : "Their"} changes are not merged.` : "";
     try {
       for (const id of ids) {
         await boardMoveTell(team, id, status);
         moved.push(id);
       }
-      const left = status === "done" && moving.some(unmerged) ? ` ${moved.length === 1 ? "Its" : "Their"} changes are not merged.` : "";
-      setToast({ text: `Moved ${plural(moved.length, "task")} to ${LABEL[status]}.${left}`, cards: moved, n: ++shown.current });
+      setToast({ text: `Moved ${plural(moved.length, "task")} to ${LABEL[status]}.${left()}`, cards: moved, n: ++shown.current });
     } catch (e) {
-      setToast({ text: moved.length ? `Moved ${moved.length} of ${plural(ids.length, "task")} to ${LABEL[status]}. ${words(e)}` : words(e),
+      setToast({ text: moved.length ? `Moved ${moved.length} of ${plural(ids.length, "task")} to ${LABEL[status]}. ${words(e)}${left()}` : words(e),
         cards: moved.length ? moved : undefined, n: ++shown.current, failed: true });
     }
     refresh();

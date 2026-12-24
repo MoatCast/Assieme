@@ -605,3 +605,77 @@ test("undoing several moves takes back every card it can, says how many, and off
   expect(b.boardUndo.mock.calls.slice(3)).toEqual([["shop", "2"]]);
   expect(screen.getByRole("status").textContent).toContain("Undone.");
 });
+
+test("a Review card without commits keeps its agent's sentence", async () => {
+  await open(BOARD([card("1", { status: "review", said: "No change needed.", branch: { ...BRANCH, ahead: 0, files: 0, add: 0, del: 0 } })]));
+  expect(screen.getByTestId("task-1").textContent).toContain("No change needed.");
+});
+
+test("an agent that asks while Assieme's help is still on the map is shown with its numbered answers", async () => {
+  const agent = { role: "builder-1", state: "asking" as const, since_s: 5, detail: "", reachable: true,
+    fix: { id: "f", text: "Go?", buttons: [{ id: "yes", label: "Yes", kind: "answer" as const }] } };
+  await open(BOARD([card("1", { status: "doing", agent })]), { helping: ["builder-1"] });
+  const asking = screen.getByTestId("task-1");
+  expect(asking.textContent).not.toContain("Assieme is helping it");
+  expect(within(asking).getByRole("button", { name: "Yes" })).toHaveAttribute("aria-keyshortcuts", "1");
+});
+
+test("an unassigned card's own line comes before Not assigned yet", async () => {
+  await open(BOARD([card("1", { role: null, note: "see retry.py" })]));
+  const text = screen.getByTestId("task-1").textContent!;
+  expect(text).toContain("see retry.py");
+  expect(text.indexOf("see retry.py")).toBeLessThan(text.indexOf("Not assigned yet"));
+});
+
+test("moving two cards that stops partway still says the moved work isn't merged", async () => {
+  b.boardMoveTell.mockResolvedValueOnce({ told: "now" }).mockRejectedValue(new Error("No task 2 on this board."));
+  await open(BOARD([card("1", { status: "doing", branch: BRANCH }), card("2", { status: "doing" })]));
+  for (const id of ["1", "2"]) fireEvent.click(screen.getByTestId(`task-${id}`), { metaKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Move to…" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
+  await flush();
+  expect(screen.getByRole("status").textContent).toContain("Moved 1 of 2 tasks to Done. No task 2 on this board. Its changes are not merged.");
+});
+
+test("the drop place of work that isn't merged says so", async () => {
+  await open(BOARD([card("1", { status: "doing", branch: BRANCH })]));
+  const cols = ["todo", "doing", "review", "done"];
+  const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const i = cols.indexOf(this.dataset.column ?? "");
+    return new DOMRect(i < 0 ? 0 : i * 200, 0, 200, i < 0 ? 100 : 600);
+  });
+  const task = screen.getByTestId("task-1"), columns = task.closest(".board-columns")!;
+  const at = (x: number) => ({ clientX: x, clientY: 50, pointerId: 1, button: 0 });
+  fireEvent.pointerDown(task, at(250));
+  fireEvent.pointerMove(columns, at(700));
+  expect(document.querySelector(".board-drop")!.textContent).toBe("builder-1 is told the task is done. Its changes are not merged.");
+  fireEvent.keyDown(window, { key: "Escape" });
+  spy.mockRestore();
+});
+
+test("the times are counted back from now, and a pause at the daily limit says so", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 24, 15, 6));
+  try {
+    const agent = { role: "builder-1", state: "working" as const, since_s: 7200, detail: "", fix: null, reachable: true };
+    const spent = { id: "b", text: "Limit reached.", buttons: [], budget: {} };
+    await open(BOARD([
+      card("1", { status: "doing", agent }),
+      card("2", { status: "done", said: "merged into main", moved_s: 7440 }),
+      card("3", { status: "doing", agent: { ...agent, state: "stuck", fix: spent as never } }),
+    ]));
+    expect(screen.getByTestId("task-1").textContent).toContain("Working since 13:06");
+    expect(screen.getByTestId("task-2").textContent).toContain("Merged at 13:02");
+    expect(screen.getByTestId("task-3").textContent).toContain("Paused at the daily limit");
+  } finally { vi.useRealTimers(); }
+});
+
+test("number keys skip a paused card and one Assieme is helping", async () => {
+  const fix = (role: string, over = {}) => ({ id: `fix-${role}`, text: "Go?", buttons: [{ id: "yes", label: "Yes", kind: "answer" as const }], ...over });
+  const stall = (id: string, role: string, over = {}) => card(id, { status: "doing", role,
+    agent: { role, state: "stuck", since_s: 5, detail: "", reachable: true, fix: fix(role, over) } });
+  await open(BOARD([stall("1", "builder-1", { pause: { at: "14:12", of: "x" } }), stall("2", "builder-2"), stall("3", "builder-3")]),
+    { helping: ["builder-2"] });
+  expect(screen.getAllByRole("button", { name: "Yes" }).map((k) => k.getAttribute("aria-keyshortcuts"))).toEqual(["1"]);
+  expect(within(screen.getByTestId("task-3")).getByRole("button", { name: "Yes" })).toHaveAttribute("aria-keyshortcuts", "1");
+});
