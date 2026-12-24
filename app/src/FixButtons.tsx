@@ -65,7 +65,7 @@ export const takesDigits = (fix: Pane["fix"]) =>
 /** A permission or sandbox request: its answers weigh the same, and no digit gives one (Paper, 23 Dec). */
 export const equalKeys = (fix: Pane["fix"]) => fix?.ask === "permission" || fix?.ask === "sandbox";
 
-export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onHinted, replyHere, keys = true, faded, disabled = false }: {
+export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onActed, onHinted, replyHere, keys = true, faded, disabled = false }: {
   team: string;
   pane: Faced & Pick<Pane, "reachable">;
   /** Write a reply opens a field here (a stuck agent: no question on screen to answer in its terminal). */
@@ -76,6 +76,8 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   more?: ReactNode;
   /** An answer went through: the panel says what was sent, with Undo while it is held. */
   onSent?: (label: string, held: HeldAnswer | null) => void;
+  /** Another button went through, such as "Keep paused" or "Don't allow". */
+  onActed?: (b: PaneButton) => void;
   /** A hint went through: "Sent your hint at 14:36". */
   onHinted?: (s: Sent) => void;
   /** Digits 1, 2… answer; false where another question on screen owns them. */
@@ -116,6 +118,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
         setPressed(fix.id);
         setHeld(!!r.waiting);
         if (b.kind === "answer" || b.kind === "menu") onSent?.(b.label, r.held ?? null);
+        else onActed?.(b);
       }
       onChanged();
     } catch (e) {

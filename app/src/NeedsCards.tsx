@@ -7,7 +7,7 @@ import { didText } from "./FixRow";
 import { HeldLine } from "./MessageWaiting";
 import { kindName } from "./kinds";
 import { AnswerKeys, AssiemeBadge, CheckRow, Key, QuestionCard, Spinner, StatusMark, TextAction, withCode } from "./ui";
-import { andList, clock, errorText, sentence, upperFirst } from "./format";
+import { andList, clock, errorText, lowerFirst, sentence, upperFirst } from "./format";
 
 const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 const word = (n: number) => WORDS[n] ?? String(n);
@@ -17,7 +17,7 @@ const mins = (s: number | null) => (s === null || s < 60 ? "" : `${Math.round(s 
 /** The card of an agent that needs the person, or that Assieme is helping: a question, a limit, a pause, a stuck agent
  *  or several stopped by one cause. `place`: in the agent's own panel, or on Team overview, where the label names it.
  *  null when it needs no card. */
-export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, onTerminal, onChanged, onSent, onHinted, onNote, onOpenFixes, keys, faded }: {
+export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, onTerminal, onChanged, onSent, onActed, onHinted, onNote, onOpenFixes, keys, faded }: {
   team: string; pane: Pane; panes: Pane[];
   /** The task it works on, for a question no Board card waits for. */
   doing?: string | null;
@@ -30,6 +30,8 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
   reply?: Reply;
   onTerminal: () => void; onChanged: () => void;
   onSent: (label: string, held?: HeldAnswer) => void; onHinted: (h: Sent) => void; onNote: (text: string) => void;
+  /** Another of its buttons went through ("Keep paused", "Don't allow", "Resume"). */
+  onActed?: (b: PaneButton) => void;
   /** Settings › Fixes, for "Change this rule"; left out where there are no settings. */
   onOpenFixes?: () => void;
   /** Digits answer; false while another question owns them. */
@@ -51,11 +53,11 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
   const buttons = (more?: ReactNode) => (
     // another agent, or another kind of card, never takes over what was pressed or said on this one
     <FixButtons key={`${team}/${role}/${pause ? "pause" : budget ? "limit" : ""}`} team={team} pane={pane} keys={keys} faded={faded} disabled={settling} onChanged={onChanged} onOpenTerminal={onTerminal}
-      replyHere={state === "stuck" && !pause ? reply : undefined} onSent={(label, held) => onSent(label, held ?? undefined)} onHinted={onHinted} more={more} />
+      replyHere={state === "stuck" && !pause ? reply : undefined} onSent={(label, held) => onSent(label, held ?? undefined)} onActed={onActed} onHinted={onHinted} more={more} />
   );
   if (pause)
     return (
-      <QuestionCard testId="card" tone="needs" badge={<AssiemeBadge />} label={pausedBy(pause)} end={end} question={fix.text}
+      <QuestionCard testId="card" tone="needs" badge={<AssiemeBadge />} label={place === "team" ? `${code(role)} was ${lowerFirst(pausedBy(pause))}` : pausedBy(pause)} end={end} question={fix.text}
         actions={buttons(onOpenFixes && pause.reason && pause.reason !== "nudge" && <TextAction onClick={onOpenFixes}>Change this rule</TextAction>)}>
         {fix.detail && <p className="card-sub">{withCode(fix.detail)}</p>}
       </QuestionCard>

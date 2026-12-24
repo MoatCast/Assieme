@@ -1,19 +1,19 @@
 /** What the Score and Flow views show, worked out from the team map and today's timeline. Pure: every function takes `now`.
  *  The timeline holds one day (the brain cuts it at midnight), and a time in it can be missing or out of order. */
-import type { Pane, Span, TeamMap, Timeline } from "./bridge";
-import { andList, clock, dayKey, lowerFirst, sentence as stop, upperFirst } from "./format";
+import type { ActivityRow, Pane, Span, TeamMap, Timeline } from "./bridge";
+import { andList, clock, dayKey, lowerFirst, plural, sentence as stop, upperFirst } from "./format";
 import type { Mark } from "./ui";
 
-/** The most either view takes; above it the content scrolls. */
-export const VIEW_HEIGHT = 285;
 /** A team with more agents folds its finished ones (Score) and shows Flow as a list. */
 export const LARGE_TEAM = 8;
 
 export type MarkState = Mark | null; // null: working, or a state that needs no mark
 export type Bar = { from: number; to: number; kind: "working" | "waiting" | "no_progress" }; // epoch ms
-export type ScoreRow = { role: string; bars: Bar[]; received: { from: string; at: number }[]; state: { mark: MarkState; words: string }; spoken: string };
+export type ScoreRow = { role: string; bars: Bar[]; received: { from: string; at: number }[]; state: State; spoken: string };
 export type Range = "hour" | "4h" | "day";
-export type ScoreModel = { from: number; to: number; rows: ScoreRow[]; folded: ScoreRow[]; helps: { role: string; at: number }[]; canWiden: boolean };
+export type ScoreModel = { from: number; to: number; rows: ScoreRow[]; folded: ScoreRow[]; helps: FixNote[]; canWiden: boolean;
+  /** At least one agent is past its start; before that there is no "Now". */
+  begun: boolean };
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -87,26 +87,90 @@ function merge(xs: Stretch[]): Stretch[] {
 
 /** What Assieme does to an agent by itself. Starting copies and writing the team rules are setup. */
 const HELP = ["nudge", "compact", "tell", "quiet"];
-type Help = { role: string; at: number; stalled: number | null; checking: boolean };
+type Help = { row: ActivityRow; role: string; at: number; stalled: number | null; checking: boolean };
 
 function helpsOf(map: TeamMap, now: number): Help[] {
   const since = Math.min(midnightOf(now), startOf(map, now) ?? now);
   const roles = new Set(map.panes.map((p) => p.role));
-  return map.done.flatMap((r) => {
+  return [...map.done].reverse().flatMap((r) => { // the brain's newest first; times are whole minutes, so the order within one is the rows' own
     const at = Date.parse(`${r.day}T${r.at}:00`);
-    if (!r.agent || !roles.has(r.agent) || r.by !== "auto" || !r.ok || !HELP.includes(r.action) || Number.isNaN(at) || at < since || at > now) return [];
+    const role = r.from ?? r.agent; // a held message is about its sender
+    if (!role || !roles.has(role) || r.by !== "auto" || !r.ok || !HELP.includes(r.action) || Number.isNaN(at) || at < since || at > now) return [];
     // only a nudge's minutes are a stretch without progress; the others count other time
     const minutes = r.action === "nudge" ? r.measured?.minutes ?? null : null;
-    return [{ role: r.agent, at, stalled: minutes, checking: r.outcome === "checking" }];
+    return [{ row: r, role, at, stalled: minutes, checking: r.outcome === "checking" }];
   }).sort((a, b) => a.at - b.at);
 }
 
 const startOf = (map: TeamMap, now: number) => map.started_ms ?? (map.running_min != null ? now - map.running_min * MIN : null);
 
+/** `text` holds names in backticks. `result` null: a hint, which has no outcome, or a fix the person stopped. */
+export type FixNote = { id: string; kind: "fix" | "setup" | "watching"; role: string; at: number; text: string;
+  result: "fixed" | "checking" | "stuck" | null; until?: string };
+
+function noteText(r: ActivityRow): string {
+  const { memory_pct: pct, times, minutes: min } = r.measured ?? {};
+  if (r.action === "compact") return `Its memory was ${pct ? `${pct}% ` : ""}full, so it was freed before its next task`;
+  if (r.action === "tell") return times ? `It repeated a refused command ${times} times, so it was told what it may run` : r.reason || r.title;
+  if (r.action === "quiet") {
+    if (!r.held_for) return "Its message had no new work, so it was held";
+    return `Its message to \`${r.held_for}\` had no new work, so ${r.held_until ? `it was held until ${r.held_until}` : `it is held until \`${r.held_for}\` is working`}`;
+  }
+  // a hint before a step is never checked, so it has no outcome
+  return r.outcome === null ? "Assieme gave it a hint before its next step" : `It made no progress${min ? ` for ${min} min` : ""}, so it was asked to try another way`;
+}
+
+const RESULT = { fixed: "fixed", checking: "checking", still_stuck: "stuck", stopped: null } as const;
+
+/** Today's fixes of the team's agents, oldest to newest. */
+export function fixNotes(map: TeamMap, now: number): FixNote[] {
+  return helpsOf(map, now).filter((h) => h.at >= midnightOf(now)).map(({ row: r, role, at }) => ({
+    id: r.id ?? `${r.action}-${role}-${at}`, kind: "fix", role, at, text: noteText(r),
+    result: r.action === "quiet" ? "fixed" : r.outcome && RESULT[r.outcome], // holding a message is the whole fix, and the brain counts it as one
+    ...(r.outcome === "checking" && r.check_until ? { until: r.check_until } : {}),
+  }));
+}
+
+/** The notes there is room for, and how many fixes came before them. */
+export const latest = (all: FixNote[]) => ({ notes: all.slice(-3), more: Math.max(0, all.length - 3) });
+
+/** What the team's start did today, in one note. */
+function setupNote(map: TeamMap, now: number): FixNote | null {
+  const found = (action: string) => map.done.find((r) => r.action === action && r.by === "auto" && r.ok && r.day === dayKey(new Date(now)));
+  const [copies, rules] = [found("start_copies"), found("start_rules")];
+  if (!copies && !rules) return null;
+  const agents = copies?.count ?? map.panes.length; // an agent that only reads can go without a copy
+  const got = [copies && "its own copy of the project", rules && (rules.count === 1 ? "1 team rule" : `the ${rules.count ? `${rules.count} ` : ""}team rules`)].filter(Boolean).join(" and ");
+  return { id: "setup", kind: "setup", role: plural(agents, "agent"), at: Math.max(...[copies, rules].flatMap((r) => (r ? [Date.parse(`${r.day}T${r.at}:00`)] : []))),
+    text: `${agents === 1 ? "It" : "Each"} got ${got}`, result: "fixed" };
+}
+
+/** Whether Assieme watches the team, and what it says about it. `quiet`: no agent waits, is stuck or is held at a limit. */
+export type Watch = { quiet: boolean; checkedAt: string };
+
+/** The notes under both views: the latest fixes, and until the first one the team's start and what Assieme watches for. */
+export function teamNotes(map: TeamMap, now: number, watch: Watch | null): { notes: FixNote[]; more: number } {
+  const fixes = fixNotes(map, now);
+  if (fixes.length) return latest(fixes);
+  const watching: FixNote | null = watch && { id: "watching", kind: "watching", role: "Watching", at: now, result: watch.quiet ? "fixed" : null, until: watch.checkedAt,
+    text: "When an agent makes no progress, repeats a refused command or fills its memory, Assieme fixes it and writes it here" };
+  return { notes: [setupNote(map, now), watching].filter((n) => n !== null), more: 0 };
+}
+
+/** The words at the end of Assieme's own line. */
+export function assiemeWords(map: TeamMap, now: number, finished: boolean, starting: string[] = []): string {
+  const { fixed = 0, checking = 0 } = map.fixes_today ?? {};
+  const counted = [fixed && `${fixed} fixed`, checking && `${checking} checking`].filter(Boolean).join(", ");
+  const last = helpsOf(map, now).pop();
+  return counted || (last ? `Last helped ${atWhen(last.at, now)}` : finished ? "No fixes needed"
+    : `Watching ${plural(map.panes.filter((p) => p.state !== "exited" || starting.includes(p.role)).length, "agent")}`);
+}
+
 // ---- an agent's state, in the list's words
 
 const minutes = (s: number | null) => (s === null || s < 60 ? "" : `${Math.round(s / 60)} min`);
-type State = { mark: MarkState; words: string };
+type State = { mark: MarkState; words: string; faint?: boolean };
+const STARTING: State = { mark: null, words: "Starting…", faint: true };
 
 const waitsForYou = (p: Pane) => p.state === "asking" || p.state === "waiting" || !!p.paused_by_fix || !!p.asks_fix || !!p.fix?.budget;
 
@@ -154,7 +218,8 @@ function handoversOf(map: TeamMap, timeline: Timeline, now: number) {
 
 // ---- Score
 
-export function scoreModel({ map, timeline, now, finished, range }: { map: TeamMap; timeline: Timeline; now: number; finished: boolean; range: Range }): ScoreModel {
+/** `starting`: the agents that are still starting. */
+export function scoreModel({ map, timeline, now, finished, range, starting = [] }: { map: TeamMap; timeline: Timeline; now: number; finished: boolean; range: Range; starting?: string[] }): ScoreModel {
   const midnight = midnightOf(now);
   const helps = helpsOf(map, now);
   const handovers = handoversOf(map, timeline, now);
@@ -172,26 +237,64 @@ export function scoreModel({ map, timeline, now, finished, range }: { map: TeamM
     const stuck = cut(merge(stalled.filter((x) => x.to > midnight).map((x) => ({ from: Math.max(x.from, midnight), to: x.to }))), waiting);
     const bars = ([["waiting", waiting], ["no_progress", stuck], ["working", cut(spans.filter((s) => s.state === "busy"), [...waiting, ...stuck])]] as const)
       .flatMap(([kind, xs]) => xs.map((x): Bar => ({ from: x.from, to: x.to, kind }))).sort((a, b) => a.from - b.from);
-    const state = stateOf(p, map, spans, !!helping, now, finished);
+    const state = starting.includes(p.role) ? STARTING : stateOf(p, map, spans, !!helping, now, finished);
     return { role: p.role, bars, received: handovers.filter((h) => h.to === p.role).map(({ from, at }) => ({ from, at })), state,
       spoken: sentence(p.role, state, handovers) };
   });
 
   const bars = all.flatMap((r) => r.bars);
-  const to = finished && bars.length ? Math.max(...bars.map((x) => x.to)) : now;
-  const start = Math.max(midnight, Math.min(startOf(map, now) ?? to, ...bars.map((x) => x.from)));
+  let to = finished && bars.length ? Math.max(...bars.map((x) => x.to)) : now;
+  const start = Math.max(midnight, Math.min(startOf(map, now) ?? setupNote(map, now)?.at ?? to, ...bars.map((x) => x.from)));
   const length = range === "day" ? Infinity : range === "4h" ? 4 * HOUR : HOUR;
-  const from = Math.min(Math.max(start, to - length), to - MIN); // a team that has just started still has an axis
+  // a team that has just started still has an axis; while it starts, from its start on
+  const begun = !all.length || all.some((r) => r.state !== STARTING);
+  const from = begun ? Math.min(Math.max(start, to - length), to - MIN) : start;
+  to = Math.max(to, from + MIN);
   for (const r of all) r.bars = r.bars.filter((x) => x.to >= from).map((x) => ({ ...x, from: Math.max(x.from, from) }));
 
   const large = all.length > LARGE_TEAM;
   const isDone = (r: ScoreRow) => r.state.mark === "done";
   const folds = large && !all.every(isDone);
   const first = (r: ScoreRow) => (r.state.mark === "needs" ? 0 : r.state.mark === "checking" ? 1 : 2);
-  return { from, to, canWiden: to - start > 4 * HOUR,
+  return { from, to, begun, canWiden: to - start > 4 * HOUR,
     rows: large ? all.filter((r) => !folds || !isDone(r)).sort((a, b) => first(a) - first(b)) : all,
     folded: folds ? all.filter(isDone) : [],
-    helps: helps.map(({ role, at }) => ({ role, at })) };
+    helps: fixNotes(map, now) };
+}
+
+// ---- where the notes under Assieme's line stand
+
+export type NotePlace = { left: number; width: number; path: string | null };
+/** The names, the track, the states and the two spaces between them: the view inside its padding. */
+export const NAMES = 132;
+export const STATES = 180;
+export const COLUMN_GAP = 12;
+const NOTE = 236;
+const NOTE_GAP = 20;
+const INSET = 8; // a line enters its note at least this far from its corners
+const LANE = 20;
+
+/** One to three notes under the track, oldest first, and the line from each dot (`xs`, null outside the time shown) down into
+ *  its note. The notes reach under the states too; y 0 is the middle of Assieme's line, y 32 the notes' top edge. */
+export function noteLayout(xs: (number | null)[], trackWidth: number): NotePlace[] {
+  const room = trackWidth + COLUMN_GAP + STATES;
+  const n = xs.length;
+  const width = n === 1 ? Math.min(NOTE, room) : (room - NOTE_GAP * (n - 1)) / n;
+  const left = (k: number, x: number | null) => (n > 1 ? k * (width + NOTE_GAP) : x === null || x <= width ? 0 : Math.min(Math.max(x - width / 2, 0), room - width));
+  const all = xs.map((x, k) => {
+    const l = left(k, x);
+    return { left: l, x, into: x === null ? 0 : Math.min(Math.max(x, l + INSET), l + width - INSET) };
+  });
+  return all.map(({ left: l, x, into }, k) => {
+    if (x === null) return { left: l, width, path: null };
+    if (into === x) return { left: l, width, path: `M${x} 5V32` };
+    const way = Math.sign(into - x);
+    // the outer one of two bends that would lie on each other goes above
+    const crosses = all.some((o, i) => o.x !== null && Math.sign(o.into - o.x) === way && (way < 0 ? i > k && o.into < x : i < k && o.into > x));
+    const y = crosses ? 12 : LANE;
+    const r = Math.min(4, Math.abs(into - x) / 2);
+    return { left: l, width, path: `M${x} 5V${y - r}Q${x} ${y} ${x + way * r} ${y}H${into - way * r}Q${into} ${y} ${into} ${y + r}V32` };
+  });
 }
 
 type Axis = Pick<ScoreModel, "from" | "to" | "helps">;
@@ -200,7 +303,7 @@ const within = (m: Axis, t: number) => t >= m.from && t <= m.to;
 export const lineEnd = (r: ScoreRow, m: Axis) => (r.state.mark === "done" ? Math.max(m.from, ...r.bars.map((x) => x.to)) : m.to);
 
 /** The stretches of a row's line with no bar. Under a minute there is no gap to see. */
-export const gaps = (r: ScoreRow, m: Axis): Stretch[] =>
+export const gaps = (r: ScoreRow, m: Axis): Stretch[] => r.state === STARTING ? [] :
   cut([{ from: m.from, to: lineEnd(r, m) }], r.bars).filter((g) => g.to - g.from >= MIN);
 
 const SAID: Record<Bar["kind"], string> = { working: "Working", waiting: "Waiting for you", no_progress: "No progress" };
@@ -222,7 +325,7 @@ export type FlowAgent = { role: string; state: State; work: string; cause: strin
 export type FlowLine = { a: string; b: string; count: number; at: number; both: boolean };
 export type FlowModel = { steps: { step: number; agents: FlowAgent[] }[]; lines: FlowLine[] };
 
-export function flowModel({ map, timeline, now, finished = false }: { map: TeamMap; timeline: Timeline; now: number; finished?: boolean }): FlowModel {
+export function flowModel({ map, timeline, now, finished = false, starting = [] }: { map: TeamMap; timeline: Timeline; now: number; finished?: boolean; starting?: string[] }): FlowModel {
   const helps = helpsOf(map, now);
   const handovers = handoversOf(map, timeline, now);
   const stepOf = new Map(map.panes.map((p) => [p.role, timeline.roles.find((r) => r.role === p.role)?.step ?? 1]));
@@ -240,7 +343,7 @@ export function flowModel({ map, timeline, now, finished = false }: { map: TeamM
 
   const agent = (p: Pane): FlowAgent => {
     const helping = helpingNow(helps, p.role);
-    const state = stateOf(p, map, spansOf(timeline, p.role, now), !!helping, now, finished);
+    const state = starting.includes(p.role) ? STARTING : stateOf(p, map, spansOf(timeline, p.role, now), !!helping, now, finished);
     const row = map.done.find((r) => r.agent === p.role && r.outcome === "checking");
     const cause = p.state === "stuck" ? upperFirst(((helping && row?.measured?.what) || p.why || p.detail).replace(/^the /i, "")) : "";
     const held = map.edges.some((e) => e.from === p.role && e.noisy);
@@ -279,9 +382,12 @@ const overlap = (a: Label, b: Label) => Math.abs(a.x - b.x) < 34 && Math.abs(a.y
 
 /** Where the cards, lines and times stand, or null when the team is too large, the width too small, or the lines too many
  *  to tell apart: then the list says it. `wide` measures a card's line of words. */
-export function flowLayout(m: FlowModel, width: number, now: number, wide = (words: string) => words.length * 7.1): FlowMap | null {
-  const agents = m.steps.flatMap((s) => s.agents);
-  if (agents.length > LARGE_TEAM) return null;
+export function flowLayout(model: FlowModel, width: number, now: number, wide = (words: string) => words.length * 7.1): FlowMap | null {
+  const agents = model.steps.flatMap((s) => s.agents);
+  if (agents.length > LARGE_TEAM || !agents.length) return null;
+  // before work is handed over every agent is in the first step: up to three columns, not one high one
+  const high = Math.ceil(agents.length / 3);
+  const m = model.lines.length ? model : { lines: [], steps: [0, 1, 2].map((k) => ({ step: 1, agents: agents.slice(k * high, (k + 1) * high) })).filter((s) => s.agents.length) };
   const widths = m.steps.map((s) => Math.min(220, Math.max(...s.agents.map((a) => 55 + Math.ceil(Math.max(wide(a.state.words), a.role.length * 8.4 + 20))))));
   const room = (width - widths.reduce((x, y) => x + y, 0)) / Math.max(1, m.steps.length - 1);
   if (room < (m.steps.length > 1 ? GUTTER : 0)) return null;
@@ -378,5 +484,7 @@ export function flowLayout(m: FlowModel, width: number, now: number, wide = (wor
     const alone = free(col + 1, m.steps.length - 1, row) && !routed.some((r) => r.s === a.role || (r.way === "same" && r.e === a.role));
     return { role: a.role, x: left[col], y: TOP + row * PITCH, w: widths[col], note: alone && col < m.steps.length - 1 ? "beside" as const : "under" as const };
   });
-  return { width: left[left.length - 1] + widths[widths.length - 1], height: TOP + rows * PITCH - 4, cards, lines };
+  // the space under the last row only when a note or a line stands in it
+  const under = lanes.has(rows - 1) || agents.some((a) => (a.cause || a.held) && at.get(a.role)!.row === rows - 1 && cards.find((c) => c.role === a.role)!.note === "under");
+  return { width: left[left.length - 1] + widths[widths.length - 1], height: TOP + rows * PITCH - (under ? 4 : 24), cards, lines };
 }

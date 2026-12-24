@@ -1,12 +1,12 @@
 /* Paper "Main window", the "Score" frames: the Score view, and the frame it shares with Flow (.team-view, .view-*). */
-.team-view { display: flex; flex-direction: column; gap: var(--spacing-1); box-sizing: border-box; padding: var(--spacing-2) var(--spacing-7) var(--spacing-1);
-  background: var(--color-surface); border-bottom: 1px solid var(--color-border); --view-name: 132px; --view-state: 180px; }
+.team-view { display: flex; flex-direction: column; gap: var(--spacing-1); box-sizing: border-box; padding: var(--spacing-2) var(--spacing-7) 0;
+  background: var(--color-surface); --view-name: 132px; --view-state: 180px; }
 .view-head { display: flex; align-items: center; gap: var(--spacing-1) var(--spacing-3); flex-shrink: 0; min-height: var(--spacing-7); }
 .view-head h3 { margin: 0 auto 0 0; color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); white-space: nowrap; }
 .view-legend { display: flex; flex-wrap: wrap; gap: 0 var(--spacing-3); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .view-legend > span { display: inline-flex; align-items: center; gap: var(--spacing-1); white-space: nowrap; }
-/* The rows reach into the padding, so a lit row can bleed 8 px each side and the scroll bar stays at the edge. */
-.view-body { flex: 1 1 auto; min-height: 0; overflow: hidden auto; margin-inline: calc(var(--spacing-7) * -1); padding-inline: var(--spacing-7); scroll-padding-block: 0 var(--spacing-6); }
+/* The rows reach into the padding, so a lit row can bleed 8 px each side. */
+.view-body { overflow-x: clip; margin-inline: calc(var(--spacing-7) * -1); padding-inline: var(--spacing-7); }
 .view-note { margin: 0; padding: var(--spacing-1_5) 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .view-name { display: flex; align-items: center; gap: var(--spacing-3); width: var(--view-name); min-width: 0; flex-shrink: 0; }
 .view-name .role { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-code); }
@@ -19,6 +19,7 @@
 .view-state .words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view-state.needs { color: var(--color-needs-you-text); }
 .view-state.checking { color: var(--color-assieme); }
+.view-state.faint { color: var(--color-text-mute); }
 
 .score.team-view .view-legend:has(+ .ui-seg + .ui-seg) { column-gap: var(--spacing-2); }
 .score-room { padding-bottom: var(--leading-xs); } /* the axis */
@@ -33,6 +34,11 @@ button.score-row { cursor: pointer; }
 .score-grid li.lit::before { content: ""; position: absolute; z-index: -1; inset: 1px calc(var(--spacing-2) * -1); border-radius: var(--radius-sm); background: var(--color-raised); }
 .score-row.assieme .role { color: var(--color-assieme); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .score-row.assieme .line { width: 100%; background: var(--color-assieme-border); }
+/* An older fix: 24 px to point at around its dot, which is drawn with the others. Where two are close the later one is on top. */
+.score-track .older { position: absolute; z-index: 2; top: 50%; width: var(--size-hit); height: var(--size-hit); padding: 0; border: 0; border-radius: 50%; background: none; transform: translate(-50%, -50%); }
+.older-note { position: absolute; z-index: 4; bottom: calc(50% + var(--spacing-4)); box-sizing: border-box; width: 236px; padding: var(--spacing-1) var(--spacing-3) var(--spacing-2) !important; border: 1px solid var(--color-border-strong); border-radius: var(--radius-row);
+  background: var(--color-raised); pointer-events: none; }
+.older-note .fix-note-item { flex: none; border-top: 0; }
 .score-more { min-height: var(--size-hit); padding: 0; color: var(--color-text); font-weight: 500; text-decoration: none; white-space: nowrap; }
 .score-more:hover { text-decoration: underline; }
 
@@ -49,7 +55,7 @@ button.score-row { cursor: pointer; }
 .score-gap > i:hover + span, .score-row:focus-visible .score-gap.longest > span { visibility: visible; }
 
 /* Marks that cross rows lie on the same column as the tracks: hour lines under them, cues and handovers over them. */
-.score-under, .score-over { position: absolute; inset: 0 calc(var(--view-state) + var(--spacing-3)) var(--leading-xs) calc(var(--view-name) + var(--spacing-3)); pointer-events: none; }
+.score-under, .score-over { position: absolute; inset: var(--leading-xs) calc(var(--view-state) + var(--spacing-3)) 0 calc(var(--view-name) + var(--spacing-3)); pointer-events: none; } /* under the times */
 .score-under { z-index: -1; }
 .score-over { z-index: 1; }
 .score-under i, .score-over i { position: absolute; box-sizing: border-box; transform: translateX(-50%); }
@@ -57,12 +63,11 @@ button.score-row { cursor: pointer; }
 .score-over .now { right: 0; top: 0; bottom: 0; width: 1px; background: var(--color-text-soft); transform: none; }
 .score-over .reach { width: 1.25px; background: repeating-linear-gradient(var(--color-assieme) 0 2px, transparent 2px 5px); }
 .score-over .dot { width: 9.5px; height: 9.5px; border: 1.5px solid var(--color-surface); border-radius: 50%; background: var(--color-assieme); transform: translate(-50%, -50%); }
-.score-over .dot.own { width: 10px; height: 10px; border-width: 0; }
+.score-over .dot.own { width: 11.5px; height: 11.5px; }
 .score-over .handover { width: 1.5px; background: var(--color-text); }
 .score-over .received { width: 13.5px; height: 10.5px; border: 1.5px solid var(--color-surface); border-radius: 50%; background: var(--color-text); transform: translate(-50%, -50%) rotate(-20deg); }
 .score-over .partner { position: absolute; padding: 0 var(--spacing-0_5); background: var(--color-surface); color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-code); white-space: nowrap; }
-.score-axis { position: sticky; bottom: 0; z-index: 3; margin-inline: calc(var(--spacing-2) * -1); padding: 0 calc(var(--view-state) + var(--spacing-3) + var(--spacing-2)) 0 calc(var(--view-name) + var(--spacing-3) + var(--spacing-2));
-  background: var(--color-surface); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.score-axis { padding: 0 calc(var(--view-state) + var(--spacing-3)) 0 calc(var(--view-name) + var(--spacing-3)); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .score-axis .score-track { height: var(--leading-xs); }
 .score-axis .at { position: absolute; transform: translateX(-50%); }
 .score-axis .end { position: absolute; right: 0; }
@@ -77,11 +82,14 @@ button.score-row { cursor: pointer; }
 /* Narrow: the last hour, with each state under its agent's name so that the marks keep their room. */
 .score.narrow { --view-name: 168px; --view-state: 0px; }
 .team-view.narrow .view-head { flex-wrap: wrap; }
-.team-view.narrow .view-legend { order: 1; width: 100%; }
-.score.narrow .score-row { grid-template: 1fr 1fr / var(--view-name) minmax(0, 1fr); }
-.score.narrow .view-name { align-self: end; }
-.score.narrow .score-row .view-state { grid-area: 2 / 1; align-self: start; font-size: var(--text-xs); line-height: var(--leading-xs); }
+.team-view.narrow .view-legend { order: 1; align-items: center; width: 100%; min-height: var(--spacing-8); }
+/* the mark stands left of the name and its state, in the middle of the row */
+.score.narrow .score-row { position: relative; grid-template: 1fr 1fr / var(--view-name) minmax(0, 1fr); }
+.score.narrow .view-name { align-self: end; box-sizing: border-box; padding-left: var(--spacing-6); }
+.score.narrow .view-face.badge { position: absolute; left: 0; top: 50%; width: 16px; transform: translateY(-50%); }
+.score.narrow .score-row .view-state { grid-area: 2 / 1; align-self: start; padding-left: var(--spacing-6); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.score.narrow .view-state .slot { position: absolute; left: var(--spacing-0_5); top: 50%; transform: translateY(-50%); }
 .score.narrow .score-row .score-track { grid-area: 1 / 2 / 3 / 3; }
 .score.narrow .score-under, .score.narrow .score-over { right: 0; }
-.score.narrow .score-axis { padding-right: var(--spacing-2); }
+.score.narrow .score-axis { padding-right: 0; }
 .score.narrow .score-row .role, .score.narrow .score-more { line-height: var(--leading-xs); }

@@ -30,7 +30,14 @@
 .flow-row:hover { background: var(--color-raised); }
 .flow-row:focus-visible { outline-offset: -2px; }
 .flow-row .work { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); overflow-wrap: anywhere; }
-/* Narrow: the state and the work under the agent's name. */
-.flow.narrow .flow-row { grid-template-columns: minmax(0, 1fr); padding-block: var(--spacing-1); }
-.flow.narrow .flow-row .work:empty { display: none; }
+/* Assieme's row stands at the bottom, over the notes; a rule parts it from the map. */
+.flow .view-body { display: flex; flex: 1; flex-direction: column; }
+.flow-assieme { display: grid; grid-template-columns: minmax(0, 1fr) 180px; align-items: center; height: var(--spacing-8); margin-top: auto; }
+.flow-assieme .role { color: var(--color-assieme); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.flow-map + .flow-assieme { margin-inline: calc(var(--spacing-7) * -1); padding-inline: var(--spacing-7); border-top: 1px solid var(--color-border); }
+/* Narrow: the state beside the agent's name, the work under both. */
+.flow.narrow .flow-row { grid-template-columns: fit-content(60%) minmax(0, 1fr); padding-block: var(--spacing-1); }
+.flow.narrow .flow-row .role { min-width: 94px; }
+.flow.narrow .flow-row .work { grid-column: 1 / -1; }
+.flow.narrow .flow-row .work:empty, .flow.narrow .flow-row .slot:empty { display: none; }
 .flow.narrow .flow-list .step { line-height: calc(var(--leading-body) + var(--spacing-2)); }

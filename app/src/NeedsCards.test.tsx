@@ -396,3 +396,13 @@ test("returnReason: the list's few words", () => {
   expect(returnReason(gone("a", PROBLEM.branch))).toBe("Its copy is on another branch");
   expect(returnReason(gone("a", PROBLEM.start))).toBe("codex isn’t installed on this Mac.");
 });
+
+test("on Team overview a pause names its agent; in the agent's own panel it doesn't", () => {
+  const paused = (reason: "nudge" | "high_tokens") => pane("builder-3", { state: "idle", paused_by_fix: true, fix: { ...Q("Still no progress.")!, pause: { at: "14:32", of: "f1", reason } } });
+  const { rerender } = card({ pane: paused("nudge"), place: "team" });
+  expect(label()).toBe("builder-3 was paused by Assieme at 14:32: no progress after a suggestion");
+  rerender({ pane: paused("high_tokens"), place: "team" });
+  expect(label()).toBe("builder-3 was paused at 14:32: high token use");
+  rerender({ pane: paused("nudge"), place: "agent" });
+  expect(label()).toBe("Paused by Assieme at 14:32: no progress after a suggestion");
+});

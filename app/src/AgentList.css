@@ -1,35 +1,27 @@
 /* Paper "Main window: agent selected (A)", node "List": 320 px on the ground (264 at 750), left of the panel. Rows are
-   Paper's AgentRow, labels GroupLabel, the views ViewRow and the line under the verdict AssiemeLine. */
+   Paper's AgentRow, labels GroupLabel, the views ViewRow. */
 .agent-list { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; font-family: var(--font-ui); font-size: var(--text-xs);
   line-height: var(--leading-xs); overflow-wrap: anywhere; }
 .agent-list.stale .row-face { opacity: 0.6; }
-.list-heading { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-2) 0 var(--spacing-4) var(--spacing-3); flex-shrink: 0; }
-.list-verdict { color: var(--color-text); font-size: var(--text-xl); font-weight: 500; line-height: var(--leading-heading); }
-.list-counts { color: var(--color-text-mute); font-size: var(--text-sm); line-height: var(--leading-body); }
-.list-counts button { padding: 0; border: 0; background: none; cursor: pointer; color: var(--color-text); font: inherit; white-space: nowrap; }
-.list-counts button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.list-assieme { display: flex; align-items: flex-start; gap: var(--spacing-2); }
-.list-assieme .ui-badge { margin-top: var(--spacing-0_5); }
-.list-assieme-lines { display: flex; flex-direction: column; gap: var(--spacing-0_5); min-width: 0; }
-.list-assieme-lines button, .list-assieme-lines .said { padding: 0; border: 0; border-radius: var(--radius-row); background: none; text-align: left; cursor: pointer;
-  color: var(--color-assieme); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.list-assieme-lines button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.list-assieme-lines .said { cursor: default; }
-.list-assieme-lines .nowrap { white-space: nowrap; }
-.list-assieme-note { color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
 /* Paper "the last view under load": a dot and the view's age. */
-.list-updated { display: flex; align-items: center; gap: var(--spacing-1_5); padding-top: var(--spacing-1); color: var(--color-text-mute); }
+.list-updated { display: flex; align-items: center; gap: var(--spacing-1_5); color: var(--color-text-mute); }
 .list-updated::before { content: ""; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: currentColor; }
+
+/* the one line above the first group: the view's age, or a plan near its limit */
+.agent-list > :is(.list-updated, .plan-use) { flex-shrink: 0; padding: 0 0 var(--spacing-3) var(--spacing-3); }
 
 /* 2 px wider than its rows at the left: the harpist's raised hand starts there, and a scroller clips. */
 .agent-sections { flex: 1; min-height: 0; margin-left: calc(var(--spacing-0_5) * -1); padding-left: var(--spacing-0_5); overflow-y: auto; display: flex; flex-direction: column; }
 .list-section { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .list-section + .list-section { padding-top: var(--spacing-4); }
 .list-label { padding: 0 var(--spacing-3) var(--spacing-1_5); color: var(--color-text-mute); font-size: var(--text-xs); font-weight: 600; line-height: var(--leading-xs); }
-/* To review with changes: "Review in order ›" beside the label, and a row's shared file in the note colour. */
-.list-label-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--spacing-2); padding-right: var(--spacing-3); }
-.list-label-action { padding: 0; border: 0; background: none; cursor: pointer; color: var(--color-text); font-size: var(--text-xs); line-height: var(--leading-xs);
+/* "2 marked ›" and "Review in order ›" beside the label, and a row's shared file in the note colour. */
+.list-label-row { display: flex; align-items: baseline; gap: var(--spacing-3); padding-right: var(--spacing-3); }
+.list-label-row .list-label { flex: 1; min-width: 0; }
+.list-label-action { position: relative; padding: 0; border: 0; background: none; cursor: pointer; color: var(--color-text); font-size: var(--text-xs); line-height: var(--leading-xs);
   white-space: nowrap; text-decoration: underline 1px var(--color-text-mute); text-underline-position: from-font; }
+/* a hit area of 24 px on an 18 px line */
+.list-label-action::after { content: ""; position: absolute; inset: -3px 0; }
 .list-label-action:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .row-share { color: var(--color-note-text); }
 .list-section.needs .list-label { color: var(--color-needs-you-text); }
@@ -54,6 +46,7 @@
 /* Two lines at most: the panel's card has the whole reason. */
 .row-line { display: -webkit-box; overflow: hidden; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body);
   -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.row-line code { font-family: var(--font-code); }
 .row-line .ui-mark { vertical-align: -2px; margin-right: var(--spacing-1); }
 .row-line.needs { color: var(--color-needs-you-text); }
 .row-line.assieme, .row-line.fixed { color: var(--color-assieme); }
@@ -72,12 +65,16 @@
 .row-findings:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
 .list-row.agent.dragging ~ .row-findings { opacity: 0.45; }
 
-/* Paper "Follow-up mark": the flag is an IconButton over the row's last column. Pointing at a row that isn't marked shows
-   the outline there, in place of the wait or the spinner, so the row's words don't move. */
-.list-item { position: relative; }
-.list-item > .ui-icon-button { position: absolute; top: 50%; right: var(--spacing-2); opacity: 0; transform: translateY(-50%); }
+/* Paper AgentRow: the flag, 4 px after the name. The name is inside the row's button and the flag can't be, so its place is
+   counted: the name's letters, each 1ch of its code font, up to the width left before the wait or the spinner (--right).
+   Pointing at a row that isn't marked shows the outline. */
+.list-item { --right: 0px; --name-most: calc(100% - 40px - var(--spacing-1_5) - 2 * var(--spacing-3) - var(--right) - var(--size-hit) - var(--spacing-1)); position: relative; }
+.list-item:has(.row-right) { --right: calc(48px + var(--spacing-3)); }
+.list-item:has(.row-mark) { --right: calc(16px + var(--spacing-3)); }
+.list-item > .ui-icon-button { position: absolute; top: 3px; opacity: 0; font: 500 var(--text-sm)/1 var(--font-code);
+  left: calc(var(--spacing-1_5) + 40px + var(--spacing-3) + min(var(--name) * 1ch, var(--name-most)) + var(--spacing-1)); }
 .list-item:hover > .ui-icon-button, .list-item > .ui-icon-button:focus-visible, .list-item.marked > .ui-icon-button { opacity: 1; }
-.list-item:not(.marked):hover :is(.row-right, .row-mark) { visibility: hidden; }
+.list-item:is(.marked, :hover) .row-name { max-width: calc(100% - var(--size-hit) - var(--spacing-1)); }
 
 .list-group { display: flex; align-items: center; gap: var(--spacing-3); box-sizing: border-box; width: 100%; min-height: var(--size-hit); flex-shrink: 0;
   padding: 0 var(--spacing-3) 0 var(--spacing-1_5); font-family: var(--font-ui); }
@@ -85,9 +82,10 @@
   border: 0; border-radius: var(--radius-row); background: none; cursor: pointer; }
 .group-chevron:hover { background: var(--color-surface); }
 .group-chevron:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
-.group-name { flex: 1; min-width: 0; overflow: hidden; color: var(--color-text); font-size: var(--text-sm); font-weight: 600; line-height: var(--leading-body);
+.group-name { flex-shrink: 0; max-width: 60%; overflow: hidden; color: var(--color-text); font-size: var(--text-sm); font-weight: 600; line-height: var(--leading-body);
   white-space: nowrap; text-overflow: ellipsis; }
-.group-summary { color: var(--color-text-mute); font-size: var(--text-sm); line-height: var(--leading-body); white-space: nowrap; }
+.list-group .flag { flex-shrink: 0; }
+.group-summary { flex: 1; min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; color: var(--color-text-mute); font-size: var(--text-sm); line-height: var(--leading-body); white-space: nowrap; }
 .group-summary .assieme { color: var(--color-assieme); }
 
 .list-more { display: flex; justify-content: space-between; gap: var(--spacing-2); flex-shrink: 0; padding: var(--spacing-1_5) var(--spacing-3);

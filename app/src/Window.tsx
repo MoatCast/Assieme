@@ -1,6 +1,7 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type DiscardResult, type HeldAnswer, type MergeResult, type RecentTeam, type Starting, type TaskDraft, type TeamMap } from "./bridge";
+import { asked, type Answer } from "./answers";
+import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamStartAgain, type CutOffTeam, type DiscardResult, type MergeResult, type RecentTeam, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import { useDelivery } from "./MessageWaiting";
 import WindowPanel, { ReadyToReview } from "./WindowPanel";
 import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
@@ -10,7 +11,6 @@ import Stage from "./Stage";
 import { Key, Sheet, Spinner, TextAction } from "./ui";
 import Offline from "./Offline";
 import PlanBars from "./PlanBars";
-import { awayTitle } from "./Unreachable";
 import Review from "./Review";
 import { useFindings } from "./Findings";
 import { isOpen } from "./findingText";
@@ -130,8 +130,9 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   const failed = (e: unknown) => setFailure(errorText(e));
   const [full, setFull] = useState(false);
   const [palette, setPalette] = useState(false);
-  // An answer sent from the palette: the agent's panel shows "Sent …" with Undo, as for a key on its card.
-  const [answered, setAnswered] = useState<{ role: string; label: string; held: HeldAnswer | null; nonce: number } | null>(null);
+  // What was answered, by team/role: Team overview, the agent's panel and the palette show "Sent …" with Undo alike.
+  const [answers, setAnswers] = useState<Record<string, Answer | null>>({});
+  const onAnswer = (role: string, a: Answer | null) => setAnswers((all) => ({ ...all, [`${team}/${role}`]: a }));
   const last = useRef<{ map: TeamMap; model: ListModel } | null>(null);
   // about a task removed on the Findings page: held here, so it stays while the person goes elsewhere
   const [notice, setNotice] = useState<ReactNode>(null);
@@ -139,13 +140,21 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   const findings = useFindings(team ?? "");
   const now = new Date();
   const recent = map ? fixedRecently(map, dismissed, now) : {};
-  const model = useMemo(() => {
-    if (!map) return null;
-    const m = listModel(map, waiting, starting, recent, new Date(), findings?.findings, !!narrow);
-    return map.unreachable ? { ...m, verdict: awayTitle(map.unreachable).title } : m;
-  },
+  // This team runs again: its agents that didn't come back have their own rows and cards, not a strip.
+  // The service offers no agent of a team while a start of it runs: those that aren't starting keep their place until it ends.
+  const offered = cutOff.find((t) => t.team === team && t.live);
+  const lastOffer = useRef(offered);
+  if (offered || lastOffer.current?.team !== team) lastOffer.current = offered;
+  const runs = starting.filter((s) => s.team === team && !s.done).flatMap((s) => s.roles.map((r) => r.role));
+  const cut = useMemo(() => {
+    const kept = !offered && runs.length ? lastOffer.current : undefined;
+    const agents = kept?.agents.filter((a) => !runs.includes(a.role)) ?? [];
+    return agents.length ? { ...kept!, agents } : offered;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [map, waiting, starting, JSON.stringify(recent), findings, narrow]);
+  }, [offered, runs.join(" "), team]);
+  const model = useMemo(() => map && listModel(map, waiting, starting, recent, new Date(), findings?.findings, !!narrow, cut),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [map, waiting, starting, JSON.stringify(recent), findings, narrow, cut]);
   const { sel, select: show, reviewing, review: onReview, closeReview, showMerged } = useWindowSelection({ model, team, open, waiting, undone, refresh });
 
   const select = (s: Selection) => {
@@ -179,18 +188,18 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
 
   // An offer leaves while its team starts, so why an agent didn't return is said here once the offer is back.
   const tried = useRef(new Set<string>());
+  const listedOffers = useRef<string[]>([]);
   useEffect(() => {
+    // it left the list, so it starts: from the offer, or from an agent's own card
+    const left = listedOffers.current.filter((t) => !cutOff.some((c) => c.team === t));
+    listedOffers.current = cutOff.map((t) => t.team);
+    left.forEach((t) => tried.current.add(t));
+    if (left.length) setSaid(""); // the same reason twice is said twice
     const back = cutOff.filter((t) => tried.current.has(t.team) && t.agents.some((a) => a.problem));
     if (!back.length) return;
     back.forEach((t) => tried.current.delete(t.team));
     setSaid(back.flatMap((t) => t.agents.filter((a) => a.problem).map(reason)).join(" "));
   }, [cutOff]);
-  const triedAgain = (t: string) => {
-    tried.current.add(t);
-    setSaid(""); // the same reason twice is said twice
-    onCutOffStarted(t);
-  };
-
   const selectedRole = sel?.kind === "agent" ? sel.role : null;
   const toReview = team ? waiting.find((w) => w.team === team && w.role === selectedRole) ?? waiting.find((w) => w.team === team) ?? null : null;
   const reviewNow = () => toReview && onReview(toReview.team, toReview.role);
@@ -218,13 +227,13 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
     { label: "Settings", key: "⌘,", run: onSettings },
   ];
   // Answers: each open question's options, "planner: 1 Behind a flag".
-  const answers: PaletteAction[] = (map?.panes ?? []).filter((p) => p.state === "asking" && p.fix).flatMap((p) =>
+  const options: PaletteAction[] = (map?.panes ?? []).filter((p) => p.state === "asking" && p.fix).flatMap((p) =>
     p.fix!.buttons.filter((b) => b.kind === "answer" || b.kind === "menu").map((b, i) => ({
       label: `${p.role}: ${i + 1} ${b.label}`,
       run: () => {
         goAgent(p.role);
         void paneAct({ team: team!, role: p.role, fix: p.fix!.id, button: b.id }).then((r) => {
-          if (r.ok) setAnswered({ role: p.role, label: b.label, held: r.held ?? null, nonce: Date.now() });
+          if (r.ok) onAnswer(p.role, { role: p.role, label: b.label, held: r.held ?? null, nonce: Date.now(), key: asked(p) });
           else setFailure(r.detail);
           refresh();
         }, failed);
@@ -232,7 +241,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
     })));
   useEffect(() => { if (paletteKey) setPalette(true); }, [paletteKey]);
   const paletteShown = palette && (
-    <CommandPalette agents={listed.map((row, i) => ({ row, key: i < 9 ? `⌘${i + 1}` : null }))} actions={actions} answers={answers}
+    <CommandPalette agents={listed.map((row, i) => ({ row, key: i < 9 ? `⌘${i + 1}` : null }))} actions={actions} answers={options}
       onAgent={goAgent} onClose={() => setPalette(false)} />
   );
 
@@ -243,11 +252,11 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
       onDiscarded={(text, result) => { closeReview(); onDiscarded(text, result); refresh(); }} />
   );
 
-  const offer = <CutOff teams={cutOff} full={!team} onStarted={triedAgain} />;
+  const offer = <CutOff teams={cutOff.filter((t) => t !== offered)} full={!team} onStarted={onCutOffStarted} />;
   // Keyed, and in every state: VoiceOver speaks only a line that was there before its words.
   const spoken = <div key="said" role="status" aria-live="polite" className="sr-only">{said}</div>;
   if (!team && !opening) {
-    const empty: ListModel = { verdict: "No team is running", counts: "", assieme: null, note: "", starting: false, stopped: true, needs: [], working: [], done: [], stale: false, toReview: 0, order: [], failed: null, notStarted: [] };
+    const empty: ListModel = { starting: false, stopped: true, needs: [], working: [], done: [], stale: false, toReview: 0, order: [], failed: null, notStarted: [] };
     // Keyed so it's read again when an offer goes: Leave it stopped moves the team there.
     const recent = <RecentTeams key={cutOff.map((t) => t.team).join("\n")} />;
     return (
@@ -317,11 +326,11 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
       </div>
       <div ref={panel} className="window-panel">
         {offer}
-        <WindowPanel team={team} map={map} model={model} sel={sel} waiting={waiting} starting={starting} offline={offline}
+        <WindowPanel team={team} map={map} model={model} sel={sel} waiting={waiting} starting={starting} answeredAt={answeredAt} offline={offline}
           failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} full={full} setFull={setFull}
-          answered={answered} delivery={delivery} boardKey={boardKey} marks={marks} refresh={refresh} onSelect={select} onReview={onReview}
+          answers={answers} onAnswer={onAnswer} delivery={delivery} boardKey={boardKey} marks={marks} refresh={refresh} onSelect={select} onReview={onReview}
           onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => { showMerged(m); onMerged(m); refresh(); }}
-          findings={findings} narrow={!!narrow} onAddTasks={onAddTasks} onOtherApps={onOtherApps} onMessage={message} focusTell={told ? telling.nonce : undefined} onRemoved={setNotice} />
+          findings={findings} cut={cut} narrow={!!narrow} onAddTasks={onAddTasks} onOtherApps={onOtherApps} onMessage={message} focusTell={told ? telling.nonce : undefined} onRemoved={setNotice} />
       </div>
       {notice}
       {spoken}
@@ -331,9 +340,9 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
 }
 
 /** Whether the rows, at 56 px each and 34 px a section label, still fit above the Getting started card: the rest of the
- *  column (heading, card, views, top bar) takes 640 px. */
+ *  column (card, views, top bar) takes 540 px. */
 const crowded = (m: ListModel, height: number) =>
-  rows(m).length * 56 + [m.needs, m.working, m.done].filter((s) => s.length).length * 34 > height - 640;
+  rows(m).length * 56 + [m.needs, m.working, m.done].filter((s) => s.length).length * 34 > height - 540;
 
 /** Recent teams when none runs (Paper "no team running"): each with Start again. */
 function RecentTeams() {
