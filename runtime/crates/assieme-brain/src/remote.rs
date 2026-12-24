@@ -341,16 +341,22 @@ fn strip(method: &str, params: &Value, m: &str) -> Value {
 
 /// What Test connection says when the machine can't be added. `result` is what the app shows.
 fn failure(target: &str, e: &RuntimeError) -> Value {
+    // core puts what ssh said after the first ": "
+    let why = e.message.split_once(": ").map(|x| x.1);
     let result = match e.kind.as_str() {
         "asm_missing" | "incompatible" | "needs_update" => "not_set_up",
         "needs_login" => "needs_login",
         _ if e.message.contains("IDENTIFICATION HAS CHANGED") => "host_key_changed",
         _ if e.message.contains("Host key verification failed") => "new_host_key",
         _ => {
-            return json!({"result": "unreachable", "target": target, "why": e.message.split_once(": ").map_or(&*e.message, |x| x.1)});
+            return json!({"result": "unreachable", "target": target, "why": why.unwrap_or(&e.message)});
         }
     };
-    json!({"result": result, "target": target})
+    let mut out = json!({"result": result, "target": target});
+    if let (Some(why), "needs_login") = (why, result) {
+        out["why"] = json!(why);
+    }
+    out
 }
 
 fn merged(a: &Value, b: Value) -> Value {
@@ -1545,6 +1551,17 @@ mod tests {
             assert_eq!(strip(method, &json!({"id": "mini/a1", "team": "mini/x"}), "mini")["id"], "a1", "{method}");
         }
         assert_eq!(strip("review.get", &json!({"id": "mini/a1"}), "mini")["id"], "mini/a1");
+    }
+
+    /// Core puts what ssh said after the first ": "; Test connection passes it on.
+    #[test]
+    fn a_refused_login_says_why() {
+        let said = "dev@box wants a login typed by a person (a password or a code): Permission denied (publickey).";
+        let e = RuntimeError::new("needs_login", said, "");
+        let want = json!({"result": "needs_login", "target": "dev@box", "why": "Permission denied (publickey)."});
+        assert_eq!(failure("dev@box", &e), want);
+        let bare = RuntimeError::new("needs_login", "logging in to dev@box failed", "");
+        assert_eq!(failure("dev@box", &bare), json!({"result": "needs_login", "target": "dev@box"}));
     }
 
     /// `parse_ssh` on the recorded cases in `tests/data/ssh_hosts.json`.

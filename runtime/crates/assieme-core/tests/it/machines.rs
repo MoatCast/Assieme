@@ -259,6 +259,9 @@ fn a_box_that_asks_for_a_code_is_added_from_a_terminal() {
     s.env.push(("ASM_RECONNECT_MS".into(), "100".into()));
     let (_, piped) = s.err(&["--json", "machine", "add", "otp-rohan"]);
     assert_eq!(piped["error"]["kind"], "needs_login", "{piped}");
+    // what ssh said comes after the first ": ", so the app can tell a refused key from a password prompt
+    let message = piped["error"]["message"].as_str().unwrap();
+    assert_eq!(message.split_once(": ").map(|x| x.1), Some("Permission denied (keyboard-interactive)."), "{piped}");
 
     let t = run(&s, &["sh", "-c", &format!("{BIN} machine add otp-rohan; echo added-$?; sleep 100")]);
     wait_until("the code prompt", || text(&s, &t).contains("Verification code:"));

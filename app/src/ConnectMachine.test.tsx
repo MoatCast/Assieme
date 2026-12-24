@@ -83,11 +83,11 @@ test("a refused key or a new host key is the person's, in Terminal; a changed ke
   render(<ConnectMachine onClose={() => {}} onUse={() => {}} />);
   await flush();
   fireEvent.click(screen.getByRole("radio", { name: /gpu-box/ }));
-  r.remoteTest.mockResolvedValueOnce({ result: "needs_login", target: "gpu-box", why: "Permission denied, publickey" });
+  r.remoteTest.mockResolvedValueOnce({ result: "needs_login", target: "gpu-box", why: "Permission denied (publickey)." });
   fireEvent.click(screen.getByRole("button", { name: "Install and connect" }));
   await flush();
   screen.getByRole("dialog", { name: "gpu-box refused your SSH key" });
-  screen.getByText("SSH answered: Permission denied, publickey.");
+  screen.getByText("SSH answered: Permission denied (publickey).");
   expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
   r.remoteTest.mockResolvedValueOnce({ result: "needs_login", target: "gpu-box" }); // no key named: a password or a code
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -219,4 +219,19 @@ test("the hosts are one radio group, and Escape on the remove question keeps the
   screen.getByRole("dialog", { name: "Connect a machine" });
   expect(onClose).not.toHaveBeenCalled();
   expect(r.remoteForget).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["Permission denied (publickey,password).", "asks for a password"],
+  ["Permission denied (publickey,keyboard-interactive).", "asks for a password"],
+  ["Permission denied (publickey,gssapi-keyex,gssapi-with-mic).", "refused your SSH key"],
+  ["Too many authentication failures", "asks for a password"],
+])("SSH answering “%s” says the machine %s", async (why, says) => {
+  render(<ConnectMachine onClose={() => {}} onUse={() => {}} />);
+  await flush();
+  fireEvent.click(screen.getByRole("radio", { name: /gpu-box/ }));
+  r.remoteTest.mockResolvedValueOnce({ result: "needs_login", target: "gpu-box", why });
+  fireEvent.click(screen.getByRole("button", { name: "Install and connect" }));
+  await flush();
+  screen.getByRole("dialog", { name: `gpu-box ${says}` });
 });

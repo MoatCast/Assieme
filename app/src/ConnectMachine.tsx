@@ -257,7 +257,7 @@ export default function ConnectMachine({ onClose, onUse, pollMs = 1000 }: {
         <Key kind="primary" onClick={onClose}>Close</Key>,
       );
     }
-    // The service says only that a person must log in (a password or a code); ssh names the key when that was refused.
+    // `why` is what ssh said. Its list names every way in the server offers: the key is the cause only when no password or code is one.
     const person = r === "needs_login" || r === "new_host_key";
     if (!person) return ends("unreachable", marked("failed", <>{code} couldn’t be reached</>),
       <p>There was no answer from {result.target.replace(/^ssh:\/\//, "").replace(/^.*@/, "").replace(/:\d+$/, "")}. Check the address, then try again.</p>,
@@ -266,7 +266,7 @@ export default function ConnectMachine({ onClose, onUse, pollMs = 1000 }: {
     const [title, words] = r === "new_host_key"
       ? [<>This Mac hasn’t connected to {code} before</>,
         <>SSH wants you to check {code}’s fingerprint once. Accept it in Terminal, then try again. Assieme never accepts a host key for you.</>]
-      : /publickey/i.test(result.why ?? "")
+      : /publickey/i.test(result.why ?? "") && !/password|keyboard-interactive/i.test(result.why!)
         ? [<>{code} refused your SSH key</>, <>SSH answered: {result.why!.replace(/\.$/, "")}.</>]
         : [<>{code} asks for a password</>,
           <>Assieme logs in with your SSH keys and agent, and never types a password. Log in once in Terminal to set up a key there, then test again.</>];
