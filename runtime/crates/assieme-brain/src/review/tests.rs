@@ -2343,6 +2343,26 @@ fn a_run_on_main_that_could_import_the_agents_code_proves_no_claim() {
     unsafe { std::env::remove_var("XDG_STATE_HOME") };
 }
 
+/// The branch's result is of the command it ran with. Once another one tests the work, the same names prove no claim,
+/// also when that command has ended on main.
+#[test]
+fn a_result_of_another_command_proves_no_claim() {
+    let _env = lock(&crate::testkit::ENV);
+    let w = world("command", false);
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    let x = "FAILED t/a.py::test_x\n1 failed";
+    assert_eq!(claim_after(&w, x, x, "test_x already fails on main.")["covers"], true);
+    w.review.set_test_command(&w.team, "./pytest -q").unwrap();
+    let c = both_ended(&w);
+    let stored = w.review.stored_tests(p(&w), &w.tip()).unwrap();
+    assert_eq!((&stored["command"], &stored["failing"]), (&json!("./pytest"), &json!(["t/a.py::test_x"])));
+    assert_eq!((&c["state"], &c["covers"]), (&json!("matches"), &json!(false)));
+    let e = w.review.merged(&w.team, "dev", &w.tip(), false, &[]).unwrap_err();
+    assert_eq!(e.message, "The tests have not passed on this branch.");
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
 /// `covers` is read again when the merge happens: for the branch and for main as they are then.
 #[test]
 fn a_covered_merge_is_checked_again_when_it_happens() {

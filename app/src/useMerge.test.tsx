@@ -152,6 +152,7 @@ test("a stop after a check changed files names them", async () => {
   await click("Stop, don’t merge");
   await m.no("The merge was stopped before your edits were committed. Changed: retry.py.");
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("Stopped: not merged");
   expect(screen.getByRole("alert").textContent).toContain("A check in your project changed retry.py. tester’s work is unchanged.");
   expect(onProblem).not.toHaveBeenCalled();
 });

@@ -67,7 +67,7 @@ const STOPPED = /^The merge was stopped before your edits were committed\.(?: Ch
 
 /** What stays to say after the person's own stop: only the files a check had changed by then, or null. */
 const stoppedCard = (changed: string, role: string): MergeFailure => ({
-  title: "Not merged: your edits could not be committed",
+  title: "Stopped: not merged",
   text: <>A check in your project changed {fileList(changed.split(", "))}. <code>{role}</code>’s work is unchanged.</>,
   said: "",
 });
