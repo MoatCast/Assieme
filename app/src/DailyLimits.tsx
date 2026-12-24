@@ -178,9 +178,12 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
           <p className="sp-line-note" key={kind}>{PLAN[kind] ?? `${kindName(kind as AgentKind)} plan`} {planUse(l)}. {kindName(kind as AgentKind)} agents stop until then, whatever the limits above say.</p>
         ))}
         <div className="sp-bottom">
-          <span className="sp-mute">When a limit is reached</span>
+          <div className="sp-head" style={{ borderBottom: 0, padding: 0 }}>
+            <span>When a limit is reached</span>
+            {mode === "pause" && <span>The team limit pauses every agent</span>}
+          </div>
           <Segmented label="When a limit is reached" value={mode} onChange={setMode}
-            options={[{ value: "pause", label: "Pause the agent and ask me" }, { value: "tell", label: "Keep going and tell me" }]} />
+            options={[{ value: "pause", label: "Pause and ask me" }, { value: "tell", label: "Keep going and tell me" }]} />
         </div>
       </div>
     </SidePanel>
