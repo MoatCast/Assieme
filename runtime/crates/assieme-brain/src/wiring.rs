@@ -96,6 +96,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
             let mut out = serve::snapshot(&claude, &codex, now, &rt, starter.records())?;
             out["draft"] = json!(tools.draft_next());
             out["scheduled_teams"] = json!(sched.run_teams());
+            out["failed_schedules"] = json!(schedule::Scheduler::failed_unseen());
             out["cut_off"] = json!(starter.cut_off());
             Ok(out)
         }

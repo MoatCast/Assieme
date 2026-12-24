@@ -212,3 +212,82 @@ fn a_run_whose_agents_all_failed_to_start_says_why() {
     let last = &load()[0]["last"];
     assert_eq!((&last["result"], &last["detail"]), (&json!("failed"), &json!("dev failed: The folder is gone.")));
 }
+
+/// The words of Settings › Scheduled runs about a last run that did not end well.
+#[test]
+fn a_schedule_says_what_became_of_its_last_run() {
+    let _env = lock(&testkit::ENV);
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("words", vec![]);
+    let now = Timestamp::now().to_zoned_datetime(TimeZone::system());
+    let yesterday = |h: i8| {
+        let day = now.date().yesterday().unwrap();
+        iso(TimeZone::system().to_zoned_datetime(day.at(h, 0, 0, 0)).unwrap().timestamp())
+    };
+    let row = |fields: Value| {
+        update("s1", fields);
+        sched.rows().remove(0)
+    };
+    let said = |last: Value| text(&row(json!({"running": false, "last": last})), "line").to_string();
+    let failed =
+        said(json!({"at": yesterday(7), "result": "failed", "detail": "a team was already running in shop-api."}));
+    assert!(
+        failed.starts_with("Didn’t start yesterday at 07:00: a team was already running in shop-api. Next: "),
+        "{failed}"
+    );
+    let ended = said(json!({"at": yesterday(23), "result": "ended"}));
+    assert!(
+        ended.starts_with(
+            "Last run yesterday at 23:00 ended without finishing. What it committed waits in Review. Next: "
+        ),
+        "{ended}"
+    );
+    let note = |skipped: Value| row(json!({"running": true, "skipped": skipped}))["note"].clone();
+    assert_eq!(note(json!(yesterday(18))), "Skipped yesterday at 18:00: the last run was still going.");
+    assert_eq!(note(json!("18:00")), "Skipped 18:00: the last run was still going.", "saved by an earlier version");
+}
+
+#[test]
+fn a_skipped_time_is_kept_with_its_day() {
+    let _env = lock(&testkit::ENV);
+    let going = json!({"team": "still-going"});
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("still-going", vec![going]);
+    sched.app_tick();
+    let s = load().remove(0);
+    assert!(parse(&s["skipped"]).is_some(), "{s}");
+    let note = sched.rows()[0]["note"].as_str().unwrap().to_string();
+    assert!(note.starts_with("Skipped today at ") || note.starts_with("Skipped yesterday at "), "{note}");
+}
+
+/// The app says it: the menu bar's notification, and the team switcher until the person has seen it.
+#[test]
+fn a_run_that_did_not_start_is_unseen_until_looked_at_or_run_again() {
+    let _env = lock(&testkit::ENV);
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("unseen", vec![]);
+    let told = Arc::new(Mutex::new(0));
+    let count = told.clone();
+    let sched = Scheduler { announce: Some(Box::new(move |_: &str, _: &str| *lock(&count) += 1)), ..sched };
+    let first = load().remove(0);
+    let mut second = first.clone();
+    put(&mut second, json!({"id": "s2", "name": "Weekly"}));
+    save_all(&[first.clone(), second.clone()]);
+    sched.failed(&first, Some("2026-12-23T18:00:00Z".into()), "No folder.");
+    sched.failed(&second, Some("2026-12-24T07:00:00Z".into()), "No folder.");
+    let names = json!([{"id": "s2", "name": "Weekly"}, {"id": "s1", "name": "Nightly"}]);
+    assert_eq!(json!(Scheduler::failed_unseen()), names, "newest first");
+    assert_eq!(*lock(&told), 0, "the menu bar tells it, once");
+    let rows = crate::live::recent_actions(None, 10);
+    assert!(rows.iter().any(|r| r["title"] == "Nightly didn’t start"), "{rows:?}");
+    sched.failed(&second, Some("2026-12-24T08:00:00Z".into()), "No folder.");
+    assert_eq!(sched.seen(), json!({"ok": true}));
+    assert!(Scheduler::failed_unseen().is_empty());
+    assert_eq!(load()[1]["last"]["result"], "failed", "its line in Scheduled runs stays");
+    sched.failed(&first, Some("2026-12-24T09:00:00Z".into()), "No folder.");
+    assert_eq!(Scheduler::failed_unseen().len(), 1, "a new failure is news again");
+    let mut s = load().remove(0);
+    put(
+        &mut s,
+        json!({"preset": "", "inline": {"role": "builder", "agent": "claude", "level": "safe", "daily_limit": null}}),
+    );
+    sched.run(&s, Timestamp::now());
+    assert!(Scheduler::failed_unseen().is_empty(), "the next run started");
+}

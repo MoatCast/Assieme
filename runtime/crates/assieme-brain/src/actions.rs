@@ -110,6 +110,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("schedule.list", "Lists scheduled runs.", &[("teams", "optional, true to include their teams")], false),
     ("schedule.save", "Creates or changes a scheduled run.", &[("name", "run name"), ("project", "full path"), ("preset", "preset name"), ("task", "what to do"), ("every", "when it runs"), ("id", "optional, to change an existing run")], true),
     ("schedule.pause", "Pauses or resumes a scheduled run.", &[("id", "run id"), ("paused", "optional, true or false")], true),
+    ("schedule.seen", "Marks the scheduled runs that didn’t start as seen.", &[], true),
     ("schedule.run_now", "Starts a scheduled run now.", &[("id", "run id")], true),
     ("schedule.stop", "Stops a scheduled run that is going.", &[("id", "run id")], true),
     ("schedule.remove", "Deletes a scheduled run.", &[("id", "run id")], true),

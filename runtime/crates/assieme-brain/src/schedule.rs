@@ -63,6 +63,11 @@ pub fn load() -> Vec<Value> {
     }
 }
 
+/// The ones whose last run didn't start and that the person has not seen in Scheduled runs since.
+pub fn unseen(items: Vec<Value>) -> Vec<Value> {
+    items.into_iter().filter(|s| s["last"]["seen"] == false && !flag(s, "removed")).collect()
+}
+
 fn save_all(items: &[Value]) {
     // A write that fails leaves the old file whole; the next tick tries again.
     let _ = crate::quiet::write_json(&file(), &Value::Array(items.to_vec()));
@@ -437,7 +442,7 @@ impl Scheduler {
             update(id, json!({"handled": iso(slot)}));
             let (at, name) = (slot.to_zoned_datetime(tz.clone()).strftime("%H:%M").to_string(), text(&s, "name"));
             if going {
-                update(id, json!({"skipped": at}));
+                update(id, json!({"skipped": iso(slot)}));
                 let reason = "The last run is still going. Open its team to see what it is waiting for.";
                 self.log(&s, "schedule_skip", &format!("Skipped {name} at {at}"), reason, true, false);
             } else {
@@ -449,13 +454,14 @@ impl Scheduler {
     fn failed(&self, s: &Value, at: Option<String>, why: &str) {
         update(
             text(s, "id"),
-            json!({"running": false, "done": false, "skipped": null, "last": {"at": at, "result": "failed", "detail": why}}),
+            json!({"running": false, "done": false, "skipped": null, "last": {"at": at, "result": "failed", "detail": why, "seen": false}}),
         );
         let reason = format!(
             "{}. It tries again at its next time; fix this in Settings, Scheduled runs.",
             why.trim_end_matches('.')
         );
-        self.log(s, "schedule_failed", &format!("Couldn't start {}", text(s, "name")), &reason, false, true);
+        // no announcement: the menu bar tells it, also while the app is open
+        self.log(s, "schedule_failed", &format!("{} didn’t start", text(s, "name")), &reason, false, false);
     }
 
     /// The preset's roles, each named after the schedule's team: a role named plain `builder` would share the worktree of
@@ -744,6 +750,28 @@ impl Scheduler {
             .collect()
     }
 
+    /// Schedules whose last run didn't start, which the person has not seen yet: `{id, name}`, newest first.
+    pub fn failed_unseen() -> Vec<Value> {
+        let mut out = unseen(load());
+        out.sort_by_key(|s| std::cmp::Reverse(parse(&s["last"]["at"])));
+        out.iter().map(|s| json!({"id": s["id"], "name": s["name"]})).collect()
+    }
+
+    /// The person opened Scheduled runs, which says why each run didn't start.
+    pub fn seen(&self) -> Value {
+        let _lock = lock(&LOCK);
+        let mut items = load();
+        let mut news = false;
+        for s in items.iter_mut().filter(|s| s["last"]["seen"] == false) {
+            s["last"]["seen"] = json!(true);
+            news = true;
+        }
+        if news {
+            save_all(&items);
+        }
+        json!({"ok": true})
+    }
+
     pub fn rows(&self) -> Vec<Value> {
         let (now, tz) = (Timestamp::now(), TimeZone::system());
         let hhmm = |t: Timestamp| t.to_zoned_datetime(tz.clone()).strftime("%H:%M").to_string();
@@ -757,6 +785,8 @@ impl Scheduler {
             let mut note = Value::Null;
             let line = if running {
                 if let Some(sk) = s["skipped"].as_str().filter(|s| !s.is_empty()) {
+                    // an earlier version kept only the time
+                    let sk = parse(&s["skipped"]).map_or(sk.to_string(), |t| day_words(t, now, &tz));
                     note = format!("Skipped {sk}: the last run was still going.").into();
                 }
                 format!(
@@ -770,11 +800,11 @@ impl Scheduler {
                     let day = day_words(a, now, &tz);
                     Some(match r {
                         "finished" => format!("Last run {day} finished; its work waits in Review."),
-                        "ended" => format!(
-                            "Last run {day} stopped before it said it was done. What it committed waits in Review."
-                        ),
+                        "ended" => {
+                            format!("Last run {day} ended without finishing. What it committed waits in Review.")
+                        }
                         "stopped" => format!("Last run {day} was stopped by you. What it committed waits in Review."),
-                        "failed" => format!("Couldn’t start {day}: {}.", text(last, "detail").trim_end_matches('.')),
+                        "failed" => format!("Didn’t start {day}: {}.", text(last, "detail").trim_end_matches('.')),
                         _ => return None,
                     })
                 });
@@ -796,7 +826,7 @@ impl Scheduler {
     }
 
     pub fn handlers(this: Arc<Scheduler>) -> Handlers {
-        let table: [(&'static str, Method<Scheduler>); 7] = [
+        let table: [(&'static str, Method<Scheduler>); 8] = [
             ("schedule.tick", |s, _| Ok(s.app_tick())),
             ("schedule.list", |s, p| {
                 let mut out = json!({"schedules": s.rows()});
@@ -821,6 +851,7 @@ impl Scheduler {
                 Ok(s.pause(p["id"].as_str().unwrap_or(""), p.get("paused").is_none_or(crate::util::is_set))?)
             }),
             ("schedule.remove", |s, p| Ok(s.remove(p["id"].as_str().unwrap_or(""))?)),
+            ("schedule.seen", |s, _| Ok(s.seen())),
             ("schedule.stop", |s, p| Ok(s.stop(p["id"].as_str().unwrap_or(""))?)),
             ("schedule.run_now", |s, p| Ok(s.run_now(p["id"].as_str().unwrap_or(""))?)),
         ];

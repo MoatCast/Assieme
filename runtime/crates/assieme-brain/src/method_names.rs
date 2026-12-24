@@ -143,6 +143,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "schedule.remove",
     "schedule.run_now",
     "schedule.save",
+    "schedule.seen",
     "schedule.stop",
     "schedule.tick",
     "settings.get",
