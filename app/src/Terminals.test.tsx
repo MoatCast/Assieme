@@ -308,6 +308,18 @@ test("when the digits move to the next tile, or the question changes, they answe
   expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "tester", fix: "f2", button: "y" }]]);
 });
 
+test("a stuck tile's minutes go up without a pause", async () => {
+  const silent = (min: number) => P({ role: "dev", address: "t1", state: "stuck", key: "stuck|1", fix: { id: `f-${min}`, text: `dev is stuck: silent ${min} min`,
+    buttons: [btn("t", "Ask it to try another way", "action")] } });
+  b.teamView.mockResolvedValue({ team: "shop", strip: [], panes: [silent(12)] });
+  await show();
+  b.teamView.mockResolvedValue({ team: "shop", strip: [], panes: [silent(13)] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  fireEvent.click(screen.getByRole("button", { name: "Ask it to try another way" }));
+  await flush();
+  expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "dev", fix: "f-13", button: "t" }]]);
+});
+
 test("the edge of a tile that needs you lets clicks through to it", () => {
   expect(css).toMatch(/\.pane\.needs::after \{[^}]*pointer-events: none/);
 });

@@ -11,7 +11,13 @@ import { HeldLine } from "./MessageWaiting";
 /** How long answers that arrive late, or replace others, stay dead to clicks and digits. */
 export const LATE_MS = 600;
 
-/** True for a moment after the question on screen (`now`, its id; "" for none) took another one's place: a key pressed
+type Faced = Pick<Pane, "role" | "fix"> & Partial<Pick<Pane, "state" | "key">>;
+/** A problem, not a question: its text counts minutes ("silent 25 min"), and with it the fix's id. */
+const ticks = (p: Faced) => !!p.state && p.state !== "asking";
+/** What the person faces, for `useSettling`: another question or problem is another value, a later minute is not. */
+export const faced = (p: Faced) => !p.fix ? "" : ticks(p) ? JSON.stringify([p.role, p.key, p.fix.buttons.map((b) => b.label)]) : p.fix.id;
+
+/** True for a moment after what is on screen (`now`, see `faced`; "" for none) took another one's place: a key pressed
  *  for the last one must not answer it unseen. */
 export function useSettling(now: string) {
   const [ready, setReady] = useState(now);
@@ -61,7 +67,7 @@ export const equalKeys = (fix: Pane["fix"]) => fix?.ask === "permission" || fix?
 
 export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onHinted, replyHere, keys = true, faded, disabled = false }: {
   team: string;
-  pane: Pick<Pane, "role" | "fix" | "reachable">;
+  pane: Faced & Pick<Pane, "reachable">;
   /** Write a reply opens a field here (a stuck agent: no question on screen to answer in its terminal). */
   replyHere?: Reply;
   onChanged: () => void;
@@ -92,11 +98,12 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   const answers = [...buttons.filter((b) => (b.kind !== "reply" || b.id === "hint") && b.kind !== "deny"), ...deny];
   // Answers that arrive after the card (the model suggests them a few seconds late) go after the buttons already there, and
   // answer nothing for a moment, so a click aimed at Write a reply never lands on one (bug 68).
-  // Per question, by its text: the id also changes when answers join it.
-  const [first, setFirst] = useState({ text: fix?.text, count: answers.length });
-  if (first.text !== fix?.text) setFirst({ text: fix?.text, count: answers.length });
+  // Per question, by its text, as the id also changes when answers join it; per problem, by its key.
+  const about = ticks(pane) ? pane.key : fix?.text;
+  const [first, setFirst] = useState({ about, count: answers.length });
+  if (first.about !== about) setFirst({ about, count: answers.length });
   const late = first.count === 0 && answers.length > 0;
-  const settling = useSettling(fix ? `${fix.id}/${late}` : "") || disabled;
+  const settling = useSettling(fix ? `${faced(pane)}/${late}` : "") || disabled;
 
   const press = async (b: PaneButton) => {
     if (b.id === "hint") return setHint("");

@@ -2,7 +2,7 @@
 // (A), pause card, limits and pauses, Assieme fixing an agent, Needs you: reason line, one card for several agents, usage).
 import { useState, type ReactNode } from "react";
 import { agentHint, agentStartFresh, fixStop, needsDismiss, paneAct, teamBringBack, teamLeaveStopped, teamMoveKind, teamSwitchBack, type ActivityRow, type CutOffAgent, type CutOffTeam, type Done, type HeldAnswer, type Limit, type Pane, type PaneButton } from "./bridge";
-import FixButtons, { AgentReply, equalKeys, ReplyField, ReplySent, useSettling, useUnsent, type Reply, type Sent } from "./FixButtons";
+import FixButtons, { AgentReply, equalKeys, faced, ReplyField, ReplySent, useSettling, useUnsent, type Reply, type Sent } from "./FixButtons";
 import { didText } from "./FixRow";
 import { HeldLine } from "./MessageWaiting";
 import { kindName } from "./kinds";
@@ -38,7 +38,7 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
   faded?: boolean;
 }): ReactNode {
   const { role, state, fix } = pane;
-  const settling = useSettling(fix?.id ?? ""); // here, as a card for a group or another agent starts afresh
+  const settling = useSettling(faced(pane)); // here, as a card for a group or another agent starts afresh
   const checking = fixes.find((r) => r.outcome === "checking");
   if (checking && state === "stuck" && !fix?.pause)
     return <AssiemeCard key={`${team}/${role}`} team={team} role={role} row={checking} end={end} replyHere={reply} onTerminal={onTerminal} onChanged={onChanged} />;

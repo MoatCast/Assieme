@@ -172,6 +172,34 @@ test("a card that takes another one's place answers after a moment, also one for
   }
 });
 
+test("a stuck agent's minutes go up without a pause, and the press sends the fix of that minute; its next problem pauses", async () => {
+  b.paneAct.mockResolvedValue({ ok: false, detail: "" });
+  const silent = (min: number, key = "stuck|1", late = true) => pane("dev", { state: "stuck", cause: null, key, fix: { id: `f-${key}-${min}-${late}`, text: `dev is stuck: silent ${min} min`, ask: "assieme",
+    buttons: [{ id: "r", label: "Reply", kind: "reply" }, ...(late ? [{ id: "try", label: "Ask it to try another way", kind: "action" as const }] : [])] } });
+  const go = () => screen.getByRole("button", { name: "Ask it to try another way" });
+  const { rerender } = card({ pane: silent(12) });
+  rerender({ pane: silent(13) });
+  expect(go()).toBeEnabled();
+  await act(async () => { fireEvent.click(go()); });
+  expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "dev", fix: "f-stuck|1-13-true", button: "try" }]]);
+  rerender({ pane: silent(1, "stuck|2") });
+  expect(go()).toBeDisabled();
+  // its button comes after the card: a pause then, and none (nor another order) at the next minute
+  vi.useFakeTimers();
+  try {
+    cleanup();
+    const later = card({ pane: silent(12, "stuck|1", false) });
+    later.rerender({ pane: silent(12) });
+    expect(go()).toBeDisabled();
+    await act(async () => { vi.advanceTimersByTime(LATE_MS + 10); });
+    later.rerender({ pane: silent(13) });
+    expect(go()).toBeEnabled();
+    expect(buttons()).toEqual(["Write a reply", "Ask it to try another way", "Not a problem"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("what was said on an agent's question stays off its limit card, and off its namesake in another team", async () => {
   b.paneAct.mockResolvedValue({ ok: false, detail: "planner has moved on." });
   const { rerender } = card({ pane: asking({}) });

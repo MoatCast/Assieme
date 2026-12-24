@@ -4,7 +4,7 @@ import { errorText } from "./format";
 import { HeldLine } from "./MessageWaiting";
 import { host, usePreviews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
-import { takesDigits, useSettling } from "./FixButtons";
+import { faced, takesDigits, useSettling } from "./FixButtons";
 import Terminal from "./Terminal";
 import "./Terminals.css";
 import "./WindowPanels.css";
@@ -95,7 +95,7 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
   // Digits answer the first tile that asks; two tiles must not both take "1".
   const asksFirst = view?.panes.find((p) => needsYou(p) && !(p.state === "stuck" && checking[p.role]) && takesDigits(p.fix));
   const keyed = asksFirst?.role;
-  const settling = useSettling(asksFirst ? `${keyed}/${asksFirst.fix!.id}` : "");
+  const settling = useSettling(asksFirst ? faced(asksFirst) : "");
 
   // Paper "Main window: no team running": the same list Window shows when no team is open.
   const waitingList = waiting.length > 0 && (
