@@ -32,6 +32,7 @@ vi.mock("./Window", () => ({
       <button type="button" onClick={() => onAddTasks([{ finding: 1, title: "Fix: sign-in", notes: "", by: "b", confirmedBy: null }])}>add finding task</button>
       <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: null, undo: "u1", undo_until: new Date(new Date().setHours(38, 32, 0, 0)).toISOString() })}>merge</button>
       <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: "Couldn't clean up its copy: locked", undo: "u2" })}>merge, archive fails</button>
+      <button type="button" onClick={() => onMerged({ role: "tester", base: "main", problem: null, undo: "u3", committed: ["retry.py"] })}>merge, edits committed</button>
       <button type="button" onClick={() => onDiscarded("Discarded builder-1's work.")}>discard</button>
       <button type="button" onClick={() => onDiscarded("Discarded builder-1’s work. Undo stays in Activity until tomorrow, 14:32.", { role: "builder-1", problem: null, undo: "a7" })}>discard, undo kept</button>
     </div>
@@ -566,6 +567,32 @@ test("a merge returns to the window with the notice, and Undo reports back", asy
   await act(async () => {});
   expect(b.reviewUndo).toHaveBeenCalledWith("u1");
   expect(screen.getByTestId("notice").textContent).toBe("Undone. builder-1’s work is back, ready to review.");
+});
+
+test("a merge that committed the person's edits says that Undo reverses both, and which edits an undo kept", async () => {
+  b.reviewUndo.mockResolvedValue({ role: "tester", base: "main", kept: ["retry.py"] });
+  await openReview();
+  fireEvent.click(screen.getByRole("button", { name: "merge, edits committed" }));
+  expect(screen.getByTestId("notice").textContent).toBe("Committed your edits and merged tester into main. Undo reverses both.");
+  expect([...screen.getByTestId("notice").querySelectorAll("code")].map((c) => c.textContent)).toEqual(["tester", "main"]);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await act(async () => {});
+  expect(screen.getByTestId("notice").textContent).toBe("Undone. tester’s work is back, ready to review. Your edits in retry.py are kept.");
+});
+
+test("an Undo that meets newer edits on the same lines says where, and does not say undone", async () => {
+  b.reviewUndo.mockResolvedValue({ role: "tester", base: "main", clashes: [{ file: "retry.py", lines: [[41, 48]] }] });
+  b.reviewShowLine.mockResolvedValue({});
+  await openReview();
+  fireEvent.click(screen.getByRole("button", { name: "merge, edits committed" }));
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  await act(async () => {});
+  expect(screen.getByRole("dialog", { name: "Not undone: your edits change the same lines" })).toBeInTheDocument();
+  expect(screen.queryByTestId("notice")).toBeNull();
+  expect(screen.getByRole("button", { name: "Show the lines" })).toHaveClass("ui-key-primary");
+  fireEvent.click(screen.getByRole("button", { name: "Show the lines" }));
+  await act(async () => {});
+  expect(b.reviewShowLine).toHaveBeenCalledWith("beta", "retry.py", 41);
 });
 
 test("a refused Undo says why, and an archive problem is shown", async () => {

@@ -693,8 +693,8 @@ export type ActivityRow = {
 export type ActivityFilter = "all" | "you" | "auto" | "agent";
 export const activityList = (team: string | null, filter: ActivityFilter, agent: string | null = null) =>
   call<{ rows: ActivityRow[] }>("activity.list", agent ? { team, filter, agent } : { team, filter });
-/** Undoes a fix, an answer the agent hasn't read, a merge or a discard (B1, B2). */
-export const activityUndo = (id: string) => call<Done>("activity.undo", { id });
+/** Undoes a fix, an answer the agent hasn't read, a merge or a discard (B1, B2). A merge's undo answers as `reviewUndo`. */
+export const activityUndo = (id: string) => call<Done & UndoEdits>("activity.undo", { id }, 60);
 /** Privacy › "Clear activity…" (B2): removes every row. */
 export const activityClear = () => call<{ ok: boolean }>("activity.clear");
 export const logsClear = () => call<{ ok: boolean }>("logs.clear");
@@ -741,8 +741,8 @@ export type ReviewData = {
   /** B1: the agent's "already failing on main" claim, checked by running the named tests on main; null when it made
    *  none. Merge stays off while it is `pending`. */
   claim_check?: ClaimCheck | null;
-  /** B1: the project folder's uncommitted edits (and untracked files the merge would write); Merge is off while any
-   *  remain. Edits saved for the team and unchanged since are not among them: the merge commits those first. */
+  /** B1: the project folder's uncommitted edits (and untracked files the merge would write). Merge stays on, and asks
+   *  to commit them first. Edits saved for the team and unchanged since are not among them: the merge commits those first. */
   uncommitted?: string[];
   /** Files with edits the person saved for the team and has not committed on the base: a pull request publishes them. */
   saved?: string[];
@@ -762,26 +762,37 @@ export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_t
 /** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any. */
 export type ReviewWaiting = { team: string; project: string; role: string; branch: string; ahead: number; tip?: string; at?: number;
   files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null } | null };
-/** `undo_until` (B1): ISO, "You can undo it until tomorrow, 14:32." A merge with uncommitted edits in the project
- *  folder is refused with an error naming the files; the folder is never touched. */
+/** `undo_until` (B1): ISO, "You can undo it until tomorrow, 14:32." `committed`: the person's own edits the merge
+ *  committed first; Undo reverses both. */
 export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean;
-  undo_until?: string | null };
+  undo_until?: string | null; committed?: string[] };
+/** Lines of a file that both the person's uncommitted edits and the agent's work change; none for an image or a deletion. */
+export type Clash = { file: string; lines: [number, number][] };
+/** An undo of a merge: `kept`, the files whose newer edits it left in place, or `clashes`, which stopped it. */
+export type UndoEdits = { kept?: string[]; clashes?: Clash[] };
 /** B1: discard keeps the branch 24 h; `undo` is the Activity row that brings it back until `undo_until` (ISO). */
 export type DiscardResult = { role: string; problem: string | null; unsaved?: string | null; undo?: string | null; undo_until?: string | null };
 
 export const reviewWaiting = () => call<ReviewWaiting[]>("review.waiting");
 /** `retest` tries a failed or impossible test run again; the screen asks for it when it opens. */
 export const reviewGet = (team: string, role: string, retest = false) => call<ReviewData>("review.get", { team, role, retest, run_tests: true }, 60);
-export const reviewMerge = (team: string, role: string, tip: string, force: boolean) =>
-  call<MergeResult>("review.merge", { team, role, tip, force }, 60);
-export const reviewUndo = (id: string) => call<{ role: string; base: string }>("review.undo", { id }, 60);
+/** `commitEdits`: exactly the files `reviewFolderEdits` lists, committed on the base before the merge. The project's own
+ *  commit checks run then, so it may take 15 minutes. Without them a merge that finds edits is refused. */
+export const reviewMerge = (team: string, role: string, tip: string, force: boolean, commitEdits?: string[]) =>
+  call<MergeResult>("review.merge", { team, role, tip, force, ...(commitEdits ? { commit_edits: commitEdits } : {}) }, 930);
+export const reviewUndo = (id: string) => call<{ role: string; base: string } & UndoEdits>("review.undo", { id }, 60);
 export const reviewDiscard = (team: string, role: string, tip: string) =>
   call<DiscardResult>("review.discard", { team, role, tip }, 60);
-/** The project folder's uncommitted edits that keep a merge back (B1), for the review to watch. A merge with any of
- *  them is refused with an error naming the files; `review.get` carries the same list as `uncommitted`. `ignored`: those
- *  of `files` git ignores, which a merge never takes, also not with `commit_edits`. `clashes`: the lines of the others
- *  that the agent changed too. */
-export const reviewFolderEdits = (team: string, role: string) => call<{ files: string[]; ignored: string[]; clashes: { file: string; lines: [number, number][] }[] }>("review.folder_edits", { team, role });
+/** The project folder's uncommitted edits, read right before a merge, which commits them first when the person agrees
+ *  (`commitEdits`). `ignored`: those of `files` git ignores, which a merge never takes, also not with `commitEdits`.
+ *  `clashes`: the lines of the others that the agent changed too. */
+export const reviewFolderEdits = (team: string, role: string) =>
+  call<{ files: string[]; ignored: string[]; clashes: Clash[] }>("review.folder_edits", { team, role });
+/** Commits the edits a stopped agent left in its copy, for the person to review; `tip` is the new commit. */
+export const reviewCommitUnsaved = (team: string, role: string, tip: string) =>
+  call<{ tip: string }>("review.commit_unsaved", { team, role, tip }, 60);
+/** Opens a file of the project folder in the person's editor. */
+export const reviewShowLine = (team: string, path: string, line: number) => call<unknown>("review.show_line", { team, path, line });
 /** Pushes the branch first, so it may take minutes on a slow connection. `base_pushed`: the branch the work started
  *  from, when origin lacked it and it was pushed too. Refused without `includeSaved` when it publishes `saved` files. */
 export const reviewPullRequest = (team: string, role: string, tip: string, includeSaved = false) =>
@@ -789,9 +800,10 @@ export const reviewPullRequest = (team: string, role: string, tip: string, inclu
 /** A stopped agent starts again first, which takes up to a minute. */
 export const reviewAsk = (team: string, role: string, text: string) =>
   call<{ restarted: boolean; waiting?: boolean }>("review.ask", { team, role, text }, 90);
-/** Starts the merge of its base in the agent's copy and asks the agent to resolve the conflicts. */
-export const reviewResolve = (team: string, role: string) =>
-  call<{ restarted: boolean; waiting?: boolean }>("review.ask", { team, role, conflicts: true }, 90);
+/** Starts the merge of its base in the agent's copy and asks the agent to resolve the conflicts. `mine`: with the
+ *  person's own uncommitted edits, which stay as they are. */
+export const reviewResolve = (team: string, role: string, mine = false) =>
+  call<{ restarted: boolean; waiting?: boolean }>("review.ask", { team, role, conflicts: true, ...(mine ? { mine } : {}) }, 90);
 export const reviewNote = (team: string, role: string, note: string, action: "fix" | "ignore") =>
   call<{ ok: boolean; waiting?: boolean }>("review.note", { team, role, note, action }, 90);
 /** The three views a check links to: a unified diff and the files it touches. */

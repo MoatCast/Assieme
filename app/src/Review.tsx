@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { parseDiff } from "react-diff-view";
 import {
-  agentWork, isNotAvailableYet, openLink, reviewAsk, reviewResolve, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewFolderEdits, reviewGet,
-  reviewMerge, reviewNote, reviewPullRequest, reviewUnsaved, reviewerStep,
+  agentWork, isNotAvailableYet, openLink, reviewAsk, reviewResolve, reviewCommitUnsaved, reviewCompare, reviewConflicts, reviewDiscard, reviewEditor, reviewGet,
+  reviewNote, reviewPullRequest, reviewUnsaved, reviewerStep,
   type DiscardResult, type Fact, type MergeResult, type ReviewCheck, type ReviewData, type ReviewView,
 } from "./bridge";
 import Details, { splitDetail } from "./Details";
@@ -11,9 +11,10 @@ import { HELD } from "./MessageWaiting";
 import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "./ReviewDiff";
 import { PreviewGroup, usePreviews } from "./Preview";
 import { TestQuestion, testsSub } from "./ReviewTests";
-import { AssiemeBadge, Key, MenuButton, MenuItem, Notice, Sheet, StatusMark, TextAction, TextField, type Mark } from "./ui";
+import { AssiemeBadge, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, StatusMark, TextAction, TextField, type Mark } from "./ui";
 import "./Review.css";
 import { andList, clock, errorText, NOT_YET, plural } from "./format";
+import { fileList, MergeFailed, undoUntil, undoWhen, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
 
 const Refused = ({ text }: { text: string }) => {
@@ -34,8 +35,8 @@ function rich(id: string, text: string): ReactNode {
   if (conflicts) return <>{conflicts[1]}<code>{conflicts[2]}</code></>;
   const also = text.match(/^(\S+) also changed (.+)$/);
   if (also) return <><code>{also[1]}</code> also changed <code>{also[2]}</code></>;
-  const unsaved = text.match(/^(\S+)( has unsaved edits in its copy)$/);
-  if (unsaved) return <><code>{unsaved[1]}</code>{unsaved[2]}</>;
+  const dirty = text.match(/^(\S+)( has uncommitted edits in its copy)$/);
+  if (dirty) return <><code>{dirty[1]}</code>{dirty[2]}</>;
   return text;
 }
 
@@ -52,30 +53,15 @@ function ReviewCheckRow({ check, links, sub }: { check: ReviewCheck; links?: Rea
   );
 }
 
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-/** When an undo ends, as Paper writes it: "tomorrow, 14:32". */
-export function undoWhen(t: Date, now = new Date()): string {
-  const days = Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400e3);
-  return `${days === 0 ? "today" : days === 1 ? "tomorrow" : DAYS[t.getDay()]}, ${clock(t)}`;
-}
-const DAY_MS = 24 * 3600e3;
-
 /** Below this width the panel stacks, as Paper "Narrow window 750: review": a summary strip over the diff. */
 const NARROW = 640;
 
+export { undoWhen };
+
 type Dialog = "ask" | "discard" | "merge" | "pull" | null;
 
-/** The brain's refusal when the project folder has the person's own uncommitted edits: "This merge changes …, which have
- *  uncommitted edits in your folder" or "Your project folder has uncommitted edits in …". The refusal about the edits a
- *  team started from ("… still has the uncommitted edits this team started from") is shown as the brain words it. */
-const FOLDER_REFUSAL = /uncommitted edits in /;
-
-/** The refusal's words with its file names in the code face, as in Paper. */
-function withFiles(text: string, files: string[]): ReactNode {
-  const names = files.filter(Boolean).sort((a, b) => b.length - a.length).map((f) => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  if (!names.length) return text;
-  return text.split(new RegExp(`(${names.join("|")})`)).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
-}
+const COMMIT = "Commit the uncommitted edits in your copy, so your work can be merged. Make no other changes.";
+const FINISH = "Finish the merge in your copy, so your work can be merged. Make no other changes.";
 
 /** Review, from Paper "Review: states" and "Main window: review in the panel": one agent's copy, its checks and diff,
  *  and what to do with it in a footer pinned under the diff. */
@@ -96,18 +82,17 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [dialog, setDialog] = useState<Dialog>(null);
   const [request, setRequest] = useState("");
   const filled = useRef(""); // what the request was filled with: words the person did not write
-  const [busy, setBusy] = useState(false);
+  const [acting, setBusy] = useState(false);
   const [title, setTitle] = useState<string | null>(null); // the agent's task, from its board card
   const [checkedAt, setCheckedAt] = useState("");
   const [view, setView] = useState<ReviewView | OpenStep | null>(null);
   const [cited, setCited] = useState<{ file: string; line: number } | null>(null); // the diff line a note's citation opened
   const [agentTests, setAgentTests] = useState<Fact | undefined>(); // the evidence note's tests fact: the agent's last run
   const [narrow, setNarrow] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null); // a merge refused for the project folder's uncommitted edits
-  const [folder, setFolder] = useState<string[] | null>(null); // those edits, watched while the refusal stands
+  const [committing, setCommitting] = useState<"asked" | "working" | null>(null); // the agent was asked to commit its edits
+  const [mergeTip, setMergeTip] = useState(""); // the commit the question about the tests was asked for
   const root = useRef<HTMLDivElement>(null);
   const loaded = useRef(false);
-  const forced = useRef(false); // the merge that was refused was sent with Merge anyway: the retry keeps that
   const pv = usePreviews(pollMs);
 
   useEffect(() => {
@@ -134,15 +119,11 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     }
   }, pollMs, [team, role]);
 
-  // While a merge is refused, watch the folder: the card turns to "can be merged" once its edits are committed.
-  usePoll(async (live) => {
-    try {
-      const { files } = await reviewFolderEdits(team, role);
-      if (live()) setFolder(files);
-    } catch (e) {
-      if (isNotAvailableYet(e)) return false; // an older service: the refusal stands as it was said
-    }
-  }, pollMs, [team, role, refused], !!refused);
+  // Asked to commit its edits: over once they are committed, or once the agent has worked and stopped with them still there.
+  useEffect(() => {
+    setCommitting((was) => !was || !data?.unsaved || data.unsaved === "commit" ? null
+      : data.agent.working ? "working" : was === "working" ? null : was);
+  }, [data]);
 
   useEffect(() => {
     let stopped = false;
@@ -166,6 +147,13 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     }
   };
 
+  const asked = (r: { restarted: boolean; waiting?: boolean }) => {
+    setSent(r.waiting ? HELD : r.restarted ? `${role} started again with your request.` : `Sent to ${role}.`);
+    refresh();
+  };
+  const m = useMerge({ team, role, base: data?.base ?? "", onMerged, onAsked: asked, onProblem: (e) => { setProblem(words(e)); refresh(); } });
+  const busy = acting || m.busy;
+
   // Paper "Main window: review in the panel": back to the agent, then the task.
   const crumbs = (
     <div className="crumbs">
@@ -188,23 +176,12 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const testCheck = check("tests");
   const tests = testCheck?.state;
   const working = data.agent.working;
-  const merge = () => {
-    forced.current = dialog === "merge";
-    setRefused(null);
-    setFolder(null);
-    return act(async () => {
-      try {
-        onMerged(await reviewMerge(team, role, data.tip, forced.current));
-      } catch (e) {
-        const text = words(e);
-        if (!FOLDER_REFUSAL.test(text)) throw e;
-        setRefused(text);
-      }
-    });
+  const merge = (tip: string, force: boolean) => {
+    setDialog(null);
+    setProblem("");
+    void m.merge(tip, force);
   };
-  // The folder's uncommitted edits: watched after a refusal, else as the review read them. Merge waits for none.
-  const edits = refused ? folder ?? data.uncommitted ?? [] : data.uncommitted ?? [];
-  const folderClear = !!refused && folder !== null && folder.length === 0;
+  const edits = data.uncommitted ?? []; // the person's own, which Merge asks to commit first
   const claim = data.claim_check?.state === "pending";
   const open = data.notes.length; // reviewer comments not yet sent or ignored
   const note = (id: string, action: "fix" | "ignore") => act(async () => {
@@ -218,10 +195,6 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     setSent(waiting ? HELD : open === 1 ? `Sent the note to ${role}.` : `Sent ${open} notes to ${role}.`);
     refresh();
   });
-  const asked = (r: { restarted: boolean; waiting?: boolean }) => {
-    setSent(r.waiting ? HELD : r.restarted ? `${role} started again with your request.` : `Sent to ${role}.`);
-    refresh();
-  };
   const askFor = (words: string) => {
     if (!request.trim() || request === filled.current) setRequest(filled.current = words);
     setDialog("ask");
@@ -229,6 +202,11 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const askTests = () => askFor(testCheck?.detail
     ? `${testCheck.text}. ${testCheck.command ? `Assieme ran \`${testCheck.command}\`, and its` : "The"} output ends with:\n\n${testCheck.detail}\n\nPlease fix this and commit.`
     : `${testCheck?.text}. Please fix this and commit.`);
+  const askCommit = (text: string) => act(async () => {
+    const r = await reviewAsk(team, role, text);
+    if (!r.waiting) setCommitting("asked");
+    asked(r);
+  });
   const show = (get: () => Promise<ReviewView | OpenStep>) => act(async () => setView(await get()));
   const pick = (path: string) => { setView(null); setCited(null); setPicked(path); };
   const saved = data.saved ?? [];
@@ -247,30 +225,52 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       {link("Show conflicts ›", () => void show(() => reviewConflicts(team, role)))}
       {link(`Ask ${role} to resolve it`, () => void act(async () => asked(await reviewResolve(team, role))))}
     </>;
-    if (c.id === "uncommitted") return link("Show unsaved edits ›", () => void show(() => reviewUnsaved(team, role)));
+    if (c.id === "uncommitted") return <>
+      {link("Show uncommitted edits ›", () => void show(() => reviewUnsaved(team, role)))}
+      {data.unsaved === "ask" && !committing && link(`Ask ${role} to commit them`, () => void askCommit(COMMIT))}
+    </>;
     return null;
   };
   const showStep = (row: number, n: number, when: string | null) =>
     void show(async () => ({ ...await reviewerStep(team, role, data.tip, row), n, when }));
 
   // The footer, from Paper "Review: footer": the consequence over the keys, the key for the next step filled.
-  const until = undoWhen(new Date(Date.now() + DAY_MS));
+  const until = undoUntil();
   const failing = testCheck?.failed ?? 0;
   const ran = failing + (testCheck?.passed ?? 0);
   const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} in this copy` : "The tests fail in this copy";
   const caption = `Merging stops ${role} and cleans up its copy. You can undo it until ${until}.`;
-  const line = claim ? <><StatusMark state="checking" label="Checking" /><span>Checking on main…</span></>
-    : edits.length > 0 ? "Merge is unavailable until your project folder has no uncommitted edits."
+  const me = <code>{role}</code>;
+  const spin = (text: ReactNode) => <><Spinner label={null} /><span>{text}</span></>;
+  const unsaved = data.unsaved ?? null;
+  const resolving = unsaved === "resolving" || (unsaved === "finish" && !!committing);
+  const line = claim ? spin("Checking on main…")
+    : resolving ? spin(<>{me} is resolving the conflict…</>)
+    : committing && unsaved ? spin(<>{me} is committing its edits…</>)
+    : unsaved === "finish" ? <>{me} has stopped in the middle of a merge in its copy.</>
+    : unsaved === "ask" ? <>{me} has uncommitted edits, which this merge would leave out.</>
+    : unsaved === "commit" ? <>{me} has stopped and left uncommitted edits. Assieme can commit them for you to review.</>
     : open === 0 && tests === "bad"
     ? <>{failing ? `${failing} of ${ran} tests fail` : "The tests fail"}. Merge asks first, in “{failWords}”.</>
+    : open === 0 && check("uncommitted") ? <>{me} has uncommitted edits in its copy.</>
+    : open === 0 && edits.length ? <>You have uncommitted edits in {edits.length > 3 ? `${edits.length} files` : fileList(edits)}. Merge asks to commit them first.</>
+    : open === 0 && data.reading ? <><code>{data.reading}</code> is still reading. You can merge now, and undo it until {until}.</>
     : caption;
-  const nextKey = open > 0
-    ? <Key kind="primary" disabled={busy} onClick={fixAll}>Ask {role} to fix {plural(open, "comment")}</Key>
+  const nextKey = unsaved ? (resolving || committing ? null
+      : unsaved === "ask" ? <Key kind="primary" disabled={busy} onClick={() => askCommit(COMMIT)}>Ask {role} to commit them</Key>
+      : unsaved === "finish" ? <Key kind="primary" disabled={busy} onClick={() => askCommit(FINISH)}>Ask {role} to finish it</Key>
+      : <Key kind="primary" disabled={busy} onClick={() => act(async () => { await reviewCommitUnsaved(team, role, data.tip); refresh(); })}>Commit its edits</Key>)
+    : open > 0 ? <Key kind="primary" disabled={busy} onClick={fixAll}>Ask {role} to fix {plural(open, "comment")}</Key>
     : tests === "bad" ? <Key kind="primary" disabled={busy} onClick={askTests}>Ask {role} to fix it</Key>
     : null;
+  const mergeOff = blocked || claim || !!unsaved;
   const mergeKey = (
-    <Key kind={nextKey ? "secondary" : "primary"} disabled={busy || blocked || claim || edits.length > 0}
-      onClick={() => (tests === "bad" || tests === "running" || tests === "none" || working ? setDialog("merge") : void merge())}>
+    <Key kind={nextKey || data.reading ? "secondary" : "primary"} disabled={busy || mergeOff}
+      onClick={() => {
+        if (tests !== "bad" && tests !== "running" && tests !== "none" && !working) return merge(data.tip, false);
+        setMergeTip(data.tip);
+        setDialog("merge");
+      }}>
       Merge into {data.base}
     </Key>
   );
@@ -284,21 +284,6 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     })
     : c.id === "tests" && c.ask ? <TestQuestion key={c.id} team={team} onSet={() => refresh()} />
     : <ReviewCheckRow key={c.id} check={c} links={follow(c)} sub={c.id === "tests" ? testsSub(c, role, agentTests, showStep) : undefined} />);
-  // Paper "Review: footer", Merge refused: the report under Checks, and the same card once the folder is clear.
-  const refusal = refused && (folderClear ? (
-    <div className="merge-report clear" role="status">
-      <StatusMark state="done" />
-      <p>Your project folder has no uncommitted edits now. <code>{role}</code> can be merged.</p>
-    </div>
-  ) : (
-    <div className="merge-report" role="alert">
-      <StatusMark state="needs" label="Needs you" />
-      <div>
-        <strong>Not merged: your project folder has uncommitted edits</strong>
-        <p>{withFiles(refused, edits)}</p>
-      </div>
-    </div>
-  ));
   const comments = open > 0 && (
     <div className="check check-warn">
       <span className="check-mark"><StatusMark state="note" label="Note" /></span>
@@ -335,7 +320,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           <div className="review-strip">
             {checkedLine}
             <div className="strip-checks">{checks}{comments}</div>
-            {refusal}
+            {m.failed && <MergeFailed failed={m.failed} />}
             {evidence}
             <PreviewGroup team={team} role={role} pv={pv} />
             <div className="strip-files" role="group" aria-label="Files">
@@ -357,7 +342,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
               {checkedLine}
               {checks}
               {comments}
-              {refusal}
+              {m.failed && <MergeFailed failed={m.failed} />}
             </div>
             {evidence}
             <PreviewGroup team={team} role={role} pv={pv} />
@@ -443,13 +428,14 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         <Sheet title={tests === "bad" ? failWords : tests === "running" ? "The tests are still running" : tests === "none" ? "The tests did not run" : <><code>{role}</code> is still working</>}
           onClose={() => !busy && setDialog(null)}
           actions={<>
-            <Key disabled={busy} onClick={() => void merge()}>{tests === "bad" && failing ? `Merge with ${plural(failing, "failing test")}` : "Merge anyway"}</Key>
+            <Key disabled={busy || mergeOff} onClick={() => merge(mergeTip, true)}>{tests === "bad" && failing ? `Merge with ${plural(failing, "failing test")}` : "Merge anyway"}</Key>
             <Key kind="primary" disabled={busy} onClick={() => setDialog(null)}>Not yet</Key>
           </>}>
           <p>{tests === "bad" && failing ? `${failing} of ${ran} tests fail. ` : ""}Merging also stops <code>{role}</code> and cleans up its copy. You can undo this until {until}, from its row in Activity.</p>
         </Sheet>
       )}
       {sent && <Notice key={sent} ms={6000} onDone={() => setSent("")}>{sent}</Notice>}
+      {m.sheet}
       {pv.sheet}
     </div>
   );

@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { reviewMerge, reviewerHeadline, type ClaimCheck, type Headline, type MergeResult } from "./bridge";
+import { reviewerHeadline, type ClaimCheck, type Headline, type MergeResult } from "./bridge";
 import type { Step } from "./mergeOrder";
+import { HELD } from "./MessageWaiting";
 import { Key, Spinner, StatusMark, TextAction } from "./ui";
 import "./FinishedCard.css";
 import { errorText, plural } from "./format";
+import { MergeFailed, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
 
 /** About two lines of the card's words at its narrowest. */
@@ -99,20 +101,15 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
 }) {
   const [headline, setHeadline] = useState<Headline | null | undefined>(ahead ? undefined : null); // undefined while it is read
   const [more, setMore] = useState(false);
-  const [merging, setMerging] = useState(false);
   const [note, setNote] = useState("");
   const claim = headline?.claim_check ?? null;
-  const merge = async (force: boolean) => {
+  // shortcut: says "main" whatever the base branch is called; `Headline` has no base yet.
+  const m = useMerge({ team, role, base: "main", onMerged: (r) => onMerged?.(r),
+    onAsked: (r) => setNote(r.waiting ? HELD : `Sent to ${role}.`), onProblem: (e) => setNote(errorText(e)) });
+  const merge = (force: boolean) => {
     if (!headline) return;
-    setMerging(true);
     setNote("");
-    try {
-      onMerged?.(await reviewMerge(team, role, headline.tip, force));
-    } catch (e) {
-      setNote(errorText(e));
-    } finally {
-      setMerging(false);
-    }
+    void m.merge(headline.tip, force);
   };
   usePoll(async (live) => {
     // an older brain has no headline: the card keeps the agent's words alone
@@ -143,17 +140,19 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
         ) : words && <div className="card-big">{more ? words : short}{less}</div>}
         {claim && <ClaimLine check={claim} />}
         {note && <p className="card-note" role="alert">{note}</p>}
+        {m.failed && <MergeFailed failed={m.failed} />}
         <div className="card-buttons">
           {ahead > 0 && <Key kind="primary" onClick={onReview}>Review changes</Key>}
           {!ahead && onFindings && <Key kind="primary" onClick={onFindings}>View findings</Key>}
           {ahead > 0 && claim?.state === "pending" && <Key disabled>Checking on main…</Key>}
-          {ahead > 0 && onMerged && claim?.state === "matches" && <Key disabled={merging} onClick={() => void merge(false)}>Merge into main</Key>}
+          {ahead > 0 && onMerged && claim?.state === "matches" && <Key disabled={m.busy} onClick={() => merge(false)}>Merge into main</Key>}
           {ahead > 0 && onMerged && claim?.state === "mismatch" && (
-            <Key disabled={merging} onClick={() => void merge(true)}>Merge with {plural(Math.max(claim.failing, 1), "failing test")}</Key>
+            <Key disabled={m.busy} onClick={() => merge(true)}>Merge with {plural(Math.max(claim.failing, 1), "failing test")}</Key>
           )}
           {keys}
         </div>
       </div>
+      {m.sheet}
     </>
   );
 }
