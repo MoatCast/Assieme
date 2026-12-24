@@ -230,6 +230,8 @@ export type TeamForm = {
   cards?: { title: string; status: string; role: string | null }[]; origin?: { tool: string; label: string };
   /** Rename team; without it the service names the team after the project. */
   name?: string;
+  /** Private files the person ticked, such as `.env`: copied into each agent's copy, never saved in git. */
+  private_files?: string[];
 };
 /** setup, tools and too_large say which kind of problem `reason` is; uncommitted counts the unsaved files, also those saved for an earlier team. */
 /** running_team: a team already running in this project; New team can't start another beside it. */

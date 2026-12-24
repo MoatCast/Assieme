@@ -83,13 +83,10 @@ function Note({ warm, lead, rest, action, detail }: { warm?: boolean; lead: stri
 /** The folder's unsaved files (Paper 4b, 4g): included unless the person leaves some or all of them out. Continue stays on. */
 function UnsavedFiles({ preview: p, choice, onChoice }: { preview: FolderPreview; choice: FileChoice; onChoice: (c: FileChoice) => void }) {
   const [shown, setShown] = useState(false);
-  const n = p.files - choice.without.length;
+  const n = p.files - choice.without.length + choice.private.length;
   const included = choice.include && n > 0;
   const say = (count: number, left: string) => `${count} unsaved ${count === 1 ? "file is" : "files are"} ${left}`;
-  const file = (name: string) => (
-    <Checkbox key={name} checked={!choice.without.includes(name)}
-      onChange={(on) => onChoice({ ...choice, without: on ? choice.without.filter((x) => x !== name) : [...choice.without, name] })}><code>{name}</code></Checkbox>
-  );
+  const flip = (list: string[], name: string) => (list.includes(name) ? list.filter((x) => x !== name) : [...list, name]);
   return (
     <div className="folder-note unsaved">
       <div className="folder-note-row">
@@ -103,12 +100,16 @@ function UnsavedFiles({ preview: p, choice, onChoice }: { preview: FolderPreview
       </div>
       {shown && choice.include && <>
         <div className="folder-files" role="group" aria-label="Unsaved files">
-          {p.sample.map(file)}
+          {p.sample.map((name) => (
+            <Checkbox key={name} checked={!choice.without.includes(name)} onChange={() => onChoice({ ...choice, without: flip(choice.without, name) })}>
+              <code>{name}</code></Checkbox>
+          ))}
           {p.files > p.sample.length && <span>{`and ${p.files - p.sample.length} more`}</span>}
           {p.private?.map((name) => (
             <div className="folder-private" key={name}>
-              <Checkbox checked={false} disabled onChange={() => {}}><code>{name}</code></Checkbox>
-              <span>Left out: looks private</span>
+              <Checkbox checked={choice.private.includes(name)} onChange={() => onChoice({ ...choice, private: flip(choice.private, name) })}>
+                <code>{name}</code></Checkbox>
+              {!choice.private.includes(name) && <span>Left out: looks private</span>}
             </div>
           ))}
         </div>

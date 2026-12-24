@@ -55,9 +55,10 @@ export function useNewTeamOptions(retryMs: number, onLoaded: (p: Presets, s: Set
   return { offline, presets, last, recent, loaded, practices, models, kinds, perms, defaults, setDefaults };
 }
 
-/** The folder's unsaved files the team starts with: all of them, without the ones left out one by one, or none. */
-export type FileChoice = { include: boolean; without: string[] };
-const ALL_FILES: FileChoice = { include: true, without: [] };
+/** The folder's unsaved files the team starts with: all of them, without the ones left out one by one, or none. `private`: files
+ *  that look private and were ticked; the brain copies them into the agents' copies and they never go into git. */
+export type FileChoice = { include: boolean; without: string[]; private: string[] };
+const ALL_FILES: FileChoice = { include: true, without: [], private: [] };
 
 /** The team's folder, on this Mac or another machine, and what the check of it says. */
 export function useProjectCheck(recheckMs: number) {

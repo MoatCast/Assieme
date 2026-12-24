@@ -19,7 +19,7 @@ beforeEach(() => {
 
 function Note({ check, error = "", calls }: { check: ProjectCheck | null; error?: string; calls: Record<string, () => void> }) {
   const setup = useFolderSetup("/Users/me/shop", undefined, !!check?.setup || !!check?.uncommitted);
-  const [files, setFiles] = useState<FileChoice>({ include: true, without: [] });
+  const [files, setFiles] = useState<FileChoice>({ include: true, without: [], private: [] });
   return <FolderNote name="shop" check={check} error={error} setup={setup} onChoose={calls.choose} onInstallTools={calls.tools}
     onSaved={calls.saved} files={files} onFiles={setFiles} />;
 }
@@ -65,7 +65,7 @@ test("an empty folder offers Start project; a failed save keeps git's words and 
 const UNSAVED = { ...PREVIEW, first: false, files: 3, sample: ["src/limits.py", "src/login.py", "tests/test_login.py"], left_out: [".env"], private: [".env"] };
 const box = (name: string) => {
   const el = screen.getByRole("checkbox", { name }) as HTMLButtonElement;
-  return { el, checked: el.getAttribute("aria-checked") === "true", disabled: el.disabled };
+  return { el, checked: el.getAttribute("aria-checked") === "true" };
 };
 
 test("unsaved files are included without stopping, and can be shown or left out", async () => {
@@ -77,8 +77,12 @@ test("unsaved files are included without stopping, and can be shown or left out"
   fireEvent.click(button("Show files"));
   expect(box("src/login.py").checked).toBe(true);
   expect(box(".env").checked).toBe(false);
-  expect(box(".env").disabled).toBe(true);
   screen.getByText("Left out: looks private");
+  fireEvent.click(box(".env").el); // the person's own choice
+  expect(box(".env").checked).toBe(true);
+  screen.getByText("4 unsaved files are included,");
+  expect(screen.queryByText("Left out: looks private")).toBeNull();
+  fireEvent.click(box(".env").el);
   expect(document.body.textContent).toMatch(/Saved on a separate branch, assieme\/start\. Your branch and files stay as they are\./);
   fireEvent.click(button("Hide files"));
   expect(screen.queryByRole("checkbox")).toBeNull();

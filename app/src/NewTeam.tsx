@@ -405,7 +405,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
         origin: { tool: imported.tool ?? "herdr", label: imported.label ?? base(project) },
       } : {};
       const f = { ...form(), roles: roles.map((r) => ({ ...ownBrief(r), wait_for: waitFor(r) })), ...brought,
-        ...(teamName.trim() ? { name: teamName.trim() } : {}) };
+        ...(teamName.trim() ? { name: teamName.trim() } : {}),
+        ...(check?.uncommitted && files.include && files.private.length ? { private_files: files.private } : {}) };
       const started = await (machine ? startTeamOn(f, machine) : startTeam(f));
       if (!kept) clearDraft(); // a kept draft the person didn't continue stays for next time
       onStarted?.(started.team);

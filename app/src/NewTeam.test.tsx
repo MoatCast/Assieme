@@ -157,6 +157,26 @@ test("unsaved files left out stay out, until another project is chosen", async (
   screen.getByText("3 unsaved files are included,");
 });
 
+test("a private file the person ticks goes with the team, and never into the save on git", async () => {
+  b.checkProject.mockResolvedValue({ ok: true, uncommitted: 3 });
+  b.folderPreview.mockResolvedValue(UNSAVED);
+  b.folderSave.mockResolvedValue({ ok: true });
+  await open();
+  fireEvent.click(button("Show files"));
+  fireEvent.click(screen.getByRole("checkbox", { name: ".env" }));
+  await toTeam();
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].private_files).toEqual([".env"]);
+  expect(JSON.stringify(b.folderSave.mock.calls)).not.toContain(".env");
+  fireEvent.click(button("Edit task")); // left out together: the private file stays behind too
+  fireEvent.click(button("Leave them out"));
+  await toTeam();
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(b.startTeam.mock.calls[1][0].private_files).toBeUndefined();
+});
+
 test("a draft or an import whose folder has unsaved files opens on Task, where the line is", async () => {
   b.checkProject.mockResolvedValue({ ok: true, uncommitted: 3 });
   b.folderPreview.mockResolvedValue(UNSAVED);
