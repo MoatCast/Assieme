@@ -423,10 +423,13 @@ impl Review {
             Err(_) => noted.clone().unwrap_or("its branch".into()),
         };
         let plan = self.plan(&project, &base, &tip).unwrap_or_default();
+        let mut conflicting = vec![];
         if let Err(e) = &goes_to {
             checks.push(json!({"id": "base", "state": "bad", "text": e.message, "detail": ""}));
         } else {
-            let conflicts = match conflicts(&project, plan.onto.as_ref().unwrap_or(&base), &branch) {
+            let found = conflicts(&project, plan.onto.as_ref().unwrap_or(&base), &branch);
+            conflicting = found.clone().unwrap_or_default();
+            let conflicts = match found {
                 None => ("none", "Couldn't check for conflicts".to_string()),
                 Some(f) if f.is_empty() => ("ok", format!("No conflicts with {own}")),
                 Some(f) => {
@@ -445,8 +448,11 @@ impl Review {
             .into_iter()
             .map(|(other, shared)| format!("{other} also changed {}", shared.join(", ")))
             .collect();
-        let text = if overlaps.is_empty() { "Only touched its own files".to_string() } else { overlaps.join("; ") };
-        checks.push(json!({"id": "own-files", "state": if overlaps.is_empty() { "ok" } else { "warn" }, "text": text, "detail": ""}));
+        if !overlaps.is_empty() {
+            checks.push(json!({"id": "own-files", "state": "warn", "text": overlaps.join("; "), "detail": ""}));
+        } else if !changed.is_empty() && changed.iter().all(|f| crate::reviewer::facts::test_path(f)) {
+            checks.push(json!({"id": "own-files", "state": "ok", "text": "Changes test files only", "detail": ""}));
+        }
         if dirty(&path) {
             checks.push(json!({"id": "uncommitted", "state": "bad", "text": format!("{role} has uncommitted edits in its copy"), "detail": ""}));
         }
@@ -461,7 +467,7 @@ impl Review {
         Ok(
             json!({"team": team, "role": role, "project": util::file_name(&project), "base": own, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &from, &branch), "files": files, "diff": if too_big { "" } else { &diff },
-                  "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "saved": plan.saved,
+                  "too_big": too_big, "checks": checks, "conflicts": conflicting, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "saved": plan.saved,
                   "unsaved": Self::unsaved(&path, &branch, agent.as_ref()), "container": worktree::is_clone(&path),
                   "claim_check": self.claim_check(team, role),
                   "agent": agent.unwrap_or_else(|| json!({"live": false, "working": false, "address": null}))}),

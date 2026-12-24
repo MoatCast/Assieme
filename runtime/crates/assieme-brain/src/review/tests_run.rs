@@ -201,9 +201,32 @@ pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
     }
     let lines: Vec<&str> = output.trim().lines().collect();
     let tail = lines[lines.len().saturating_sub(15)..].join("\n");
-    let bad =
-        check("bad", &if failed > 0 { format!("Tests fail, {failed} of {total}") } else { "Tests fail".into() }, &tail);
+    let text = if failed > 0 { format!("{failed} of {total} tests fail") } else { "Tests fail".into() };
+    let mut bad = check("bad", &text, &tail);
+    if let Some(name) = first_failing(output).filter(|_| failed > 0) {
+        bad["named"] = json!(name);
+    }
     counted(bad, passed, failed)
+}
+
+/// The first failing test the output names, without its path; its file when only that is named.
+fn first_failing(output: &str) -> Option<String> {
+    static VITEST: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\.(?:test|spec)\.[jt]sx? > (.+?)(?:\s+\d+\s?ms)?\s*$").expect("a fixed pattern"));
+    // `test net::error::is_read ... ok` has a word for failing in its name
+    let lines = || output.lines().filter(|l| claim::FAIL_LINE.is_match(l) && !claim::PASS_LINE.is_match(l));
+    let named = |l: &str| {
+        if let Some(c) = VITEST.captures(l) {
+            return Some(c[1].to_string());
+        }
+        let c = claim::NAME.captures(l)?;
+        let m = c.get(1).or(c.get(2))?;
+        // `tests/test_retry.py:33: Failed` names a file
+        let is_file = l[m.end()..].starts_with(".py") || m.as_str().contains(".test.") || m.as_str().contains(".spec.");
+        (!is_file).then(|| m.as_str().rsplit("::").next().unwrap_or_default().to_string())
+    };
+    let file = |l: &str| claim::NAME.captures(l)?.get(2).map(|m| m.as_str().to_string()).filter(|f| f.contains('.'));
+    lines().find_map(named).or_else(|| lines().find_map(file))
 }
 
 /// A run's counts on its check, for the one Tests line and the Done list; none when no summary was read.

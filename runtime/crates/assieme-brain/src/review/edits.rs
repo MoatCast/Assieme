@@ -207,15 +207,13 @@ pub(super) fn carry(
     point()?;
     git(&["reset", "--quiet"])?;
     let there: HashSet<String> = names(&git(&["ls-files", "-z"])?).map(String::from).collect();
-    let marked = |is: fn(char) -> bool| {
+    let hide = |mark: &str, is: fn(char) -> bool| {
         let of = names(&marks).filter_map(|l| l.split_once(' ')).filter(|(m, _)| m.starts_with(is));
-        of.map(|(_, f)| f).filter(|f| there.contains(*f)).map(|f| format!("{f}\0")).collect::<String>().into_bytes()
+        let files = of.map(|(_, f)| f).filter(|f| there.contains(*f)).map(|f| format!("{f}\0")).collect::<String>();
+        step(&["update-index", mark, "-z", "--stdin"], files.into_bytes(), REVIEW_GIT_TIMEOUT)
     };
-    let hidden: [(&str, fn(char) -> bool); 2] =
-        [("--skip-worktree", |m| m.eq_ignore_ascii_case(&'S')), ("--assume-unchanged", |m| m.is_ascii_lowercase())];
-    for (mark, is) in hidden {
-        step(&["update-index", mark, "-z", "--stdin"], marked(is), REVIEW_GIT_TIMEOUT)?;
-    }
+    hide("--skip-worktree", |m| m.eq_ignore_ascii_case(&'S'))?;
+    hide("--assume-unchanged", |m| m.is_ascii_lowercase())?;
     Ok(vec![])
 }
 

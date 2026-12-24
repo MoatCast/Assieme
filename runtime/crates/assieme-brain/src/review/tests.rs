@@ -258,15 +258,12 @@ fn each_changed_package_is_tested_or_named() {
     );
     assert_eq!(both["text"], "Tests pass in app, app/src-tauri");
     let failed = combine(
-        vec![
-            (PathBuf::from("app"), ok("Tests pass")),
-            ("app/src-tauri".into(), check("bad", "Tests fail, 1 of 4", "")),
-        ],
+        vec![(PathBuf::from("app"), ok("Tests pass")), ("app/src-tauri".into(), check("bad", "1 of 4 tests fail", ""))],
         &[],
     );
     assert_eq!(
         (failed["state"].as_str(), failed["text"].as_str()),
-        (Some("bad"), Some("app/src-tauri: Tests fail, 1 of 4"))
+        (Some("bad"), Some("app/src-tauri: 1 of 4 tests fail"))
     );
     let partly = combine(vec![(PathBuf::new(), ok("Tests pass"))], &[PathBuf::from("web")]);
     assert_eq!((partly["state"].as_str(), partly["text"].as_str()), (Some("none"), Some("Couldn't run the tests")));
@@ -1555,10 +1552,10 @@ fn a_test_run_that_panics_ends_as_bad() {
     assert_eq!(w.review.tests_check("t", &project, &path, &tip, &[], true, true)["state"], "running");
 
     // an extra run beside a failed one: the failure and its text stay
-    let failed = check("bad", "Tests fail, 1 of 2", "E boom");
+    let failed = check("bad", "1 of 2 tests fail", "E boom");
     run_guarded(&w.review.state, &project, "other", Some(failed), || panic!("boom"));
     let got = w.review.stored_tests(&project, "other").unwrap();
-    assert_eq!((&got["text"], &got["detail"]), (&json!("Tests fail, 1 of 2"), &json!("E boom")), "{got}");
+    assert_eq!((&got["text"], &got["detail"]), (&json!("1 of 2 tests fail"), &json!("E boom")), "{got}");
     assert_eq!(got["extra"]["text"], "Couldn't finish the tests");
 }
 
@@ -1917,7 +1914,7 @@ fn the_persons_edits_are_committed_and_other_staged_files_stay_staged() {
     sh(&w.project, &["add", "other"]);
     let old = w.main();
     let made = commit_edits(p(&w), &files, "Edits to README and config.py", TESTS_TIMEOUT).unwrap();
-    assert_eq!((w.main(), sh(&w.project, &["rev-parse", "main^"])), (made.clone(), old));
+    assert_eq!((w.main(), sh(&w.project, &["rev-parse", "main^"])), (made, old));
     assert_eq!(sh(&w.project, &["diff", "--name-only", "main^", "main"]), "README\nconfig.py");
     assert_eq!(sh(&w.project, &["status", "--porcelain"]), "A  other");
 }
@@ -2611,7 +2608,7 @@ fn a_stopped_agents_unsaved_edits_are_committed_for_review() {
     hook(&w, "prepare-commit-msg", "exit 1");
     let (tip, before) = (w.tip(), (folder_bytes(&w.dev), sh(&w.dev, &["status", "--porcelain"])));
     assert!(w.review.commit_unsaved(&w.team, "dev", &tip).is_err());
-    assert_eq!((w.tip(), (folder_bytes(&w.dev), sh(&w.dev, &["status", "--porcelain"]))), (tip.clone(), before));
+    assert_eq!((w.tip(), (folder_bytes(&w.dev), sh(&w.dev, &["status", "--porcelain"]))), (tip, before));
     std::fs::remove_file(w.project.join(".git/hooks/prepare-commit-msg")).unwrap();
     assert!(w.review.commit_unsaved(&w.team, "dev", &w.main()).is_err(), "only on the commit the person saw");
 
@@ -2723,4 +2720,65 @@ fn a_running_or_a_container_agent_is_asked_to_commit() {
     assert_eq!(sh(Path::new(&clone), &["status", "--porcelain"]), "M late.txt");
     std::fs::write(format!("{clone}/.git/MERGE_HEAD"), &tip).unwrap();
     assert_eq!(unsaved(), "finish");
+}
+
+#[test]
+fn conflicts_name_every_file() {
+    let w = world("all-conflicts", false);
+    commit(&w.dev, "z.py", "first\n");
+    assert_eq!(got(&w)["conflicts"], json!([]));
+    let files = ["README", "a.py", "b.py", "z.py", "é.py"];
+    for f in files {
+        commit(&w.dev, f, "dev\n");
+        commit(&w.project, f, "main\n");
+    }
+    assert_eq!(got(&w)["conflicts"], json!(files));
+    assert_eq!(check_of(&w, "conflicts").unwrap()["text"], "Conflicts with main in README, a.py, b.py and 2 more");
+}
+
+#[test]
+fn a_failing_run_names_its_first_test() {
+    let long = "a line of the failure\n".repeat(20);
+    let pytest = format!(
+        "tests/test_retry.py .F [100%]\n=== FAILURES ===\n___ test_backoff_timing ___\ntests/test_retry.py:33: Failed\n{long}\
+         === short test summary info ===\nFAILED tests/test_retry.py::test_backoff_timing - Failed: DID NOT RAISE\n\
+         FAILED tests/test_retry.py::test_second - assert 1 == 2\n{long}=== 2 failed, 3 passed in 0.12s ===\n"
+    );
+    let cargo = format!(
+        "running 3 tests\ntest net::error::is_read ... ok\ntest retry::tests::waits_longer ... FAILED\n\
+         test retry::tests::second ... FAILED\n\nfailures:\n{long}\
+         test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out\n"
+    );
+    let vitest = format!(
+        " ❯ src/retry.test.ts (3 tests | 1 failed) 12ms\n   × waits longer 5ms\n{long}\
+         ⎯⎯⎯ Failed Tests 1 ⎯⎯⎯\n\n FAIL  src/retry.test.ts > retry > waits longer\n{long}\
+         \n Test Files  1 failed (1)\n      Tests  1 failed | 2 passed (3)\n"
+    );
+    for (cmd, out, name, text) in [
+        ("pytest", pytest, "test_backoff_timing", "2 of 5 tests fail"),
+        ("cargo", cargo, "waits_longer", "2 of 3 tests fail"),
+        ("vitest", vitest, "retry > waits longer", "1 of 3 tests fail"),
+    ] {
+        let got = test_result(&[cmd.to_string(), "test".to_string()], 1, &out);
+        assert_eq!((&got["named"], &got["text"]), (&json!(name), &json!(text)), "{got}");
+        let in_folder = combine(vec![(PathBuf::from("app"), got)], &[]);
+        assert_eq!(in_folder["named"], name);
+    }
+    // jest names the test without its file: the file is still said
+    let jest = " FAIL  src/retry.test.ts\n  ✕ waits longer (5 ms)\nTests:       1 failed, 2 passed, 3 total\n";
+    assert_eq!(test_result(&["jest".to_string()], 1, jest)["named"], "src/retry.test.ts");
+    let none = test_result(&["cargo".to_string()], 1, "test result: FAILED. 1 passed; 2 failed; 0 ignored\n");
+    assert_eq!((&none["text"], &none["named"]), (&json!("2 of 3 tests fail"), &Value::Null));
+}
+
+#[test]
+fn only_test_files_say_so() {
+    let w = world("test-files", false);
+    assert!(check_of(&w, "own-files").is_none(), "no work, no row");
+    std::fs::create_dir(w.dev.join("tests")).unwrap();
+    commit(&w.dev, "tests/test_retry.py", "x\n");
+    let row = check_of(&w, "own-files").unwrap();
+    assert_eq!((&row["state"], &row["text"]), (&json!("ok"), &json!("Changes test files only")));
+    commit(&w.dev, "retry.py", "x\n");
+    assert!(check_of(&w, "own-files").is_none());
 }
