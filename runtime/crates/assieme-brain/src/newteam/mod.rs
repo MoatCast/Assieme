@@ -18,6 +18,7 @@ mod waiting;
 use draft::*;
 pub use draft::{edit_draft, improve_brief, rule_draft, suggest};
 use save::*;
+pub(crate) use save::{Changed, changed, set_changed};
 pub use save::{clear_resume, clear_worktree, forget_role, rewrite_role, save, team_folder};
 #[cfg(test)]
 use start::*;

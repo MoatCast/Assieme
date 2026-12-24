@@ -28,7 +28,7 @@ fn world() -> World {
     World { _env: env, t, rt }
 }
 
-fn ms() -> i64 {
+pub(crate) fn ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
 
@@ -107,7 +107,7 @@ fn codex_log(logs: &Path, folder: &str, id: &str, source: Value) {
 }
 
 /// The recorded entry, cut off or not.
-fn entry(role: &str) -> Value {
+pub(crate) fn entry(role: &str) -> Value {
     let file = quiet::state_dir().join("conversations.json");
     quiet::read_json(&file, Value::Null)["teams"]["shop"]["roles"][role].clone()
 }
@@ -423,7 +423,7 @@ fn view(address: &str, state: &str) -> Value {
 }
 
 /// The lead paused by a fix, with one message held for it, and by a daily limit.
-fn pause_lead(since: i64) {
+pub(crate) fn pause_lead(since: i64) {
     let notes = json!([{"from": "builder", "text": "Ready for review"}]);
     let fix = json!({"at": quiet::stamp(at(since)), "of": "n1", "address": "t1", "stopped": true, "notes": notes,
                      "measured": {}, "reason": "nudge"});
@@ -566,7 +566,7 @@ const THREE: &str = "[[role]]\nname = \"lead\"\nagent = \"claude\"\njob = \"lead
                      [[role]]\nname = \"builder\"\nagent = \"claude\"\njob = \"builds\"\nparent = \"lead\"\n\n\
                      [[role]]\nname = \"codexer\"\nagent = \"codex\"\njob = \"builds\"\nparent = \"lead\"\n";
 
-fn three() -> Kit {
+pub(crate) fn three() -> Kit {
     kit_with(THREE, &[("lead", "Lead."), ("builder", "Build."), ("codexer", "Build.")], &["claude", "codex", "gemini"])
 }
 
@@ -588,13 +588,13 @@ fn say(text: &str) -> First {
 }
 
 /// Every `terminal.run`'s arguments, as one line each.
-fn started(core: &testkit::FakeCore) -> Vec<String> {
+pub(crate) fn started(core: &testkit::FakeCore) -> Vec<String> {
     let words =
         |p: &Value| p["argv"].as_array().unwrap().iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" ");
     core.calls("terminal.run").iter().map(words).collect()
 }
 
-fn soon(what: &str, ready: impl FnMut() -> bool) {
+pub(crate) fn soon(what: &str, ready: impl FnMut() -> bool) {
     testkit::wait_until(what, Duration::from_secs(20), ready);
 }
 
@@ -777,17 +777,17 @@ fn a_missing_read_only_copy_is_made_again() {
 }
 
 /// Where the agents' own logs are, as the brain looks for them.
-fn logs(k: &Kit) -> (PathBuf, PathBuf) {
+pub(crate) fn logs(k: &Kit) -> (PathBuf, PathBuf) {
     (k.t.home().join(".claude/projects"), k.t.home().join(".codex/sessions"))
 }
 
 /// The folder of one agent's copy, made when it isn't there.
-fn copy_of(k: &Kit, role: &str) -> String {
+pub(crate) fn copy_of(k: &Kit, role: &str) -> String {
     back(&load(&k.teams), role, None, First::Quiet).cwd
 }
 
 /// One look at `rows` in boot `boot`, as listed at `at`, its live agents in the states given.
-fn look_in(k: &Kit, rt: &Runtime, at: i64, boot: &str, rows: &[Value], states: &[(&str, &str)]) {
+pub(crate) fn look_in(k: &Kit, rt: &Runtime, at: i64, boot: &str, rows: &[Value], states: &[(&str, &str)]) {
     let pane = |r: &Value| {
         let l = &r["labels"];
         let state = states.iter().find(|(role, _)| l["assieme.role"] == *role).map_or("idle", |s| s.1);
@@ -857,7 +857,7 @@ fn killed(rows: &[Value]) -> Vec<Value> {
 }
 
 /// [`run_team`], which the core lists as running.
-fn listed_team(k: &Kit, core: &testkit::FakeCore, rt: &Runtime, agents: &[(&str, &str)]) -> Vec<Value> {
+pub(crate) fn listed_team(k: &Kit, core: &testkit::FakeCore, rt: &Runtime, agents: &[(&str, &str)]) -> Vec<Value> {
     let rows = run_team(k, rt, agents);
     core.answer("terminal.list", json!({ "terminals": rows }));
     rows
@@ -873,7 +873,7 @@ fn stopped_team(k: &Kit, core: &testkit::FakeCore, rt: &Runtime, agents: &[(&str
     gone
 }
 
-fn brain_of(k: &Kit, rt: &Runtime) -> assieme_brain::teammap::Brain {
+pub(crate) fn brain_of(k: &Kit, rt: &Runtime) -> assieme_brain::teammap::Brain {
     use std::sync::Arc;
     let (claude, codex) = logs(k);
     let answers = Arc::new(assieme_brain::answers::Answers::new());
@@ -882,7 +882,7 @@ fn brain_of(k: &Kit, rt: &Runtime) -> assieme_brain::teammap::Brain {
 
 const STOPPED: &str = "You were stopped by the person while you were working. ";
 
-fn starter(k: &Kit, rt: &Runtime) -> Starter {
+pub(crate) fn starter(k: &Kit, rt: &Runtime) -> Starter {
     Starter::new(rt.clone(), k.teams.clone(), Box::new(BTreeSet::new))
 }
 
@@ -894,12 +894,12 @@ fn offered(s: &Starter, role: &str) -> Value {
 }
 
 /// The brain's own folder of teams is this kit's.
-fn own_teams(k: &Kit) {
+pub(crate) fn own_teams(k: &Kit) {
     std::fs::create_dir_all(quiet::state_dir()).unwrap();
     std::os::unix::fs::symlink(&k.teams, quiet::state_dir().join("teams")).unwrap();
 }
 
-fn no_message_waits() {
+pub(crate) fn no_message_waits() {
     soon("the messages", || {
         quiet::read_json(&quiet::state_dir().join("briefs/.pending/pending.json"), json!({})) == json!({})
     });

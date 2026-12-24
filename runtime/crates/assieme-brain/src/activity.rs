@@ -393,7 +393,7 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<Value, BrainError> {
             let at = |i: usize| p.get(i).and_then(Value::as_str).unwrap_or("");
             quiet::set_pair(at(0), at(1), at(2), false); // notes already held are still delivered
         }
-        "tools" => crate::agenttools::undo(e)?,
+        "tools" => crate::agenttools::undo(e, rt)?,
         "bringover" => {
             // Stop the team, forget it, and take back the files Assieme wrote into the brought-over folders.
             // Branches, commits, folders and the other tool's own files stay as they are.

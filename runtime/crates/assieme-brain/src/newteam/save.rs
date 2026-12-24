@@ -1,5 +1,6 @@
 //! Saving teams: the team folder, writing team.toml and the role files, and changing one role in place.
 use super::*;
+use serde::{Deserialize, Serialize};
 
 /// The folder of team `name` in `teams`; a name that is a path never gets one.
 pub fn team_folder(teams: &Path, name: &str) -> Result<PathBuf, BrainError> {
@@ -24,9 +25,10 @@ pub fn save(
     scripts: Option<&BTreeMap<String, String>>,
 ) -> Result<PathBuf, BrainError> {
     let _one = lock(&TEAM_FILES);
-    write_team(project, roles, practices, name, teams, scripts)
+    write_team(project, roles, practices, name, teams, scripts, &[])
 }
 
+/// `keep`: the files of the folder that stay in it.
 pub(super) fn write_team(
     project: &str,
     roles: &[Value],
@@ -34,6 +36,7 @@ pub(super) fn write_team(
     name: &str,
     teams: &Path,
     scripts: Option<&BTreeMap<String, String>>,
+    keep: &[&str],
 ) -> Result<PathBuf, BrainError> {
     let scripts: BTreeMap<_, _> = scripts.into_iter().flatten().filter(|(_, v)| !v.is_empty()).collect();
     if let Some(k) = scripts.keys().find(|k| !preset::SCRIPTS.contains(&k.as_str())) {
@@ -65,7 +68,11 @@ pub(super) fn write_team(
     let _ = std::fs::remove_dir_all(&new);
     let _ = std::fs::remove_dir_all(&old);
     std::fs::create_dir_all(&new).map_err(io)?;
-    let written = write_files(&new, project, &roles, practices, name, scripts, label);
+    let kept = || {
+        let mut there = keep.iter().filter(|f| folder.join(f).is_file());
+        there.try_for_each(|f| std::fs::copy(folder.join(f), new.join(f)).map(drop)).map_err(io)
+    };
+    let written = write_files(&new, project, &roles, practices, name, scripts, label).and_then(|()| kept());
     if let Err(e) = written.and_then(|()| swap(&folder, &new, &old).map_err(io)) {
         let _ = std::fs::remove_dir_all(&new);
         return Err(e);
@@ -147,7 +154,57 @@ pub(super) fn saved(folder: &Path) -> Result<(Team, Vec<Value>), BrainError> {
 
 pub(super) fn resave(tm: &Team, roles: &[Value], folder: &Path) -> Result<(), BrainError> {
     let teams = folder.parent().unwrap_or(Path::new("."));
-    write_team(&tm.project, roles, &tm.practices, &tm.name, teams, Some(&tm.scripts)).map(|_| ())
+    let keep = [waiting::FILE, CHANGED]; // about agents, not about their roles
+    write_team(&tm.project, roles, &tm.practices, &tm.name, teams, Some(&tm.scripts), &keep).map(|_| ())
+}
+
+const CHANGED: &str = "changed.json";
+
+/// An agent that does not have its changed settings yet: saved with its team, so it gets them also after a restart of
+/// the brain.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
+#[serde(default)]
+pub(crate) struct Changed {
+    pub role: String,
+    pub address: String,
+    pub created_ms: u64,
+    /// `agenttools::settings` as it was started with them, and the instructions it knows.
+    pub was: Map<String, Value>,
+    /// When Assieme ended its terminal to restart it (ms); 0: it did not.
+    pub ending: i64,
+    /// Why it couldn't restart, once Activity says so.
+    pub said: String,
+}
+
+fn read_changed(folder: &Path) -> Vec<Changed> {
+    serde_json::from_slice(&std::fs::read(folder.join(CHANGED)).unwrap_or_default()).unwrap_or_default()
+}
+
+pub(crate) fn changed(folder: &Path) -> Vec<Changed> {
+    let _one = lock(&TEAM_FILES);
+    read_changed(folder)
+}
+
+/// Puts `now` in the place of what is kept for this agent.
+pub(crate) fn set_changed(folder: &Path, role: &str, now: Option<Changed>) -> Result<(), BrainError> {
+    let _one = lock(&TEAM_FILES);
+    let before = read_changed(folder);
+    let mut all = before.clone();
+    all.retain(|x| x.role != role);
+    all.extend(now);
+    if all == before || !folder.is_dir() {
+        return Ok(());
+    }
+    let file = folder.join(CHANGED);
+    let done = if all.is_empty() { std::fs::remove_file(&file) } else { crate::quiet::write_json(&file, &json!(all)) };
+    done.map_err(|e| BrainError::new(e.to_string()))
+}
+
+/// The teams with an agent that does not have its changed settings yet.
+pub(super) fn with_changes(teams: &Path) -> Vec<String> {
+    let dirs = std::fs::read_dir(teams).into_iter().flatten().flatten();
+    let named = dirs.filter(|d| d.path().join(CHANGED).is_file()).map(|d| d.file_name().to_string_lossy().into_owned());
+    named.filter(|n| valid_team_name(n)).collect()
 }
 
 /// Take a role back out of a saved team, so it doesn't return at the next start and its name is free again.

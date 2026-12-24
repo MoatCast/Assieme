@@ -569,6 +569,12 @@ pub fn run_of(team: &str) -> Option<Run> {
     read().teams.remove(team).filter(Run::offered)
 }
 
+/// What is known of this agent, also while it runs, and the run it is of.
+pub(crate) fn known(team: &str, role: &str) -> Option<(String, Entry)> {
+    let mut r = read().teams.remove(team)?;
+    r.roles.remove(role).map(|e| (r.run, e))
+}
+
 /// Every team with at least one agent to bring back.
 pub fn offers() -> Vec<(String, Run)> {
     read().teams.into_iter().filter(|(_, r)| r.offered()).collect()

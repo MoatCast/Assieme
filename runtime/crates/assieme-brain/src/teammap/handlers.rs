@@ -50,6 +50,19 @@ impl Brain {
             }),
         );
         add(
+            "agent.set_role",
+            Box::new(move |b, p| {
+                let (team, role) = (arg(p, "team")?, arg(p, "role")?);
+                let runs = |r: &Value| r["state"] == "live" && r["labels"][team::ROLE] == role;
+                if b.starter.starting(team) && !b.assieme_rows(Some(team)).iter().any(runs) {
+                    return Err(BrainError::new(format!("{role} is starting. Try again once it runs.")));
+                }
+                let mut change = p.as_object().cloned().unwrap_or_default();
+                change.retain(|k, _| k != "team" && k != "role");
+                agenttools::set_role(&teams_dir(), &b.rt, team, role, &change)
+            }),
+        );
+        add(
             "agent.restart",
             Box::new(move |b, p| {
                 b.starter.forget(arg(p, "team")?, arg(p, "role")?); // Try again on a failed start

@@ -253,6 +253,22 @@ pub struct Brain {
     to_review: Mutex<Option<BTreeMap<String, usize>>>,
 }
 
+/// The logs are read up to 5 s late: what a turn left running in the background shows only then.
+const LOGS_LATE_MS: i64 = 10_000;
+
+/// Whether the agent of this pane has ended its last turn and no work of it goes on. `r`: its terminal.
+fn between_tasks(p: &Value, r: &Value, now: Timestamp) -> bool {
+    let said = r["report_ms"].as_i64().or(r["status_ms"].as_i64()).unwrap_or(0);
+    p["state"] == panes::IDLE
+        && p["busy"] != true
+        && p["briefed"] == true
+        // a sign that it is idle, not only none that it works
+        && (r["status"]["state"] == "idle" || p["session_id"].is_string())
+        && now.as_millisecond() - said > LOGS_LATE_MS
+        && p["paused_by_fix"] != true
+        && p["fix"]["budget"].is_null()
+}
+
 impl Brain {
     pub fn new(
         claude_dir: PathBuf,
@@ -506,7 +522,51 @@ impl Brain {
             &roster,
             &self.limits(now),
         );
-        Ok(detail_of(role, &built, &agents, &roster, now, &rows, st["show_commands"] == true))
+        let mut d = detail_of(role, &built, &agents, &roster, now, &rows, st["show_commands"] == true);
+        let row = rows.iter().find(|r| r["state"] == "live" && r["labels"][team::ROLE] == role);
+        let set = (!found).then(|| crate::agenttools::shown(&newteam::teams_dir(), team_name, role, row)).flatten();
+        if let (Some(d), Some(set)) = (d.as_object_mut(), set) {
+            d.extend(set);
+        }
+        Ok(d)
+    }
+
+    /// The loop's step: each agent whose settings changed starts again with them once it is between two tasks.
+    pub fn give_settings(&self) {
+        for team in self.starter.with_changes() {
+            let labels = BTreeMap::from([(team::TEAM.to_string(), team.clone())]);
+            let (Ok(folder), Ok(rows)) = (self.starter.folder(&team), self.rt.list(&labels, false)) else { continue };
+            let now = status::now_utc();
+            let waits = crate::agenttools::to_restart(&folder, &team, &rows, now.as_millisecond());
+            if waits.is_empty() {
+                continue;
+            }
+            let built = self.built(&team, now).0;
+            for x in &waits {
+                let of = |rows: &[Value]| rows.iter().find(|r| r["address"] == x.address.as_str()).cloned();
+                let (row, pane) =
+                    (of(&rows), objects(&built, "panes").into_iter().find(|p| p["address"] == x.address.as_str()));
+                let rests = |r: &Value| {
+                    r["state"] == "live"
+                        && r["draft"] == false // an older core doesn't say: the person may be typing
+                        && !team::owes_message(&self.rt, &x.address)
+                        && !fixes::is_paused(&team, &x.role)
+                        && !budget::is_paused(&team, &x.role)
+                };
+                let free = row.as_ref().zip(pane).is_some_and(|(r, p)| rests(r) && between_tasks(&p, r, now));
+                let still = || {
+                    let same = |r: &Value| {
+                        ["created_ms", "status", "report_ms"]
+                            .iter()
+                            .all(|k| row.as_ref().is_some_and(|x| x[*k] == r[*k]))
+                    };
+                    self.rt.list(&labels, false).is_ok_and(|rows| of(&rows).is_some_and(|r| same(&r) && rests(&r)))
+                };
+                if x.ending > 0 || free {
+                    self.starter.restart_changed(&team, x, &still);
+                }
+            }
+        }
     }
 
     pub fn tip(&self, team_name: &str, tip: &str) -> Result<Value, BrainError> {

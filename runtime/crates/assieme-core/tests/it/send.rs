@@ -206,6 +206,26 @@ fn a_send_waits_for_the_person_to_send_or_clear_their_draft() {
     }
 }
 
+/// Whether the list says a person's unsent text is in the prompt of `t`; None when it doesn't say.
+fn listed_draft(s: &Session, t: &str) -> Option<bool> {
+    let list = s.connect().call(1, "terminal.list", json!({}));
+    list["result"]["terminals"].as_array().unwrap().iter().find(|r| r["address"] == t).unwrap()["draft"].as_bool()
+}
+
+#[test]
+fn the_list_says_when_a_prompt_holds_unsent_text() {
+    let s = session();
+    let t = s.json(&["run", "--bg", "sh", "-c", BYTES])["address"].as_str().unwrap().to_string();
+    let mut person = Viewer::attach(&s, &t, 80, 24, json!({}));
+    assert_eq!(listed_draft(&s, &t), Some(false), "before a key is pressed");
+    for end in [b"\r".as_slice(), b"\x7f\x7f\x7f"] {
+        press(&s, &t, &mut person, b"hey");
+        assert_eq!(listed_draft(&s, &t), Some(true));
+        press(&s, &t, &mut person, end);
+        assert_eq!(listed_draft(&s, &t), Some(false), "after {end:?}");
+    }
+}
+
 #[test]
 fn planned_restart_keeps_the_draft() {
     let s = session();

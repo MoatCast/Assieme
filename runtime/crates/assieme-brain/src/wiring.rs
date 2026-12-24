@@ -290,6 +290,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let (shadow_claude, shadow_codex) = (claude.clone(), codex.clone());
     let (c, x, w) = (claude, codex, watching.clone());
     steps.step("watch", Box::new(move || notify_and_deliver(&c, &x, !w())));
+    let changer = brain.clone();
     let (b, w) = (brain, watching.clone());
     steps.step("brain", Box::new(move || drop(b.tick(None, (!w()).then_some(&live::notify as &Notify)))));
     steps.step(
@@ -326,6 +327,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
             }
         }),
     );
+    steps.step("settings", Box::new(move || changer.give_settings()));
     steps.step("previews", Box::new(move || previews.sweep()));
     let w = watching;
     steps.step("remotes", Box::new(move || remotes.tick(w())));

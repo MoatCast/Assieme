@@ -3,10 +3,14 @@ use super::start::{Shared, container_ready, fill, finish, record};
 use super::*;
 use crate::comeback::{self, Cause, Dirs, Entry, Problem, Run, Switch, Why};
 use crate::team::{Back, First};
-use crate::{brief, budget, fixes, panes, review, util};
+use crate::{agenttools, brief, budget, fixes, panes, review, util};
 
 const FRESH: &str = "This copy may hold work from an earlier conversation that can't be opened any more. Read `git status` \
                      and `git log` to see where it got to, then finish the task in your brief.";
+
+/// The task of an agent that starts a new conversation as its settings changed.
+const TAKE_OVER: &str = "You are taking over from an earlier conversation. Read `git status` and `git log` to see its \
+                         work in this copy. Wait for your next task before you change files.";
 
 /// What an agent that was working is told once it is back. `stopped`: by the person.
 fn carry_on(stopped: bool, cause: Option<Cause>) -> String {
@@ -174,8 +178,25 @@ fn copy_of(tm: &Team, role: &Role, folder: &str, again: bool) -> Result<String, 
     worktree::ensure(tm, role).map_err(|e| kept(Why::Copy, e.message))
 }
 
+/// The agent in a new conversation, in its copy as it is.
+fn anew(tm: &Team, role: &Role, folder: &str, again: bool, task: String) -> Result<Back, Problem> {
+    let role = Role { keep_changes: true, resume: None, ..role.clone() };
+    copy_of(tm, &role, folder, again).map(|cwd| Back { role, cwd, first: First::Brief(Some(task)) })
+}
+
+/// What an agent does that starts anew in the middle of its work.
+fn finish_work(tm: &Team, role: &Role) -> String {
+    [Some(FRESH.to_string()), goal(tm, role)].into_iter().flatten().collect::<Vec<_>>().join("\n\n")
+}
+
 /// The agent as it returns, or why it can't.
 fn ready(tm: &Team, role: &Role, e: &Entry, cause: Option<Cause>, dirs: &Dirs) -> Result<Back, Problem> {
+    let then = plan(&tm.name, &role.name, e).1;
+    if e.briefed && !e.kind.is_empty() && e.kind != role.agent {
+        // the person chose another coding agent since: it can't open this conversation
+        let task = if then == "carry_on" { finish_work(tm, role) } else { TAKE_OVER.into() };
+        return anew(tm, role, &e.folder, false, task);
+    }
     let mut role = Role { keep_changes: true, ..role.clone() };
     let cwd = copy_of(tm, &role, &e.folder, false)?;
     let known = e.session.clone().filter(|id| comeback::has_log(dirs, &role.agent, &e.folder, id));
@@ -198,7 +219,7 @@ fn ready(tm: &Team, role: &Role, e: &Entry, cause: Option<Cause>, dirs: &Dirs) -
     (role.cont, role.resume) = (role.container && e.briefed, known.filter(|_| !role.container));
     // brought over from a folder that is gone since: its conversation was found in the copy it ran in
     role.worktree = role.worktree.filter(|w| Path::new(w).is_dir());
-    let first = match plan(&tm.name, &role.name, e).1 {
+    let first = match then {
         "brief" => First::Brief(goal(tm, &role)),
         "carry_on" => First::Say(carry_on(e.stopped(), cause)),
         _ => First::Quiet,
@@ -216,6 +237,21 @@ pub(super) fn goal(tm: &Team, role: &Role) -> Option<String> {
 fn depth(tm: &Team, role: &str) -> usize {
     let parent = |r: &str| tm.roles.iter().find(|x| x.name == r).and_then(|x| x.parent.clone());
     std::iter::successors(parent(role), |p| parent(p)).take(tm.roles.len()).count()
+}
+
+/// The team with its practices, as it starts, and each agent's settings as they are saved.
+fn as_saved(folder: &Path) -> Result<(Team, Settings), BrainError> {
+    let plain = preset::load(folder, false)?;
+    let settings = plain.roles.iter().map(|r| (r.name.clone(), agenttools::settings(r))).collect();
+    Ok((preset::load(folder, true)?, settings))
+}
+
+type Settings = BTreeMap<String, Map<String, Value>>;
+
+/// Where Claude Code and Codex keep their logs.
+fn logs() -> (PathBuf, PathBuf) {
+    let home = PathBuf::from(crate::rules::home());
+    (home.join(".claude/projects"), home.join(".codex/sessions"))
 }
 
 /// The team's project, kept for one start; given up when dropped, unless its progress record took over.
@@ -304,7 +340,8 @@ impl Starter {
             r.roles.iter().filter(|(n, e)| mine(n, e)).map(|(n, _)| n.clone()).collect()
         };
         let roles = comeback::run_of(team).map(|r| cut(&r)).filter(|r| !r.is_empty()).ok_or_else(none)?;
-        let tm = preset::load(&team_folder(&self.teams, team)?, true)?;
+        let folder = team_folder(&self.teams, team)?;
+        let tm = preset::load(&folder, true)?;
         let reserved = match self.reserve(&tm.project, &roles.iter().map(String::as_str).collect(), Some(team), true) {
             Ok(_) => Reserved(self, tm.project.clone()),
             Err(_) if self.starting(team) => return started,
@@ -313,8 +350,8 @@ impl Starter {
         let guard = comeback::bringing(team, &roles);
         // read again now that no other start of it can run: a click that came first may have brought them back
         let Some(run) = comeback::run_of(team) else { return started };
-        let home = PathBuf::from(crate::rules::home());
-        let (claude, codex) = (home.join(".claude/projects"), home.join(".codex/sessions"));
+        let (tm, with) = as_saved(&folder)?; // no change of an agent that doesn't run is saved from here on
+        let (claude, codex) = logs();
         let dirs = Dirs { claude: &claude, codex: &codex };
         let (mut backs, mut absent) = (vec![], vec![]);
         for name in cut(&run) {
@@ -324,10 +361,7 @@ impl Starter {
             };
             let e = &run.roles[&name];
             let got = if fresh {
-                let role = Role { keep_changes: true, resume: None, ..role.clone() };
-                let task =
-                    [Some(FRESH.to_string()), goal(&tm, &role)].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
-                copy_of(&tm, &role, &e.folder, true).map(|cwd| Back { role, cwd, first: First::Brief(Some(task)) })
+                anew(&tm, role, &e.folder, true, finish_work(&tm, role))
             } else {
                 ready(&tm, role, e, run.cause, &dirs)
             };
@@ -358,7 +392,7 @@ impl Starter {
         let rt = self.rt.clone();
         std::thread::spawn(move || {
             let work = || {
-                return_all(&rt, &tm, &run.run, &backs, &rec, absent, title);
+                return_all(&rt, &tm, &run.run, &backs, &with, &rec, absent, title);
                 Ok(())
             };
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
@@ -367,34 +401,152 @@ impl Starter {
         });
         started
     }
+
+    /// The teams with an agent that does not have its changed settings yet.
+    pub(crate) fn with_changes(&self) -> Vec<String> {
+        with_changes(&self.teams).into_iter().filter(|t| !self.starting(t)).collect()
+    }
+
+    pub(crate) fn folder(&self, team: &str) -> Result<PathBuf, BrainError> {
+        team_folder(&self.teams, team)
+    }
+
+    /// Starts one agent again with its changed settings: in its own conversation, or in a new one when these settings
+    /// need that. What can keep it from starting is found before its terminal ends, and `free` says right before that
+    /// whether it is still between two tasks. With `x.ending`, the brain before this one ended it already.
+    pub(crate) fn restart_changed(&self, team: &str, x: &Changed, free: &dyn Fn() -> bool) {
+        let role = x.role.as_str();
+        let known =
+            || comeback::known(team, role).filter(|(_, e)| e.address == x.address && e.created_ms == x.created_ms);
+        let Ok(folder) = self.folder(team) else { return };
+        let Ok(tm) = preset::load(&folder, true) else { return };
+        if self.reserve(&tm.project, &BTreeSet::from([role]), Some(team), true).is_err() {
+            return;
+        }
+        let _reserved = Reserved(self, tm.project);
+        let _guard = comeback::bringing(team, &[role.to_string()]);
+        let Some((run, e)) = known().filter(|(_, e)| e.briefed) else { return }; // not looked at yet
+        let Ok((tm, with)) = as_saved(&folder) else { return };
+        let (Some(r), Some(now)) = (tm.roles.iter().find(|r| r.name == role), with.get(role)) else { return };
+
+        let ended = x.ending > 0;
+        let row = |failed: bool, reason: &str| {
+            crate::live::record(crate::live::Record {
+                action: "restart",
+                agent: role,
+                reason,
+                failed,
+                team: Some(team),
+                by: "assieme",
+                extra: Map::from_iter([("title".into(), json!(format!("Restarted {role}")))]),
+                ..Default::default()
+            });
+        };
+        let stays_stopped = |p: Problem| {
+            row(true, &format!("It didn't start with its changed settings: {}", p.text));
+            comeback::set_problem(team, role, Some(p));
+            let _ = set_changed(&folder, role, Some(Changed { ending: 0, ..x.clone() }));
+        };
+        let (_, new) = agenttools::restarts(&x.was, now);
+        let (claude, codex) = logs();
+        let back = if new {
+            anew(&tm, r, &e.folder, false, TAKE_OVER.into())
+        } else {
+            let dirs = Dirs { claude: &claude, codex: &codex };
+            ready(&tm, r, &e, None, &dirs).map(|b| Back { first: First::Quiet, ..b })
+        };
+        let back = match back {
+            Ok(b) => b,
+            Err(p) if ended => return stays_stopped(p),
+            Err(p) => {
+                // it runs on with its old settings; said once
+                if x.said != p.text {
+                    row(true, &format!("It keeps its old settings: {}", p.text));
+                    let _ = set_changed(&folder, role, Some(Changed { said: p.text, ..x.clone() }));
+                }
+                return;
+            }
+        };
+        if !ended {
+            let _one = lock(&agenttools::CHANGING);
+            let same = preset::load(&folder, false)
+                .is_ok_and(|t| t.roles.iter().any(|r| r.name == role && agenttools::settings(r) == *now));
+            let ending = Changed { ending: Timestamp::now().as_millisecond(), ..x.clone() };
+            if !same || !free() || set_changed(&folder, role, Some(ending)).is_err() {
+                return; // the next step looks again
+            }
+        }
+        if !ended && self.rt.stop(&x.address).is_err() {
+            // no clear answer: its terminal may have ended all the same
+            match self.rt.get(&x.address) {
+                Ok(t) if t["state"] == "finished" => comeback::stopped(&x.address),
+                _ => return drop(set_changed(&folder, role, Some(x.clone()))),
+            }
+        }
+        team::start_back(&tm, &self.rt, &run, std::slice::from_ref(&back), &|s| match came_back(
+            &self.rt, &tm, &back, &with, s,
+        ) {
+            Err(p) => stays_stopped(p),
+            Ok(()) if new => {
+                row(false, "It has its changed settings, in a new conversation. Its copy and changes stay.")
+            }
+            Ok(()) => row(false, "It has its changed settings, in the same conversation."),
+        });
+    }
+}
+
+/// Records that the agent runs again, or says why it doesn't.
+fn came_back(rt: &Runtime, tm: &Team, b: &Back, with: &Settings, s: &team::Started) -> Result<(), Problem> {
+    match s.state.as_str() {
+        "failed" => return Err(kept(Why::Start, s.note.clone())),
+        "exited" => {
+            let last = s.note.lines().rev().map(str::trim).find(|l| !l.is_empty());
+            let said = last.map_or(".".into(), |l| format!(": {l}"));
+            return Err(fresh(Why::Start, format!("{} ended right after it returned{said}", s.role)));
+        }
+        _ => {} // its terminal is there, also when it asks the person first
+    }
+    let address = s.address.as_deref().unwrap_or("");
+    let created = rt.get(address).unwrap_or_default()["created_ms"].as_u64().unwrap_or(0);
+    // what it had in the conversation that goes on: read before the record names its new terminal
+    let old = comeback::known(&tm.name, &s.role).map(|(_, e)| e);
+    let goes_on = !matches!(b.first, First::Brief(_));
+    let before = changed(&tm.folder).into_iter().find(|x| {
+        goes_on
+            && x.role == s.role
+            && old.as_ref().is_some_and(|e| x.address == e.address && x.created_ms == e.created_ms)
+    });
+    comeback::returned(&tm.name, &s.role, address, created, launch::resume(&b.role));
+    if let Some(with) = with.get(&s.role) {
+        agenttools::started(&tm.folder, rt, &s.role, (address, created, &b.cwd), with, before.as_ref());
+    }
+    Ok(())
 }
 
 /// Starts them, keeps the record and the offer's rows up to date, and writes the Activity row.
-fn return_all(rt: &Runtime, tm: &Team, run: &str, backs: &[Back], rec: &Shared, absent: Vec<String>, title: String) {
+#[allow(clippy::too_many_arguments)]
+fn return_all(
+    rt: &Runtime,
+    tm: &Team,
+    run: &str,
+    backs: &[Back],
+    with: &Settings,
+    rec: &Shared,
+    absent: Vec<String>,
+    title: String,
+) {
     let lists = std::cell::RefCell::new((vec![], absent));
     team::start_back(tm, rt, run, backs, &|s| {
-        let problem = match s.state.as_str() {
-            "failed" => Some(kept(Why::Start, s.note.clone())),
-            "exited" => {
-                let last = s.note.lines().rev().map(str::trim).find(|l| !l.is_empty());
-                let said = last.map_or(".".into(), |l| format!(": {l}"));
-                Some(fresh(Why::Start, format!("{} ended right after it returned{said}", s.role)))
-            }
-            _ => None, // its terminal is there, also when it asks the person first
-        };
-        if problem.is_some() {
+        let Some(b) = backs.iter().find(|b| b.role.name == s.role) else { return };
+        if let Err(problem) = came_back(rt, tm, b, with, s) {
             // the offer shows it
             let mut r = lock(rec);
             r["roles"].as_array_mut().into_iter().for_each(|all| all.retain(|x| x["role"] != s.role.as_str()));
             drop(r);
-            comeback::set_problem(&tm.name, &s.role, problem);
+            comeback::set_problem(&tm.name, &s.role, Some(problem));
             lists.borrow_mut().1.push(s.role.clone());
             return;
         }
-        let address = s.address.as_deref().unwrap_or("");
-        let created = rt.get(address).unwrap_or_default()["created_ms"].as_u64().unwrap_or(0);
-        let id = backs.iter().find(|b| b.role.name == s.role).and_then(|b| launch::resume(&b.role));
-        comeback::returned(&tm.name, &s.role, address, created, id);
         fill(rec, std::slice::from_ref(s));
         lists.borrow_mut().0.push(s.role.clone());
     });

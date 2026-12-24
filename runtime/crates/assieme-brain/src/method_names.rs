@@ -10,6 +10,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "agent.remove",
     "agent.restart",
     "agent.set_musician",
+    "agent.set_role",
     "agent.set_tools",
     "agent.signin",
     "agent.start_fresh",

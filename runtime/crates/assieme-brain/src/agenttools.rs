@@ -1,7 +1,9 @@
 //! Step 32: the brain methods for one agent's skills, plugins and MCP servers.
 use crate::live::Record;
+use crate::newteam::Changed;
 use crate::prelude::*;
-use crate::{launch, newteam, preset, team, tools, worktree};
+use crate::util::{lock, text};
+use crate::{comeback, launch, newteam, preset, quiet, team, tools, worktree};
 use serde_json::json;
 
 pub fn find(kind: &str, project: Option<&str>, own_copy: bool) -> Value {
@@ -38,6 +40,18 @@ pub fn for_agent(teams: &Path, team_name: &str, role_name: &str) -> Result<Value
     Ok(found)
 }
 
+/// The skills and servers that are not new to the agent, now of this `kind`; none when it gets new ones anyway.
+fn known_tools(tm: &preset::Team, r: &Role, kind: &str, tools_new: bool) -> BTreeSet<String> {
+    if tools_new {
+        return BTreeSet::new();
+    }
+    let now = tools::find(kind, Some(&tm.project), true);
+    let ids = now["items"].as_array().into_iter().flatten().filter_map(|i| i["id"].as_str().map(String::from));
+    // What was there before stays known, so an item uninstalled meanwhile comes back as it was, not as new.
+    let before = r.tools_known.iter().filter(|_| kind == r.agent).cloned();
+    before.chain(ids).collect()
+}
+
 /// Save one agent's choice. It applies the next time the agent starts. Logged with an Undo.
 pub fn set_tools(
     teams: &Path,
@@ -60,14 +74,7 @@ pub fn set_tools(
         })
         .collect();
     newteam::validate(&roles)?; // parents too
-    // What was there before stays known, so an item uninstalled meanwhile comes back as it was, not as new.
-    let known: BTreeSet<String> = if tools_new {
-        BTreeSet::new()
-    } else {
-        let now = tools::find(&r.agent, Some(&tm.project), true);
-        let ids = now["items"].as_array().into_iter().flatten().filter_map(|i| i["id"].as_str().map(String::from));
-        r.tools_known.iter().cloned().chain(ids).collect()
-    };
+    let known = known_tools(&tm, &r, &r.agent, tools_new);
     let old = json!({"tools_off": r.tools_off, "tools_new": r.tools_new, "tools_known": r.tools_known});
     let new = json!({"tools_off": tools_off, "tools_new": tools_new, "tools_known": known});
     newteam::rewrite_role(&folder, role_name, new.as_object().unwrap_or(&Map::new()))?;
@@ -83,12 +90,326 @@ pub fn set_tools(
     }))
 }
 
+/// The settings an agent has from its start, as they are saved. Its instructions it can also be told.
+const AT_START: [&str; 7] = ["agent", "level", "rules", "model", "effort", "tools_off", "tools_new"];
+
+/// What a change of an agent's instructions tells it, before them.
+const TOLD: &str = "Your instructions changed. From your next task, follow these:";
+
+/// One change of settings at a time, also against an agent that is about to restart with them.
+pub(crate) static CHANGING: Mutex<()> = Mutex::new(());
+
+/// One saved setting in the form two are compared in.
+fn plain(key: &str, v: &Value) -> Value {
+    match key {
+        "brief" => json!(v.as_str().unwrap_or("").trim_end()),
+        "tools_off" | "tools_known" => {
+            json!(v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<BTreeSet<_>>())
+        }
+        "tools_new" => json!(*v != false),
+        "rules" => json!(v.as_array().cloned().unwrap_or_default()),
+        _ if v == "" => Value::Null,
+        _ => v.clone(),
+    }
+}
+
+/// The agent's settings that a change waits for.
+pub(crate) fn settings(r: &Role) -> Map<String, Value> {
+    let saved = newteam::role_dict(r);
+    AT_START.iter().chain(&["brief"]).map(|k| (k.to_string(), plain(k, &saved[*k]))).collect()
+}
+
+/// Whether an agent that `was` started with these must start again to have `now`, and whether in a new conversation.
+pub(crate) fn restarts(was: &Map<String, Value>, now: &Map<String, Value>) -> (bool, bool) {
+    let restart = AT_START.iter().any(|k| was.get(*k) != now.get(*k));
+    let kind = now.get("agent").and_then(Value::as_str).unwrap_or("");
+    (restart, restart && (was.get("agent") != now.get("agent") || !launch::resumes(kind)))
+}
+
+/// The new instructions the agent must be told: its next start says them when that is a new conversation.
+fn to_tell<'a>(was: &Map<String, Value>, now: &'a Map<String, Value>) -> Option<&'a str> {
+    now.get("brief").filter(|b| was.get("brief") != Some(*b) && !restarts(was, now).1).and_then(Value::as_str)
+}
+
+/// The messages about its instructions held for the agent in this terminal.
+fn told(address: &str) -> Vec<Value> {
+    let ours = |n: &Value| n["to"] == address && n["from"] == "assieme" && text(n, "text").starts_with(TOLD);
+    quiet::held().into_values().flatten().filter(ours).collect()
+}
+
+/// Holds one message with these instructions for the agent, in the place of an earlier one it has not read.
+fn tell(rt: &Runtime, address: &str, cwd: &str, brief: Option<&str>) -> Result<(), BrainError> {
+    let old = told(address);
+    let gone = if old.is_empty() { Ok(()) } else { quiet::forget_delivered(&old) };
+    let held = |b: &str| quiet::hold_for_all(&[(address, cwd)], &format!("{TOLD}\n\n{b}"), rt);
+    gone.and_then(|()| brief.map_or(Ok(()), held)).map_err(|e| BrainError::new(e.to_string()))
+}
+
+/// What the agent in a live terminal has by now: it has read new instructions once no message with them is held.
+fn has(x: &Changed, saved: &Map<String, Value>) -> Map<String, Value> {
+    let mut was = x.was.clone();
+    if to_tell(&was, saved).is_some() && told(&x.address).is_empty() {
+        was.insert("brief".into(), saved["brief"].clone());
+    }
+    was
+}
+
+fn is_at(x: &Changed, address: &str, created_ms: u64) -> bool {
+    x.address == address && x.created_ms == created_ms
+}
+
+fn live_row<'a>(rows: &'a [Value], role: &str) -> Option<&'a Value> {
+    rows.iter().find(|r| r["state"] == "live" && r["labels"][team::ROLE] == role)
+}
+
+/// What the person asks to change, by the saved names.
+fn wanted(tm: &preset::Team, r: &Role, given: &Map<String, Value>) -> Result<Map<String, Value>, BrainError> {
+    let mut out = Map::new();
+    for (k, v) in given {
+        let ok = match k.as_str() {
+            "brief" | "agent" | "musician" => v.is_string(),
+            "level" | "model" | "effort" => v.is_string() || v.is_null(),
+            "rules" => v.is_array(),
+            "tools_off" => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
+            "tools_new" => v.is_boolean(),
+            _ => false,
+        };
+        if !ok {
+            return Err(BrainError::new(format!("The setting `{k}` can't be changed to this.")));
+        }
+        out.insert(k.clone(), plain(k, v));
+    }
+    let kind = out.get("agent").and_then(Value::as_str).unwrap_or(&r.agent).to_string();
+    if kind != r.agent {
+        // these are of the other coding agent
+        for (k, v) in
+            [("model", Value::Null), ("effort", Value::Null), ("tools_off", json!([])), ("resume", Value::Null)]
+        {
+            out.entry(k).or_insert(v);
+        }
+    }
+    if kind != r.agent || out.contains_key("tools_off") || out.contains_key("tools_new") {
+        let new = out.get("tools_new").map_or(r.tools_new, |v| *v == true);
+        out.insert("tools_known".into(), json!(known_tools(tm, r, &kind, new)));
+    }
+    Ok(out)
+}
+
+/// What came of a change: the settings it replaced, when the agent has it, and whether in a new conversation.
+struct Applied {
+    old: Map<String, Value>,
+    when: &'static str,
+    new_conversation: bool,
+}
+
+/// Saves the changed settings. The agent goes on as it is: it gets them between two tasks. None: no setting differs.
+fn apply(
+    teams: &Path,
+    rt: &Runtime,
+    team_name: &str,
+    role_name: &str,
+    change: impl FnOnce(&preset::Team, &Role) -> Result<Map<String, Value>, BrainError>,
+) -> Result<Option<Applied>, BrainError> {
+    let _one = lock(&CHANGING);
+    let (folder, tm, r) = role_of(teams, team_name, role_name, false)?;
+    let (before, mut change) = (newteam::role_dict(&r), change(&tm, &r)?);
+    change.retain(|k, v| plain(k, v) != plain(k, &before[k.as_str()]));
+    if !["agent", "tools_off", "tools_new"].iter().any(|k| change.contains_key(*k)) {
+        change.remove("tools_known"); // installed since: no change of the person's
+    }
+    if change.is_empty() {
+        return Ok(None);
+    }
+    let old: Map<String, Value> = change.keys().map(|k| (k.clone(), plain(k, &before[k.as_str()]))).collect();
+    let mut roles: Vec<Value> = tm.roles.iter().map(newteam::role_dict).collect();
+    for m in roles.iter_mut().filter(|x| x["name"] == role_name).filter_map(Value::as_object_mut) {
+        m.extend(change.clone());
+    }
+    newteam::validate(&roles)?;
+    if let Some(kind) = change.get("agent").and_then(Value::as_str) {
+        let new = Role { agent: kind.into(), ..r.clone() };
+        if let Some(cli) = launch::missing_clis(std::slice::from_ref(&new)).first() {
+            return Err(BrainError::new(format!("not installed: {cli}. Install it, then change {role_name}.")));
+        }
+    }
+    if change.keys().all(|k| k == "musician") {
+        newteam::rewrite_role(&folder, role_name, &change)?;
+        return Ok(Some(Applied { old, when: "now", new_conversation: false }));
+    }
+
+    let labels = BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]);
+    let rows = match rt.list(&labels, false) {
+        Err(e) if !["not_running", "asm_missing"].contains(&e.kind.as_str()) => return Err(e.into()),
+        got => got.unwrap_or_default(), // no core: no agent runs
+    };
+    let live = live_row(&rows, role_name);
+    // where it runs, or ran last in a conversation it can go back to
+    let place = match live {
+        Some(r) => Some((text(r, "address").to_string(), r["created_ms"].as_u64().unwrap_or(0), text(r, "cwd").into())),
+        None => comeback::known(team_name, role_name).map(|(_, e)| (e.address, e.created_ms, e.folder)),
+    };
+    let saved = settings(&r);
+    let waits = newteam::changed(&folder).into_iter().find(|x| x.role == role_name);
+    if waits.as_ref().is_some_and(|x| x.ending > 0) {
+        return Err(BrainError::new(format!(
+            "{role_name} is starting with its changed settings. Try again in a moment."
+        )));
+    }
+    let waits = waits.filter(|x| place.as_ref().is_some_and(|(a, ms, _)| is_at(x, a, *ms)));
+    let was = match &waits {
+        Some(x) if live.is_some() => has(x, &saved),
+        Some(x) => x.was.clone(),
+        None => saved,
+    };
+    newteam::rewrite_role(&folder, role_name, &change)?;
+    let finish = || -> Result<(bool, bool), BrainError> {
+        let saved = settings(&role_of(teams, team_name, role_name, false)?.2);
+        let (new, brief) = (restarts(&was, &saved).1, to_tell(&was, &saved));
+        let Some((address, created_ms, cwd)) = &place else { return Ok((false, false)) };
+        // one that doesn't run is told once it is back
+        tell(rt, address, cwd, brief.filter(|_| live.is_some()))?;
+        let x = Changed {
+            role: role_name.into(),
+            address: address.clone(),
+            created_ms: *created_ms,
+            was: was.clone(),
+            ..Changed::default()
+        };
+        newteam::set_changed(&folder, role_name, (was != saved).then_some(x))?;
+        Ok((new, was != saved))
+    };
+    let (new_conversation, waits) = match finish() {
+        Ok(got) => got,
+        Err(e) => {
+            newteam::rewrite_role(&folder, role_name, &old)?;
+            return Err(e);
+        }
+    };
+    let when = match live {
+        None => "next_start",
+        Some(_) if waits => "next_task",
+        Some(_) => "now",
+    };
+    Ok(Some(Applied { old, when, new_conversation }))
+}
+
+/// Changes the settings of one agent, by their saved names. One that runs is never disturbed: it gets them between two
+/// tasks (`Brain::give_settings`). Logged with an Undo.
+pub fn set_role(
+    teams: &Path,
+    rt: &Runtime,
+    team_name: &str,
+    role_name: &str,
+    change: &Map<String, Value>,
+) -> Result<Value, BrainError> {
+    let Some(a) = apply(teams, rt, team_name, role_name, |tm, r| wanted(tm, r, change))? else {
+        return Ok(json!({"ok": true, "id": "", "when": "now", "new_conversation": false}));
+    };
+    let gets = match a.when {
+        "next_task" => "You changed its settings. It gets them at its next task.",
+        "next_start" => "You changed its settings. They apply when it next starts.",
+        _ => "You changed its settings.",
+    };
+    let extra = json!({"title": format!("Changed the settings of {role_name}"), "old": a.old, "settings": true,
+                       "folder": newteam::team_folder(teams, team_name)?});
+    let row = crate::live::record(Record {
+        action: "tools",
+        agent: role_name,
+        reason: gets,
+        team: Some(team_name),
+        extra: extra.as_object().cloned().unwrap_or_default(),
+        ..Record::default()
+    });
+    Ok(json!({"ok": true, "id": row["id"], "when": a.when, "new_conversation": a.new_conversation}))
+}
+
+/// The settings `agent.detail` shows, and the change that waits for the agent in `row`, its live terminal.
+pub(crate) fn shown(teams: &Path, team_name: &str, role_name: &str, row: Option<&Value>) -> Option<Map<String, Value>> {
+    let (folder, tm, r) = role_of(teams, team_name, role_name, false).ok()?;
+    let saved = settings(&r);
+    let mine = |x: &Changed| {
+        x.role == role_name && row.is_some_and(|r| is_at(x, text(r, "address"), r["created_ms"].as_u64().unwrap_or(0)))
+    };
+    let was = newteam::changed(&folder).into_iter().find(mine).map(|x| has(&x, &saved)).filter(|was| *was != saved);
+    let pending = was.map(|was| {
+        let (restart, new) = restarts(&was, &saved);
+        json!({"restart": restart, "new_conversation": new})
+    });
+    let mut out: Map<String, Value> = saved
+        .into_iter()
+        .filter(|(k, _)| ["brief", "level", "rules", "model", "effort"].contains(&k.as_str()))
+        .collect();
+    out.extend([("project".to_string(), json!(tm.project)), ("pending".to_string(), json!(pending))]);
+    Some(out)
+}
+
+/// How long the restart of an agent that a brain left half done is finished by the next one. Later, it stays stopped,
+/// and the person can bring it back.
+const FINISH_MS: i64 = 600_000;
+
+/// The agents of the team that must restart to have their settings. `rows`: its live terminals. Forgets the changes
+/// that every agent has by now.
+pub(crate) fn to_restart(folder: &Path, team_name: &str, rows: &[Value], now_ms: i64) -> Vec<Changed> {
+    let _one = lock(&CHANGING);
+    let Ok(tm) = preset::load(folder, false) else { return vec![] };
+    let mut out = vec![];
+    for x in newteam::changed(folder) {
+        let mut keep = tm.roles.iter().find(|r| r.name == x.role).map(|r| (x.clone(), settings(r)));
+        if let Some(row) = live_row(rows, &x.role) {
+            keep = keep.filter(|_| is_at(&x, text(row, "address"), row["created_ms"].as_u64().unwrap_or(0)));
+            keep = keep.map(|(x, saved)| (Changed { was: has(&x, &saved), ending: 0, ..x }, saved));
+            keep = keep.filter(|(x, saved)| x.was != *saved);
+            out.extend(keep.iter().filter(|(x, saved)| restarts(&x.was, saved).0).map(|(x, _)| x.clone()));
+        } else {
+            let ran = comeback::known(team_name, &x.role).filter(|(_, e)| is_at(&x, &e.address, e.created_ms));
+            keep = keep.filter(|_| ran.is_some());
+            if x.ending > 0 && now_ms - x.ending < FINISH_MS && ran.is_some_and(|(_, e)| e.stopped()) {
+                out.extend(keep.iter().map(|(x, _)| x.clone()));
+            } else {
+                keep = keep.map(|(x, saved)| (Changed { ending: 0, ..x }, saved));
+            }
+        }
+        let _ = newteam::set_changed(folder, &x.role, keep.map(|(x, _)| x));
+    }
+    out
+}
+
+/// The agent runs at `address` since a moment, started with the settings `with`. What it still has to get waits on:
+/// its instructions when its conversation goes on (`before`: what it had there), and any change made meanwhile.
+pub(crate) fn started(
+    folder: &Path,
+    rt: &Runtime,
+    role_name: &str,
+    (address, created_ms, cwd): (&str, u64, &str),
+    with: &Map<String, Value>,
+    before: Option<&Changed>,
+) {
+    let _one = lock(&CHANGING);
+    let Ok(tm) = preset::load(folder, false) else { return };
+    let Some(saved) = tm.roles.iter().find(|r| r.name == role_name).map(settings) else { return };
+    let mut was = with.clone();
+    if let Some(x) = before {
+        was.insert("brief".into(), x.was.get("brief").cloned().unwrap_or_default());
+    }
+    if let Err(e) = tell(rt, address, cwd, to_tell(&was, &saved)) {
+        eprintln!("brain: {role_name} wasn't told its new instructions ({})", e.message);
+    }
+    let x = Changed { role: role_name.into(), address: address.into(), created_ms, was, ..Changed::default() };
+    let waits = x.was != saved;
+    let _ = newteam::set_changed(folder, role_name, waits.then_some(x));
+}
+
 /// Undo of a `tools` Activity row.
-pub fn undo(e: &Value) -> Result<(), BrainError> {
+pub fn undo(e: &Value, rt: &Runtime) -> Result<(), BrainError> {
     let folder = match e["folder"].as_str() {
         Some(f) => PathBuf::from(f),
         None => newteam::team_folder(&newteam::teams_dir(), e["team"].as_str().unwrap_or(""))?,
     };
+    if e["settings"] == true {
+        let teams = folder.parent().unwrap_or(Path::new("."));
+        let old = || e["old"].as_object().cloned().unwrap_or_default();
+        return apply(teams, rt, text(e, "team"), text(e, "agent"), |_, _| Ok(old())).map(drop);
+    }
     newteam::rewrite_role(&folder, e["agent"].as_str().unwrap_or(""), e["old"].as_object().unwrap_or(&Map::new()))
 }
 
@@ -102,13 +423,19 @@ pub fn restart(teams: &Path, rt: &Runtime, team_name: &str, role_name: &str) -> 
     // Only a role that got its brief has a conversation to pick up: Try again after a start that failed before then
     // starts it fresh, as `--continue` with nothing to continue ends the agent at once. One that runs in a conversation
     // Assieme chose has it already, also while a question keeps its first message back.
-    let ran = mine
+    let last = mine
         .iter()
-        .any(|r| r["labels"][team::BRIEFED] == "1" || (r["state"] == "live" && r["labels"][team::SESSION].is_string()));
+        .filter(|r| {
+            r["labels"][team::BRIEFED] == "1" || (r["state"] == "live" && r["labels"][team::SESSION].is_string())
+        })
+        .max_by_key(|r| r["created_ms"].as_u64());
+    let ran = last.is_some();
+    // one whose coding agent was changed since has no conversation of the new one
+    let same = |x: &Role| last.is_some_and(|r| r["labels"][team::KIND].as_str().is_none_or(|k| k == x.agent));
     // the other kinds start fresh: they keep the checks and the wait line of a fresh start
     for x in tm.roles.iter_mut().filter(|x| x.name == role_name) {
-        x.cont = ran && launch::resumes(&x.agent);
-        x.keep_changes = x.cont; // it goes on with the changes it was making (bug 16)
+        x.cont = ran && launch::resumes(&x.agent) && same(x);
+        x.keep_changes = x.cont || ran && !same(x); // it goes on with the changes it was making (bug 16)
     }
     // What can refuse the start is checked before it stops, so a refusal leaves the agent running.
     if let Some(role) = tm.roles.iter().find(|x| x.name == role_name) {
