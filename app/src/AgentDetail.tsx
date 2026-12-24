@@ -202,6 +202,9 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
     }
   };
 
+  /** Cancel, × and Escape all leave through here: the question about an unsaved change goes here. */
+  const leave = () => onClose();
+
   const playing = seat && mode !== "off" ? ((draft.musician as Instrument | undefined) ?? seat.musician) : null;
   const nameOf = (m: Instrument) => PLAYS.find(([x]) => x === m)?.[1] ?? m;
   const taken = new Set(Object.entries(band).filter(([r]) => r !== role).map(([, s]) => s.musician));
@@ -213,12 +216,12 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
     <>
       <SidePanel title={<span className="mono">{role}</span>} subtitle={d ? [kindName(d.cli), d.job].filter(Boolean).join(": ") : undefined}
         icon={d && playing ? <Musician instrument={playing} state={d.state} role={role} noDot /> : undefined}
-        changed={dirty} onClose={onClose}
+        changed={dirty} onClose={leave}
         footer={<>
           {error
             ? <p className="ad-note failed" role="alert"><StatusMark state="failed" inLine /> {error}</p>
             : <p className="ad-note">{note}</p>}
-          <TextAction size="sm" onClick={onClose}>Cancel</TextAction>
+          <TextAction size="sm" onClick={leave}>Cancel</TextAction>
           <Key kind="primary" disabled={saving} onClick={() => void save()}>Save</Key>
         </>}>
         {d && (
