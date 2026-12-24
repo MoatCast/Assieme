@@ -14,6 +14,7 @@ import Musician from "./Musician";
 import { Dropdown, Key, MenuItem, MenuHeading, SidePanel, TextAction, TextField, Toggle } from "./ui";
 import "./Sheets.css";
 import { andList } from "./format";
+import { NO_BRANCH } from "./PermissionsEditor";
 
 const EFFORT: Record<string, string> = {
   low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra",
@@ -132,8 +133,9 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   const cli = models?.[agent];
   const efforts = cli?.models.find((m) => m.id === model)?.efforts ?? cli?.efforts ?? [];
   const checkout = kinds[kind]?.checkout ?? (kind === "builder" || kind === "tester" ? "branch" : "read-only");
-  const levelNow: Level = level ?? (checkout === "read-only" ? "read-only" : "safe");
-  const levels = table?.levels.map((l) => ({ id: l.id, title: l.title })) ?? LEVELS;
+  const noBranch = checkout === "read-only"; // the brain keeps it from editing, so there is one level to offer
+  const levelNow: Level = noBranch ? "read-only" : level ?? "safe";
+  const levels = (table?.levels.map((l) => ({ id: l.id, title: l.title })) ?? LEVELS).filter((l) => !noBranch || l.id === "read-only");
   const pick = (k: Kind) => {
     setKind(k);
     setLevel(null);
@@ -244,7 +246,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
             <span className="sp-label">Permissions</span>
             <div className="sp-grow">
               <Dropdown size="inline" label="Permissions" value={levelNow} onChange={setLevel} options={levels.map((l) => ({ value: l.id, label: l.title }))} />
-              <p className="sp-hint">{LEVEL_LINE[levelNow]}</p>
+              <p className="sp-hint">{noBranch ? NO_BRANCH : LEVEL_LINE[levelNow]}</p>
             </div>
           </div>
           <div className="sp-row top">
