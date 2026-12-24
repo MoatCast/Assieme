@@ -84,7 +84,7 @@ export default function BriefEditor({ role, roles, project, installed, kinds, ta
   };
 
   const save = () => {
-    if (!draft.brief.trim()) return setError("Every agent needs a brief.");
+    if (!draft.brief.trim()) return setError("Every agent needs instructions.");
     onSave(draft);
   };
 

@@ -201,7 +201,7 @@ function Task({ team, card, pv, digits, helping, planning, made, onChanged, onOp
   } else if (done) {
     const ago = card.moved_s < 60 ? "just now" : `${since(card.moved_s)} ago`;
     line = planning && made ? `${plural(made, "task")} made ${ago}`
-      : merged ? `Merged at ${at(card.moved_s)}` : [card.said, ago].filter(Boolean).join(" · ");
+      : merged ? `Merged at ${at(card.moved_s)}` : [card.said.replace(/\.$/, ""), ago].filter(Boolean).join(" · ");
   }
   const shown = branch && branch.ahead > 0 && card.role ? card.role : null; // Paper "Preview: states"
   const pr = shown ? pv.of(team, shown) : undefined;

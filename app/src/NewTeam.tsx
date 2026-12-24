@@ -374,6 +374,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       model: like?.model ?? null, effort: like?.effort ?? null, job: builder?.job ?? "Builds one piece at a time",
       checkout: "branch", parent: lead, brief: builder?.brief ?? "", kind: "builder" }], like ? null : defaults ?? null)[0]]);
     setRemoved(null);
+    setWhy(""); // the sentence was about the team as suggested
+    setChosen("");
     touched();
   };
   const saveDefaults = (d: Partial<TeamDefaults>) => {
@@ -601,7 +603,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     const signins = [...new Set(roles.map((r) => waitFor(r)).flatMap((w) => (w?.kind === "signin" ? [w.agent] : [])))];
     const offlineNow = machine === null && !online;
     const reached = !!today?.reached;
-    const signinOnly = !startCount && signins.length === 1 && later.every((l) => waitFor(roles.find((r) => r.name === l.name)!)?.kind === "signin");
+    const signinOnly = !startCount && signins.length > 0 && later.every((l) => waitFor(roles.find((r) => r.name === l.name)!)?.kind === "signin");
     const linked = unlinked.length ? `Until Antigravity is connected, ${andList(unlinked.map((r) => code(r.name)))} ${unlinked.length === 1 ? "runs" : "run"} without team tools.` : "";
     const rest = [laterLine(later), linked, sizeLine(roles.length, GROUP_FROM)].filter(Boolean).join(" ");
     const lines: ReactNode[] = blocked ? [...spend, `Once the team stops in ${tool}, you can start its ${agentsCount(roles.length)} here.`]
@@ -609,7 +611,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
           `${andList(needNet)} need${needNet.length === 1 ? "s" : ""} the internet. Start turns on again when the connection is back.`]
       : reached ? [<span className="warn">{`Daily limit reached: ${tokens(today!.used)} of ${tokens(today!.limit ?? today!.used)} tokens used today.`}</span>,
           <span>{"Agents can start after midnight, or once you raise the limit. "}{change("Change limit…")}</span>]
-      : signinOnly ? [<span className="warn">{`${kindName(signins[0])} isn’t signed in on this Mac.`}</span>,
+      : signinOnly ? [<span className="warn">{`${andList(signins.map(kindName))} ${signins.length === 1 ? "isn’t" : "aren’t"} signed in on this Mac.`}</span>,
           <span>{"Sign in to start these agents. "}<TextAction onClick={() => setInstalling({ agent: signins[0], start: "signin" })}>Sign in</TextAction></span>]
       : [...spend, rest && withCode(rest)];
     const startOn = !blocked && !offlineNow && !reached && startCount > 0 && !pending && !changing;
@@ -658,7 +660,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     const notes = Object.fromEntries(roles.map((r, i) => [r.name, noteOf(r, i)]));
     body = (
       <SetupPage stage={stage} position={imported ? "Bring your team over" : onBack ? "4 of 4 · Team" : undefined}
-        onBack={() => setPage("task")} onCancel={cancel} footer={footer}>
+        onBack={() => { setStartError(""); setPage("task"); }} onCancel={cancel} footer={footer}>
         <div className={`team-body${roles.length >= GROUP_FROM && !report ? " fit" : ""}`}>
           <div className={`team-main${report ? " changed" : ""}`}>
             <div className="team-head">

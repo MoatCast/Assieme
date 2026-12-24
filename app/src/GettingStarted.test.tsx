@@ -97,3 +97,13 @@ test("a step used is ticked once, after the ones before it; the first team ticks
   await tickStep("board");
   expect(b.setSetting).not.toHaveBeenCalled();
 });
+
+test("opened in a short window, it folds again when the window becomes short anew", async () => {
+  const { rerender } = render(<GettingStarted folded open={{}} />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Getting started 2 of 7" }));
+  rerender(<GettingStarted folded={false} open={{}} />);
+  expect(screen.getByRole("region", { name: "Getting started" })).toBeInTheDocument();
+  rerender(<GettingStarted folded open={{}} />);
+  expect(screen.getByRole("button", { name: "Getting started 2 of 7" })).toBeInTheDocument();
+});

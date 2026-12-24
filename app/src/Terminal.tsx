@@ -264,7 +264,12 @@ export default function Terminal({ session, address, typing: startTyping = false
   }, [session, address, live, own]);
 
   return (
-    <div className="terminal" ref={outer} tabIndex={-1}>
+    <div className="terminal" ref={outer} tabIndex={-1} onMouseDown={(e) => {
+      // a press on the edge is meant for the terminal, not for the frame around it
+      if (!xterm.current || (e.target as Element).closest("button, input, .xterm, .terminal-elsewhere, .terminal-note")) return;
+      e.preventDefault();
+      xterm.current.focus();
+    }}>
       <div className="terminal-bar">
         {live && !typing && !finished && (
           <button type="button" onClick={() => setTyping(true)}>

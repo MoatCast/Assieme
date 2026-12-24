@@ -54,6 +54,10 @@ test("thinking effort looks like chips and stays in the menu's arrow keys", () =
   screen.getByRole("menuitemradio", { name: "High" }).focus();
   fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
   expect(max).toHaveFocus();
+  fireEvent.keyDown(max, { key: "ArrowLeft" }); // they stand side by side
+  expect(screen.getByRole("menuitemradio", { name: "High" })).toHaveFocus();
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+  expect(max).toHaveFocus();
 });
 
 test("all four menus are 312 wide", () => {

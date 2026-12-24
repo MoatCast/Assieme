@@ -14,7 +14,7 @@
 .terminals .pane-head { display: flex; align-items: center; gap: var(--spacing-1_5); padding: var(--spacing-2_5) var(--spacing-3); cursor: pointer;
   font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-xs); }
 :where(.terminals) button { font: inherit; }
-.terminals .pane-name { padding: 0; border: 0; background: none; cursor: pointer; font: 500 var(--text-sm)/var(--leading-body) var(--font-code); color: var(--color-text); }
+.terminals .pane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: 0; background: none; cursor: pointer; font: 500 var(--text-sm)/var(--leading-body) var(--font-code); color: var(--color-text); }
 .terminals .pane-head .dot { width: 8px; height: 8px; flex-shrink: 0; background: var(--color-needs-you); }
 .terminals .pane-state { flex: 1; min-width: 0; margin-left: var(--spacing-1_5); color: var(--color-text-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .terminals .pane-time { color: var(--color-text-mute); white-space: nowrap; }

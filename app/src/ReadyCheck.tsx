@@ -98,7 +98,8 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
             {none && row("agent", "warn", "Coding agent", "None installed. A team needs one, such as Claude Code or Codex.",
               <Key kind="primary" size="sm" onClick={choose}>Choose a coding agent…</Key>)}
             {rows.map((a) => {
-              const other = readyNames.filter((n) => n !== a.name)[0];
+              // Antigravity can't be asked whether it is signed in, so it is no reason to skip another sign-in
+              const other = readyNames.filter((n) => n !== a.name && n !== kindName("antigravity"))[0];
               const detail = ready(a.id) ? "Installed and signed in"
                 : other ? `Installed, not signed in. Optional: ${other} is enough to start.`
                 : "Installed, sign-in needed";
@@ -114,7 +115,8 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
         {toolsError && <p className="ready-error" role="alert">{toolsError}</p>}
       </SetupPage>
       {sheet?.kind === "choose" && (
-        <ChooseAgent initial={sheet.initial} onClose={() => setSheet(null)}
+        <ChooseAgent initial={sheet.initial} onClose={() => setSheet(null)} signin={(k) => installed(k) && !ready(k)}
+          onSignIn={(agent) => setSheet({ kind: "flow", agent, start: "signin" })}
           onInstall={(agent) => setSheet({ kind: "flow", agent, start: "install", confirmed: true })} />
       )}
       {sheet?.kind === "flow" && (

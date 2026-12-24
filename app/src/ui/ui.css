@@ -57,6 +57,8 @@
 .ui-sheet-title { flex: 1; min-width: 0; margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
 .ui-sheet-body { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .ui-sheet-body p { margin: 0; }
+/* Names, branches and commands, wherever they stand. */
+:where(code) { font-family: var(--font-code); }
 .stop-all { display: flex; flex-direction: column; gap: var(--spacing-3); }
 .ui-sheet-body .error { margin-top: var(--spacing-2); color: var(--color-needs-you-text); }
 .ui-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--spacing-3); padding-top: var(--spacing-1); }
@@ -70,6 +72,7 @@
   border-bottom: 1px solid var(--color-border); }
 .ui-side-head > div:not(.ui-side-icon) { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
 .ui-side-head h2 { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
+.ui-side-head h2 .mono { font-family: var(--font-code); }
 .ui-side-head p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .ui-side-body { display: flex; flex-direction: column; gap: var(--spacing-5); flex: 1; min-height: 0; overflow: auto; padding: var(--spacing-5); }
 .ui-side-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--spacing-3); padding: var(--spacing-4) var(--spacing-5);

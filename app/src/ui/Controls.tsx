@@ -71,5 +71,6 @@ export function IconButton({ icon, on, className = "", type = "button", ...rest 
   );
 }
 
-/** Spread on free-text fields: file names, commands and code words must not be autocorrected by macOS. */
-export const PLAIN_TEXT = { spellCheck: false, autoCorrect: "off", autoCapitalize: "off", autoComplete: "off" } as const;
+/** Spread on free-text fields: file names, commands and code words must not be corrected or completed by macOS, whose
+ *  offer also takes the Return that was meant for the field. */
+export const PLAIN_TEXT = { spellCheck: false, autoCorrect: "off", autoCapitalize: "off", autoComplete: "off", writingsuggestions: "false" } as const;

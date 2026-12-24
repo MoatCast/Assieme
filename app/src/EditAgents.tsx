@@ -144,7 +144,7 @@ export function AgentMenu({ i, p }: { i: number; p: MenuProps }) {
         ))}
         {efforts.length > 0 && <>
           <MenuHeading aside={`Default: ${kindName(r.agent)} chooses`}>Thinking effort</MenuHeading>
-          <div className="effort-chips" role="group" aria-label="Thinking effort">
+          <div className="effort-chips" data-chips role="group" aria-label="Thinking effort">
             <MenuItem checked={!r.effort} onSelect={() => p.onEdit(i, { effort: null })}>Default</MenuItem>
             {efforts.map((e) => <MenuItem key={e} checked={r.effort === e} onSelect={() => p.onEdit(i, { effort: e })}>{EFFORT[e] ?? e}</MenuItem>)}
           </div>

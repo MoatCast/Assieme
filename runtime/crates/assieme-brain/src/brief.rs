@@ -27,7 +27,7 @@ fn rule_count(folder: &Path) -> Option<usize> {
     let file: toml::Table = toml::from_str(&std::fs::read_to_string(folder.join("team.toml")).ok()?).ok()?;
     let chosen =
         file.get("practices").map_or_else(|| Ok(Map::new()), |p| serde_json::from_value(serde_json::to_value(p)?));
-    Some(crate::preset::rules_on(&chosen.ok()?).len())
+    Some(crate::preset::rule_total(&chosen.ok()?))
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -180,8 +180,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let team = "name = \"shop\"\n\n[[role]]\nname = \"dev\"\nagent = \"claude\"\njob = \"builds\"\n";
         std::fs::write(dir.join("team.toml"), team).unwrap();
-        let all = crate::preset::rules_on(&Map::new()).len();
-        assert!(all > 0);
+        let all = crate::preset::rule_total(&Map::new());
+        assert!(all > crate::preset::rules_on(&Map::new()).len(), "the basics count too, as in New team");
         assert_eq!(rule_count(&dir), Some(all));
         std::fs::write(dir.join("team.toml"), format!("{team}\n[practices]\nbrief-file = false\n")).unwrap();
         assert_eq!(rule_count(&dir), Some(all - 1));

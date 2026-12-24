@@ -90,7 +90,7 @@ test("Assieme's row and its notes stand under the map, without lines, at the Sco
   await show({ map: MAP({ panes: roles(6).map((r) => pane(r)), fixes_today: { fixed: 1, checking: 0 }, done: [fixRow("a1", "fixed", "13:02", { day: DAY })] }), timeline: line(6) });
   expect(document.querySelector(".flow-assieme")!.textContent).toContain("1 fixed");
   expect(document.querySelector(".fix-note-item .who")!.textContent).toBe("a1 13:02");
-  expect(document.querySelector(".fix-lines")).toBeNull();
+  expect(document.querySelector(".fix-note-lines")).toBeNull();
   // Paper: the Score of six agents is 280 high, and Flow's notes stand 12 px nearer to it
   expect(screen.getByRole("region", { name: "How work moves through the team" }).style.minHeight).toBe("292px");
 });

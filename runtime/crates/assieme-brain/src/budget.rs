@@ -56,6 +56,9 @@ struct Pause {
 struct Held {
     address: String,
     stopped: bool,
+    /// It was between turns when it was paused: it has no work to carry on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    idle: Option<bool>,
     notes: Vec<Note>,
     /// The day its message to carry on failed: that day the person decides.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -167,7 +170,7 @@ pub fn view(team: &str, used: &BTreeMap<String, i64>, total: i64, now: Timestamp
             json!({"scope": scope, "who": who, "limit": over.then_some(allowed),
                "roles": entry.roles.iter().filter(|(_, x)| x.stopped).map(|(r, _)| r).collect::<Vec<_>>(),
                "title": format!("{who} is paused at today’s limit"),
-               "text": if over { format!("{who} reached its {} limit for today.", words(allowed)) } else { "Carry on?".into() },
+               "text": if over { format!("`{who}` reached its {} limit for today.", words(allowed)) } else { "Carry on?".into() },
                "detail": detail + "Messages to it wait until you decide.",
                "label": if over { format!("Allow {} more", words(step)) } else { "Carry on".into() },
                "keep": if scope == TEAM { "Keep paused" } else { "Keep it paused until midnight" },
@@ -393,6 +396,9 @@ pub fn check(
             {
                 continue; // tried again at the next tick
             }
+            // one restarted while paused looks idle, and may still have been stopped in its work
+            x.idle =
+                Some(p["state"] == crate::panes::IDLE && !crate::util::is_set(&p["busy"]) && x.idle != Some(false));
             x.stopped = true;
         }
     }
@@ -482,6 +488,9 @@ fn carry_on(
             other.notes.extend(x.notes); // its own limit, or the team's, still holds it: its messages wait there
             continue;
         }
+        if x.idle == Some(true) && x.notes.is_empty() {
+            continue; // a message would start a turn, and spend tokens, for no work
+        }
         let mut text = if by == "auto" { NEW_DAY } else { RESUME }.to_string();
         if !x.notes.is_empty() {
             text += "\n\nMessages that arrived while you were paused:\n";
@@ -509,8 +518,10 @@ fn carry_on(
     let _ = save(team, b);
     let who = who(team, scope);
     let detail = failed.join("; ");
+    // as its key says: `add` also covers what was used past the limit
+    let more = step(b.limits.get(scope).copied().unwrap_or(add)).min(add);
     let reason =
-        why.to_string() + &if add > 0 { format!(" Added {} tokens for today.", words(add)) } else { String::new() };
+        why.to_string() + &if add > 0 { format!(" Added {} tokens for today.", words(more)) } else { String::new() };
     live::record(Record {
         action: "budget_resume",
         agent: who,

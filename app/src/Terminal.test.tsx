@@ -514,3 +514,14 @@ test("a read-only terminal that can't be read says so", async () => {
   await flush();
   expect(screen.queryByText("This terminal’s output could not be read.")).toBeNull();
 });
+
+test("a press on the terminal's edge goes to the terminal", async () => {
+  await act(async () => { render(<Terminal session="assieme" address="t1" own />); });
+  const frame = document.querySelector<HTMLElement>(".terminal:not(.xterm)")!;
+  const [term] = xterms.slice(-1);
+  term.focus.mockClear();
+  fireEvent.mouseDown(frame.querySelector(".xterm")!); // xterm's own press
+  expect(term.focus).not.toHaveBeenCalled();
+  fireEvent.mouseDown(frame);
+  expect(term.focus).toHaveBeenCalledTimes(1);
+});

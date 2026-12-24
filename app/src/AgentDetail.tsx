@@ -101,12 +101,12 @@ function InstructionsSheet({ role, project, asker, onDone, onTyped, onClose }: {
   return (
     <Sheet size="md" title={<>Instructions for <code>{role.name}</code></>} onClose={onClose} actions={<>
       <TextAction onClick={onClose}>Cancel</TextAction>
-      <Key kind="primary" onClick={() => (text.trim() ? onDone(text) : setError("Every agent needs a brief."))}>Done</Key>
+      <Key kind="primary" onClick={() => (text.trim() ? onDone(text) : setError("Every agent needs instructions."))}>Done</Key>
     </>}>
       <TextField lines={8} aria-label="Instructions" readOnly={asking} value={text} onChange={setText} error={error || null} />
       <div className="ad-improve">
         <TextAction size="sm" align="start" disabled={asking} onClick={() => void improve()}>
-          {asking ? `Asking ${asker}…` : `Improve this brief with ${asker === "Codex" ? "Codex" : "Claude"}`}
+          {asking ? `Asking ${asker}…` : `Improve these instructions with ${asker === "Codex" ? "Codex" : "Claude"}`}
         </TextAction>
         {before !== null && !asking && <TextAction size="sm" onClick={() => { setText(before); setBefore(null); }}>Undo</TextAction>}
       </div>
@@ -286,13 +286,14 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
       <SidePanel title={<span className="mono">{role}</span>} subtitle={d ? [kindName(d.cli), d.job].filter(Boolean).join(": ") : undefined}
         icon={d && playing ? <Musician instrument={playing} state={d.state} role={role} noDot /> : undefined}
         changed={dirty} onClose={leave}
-        footer={d && !saved ? undefined : <>
+        footer={(d ? !saved : !error) ? undefined : <>
           {error
             ? <p className="ad-note failed" role="alert"><StatusMark state="failed" inLine /> {error}</p>
             : <p className="ad-note">{note}</p>}
           <TextAction size="sm" onClick={leave}>Cancel</TextAction>
-          <Key kind="primary" disabled={saving} onClick={() => void save()}>Save</Key>
+          {d && <Key kind="primary" disabled={saving} onClick={() => void save()}>Save</Key>}
         </>}>
+        {!d && !error && <p className="ad-note" role="status">Loading…</p>}
         {d && (
           <div className="ad">
             {saved && (

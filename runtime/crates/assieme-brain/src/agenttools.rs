@@ -462,7 +462,7 @@ pub fn restart(teams: &Path, rt: &Runtime, team_name: &str, role_name: &str) -> 
         return Err(BrainError::new(format!("{role_name} is starting. Try again once it runs.")));
     };
     for row in mine.iter().filter(|r| r["state"] == "live") {
-        let _ = rt.kill(row["address"].as_str().unwrap_or(""));
+        rt.replace(row);
     }
     let title = json!({"title": format!("Restarted {role_name}")});
     crate::live::record(Record {
@@ -565,7 +565,7 @@ pub fn move_kind(teams: &Path, rt: &Runtime, team_name: &str, from: &str) -> Res
     }
     for name in &names {
         for row in live.iter().filter(|r| r["labels"][team::ROLE] == name.as_str()) {
-            let _ = rt.kill(row["address"].as_str().unwrap_or(""));
+            rt.replace(row);
         }
         let title = json!({"title": format!("Moved {name}'s remaining work to Claude Code")});
         crate::live::record(Record {

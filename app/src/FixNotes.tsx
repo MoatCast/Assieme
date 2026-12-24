@@ -22,10 +22,10 @@ const MARK = { fixed: "done", checking: "checking", stuck: "needs" } as const;
 export function Note({ note, style }: { note: FixNote; style?: CSSProperties }) {
   const ended = result(note);
   return (
-    <li className={`fix-note-item ${note.kind}`} style={style}>
+    <li className={`fix-note-item kind-${note.kind}`} style={style}>
       <span className="who">{note.kind === "fix" ? <code title={note.role}>{note.role}</code> : <b>{note.role}</b>} <time>{note.kind === "watching" ? "Now" : clock(new Date(note.at))}</time></span>
       <span className="why" title={plain(note.text)}>{withCode(note.text)}</span>
-      {ended && <span className={`result ${note.result}`}><StatusMark state={MARK[note.result!]} />{ended}</span>}
+      {ended && <span className={`fix-result ${note.result}`}><StatusMark state={MARK[note.result!]} />{ended}</span>}
     </li>
   );
 }
@@ -58,7 +58,7 @@ export function FixNotes({ notes, more, xs, trackWidth = 0, stacked = false, fix
         </ul>
       )}
       {lines.some(Boolean) && (
-        <svg className="fix-lines" width="100%" height="32" aria-hidden="true">
+        <svg className="fix-note-lines" width="100%" height="32" aria-hidden="true">
           {lines.map((d, i) => d && <path key={notes[i].id} d={d} />)}
         </svg>
       )}

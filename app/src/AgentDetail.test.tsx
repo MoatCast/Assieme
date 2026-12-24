@@ -242,7 +242,7 @@ test("instructions can’t be typed over while Improve runs", async () => {
   await click("Edit…");
   const box = screen.getByRole("textbox", { name: "Instructions" });
   expect(box).not.toHaveAttribute("readonly");
-  await click(/^Improve this brief/);
+  await click(/^Improve these instructions/);
   expect(box).toHaveAttribute("readonly");
 });
 
@@ -290,7 +290,7 @@ test("instructions: Escape closes only their sheet, and empty ones are refused",
   const box = screen.getByRole("textbox", { name: "Instructions" });
   fireEvent.change(box, { target: { value: " " } });
   await click("Done");
-  expect(screen.getByText("Every agent needs a brief.")).toBeInTheDocument();
+  expect(screen.getByText("Every agent needs instructions.")).toBeInTheDocument();
   fireEvent.keyDown(box, { key: "Escape" });
   await flush();
   expect(screen.queryByRole("textbox", { name: "Instructions" })).toBeNull();

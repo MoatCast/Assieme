@@ -404,7 +404,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       {alone ? (
         <div className="panel-head panel-bar" data-tauri-drag-region>
           <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" data-tauri-drag-region />
-          <h2 data-tauri-drag-region>{role}</h2>
+          <h2 data-tauri-drag-region><code>{role}</code></h2>
           <span className="panel-team" data-tauri-drag-region>{team}</span>
           {flag}
           <AgentPanelMenu team={team} role={role} agent={pane.agent} full={false} alone question={pane.state === "asking" ? pane.fix?.text : null} holds={pane.holds}

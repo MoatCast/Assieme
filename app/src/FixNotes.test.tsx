@@ -30,9 +30,9 @@ test("three fixes have a link without a count, and the way to the fixes' setting
 
 test("the result is a mark with its word; a hint has none", () => {
   show([note("a", "13:02"), note("b", "14:22", { result: "checking", until: "14:32" }), note("c", "14:25", { result: "stuck" })]);
-  expect(screen.getAllByRole("listitem").map((x) => x.querySelector(".result")!.textContent)).toEqual(["Fixed", "Checking until 14:32", "Still stuck"]);
+  expect(screen.getAllByRole("listitem").map((x) => x.querySelector(".fix-result")!.textContent)).toEqual(["Fixed", "Checking until 14:32", "Still stuck"]);
   show([note("d", "14:30", { result: null })]);
-  expect(screen.getByText("d").closest("li")!.querySelector(".result")).toBeNull();
+  expect(screen.getByText("d").closest("li")!.querySelector(".fix-result")).toBeNull();
 });
 
 test("a name in a note is code, and the whole text is in its tooltip", () => {
@@ -43,9 +43,9 @@ test("a name in a note is code, and the whole text is in its tooltip", () => {
 
 test("lines lead from the dots to the notes; without places there are none", () => {
   const { container, unmount } = show([note("a", "13:02"), note("b", "13:41")], { xs: [295, null], trackWidth: 556 });
-  expect(container.querySelectorAll("svg.fix-lines path")).toHaveLength(1);
+  expect(container.querySelectorAll("svg.fix-note-lines path")).toHaveLength(1);
   unmount();
-  expect(show([note("a", "13:02")]).container.querySelector("svg.fix-lines")).toBeNull();
+  expect(show([note("a", "13:02")]).container.querySelector("svg.fix-note-lines")).toBeNull();
 });
 
 test("the block keeps its height while a fix is checked and when it ends", () => expect(css).toMatch(/\.fix-notes \{[^}]*height: 109px/));

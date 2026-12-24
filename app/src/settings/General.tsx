@@ -151,7 +151,7 @@ function ReadyCheckRow() {
       </Row>
       {rows && (
         <div className="ready-rows">
-          {rows.map((r) => <CheckRow key={r.id} state={r.state === "ok" ? "done" : r.state === "bad" ? "failed" : "warn"} detail={r.detail || undefined}>{r.text}</CheckRow>)}
+          {rows.map((r) => <CheckRow key={r.id} state={r.state === "ok" ? "done" : r.state === "bad" ? "failed" : r.id === "projects" ? "pending" : "warn"} detail={r.detail || undefined}>{r.text}</CheckRow>)}
         </div>
       )}
       {error && <p className="set-error">{error}</p>}

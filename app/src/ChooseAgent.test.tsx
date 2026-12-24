@@ -62,3 +62,12 @@ test("Install waits for the exact command so it is never run unseen", async () =
   await flush();
   expect(button("Install Claude Code")).toBeDisabled();
 });
+
+test("one that is installed offers its sign-in, not another install", async () => {
+  const signIn = vi.fn();
+  render(<ChooseAgent initial="codex" signin={(k) => k === "codex"} onSignIn={signIn} onInstall={vi.fn()} onClose={vi.fn()} />);
+  await flush();
+  expect(screen.queryByRole("button", { name: "Install Codex" })).toBeNull();
+  fireEvent.click(button("Sign in to Codex"));
+  expect(signIn).toHaveBeenCalledWith("codex");
+});

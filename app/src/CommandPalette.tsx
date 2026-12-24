@@ -2,7 +2,7 @@
 // typed, moved through with ↑↓, opened with Return, closed with Escape.
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Row } from "./listModel";
-import { withCode } from "./ui";
+import { PLAIN_TEXT, withCode } from "./ui";
 import "./CommandPalette.css";
 
 export type PaletteAgent = { row: Row; key: string | null };
@@ -72,7 +72,7 @@ export default function CommandPalette({ agents, actions, answers = [], onAgent,
           </svg>
           <input ref={input} role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-autocomplete="list"
             aria-activedescendant={all.length ? `${id}-${active}` : undefined} aria-label="Search agents and actions"
-            placeholder="Search agents and actions" value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }} spellCheck={false} />
+            placeholder="Search agents and actions" value={query} onChange={(e) => { setQuery(e.target.value); setAt(0); }} {...PLAIN_TEXT} />
           <span className="palette-esc">Esc</span>
         </div>
         <div className="palette-results" role="listbox" id={`${id}-list`} aria-label="Answers, agents and actions">

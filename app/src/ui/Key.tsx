@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ButtonHTMLAttributes } from "react";
+import { withCode } from "./Status";
 import "./ui.css";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement>;
@@ -66,7 +67,7 @@ export function AnswerKeys({ answers, onAnswer, disabled = false, keys = true, a
       {answers.map((a, i) => (
         <Key key={i} kind={i === recommended ? "primary" : "secondary"} className="ui-key-answer" disabled={disabled} onClick={() => onAnswer(i)}
           aria-keyshortcuts={numbered && i < 9 ? String(i + 1) : undefined}>
-          {numbered && <span className="ui-key-number" aria-hidden="true">{i + 1}</span>}{a}
+          {numbered && <span className="ui-key-number" aria-hidden="true">{i + 1}</span>}{withCode(a)}
         </Key>
       ))}
     </span>

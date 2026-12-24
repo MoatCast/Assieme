@@ -294,13 +294,15 @@ fn dirty_copy(k: &Kit) {
 fn restart_resumes_an_agent_whose_copy_has_unsaved_changes() {
     let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
     dirty_copy(&k);
-    let (core, rt) = core(&k, vec![live("builder-2", "t-old", true)], "");
+    let mut old = live("builder-2", "t-old", true);
+    old["parent"] = json!("t-lead");
+    let (core, rt) = core(&k, vec![old], "");
     let tm = load(&k.teams);
     let mut role = tm.roles.iter().find(|r| r.name == "builder-2").unwrap().clone();
     (role.cont, role.keep_changes) = (true, true);
     assert!(worktree::ensure(&tm, &role).is_ok(), "a resuming agent's copy is used as it is");
     assert_eq!(agenttools::restart(&k.teams, &rt, "shop", "builder-2").unwrap()["ok"], true);
-    assert_eq!(core.calls("terminal.kill"), vec![json!({"terminal": "t-old"})]);
+    assert_eq!(core.calls("terminal.kill"), vec![json!({"terminal": "t-old", "caller": "t-lead"})]);
     restarted(&core);
 }
 
@@ -709,7 +711,7 @@ fn a_start_keeps_how_many_agents_and_rules_it_was_about() {
         rows["rows"].as_array().unwrap().iter().find(|r| r["action"] == action).map(|r| r["count"].clone())
     };
     assert_eq!(count("start_copies"), Some(json!(2)), "{rows}");
-    let rules = assieme_brain::preset::rules_on(practices.as_object().unwrap()).len();
+    let rules = assieme_brain::preset::rule_total(practices.as_object().unwrap());
     assert_eq!(count("start_rules"), Some(json!(rules)), "{rows}");
 }
 

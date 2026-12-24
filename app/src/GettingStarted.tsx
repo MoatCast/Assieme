@@ -63,6 +63,7 @@ export default function GettingStarted({ open, folded: tight, team = true, onHel
     });
     return () => { window.removeEventListener(TICKED, ticked); void Promise.resolve(off).then((f) => f?.()); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (tight) setUnfolded(false); }, [tight]); // the window became short: the agents come first
   // the team on screen started: the first step is done
   const asked = useRef(false); // once: a service that doesn't keep it must not be asked again and again
   useEffect(() => {

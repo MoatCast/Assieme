@@ -14,8 +14,9 @@ function moveFocus(e: React.KeyboardEvent, items: HTMLElement[]) {
     e.preventDefault();
     items[(i + items.length) % items.length]?.focus();
   };
-  if (e.key === "ArrowDown") go(at + 1);
-  else if (e.key === "ArrowUp") go(at < 0 ? -1 : at - 1);
+  const chips = !!document.activeElement?.closest("[data-chips]"); // items side by side: Left and Right move too
+  if (e.key === "ArrowDown" || (chips && e.key === "ArrowRight")) go(at + 1);
+  else if (e.key === "ArrowUp" || (chips && e.key === "ArrowLeft")) go(at < 0 ? -1 : at - 1);
   else if (e.key === "Home") go(0);
   else if (e.key === "End") go(-1);
   else return false;

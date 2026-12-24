@@ -459,6 +459,13 @@ impl Menubar {
                         mk(&format!("{role} is not making progress"), &body),
                     ));
                 } else {
+                    // silent, and Assieme's nudge is still to come or being checked
+                    let quiet_s = p["since_s"].as_i64().unwrap_or(0);
+                    if state == panes::STUCK
+                        && nudging.on_it(name, built, p, now - jiff::SignedDuration::from_secs(quiet_s))
+                    {
+                        continue;
+                    }
                     out.push((format!("need|{name}|{role}|{state}|"), mk(&format!("{role} {}", says(state)), text)));
                 }
             }
@@ -706,6 +713,8 @@ impl Menubar {
         stalls
             .iter()
             .filter(|st| st["quiet_seconds"].as_i64().unwrap_or(0) <= live::NOTIFY_MAX_AGE)
+            // a team that waits only for the person's answer: the question has its own notification
+            .filter(|st| st["roots"].as_array().into_iter().flatten().any(|r| r["state"] != status::WAITING_ON_YOU))
             .map(|st| {
                 let mut roots: Vec<&str> =
                     st["roots"].as_array().into_iter().flatten().map(|r| text(r, "agent")).collect();
@@ -1300,6 +1309,9 @@ mod tests {
         assert_eq!(tail["buttons"].as_array().unwrap()[1..], *marks().as_array().unwrap());
         assert!(tail["key"].as_str().is_some_and(|k| k.starts_with("tail|")));
         let stall = json!({"quiet_seconds": 0, "text": "Team stalled.", "roots": [{"agent": "a"}]});
+        let asks = |state: &str| json!({"quiet_seconds": 0, "text": "", "roots": [{"agent": "a", "state": state}]});
+        assert!(Menubar::stalls(&[asks(status::WAITING_ON_YOU)]).is_empty(), "its question notifies already");
+        assert_eq!(Menubar::stalls(&[asks(status::STUCK)]).len(), 1);
         let sent = Menubar::stalls(&[stall]);
         assert_eq!(sent[0].1["buttons"].as_array().unwrap()[1..], *marks().as_array().unwrap());
         assert_eq!(sent[0].1["buttons"][0]["label"], "Open");
@@ -1415,6 +1427,9 @@ mod tests {
             let (bar, working, _home) = bar(&tmp, "working");
             let st = fixes_nudge(mode);
             assert_eq!(poll(&bar, &no_progress(), &st).len(), sent, "{mode}: a nudge still to come");
+            let mut silent = no_progress();
+            silent[0].1["panes"][0]["moving"] = json!(false);
+            assert_eq!(poll(&bar, &silent, &st).len(), 0, "{mode}: the same problem, told once at most");
             tail_row(&tmp, "/logs/solo.jsonl", 10);
             assert_eq!(poll(&bar, &working, &st).len(), sent, "{mode}: the alarm of an agent at work");
         }

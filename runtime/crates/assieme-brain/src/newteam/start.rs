@@ -284,10 +284,10 @@ impl Starter {
                         clear_resume(&team_folder(&teams, &tm.name)?, &r.name)?;
                     }
                 }
-                let rules = preset::rules_on(&tm.practices).len();
-                if rules > 0 && results.iter().any(|s| s.address.is_some()) {
-                    let which = if rules == 1 { "1 team rule".into() } else { format!("the {rules} team rules") };
-                    started(&tm.name, "start_rules", format!("Added {which} to each agent’s instructions"), rules);
+                if results.iter().any(|s| s.address.is_some()) {
+                    let rules = preset::rule_total(&tm.practices);
+                    let what = format!("Added the {rules} team rules to each agent’s instructions");
+                    started(&tm.name, "start_rules", what, rules);
                 }
                 Ok(())
             };

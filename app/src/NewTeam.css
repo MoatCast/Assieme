@@ -153,7 +153,7 @@
   border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 .own-words input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--color-text);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.own-words input::placeholder { color: var(--color-text-mute); }
+.own-words input::placeholder { overflow: hidden; color: var(--color-text-mute); text-overflow: ellipsis; }
 .own-words:focus-within { box-shadow: var(--color-focus) 0 0 0 2px inset; }
 .own-words-hint { flex-shrink: 0; white-space: pre-wrap; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 /* Paper 5c "What changed": a card under the field, a row per change. */
@@ -254,7 +254,7 @@
   .team-body { flex-direction: column; padding-top: var(--spacing-6); }
   .team-main { flex: none; }
   .team-body.fit { min-height: auto; }
-  .fit .agent-groups { max-height: 320px; }
+  .fit .agent-groups { max-height: none; overflow: visible; } /* the page scrolls, not the list inside it */
   .team-side { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: var(--spacing-5); width: auto; align-self: stretch; }
   .team-side-title { grid-column: 1 / -1; }
 }

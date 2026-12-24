@@ -62,20 +62,20 @@ export function AgentPanelMenu({ team, role, agent, full, alone = false, questio
         {!alone && <MenuItem onSelect={() => void agentWindow(team, role).then(() => tickStep("agent_window"), fail)}>Open in its own window</MenuItem>}
         <MenuDivider />
         <MenuItem detail={isFullKind(agent) ? "Stops the current task, then resumes with its memory" : "Stops the current task, then starts a new conversation in the same copy"} onSelect={() => void run(() => agentRestart(team, role), `${role} is restarting.`)}>
-          Restart {role}
+          Restart <code>{role}</code>
         </MenuItem>
-        <MenuItem detail="Its copy and changes stay, ready to review" onSelect={() => setAsking("stop")}>Stop {role}…</MenuItem>
-        <MenuItem detail="Its copy and changes stay" onSelect={() => setAsking("remove")}>Remove {role} from the team…</MenuItem>
+        <MenuItem detail="Its copy and changes stay, ready to review" onSelect={() => setAsking("stop")}>Stop <code>{role}</code>…</MenuItem>
+        <MenuItem detail="Its copy and changes stay" onSelect={() => setAsking("remove")}>Remove <code>{role}</code> from the team…</MenuItem>
       </MoreMenu>
       {asking === "stop" && (
         <Sheet title={<>Stop <code>{role}</code>?</>} onClose={() => setAsking(null)}
-          actions={<><Key disabled={busy} onClick={() => void run(() => agentStop(team, role), stoppedNote(role))}>Stop {role}</Key>
+          actions={<><Key disabled={busy} onClick={() => void run(() => agentStop(team, role), stoppedNote(role))}>Stop <code>{role}</code></Key>
             <Key kind="primary" onClick={() => setAsking(null)}>Keep it running</Key></>}>
           <p>Its copy and changes stay, ready to review.{question && <> Its question stays until you bring <code>{role}</code> back{holds && `, and “${holds}” is not handed out`}.</>} The other agents keep working.</p>
         </Sheet>
       )}
       {asking === "remove" && (
-        <Sheet title={`Remove ${role} from the team?`} onClose={() => setAsking(null)}
+        <Sheet title={<>Remove <code>{role}</code> from the team?</>} onClose={() => setAsking(null)}
           actions={<><Key disabled={busy} onClick={() => void run(() => agentRemove(team, role), `${role} was removed from the team.`)}>Remove</Key>
             <Key kind="primary" onClick={() => setAsking(null)}>Keep it</Key></>}>
           <p>Its copy and changes stay.</p>

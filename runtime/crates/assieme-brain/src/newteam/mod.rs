@@ -320,7 +320,7 @@ pub fn model_options_at(cache: &Path) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|m| model_re.is_match(m["slug"].as_str().unwrap_or("")))
+        .filter(|m| model_re.is_match(m["slug"].as_str().unwrap_or("")) && m["visibility"] != "hide") // as in its own menu
         .map(|m| {
             let levels: Vec<&str> = m["supported_reasoning_levels"].as_array().into_iter().flatten().filter_map(|x| x["effort"].as_str()).collect();
             let efforts: Vec<&str> = all.iter().copied().filter(|e| levels.contains(e)).collect();
@@ -445,7 +445,7 @@ pub fn validate(roles: &[Value]) -> Result<(), NewTeamError> {
         } else if get("parent").is_some_and(|p| !names.contains(&p)) {
             Some(format!("Reports to '{}', which isn't in this team.", get("parent").unwrap_or("")))
         } else if str_of(r, "brief").is_none_or(|b| b.trim().is_empty()) {
-            Some("Every agent needs a brief.".into())
+            Some("Every agent needs instructions.".into())
         } else {
             let owns: Vec<String> =
                 r["owns"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();

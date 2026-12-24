@@ -51,7 +51,7 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
     // other answer (21 Dec)
     assert_eq!((team["add"].as_i64(), team["label"].as_str()), (Some(1200 - 1000 + 1000), Some("Allow 1K more")));
     assert_eq!((&team["keep"], &team["limit"]), (&json!("Keep paused"), &json!(1000)));
-    assert_eq!(team["text"], "t reached its 1K limit for today.");
+    assert_eq!(team["text"], "`t` reached its 1K limit for today.");
     let steps: Vec<i64> = [3_000_000, 10_000_000, 400].map(budget::step).into();
     assert_eq!(steps, [1_000_000, 2_000_000, 400]);
     // only dev is stopped: qa's question is the person's first, and ops couldn't be interrupted (no core)

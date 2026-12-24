@@ -19,8 +19,11 @@ const OTHERS: AgentKind[] = ["gemini", "antigravity", "opencode", "cursor"];
 
 /** Paper 2a "Choose a coding agent": a 560 sheet. Claude Code and Codex are shown; the other four fold into one row.
  *  Choosing a row opens it as a card with how it installs, and nothing installs until the person presses Install. */
-export default function ChooseAgent({ initial = "claude", onInstall, onClose }: {
+export default function ChooseAgent({ initial = "claude", signin, onSignIn, onInstall, onClose }: {
   initial?: AgentKind;
+  /** Installed already: only its sign-in is missing. */
+  signin?: (agent: AgentKind) => boolean;
+  onSignIn?: (agent: AgentKind) => void;
   onInstall: (agent: AgentKind) => void;
   onClose: () => void;
 }) {
@@ -43,13 +46,18 @@ export default function ChooseAgent({ initial = "claude", onInstall, onClose }: 
         {open ? (
           <div className="choose-card">
             {pick}
-            <p>{c.body}</p>
-            <div className="command">
-              <small>The exact command, if you want to check it</small>
-              <pre>{commands?.[k]?.install ?? "…"}</pre>
-            </div>
-            {error && <p className="ready-error" role="alert">{error}</p>}
-            <div className="where"><Key kind="primary" disabled={!commands} onClick={() => onInstall(k)}>Install {name(k)}</Key></div>
+            {signin?.(k) ? <>
+              <p>{name(k)} is installed. It needs its sign-in.</p>
+              <div className="where"><Key kind="primary" onClick={() => onSignIn?.(k)}>Sign in to {name(k)}</Key></div>
+            </> : <>
+              <p>{c.body}</p>
+              <div className="command">
+                <small>The exact command, if you want to check it</small>
+                <pre>{commands?.[k]?.install ?? "…"}</pre>
+              </div>
+              {error && <p className="ready-error" role="alert">{error}</p>}
+              <div className="where"><Key kind="primary" disabled={!commands} onClick={() => onInstall(k)}>Install {name(k)}</Key></div>
+            </>}
           </div>
         ) : pick}
       </div>

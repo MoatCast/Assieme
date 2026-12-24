@@ -77,7 +77,7 @@ test("Assieme's row counts what it fixed and what it checks, with the notes unde
   // Paper's own numbers: 13:02 stands at 295 of 556, and each line starts at its dot
   const dots = [...document.querySelectorAll<HTMLElement>("[data-help]")].map((x) => x.style.left);
   expect(dots).toEqual(["295px", "408px", "527px"]);
-  expect([...document.querySelectorAll(".fix-lines path")].map((x) => x.getAttribute("d")!.split(" ")[0])).toEqual(["M295", "M408", "M527"]);
+  expect([...document.querySelectorAll(".fix-note-lines path")].map((x) => x.getAttribute("d")!.split(" ")[0])).toEqual(["M295", "M408", "M527"]);
 });
 
 test("the times stand above the agents", async () => {
@@ -102,7 +102,7 @@ test("a day without activity still shows its agents, once today's logs are read"
 
 const words = () => [...document.querySelectorAll(".score-row .view-state")].map((x) => x.textContent);
 const setUp = (at: string, agents = 2) => [fixRow("", null, at, { id: "r", day: DAY, agent: null, action: "start_rules", count: 24 }), fixRow("", null, at, { id: "c", day: DAY, agent: null, action: "start_copies", count: agents })];
-const notes = () => [...document.querySelectorAll(".fix-note-item")].map((x) => [x.querySelector(".who")!.textContent, x.querySelector(".why")!.textContent, x.querySelector(".result")?.textContent]);
+const notes = () => [...document.querySelectorAll(".fix-note-item")].map((x) => [x.querySelector(".who")!.textContent, x.querySelector(".why")!.textContent, x.querySelector(".fix-result")?.textContent]);
 const WATCHING = "When an agent makes no progress, repeats a refused command or fills its memory, Assieme fixes it and writes it here";
 
 test("a starting team shows its agents before its logs, with its start and no Now", async () => {
@@ -112,7 +112,7 @@ test("a starting team shows its agents before its logs, with its start and no No
   expect(document.querySelector(".score-axis")!.textContent).toBe("11:20");
   expect(document.querySelector(".score-over .now")).toBeNull();
   expect(notes().map((n) => n[0])).toEqual(["6 agents 11:20", "Watching Now"]);
-  expect([...document.querySelectorAll(".fix-lines path")].map((x) => x.getAttribute("d"))).toEqual(["M8 5V32"]);
+  expect([...document.querySelectorAll(".fix-note-lines path")].map((x) => x.getAttribute("d"))).toEqual(["M8 5V32"]);
 });
 
 test("a new team's notes: its start and what Assieme watches for, until the first fix", async () => {
@@ -121,7 +121,7 @@ test("a new team's notes: its start and what Assieme watches for, until the firs
   const timeline: Timeline = { roles: [{ role: "builder", spans: [busy("14:11", null)], step: 1 }], handovers: [] };
   const { view } = await show({ timeline, now: t("14:31"), watch }, map);
   expect(notes()).toEqual([["2 agents 14:10", "Each got its own copy of the project and the 24 team rules", "Set up"], ["Watching Now", WATCHING, "No problems, checked at 14:31"]]);
-  expect([...document.querySelectorAll(".fix-lines path")].map((x) => x.getAttribute("d"))).toEqual(["M8 5V32", "M555.5 16V32"]);
+  expect([...document.querySelectorAll(".fix-note-lines path")].map((x) => x.getAttribute("d"))).toEqual(["M8 5V32", "M555.5 16V32"]);
   view.unmount();
   const { view: held } = await show({ timeline, now: t("14:31"), watch: { ...watch, quiet: false } }, map);
   expect(notes()[1]).toEqual(["Watching Now", WATCHING, undefined]); // an agent waits or is stuck: no claim
@@ -140,7 +140,7 @@ test("a narrow window has the notes one below the other, the newest first, witho
   width = 418;
   await show({}, { done: [fixRow("builder-1", "checking", "14:22", { day: DAY }), fixRow("reviewer", "fixed", "13:41", { day: DAY })] });
   expect(notes().map((n) => n[0])).toEqual(["builder-1 14:22", "reviewer 13:41"]);
-  expect(document.querySelector(".fix-lines")).toBeNull();
+  expect(document.querySelector(".fix-note-lines")).toBeNull();
   expect(document.querySelectorAll("[data-help]")).toHaveLength(2); // the dots stay
 });
 

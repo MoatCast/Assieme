@@ -207,6 +207,11 @@ pub fn rules_on(chosen: &Map<String, Value>) -> Vec<Value> {
     groups.flat_map(|g| arr(g, "rules")).filter(|r| on(chosen, id_of(r))).cloned().collect()
 }
 
+/// How many rules a team follows: those on, and the basics that are always on. The number New team shows.
+pub fn rule_total(chosen: &Map<String, Value>) -> usize {
+    rules_on(chosen).len() + arr(&DEFAULT_PRACTICES, "basics").count()
+}
+
 pub fn rule_on(chosen: &Map<String, Value>, rule_id: &str) -> bool {
     rules_on(chosen).iter().any(|r| id_of(r) == rule_id)
 }

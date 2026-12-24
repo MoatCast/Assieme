@@ -155,7 +155,7 @@ function useHeld(model: ListModel, team: string | null | undefined) {
 /** "2 in Done: tester and builder-2, 5 to review": the Done section, when the list has scrolled it out of sight. */
 function doneSummary(done: (Row | Group)[]) {
   const rows = done.flatMap((x) => (isGroup(x) ? x.rows : [x]));
-  const names = done.map((x) => (isGroup(x) ? x.name : x.role));
+  const names = rows.map((r) => r.role);
   const toReview = rows.filter((r) => r.review).map((r) => r.role);
   return { count: rows.length, names, toReview };
 }
@@ -198,7 +198,8 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
   }, [shown.done.length]);
 
   useEffect(() => {
-    const on = (e: KeyboardEvent) => setKeys(e.metaKey && e.altKey);
+    // a terminal keeps these keys for its agent
+    const on = (e: KeyboardEvent) => setKeys(e.metaKey && e.altKey && !(e.target instanceof Element && e.target.closest(".terminal")));
     const off = () => setKeys(false);
     window.addEventListener("keydown", on);
     window.addEventListener("keyup", on);

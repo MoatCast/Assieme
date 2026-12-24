@@ -874,7 +874,7 @@ impl Brain {
         live::record(live::Record {
             action: "hint",
             agent: role,
-            reason: "You gave it a hint.",
+            reason: &format!("“{}”", crate::reports::short(crate::ladder::window::scrub_secrets(text).trim())),
             failed: sent.is_err(),
             team: Some(team_name),
             address: Some(address),

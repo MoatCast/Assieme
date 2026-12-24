@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import Musician from "../Musician";
 import { guessSeat, useBand } from "../band";
 import { listTeams, setSetting, setTeamDefaults, stopTeam, type Level, type Settings as Values, type TeamDefaults, type TeamListing } from "../bridge";
-import { agentsCount, errorText } from "../format";
+import { agentsCount, errorText, upperFirst } from "../format";
 import { AGENT_KINDS, kindName } from "../kinds";
 import { Dropdown, Key, Segmented, Sheet, TextField, Toggle } from "../ui";
 import StopTeamSheet from "../StopTeamSheet";
@@ -23,7 +23,7 @@ function teamLine(t: TeamListing) {
 }
 
 const DEFAULT_ROWS = {
-  agent: (d?: TeamDefaults) => d?.agent || d?.model ? `${kindName(d.agent ?? "claude")}${d?.model ? `, ${d.model}` : ""}` : "Claude Code chooses the model",
+  agent: (d?: TeamDefaults) => d?.agent || d?.model ? `${kindName(d.agent ?? "claude")}${d?.model ? `, ${(d.agent ?? "claude") === "claude" ? upperFirst(d.model) : d.model}` : ""}` : "Claude Code chooses the model",
   level: (d?: TeamDefaults) => (d?.level ? LEVEL_WORDS[d.level] : "Safe for agents that edit; Read only for reviewers and planners"),
 };
 const LEVEL_WORDS: Record<Level, string> = { safe: "Safe", "read-only": "Read only", trusted: "Trusted" };
