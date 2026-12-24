@@ -186,6 +186,8 @@ pub struct Brain {
     whole: Mutex<BTreeMap<String, (String, String)>>,
     /// (team, role) -> (its question, why the person's answer to it never arrived): on its card while it still asks that
     unanswered: Mutex<BTreeMap<(String, String), (String, String)>>,
+    /// team -> its agents with changes to review; None until the review list was first asked for
+    to_review: Mutex<Option<BTreeMap<String, usize>>>,
 }
 
 impl Brain {
@@ -208,6 +210,7 @@ impl Brain {
             hinted: Mutex::default(),
             whole: Mutex::default(),
             unanswered: Mutex::default(),
+            to_review: Mutex::default(),
         }
     }
 
@@ -918,6 +921,13 @@ impl Brain {
         )
     }
 
+    /// The review list's latest answer (`Review::waiting`), so `teams` can count without a git command of its own.
+    pub fn note_to_review(&self, rows: &[Value]) {
+        let mut counts = BTreeMap::new();
+        rows.iter().for_each(|r| *counts.entry(text(r, "team").to_string()).or_insert(0) += 1);
+        *lock(&self.to_review) = Some(counts);
+    }
+
     pub fn teams(&self) -> Value {
         // off (the default): no team to find, so the app's regular call reads no logs
         let show = settings::load(None)["show_found_teams"] == true;
@@ -956,6 +966,9 @@ impl Brain {
             t["roles"] =
                 json!(panes.iter().filter(|p| p["state"] != "exited").map(|p| p["role"].clone()).collect::<Vec<_>>());
             t["host"] = Value::Null; // this Mac; a team on another machine carries its machine
+            if let (Some(counts), true) = (lock(&self.to_review).as_ref(), t["kind"] == "assieme") {
+                t["to_review"] = json!(counts.get(text(t, "name")).unwrap_or(&0));
+            }
         }
         json!({"teams": out.into_iter().filter(|t| t["agents"] != 0).collect::<Vec<_>>(), "found_agents": found_agents})
     }
@@ -1828,6 +1841,62 @@ mod saved_team_tests {
         add("Now", "doing", 3000);
         add("Later", "review", 4000);
         assert_eq!((&work()["task"], &work()["doing"]), (&json!("Now"), &json!(true)));
+    }
+
+    #[test]
+    fn the_map_counts_done_review_and_all_tasks() {
+        let _env = lock(&ENV);
+        let (brain, _core, _tmp) = saved(&[("planner", "live")]);
+        tasks::add_once("crew", "Retry backoff for payments", Some("planner")).unwrap();
+        let built = brain.map("crew").unwrap();
+        assert!(built.get("tasks").is_none(), "the team's own card alone counts none: {built}");
+        for (title, status) in [("Backoff", "done"), ("Tests", "review"), ("Metrics", "todo"), ("Docs", "doing")] {
+            let c = tasks::add("crew", title, None, "you", None).unwrap();
+            tasks::r#move("crew", text(&c, "id"), status, None, false, None).unwrap();
+        }
+        let built = brain.map("crew").unwrap();
+        assert_eq!(built["tasks"], json!({"done": 1, "review": 1, "total": 4}), "{built}");
+        assert_eq!((&built["open_tasks"], &built["own_task_open"]), (&json!(4), &json!(true)), "{built}");
+    }
+
+    #[test]
+    fn an_asking_agent_names_the_card_that_waits() {
+        let _env = lock(&ENV);
+        let (brain, _core, _tmp) = saved(&[("planner", "live"), ("builder", "live")]);
+        let holds = || {
+            let built = brain.map("crew").unwrap();
+            let pane = |role: &str| objects(&built, "panes").into_iter().find(|p| p["role"] == role).unwrap();
+            assert!(pane("builder").get("holds").is_none(), "{built}");
+            pane("planner").get("holds").cloned()
+        };
+        let waits = |title: &str, role: Option<&str>, by: &str, status: &str| {
+            let c = tasks::add("crew", title, role, by, None).unwrap();
+            tasks::r#move("crew", text(&c, "id"), status, None, true, None).unwrap();
+        };
+        waits("Add retry metrics", None, "planner", "done");
+        waits("Rename the module", Some("builder"), "planner", "todo");
+        let asks = || crate::reports::save("crew", "planner", "need_decision", "Flag or main?", None, None).unwrap();
+        asks();
+        assert_eq!(holds(), None, "a done card, and another agent's");
+        let title = "Add retry metrics to the dashboard";
+        waits(title, None, "planner", "todo");
+        assert_eq!(holds(), Some(json!(title)));
+        crate::reports::clear("crew", "planner");
+        assert_eq!(holds(), None, "it no longer asks");
+    }
+
+    /// The switcher's dot: how many agents of a running team have changes to review, from the review list's last answer.
+    #[test]
+    fn a_running_team_says_how_many_agents_have_changes_to_review() {
+        let _env = lock(&ENV);
+        let (brain, _core, _tmp) = saved(&[("planner", "live"), ("builder", "live")]);
+        let to_review = || brain.teams()["teams"][0].get("to_review").cloned();
+        assert_eq!(to_review(), None, "not known yet");
+        let row = |team: &str, role: &str| json!({"team": team, "role": role});
+        brain.note_to_review(&[row("crew", "builder"), row("crew", "builder-2"), row("shop", "dev")]);
+        assert_eq!(to_review(), Some(json!(2)));
+        brain.note_to_review(&[row("shop", "dev")]);
+        assert_eq!(to_review(), Some(json!(0)), "reviewed since");
     }
 
     #[test]

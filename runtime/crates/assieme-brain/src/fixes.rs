@@ -475,14 +475,16 @@ pub fn pane_fix(team: &str, role: &str, _now: Timestamp) -> Option<Value> {
     let reason = Reason::of(&x["reason"]);
     let m = &x["measured"];
     let (text, detail) = match reason {
-        Reason::Nudge => (reason.text().to_string(), nudge_detail(m)),
+        Reason::Nudge => (reason.text().to_string(), nudge_detail(role, m)),
         _ => rule_card(reason, role, m),
     };
-    Some(
-        json!({"id": format!("fixpause:{team}/{role}"), "pause": {"at": at.unwrap_or_default(), "of": x["of"], "reason": reason}, "text": text, "reason": reason,
+    let mut card = json!({"id": format!("fixpause:{team}/{role}"), "pause": {"at": at.unwrap_or_default(), "of": x["of"], "reason": reason}, "text": text, "reason": reason,
         "detail": detail, "question": null,
-        "buttons": [{"id": "hint", "label": "Give it a hint", "kind": "reply"}, {"id": "resume", "label": "Resume without a hint", "kind": "action"}]}),
-    )
+        "buttons": [{"id": "hint", "label": "Give it a hint", "kind": "reply"}, {"id": "resume", "label": "Resume without a hint", "kind": "action"}]});
+    if let Some(what) = m["what"].as_str().filter(|w| !w.is_empty() && reason == Reason::Nudge) {
+        card["why"] = json!(what); // what still fails after Assieme's fix; a pause rule tried none
+    }
+    Some(card)
 }
 
 /// A pause rule's card: what it measured, then what Resume and a hint do (Paper "pause card"). Without a measurement,
@@ -528,21 +530,15 @@ fn rule_card(reason: Reason, role: &str, m: &Value) -> (String, String) {
     }
 }
 
-/// The detail under a nudge's pause: what the agent was doing before the fix, and the tokens it used on it.
-fn nudge_detail(m: &Value) -> String {
-    if m.is_object() {
-        let what = m["what"]
-            .as_str()
-            .filter(|w| !w.is_empty())
-            .map_or_else(|| format!("no progress for {} min", m["minutes"]), String::from);
-        let tokens = m["tokens"]
-            .as_i64()
-            .filter(|t| *t != 0)
-            .map(|t| format!(" {} tokens used on it.", crate::budget::words(t)));
-        format!("Before the fix: {what}.{}", tokens.unwrap_or_default())
-    } else {
-        String::new()
-    }
+/// The detail under a nudge's pause: what the agent was doing before the fix, the tokens it used on it, and what Resume
+/// does. The ladder's own nudge measures neither, so it has only the last.
+fn nudge_detail(role: &str, m: &Value) -> String {
+    let what = m["what"].as_str().filter(|w| !w.is_empty()).map(String::from);
+    let what = what.or_else(|| m["minutes"].as_i64().map(|n| format!("no progress for {n} min")));
+    let tokens = m["tokens"].as_i64().filter(|t| *t != 0);
+    let tokens = tokens.map(|t| format!("{} tokens used on it. ", crate::budget::words(t))).unwrap_or_default();
+    let before = what.map(|w| format!("Before the fix: {w}. {tokens}")).unwrap_or_default();
+    format!("{before}Resume lets {role} try again. Assieme keeps watching.")
 }
 
 /// Minute precision, so every poll of one problem agrees.

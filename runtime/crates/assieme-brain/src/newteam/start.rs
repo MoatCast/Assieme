@@ -25,7 +25,7 @@ pub fn one_lead(roles: &[Value]) -> Vec<Value> {
 /// A finished start stays on First run for 10 minutes; one that failed until the person retries or removes it.
 pub(super) const KEEP_DONE_S: f64 = 600.0;
 
-/// A start's progress record, as the snapshot shows it (`done_at` is dropped from it).
+/// A start's progress record, as the snapshot shows it.
 pub(super) fn record(team: &str, project: &str, roles: &[&str]) -> Shared {
     let roles: Vec<Value> = roles.iter().map(|r| json!({"role": r, "state": "starting", "detail": ""})).collect();
     Arc::new(Mutex::new(
@@ -489,13 +489,7 @@ impl Starter {
             let shown = r["roles"].as_array().is_some_and(|a| !a.is_empty()) || !r["error"].is_null();
             r["done"] == false || shown && (now() - r["done_at"].as_f64().unwrap_or(0.0) <= KEEP_DONE_S || failed(&r))
         });
-        st.0.iter()
-            .map(|r| lock(r).clone())
-            .map(|mut r| {
-                r.as_object_mut().map(|m| m.remove("done_at"));
-                r
-            })
-            .collect()
+        st.0.iter().map(|r| lock(r).clone()).collect()
     }
 }
 

@@ -230,7 +230,19 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     ));
     table.extend(teammap::Brain::handlers(brain.clone()));
     let note_reviews = reviews.clone();
-    table.extend(review::Review::handlers(reviews));
+    let counts = brain.clone();
+    table.extend(review::Review::handlers(reviews).into_iter().map(|(name, h)| {
+        if name != "review.waiting" {
+            return (name, h);
+        }
+        let counts = counts.clone();
+        let noted: Handler = Box::new(move |p, c| {
+            let got = h(p, c)?;
+            counts.note_to_review(got.as_array().map_or(&[], Vec::as_slice)); // `teams.list` counts from it
+            Ok(got)
+        });
+        (name, noted)
+    }));
     table.extend(crate::reviewer::sources::handlers(Arc::new(crate::reviewer::sources::Reviewer {
         reviews: note_reviews,
     })));

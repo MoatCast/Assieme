@@ -72,6 +72,7 @@ pub fn defaults() -> Value {
            "groups": {},
            "first_run_done": false,
            "getting_started_done": [], "getting_started_hidden": false,
+           "fixes_notice": true,
            "reviewer": {"source": {"kind": "none"}, "plan_cap": PLAN_CAP},
            "thresholds": {"quiet_minutes": 10, "memory_full": 0.75},
            "ladder": {"nudges": "ladder", "attention": "ladder"},
@@ -121,6 +122,7 @@ fn clean(raw: &Map<String, Value>) -> Value {
     s["first_run_done"] = is_true("first_run_done");
     s["getting_started_done"] = json!(getting_started(raw.get("getting_started_done")));
     s["getting_started_hidden"] = is_true("getting_started_hidden");
+    s["fixes_notice"] = json!(raw.get("fixes_notice") != Some(&Value::Bool(false))); // until the person closes it
     s["run_found"] = dict(raw, "run_found").into_iter().filter(|(_, v)| *v == Value::Bool(true)).collect();
     // Keep Mac awake and Defaults for new teams: only once set, so older files read as before
     if let Some(ms) = int(raw.get("recent_cleared_ms")) {
@@ -288,7 +290,7 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
         "getting_started_done" => {
             sub.is_empty() && value.as_array().is_some_and(|a| a.len() == getting_started(Some(value)).len())
         }
-        "show_commands" | "show_found_teams" | "first_run_done" | "getting_started_hidden" => {
+        "show_commands" | "show_found_teams" | "first_run_done" | "getting_started_hidden" | "fixes_notice" => {
             sub.is_empty() && value.is_boolean()
         }
         "notify_paused_until" => sub.is_empty() && (value.is_null() || value.is_string()),

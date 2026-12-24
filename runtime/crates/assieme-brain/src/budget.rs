@@ -164,13 +164,13 @@ pub fn view(team: &str, used: &BTreeMap<String, i64>, total: i64, now: Timestamp
             } else {
                 format!("{who} was paused at {its} limit, which no longer applies. ")
             };
-            json!({"scope": scope, "who": who,
+            json!({"scope": scope, "who": who, "limit": over.then_some(allowed),
                "roles": entry.roles.iter().filter(|(_, x)| x.stopped).map(|(r, _)| r).collect::<Vec<_>>(),
                "title": format!("{who} is paused at today’s limit"),
                "text": if over { format!("{who} reached its {} limit for today.", words(allowed)) } else { "Carry on?".into() },
                "detail": detail + "Messages to it wait until you decide.",
                "label": if over { format!("Allow {} more", words(step)) } else { "Carry on".into() },
-               "keep": if scope == TEAM { "Keep the team paused until midnight" } else { "Keep it paused until midnight" },
+               "keep": if scope == TEAM { "Keep paused" } else { "Keep it paused until midnight" },
                "add": add,
                "since_s": parse_ts(&json!(entry.at)).map(|at| (now - at).as_secs().max(0))})
         })

@@ -75,6 +75,18 @@ fn fresh() -> (testkit::Temp, std::path::PathBuf) {
     (t, file)
 }
 
+/// The notice about automatic fixes: shown until the person closes it, then never again.
+#[test]
+fn the_fixes_notice_shows_until_it_is_closed() {
+    let (_t, file) = fresh();
+    assert_eq!(settings::load(Some(&file))["fixes_notice"], true);
+    std::fs::write(&file, r#"{"show_commands": true}"#).unwrap();
+    assert_eq!(settings::load(Some(&file))["fixes_notice"], true, "a file from before it");
+    assert_eq!(settings::set_value("fixes_notice", &json!(false), Some(&file)).unwrap()["fixes_notice"], false);
+    assert_eq!(settings::set_value("show_commands", &json!(false), Some(&file)).unwrap()["fixes_notice"], false);
+    assert!(settings::set_value("fixes_notice", &json!("no"), Some(&file)).is_err());
+}
+
 #[test]
 fn missing_file_gives_defaults() {
     let (_t, file) = fresh();

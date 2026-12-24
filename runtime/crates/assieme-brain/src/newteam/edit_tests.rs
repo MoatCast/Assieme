@@ -411,6 +411,7 @@ fn a_missing_project_folder_is_a_cause_and_choosing_it_starts_the_team() {
         ]
     );
     assert_eq!(rec["roles"][0]["detail"], "Waiting for the project folder");
+    assert!(rec["done_at"].as_f64().is_some_and(|t| (now() - t).abs() < 60.0), "a failed start keeps its time: {rec}");
     assert!(failed(&rec), "the row stays until the folder is chosen");
 
     let _ = starter.set_project("shop", project.to_str().unwrap()); // whether the agent starts here doesn't matter

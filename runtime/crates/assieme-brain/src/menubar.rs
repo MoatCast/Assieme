@@ -728,6 +728,7 @@ impl Menubar {
             Some(&st["notify"]),
         );
         let waiting = self.reviews.waiting();
+        self.brain.note_to_review(&waiting);
         let panel = self.panel(&teams, &st, &waiting);
         let events = self.events(&teams, &waiting, &stalls, now, &st, &panel["limits"]);
         json!({"count": panel["count"], "panel": panel, "events": events})
