@@ -1,4 +1,5 @@
 use super::claim::{claimed, verdict};
+use super::edits::*;
 use super::*;
 use crate::testkit::{self, FakeCore, Temp};
 
@@ -1799,4 +1800,334 @@ fn a_claimed_failure_in_a_subfolder_is_checked_on_main() {
     assert_eq!(settled("Added b. test_total already fails on main."), "mismatch");
     assert_eq!(settled("Added b. test_elsewhere already fails on main."), "cannot_tell");
     unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
+// --- the person's own edits (review/edits.rs) ------------------------------------------------------------------------
+
+fn p(w: &World) -> &str {
+    w.project.to_str().unwrap()
+}
+
+fn read(w: &World, file: &str) -> String {
+    std::fs::read_to_string(w.project.join(file)).unwrap_or_default()
+}
+
+fn hide_assieme(w: &World) {
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n").unwrap(); // as worktree::ensure does
+}
+
+/// The person's unsaved edits in README and `config.py`, and their names.
+fn mine(name: &str) -> (World, Vec<String>) {
+    let w = world(name, false);
+    hide_assieme(&w);
+    commit(&w.project, "config.py", "base\n");
+    std::fs::write(w.project.join("README"), "mine\n").unwrap();
+    std::fs::write(w.project.join("config.py"), "mine too\n").unwrap();
+    (w, vec!["README".into(), "config.py".into()])
+}
+
+fn hook(w: &World, name: &str, script: &str) {
+    let path = w.project.join(".git/hooks").join(name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+}
+
+/// Every file's bytes, what is staged, what git says of the folder, and where main is. Not the bytes of `.git/index`:
+/// git may write the same content again.
+type FolderState = (Vec<(PathBuf, Vec<u8>)>, String, String, String);
+
+fn state(w: &World) -> FolderState {
+    let files = folder_bytes(&w.project).into_iter().filter(|(p, _)| !p.ends_with(".git/index")).collect();
+    let status = sh(&w.project, &["status", "--porcelain", "--untracked-files=all"]);
+    (files, sh(&w.project, &["ls-files", "-s"]), status, w.main())
+}
+
+/// `n` numbered lines, each of `changed` replaced.
+fn lines(n: usize, changed: &[(usize, &str)]) -> String {
+    let text = |i: usize| changed.iter().find(|(at, _)| *at == i).map_or(i.to_string(), |(_, t)| t.to_string());
+    (1..=n).map(|i| text(i) + "\n").collect()
+}
+
+/// A world where main and dev both start from 60 numbered lines in `file`.
+fn numbered(name: &str, file: &str) -> World {
+    let w = world(name, false);
+    hide_assieme(&w);
+    commit(&w.project, file, &lines(60, &[]));
+    sh(&w.dev, &["merge", "-q", "main"]);
+    w
+}
+
+const DEVS: [(usize, &str); 8] = [
+    (41, "dev 41"),
+    (42, "dev 42"),
+    (43, "dev 43"),
+    (44, "dev 44"),
+    (45, "dev 45"),
+    (46, "dev 46"),
+    (47, "dev 47"),
+    (48, "dev 48"),
+];
+const MINE: [(usize, &str); 9] = [
+    (41, "my 41"),
+    (42, "my 42"),
+    (43, "my 43"),
+    (44, "my 44"),
+    (45, "my 45"),
+    (46, "my 46"),
+    (47, "my 47"),
+    (48, "my 48"),
+    (55, "my 55"),
+];
+
+/// (world, the person's version of `f` as a commit, dev's).
+fn both_versions(name: &str, mine: Option<String>, devs: &str) -> (World, String, String) {
+    let w = numbered(name, "f");
+    commit(&w.dev, "f", devs);
+    match mine {
+        Some(text) => std::fs::write(w.project.join("f"), text).unwrap(),
+        None => std::fs::remove_file(w.project.join("f")).unwrap(),
+    }
+    let made = snapshot(p(&w), "main", &["f".into()], "mine").unwrap();
+    let theirs = w.tip();
+    (w, made, theirs)
+}
+
+#[test]
+fn the_persons_edits_are_committed_and_other_staged_files_stay_staged() {
+    let (w, files) = mine("commit");
+    std::fs::write(w.project.join("other"), "staged\n").unwrap();
+    sh(&w.project, &["add", "other"]);
+    let old = w.main();
+    let made = commit_edits(p(&w), &files, "Edits to README and config.py", TESTS_TIMEOUT).unwrap();
+    assert_eq!((w.main(), sh(&w.project, &["rev-parse", "main^"])), (made.clone(), old));
+    assert_eq!(sh(&w.project, &["diff", "--name-only", "main^", "main"]), "README\nconfig.py");
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "A  other");
+}
+
+#[test]
+fn a_failed_check_changes_no_file_index_or_branch() {
+    let (w, files) = mine("failed-check");
+    hook(&w, "pre-commit", "echo 'retry.py:3 unused import'; exit 1");
+    let before = state(&w);
+    let e = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap_err();
+    assert!(e.check && e.said.contains("unused import") && e.changed.is_empty(), "{e:?}");
+    assert_eq!(state(&w), before);
+}
+
+#[test]
+fn a_check_that_rewrites_a_file_and_fails_is_named() {
+    let (w, files) = mine("rewrites");
+    hook(&w, "pre-commit", "echo formatted > README; exit 1");
+    let e = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap_err();
+    assert_eq!(e.changed, ["README"]);
+    assert_eq!(read(&w, "README"), "formatted\n", "never overwritten again");
+}
+
+/// The check may also add a file it makes itself; one the person had staged in another version stays staged.
+#[test]
+fn a_check_that_formats_and_adds_leaves_a_clean_folder() {
+    let (w, files) = mine("formats");
+    hook(&w, "pre-commit", "echo formatted > README; git add README");
+    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap();
+    assert_eq!(sh(&w.project, &["show", "main:README"]), "formatted");
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
+
+    commit(&w.project, "made", "old\n");
+    commit(&w.project, "staged", "old\n");
+    std::fs::write(w.project.join("staged"), "the person's\n").unwrap();
+    sh(&w.project, &["add", "staged"]);
+    std::fs::write(w.project.join("README"), "mine again\n").unwrap();
+    hook(&w, "pre-commit", "echo built > made; git add made; echo built > staged; git add staged");
+    commit_edits(p(&w), &["README".into()], "m", TESTS_TIMEOUT).unwrap();
+    assert_eq!(sh(&w.project, &["status", "--porcelain", "--", "README", "made"]), "");
+    assert_eq!(sh(&w.project, &["show", ":staged"]), "the person's", "what they staged is still there");
+}
+
+#[test]
+fn a_staged_version_that_differs_is_named() {
+    let (w, _) = mine("two");
+    sh(&w.project, &["checkout", "-q", "--", "."]);
+    for f in ["both", "g", "staged", "edited"] {
+        commit(&w.project, f, "one\n");
+    }
+    let write = |f: &str, text: &str| std::fs::write(w.project.join(f), text).unwrap();
+    for f in ["both", "staged", "n"] {
+        write(f, "two\n");
+        sh(&w.project, &["add", f]);
+    }
+    write("both", "three\n");
+    write("edited", "two\n");
+    std::fs::remove_file(w.project.join("n")).unwrap();
+    sh(&w.project, &["rm", "-q", "--cached", "g"]);
+    let all: Vec<String> = ["both", "edited", "g", "n", "staged"].map(String::from).into();
+    assert_eq!(two_versions(p(&w), &all).unwrap(), ["both", "g", "n"]);
+    assert_eq!(two_versions(p(&w), &all[1..2]).unwrap(), Vec::<String>::new(), "only of the files asked about");
+}
+
+#[test]
+fn a_commit_stopped_at_the_limit_leaves_no_lock() {
+    let (w, files) = mine("limit");
+    hook(&w, "pre-commit", "sleep 5");
+    let before = state(&w);
+    let e = commit_edits(p(&w), &files, "m", Duration::from_secs(1)).unwrap_err();
+    assert!(e.said.contains("took longer"), "{e:?}");
+    assert_eq!(state(&w), before);
+    let left = std::fs::read_dir(w.project.join(".git")).unwrap().flatten().map(|e| e.path());
+    assert_eq!(left.filter(|p| p.extension().is_some_and(|x| x == "lock")).count(), 0);
+    sh(&w.project, &["add", "README"]);
+}
+
+/// A git command of the person's own holds the index: its lock is theirs.
+#[test]
+fn a_lock_of_another_git_command_is_left_alone() {
+    let (w, files) = mine("lock");
+    let lock = w.project.join(".git/index.lock");
+    std::fs::write(&lock, "").unwrap();
+    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap_err();
+    assert!(lock.exists());
+}
+
+#[test]
+fn a_commit_without_a_git_identity_is_made_by_assieme() {
+    let _env = lock(&testkit::ENV);
+    // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+    unsafe {
+        std::env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+    }
+    let (w, files) = mine("nobody");
+    for key in ["user.name", "user.email"] {
+        sh(&w.project, &["config", "--unset", key]);
+    }
+    let made = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT);
+    let kept = snapshot(p(&w), "main", &files, "kept");
+    let by = sh(&w.project, &["log", "-1", "--format=%an", "main"]);
+    unsafe {
+        std::env::remove_var("GIT_CONFIG_GLOBAL");
+        std::env::remove_var("GIT_CONFIG_NOSYSTEM");
+    }
+    assert!(made.is_ok() && kept.is_ok(), "{made:?} {kept:?}");
+    assert_eq!(by, "Assieme");
+}
+
+#[test]
+fn a_file_with_an_accent_in_its_name_clashes_by_name() {
+    let w = numbered("accent", "é.txt");
+    commit(&w.dev, "é.txt", &lines(60, &[(3, "dev")]));
+    std::fs::write(w.project.join("é.txt"), lines(60, &[(3, "mine")])).unwrap();
+    let mine = snapshot(p(&w), "main", &["é.txt".into()], "mine").unwrap();
+    let want = [Clash { file: "é.txt".into(), lines: vec![(3, 3)] }];
+    assert_eq!(clashes(p(&w), &mine, &w.tip()).unwrap(), want);
+}
+
+#[test]
+fn a_commit_made_before_a_slow_post_commit_hook_is_stopped_counts() {
+    let (w, files) = mine("slow-post");
+    hook(&w, "post-commit", "sleep 5");
+    let old = w.main();
+    let made = commit_edits(p(&w), &files, "m", Duration::from_secs(1)).unwrap();
+    assert_eq!((w.main(), sh(&w.project, &["rev-parse", "main^"])), (made, old));
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_renamed_a_deleted_and_an_untracked_file_are_committed() {
+    let (w, _) = mine("moves");
+    sh(&w.project, &["checkout", "-q", "--", "."]);
+    commit(&w.project, "gone", "g\n");
+    sh(&w.project, &["mv", "config.py", "settings.py"]);
+    std::fs::remove_file(w.project.join("gone")).unwrap();
+    std::fs::write(w.project.join("new *.py"), "new\n").unwrap();
+    let files = folder_edits(p(&w), &["new *.py".into()]).unwrap();
+    assert_eq!(files, ["config.py", "gone", "new *.py", "settings.py"], "a renamed file under both its names");
+    hook(&w, "pre-commit", "exit 1");
+    let before = state(&w);
+    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap_err();
+    assert_eq!(state(&w), before);
+    assert!(before.2.contains("?? \"new *.py\""), "{}", before.2);
+    std::fs::remove_file(w.project.join(".git/hooks/pre-commit")).unwrap();
+    commit_edits(p(&w), &files, "m", TESTS_TIMEOUT).unwrap();
+    assert_eq!(sh(&w.project, &["status", "--porcelain"]), "");
+    assert_eq!(sh(&w.project, &["ls-tree", "--name-only", "main"]), "README\nnew *.py\nsettings.py");
+}
+
+/// Assieme opened from Finder has a short PATH. The check runs as in the person's terminal: with the tools their login
+/// shell finds, and with patterns that still match.
+#[test]
+fn a_check_finds_tools_on_the_login_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let _env = lock(&testkit::ENV);
+    let (w, files) = mine("login");
+    let bin = w._tmp.0.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let program = |name: &str, text: String| {
+        std::fs::write(bin.join(name), text).unwrap();
+        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    program("only-here", "#!/bin/sh\nexit 0\n".into());
+    program("shell", format!("#!/bin/sh\necho __assieme_path__={}\n", bin.display()));
+    let was = std::env::var_os("SHELL");
+    // SAFETY: every test that sets a variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("SHELL", bin.join("shell")) };
+    hook(&w, "pre-commit", "only-here && git diff --cached --name-only -- '*.py' | grep -q config.py");
+    let made = commit_edits(p(&w), &files, "m", TESTS_TIMEOUT);
+    let path = crate::setup::person_path();
+    unsafe {
+        match was {
+            Some(s) => std::env::set_var("SHELL", s),
+            None => std::env::remove_var("SHELL"),
+        }
+    }
+    assert!(made.is_ok(), "{made:?}");
+    assert!(path.ends_with(&format!(":{}", bin.display())), "{path}");
+}
+
+#[test]
+fn clashes_name_the_lines_of_the_persons_version() {
+    let above = lines(60, &DEVS).replacen("5\n", "above\nabove\n5\n", 1);
+    let (w, mine, theirs) = both_versions("lines", Some(lines(60, &MINE)), &above);
+    assert_eq!(clashes(p(&w), &mine, &theirs).unwrap(), [Clash { file: "f".into(), lines: vec![(41, 48)] }]);
+    // the person's own setting for how git writes a conflict changes no number
+    sh(&w.project, &["config", "merge.conflictStyle", "diff3"]);
+    assert_eq!(clashes(p(&w), &mine, &theirs).unwrap()[0].lines, [(41, 48)]);
+    // one side deletes the file, the other edits it: a clash without lines
+    let (w, mine, theirs) = both_versions("gone", None, &lines(60, &DEVS));
+    assert_eq!(clashes(p(&w), &mine, &theirs).unwrap(), [Clash { file: "f".into(), lines: vec![] }]);
+    // the person deleted the lines the agent changed: there is no line of theirs to name
+    let cut = (1..=60).filter(|i| !(41..=48).contains(i)).map(|i| format!("{i}\n")).collect();
+    let (w, mine, theirs) = both_versions("cut", Some(cut), &lines(60, &DEVS));
+    assert_eq!(clashes(p(&w), &mine, &theirs).unwrap(), [Clash { file: "f".into(), lines: vec![] }]);
+    // other lines of the same file are no clash
+    let (w, mine, theirs) = both_versions("apart", Some(lines(60, &[(3, "mine")])), &lines(60, &DEVS));
+    assert_eq!(clashes(p(&w), &mine, &theirs).unwrap(), []);
+}
+
+#[test]
+fn a_snapshot_changes_no_file_index_or_branch_and_is_kept() {
+    let (w, files) = mine("snap");
+    sh(&w.project, &["add", "README"]);
+    let before = state(&w);
+    let made = snapshot(p(&w), "main", &files, "kept").unwrap();
+    keep(p(&w), &w.team, "dev", &made).unwrap();
+    assert_eq!(state(&w), before);
+    assert_eq!(sh(&w.project, &["show", &format!("{made}:config.py")]), "mine too");
+    assert_eq!(sh(&w.project, &["for-each-ref", "--format=%(objectname)", "refs/assieme/edits/snap/dev/"]), made);
+}
+
+/// git overwrites an ignored file without a word, also one that stands where a merge writes a folder, or in a folder
+/// where it writes a file.
+#[test]
+fn ignored_files_a_merge_would_write_over_are_edits() {
+    let (w, _) = mine("ignored");
+    sh(&w.project, &["checkout", "-q", "--", "."]);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\nbuild\ndist\nREADME\n").unwrap();
+    std::fs::write(w.project.join(".env"), "KEY=mine\n").unwrap();
+    std::fs::write(w.project.join("build"), "a file\n").unwrap();
+    std::fs::create_dir(w.project.join("dist")).unwrap();
+    std::fs::write(w.project.join("dist/a"), "a\n").unwrap();
+    let edits = |f: &[&str]| folder_edits(p(&w), &f.iter().map(|f| f.to_string()).collect::<Vec<_>>()).unwrap();
+    assert_eq!(edits(&[".env", "build/x", "dist", "README"]), [".env", "build", "dist/a"]);
+    assert_eq!(edits(&["Readme"]), Vec::<String>::new(), "another spelling of a tracked file on a Mac's disk");
+    assert_eq!(edits(&[]), Vec::<String>::new());
 }

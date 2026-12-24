@@ -1,0 +1,220 @@
+//! The person's own edits: kept without touching a file, compared with an agent's version line by line, and committed.
+use super::*;
+use std::collections::HashSet;
+use std::ffi::OsStr;
+
+/// A file both sides changed, and the lines of the person's version that differ; no lines for a binary or deleted file.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub(super) struct Clash {
+    pub(super) file: String,
+    pub(super) lines: Vec<(u32, u32)>,
+}
+
+/// Why the person's edits were not committed: git's or the check's words, and the listed files the check changed.
+#[derive(Debug)]
+pub(super) struct NotCommitted {
+    pub(super) said: String,
+    pub(super) check: bool,
+    pub(super) changed: Vec<String>,
+}
+
+/// `GitResult::code` of a git stopped at its limit.
+const STOPPED: i32 = -2;
+
+/// git as in the person's terminal: with their login shell's PATH, which hooks and filters look their programs up in,
+/// and with input. Never in a container agent's copy, whose own settings and hooks must not run here.
+fn run(checkout: &str, args: &[&str], env: &[(&str, &OsStr)], input: Vec<u8>, limit: Duration) -> GitResult {
+    let said = |code, err| GitResult { code, out: String::new(), err };
+    if worktree::is_clone(checkout) {
+        return said(-1, "This copy belongs to a container.".into());
+    }
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(checkout).args(args).env("PATH", setup::person_path()).envs(env.iter().copied());
+    match setup::run(cmd, Some(input), git_limit(limit)) {
+        Ok(Some(o)) => GitResult {
+            code: o.status.code().unwrap_or(-1),
+            out: String::from_utf8_lossy(&o.stdout).into_owned(),
+            err: String::from_utf8_lossy(&o.stderr).into_owned(),
+        },
+        Ok(None) => {
+            said(STOPPED, format!("git took longer than {} seconds and was stopped.", git_limit(limit).as_secs()))
+        }
+        Err(e) => said(-1, e.to_string()),
+    }
+}
+
+fn names(out: &str) -> impl Iterator<Item = &str> {
+    out.split('\0').filter(|f| !f.is_empty())
+}
+
+/// `files` as input for `--pathspec-from-file=- --pathspec-file-nul`. Not `git --literal-pathspecs`: hooks inherit it,
+/// and their own patterns, such as `*.py`, would match no file.
+fn literal(files: &[String]) -> Vec<u8> {
+    files.iter().map(|f| format!(":(literal){f}\0")).collect::<String>().into_bytes()
+}
+
+/// The files with a staged version that differs from the file itself; one of the two would be lost.
+pub(super) fn two_versions(checkout: &str, files: &[String]) -> Result<Vec<String>, String> {
+    let r = git(checkout, &["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no"]);
+    if !r.ok() {
+        return Err(r.err.trim().to_string());
+    }
+    let (mut both, mut removed) = (BTreeSet::new(), vec![]);
+    for (xy, file) in names(&r.out).filter_map(|e| e.split_at_checked(3)) {
+        match xy {
+            "D  " => removed.push(file.to_string()),
+            _ if !xy[..2].contains(' ') => drop(both.insert(file.to_string())),
+            _ => {}
+        }
+    }
+    // staged as deleted, while the file is still there
+    let there = untracked(checkout, &removed).ok_or("git could not list the files.")?;
+    both.extend(there.into_iter().filter(|f| removed.contains(f)));
+    both.retain(|f| files.contains(f));
+    Ok(both.into_iter().collect())
+}
+
+/// `parent` with `files` as they are in `checkout`, as a commit no branch has. No file, index or branch changes, and no
+/// hook runs.
+pub(super) fn snapshot(checkout: &str, parent: &str, files: &[String], message: &str) -> Result<String, String> {
+    let (_dir, index) = index_copy(checkout).map_err(|e| e.to_string())?;
+    let step = |args: &[&str], input: Vec<u8>| {
+        let r = run(checkout, args, &[("GIT_INDEX_FILE", index.as_os_str())], input, REVIEW_GIT_TIMEOUT);
+        if r.ok() { Ok(r.out.trim().to_string()) } else { Err(r.err.trim().to_string()) }
+    };
+    step(&["read-tree", parent], vec![])?;
+    step(&["update-index", "--add", "--remove", "--replace", "-z", "--stdin"], files.join("\0").into_bytes())?;
+    let tree = step(&["write-tree"], vec![])?;
+    step(&[identity(checkout), &["commit-tree", &tree, "-p", parent, "-m", message]].concat(), vec![])
+}
+
+/// Keep a commit no branch has under a name of its own, so git never cleans it up. Never pruned.
+pub(super) fn keep(project: &str, team: &str, role: &str, commit: &str) -> Result<(), String> {
+    let name = format!("refs/assieme/edits/{team}/{role}/{}", uuid::Uuid::new_v4().simple());
+    let r = git(project, &["update-ref", &name, commit]);
+    if r.ok() { Ok(()) } else { Err(r.err.trim().to_string()) }
+}
+
+/// The files the commits `mine` and `theirs` can't be merged in, with the lines as `mine` counts them.
+pub(super) fn clashes(project: &str, mine: &str, theirs: &str) -> Result<Vec<Clash>, String> {
+    let plain = "merge.conflictStyle=merge"; // `clash_lines` reads its markers
+    let args = ["-c", plain, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", mine, theirs];
+    let r = git(project, &args);
+    match r.code {
+        0 => return Ok(vec![]),
+        1 => {}
+        _ => return Err(r.err.trim().to_string()),
+    }
+    let mut listed = names(&r.out);
+    let tree = listed.next().unwrap_or_default();
+    let clash = |f: &str| {
+        let (from, to) = (format!("{mine}:{f}"), format!("{tree}:{f}"));
+        // fails when a side has no such file, which has no lines to name either
+        let d = git(project, &["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", &from, &to]);
+        Clash { file: f.to_string(), lines: if d.ok() { clash_lines(&d.out) } else { vec![] } }
+    };
+    Ok(listed.map(clash).collect())
+}
+
+/// The lines between `<<<<<<<` and `=======` as the old side of `diff` numbers them: the diff adds the markers around
+/// lines both sides have. A range without lines, of lines the person deleted, is left out.
+fn clash_lines(diff: &str) -> Vec<(u32, u32)> {
+    let (mut out, mut before, mut start) = (vec![], 0, None);
+    for line in diff.lines() {
+        if let Some(old) = line.strip_prefix("@@ -").and_then(|l| l.split(' ').next()) {
+            let (at, n) = old.split_once(',').unwrap_or((old, "1"));
+            let (at, n) = (at.parse().unwrap_or(0u32), n.parse().unwrap_or(0u32));
+            before = if n == 0 { at } else { at + n - 1 }; // the last old line above what the hunk adds
+        } else if start.is_none() && line.starts_with("+<<<<<<<") {
+            start = Some(before + 1);
+        } else if line.starts_with("+=======")
+            && let Some(from) = start.take()
+            && from <= before
+        {
+            out.push((from, before));
+        }
+    }
+    out
+}
+
+/// What a file holds, to see whether a check changed it; None when it is gone.
+fn content(path: &Path) -> Option<Vec<u8>> {
+    if let Ok(to) = std::fs::read_link(path) {
+        return Some(to.into_os_string().into_encoded_bytes());
+    }
+    Some(sha1::Sha1::digest(std::fs::read(path).ok()?).to_vec())
+}
+
+/// The locks a stopped `git commit --only` leaves behind, which would fail every later git command.
+fn locks(checkout: &str) -> HashSet<PathBuf> {
+    let dir = git(checkout, &["rev-parse", "--absolute-git-dir"]).out;
+    let is_lock = |name: &str| name == "index.lock" || name.starts_with("next-index-") && name.ends_with(".lock");
+    let entries = std::fs::read_dir(dir.trim()).into_iter().flatten().flatten();
+    entries.filter(|e| e.file_name().to_str().is_some_and(is_lock)).map(|e| e.path()).collect()
+}
+
+/// Commit exactly `files` as they are in `checkout`, on its branch, with the person's own hooks; the new commit. What
+/// else is staged stays staged. When it fails, no file, index or branch has changed, except what a hook itself changed.
+/// Ask `two_versions` first: a staged version that differs from its file is not kept.
+pub(super) fn commit_edits(
+    checkout: &str,
+    files: &[String],
+    message: &str,
+    limit: Duration,
+) -> Result<String, NotCommitted> {
+    let refused = |said: &str| NotCommitted { said: said.trim().to_string(), check: false, changed: vec![] };
+    let git = |args: &[&str]| run(checkout, args, &[], vec![], REVIEW_GIT_TIMEOUT);
+    // without a file, `reset` and `commit` would take every file there is
+    let on = |args: &[&str], files: &[String], limit: Duration| {
+        let from_input = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+        (!files.is_empty()).then(|| run(checkout, &[args, &from_input].concat(), &[], literal(files), limit))
+    };
+    let head = git(&["rev-parse", "--quiet", "--verify", "HEAD"]);
+    let since = match head.code {
+        0 => format!("{}..HEAD", head.out.trim()),
+        1 => "HEAD".to_string(), // the branch has no commit yet
+        _ => return Err(refused(&head.err)),
+    };
+    let staged = git(&["diff", "--cached", "--name-only", "--no-renames", "-z"]);
+    let Some(mut new) = untracked(checkout, files).filter(|_| staged.ok()) else { return Err(refused(&staged.err)) };
+    new.retain(|f| files.contains(f));
+    let was: Vec<_> = files.iter().map(|f| content(&Path::new(checkout).join(f))).collect();
+    let had = locks(checkout);
+    // after any other failure a lock belongs to a git command of the person's own
+    let unlock = |r: &GitResult| {
+        for lock in locks(checkout).difference(&had).filter(|_| r.code == STOPPED) {
+            let _ = std::fs::remove_file(lock);
+        }
+    };
+
+    if let Some(added) = on(&["add", "-N", "-f"], &new, REVIEW_GIT_TIMEOUT).filter(|r| !r.ok()) {
+        unlock(&added);
+        return Err(refused(&added.err));
+    }
+    let commit = [identity(checkout), &["commit", "--only", "--quiet", "-m", message]].concat();
+    let Some(r) = on(&commit, files, limit) else { return Err(refused("There are no edits to commit.")) };
+    unlock(&r);
+
+    // a hook that fails or hangs after the commit was made does not undo it, and may add commits of its own
+    let log = git(&["log", "--reverse", "--first-parent", "--no-show-signature", "--format=%H %s", &since]);
+    let made: Vec<_> = log.out.lines().filter(|_| log.ok()).filter_map(|l| l.split_once(' ')).collect();
+    let subject = message.lines().next().unwrap_or_default();
+    let ours = made.iter().find(|(_, said)| said.contains(subject)).or(made.last().filter(|_| r.ok()));
+    if let Some((commit, _)) = ours {
+        // hooks work on an index of git's own: what they formatted or added is not in the folder's index yet
+        let theirs: HashSet<_> = names(&staged.out).collect();
+        let whole = git(&["diff-tree", "--root", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", commit]);
+        let others = names(&whole.out).filter(|f| !theirs.contains(f)).map(String::from);
+        let reset: Vec<_> = files.iter().cloned().chain(others).collect();
+        on(&["reset", "--quiet"], &reset, REVIEW_GIT_TIMEOUT);
+        return Ok(commit.to_string());
+    }
+
+    on(&["reset", "--quiet"], &new, REVIEW_GIT_TIMEOUT);
+    let same = |(f, was): &(&String, &Option<Vec<u8>>)| content(&Path::new(checkout).join(f)) == **was;
+    let changed = files.iter().zip(&was).filter(|f| !same(f)).map(|(f, _)| f.clone()).collect();
+    let hooks = Path::new(checkout).join(git(&["rev-parse", "--git-path", "hooks"]).out.trim());
+    let check = ["pre-commit", "commit-msg"].iter().any(|h| util::executable(&hooks.join(h)));
+    let said = [r.err.trim(), r.out.trim()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+    Err(NotCommitted { said, check, changed })
+}

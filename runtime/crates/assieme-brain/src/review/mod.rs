@@ -15,6 +15,7 @@ use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 mod claim;
+mod edits;
 mod git;
 mod merge;
 mod tests_run;

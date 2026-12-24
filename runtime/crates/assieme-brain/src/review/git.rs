@@ -119,25 +119,46 @@ pub(crate) fn status(path: &str) -> Option<bool> {
     r.ok().then(|| !r.out.trim().is_empty())
 }
 
-/// The person's uncommitted edits in their checkout, which a merge never touches: every changed tracked file, and an
-/// untracked file the merge would write (`merging`). Assieme's own folder is left out. None when git can't read it.
+/// The person's uncommitted edits in their checkout: every changed tracked file, a renamed one under both its names,
+/// and each untracked file the merge would write over (`merging`), also one git ignores. Assieme's own folder is left
+/// out. None when git can't read it.
 pub(crate) fn folder_edits(checkout: &str, merging: &[String]) -> Option<Vec<String>> {
-    let r = git(checkout, &["-c", "core.quotepath=off", "status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+    let r = git(checkout, &["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no"]);
     if !r.ok() {
         return None;
     }
-    let (mut out, mut entries) = (BTreeSet::new(), r.out.split('\0'));
-    while let Some(e) = entries.next().filter(|e| e.len() > 3) {
-        let (xy, path) = e.split_at(3);
-        if xy.starts_with('R') || xy.starts_with('C') {
-            entries.next(); // the path it was renamed or copied from
-        }
-        let untracked = xy.starts_with("??");
-        if !path.starts_with(".assieme/") && (!untracked || merging.iter().any(|m| m == path)) {
-            out.insert(path.to_string());
-        }
-    }
+    let mut out: BTreeSet<String> = untracked(checkout, merging)?.into_iter().collect();
+    out.extend(r.out.split('\0').filter_map(|e| e.get(3..)).map(String::from));
+    out.retain(|f| !f.starts_with(".assieme/"));
     Some(out.into_iter().collect())
+}
+
+/// The untracked files, ignored ones too, that writing `files` in `checkout` would replace: those files themselves,
+/// what is in a folder of such a name, and a file where one of them needs a folder.
+pub(super) fn untracked(checkout: &str, files: &[String]) -> Option<Vec<String>> {
+    let is_file = |p: &&Path| Path::new(checkout).join(p).symlink_metadata().is_ok_and(|m| !m.is_dir());
+    let above = files.iter().flat_map(|f| Path::new(f).ancestors().skip(1).filter(is_file));
+    let specs: BTreeSet<String> = files
+        .iter()
+        .map(String::as_str)
+        .chain(above.filter_map(Path::to_str))
+        .map(|f| format!(":(literal){f}"))
+        .collect();
+    let mut out = vec![];
+    for some in specs.iter().map(String::as_str).collect::<Vec<_>>().chunks(500) {
+        let r = git(checkout, &[&["ls-files", "--others", "-z", "--"], some].concat());
+        if !r.ok() {
+            return None;
+        }
+        out.extend(r.out.split('\0').filter(|f| !f.is_empty()).map(String::from));
+    }
+    Some(out)
+}
+
+/// Who a commit is by when the person set no name for git.
+pub(super) fn identity(project: &str) -> &'static [&'static str] {
+    let known = ["user.name", "user.email"].iter().all(|k| crate::setup::configured(project, k));
+    if known { &[] } else { &["-c", "user.name=Assieme", "-c", "user.email=assieme@localhost"] }
 }
 
 /// The files a merge of `commit` into `base` changes.
@@ -193,10 +214,8 @@ pub(super) fn joined(project: &str, base: &str, branch: &str) -> Option<Joined> 
         // the saved commit's date: asked again, it is the same commit, not one more
         let date = format!("{} +0000", line(&["log", "-1", "--format=%ct", &start])?);
         let env = ["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"].map(|k| (k, std::ffi::OsStr::new(&date)));
-        let who = ["-c", "user.name=Assieme", "-c", "user.email=assieme@localhost"];
-        let known = ["user.name", "user.email"].iter().all(|k| crate::setup::configured(project, k));
         let said = "Take in the files saved before starting a team";
-        let args = [if known { &[] } else { &who[..] }, &["commit-tree", &tree, "-p", &now, "-p", &start, "-m", said]];
+        let args = [identity(project), &["commit-tree", &tree, "-p", &now, "-p", &start, "-m", said]];
         let made = worktree::within(project, &args.concat(), &env, git_limit(REVIEW_GIT_TIMEOUT)).ok()?;
         made.status.success().then(|| String::from_utf8_lossy(&made.stdout).trim().to_string())?
     };
@@ -206,7 +225,7 @@ pub(super) fn joined(project: &str, base: &str, branch: &str) -> Option<Joined> 
 }
 
 /// A copy of the index of the checkout at `path`, to try a change on.
-fn index_copy(path: &str) -> std::io::Result<(tempfile::TempDir, PathBuf)> {
+pub(super) fn index_copy(path: &str) -> std::io::Result<(tempfile::TempDir, PathBuf)> {
     let dir = tempfile::tempdir()?;
     let index = dir.path().join("index");
     let at = git(path, &["rev-parse", "--git-path", "index"]).out;
