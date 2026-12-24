@@ -41,10 +41,10 @@ const arrows = (pick: string) => (e: React.KeyboardEvent<HTMLElement>) => {
 };
 
 /** Bring your team over (Paper 3), then what each part becomes (6 for workspaces, 6b for a herdr team), then Team and
- *  start filled in. Nothing is started, and the other tool's files stay as they are. `position`: the first-run label.
+ *  start filled in. Nothing is started, and the other tool's files stay as they are.
  *  `script`: a launch script already chosen on the task page. */
-export default function BringOver({ onClose, onImported, position, script: chosen }: {
-  onClose: () => void; onImported: (draft: TeamDraft) => void; position?: string; script?: string | null;
+export default function BringOver({ onClose, onImported, script: chosen }: {
+  onClose: () => void; onImported: (draft: TeamDraft) => void; script?: string | null;
 }) {
   const [found, setFound] = useState<BringOverFound | null>(null);
   const [picking, setPicking] = useState<Picking | null>(null);
@@ -112,13 +112,13 @@ export default function BringOver({ onClose, onImported, position, script: chose
   const best = projects.reduce<BringOverProject | null>((a, p) => (used(p) > (a ? used(a) : 0) ? p : a), null);
   useEffect(() => { if (!picking && !herdr) ivory.current?.querySelector<HTMLElement>(".ui-key-primary")?.focus(); }, [best?.id, picking, herdr]);
 
-  if (picking) return <Workspaces p={picking} busy={busy} error={error} position={position} onChange={setPicking} onBack={() => setPicking(null)} onCancel={onClose}
+  if (picking) return <Workspaces p={picking} busy={busy} error={error} onChange={setPicking} onBack={() => setPicking(null)} onCancel={onClose}
     onContinue={() => run("bring", async () => {
       const ticked = picking.w.rows.map((r) => r.name).filter((n) => picking.ticked.includes(n)); // the page's order
       const draft = await bringOverImport(picking.id, ticked);
       if (shown.current === picking.w) onImported({ ...draft, allow_scripts: picking.allow }); // else Back or Cancel was pressed meanwhile
     })} />;
-  if (herdr) return <Herdr h={herdr} busy={busy} error={error} position={position} onChange={setHerdr} onBack={() => setHerdr(null)} onCancel={onClose}
+  if (herdr) return <Herdr h={herdr} busy={busy} error={error} onChange={setHerdr} onBack={() => setHerdr(null)} onCancel={onClose}
     onCheck={() => run("check", async () => {
       const still = (await herdrFind()).teams.some((t) => t.running && (t.label === herdr.draft.running || t.label === herdr.draft.label));
       // as it is now: agents may have been unticked, or Back pressed, since the check began
@@ -129,7 +129,7 @@ export default function BringOver({ onClose, onImported, position, script: chose
   const notices = [...(found?.problems ?? []), ...(found?.unreadable ?? []).map((r) => `Couldn’t read ${r}.`)];
   const link = (label: string, onClick: () => void) => <button type="button" className="inline-action" disabled={!!busy} onClick={onClick}>{label}</button>;
   return (
-    <SetupPage stage={<SetupStage scene={{ at: "bring", found: [] }} />} position={position} onBack={onClose} onCancel={onClose}
+    <SetupPage stage={<SetupStage scene={{ at: "bring", found: [] }} />} position="Bring your team over" onBack={onClose} onCancel={onClose}
       footer={<>
         <span className="setup-foot-note"><span>{link("Choose a project folder", folder)} or {link("a launch script", () => void script())} if yours isn’t listed</span></span>
         <Key onClick={onClose}>Start a new team instead</Key>
@@ -201,8 +201,8 @@ function Script({ s, on, onChange }: { s: BringOverWorkspaces["scripts"][number]
 }
 
 /** What it becomes (Paper 6): each workspace kept becomes an agent; the tool's scripts, each its own choice. */
-function Workspaces({ p, busy, error, position, onChange, onBack, onCancel, onContinue }: {
-  p: Picking; busy: string; error: string; position?: string; onChange: (p: Picking) => void; onBack: () => void; onCancel: () => void; onContinue: () => void;
+function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: {
+  p: Picking; busy: string; error: string; onChange: (p: Picking) => void; onBack: () => void; onCancel: () => void; onContinue: () => void;
 }) {
   const { w } = p;
   const n = p.ticked.length;
@@ -211,7 +211,7 @@ function Workspaces({ p, busy, error, position, onChange, onBack, onCancel, onCo
   const allow = (which: ScriptKind) => onChange({ ...p, allow: p.allow.includes(which) ? p.allow.filter((x) => x !== which) : [...p.allow, which] });
   const file = w.tool === "Conductor" ? "conductor.json" : w.tool;
   return (
-    <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n }} />} position={position} onBack={onBack} onCancel={onCancel}
+    <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n }} />} position="Bring your team over" onBack={onBack} onCancel={onCancel}
       footer={<>
         <span className="setup-foot-note">{`Agents start from the Team and start page. ${w.tool}’s files stay as they are. You can undo the import from Activity.`}</span>
         <Key kind="primary" disabled={!n || !!busy} onClick={onContinue}>{busy === "bring" ? "Bringing over…" : "Continue to Team and start"}</Key>
@@ -261,8 +261,8 @@ const runsAs = (r: RoleDraft) => [kindName(r.agent), r.model && upperFirst(r.mod
 
 /** What it becomes from herdr (Paper 6b): the lead first, the others kept together or chosen one by one, then those
  *  that can't come. A team still running there can be checked again; Continue stays on. */
-function Herdr({ h, busy, error, position, onChange, onBack, onCancel, onCheck, onContinue }: {
-  h: FromHerdr; busy: string; error: string; position?: string; onChange: (h: FromHerdr) => void; onBack: () => void; onCancel: () => void; onCheck: () => void; onContinue: () => void;
+function Herdr({ h, busy, error, onChange, onBack, onCancel, onCheck, onContinue }: {
+  h: FromHerdr; busy: string; error: string; onChange: (h: FromHerdr) => void; onBack: () => void; onCancel: () => void; onCheck: () => void; onContinue: () => void;
 }) {
   const { draft: d } = h;
   const [lead, ...rest] = d.roles;
@@ -296,7 +296,7 @@ function Herdr({ h, busy, error, position, onChange, onBack, onCancel, onCheck, 
     </label>
   );
   return (
-    <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n, waiting: d.running ? kinds : [] }} />} position={position} onBack={onBack} onCancel={onCancel}
+    <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n, waiting: d.running ? kinds : [] }} />} position="Bring your team over" onBack={onBack} onCancel={onCancel}
       footer={<>
         <span className="setup-foot-note">Agents start from the Team and start page. herdr’s files stay as they are. You can undo the import from Activity.</span>
         <Key kind="primary" disabled={!n} onClick={onContinue}>Continue to Team and start</Key>

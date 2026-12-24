@@ -98,6 +98,22 @@ test("a first team gets the first-team heading and starters, and no Skip line, e
   expect(screen.getByLabelText("Task")).toHaveValue("Add missing tests");
 });
 
+test("the first pages say where they are; an import and a later team carry no number", async () => {
+  await open({ onBack: vi.fn() });
+  screen.getByText("3 of 4 · Task");
+  await toTeam();
+  screen.getByText("4 of 4 · Team");
+  cleanup();
+  localStorage.clear(); // no kept draft to continue
+  await open({ onBack: vi.fn(), draft: { id: "d1", project: "/p", task: "", practices: {}, why: "", roles: PRESETS[0].roles, from: "herdr" } });
+  screen.getByText("Bring your team over");
+  cleanup();
+  localStorage.clear();
+  await open();
+  await toTeam();
+  expect(document.querySelector(".setup-position")).toBeNull();
+});
+
 test("a folder with unsaved files blocks Continue until it is saved or skipped", async () => {
   b.checkProject.mockResolvedValue({ ok: true, uncommitted: 3 });
   await open();

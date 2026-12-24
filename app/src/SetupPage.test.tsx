@@ -6,8 +6,8 @@ import setupCss from "./Setup.css?raw";
 
 test("the bar shows Back, the position label and Cancel; a page without a position shows none", () => {
   const onBack = vi.fn(), onCancel = vi.fn();
-  const { rerender } = render(<SetupPage position="2 of 3 · This Mac" onBack={onBack} onCancel={onCancel}>body</SetupPage>);
-  expect(screen.getByText("2 of 3 · This Mac")).toHaveClass("setup-position");
+  const { rerender } = render(<SetupPage position="2 of 4 · This Mac" onBack={onBack} onCancel={onCancel}>body</SetupPage>);
+  expect(screen.getByText("2 of 4 · This Mac")).toHaveClass("setup-position");
   fireEvent.click(screen.getByRole("button", { name: "‹ Back" }));
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(onBack).toHaveBeenCalled();

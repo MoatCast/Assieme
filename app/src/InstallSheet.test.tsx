@@ -239,6 +239,20 @@ test("the status poll also ends a sign-in, for a machine or an older service", a
   expect(close).toHaveBeenCalledTimes(1);
 });
 
+test("a sign-in that stopped offers another coding agent and Not now", async () => {
+  for (const state of ["cancelled", "timed_out", "failed"] as const) {
+    const choose = vi.fn();
+    await open("signin", status(true, false), vi.fn(), { onChoose: choose });
+    b.signinOutcome.mockResolvedValue(outcome(state));
+    await tick(1000);
+    button("Not now");
+    fireEvent.click(button("Choose another coding agent"));
+    await flush();
+    expect(choose).toHaveBeenCalledTimes(1);
+    cleanup();
+  }
+});
+
 test("sign-in cancelled says so and Try again opens a new terminal", async () => {
   await open("signin", status(true, false));
   b.signinOutcome.mockResolvedValue(outcome("cancelled"));

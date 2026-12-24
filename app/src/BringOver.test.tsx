@@ -99,7 +99,7 @@ test("Back while the workspaces are being brought over stays where Back went", a
   fireEvent.click(screen.getByRole("button", { name: "Continue to Team and start" }));
   fireEvent.click(screen.getByRole("button", { name: /Back/ }));
   await act(async () => done(DRAFT));
-  screen.getByText("Bring your team over");
+  screen.getByRole("heading", { name: "Bring your team over" });
   expect(onImported).not.toHaveBeenCalled();
 });
 

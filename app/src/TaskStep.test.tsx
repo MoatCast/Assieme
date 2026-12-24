@@ -97,8 +97,8 @@ test("Skip sits beside Continue: on with a project and no words, and starts with
   expect(c.onSkip).toHaveBeenCalled();
   screen.getByText("Skip starts the team without a task. Agents start and wait for one.");
   cleanup();
-  show({ first: true, position: "3 of 3 · First team" });
-  screen.getByText("3 of 3 · First team");
+  show({ first: true, position: "3 of 4 · Task" });
+  screen.getByText("3 of 4 · Task");
   screen.getByRole("button", { name: "Skip" });
   expect(screen.queryByText(/Skip starts the team without a task/)).toBeNull();
 });

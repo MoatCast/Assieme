@@ -466,10 +466,10 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   enter.current = null;
   if (offline) body = <SetupPage onCancel={onClose}><div className="setup-body"><Offline afterMs={0} /></div></SetupPage>;
   else if (page === "bring") body = (
-    <BringOver script={script} position={onBack ? "3 of 3 · Bring your team over" : undefined} onClose={() => setPage("task")} onImported={(d) => apply(d)} />
+    <BringOver script={script} onClose={() => setPage("task")} onImported={(d) => apply(d)} />
   );
   else if (page === "task") body = (
-    <TaskStep first={!last} position={onBack ? "3 of 3 · First team" : undefined} task={task} onTask={(t) => { setTask(t); touched(); }} project={project} stage={stage}
+    <TaskStep first={!last} position={onBack ? "3 of 4 · Task" : undefined} task={task} onTask={(t) => { setTask(t); touched(); }} project={project} stage={stage}
       canContinue={!!project && (folderMovesOn(check) || (!!check?.ok && !!check.uncommitted && !check.running_team && without))}
       chips={<ProjectStep machines={machines} machine={machine} project={project} recent={machine ? [] : recent}
         onMachine={(m) => {
@@ -583,7 +583,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     };
     const lead = roles.find((r) => !r.parent)?.name ?? roles[0]?.name;
     body = (
-      <SetupPage stage={stage} position={onBack ? (imported ? "3 of 3 · Bring your team over" : "3 of 3 · First team") : undefined}
+      <SetupPage stage={stage} position={imported ? "Bring your team over" : onBack ? "4 of 4 · Team" : undefined}
         onBack={() => setPage("task")} onCancel={cancel} footer={footer}>
         <div className="team-body">
           {blocked ? (

@@ -18,7 +18,7 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
   chips: ReactNode; // the machine and project chips (ProjectStep)
   folder: FolderNoteProps | null; // a folder state to show under the field
   canContinue: boolean; project: string; stage: ReactNode;
-  position?: string; // "3 of 3 · First team" in the first-run pages
+  position?: string; // "3 of 4 · Task" in the first-run pages
   onContinue: () => void; onSkip: () => void; onBack?: () => void; onCancel: () => void;
 }) {
   const [cards, setCards] = useState<string[] | null>(null);

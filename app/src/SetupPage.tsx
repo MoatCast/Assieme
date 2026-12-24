@@ -4,12 +4,12 @@ import StageSlot, { type StageProps } from "./StageSlot";
 import "./Setup.css";
 
 /** The page every Setup page shares (Paper "Setup flow"): the 52 px bar with Back at the left, the position label
- *  ("2 of 3 · This Mac") in the middle and Cancel at the right, the stage behind, the body, and a footer with the keys.
+ *  ("2 of 4 · This Mac") in the middle and Cancel at the right, the stage behind, the body, and a footer with the keys.
  *  `stage` is either what the slot draws (Welcome, Ready check) or a drawn stage (the pages after Ready check).
  *  `inert` while a sheet is open over it. */
 export default function SetupPage({ stage, position, onBack, onCancel, footer, children, className = "", inert = false, bodyClass, refocus }: {
   stage?: StageProps | ReactNode;
-  /** "N of 3 · Name"; none on the pages Paper leaves it off. */
+  /** "N of 4 · Name"; none on the pages Paper leaves it off. */
   position?: string;
   onBack?: () => void;
   onCancel?: () => void;
