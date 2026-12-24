@@ -133,3 +133,21 @@ export function keptWhen(at: number | undefined, now = Date.now()): string {
 
 /** Which kinds of agent are installed and signed in on a machine. */
 export type Clis = Partial<Record<import("./bridge").AgentKind, boolean>>;
+
+/** An agent taken out of the draft: where it stood, and the agents that reported to it. */
+export type Removed = { role: RoleDraft; at: number; children: string[] };
+/** Without agent `i`. The agents below it move up to its own parent, as the brain does for a saved team: Start refuses
+ *  an agent that reports to one the team doesn't have. */
+export function removeRole(roles: RoleDraft[], i: number): { roles: RoleDraft[]; removed: Removed } {
+  const role = roles[i];
+  const below = (r: RoleDraft) => r.parent === role.name;
+  return {
+    roles: roles.filter((_, j) => j !== i).map((r) => (below(r) ? { ...r, parent: role.parent } : r)),
+    removed: { role, at: i, children: roles.filter(below).map((r) => r.name) },
+  };
+}
+/** The agent back in its place; the agents below it report to it again, unless the person gave them another parent since. */
+export function restoreRole(roles: RoleDraft[], { role, at, children }: Removed): RoleDraft[] {
+  const back = roles.map((r) => (children.includes(r.name) && r.parent === role.parent ? { ...r, parent: role.name } : r));
+  return [...back.slice(0, at), role, ...back.slice(at)];
+}

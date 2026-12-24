@@ -968,3 +968,150 @@ test("Undo after own words also brings back a brief that was improved while the 
   await flush();
   expect(b.startTeam.mock.calls[0][0].roles[0].brief).toBe("Improved.");
 });
+
+// Remove from team (Paper 5b, 5i)
+const CREW = [r("planner", { kind: "planner", checkout: "read-only" }), r("builder", { kind: "builder", parent: "planner" }),
+  r("tester", { kind: "tester", parent: "builder" })];
+const crew = (roles = CREW) => b.teamPresets.mockResolvedValue({ presets: [{ id: "full", label: "Full", roles }], practices: PRACTICES, last: null, models: MODELS,
+  kinds: KINDS, permissions: TABLE, recent: ["/Users/me/shop"] });
+const removeAgent = (name: string) => { fireEvent.click(button(`More for ${name}`)); fireEvent.click(button("Remove from team")); };
+const sent = () => b.startTeam.mock.lastCall![0];
+const removedLine = () => screen.queryByText(/^You removed/)?.textContent;
+
+test("Remove from team takes the agent out of what Start sends, and the agents below it report to its parent", async () => {
+  crew();
+  await open();
+  await toTeam();
+  screen.getByText(/^Why this team/);
+  removeAgent("builder");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(removedLine()).toBe("You removed builder");
+  expect(screen.queryByText(/^Why this team/)).toBeNull();
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(sent().roles.map((x: RoleDraft) => [x.name, x.parent])).toEqual([["planner", null], ["tester", "planner"]]);
+  expect(JSON.stringify(sent().roles.map((x: RoleDraft) => [x.name, x.parent]))).not.toContain("builder");
+});
+
+test("Undo puts the agent back in its place with its reports, and keeps what changed since", async () => {
+  crew();
+  await open();
+  await toTeam();
+  removeAgent("builder");
+  fireEvent.click(button(/^Permissions for tester/));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Trusted/ }));
+  fireEvent.click(button("Undo"));
+  expect(removedLine()).toBeUndefined();
+  screen.getByText(/^Why this team/);
+  fireEvent.click(button("Start 3 agents"));
+  await flush();
+  expect(sent().roles.map((x: RoleDraft) => [x.name, x.parent, x.level])).toEqual([["planner", null, "read-only"], ["builder", "planner", "safe"], ["tester", "builder", "trusted"]]);
+});
+
+const BROUGHT = { id: "d1", project: "/p", task: "Fix login", practices: {}, why: "", from: "bringover" as const, tool: "Conductor", label: "shop",
+  scripts: {}, allow_scripts: [], notes: [], cards: [{ title: "Rate limit", status: "doing", role: "builder" }, { title: "Tests", status: "todo", role: "tester" }] };
+
+test("a brought-over card of a removed agent belongs to nobody, and is its again after Undo", async () => {
+  await open({ draft: { ...BROUGHT, roles: CREW } });
+  removeAgent("builder");
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(sent().cards.map((c: { role: string | null }) => c.role)).toEqual([null, "tester"]);
+  fireEvent.click(button("Undo"));
+  fireEvent.click(button("Start 3 agents"));
+  await flush();
+  expect(sent().cards.map((c: { role: string | null }) => c.role)).toEqual(["builder", "tester"]);
+});
+
+test("a brought-over card follows its agent's new name, and goes to nobody when own words remove the agent", async () => {
+  await open({ draft: { ...BROUGHT, roles: CREW } });
+  fireEvent.click(button(/^Role of tester/));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Reviewer/ }));
+  fireEvent.click(button("Start 3 agents"));
+  await flush();
+  expect(sent().cards.map((c: { role: string | null }) => c.role)).toEqual(["builder", "reviewer"]);
+  b.draftEdit.mockResolvedValue({ roles: [CREW[0]], why: "", questions: [] });
+  say("only the planner");
+  await flush();
+  fireEvent.click(button("Start 1 agent"));
+  await flush();
+  expect(sent().cards.map((c: { role: string | null }) => c.role)).toEqual([null, null]);
+});
+
+test("the last agent can't be removed", async () => {
+  crew([r("builder", { kind: "builder" }), r("tester", { kind: "tester" })]);
+  await open();
+  await toTeam();
+  removeAgent("tester");
+  fireEvent.click(button("More for builder"));
+  expect(screen.queryByRole("button", { name: "Remove from team" })).toBeNull();
+});
+
+test("a new agent or a new name ends the Undo, which could bring back a name in use", async () => {
+  crew();
+  await open();
+  await toTeam();
+  removeAgent("builder");
+  fireEvent.click(button("Add an agent"));
+  expect(removedLine()).toBeUndefined();
+  removeAgent("builder");
+  expect(removedLine()).toBe("You removed builder");
+  fireEvent.click(button(/^Role of tester/));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Builder/ }));
+  expect(removedLine()).toBeUndefined();
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  const names = sent().roles.map((x: RoleDraft) => x.name);
+  expect(new Set(names).size).toBe(names.length);
+});
+
+test("a change in own words ends the Undo once it lands, and keeps it when it fails", async () => {
+  crew();
+  await open();
+  await toTeam();
+  removeAgent("tester");
+  b.draftEdit.mockRejectedValueOnce(new Error("Claude Code gave no answer."));
+  say("add a reviewer");
+  await flush();
+  expect(removedLine()).toBe("You removed tester");
+  const change = later<{ roles: RoleDraft[]; why: string; questions: [] }>();
+  b.draftEdit.mockReturnValueOnce(change.promise);
+  say("add a tester");
+  expect(button("Undo")).toBeDisabled(); // the answer would replace what Undo puts back
+  await change.answer({ roles: CREW, why: "", questions: [] });
+  expect(removedLine()).toBeUndefined();
+});
+
+test("a brief improved for an agent removed meanwhile reaches no other agent", async () => {
+  const brief = later<{ brief: string }>();
+  b.improveBrief.mockReturnValue(brief.promise);
+  crew();
+  await open();
+  await toTeam();
+  fireEvent.click(button("More for builder"));
+  fireEvent.click(button("Improve with Claude Code"));
+  fireEvent.click(button("Remove from team"));
+  await brief.answer({ brief: "For the builder." });
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(sent().roles.map((x: RoleDraft) => x.brief)).toEqual(["You are planner.", "You are tester."]);
+});
+
+test("after an agent is removed from the last team, another project still gets none of its briefs", async () => {
+  const last = { id: "shop", label: "Same as last time", project: "/Users/me/shop", at: new Date().toISOString(), task: "Fix login",
+    roles: [r("builder", { kind: "builder", brief: "Fix login in auth.py." }), r("reviewer", { kind: "reviewer", checkout: "read-only" })] };
+  b.teamPresets.mockResolvedValue({ presets: PRESETS, practices: PRACTICES, last, models: MODELS, kinds: KINDS, permissions: TABLE, recent: ["/Users/me/shop"] });
+  await open();
+  await toTeam("Fix login");
+  removeAgent("reviewer");
+  b.pickFolder.mockResolvedValue("/Users/me/other");
+  fireEvent.click(button("Edit task"));
+  fireEvent.click(screen.getByRole("button", { name: /shop/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Choose a folder/ }));
+  await flush(); await flush();
+  fireEvent.click(button("Continue"));
+  fireEvent.click(button("Start 1 agent"));
+  await flush();
+  expect(sent().project).toBe("/Users/me/other");
+  expect(sent().roles[0].brief).toBe(KINDS.builder.brief);
+});

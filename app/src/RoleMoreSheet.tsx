@@ -10,11 +10,13 @@ import { errorText } from "./format";
 
 /** More › for one agent (Paper 5b): its coding agent, tools, job, instructions, files, who it reports to and where it runs. Changes apply
  *  as they are made, to this agent on this team only. */
-export default function RoleMoreSheet({ role, roles, ownJob, musician, project, onEdit, onBrief, onClose, onToolPicker, ...menus }: {
+export default function RoleMoreSheet({ role, roles, ownJob, musician, project, onEdit, onBrief, onClose, onToolPicker, onRemove, ...menus }: {
   role: RoleDraft; roles: RoleDraft[]; musician: Instrument; project: string;
   /** Its job is not one a role or preset comes with. */
   ownJob: boolean;
   onEdit: (c: Partial<RoleDraft>) => void; onBrief: () => void; onClose: () => void; onToolPicker: () => void;
+  /** Left out for the team's last agent. */
+  onRemove?: () => void;
 } & Pick<MenuProps, "installed" | "models" | "tools" | "listKey" | "onInstall" | "onDefaults">) {
   const [improving, setImproving] = useState(false);
   const [error, setError] = useState("");
@@ -75,6 +77,7 @@ export default function RoleMoreSheet({ role, roles, ownJob, musician, project, 
           )}
         </dd></div>
       </dl>
+      {onRemove && <div className="more-remove"><TextAction align="start" onClick={onRemove}>Remove from team</TextAction></div>}
     </SidePanel>
   );
 }

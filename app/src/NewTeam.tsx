@@ -18,7 +18,7 @@ import InstallSheet from "./InstallSheet";
 import { AGENT_KINDS, canContain, kindName } from "./kinds";
 import { clearDraft, loadDraft, saveDraft, type Saved } from "./newTeamDraft";
 import { useContainers, useDraftEdit, useNewTeamOptions, useProjectCheck } from "./newTeamHooks";
-import { type Describe, type Later, type TeamChange, folderMovesOn, folderUsable, keptWhen, laterLine, sizeLine, teamSummary, teamTitle, withDefaults } from "./newTeamSteps";
+import { type Describe, type Later, type TeamChange, folderMovesOn, folderUsable, keptWhen, laterLine, removeRole, restoreRole, type Removed, sizeLine, teamSummary, teamTitle, withDefaults } from "./newTeamSteps";
 import Musician from "./Musician";
 import Offline from "./Offline";
 import PermissionsEditor, { defaultLevel } from "./PermissionsEditor";
@@ -104,6 +104,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const [why, setWhy] = useState("");
   const [roleErrors, setRoleErrors] = useState<Record<number, string>>({});
   const [imported, setImported] = useState<Imported | null>(null);
+  // The agent just removed, for Undo: also its brought-over cards and the team's reason. Gone once a name could clash.
+  const [removed, setRemoved] = useState<(Removed & { cards: number[]; why: string; chosen: string }) | null>(null);
   const [practiceOn, setPracticeOn] = useState<Record<string, boolean>>({});
   const [startError, setStartError] = useState("");
   const [startDetail, setStartDetail] = useState("");
@@ -214,7 +216,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     setRoles(fit(d.roles));
     setChosen("");
     setWhy(d.why);
-    edits.reset();
+    newTeam();
     setRoleErrors({});
     setImported(d.from === "herdr" || d.from === "bringover"
       ? { notes: d.notes ?? [], running: d.running, from: d.from, tool: d.tool, label: d.label, scripts: d.scripts,
@@ -244,6 +246,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     setMachine(kept.machine);
     setTask(kept.task);
     setRoles(kept.roles);
+    newTeam();
     setChosen(kept.chosen);
     setPracticeOn(kept.practices);
     setTeamName(kept.name ?? "");
@@ -254,7 +257,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const leaveLast = (p: string) => {
     if (!last || chosen !== last.id || lastIn(last, p)) return;
     const first = presets.find((x) => x.id === "builder-reviewer") ?? presets[0];
-    if (first) { setChosen(first.id); setRoles(fit(first.roles, defaults ?? null)); edits.reset(); }
+    if (first) { setChosen(first.id); setRoles(fit(first.roles, defaults ?? null)); newTeam(); }
   };
   const takeFolder = (p: string) => { touched(); leaveLast(p); void use(p); };
   /** "Choose another folder" under the field: the picker, or the path field of another machine, whose folders this Mac
@@ -263,13 +266,13 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     if (machine) return root.current?.querySelector<HTMLElement>("[aria-label='Project folder']")?.focus();
     void pickFolder().then((p) => { if (p) takeFolder(p); }, (e) => setFolderNote(errorText(e)));
   };
-  /** Same as last time for another task: a brief it brought that nobody changed here can hold the last task's own
+  /** Same as last time for another task or project: a brief it brought that nobody changed here can hold the last task's own
    *  steps, which the screen doesn't show, so that agent starts from its role's brief (row 50). */
   const ownBrief = (r: RoleDraft): RoleDraft => {
     const from = lastIn(last, project);
-    const was = from?.roles.find((x) => x.name === r.name);
+    const was = last?.roles.find((x) => x.name === r.name);
     const standard = r.kind ? kinds[r.kind]?.brief : undefined;
-    const sameTask = task.trim() === (from?.task ?? "").trim();
+    const sameTask = !!from && task.trim() === (from.task ?? "").trim();
     return was && standard && !sameTask && r.brief === was.brief ? { ...r, brief: standard } : r;
   };
   const discardKept = () => { clearDraft(); setKept(null); setAsking(false); };
@@ -319,6 +322,41 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       if (at < 0 || (change.brief !== undefined && now[at].brief !== was.brief)) return now;
       return now.map((r, j) => (j === at ? { ...r, ...change } : renamed && r.parent === old ? { ...r, parent: change.name! } : r));
     });
+    if (renamed) {
+      setImported((d) => d && { ...d, cards: d.cards?.map((c) => (c.role === old ? { ...c, role: change.name! } : c)) });
+      setRemoved(null);
+    }
+    setRoleErrors({});
+    touched();
+  };
+  /** Another team on screen: the last change's report and the removed agent's Undo belong to the one before. */
+  const newTeam = () => { edits.reset(); setRemoved(null); };
+  const remove = (i: number) => {
+    const { roles: left, removed: gone } = removeRole(roles, i);
+    edits.reset();
+    setRoles(left);
+    const cards = (imported?.cards ?? []).flatMap((c, j) => (c.role === gone.role.name ? [j] : []));
+    setImported((d) => d && { ...d, cards: d.cards?.map((c, j) => (cards.includes(j) ? { ...c, role: null } : c)) });
+    setRemoved({ ...gone, cards, why, chosen });
+    setWhy("");
+    setChosen("");
+    // Panels and errors are held by the agent's place, which has changed.
+    setMoreOf(null);
+    setBriefOf(null);
+    setRulesOf(null);
+    setToolsOf(null);
+    setRoleErrors({});
+    setStartError("");
+    setDirtyCopy(null);
+    touched();
+  };
+  const putBack = () => {
+    if (!removed) return;
+    setRoles((now) => restoreRole(now, removed));
+    setImported((d) => d && { ...d, cards: d.cards?.map((c, j) => (removed.cards.includes(j) ? { ...c, role: removed.role.name } : c)) });
+    setWhy(removed.why);
+    setChosen(removed.chosen);
+    setRemoved(null);
     setRoleErrors({});
     touched();
   };
@@ -332,6 +370,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     setRoles([...roles, fit([{ name: freeName("builder", roles), agent: like?.agent ?? installed[0]?.[0] ?? "claude",
       model: like?.model ?? null, effort: like?.effort ?? null, job: builder?.job ?? "Builds one piece at a time",
       checkout: "branch", parent: lead, brief: builder?.brief ?? "", kind: "builder" }], like ? null : defaults ?? null)[0]]);
+    setRemoved(null);
     touched();
   };
   const saveDefaults = (d: Partial<TeamDefaults>) => {
@@ -344,7 +383,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     setChosen(p.id);
     setRoles(fit(p.roles, defaults ?? null));
     setWhy("");
-    edits.reset();
+    newTeam();
     setRoleErrors({});
     setPage("team");
     touched();
@@ -352,7 +391,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const suggested = (s: Suggestion) => {
     setRoles(fit(s.roles, defaults ?? null));
     setWhy(s.why);
-    edits.reset();
+    newTeam();
     setImported(null);
     setChosen("");
     setRoleErrors({});
@@ -364,7 +403,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const describe: Describe = { label: (r) => agentLabel(r, models), level: (r) => r.level ?? defaultLevel(r),
     kind: (r) => (r.kind !== undefined ? r.kind : guessKind(r.name)) };
   const edits = useDraftEdit({ team: { roles, why, chosen }, form, installed, fit, defaults, describe, touched,
-    replace: (to) => { setRoles(to.roles); setWhy(to.why); setChosen(to.chosen); } });
+    replace: (to) => { setRoles(to.roles); setWhy(to.why); setChosen(to.chosen); setRemoved(null); } });
   const { words, setWords, changing, changeError, report, changeTeam, editors, editor } = edits;
 
   // Who can't start yet, and why: a coding agent not signed in waits at its sign-in; one that runs in a container
@@ -401,7 +440,9 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       }
       // origin: Activity records the import, with its Undo
       const brought = imported ? {
-        ...(imported.from === "bringover" && { scripts: imported.scripts ?? {}, allow_scripts: imported.allow_scripts ?? [], cards: imported.cards ?? [] }),
+        ...(imported.from === "bringover" && { scripts: imported.scripts ?? {}, allow_scripts: imported.allow_scripts ?? [], 
+          // an own-words change can drop an agent; the brain doesn't check a card's agent, so it would belong to nobody it knows
+          cards: (imported.cards ?? []).map((c) => (roles.some((r) => r.name === c.role) ? c : { ...c, role: null })) }),
         origin: { tool: imported.tool ?? "herdr", label: imported.label ?? base(project) },
       } : {};
       const f = { ...form(), roles: roles.map((r) => ({ ...ownBrief(r), wait_for: waitFor(r) })), ...brought,
@@ -627,7 +668,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
               <div className="team-head">
                 {title}
                 {taskLine}
-                {!report && <p className="team-why">{`${why || WHY[chosen] ? `Why this team: ${lowerFirst(why || WHY[chosen])} ` : ""}Click any setting to change it.`}</p>}
+                {!report && !removed && <p className="team-why">{`${why || WHY[chosen] ? `Why this team: ${lowerFirst(why || WHY[chosen])} ` : ""}Click any setting to change it.`}</p>}
               </div>
               {/* The answer replaces every agent, so none can be changed while it is on its way. */}
               <div inert={changing} style={{ display: "contents" }}>
@@ -649,6 +690,13 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
               </div>
               {changeError && <p ref={intoView} className="row-error" role="alert">{changeError}</p>}
               {report && <ChangeList by={report.by} changes={report.changes} busy={changing} onUndo={edits.undoChange} />}
+              {removed && (
+                <div className="change-list"><div className="change-head">
+                  <b role="status">You removed <code>{removed.role.name}</code></b>
+                  {/* The panel it was removed from is gone: focus goes to the way back. */}
+                  <Key size="xs" autoFocus disabled={changing} onClick={putBack}>Undo</Key>
+                </div></div>
+              )}
               {startError && <div className="row-error" role="alert">{startError} <Details text={startDetail} /></div>}
               {dirtyCopy && (
                 <div className="row-error-keys">
@@ -680,6 +728,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
           ownJob={![...Object.values(kinds), ...presets.flatMap((p) => p.roles)].some((x) => x.job === roles[moreOf].job)}
           installed={have ?? {}} models={models} tools={tools} listKey={listKey} onInstall={(k) => setInstalling({ agent: k, start: "install" })}
           onToolPicker={() => setToolsOf(moreOf)} onDefaults={saveDefaults}
+          onRemove={roles.length > 1 ? () => remove(moreOf) : undefined}
           onEdit={(c) => edit(moreOf, c)} onBrief={() => setBriefOf(moreOf)} onClose={() => setMoreOf(null)} />
       )}
       {briefOf !== null && roles[briefOf] && perms && (

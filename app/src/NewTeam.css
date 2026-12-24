@@ -200,6 +200,7 @@
 .more-actions { display: flex; gap: var(--spacing-3); }
 .more-rows .ui-text-action { min-height: 0; padding: 0; font-size: var(--text-sm); }
 .more-runs { gap: var(--spacing-2_5) !important; }
+.more-remove { padding-top: var(--spacing-2); border-top: 1px solid var(--color-border); }
 .more-applies { margin-right: auto; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
 /* 5a's thinking effort: menu items that look like Chips, so the arrow keys still reach them. */

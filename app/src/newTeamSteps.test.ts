@@ -1,8 +1,28 @@
 import { expect, test } from "vitest";
 import type { RoleDraft } from "./bridge";
-import { editReport, folderMovesOn, keptWhen, laterLine, sizeLine, teamTitle, withDefaults, presetNote, teamSummary } from "./newTeamSteps";
+import { editReport, folderMovesOn, keptWhen, laterLine, sizeLine, teamTitle, withDefaults, presetNote, removeRole, restoreRole, teamSummary } from "./newTeamSteps";
 
 const role = (name: string) => ({ name, agent: "claude", job: "", checkout: "branch", parent: null, brief: "" }) as RoleDraft;
+
+const r = (name: string, parent: string | null = null): RoleDraft => ({ ...role(name), parent });
+const team = [r("planner"), r("builder", "planner"), r("tester", "builder")]; // name, parent
+test("the agents below move up to the removed agent's own parent", () => {
+  const { roles, removed } = removeRole(team, 1);
+  expect(roles.map((x) => [x.name, x.parent])).toEqual([["planner", null], ["tester", "planner"]]);
+  expect(removed).toMatchObject({ at: 1, children: ["tester"] });
+});
+test("removing the lead leaves its agents reporting to you", () =>
+  expect(removeRole(team, 0).roles[0].parent).toBeNull());
+test("Undo restores place and parents, and keeps later edits", () => {
+  const { roles, removed } = removeRole(team, 1);
+  const edited = roles.map((x) => (x.name === "tester" ? { ...x, model: "opus" } : x));
+  expect(restoreRole(edited, removed)).toEqual([team[0], team[1], { ...team[2], model: "opus" }]);
+});
+test("a parent the person changed since stays", () => {
+  const { roles, removed } = removeRole(team, 1);
+  const moved = roles.map((x) => (x.name === "tester" ? { ...x, parent: null } : x));
+  expect(restoreRole(moved, removed)[2].parent).toBeNull();
+});
 
 test("folderMovesOn only for a clean, passing folder", () => {
   expect(folderMovesOn({ ok: true })).toBe(true);
