@@ -396,3 +396,48 @@ test("a model that offers the same thinking effort keeps it", async () => {
   await click("Save");
   expect(b.agentSetRole).toHaveBeenCalledWith("shop", "planner", { model: "sonnet" });
 });
+
+const NOTE = "It has no branch, so its edits couldn’t be reviewed or merged. Add a builder to make changes.";
+const withSheet = async () => {
+  const presets = await b.teamPresets("shop");
+  b.teamPresets.mockResolvedValue({ ...presets, permissions: { levels: ["read-only", "safe", "trusted"].map((id) => (
+    { id, title: id === "read-only" ? "Read only" : id === "safe" ? "Safe" : "Trusted", about: "", allowed: [], blocked: [] })), items: {} } });
+};
+const permissions = async () => {
+  await click(/^Permissions /);
+  return screen.getAllByRole("menuitemradio").map((i) => [i.textContent, i.getAttribute("aria-checked")]);
+};
+
+test.each(["read-only", "safe"])("an agent without a branch, saved as %s, is offered Read only and says why", async (level) => {
+  await withSheet();
+  await open(D({ checkout: "read-only", level }));
+  expect(screen.getByRole("button", { name: /^Permissions / })).toHaveTextContent("Read only");
+  expect(await permissions()).toEqual([["Read only", "true"], ["Your own rules…", "false"]]);
+  screen.getByText("What", { exact: false, selector: ".ui-menu-heading span" });
+  screen.getByText(NOTE);
+  await click("Your own rules…", "menuitemradio");
+  const editor = screen.getByRole("dialog", { name: "What planner may do" });
+  expect(within(editor).getAllByRole("radio").map((r) => r.getAttribute("aria-label"))).toEqual(["Read only, recommended: "]);
+  expect(within(editor).getByRole("radio")).toBeChecked();
+  fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
+  await flush();
+  await click("Cancel"); // saving no rule changed nothing
+  expect(screen.queryByRole("dialog", { name: /^Discard/ })).toBeNull();
+});
+
+test("a builder at Read only keeps all three levels", async () => {
+  await withSheet();
+  await open(D({ checkout: "branch", level: "read-only" }));
+  expect((await permissions()).map(([label]) => label)).toEqual(["Read only", "Safe", "Trusted", "Your own rules…"]);
+  expect(screen.queryByText(NOTE)).toBeNull();
+  await click("Your own rules…", "menuitemradio");
+  const editor = screen.getByRole("dialog", { name: "What planner may do" });
+  expect(within(editor).getAllByRole("radio")).toHaveLength(3);
+  expect(within(editor).getByRole("radio", { name: /recommended/ })).toHaveAccessibleName(/^Safe/);
+});
+
+test("an older brain that sends no checkout keeps today’s menu", async () => {
+  await open(D({ level: "safe" }));
+  expect((await permissions()).map(([label]) => label)).toEqual(["Read only", "Safe", "Trusted", "Your own rules…"]);
+  expect(screen.queryByText(NOTE)).toBeNull();
+});

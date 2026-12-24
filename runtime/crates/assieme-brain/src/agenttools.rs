@@ -344,7 +344,9 @@ pub(crate) fn shown(teams: &Path, team_name: &str, role_name: &str, row: Option<
         .collect();
     out.extend([
         ("project".to_string(), json!(tm.project)),
-        ("owns".to_string(), json!(r.owns)), // read only: set_role doesn't change it
+        // these two are only read: set_role doesn't change them
+        ("checkout".to_string(), json!(r.checkout)),
+        ("owns".to_string(), json!(r.owns)),
         ("pending".to_string(), json!(pending)),
     ]);
     Some(out)

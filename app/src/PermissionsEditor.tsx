@@ -6,6 +6,8 @@ import useModal from "./useModal";
 import "./Editors.css";
 
 export const defaultLevel = (r: Pick<RoleDraft, "checkout">): Level => (r.checkout === "read-only" ? "read-only" : "safe");
+/** Under the menu of an agent whose role has no branch: the brain keeps it from editing whatever its level says. */
+export const NO_BRANCH = "It has no branch, so its edits couldn’t be reviewed or merged. Add a builder to make changes.";
 const same = (a: Rule, b: Rule) => a.decision === b.decision && a.program.join(" ") === b.program.join(" ");
 
 /** Who it may message: the agent it reports to and the agents that report to it. */
@@ -29,14 +31,16 @@ export default function PermissionsEditor({ role, roles, project, table, asker, 
   onSave: (change: { level: Level; rules: Rule[] }) => void;
   onCancel: () => void;
 }) {
-  const [level, setLevel] = useState<Level>(role.level ?? defaultLevel(role));
+  const noBranch = role.checkout === "read-only";
+  const [level, setLevel] = useState<Level>(noBranch ? "read-only" : role.level ?? defaultLevel(role));
+  const levels = noBranch ? table.levels.filter((l) => l.id === "read-only") : table.levels;
   const [rules, setRules] = useState<Rule[]>(role.rules ?? []);
   const [words, setWords] = useState("");
   const [draft, setDraft] = useState<Rule | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState("");
   const { ref, onKeyDown } = useModal(onCancel, []);
-  const info = table.levels.find((l) => l.id === level) ?? table.levels[0];
+  const info = levels.find((l) => l.id === level) ?? levels[0];
   const recommended = defaultLevel(role);
   const projectName = project.split("/").filter(Boolean).pop() ?? "";
 
@@ -98,7 +102,7 @@ export default function PermissionsEditor({ role, roles, project, table, asker, 
             <h2>What <code>{role.name}</code> may do</h2>
           </div>
           <div className="levels" role="radiogroup" aria-label="Permission level">
-            {table.levels.map((l) => (
+            {levels.map((l) => (
               <button key={l.id} type="button" role="radio" aria-checked={l.id === level}
                 aria-label={`${l.title}${l.id === recommended ? ", recommended" : ""}: ${l.about}`}
                 className={l.id === level ? "level on" : "level"} onClick={() => setLevel(l.id)}>

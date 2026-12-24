@@ -5,13 +5,13 @@ import { agentDetail, agentSetRole, agentTools, improveBrief, setupStatus, teamM
 import AgentKindPicker from "./AgentKindPicker";
 import { AGENT_KINDS, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
-import PermissionsEditor from "./PermissionsEditor";
+import PermissionsEditor, { NO_BRANCH } from "./PermissionsEditor";
 import ToolPicker, { toolLabel, toolSummary } from "./ToolPicker";
 import { forgetBand, useBand } from "./band";
 import Musician from "./Musician";
 import { useMusicianMode } from "./musicianMode";
 import { useSetupStatus } from "./useSetupStatus";
-import { Dropdown, Key, MenuHeading, MenuItem, Sheet, SidePanel, StatusMark, TextAction, TextField } from "./ui";
+import { Dropdown, DropdownLabel, Key, MenuButton, MenuHeading, MenuItem, MenuNote, Sheet, SidePanel, StatusMark, TextAction, TextField } from "./ui";
 import type { Instrument } from "./instruments";
 import { errorText } from "./format";
 import { usePoll } from "./usePoll";
@@ -201,7 +201,8 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
   };
 
   const asRole: RoleDraft = {
-    name: role, agent, job: d?.job ?? "", checkout: d?.level === "read-only" ? "read-only" : "branch",
+    name: role, agent, job: d?.job ?? "",
+    checkout: d?.checkout ?? "branch", // an older brain doesn’t say: today’s three levels
     parent: nodes.find((n) => n.role === role)?.parent ?? null, brief, level: level as Level | null, rules, owns: d?.owns,
   };
 
@@ -258,9 +259,21 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
                 <p className="ad-brief">{brief}</p>
                 <div className="ad-row">
                   <span aria-hidden="true">Permissions</span>
-                  <Dropdown size="inline" label="Permissions" value={level ?? ""}
-                    options={[...LEVELS, ...(presets?.permissions ? [{ value: "own", label: "Your own rules…" }] : [])]}
-                    onChange={(v) => (v === "own" ? setOpen("rules") : set("level", v, v === d.level))} />
+                  {d.checkout === "read-only" ? (
+                    // the one level it can have, and why; a Dropdown holds no heading or note
+                    <div className="ui-dropdown inline">
+                      <MenuButton className="ui-dropdown-field" width={312} ariaLabel="Permissions Read only" label={<DropdownLabel>Read only</DropdownLabel>}>
+                        <MenuHeading>What <code>{role}</code> can do</MenuHeading>
+                        <MenuItem checked>Read only</MenuItem>
+                        {presets?.permissions && <MenuItem checked={false} onSelect={() => setOpen("rules")}>Your own rules…</MenuItem>}
+                        <MenuNote>{NO_BRANCH}</MenuNote>
+                      </MenuButton>
+                    </div>
+                  ) : (
+                    <Dropdown size="inline" label="Permissions" value={level ?? ""}
+                      options={[...LEVELS, ...(presets?.permissions ? [{ value: "own", label: "Your own rules…" }] : [])]}
+                      onChange={(v) => (v === "own" ? setOpen("rules") : set("level", v, v === d.level))} />
+                  )}
                 </div>
                 <div className="ad-row">
                   <span aria-hidden="true">Coding agent</span>
@@ -363,7 +376,7 @@ export default function AgentDetail({ team, role, pollMs = 5000, onClose, onChan
         <PermissionsEditor role={asRole} project={d?.project ?? ""} table={presets.permissions} asker={asker}
           roles={nodes.map((n) => ({ ...asRole, name: n.role, parent: n.parent }))} onCancel={() => setOpen(null)}
           onSave={(c) => {
-            set("level", c.level, c.level === d?.level);
+            if (d?.checkout !== "read-only") set("level", c.level, c.level === d?.level); // there is one level to have
             set("rules", c.rules, JSON.stringify(c.rules) === JSON.stringify(d?.rules ?? []));
             setOpen(null);
           }} />

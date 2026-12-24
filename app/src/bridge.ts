@@ -587,6 +587,8 @@ export type AgentDetail = {
   model?: string | null;
   effort?: string | null;
   project?: string;
+  /** "read-only": it has no branch, so it can't be let edit. Read only. */
+  checkout?: "branch" | "read-only";
   /** Files only this agent edits, as its saved role has them. Read only. */
   owns?: string[];
   /** A change that waits for the agent: whether it restarts, and whether in a new conversation. */
