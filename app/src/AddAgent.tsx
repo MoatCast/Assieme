@@ -4,7 +4,7 @@ import { ContainerLine } from "./container";
 import Details, { splitDetail } from "./Details";
 import { addAgentWith, fieldOf, teamPresets, toolsFind, toolsSuggest, type AgentKind, type KindInfo, type Level, type ModelOptions,
   type PermissionTable, type ToolChoice, type ToolItem } from "./bridge";
-import { AGENT_KINDS, canContain, canShareSignin, kindName } from "./kinds";
+import { AGENT_KINDS, canContain, canShareSignin, isFullKind, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
 import ToolPicker from "./ToolPicker";
 import { ROLES } from "./EditAgents";
@@ -219,6 +219,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
           </div>
           <div className="sp-row top">
             <span className="sp-label">Coding agent</span>
+            <div className="sp-grow">
             <AgentKindPicker look="field" value={agent} installed={clis ?? {}} label={codingAgent} onChange={(c) => c.agent && switchCli(c.agent)} onInstall={setInstalling}>
               {cli && (
                 <>
@@ -236,6 +237,8 @@ export default function AddAgent({ team, roles, clis, onClose }: {
                 </>
               )}
             </AgentKindPicker>
+            {!isFullKind(agent) && <p className="sp-hint">Assieme can’t tell when {kindName(agent)} is stuck.</p>}
+            </div>
           </div>
           <div className="sp-row top">
             <span className="sp-label">Permissions</span>
@@ -290,7 +293,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
               )}
             </div>
           </div>
-          <p className="sp-hint">The coding agent, model, effort and who it reports to stay for the next Add agent in this team.</p>
+          <p className="sp-hint">Your choices stay for the next Add agent in this team.</p>
           {problem && (
             <div className="sp-error" role="alert">
               {problem.failed.map(([why, who]) => (

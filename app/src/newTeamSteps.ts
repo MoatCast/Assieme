@@ -1,10 +1,12 @@
-import type { Preset, ProjectCheck, RoleDraft, Settings } from "./bridge";
+import type { Limit, Preset, ProjectCheck, RoleDraft, Settings } from "./bridge";
 import { andList, upperFirst } from "./format";
 import { canContain } from "./kinds";
 
 /** Project moves on by itself only for a folder that needs no setup, no install and has no warning. */
 export const folderMovesOn = (c: ProjectCheck | null) =>
   !!c && c.ok && !c.setup && !c.tools && !c.too_large && !c.uncommitted && !c.running_team;
+/** A team can work in the folder: unsaved files are no hindrance, Start includes them or leaves them out. */
+export const folderUsable = (c: ProjectCheck | null) => !!c && folderMovesOn({ ...c, uncommitted: 0 });
 
 /** "planner, 3 builders, reviewer, tester": each name without its number, counted in first-seen order. */
 export function teamSummary(roles: RoleDraft[]): string {
@@ -24,7 +26,7 @@ const NOTES: Record<string, string> = {
 export const presetNote = (p: Preset, last: boolean) =>
   last ? `${teamSummary(p.roles)} · your last team, ${p.id}` : NOTES[p.id] ?? teamSummary(p.roles);
 
-// ---- Setup flow pages 4 to 8b (Paper "Setup flow"): Task, Team and start, Other teams, Team rules. ----
+// ---- Setup flow pages 4 to 8b (Paper "Setup flow"): Task, Team and start, Choose a different team, Team rules. ----
 
 const NUMBER = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 
@@ -49,6 +51,9 @@ export const jobPhrase = (job: string) => {
 /** Whose plan each coding agent's tokens come from. */
 export const PLAN: Partial<Record<string, string>> = { claude: "Claude", codex: "ChatGPT", gemini: "Google", antigravity: "Google", cursor: "Cursor" };
 
+/** An agent's name in a text `withCode` draws. */
+export const code = (name: string) => `\`${name}\``;
+
 /** One agent that starts later, and the condition it waits for: "Codex is signed in", "Docker Desktop is installed". */
 export type Later = { name: string; once: string };
 
@@ -58,7 +63,25 @@ export function laterLine(later: Later[]): string {
   const by = new Map<string, string[]>();
   for (const l of later) by.set(l.once, [...(by.get(l.once) ?? []), l.name]);
   return [...by].map(([once, names]) =>
-    `Once ${once}, ${andList(names)} ${names.length === 1 ? "starts by itself" : "start by themselves"}.`).join(" ");
+    `Once ${once}, ${andList(names.map(code))} ${names.length === 1 ? "starts by itself" : "start by themselves"}.`).join(" ");
+}
+
+/** How much of each plan is left, in the footer (Paper 5, 5b, 5g): "Claude plan: 60% left. ChatGPT plan, for the
+ *  reviewer: 80% left." A plan with no reading, or with no agent in the team, has no sentence. */
+export function planLine(roles: RoleDraft[], limits: Record<string, Limit>): string | null {
+  const who = (mine: RoleDraft[]) => andList([...new Set(mine.map((r) => {
+    if (!r.kind) return code(r.name);
+    const n = mine.filter((x) => x.kind === r.kind).length;
+    return n > 1 ? `${NUMBER[n] ?? n} ${r.kind}s` : roles.filter((x) => x.kind === r.kind).length > 1 ? code(r.name) : `the ${r.kind}`;
+  }))]);
+  const lines = ["claude", "codex"].flatMap((agent) => {
+    const mine = roles.filter((r) => r.agent === agent);
+    const used = limits[agent]?.used;
+    if (!mine.length || used == null) return [];
+    const whose = agent === "claude" || mine.length === roles.length ? "" : `, for ${who(mine)}`;
+    return `${PLAN[agent]} plan${whose}: ${Math.max(0, 100 - Math.round(used))}% left.`;
+  });
+  return lines.join(" ") || null;
 }
 
 /** Paper 5g: a big team's footer warns that it uses the plan faster ("Nine agents use the plan faster than one."). */
@@ -131,3 +154,23 @@ export function keptWhen(at: number | undefined, now = Date.now()): string {
 
 /** Which kinds of agent are installed and signed in on a machine. */
 export type Clis = Partial<Record<import("./bridge").AgentKind, boolean>>;
+
+/** An agent taken out of the draft: where it stood, and the agents that reported to it. */
+export type Removed = { role: RoleDraft; at: number; children: string[] };
+/** Who the agents below `role` report to without it: its own parent, or you when that is the agent itself (a loop). */
+const above = (role: RoleDraft, below: string) => (role.parent === below ? null : role.parent);
+/** Without agent `i`. The agents below it move up to its own parent, as the brain does for a saved team: Start refuses
+ *  an agent that reports to one the team doesn't have. */
+export function removeRole(roles: RoleDraft[], i: number): { roles: RoleDraft[]; removed: Removed } {
+  const role = roles[i];
+  const below = (r: RoleDraft) => r.parent === role.name;
+  return {
+    roles: roles.filter((_, j) => j !== i).map((r) => (below(r) ? { ...r, parent: above(role, r.name) } : r)),
+    removed: { role, at: i, children: roles.filter(below).map((r) => r.name) },
+  };
+}
+/** The agent back in its place; the agents below it report to it again, unless the person gave them another parent since. */
+export function restoreRole(roles: RoleDraft[], { role, at, children }: Removed): RoleDraft[] {
+  const back = roles.map((r) => (children.includes(r.name) && r.parent === above(role, r.name) ? { ...r, parent: role.name } : r));
+  return [...back.slice(0, at), role, ...back.slice(at)];
+}

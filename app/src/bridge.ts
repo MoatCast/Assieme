@@ -230,8 +230,10 @@ export type TeamForm = {
   cards?: { title: string; status: string; role: string | null }[]; origin?: { tool: string; label: string };
   /** Rename team; without it the service names the team after the project. */
   name?: string;
+  /** Private files the person ticked, such as `.env`: copied into each agent's copy, never saved in git. */
+  private_files?: string[];
 };
-/** setup, tools and too_large say which kind of problem `reason` is; uncommitted counts what Save them first would commit. */
+/** setup, tools and too_large say which kind of problem `reason` is; uncommitted counts the unsaved files, also those saved for an earlier team. */
 /** running_team: a team already running in this project; New team can't start another beside it. */
 export type ProjectCheck = { ok: boolean; reason?: string; setup?: boolean; tools?: boolean; too_large?: boolean; uncommitted?: number;
   running_team?: string | null };
@@ -1040,11 +1042,17 @@ export const containerStatus = (agent: AgentKind) => call<ContainerState>("conta
 export const containerBuild = (agent: AgentKind) => call<{ address: string }>("container.build", { agent });
 export const containerOpen = () => call<{ ok: boolean }>("container.open");
 /** Listing and saving walk the whole folder, so they get the long timeout. */
-export type FolderPreview = { files: number; sample: string[]; left_out: string[]; empty: boolean; first: boolean };
+export type FolderPreview = { files: number; sample: string[]; left_out: string[]; empty: boolean; first: boolean;
+  /** The entries of `left_out` that look private, such as `.env`; absent from an older service. */
+  private?: string[] };
 export const folderPreview = (path: string) => call<FolderPreview>("setup.folder_preview", { project: path }, 120);
 /** B3: commits on the branch `assieme/start`, never the current one; `team.start` bases the copies on it. `branch` names
- *  it, absent from an older service. */
-export const folderSave = (path: string) => call<{ ok: boolean; branch?: string }>("setup.folder_save", { project: path }, 120);
+ *  it, absent from an older service. `without`: unsaved files left out of it. `leaveOut`: all of them, so new copies
+ *  start from the last saved version. */
+export type FolderSaveHow = { without?: string[]; leaveOut?: boolean };
+export const saveParams = ({ without, leaveOut }: FolderSaveHow = {}) => ({ ...(without && { without }), ...(leaveOut && { leave_out: true }) });
+export const folderSave = (path: string, how?: FolderSaveHow) =>
+  call<{ ok: boolean; branch?: string }>("setup.folder_save", { project: path, ...saveParams(how) }, 120);
 export const folderCreate = (path: string) => call<{ path: string }>("setup.folder_create", { path }, 120);
 
 // ---- Settings

@@ -27,7 +27,7 @@ test("getting ready says it takes a few seconds, then after the limit that it is
 test("Show details lists the service's own steps and log", async () => {
   render(<ServiceScreen phase="starting" longMs={0} />);
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  fireEvent.click(button("Show details ›"));
+  fireEvent.click(button("Show details"));
   await flush();
   expect(screen.getByLabelText("Details").textContent).toBe("Copied the runtime\nline one");
 });
@@ -35,7 +35,7 @@ test("Show details lists the service's own steps and log", async () => {
 test("taking longer offers Show details, Copy diagnostics and Quit Assieme", async () => {
   render(<ServiceScreen phase="starting" longMs={1000} />);
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-  button("Show details ›");
+  button("Show details");
   button("Copy diagnostics");
   fireEvent.click(button("Quit Assieme"));
   expect(b.quitApp).toHaveBeenCalledWith(false);
@@ -58,7 +58,7 @@ test("a failed start says so with Try again, Quit Assieme, Show details, Copy di
   screen.getByRole("heading", { name: "Assieme couldn’t start its background service" });
   screen.getByText("Assieme needs this service before it can start a team.");
   expect(screen.queryByText(/Likely cause/)).toBeNull();
-  button("Show details ›");
+  button("Show details");
   button("Copy diagnostics");
   expect(button("Try again")).toBeEnabled();
   fireEvent.click(button("Quit Assieme"));
@@ -67,12 +67,32 @@ test("a failed start says so with Try again, Quit Assieme, Show details, Copy di
   expect(b.openLink).toHaveBeenCalledWith("https://github.com/MoatCast/assieme/issues/new");
 });
 
-test("with Login Items turned off the failed screen names the likely cause", async () => {
+test("with Login Items turned off the failed screen says where to turn it on", async () => {
   b.serviceInstall.mockRejectedValue(new Error("x"));
   b.serviceDetails.mockResolvedValue({ state: "failed", reason: null, steps: [], log: "", cause: "login_items_off" });
   render(<ServiceScreen phase="stopped" />);
   await flush();
-  screen.getByText("Assieme needs this service before it can start a team. Likely cause: macOS turned off Assieme in System Settings › General › Login Items. Turn it on there, then try again.");
+  screen.getByText("macOS turned off Assieme in Login Items, and Assieme needs this service before it can start a team. Turn it on there and Assieme continues by itself.");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(button("Open Login Items")).toHaveClass("ui-key-primary");
+});
+
+const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+test("once Login Items is on again, Assieme goes on by itself, once", async () => {
+  b.serviceInstall.mockRejectedValue(new Error("x"));
+  b.serviceDetails.mockResolvedValue({ state: "failed", reason: null, steps: [], log: "", cause: "login_items_off" });
+  render(<ServiceScreen phase="stopped" />);
+  await flush();
+  fireEvent.click(button("Open Login Items"));
+  expect(b.loginItemsOpen).toHaveBeenCalledOnce();
+  await tick(3000);
+  expect(b.serviceInstall).toHaveBeenCalledTimes(1); // still off
+  b.serviceDetails.mockResolvedValue({ state: "failed", reason: null, steps: [], log: "", cause: null });
+  await tick(3000); await tick(3000);
+  expect(b.serviceInstall).toHaveBeenCalledTimes(2); // the first try and one more
+  expect(button("Try again")).toHaveClass("ui-key-primary"); // it failed for another reason: the person decides
+  expect(button("Quit Assieme").compareDocumentPosition(button("Try again"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
 test("Try again starts the service once more and returns to getting ready", async () => {

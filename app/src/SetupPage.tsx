@@ -1,18 +1,24 @@
 import { isValidElement, useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { TextAction } from "./ui";
 import StageSlot, { type StageProps } from "./StageSlot";
 import "./Setup.css";
 
+/** Over these, ⌘Return is theirs. */
+const OVER = "[role='menu'], [role='listbox'], [aria-modal='true'], .settings, .service-over";
+
 /** The page every Setup page shares (Paper "Setup flow"): the 52 px bar with Back at the left, the position label
- *  ("2 of 3 · This Mac") in the middle and Cancel at the right, the stage behind, the body, and a footer with the keys.
+ *  ("2 of 4 · This Mac") in the middle and Cancel at the right, the stage behind, the body, and a footer with the keys.
  *  `stage` is either what the slot draws (Welcome, Ready check) or a drawn stage (the pages after Ready check).
  *  `inert` while a sheet is open over it. */
-export default function SetupPage({ stage, position, onBack, onCancel, footer, children, className = "", inert = false, bodyClass, refocus }: {
+export default function SetupPage({ stage, position, onBack, backLabel = "‹ Back", onCancel, cancelLabel = "Cancel", footer, children, className = "", inert = false, bodyClass, refocus }: {
   stage?: StageProps | ReactNode;
-  /** "N of 3 · Name"; none on the pages Paper leaves it off. */
+  /** "N of 4 · Name"; none on the pages Paper leaves it off. */
   position?: string;
   onBack?: () => void;
+  backLabel?: string;
   onCancel?: () => void;
+  cancelLabel?: string;
   footer?: ReactNode;
   children: ReactNode;
   className?: string;
@@ -34,6 +40,25 @@ export default function SetupPage({ stage, position, onBack, onCancel, footer, c
     if (inert || kept) return;
     root.current?.querySelector<HTMLElement>(".ui-key-primary:not(:disabled)")?.focus({ preventScroll: true }); // the page opens at its title, also when the key is further down
   }, [inert, refocus]);
+  // ⌘Return presses the page's ivory key from anywhere (Paper 3k), the footer's first: a row or a note can hold one too. Caught on
+  // its way down, before a field or a tick box takes it for a plain Return.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || !e.metaKey || document.querySelector(OVER)) return;
+      const page = root.current!;
+      if (page.closest("[hidden], [inert]") || [...document.querySelectorAll(".setup-page")].pop() !== page) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return; // a held key would run through the pages
+      const foot = page.querySelectorAll<HTMLButtonElement>(".setup-foot .ui-key-primary");
+      const key = [...(foot.length ? foot : page.querySelectorAll<HTMLButtonElement>(".ui-key-primary"))].find((k) => !k.disabled);
+      if (!key) return;
+      flushSync(() => key.focus()); // as a click does: a field that saves when it is left saves first
+      key.click();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
   // Escape is Cancel, unless a menu or sheet has the keyboard.
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== "Escape" || e.defaultPrevented || !onCancel) return;
@@ -45,9 +70,9 @@ export default function SetupPage({ stage, position, onBack, onCancel, footer, c
     <div ref={root} className={`setup-page setup ${className}`.trim()} inert={inert} onKeyDown={onKeyDown} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
       {drawn ? stage : <StageSlot {...(stage as StageProps)} />}
       <div className={`setup-bar${scrolled ? " over" : ""}`} data-tauri-drag-region>
-        <div className="setup-bar-start">{onBack && <TextAction onClick={onBack}>‹ Back</TextAction>}</div>
+        <div className="setup-bar-start">{onBack && <TextAction onClick={onBack}>{backLabel}</TextAction>}</div>
         {position && <div className="setup-position" data-tauri-drag-region>{position}</div>}
-        <div className="setup-bar-end">{onCancel && <TextAction onClick={onCancel}>Cancel</TextAction>}</div>
+        <div className="setup-bar-end">{onCancel && <TextAction onClick={onCancel}>{cancelLabel}</TextAction>}</div>
       </div>
       {bodyClass ? <div className={bodyClass}>{children}</div> : children}
       {footer && <div className="setup-foot">{footer}</div>}

@@ -1,8 +1,34 @@
 import { expect, test } from "vitest";
 import type { RoleDraft } from "./bridge";
-import { editReport, folderMovesOn, keptWhen, laterLine, sizeLine, teamTitle, withDefaults, presetNote, teamSummary } from "./newTeamSteps";
+import { editReport, folderMovesOn, keptWhen, laterLine, planLine, sizeLine, teamTitle, withDefaults, presetNote, removeRole, restoreRole, teamSummary } from "./newTeamSteps";
 
 const role = (name: string) => ({ name, agent: "claude", job: "", checkout: "branch", parent: null, brief: "" }) as RoleDraft;
+
+const r = (name: string, parent: string | null = null): RoleDraft => ({ ...role(name), parent });
+const team = [r("planner"), r("builder", "planner"), r("tester", "builder")]; // name, parent
+test("the agents below move up to the removed agent's own parent", () => {
+  const { roles, removed } = removeRole(team, 1);
+  expect(roles.map((x) => [x.name, x.parent])).toEqual([["planner", null], ["tester", "planner"]]);
+  expect(removed).toMatchObject({ at: 1, children: ["tester"] });
+});
+test("removing the lead leaves its agents reporting to you", () =>
+  expect(removeRole(team, 0).roles[0].parent).toBeNull());
+test("Undo restores place and parents, and keeps later edits", () => {
+  const { roles, removed } = removeRole(team, 1);
+  const edited = roles.map((x) => (x.name === "tester" ? { ...x, model: "opus" } : x));
+  expect(restoreRole(edited, removed)).toEqual([team[0], team[1], { ...team[2], model: "opus" }]);
+});
+test("two agents that report to each other: the one left reports to you, and Undo joins them again", () => {
+  const pair = [r("builder", "tester"), r("tester", "builder")];
+  const { roles, removed } = removeRole(pair, 0);
+  expect(roles[0].parent).toBeNull();
+  expect(restoreRole(roles, removed)).toEqual(pair);
+});
+test("a parent the person changed since stays", () => {
+  const { roles, removed } = removeRole(team, 1);
+  const moved = roles.map((x) => (x.name === "tester" ? { ...x, parent: null } : x));
+  expect(restoreRole(moved, removed)[2].parent).toBeNull();
+});
 
 test("folderMovesOn only for a clean, passing folder", () => {
   expect(folderMovesOn({ ok: true })).toBe(true);
@@ -31,10 +57,27 @@ test("teamTitle names the team as Paper does", () => {
 
 test("laterLine says who starts later, one sentence per condition (Paper 5b, 5d)", () => {
   expect(laterLine([])).toBe("");
-  expect(laterLine([{ name: "reviewer", once: "Codex is signed in" }])).toBe("Once Codex is signed in, reviewer starts by itself.");
+  expect(laterLine([{ name: "reviewer", once: "Codex is signed in" }])).toBe("Once Codex is signed in, `reviewer` starts by itself.");
   expect(laterLine([{ name: "reviewer", once: "Docker Desktop is installed" }, { name: "tester", once: "Docker Desktop is installed" },
     { name: "builder-2", once: "Codex is signed in" }]))
-    .toBe("Once Docker Desktop is installed, reviewer and tester start by themselves. Once Codex is signed in, builder-2 starts by itself.");
+    .toBe("Once Docker Desktop is installed, `reviewer` and `tester` start by themselves. Once Codex is signed in, `builder-2` starts by itself.");
+});
+
+test("planLine says how much of each plan is left, and whose agents use the second one (Paper 5, 5b, 5g)", () => {
+  const a = (name: string, agent = "claude") => ({ ...role(name), agent, kind: name.replace(/-\d+$/, "") }) as RoleDraft;
+  const used = (n: number | null) => ({ used: n, reached: false, resets_at: null });
+  const both = { claude: used(40), codex: used(20) };
+  const pair = [a("builder"), a("reviewer", "codex")];
+  expect(planLine([a("builder"), a("reviewer")], both)).toBe("Claude plan: 60% left.");
+  expect(planLine(pair, both)).toBe("Claude plan: 60% left. ChatGPT plan, for the reviewer: 80% left.");
+  expect(planLine([a("builder-1"), a("builder-2"), a("builder-3", "codex"), a("reviewer-1", "codex"), a("reviewer-2"), a("reviewer-3", "codex")], both))
+    .toBe("Claude plan: 60% left. ChatGPT plan, for `builder-3` and two reviewers: 80% left.");
+  expect(planLine([a("builder"), { ...a("docs", "codex"), kind: null }], both)).toBe("Claude plan: 60% left. ChatGPT plan, for `docs`: 80% left.");
+  expect(planLine([a("builder", "codex"), a("reviewer", "codex")], both)).toBe("ChatGPT plan: 80% left.");
+  expect(planLine(pair, { claude: used(40) })).toBe("Claude plan: 60% left."); // no reading: no sentence
+  expect(planLine(pair, { claude: used(null), codex: used(20) })).toBe("ChatGPT plan, for the reviewer: 80% left.");
+  expect(planLine(pair, { claude: used(103.2), codex: used(19.6) })).toBe("Claude plan: 0% left. ChatGPT plan, for the reviewer: 80% left.");
+  expect(planLine(pair, {})).toBeNull();
 });
 
 test("sizeLine warns only from the grouped size up (Paper 5g)", () => {

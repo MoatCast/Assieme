@@ -31,7 +31,7 @@ function MoveToApplications() {
         <h1 className="setup-title">Move Assieme to Applications</h1>
         <p className="setup-lede">Assieme is running from the disk image. Move it to Applications so it keeps working after a restart.</p>
         <div className="service-keys">
-          <Key onClick={() => void quitApp(false)}>Quit</Key>
+          <Key onClick={() => void quitApp(false)}>Quit Assieme</Key>
           <Key kind="primary" disabled={moving} onClick={move}>{moving ? "Moving…" : "Move to Applications"}</Key>
         </div>
         {error && (

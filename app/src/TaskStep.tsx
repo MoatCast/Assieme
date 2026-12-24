@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { projectBoard } from "./bridge";
 import FolderNote, { type FolderNoteProps } from "./FolderSetup";
 import SetupPage from "./SetupPage";
-import { PLAIN_TEXT, Key, TextAction } from "./ui";
+import { Chip, PLAIN_TEXT, Key, TextAction } from "./ui";
 import "./Setup.css";
 import "./NewTeam.css";
 
@@ -10,15 +10,15 @@ const STARTERS = ["Fix the failing tests", "Add missing tests", "Bring the READM
 
 export { SetupPage }; // the one page shell lives in SetupPage.tsx
 
-/** Task (Paper 4, 4c, 4d, 4e, 4f): one line for the team, the project and machine as chips in the field, Skip and
- *  Continue, then starters, or the project's Board cards for a later team. The field grows to six lines, then scrolls;
+/** Task (Paper 4, 4c, 4d, 4e, 4f): one line for the team, the project and machine as chips in the field and
+ *  Continue, with "Continue without a task" beside it while the field is empty; then starters, or the project's Board cards for a later team. The field grows to six lines, then scrolls;
  *  Return continues. A folder that needs something shows one note under the field (4b). */
 export default function TaskStep({ first, task, onTask, chips, folder, canContinue, project, stage, position, onContinue, onSkip, onBack, onCancel }: {
   first: boolean; task: string; onTask: (t: string) => void;
   chips: ReactNode; // the machine and project chips (ProjectStep)
   folder: FolderNoteProps | null; // a folder state to show under the field
   canContinue: boolean; project: string; stage: ReactNode;
-  position?: string; // "3 of 3 · First team" in the first-run pages
+  position?: string; // "3 of 4 · Task" in the first-run pages
   onContinue: () => void; onSkip: () => void; onBack?: () => void; onCancel: () => void;
 }) {
   const [cards, setCards] = useState<string[] | null>(null);
@@ -33,6 +33,7 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
   }, [first, project]);
   const board = !first && !!cards?.length;
   const starters = board ? [...new Set(cards)].slice(0, 3) : STARTERS;
+  const blank = !task.trim();
   const go = () => canContinue && task.trim() && onContinue();
 
   return (
@@ -49,10 +50,12 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
             onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), go())} />
           <div className="composer-controls">
             <div className="composer-chips">{chips}</div>
-            <TextAction disabled={!canContinue} onClick={onSkip}>Skip</TextAction>
-            <Key kind="primary" disabled={!canContinue || !task.trim()} onClick={go}>Continue</Key>
+            {blank && <TextAction disabled={!canContinue} onClick={onSkip}>Continue without a task</TextAction>}
+            <Key kind="primary" disabled={!canContinue || blank} onClick={go}>Continue</Key>
           </div>
-          {!project && <p className="composer-reason">Choose a project folder to continue. Assieme lists folders you opened recently and git repositories in your home folder.</p>}
+          {(!project || blank) && <p className="composer-reason">
+            {[!project && "Choose a project folder to continue. Assieme lists folders you opened recently and git repositories in your home folder.",
+              blank && "Without a task, agents start and wait for one."].filter(Boolean).join(" ")}</p>}
         </div>
         {folder && <FolderNote {...folder} />}
         </div>
@@ -60,10 +63,9 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
           <div className="starters-label">{board ? "From this project’s Board" : "Or start with one of these"}</div>
           <div className="starters-row">
             {starters.map((s) => (
-              <button key={s} type="button" className="starter" aria-pressed={task.trim() === s} onClick={() => onTask(s)}>{s}</button>
+              <Chip key={s} pressed={task.trim() === s} onClick={() => onTask(s)}>{s}</Chip>
             ))}
           </div>
-          {!first && <p className="starters-skip">Skip starts the team without a task. Agents start and wait for one.</p>}
         </div>
       </div>
     </SetupPage>

@@ -70,15 +70,15 @@
 .welcome-feature span { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .welcome-demo { position: relative; flex-shrink: 0; width: 784px; height: 428px; overflow: clip;
   background: no-repeat 0 0 / 784px 448px; image-rendering: pixelated; } /* the band's picture, set inline; Paper clips its last 20 px */
-.welcome-demo .ask { position: absolute; left: 32px; top: 64px; width: 356px; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--spacing-3);
-  padding: var(--spacing-4); background: var(--color-needs-you-tint); border-radius: var(--radius-card);
+.welcome-demo .ask { position: absolute; left: 32px; top: 48px; width: 440px; max-width: calc(100% - 64px); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--spacing-3);
+  padding: var(--spacing-5) var(--spacing-6) var(--spacing-6); background: var(--color-needs-you-tint); border-radius: var(--radius-card);
   box-shadow: var(--color-needs-you-border) 0 0 0 1px inset, var(--color-scrim) 0 8px 24px; }
 .welcome-demo .ask .who { display: flex; align-items: center; gap: var(--spacing-2); color: var(--color-needs-you-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .welcome-demo .ask .who i { width: 8px; height: 8px; background: var(--color-needs-you); }
 .welcome-demo .ask .who code { font: 500 var(--text-sm)/var(--leading-body) var(--font-code); }
 .welcome-demo .ask .who .example { flex: 1; text-align: right; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.welcome-demo .ask p { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
-.welcome-demo .ask .keys { display: flex; gap: var(--spacing-2); padding-top: var(--spacing-0_5); }
+.welcome-demo .ask p { margin: 0; color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); }
+.welcome-demo .ask .keys { display: flex; gap: var(--spacing-3); padding-top: var(--spacing-0_5); }
 .welcome-demo .fix { position: absolute; right: 24px; top: 236px; display: flex; align-items: center; gap: var(--spacing-2); box-sizing: border-box;
   padding: var(--spacing-1_5) var(--spacing-3) var(--spacing-1_5) var(--spacing-2); background: var(--color-raised); border-radius: var(--radius-card);
   box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 6px 18px; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -95,10 +95,6 @@
 @media (max-width: 863px) {
   .welcome-main { overflow-x: hidden; }
   .welcome-demo { align-self: center; width: min(784px, 100vw); }
-}
-/* The narrow window (as New team): the stage stops at the footer, so its words stay readable. */
-@media (max-width: 1023px) {
-  .setup .setup-foot { background: var(--color-ground); }
 }
 
 /* Ready check (2): one row for each finding, its mark and two lines at the left, its action at the right. */

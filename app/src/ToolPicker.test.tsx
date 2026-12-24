@@ -108,9 +108,11 @@ test("toolSummary", () => {
 
 test("the tools menu counts the skills behind Claude Code's one switch", () => {
   const items = [item("skill:*"), item("skill:pdf", true), item("skill:docx", true)];
-  const menu = (off: string[]) => <ToolsMenu items={items} role={{ tools_off: off, tools_new: true }} onChange={() => {}} onChoose={() => {}} />;
+  const menu = (off: string[]) => <ToolsMenu items={items} role={{ name: "builder", tools_off: off, tools_new: true }} onChange={() => {}} onChoose={() => {}} />;
   const { rerender } = render(menu([]));
   expect(screen.getByText("Skills: all 2")).toBeInTheDocument();
+  screen.getByText("Plugins and skills");
+  expect(screen.getByText("Turn on tools I install later").parentElement!.textContent).toBe("Turn on tools I install laterFor builder on this team");
   expect(screen.getByText(/^Claude Code turns skills on or off together\./)).toBeInTheDocument();
   rerender(menu(["skill:*"]));
   expect(screen.getByText("Skills: off")).toBeInTheDocument();
