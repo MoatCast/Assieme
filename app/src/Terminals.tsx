@@ -4,7 +4,7 @@ import { errorText } from "./format";
 import { HeldLine } from "./MessageWaiting";
 import { host, usePreviews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
-import { takesDigits } from "./FixButtons";
+import { takesDigits, useSettling } from "./FixButtons";
 import Terminal from "./Terminal";
 import "./Terminals.css";
 import "./WindowPanels.css";
@@ -92,6 +92,11 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
       ? Object.fromEntries(Object.entries(n).filter(([role]) => before[role] === now[role])) : n));
   }, [view]);
 
+  // Digits answer the first tile that asks; two tiles must not both take "1".
+  const asksFirst = view?.panes.find((p) => needsYou(p) && !(p.state === "stuck" && checking[p.role]) && takesDigits(p.fix));
+  const keyed = asksFirst?.role;
+  const settling = useSettling(asksFirst ? `${keyed}/${asksFirst.fix!.id}` : "");
+
   // Paper "Main window: no team running": the same list Window shows when no team is open.
   const waitingList = waiting.length > 0 && (
     <section className="panel-start-review waiting" aria-label="Ready to review from stopped teams">
@@ -177,9 +182,6 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
     </div>
   );
 
-  // Digits answer the first tile that asks; two tiles must not both take "1".
-  const keyed = view.panes.find((p) => needsYou(p) && !(p.state === "stuck" && checking[p.role]) && takesDigits(p.fix))?.role;
-
   const card = (p: Pane) => {
     const fixing = p.state === "stuck" ? checking[p.role] : undefined;
     const needs = needsYou(p) && !fixing;
@@ -215,7 +217,7 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
         {!fixing && (answers.length > 0 || reply) && (
           <div className="foot">
             {answers.length > 0 && (
-              <AnswerKeys answers={answers.map((b) => b.label)} ask={p.fix?.ask} keys={p.role === keyed} disabled={pending === p.role || done}
+              <AnswerKeys answers={answers.map((b) => b.label)} ask={p.fix?.ask} keys={p.role === keyed} disabled={pending === p.role || done || (p.role === keyed && settling)}
                 onAnswer={(i) => void press(p, answers[i])} />
             )}
             {reply && <TextAction onClick={() => onSelect(p.role)}>Write a reply</TextAction>}

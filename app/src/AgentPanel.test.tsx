@@ -328,6 +328,9 @@ test("an agent that didn't come back has its own card, and only while it is away
   const { rerender, props } = await show(pane("builder-1", { state: "exited", live: false }), { cut });
   expect(label()).toBe("builder-1 didn’t come back after the restart");
   expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  rerender(<AgentPanel {...props} review={waitingFor("builder-1", 2)} />); // its changes stay to review
+  expect(screen.getAllByTestId("card")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "Review changes" })).toBeInTheDocument();
   rerender(<AgentPanel {...props} pane={pane("builder-1")} />); // it runs again; the list of who is missing is read later
   expect(screen.queryByTestId("card")).toBeNull();
   rerender(<AgentPanel {...props} pane={pane("tester", { state: "exited", live: false })} />);
@@ -448,7 +451,7 @@ test("what the agent did never lists Assieme's actions; Assieme's are under thei
   b.agentDetail.mockResolvedValue(DETAIL({ recent: [{ at: "14:11", text: "Edited test_retry.py" }] }));
   await show(pane("builder-3"), { fixes: [fixRow("builder-3", "fixed", "13:41", { title: "Asked builder-3 to try another way" })] });
   const did = screen.getByTestId("agent-did");
-  expect(within(did).getByText("What builder-3 did")).toBeInTheDocument();
+  expect(within(did).getByRole("heading", { name: "What builder-3 did" })).toBeInTheDocument();
   expect(within(did).queryByText(/Assieme|try another way/)).toBeNull();
   const assieme = screen.getByTestId("assieme-did");
   expect(within(assieme).getByText("What Assieme did")).toBeInTheDocument();
@@ -610,7 +613,7 @@ test("what it did sets the program in code and leaves named steps plain", async 
     { at: "14:13", text: "Committed" }] }));
   await show(pane("builder-3"));
   const did = screen.getByTestId("agent-did");
-  expect([...did.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["git"]);
+  expect([...did.querySelectorAll(".did-row code")].map((c) => c.textContent)).toEqual(["git"]);
   expect(did.textContent).toContain("Ran git 4 times");
   expect(did.textContent).toContain("Ran the tests: 708 passed");
 });
@@ -734,6 +737,35 @@ test("an outside agent's terminal opens full size too", async () => {
   const { props } = await show(pane("builder", { reachable: false }), { watchOnly: true });
   fireEvent.click(screen.getByRole("button", { name: "Open full size" }));
   expect(props.onFullSize).toHaveBeenCalledWith(true);
+  cleanup();
+  await show(pane("builder", { reachable: false }), { watchOnly: true, alone: true }); // its own window has no list to make room from
+  expect(screen.queryByRole("button", { name: "Open full size" })).toBeNull();
+});
+
+test("the panel hands its card the way to Fixes, and + New instruction passes the plan warning by", async () => {
+  const onOpenFixes = vi.fn();
+  const fix = { id: "p", text: "Used 412k tokens.", ask: "assieme" as const, pause: { at: "14:32", of: "f1", reason: "high_tokens" as const },
+    buttons: [{ id: "resume", label: "Resume without a hint", kind: "action" as const }] };
+  await show(pane("codex-1", { agent: "codex", state: "idle", fix }), { onOpenFixes, focusTell: 1, limits: { codex: { used: 86, resets_at: 1, reached: false } } as never });
+  expect(screen.getAllByTestId("card").length + document.querySelectorAll(".panel-usage .ui-card").length).toBeGreaterThan(1);
+  expect(document.activeElement!.textContent).toContain("Used 412k tokens.");
+  fireEvent.click(screen.getByRole("button", { name: "Change this rule" }));
+  expect(onOpenFixes).toHaveBeenCalledTimes(1);
+});
+
+test("the Tell field goes only under a card that asks", async () => {
+  const style = document.createElement("style");
+  style.textContent = uiCss + panelCss;
+  document.head.append(style);
+  try {
+    await show(pane("planner", { state: "asking", fix: Q("Go?") }));
+    expect(getComputedStyle(document.querySelector(".tell")!).display).toBe("none");
+    cleanup();
+    await show(pane("planner"));
+    expect(getComputedStyle(document.querySelector(".tell")!).display).toBe("flex");
+  } finally {
+    style.remove();
+  }
 });
 
 test("in its own window the panel's head is the top bar, and the terminal is the panel", async () => {
@@ -839,7 +871,7 @@ test("at 750 the history folds to one line under the terminal; its links open th
 });
 
 test("the budget pause: Allow N more, then Keep paused in ivory, no reply, no digits, and the card is where + New instruction lands", async () => {
-  const fix = { id: "budget:shop", text: "shop reached today’s limit of 2M tokens.", ask: "assieme" as const, budget: "*", detail: "Today: 2.1M", buttons: [
+  const fix = { id: "budget:shop", text: "shop reached today’s limit of 2M tokens.", ask: "assieme" as const, budget: "*", limit: 2_000_000, detail: "Today: 2.1M", buttons: [
     { id: "allow", label: "Allow 1M more", kind: "budget" as const },
     { id: "keep", label: "Keep paused", kind: "keep" as const, recommended: true }] };
   await show(pane("builder-1", { state: "idle", fix, key: "k" }), { focusTell: 1 });

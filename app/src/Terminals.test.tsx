@@ -11,6 +11,7 @@ vi.mock("./Terminal", () => ({
 }));
 
 import Terminals from "./Terminals";
+import css from "./Terminals.css?raw";
 import { flush } from "./test/helpers";
 
 const btn = (id: string, label: string, kind: PaneButton["kind"]): PaneButton => ({ id, label, kind });
@@ -289,6 +290,26 @@ test("number keys answer the first question, never a permission request", async 
   fireEvent.keyDown(window, { key: "1" });
   await flush();
   expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "planner", fix: "f-planner", button: "y" }]]);
+});
+
+test("when the digits move to the next tile, or the question changes, they answer nothing for a moment", async () => {
+  const two = [btn("y", "Yes", "menu"), btn("n", "No", "menu")];
+  const asks = (role: string, address: string, fix: string) => P({ role, address, state: "asking", fix: { id: fix, text: "Go?", buttons: two } });
+  b.teamView.mockResolvedValue({ team: "shop", strip: [], panes: [asks("planner", "t1", "f1"), asks("tester", "t2", "f2")] });
+  await show();
+  b.teamView.mockResolvedValue({ team: "shop", strip: [], panes: [P({ role: "planner", address: "t1", state: "working" }), asks("tester", "t2", "f2")] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  fireEvent.keyDown(window, { key: "1" });
+  await flush();
+  expect(b.paneAct).not.toHaveBeenCalled();
+  await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+  fireEvent.keyDown(window, { key: "1" });
+  await flush();
+  expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "tester", fix: "f2", button: "y" }]]);
+});
+
+test("the edge of a tile that needs you lets clicks through to it", () => {
+  expect(css).toMatch(/\.pane\.needs::after \{[^}]*pointer-events: none/);
 });
 
 test("an old error leaves the tile when its agent moves on, so finished work can be reviewed", async () => {

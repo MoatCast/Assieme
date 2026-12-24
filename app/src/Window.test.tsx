@@ -12,7 +12,7 @@ const real = vi.hoisted(() => ({ on: false, card: false })); // the real Team ov
 vi.mock("./Terminal", () => ({ default: () => null }));
 vi.mock("./AgentPanel", async (actual) => { const Real = (await actual<typeof import("./AgentPanel")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <FakePanel {...p} /> }; });
 const FakePanel = vi.hoisted(() => ({ team, pane, fixes, onReview, onFullSize, delivery }: { team: string; pane: Pane; fixes: unknown[]; onReview: (t: string, r: string) => void; onFullSize: (on: boolean) => void; delivery: Delivery }) => (
-  <><MessageWaiting pane={pane} delivery={delivery} />{real.card && <div data-card><button type="button">Next: tester ›</button><div className="ui-card-actions"><button type="button">Behind a flag</button></div></div>}<div data-testid="panel-agent" data-fixes={fixes.length}>{pane.role}<div data-terminal tabIndex={-1} data-testid="term" /></div>
+  <><MessageWaiting pane={pane} delivery={delivery} />{real.card && <div className="agent-panel"><div className="panel-usage"><div data-card><div className="ui-card-actions"><button type="button">Move remaining work</button></div></div></div><div data-card><button type="button">Next: tester ›</button><div className="ui-card-actions"><button type="button">Behind a flag</button></div></div></div>}<div data-testid="panel-agent" data-fixes={fixes.length}>{pane.role}<div data-terminal tabIndex={-1} data-testid="term" /></div>
     <button type="button" onClick={() => onReview(team, pane.role)}>Review changes</button>
     <button type="button" onClick={() => onFullSize(true)}>Open full size</button></>));
 vi.mock("./Review", () => ({ default: ({ team, role, from, onBack, onMerged }: { team: string; role: string; from: string; onBack: () => void; onMerged: (m: object) => void }) => (
@@ -134,7 +134,7 @@ test("Return on a row goes into the panel", async () => {
   expect(document.activeElement).toBe(screen.getByTestId("term"));
 });
 
-test("Return on a row whose panel has a card goes to its first answer, not to a button beside the label", async () => {
+test("Return on a row whose panel has a card goes to its first answer, not to a button beside the label or on the plan warning above it", async () => {
   real.card = true;
   await show(ASKING);
   const row = screen.getByRole("button", { name: /^planner,/ });

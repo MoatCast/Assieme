@@ -358,7 +358,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           }}
           onBlur={(e) => { if (e.target.matches("textarea")) setTyping(false); }}>
           {watchOnly ? (
-            <TerminalFrame title="Last screen, read only" action={fullSize} aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
+            <TerminalFrame title="Last screen, read only" action={alone ? undefined : fullSize} aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
           ) : (
             <TerminalFrame focused={typing} aside={alone || (elsewhere && !full) ? undefined : "⌘L to leave"}
               action={alone || (elsewhere && !full) ? undefined : fullSize}
@@ -371,14 +371,14 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
         {!full && !watchOnly && !alone && (
           <div className="panel-fold">
             <span className="last">{d?.recent[0] && <><time>{d.recent[0].at}</time> <Recent text={d.recent[0].text} /></>}</span>
-            <TextAction size="sm" onClick={() => setDetails(true)}>What {role} did ›</TextAction>
+            <TextAction size="sm" onClick={() => setDetails(true)}>What <code>{role}</code> did ›</TextAction>
             {fixes.length > 0 && <button type="button" className="assieme" onClick={onActivity}>Assieme: {fixes.length} ›</button>}
           </div>
         )}
         {!full && !watchOnly && !alone && (
           <div className="panel-side">
             <section data-testid="agent-did">
-              <h3>What {role} did</h3>
+              <h3>What <code>{role}</code> did</h3>
               {(d?.recent ?? []).map((r, i) => <div className="did-row" key={i}><span className="did-at">{r.at}</span><span><Recent text={r.text} /></span></div>)}
               {d === undefined && <p className="fine">Loading…</p>}
               {d && !d.recent.length && <p className="fine">No actions yet.</p>}

@@ -6,7 +6,7 @@ import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
-import { unsent } from "./FixButtons";
+import { LATE_MS, unsent } from "./FixButtons";
 import { GroupCard, NeedsCard, ReturnCard, returnReason } from "./NeedsCards";
 
 const HELD = "Held: goes in once the prompt is empty.";
@@ -101,12 +101,101 @@ test("a limit is yellow and offers more first", () => {
 
 test("the whole team at its limit is one card", async () => {
   const p = atLimit("planner", "*");
-  card({ pane: p, panes: [p, ...["a", "b", "c", "d", "e"].map((r) => pane(r)), pane("gone", { live: false, state: "exited" })], place: "team" });
+  card({ pane: p, panes: [p, ...["a", "b", "c", "d", "e"].map((r) => atLimit(r, "*")), pane("gone", { live: false, state: "exited" })], place: "team" });
   expect(label()).toBe("Team paused at its daily limit");
   expect(screen.getByText("All 6 agents are paused until midnight")).toBeInTheDocument();
   expect(buttons()).toEqual(["Allow 1M more", "Keep paused"]);
   await digit("1");
   expect(b.paneAct).not.toHaveBeenCalled();
+});
+
+test("only the agents that are paused are counted, and two are both", () => {
+  const p = atLimit("planner", "*");
+  const said = () => screen.getByTestId("card").querySelector(".ui-card-question")!.textContent;
+  const { rerender } = card({ pane: p, panes: [p, atLimit("a", "*"), asking({ role: "b" })] });
+  expect(said()).toBe("2 agents are paused until midnight");
+  rerender({ pane: p, panes: [p, atLimit("a", "*")] });
+  expect(said()).toBe("Both agents are paused until midnight");
+  rerender({ pane: p, panes: [p, pane("a")] });
+  expect(said()).toBe("planner is paused until midnight");
+});
+
+test.each(["*", "planner"])("a pause that outlived its limit (%s) says why it still asks, not that it lasts until midnight", (scope) => {
+  const p = atLimit("planner", scope);
+  card({ pane: { ...p, fix: { ...p.fix!, limit: undefined, text: "Carry on?", detail: "It was paused at its limit, which no longer applies. Messages to it wait until you decide." } } });
+  expect(screen.getByTestId("card").querySelector(".ui-card-question")!.textContent).toBe("Carry on?");
+  expect(screen.getByText(/which no longer applies/)).toBeInTheDocument();
+  expect(screen.queryByText(/until midnight$/, { selector: ".ui-card-question" })).toBeNull();
+});
+
+test("Next stands on every card that asks", () => {
+  const end = <button type="button">Next: tester ›</button>;
+  const { rerender } = card({ pane: asking({}), end });
+  const next = () => expect(screen.getByRole("button", { name: "Next: tester ›" })).toBeInTheDocument();
+  next();
+  for (const p of [atLimit("planner", "planner"), atLimit("planner", "*")]) { rerender({ pane: p, end }); next(); }
+  rerender({ pane: stuck("a"), panes: [stuck("a"), stuck("b")], end });
+  next();
+});
+
+test("a group takes no digit where another question owns them, dims them while the terminal has them, and is new for another cause", async () => {
+  b.paneAct.mockResolvedValue({ ok: true, detail: "" });
+  const two = (cause: string) => { const g = ["a", "b"].map((r) => ({ ...stuck(r), cause })); return { pane: g[0], panes: g }; };
+  const { rerender } = card({ ...two("no network"), keys: false });
+  await digit("1");
+  expect(b.paneAct).not.toHaveBeenCalled();
+  rerender({ ...two("no network"), faded: true });
+  expect(document.querySelector(".ui-answers-keys")).toHaveClass("faded");
+  await digit("1");
+  expect(b.paneAct).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(/^Sent “/)).toBeInTheDocument();
+  rerender(two("no disk space"));
+  expect(screen.queryByText(/^Sent “/)).toBeNull();
+});
+
+test("a card that takes another one's place answers after a moment, also one for a group", async () => {
+  vi.useFakeTimers();
+  try {
+    b.paneAct.mockResolvedValue({ ok: true, detail: "" });
+    const group = ["a", "b"].map(stuck);
+    const { rerender } = card({ pane: asking({ role: "a" }) });
+    rerender({ pane: group[0], panes: group });
+    await digit("1");
+    rerender({ pane: asking({ role: "tester", fix: { ...Q("Rerun?")!, id: "other" } }) });
+    await digit("1");
+    expect(b.paneAct).not.toHaveBeenCalled();
+    await act(async () => { vi.advanceTimersByTime(LATE_MS + 10); });
+    await digit("1");
+    expect(b.paneAct.mock.calls.map((c) => c[0].fix)).toEqual(["other"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("what was said on an agent's question stays off its limit card, and off its namesake in another team", async () => {
+  b.paneAct.mockResolvedValue({ ok: false, detail: "planner has moved on." });
+  const { rerender } = card({ pane: asking({}) });
+  await digit("1");
+  expect(screen.getByRole("alert")).toBeInTheDocument();
+  rerender({ pane: atLimit("planner", "planner") });
+  expect(screen.queryByRole("alert")).toBeNull();
+  rerender({ pane: asking({}) });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Behind a flag" })); });
+  rerender({ pane: asking({}), team: "other" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  const helped = { pane: { ...stuck("a"), cause: null }, fixes: [{ ...fixRow("a", "checking", "14:22"), sent: "Try another way" }] };
+  rerender(helped);
+  fireEvent.click(screen.getByRole("button", { name: /Show the message/ }));
+  rerender({ ...helped, team: "other" });
+  expect(screen.getByRole("button", { name: /Show the message/ })).toBeInTheDocument();
+});
+
+test("a permission request recommends no answer, and a pause that needs you isn't covered by Assieme's card", () => {
+  const { rerender } = card({ pane: asking({ fix: { ...Q("Run it?")!, ask: "permission", buttons: [{ id: "y", label: "Allow once", kind: "menu", recommended: true }] } }) });
+  expect(screen.queryByText(/Recommended by the agent/)).toBeNull();
+  rerender({ pane: { ...stuck("a"), fix: { ...stuck("a").fix!, pause: { at: "14:32", of: "f1", reason: "nudge" } } }, fixes: [fixRow("a", "checking", "14:22")] });
+  expect(screen.getByTestId("card")).toHaveClass("needs");
+  expect(label()).toContain("Paused by Assieme at 14:32");
 });
 
 test("Not a problem is on a stuck agent's card, not on a question", () => {
@@ -118,10 +207,12 @@ test("Not a problem is on a stuck agent's card, not on a question", () => {
 
 test("a rule's pause ends with Change this rule, where there are settings; Assieme's own does not", () => {
   const paused = (reason: "nudge" | "high_tokens" | "keeps_acting") => pane("builder-3", { state: "idle", fix: { id: "p", text: "Used 412k tokens.", ask: "assieme",
-    pause: { at: "14:32", of: "f1", reason }, buttons: [{ id: "hint", label: "Give it a hint", kind: "reply", recommended: true }, { id: "resume", label: "Resume without a hint", kind: "action" }] } });
+    pause: { at: "14:32", of: "f1", reason }, buttons: [{ id: "hint", label: "Give it a hint", kind: "reply" }, { id: "resume", label: "Resume without a hint", kind: "action" }] } });
   const onOpenFixes = vi.fn();
   const { rerender } = card({ pane: paused("high_tokens"), onOpenFixes });
   expect(buttons()).toEqual(["Give it a hint", "Resume without a hint", "Change this rule"]);
+  expect(screen.getByRole("button", { name: "Give it a hint" }).className).toContain("ui-key-primary");
+  expect(screen.getByRole("button", { name: "Resume without a hint" }).className).not.toContain("primary");
   fireEvent.click(screen.getByRole("button", { name: "Change this rule" }));
   expect(onOpenFixes).toHaveBeenCalledTimes(1);
   rerender({ pane: paused("keeps_acting"), onOpenFixes });
@@ -157,6 +248,14 @@ test("Assieme's card comes before the agent's own fix while it checks", () => {
   card({ pane: { ...stuck("builder-3"), cause: null }, fixes: [fixRow("builder-3", "checking", "14:22")] });
   expect(screen.getByTestId("card")).toHaveClass("assieme");
   expect(label()).toBe("Assieme is helping it. Started on its own at 14:22");
+});
+
+test("an agent Assieme is checking on keeps its own question, apart from a group", () => {
+  const [a, b2] = ["a", "b"].map((role) => asking({ role, cause: "can’t build: no network" }));
+  const { rerender } = card({ pane: a, panes: [a, b2] });
+  expect(label()).toMatch(/^2 agents stopped/);
+  rerender({ pane: a, panes: [a, b2], fixes: [fixRow("a", "checking", "14:22")] });
+  expect(label()).toMatch(/^Asking you/);
 });
 
 test("a sandbox request of four agents: two equal keys without numbers, and Don’t allow answers for all four", async () => {
@@ -242,6 +341,21 @@ test("no second start while one runs", async () => {
   await press("Start it fresh");
   expect(screen.getByText(/Starting/).textContent).toBe("Starting reviewer fresh…");
   for (const x of screen.getAllByRole("button")) expect(x).toBeDisabled();
+});
+
+test("no start while Leave it stopped runs, and one agent's progress stays off the next one's card", async () => {
+  b.teamLeaveStopped.mockReturnValue(new Promise(() => {}));
+  back(gone("reviewer", PROBLEM.conversation));
+  await press("Leave it stopped");
+  for (const x of screen.getAllByRole("button")) expect(x).toBeDisabled();
+  cleanup();
+  b.agentStartFresh.mockReturnValue(new Promise(() => {}));
+  const of = (role: string) => <ReturnCard cut={{ team: "shop", cause: "mac_restart", live: 4, agents: [] }} agent={gone(role, PROBLEM.conversation)} onChanged={vi.fn()} onNote={vi.fn()} />;
+  const { rerender } = render(of("reviewer"));
+  await press("Start it fresh");
+  rerender(of("tester"));
+  expect(screen.queryByText(/^Starting/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Start it fresh" })).toBeEnabled();
 });
 
 test.each(["quit", "stopped", "unexpected"] as const)("after %s it didn’t come back, with no restart named", (cause) => {

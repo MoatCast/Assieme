@@ -8,8 +8,19 @@ import { errorText } from "./format";
 import { HeldLine } from "./MessageWaiting";
 
 
-/** How long answers that arrive late stay dead to clicks and digits. */
+/** How long answers that arrive late, or replace others, stay dead to clicks and digits. */
 export const LATE_MS = 600;
+
+/** True for a moment after the question on screen (`now`, its id; "" for none) took another one's place: a key pressed
+ *  for the last one must not answer it unseen. */
+export function useSettling(now: string) {
+  const [ready, setReady] = useState(now);
+  useEffect(() => {
+    const t = setTimeout(() => setReady(now), LATE_MS);
+    return () => clearTimeout(t);
+  }, [now]);
+  return ready !== "" && ready !== now;
+}
 
 /** A reply to a stuck agent: the draft (null: no field open) and when the last one went. The panel holds it, so the
  *  words stay when the card under them changes. */
@@ -48,7 +59,7 @@ export const takesDigits = (fix: Pane["fix"]) =>
 /** A permission or sandbox request: its answers weigh the same, and no digit gives one (Paper, 23 Dec). */
 export const equalKeys = (fix: Pane["fix"]) => fix?.ask === "permission" || fix?.ask === "sandbox";
 
-export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onHinted, replyHere, keys = true, faded }: {
+export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onHinted, replyHere, keys = true, faded, disabled = false }: {
   team: string;
   pane: Pick<Pane, "role" | "fix" | "reachable">;
   /** Write a reply opens a field here (a stuck agent: no question on screen to answer in its terminal). */
@@ -65,6 +76,8 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   keys?: boolean;
   /** Typing goes to the terminal, which gets the digits: the numbers are dimmed. */
   faded?: boolean;
+  /** No answer goes yet: the card has just taken another one's place. */
+  disabled?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [pressed, setPressed] = useState<string | null>(null);
@@ -79,15 +92,11 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   const answers = [...buttons.filter((b) => (b.kind !== "reply" || b.id === "hint") && b.kind !== "deny"), ...deny];
   // Answers that arrive after the card (the model suggests them a few seconds late) go after the buttons already there, and
   // answer nothing for a moment, so a click aimed at Write a reply never lands on one (bug 68).
-  const arrivedWith = useRef(answers.length);
-  const late = arrivedWith.current === 0 && answers.length > 0;
-  const [settling, setSettling] = useState(late);
-  useEffect(() => {
-    if (!late) return;
-    setSettling(true);
-    const t = setTimeout(() => setSettling(false), LATE_MS);
-    return () => clearTimeout(t);
-  }, [late]);
+  // Per question, by its text: the id also changes when answers join it.
+  const [first, setFirst] = useState({ text: fix?.text, count: answers.length });
+  if (first.text !== fix?.text) setFirst({ text: fix?.text, count: answers.length });
+  const late = first.count === 0 && answers.length > 0;
+  const settling = useSettling(fix ? `${fix.id}/${late}` : "") || disabled;
 
   const press = async (b: PaneButton) => {
     if (b.id === "hint") return setHint("");
@@ -113,7 +122,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
     return <ReplyField team={team} role={pane.role} draft={hint} restored={restored} onDraft={setHint} onCancel={() => setHint(null)} onSent={(s) => { setHint(null); onHinted?.(s); onChanged(); }} />;
   if (replyHere && replyHere.draft !== null) return <AgentReply team={team} role={pane.role} replyHere={replyHere} />;
 
-  const rec = equalKeys(fix) ? -1 : answers.findIndex((b) => b.recommended); // the agent's, or the next step Assieme recommends: the one ivory key
+  const rec = equalKeys(fix) ? -1 : answers.findIndex((b) => b.recommended || b.id === "hint"); // the agent's, or the next step Assieme recommends: the one ivory key
   const keysEl = answers.length > 0 && (
     <AnswerKeys answers={answers.map((b) => (b.id === "hint" ? "Give it a hint" : b.label))} keys={keys && !deny.length} faded={faded}
       ask={fix?.ask ?? "question"} recommended={rec >= 0 ? rec : undefined}
