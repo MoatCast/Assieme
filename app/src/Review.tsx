@@ -41,6 +41,23 @@ function rich(id: string, text: string): ReactNode {
   return text;
 }
 
+/** A check that passed, in the few words a narrow review has room for (Paper "Narrow window 750: review"). */
+const short = (c: ReviewCheck) => ({
+  tests: c.passed ? `${c.passed} of ${c.passed + (c.failed ?? 0)} tests passed` : "Tests passed",
+  conflicts: "No conflicts",
+  "own-files": "Test files only",
+}[c.id] ?? c.text);
+
+/** What the narrow review keeps folded, so the diff is near the top. */
+function Fold({ title, open, onOpen, children }: { title: ReactNode; open?: boolean; onOpen?: (open: boolean) => void; children: ReactNode }) {
+  return (
+    <details className="fold" open={open} onToggle={(e) => onOpen?.(e.currentTarget.open)}>
+      <summary>{title} <span aria-hidden="true">›</span></summary>
+      {children}
+    </details>
+  );
+}
+
 function ReviewCheckRow({ check, links, sub }: { check: ReviewCheck; links?: ReactNode; sub?: ReactNode }) {
   const mark = MARKS[check.state];
   return (
@@ -138,6 +155,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [narrow, setNarrow] = useState(false);
   const [handed, setHanded] = useState<"asked" | "working" | null>(null); // the agent was asked to commit, finish or resolve
   const [reopened, setReopened] = useState(false); // the choice of who checks claims, from the menu
+  const [unfolded, setUnfolded] = useState(false); // narrow: the evidence is
   const [all, setAll] = useState(false); // every file is listed
   const [mergeTip, setMergeTip] = useState(""); // the commit the question about the tests was asked for
   const [reopens, setReopens] = useState(""); // the findings this work fixes, which a discard opens again
@@ -335,14 +353,17 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   };
   const discardLabel = `Discard ${role}’s work…`;
 
-  const checks = data.checks.map((c) => c.id === "own-files" && c.state === "warn"
+  const agentRun = evidenceNote?.facts.find((f) => f.kind === "tests");
+  const checks = data.checks.map((c) => narrow && c.state === "ok" && !(c.id === "tests" && agentRun?.state === "failed")
+    ? <ReviewCheckRow key={c.id} check={{ ...c, text: short(c), detail: "" }} />
+    : c.id === "own-files" && c.state === "warn"
     ? c.text.split("; ").map((seg) => {
       const other = seg.match(/^(\S+) also changed/)?.[1];
       return <ReviewCheckRow key={seg} check={{ ...c, text: seg }}
         links={other && link(`Compare with ${other} ›`, () => void show(() => reviewCompare(team, role, other)))} />;
     })
     : c.id === "tests" && c.ask ? <TestQuestion key={c.id} team={team} onSet={() => refresh()} />
-    : <ReviewCheckRow key={c.id} check={c} links={follow(c)} sub={c.id === "tests" ? testsSub(c, role, evidenceNote?.facts.find((f) => f.kind === "tests"), () => openRow(rows.find((e) => e.line === "tests")!)) : undefined} />);
+    : <ReviewCheckRow key={c.id} check={c} links={follow(c)} sub={c.id === "tests" ? testsSub(c, role, agentRun, () => openRow(rows.find((e) => e.line === "tests")!)) : undefined} />);
   const comments = open > 0 && (
     <div className="check check-warn">
       <span className="check-mark"><StatusMark state="note" label="Note" /></span>
@@ -376,7 +397,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         <MenuButton label={<Dots />} className="ui-icon-button" ariaLabel="More" align="end" width={312}>
           <MenuItem onSelect={() => askFor("")}>Ask for changes…</MenuItem>
           <MenuItem disabled={busy || data.ahead === 0} onSelect={() => (saved.length ? setDialog("pull") : void pullRequest())}>Open pull request</MenuItem>
-          {evidenceNote?.state === "ready" && <MenuItem onSelect={() => setReopened(true)}>Choose who checks claims…</MenuItem>}
+          {evidenceNote?.state === "ready" && <MenuItem onSelect={() => { setReopened(true); setUnfolded(true); }}>Choose who checks claims…</MenuItem>}
           {narrow && <MenuItem disabled={busy} onSelect={discard}>{discardLabel}</MenuItem>}
         </MenuButton>
       </div>
@@ -387,8 +408,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
             {checkedLine}
             <div className="strip-checks">{claims}{checks}{comments}</div>
             {m.failed && <MergeFailed failed={m.failed} />}
-            {evidence}
-            <PreviewGroup team={team} role={role} pv={pv} />
+            {evidence && <Fold title={<>What <code>{role}</code> did</>} open={unfolded} onOpen={setUnfolded}>{evidence}</Fold>}
+            <Fold title="Preview"><PreviewGroup team={team} role={role} pv={pv} /></Fold>
             <div className="strip-files" role="group" aria-label="Files">
               {data.files.map((f) => (
                 <button key={f.path} type="button" className={`file-chip${f === file ? " on" : ""}`} aria-current={f === file} title={f.path}

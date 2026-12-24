@@ -831,6 +831,50 @@ test("at 750 px the panel stacks, and the footer stays pinned under the diff wit
   }
 });
 
+/** The review panel of a 750 px window. */
+const narrowly = async (fn: () => Promise<void>) => {
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private seen: (e: { contentRect: { width: number } }[]) => void) {}
+    observe() { this.seen([{ contentRect: { width: 474 } }]); }
+    disconnect() {}
+  });
+  try { await fn(); } finally { vi.unstubAllGlobals(); }
+};
+const strip = () => [...document.querySelectorAll(".strip-checks .check")].map((c) => c.textContent);
+
+test("the narrow review says in short what passed, and in full what did not", () => narrowly(async () => {
+  b.reviewerNote.mockResolvedValue(evidenceNote());
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [{ ...OK[0], command: "just check", passed: 212, failed: 0 }, OK[1], OK[2]] as ReviewData["checks"] }));
+  await open();
+  expect(strip()).toEqual(["212 of 212 tests passed", "No conflicts", "Test files only", "2 reviewer comments openShow ›"]);
+  cleanup();
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [OK[0], FAILING[1]] as ReviewData["checks"] }));
+  await open();
+  expect(strip()[0]).toBe("Tests passed"); // no counts were read
+  expect(strip()[1]).toContain(FAILING[1].text);
+}));
+
+test("a run that disagrees with Assieme's keeps its full words in a narrow review", () => narrowly(async () => {
+  b.reviewerNote.mockResolvedValue(testsNote("failed", "mismatch"));
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [{ ...OK[0], command: "just check", passed: 212, failed: 0 }] as ReviewData["checks"] }));
+  await open();
+  expect(strip()[0]).toBe("Tests pass, 212 of 212Assieme’s run passed 212 of 212; builder-1’s last run failed");
+}));
+
+test("the narrow review folds the evidence and the preview", () => narrowly(async () => {
+  b.reviewerNote.mockResolvedValue(evidenceNote());
+  await open();
+  const [did, preview] = [...document.querySelectorAll("details")];
+  expect([did, preview].map((d) => d.querySelector("summary")!.textContent)).toEqual(["What builder-1 did ›", "Preview ›"]);
+  expect([did.open, preview.open]).toEqual([false, false]);
+  expect(screen.getByText("Tests passed after its last edit")).not.toBeVisible();
+  await menu("Choose who checks claims…"); // the choice is in there
+  expect(did.open).toBe(true);
+  expect(screen.getByText("Check what agents say against what they did?")).toBeVisible();
+  expect(preview.open).toBe(false);
+  expect(document.querySelector(".review-foot")!.textContent).not.toContain("Discard");
+}));
+
 test("an older service says so plainly, not \"no method\"", async () => {
   b.reviewConflicts.mockRejectedValue(new Error("no method review.conflicts"));
   b.reviewGet.mockResolvedValue(withChecks({ checks: FAILING, notes: [] }));
