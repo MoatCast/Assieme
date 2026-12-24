@@ -233,10 +233,11 @@ export type TeamForm = {
   /** Private files the person ticked, such as `.env`: copied into each agent's copy, never saved in git. */
   private_files?: string[];
 };
-/** setup, tools and too_large say which kind of problem `reason` is; uncommitted counts the unsaved files, also those saved for an earlier team. */
+/** setup, tools and too_large say which kind of problem `reason` is; uncommitted counts the unsaved files, also those saved for an earlier team;
+ *  private those that look private, such as `.env`, and are left out unless ticked (absent from an older service). */
 /** running_team: a team already running in this project; New team can't start another beside it. */
 export type ProjectCheck = { ok: boolean; reason?: string; setup?: boolean; tools?: boolean; too_large?: boolean; uncommitted?: number;
-  running_team?: string | null };
+  private?: number; running_team?: string | null };
 export const checkProject = (path: string) => call<ProjectCheck>("project.check", { path });
 /** The last team started on this Mac (5e "planner, 2 builders, reviewer: checkout-service, yesterday"): its project and
  *  when it started, ISO (B3; absent from an older service). */

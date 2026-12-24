@@ -21,7 +21,7 @@ beforeEach(() => {
 });
 
 function Note({ check, error = "", calls }: { check: ProjectCheck | null; error?: string; calls: Record<string, () => void> }) {
-  const setup = useFolderSetup("/Users/me/shop", undefined, !!check?.setup || !!check?.uncommitted);
+  const setup = useFolderSetup("/Users/me/shop", undefined, !!check?.setup || !!check?.uncommitted || !!check?.private);
   const [files, setFiles] = useState<FileChoice>({ include: true, without: [], private: [] });
   return <FolderNote name="shop" check={check} error={error} setup={setup} onChoose={calls.choose} onInstallTools={calls.tools}
     onSaved={calls.saved} files={files} onFiles={setFiles} />;
@@ -95,6 +95,38 @@ test("unsaved files are included without stopping, and can be shown or left out"
   fireEvent.click(button("Include them"));
   screen.getByText("3 unsaved files are included,");
   expect(b.folderSave).not.toHaveBeenCalled(); // Start saves them
+});
+
+const status = () => screen.getByRole("status").textContent;
+test("a private file that is the only unsaved one is named, and can be included", async () => {
+  b.folderPreview.mockResolvedValue({ ...UNSAVED, files: 0, sample: [], empty: true });
+  await show({ ok: true, private: 1 });
+  expect(status()).toBe(".env is left out because it looks private.");
+  fireEvent.click(button("Include it"));
+  expect(status()).toBe(".env is included. Agents get a copy, never saved in git.");
+  fireEvent.click(button("Leave it out"));
+  expect(status()).toBe(".env is left out because it looks private.");
+});
+
+test("several private files are chosen one by one", async () => {
+  b.folderPreview.mockResolvedValue({ ...UNSAVED, files: 0, sample: [], empty: true, private: [".env", "a.pem", "secrets"] });
+  await show({ ok: true, private: 3 });
+  expect(status()).toBe("3 files are left out because they look private.");
+  expect(screen.queryByRole("button", { name: /Include/ })).toBeNull();
+  fireEvent.click(button("Show files"));
+  fireEvent.click(box("a.pem").el);
+  expect([box(".env").checked, box("a.pem").checked, box("secrets").checked]).toEqual([false, true, false]);
+  expect(status()).toBe("1 of 3 private files is included. Agents get a copy, never saved in git.");
+  fireEvent.click(box(".env").el);
+  expect(status()).toBe("2 of 3 private files are included. Agents get a copy, never saved in git.");
+  fireEvent.click(button("Hide files"));
+  expect(screen.queryByRole("checkbox")).toBeNull();
+});
+
+test("a private file gone since the check leaves no note", async () => {
+  b.folderPreview.mockResolvedValue({ ...UNSAVED, files: 0, sample: [], empty: true, left_out: [], private: [] });
+  await show({ ok: true, private: 1 });
+  expect(screen.queryByRole("status")).toBeNull();
 });
 
 test("the number is the files that are ticked, also down to one and none", async () => {

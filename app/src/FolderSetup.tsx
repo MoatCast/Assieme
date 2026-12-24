@@ -65,13 +65,51 @@ export function folderState(check: ProjectCheck | null, setup: FolderSetupState,
   if (check.setup) return setup.error ? "failed" : !setup.preview ? "looking" : setup.preview.empty ? "empty" : "first";
   if (!check.ok) return "other";
   if (check.running_team) return "running";
-  if (check.uncommitted) return setup.error ? "failed" : !setup.preview ? "looking" : setup.preview.files ? "uncommitted" : null;
+  if (check.uncommitted || check.private)
+    return setup.error ? "failed" : !setup.preview ? "looking" : setup.preview.files ? "uncommitted" : setup.preview.private?.length ? "private" : null;
   return null;
 }
 
 /** One of Paper 4b's notes. A warning is an alert, the rest a status. */
 function Note({ tone, title, text, action }: { tone: "note" | "needs" | "neutral"; title: string; text?: string; action: React.ReactNode }) {
   return <div className="folder-state" role={tone === "neutral" ? "status" : "alert"}><InlineNote tone={tone} beside title={title} text={text} actions={action} /></div>;
+}
+
+const flip = (list: string[], name: string) => (list.includes(name) ? list.filter((x) => x !== name) : [...list, name]);
+
+/** The files that look private, each to tick. */
+function PrivateRows({ names, ticked, onTicked }: { names: string[]; ticked: string[]; onTicked: (names: string[]) => void }) {
+  return names.map((name) => (
+    <div className="folder-private" key={name}>
+      <Checkbox checked={ticked.includes(name)} onChange={() => onTicked(flip(ticked, name))}><code>{name}</code></Checkbox>
+      {!ticked.includes(name) && <span>Left out: looks private</span>}
+    </div>
+  ));
+}
+
+/** Only private files are unsaved (Paper 4b): left out unless the person includes them. Continue stays on. */
+function PrivateFiles({ names, choice, onChoice }: { names: string[]; choice: FileChoice; onChoice: (c: FileChoice) => void }) {
+  const [shown, setShown] = useState(false);
+  const ticked = choice.include ? names.filter((n) => choice.private.includes(n)) : [];
+  const onTicked = (list: string[]) => onChoice({ ...choice, include: true, private: list });
+  const one = names.length === 1;
+  const n = ticked.length;
+  return (
+    <div className="folder-note unsaved">
+      <div className="folder-note-row">
+        <span role="status">
+          {n ? <><strong>{one ? <><code>{names[0]}</code> is included.</> : `${n} of ${names.length} private files ${n === 1 ? "is" : "are"} included.`}</strong> Agents get a copy, never saved in git.</>
+            : one ? <><strong><code>{names[0]}</code> is left out</strong> because it looks private.</>
+            : <><strong>{`${names.length} files are left out`}</strong> because they look private.</>}
+        </span>
+        <div className="folder-note-links">
+          {one ? <TextAction size="sm" align="end" onClick={() => onTicked(n ? [] : names)}>{n ? "Leave it out" : "Include it"}</TextAction>
+            : <TextAction size="sm" align="end" aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? "Hide files" : "Show files"}</TextAction>}
+        </div>
+      </div>
+      {shown && !one && <div className="folder-files" role="group" aria-label="Private files"><PrivateRows names={names} ticked={ticked} onTicked={onTicked} /></div>}
+    </div>
+  );
 }
 
 /** The folder's unsaved files (Paper 4b, 4g): included unless the person leaves some or all of them out. Continue stays on. */
@@ -82,7 +120,6 @@ function UnsavedFiles({ preview: p, choice, onChoice }: { preview: FolderPreview
   const canLeave = !!p.private; // an older service, on another machine, saves every file whatever it is told
   const last = p.first && p.files - choice.without.length === 1; // a first version needs a file
   const say = (count: number, left: string) => `${count} unsaved ${count === 1 ? "file is" : "files are"} ${left}`;
-  const flip = (list: string[], name: string) => (list.includes(name) ? list.filter((x) => x !== name) : [...list, name]);
   return (
     <div className="folder-note unsaved">
       <div className="folder-note-row">
@@ -101,13 +138,7 @@ function UnsavedFiles({ preview: p, choice, onChoice }: { preview: FolderPreview
               <code>{name}</code></Checkbox>
           ))}
           {p.files > p.sample.length && <span>{`and ${p.files - p.sample.length} more`}</span>}
-          {p.private?.map((name) => (
-            <div className="folder-private" key={name}>
-              <Checkbox checked={choice.private.includes(name)} onChange={() => onChoice({ ...choice, private: flip(choice.private, name) })}>
-                <code>{name}</code></Checkbox>
-              {!choice.private.includes(name) && <span>Left out: looks private</span>}
-            </div>
-          ))}
+          {p.private && <PrivateRows names={p.private} ticked={choice.private} onTicked={(list) => onChoice({ ...choice, private: list })} />}
         </div>
         <span>Saved on a separate branch, <code>assieme/start</code>. Your branch and files stay as they are.</span>
       </>}
@@ -142,6 +173,7 @@ export default function FolderNote({ name, check, error, setup, onChoose, onInst
         action={onAddAgent ? small("Add an agent", () => onAddAgent(t)) : small("Choose another folder", onChoose)} />;
     }
     case "uncommitted": return <UnsavedFiles preview={setup.preview!} choice={choice} onChoice={onFiles} />;
+    case "private": return <PrivateFiles names={setup.preview!.private!} choice={choice} onChoice={onFiles} />;
     case "first": {
       const p = setup.preview!;
       const out = p.left_out;

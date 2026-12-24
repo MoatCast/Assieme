@@ -232,7 +232,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     const c = await choose(p);
     setPage(toTeam && c && folderMovesOn(c) ? "team" : "task");
   };
-  const folder = useFolderSetup(project, machine || undefined, check?.setup ? "first" : check?.uncommitted ? "unsaved" : false);
+  const folder = useFolderSetup(project, machine || undefined, check?.setup ? "first" : check?.uncommitted || check?.private ? "unsaved" : false);
 
   // Closing the window keeps the draft; Start and Discard clear it.
   useEffect(() => {
@@ -436,7 +436,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     } : {};
     return { ...form(), roles: roles.map((r) => ({ ...ownBrief(r), wait_for: waitFor(r) })), ...brought,
       ...(teamName.trim() ? { name: teamName.trim() } : {}),
-      ...(check?.uncommitted && files.include && files.private.length ? { private_files: files.private } : {}) };
+      ...((check?.uncommitted || check?.private) && files.include && files.private.length ? { private_files: files.private } : {}) };
   };
   // The team as it is on screen now, or none once the person went back or is asked about leaving: saving the files takes a while.
   const onScreen = useRef<() => TeamForm | null>(compose);

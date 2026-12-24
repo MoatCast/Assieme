@@ -83,6 +83,21 @@ fn private_files_are_named_apart_from_built_ones() {
     assert!(!looks_private("app/environment"));
 }
 
+/// A project whose only unsaved files look private says how many: the app offers them for the agents' copies. A
+/// certificate in an installed package is not the person's.
+#[test]
+fn a_project_with_only_private_files_unsaved_says_how_many() {
+    let (_dir, root) = saved_project(&["a.txt"]);
+    git(&root, &["checkout", "-q", "--", "a.txt"]);
+    put(&root, &["env/lib/site-packages/certifi/cacert.pem", "vendor/pkg/test.key"]);
+    std::fs::write(root.join(".git/info/exclude"), "env/\nvendor/\n.env\n").unwrap();
+    let p = root.to_str().unwrap();
+    assert_eq!(folder_preview(p).unwrap()["private"], json!([".env"]));
+    assert_eq!(crate::newteam::project_check(p), json!({"ok": true, "private": 1}));
+    std::fs::remove_file(root.join(".env")).unwrap();
+    assert_eq!(crate::newteam::project_check(p), json!({"ok": true}));
+}
+
 /// A save commits the listed files only, leaves secrets out, and a merge in progress changes nothing. Since 21 Dec it
 /// saves on `assieme/start`: the person's branch, index and files stay as they are, and copies start from it.
 #[test]

@@ -182,6 +182,18 @@ test("a private file the person ticks goes with the team, and never into the sav
   expect(b.startTeam.mock.calls[1][0].private_files).toBeUndefined();
 });
 
+test("a private file that is the only unsaved one can go with the team, and git saves none", async () => {
+  b.checkProject.mockResolvedValue({ ok: true, private: 1 });
+  b.folderPreview.mockResolvedValue({ ...UNSAVED, files: 0, sample: [], empty: true });
+  await open();
+  fireEvent.click(button("Include it"));
+  await toTeam();
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].private_files).toEqual([".env"]);
+  expect(b.folderSave).not.toHaveBeenCalled();
+});
+
 test("a draft or an import whose folder has unsaved files opens on Task, where the line is", async () => {
   b.checkProject.mockResolvedValue({ ok: true, uncommitted: 3 });
   b.folderPreview.mockResolvedValue(UNSAVED);

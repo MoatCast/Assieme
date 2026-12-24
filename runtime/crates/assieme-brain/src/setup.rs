@@ -300,6 +300,8 @@ const PRIVATE: [&str; 9] =
     [".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", "credentials*", "secrets*"];
 /// What a save leaves out because it was built, downloaded or made by the Mac.
 const BUILT: [&str; 5] = ["node_modules", ".venv", "venv", "__pycache__", ".DS_Store"];
+/// Folders of installed packages: a certificate or a test key in one came with the package.
+const PACKAGES: [&str; 2] = ["site-packages", "vendor"];
 const MAX_FILES: usize = 20000;
 const LIST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Add and commit may run the person's hooks; just under the app's own 120 s.
@@ -473,7 +475,11 @@ fn plan(project: &str) -> Result<Plan, SetupError> {
 
 pub fn folder_preview(project: &str) -> Result<Value, SetupError> {
     let plan = plan(&expanduser(project))?;
-    let private: Vec<_> = plan.left_out.iter().filter(|p| looks_private(p)).collect();
+    let private: Vec<_> = plan
+        .left_out
+        .iter()
+        .filter(|p| looks_private(p) && !p.split('/').any(|folder| PACKAGES.contains(&folder)))
+        .collect();
     Ok(
         json!({"files": plan.files.len(), "sample": plan.files.iter().take(500).collect::<Vec<_>>(), "left_out": plan.left_out,
               "private": private, "empty": plan.files.is_empty(), "first": plan.first}),

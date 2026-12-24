@@ -374,13 +374,23 @@ pub fn project_check(path: &str) -> Value {
             _ => json!({"ok": false, "reason": NEEDS_SAVE, "setup": true}),
         };
     }
-    // every unsaved file, also one saved for an earlier team: each start includes them again
-    match setup::folder_preview(&path).map(|p| p["files"].as_u64().unwrap_or(0)) {
+    match setup::folder_preview(&path) {
         Err(SetupError::TooLarge(_)) => too_large,
         // shown as the folder's problem; nothing is offered to save
         Err(SetupError::Unfinished(u)) => json!({"ok": false, "reason": u.0}),
-        Err(SetupError::Failed(_)) | Ok(0) => json!({"ok": true}),
-        Ok(n) => json!({"ok": true, "uncommitted": n}),
+        Err(SetupError::Failed(_)) => json!({"ok": true}),
+        Ok(p) => {
+            let mut out = json!({"ok": true});
+            // every unsaved file, also one saved for an earlier team: each start includes them again
+            if p["files"] != 0 {
+                out["uncommitted"] = p["files"].clone();
+            }
+            let private = p["private"].as_array().map_or(0, Vec::len);
+            if private > 0 {
+                out["private"] = json!(private);
+            }
+            out
+        }
     }
 }
 

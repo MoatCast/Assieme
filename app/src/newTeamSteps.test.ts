@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { RoleDraft } from "./bridge";
-import { editReport, folderMovesOn, keptWhen, laterLine, planLine, sizeLine, teamTitle, withDefaults, presetNote, removeRole, restoreRole, teamSummary } from "./newTeamSteps";
+import { editReport, folderMovesOn, folderUsable, keptWhen, laterLine, planLine, sizeLine, teamTitle, withDefaults, presetNote, removeRole, restoreRole, teamSummary } from "./newTeamSteps";
 
 const role = (name: string) => ({ name, agent: "claude", job: "", checkout: "branch", parent: null, brief: "" }) as RoleDraft;
 
@@ -32,8 +32,9 @@ test("a parent the person changed since stays", () => {
 
 test("folderMovesOn only for a clean, passing folder", () => {
   expect(folderMovesOn({ ok: true })).toBe(true);
-  for (const c of [null, { ok: true, uncommitted: 3 }, { ok: false, setup: true }, { ok: false, tools: true }, { ok: false, too_large: true }])
+  for (const c of [null, { ok: true, uncommitted: 3 }, { ok: true, private: 1 }, { ok: false, setup: true }, { ok: false, tools: true }, { ok: false, too_large: true }])
     expect(folderMovesOn(c)).toBe(false);
+  expect(folderUsable({ ok: true, private: 1 })).toBe(true); // Continue stays on
 });
 
 test("teamSummary counts each kind", () => {
