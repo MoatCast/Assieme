@@ -11,7 +11,7 @@
 .setup-page .soft { color: var(--color-text-soft); }
 .setup-page .mute { color: var(--color-text-mute); }
 
-.inline-action:focus-visible, .chip-button:focus-visible, .field-chip:focus-visible,
+.inline-action:focus-visible, .field-chip:focus-visible,
 .add-agent:focus-visible, .team-option:focus-visible, .option-text.plain:focus-visible, .rules-open:focus-visible,
 .bring-go:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
@@ -39,7 +39,7 @@
   color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .warn-note.box { display: flex; align-items: center; gap: var(--spacing-3); }
 .warn-note.box > span { flex: 1; }
-.warn-note .ui-text-action, .warn-inline .ui-text-action { min-height: 0; padding: 0; color: inherit; font-size: inherit; }
+.warn-note .ui-text-action { min-height: 0; padding: 0; color: inherit; font-size: inherit; }
 
 /* 4 Task: the field with its chips and Continue, then starters. */
 .composer { display: flex; flex-direction: column; gap: var(--spacing-6); width: 640px; box-sizing: border-box;
@@ -61,7 +61,6 @@
 .field-chip-pre { color: var(--color-text-soft); }
 .field-chip-pre.mute { color: var(--color-text-mute); }
 .field-chip .caret { color: var(--color-text-mute); font-size: var(--text-xs); }
-.agent-chip .caret { color: var(--color-text-mute); } /* Paper: the caret is 14 px, 4 px after the words */
 .field-chip.remote { cursor: default; }
 .field-chip.remote input { width: 240px; border: 0; outline: none; background: none; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-code); }
 .starters { display: flex; flex-direction: column; gap: var(--spacing-3); width: 640px; }
@@ -124,38 +123,38 @@
 .agent-main { display: flex; flex-direction: column; gap: var(--spacing-2); flex: 1; min-width: 0; }
 .agent-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); }
 .agent-name { color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-code); }
+.agent-row.one-line { align-items: center; }
+/* A first team's row: the job takes the free width, the permissions stand at the end. */
+.agent-title:has(> .agent-job + .ui-dropdown) { flex-wrap: nowrap; }
+.agent-title:has(> .agent-job + .ui-dropdown) > .agent-job { flex: 1; min-width: 0; }
+.agent-title > :is(.agent-name, .ui-dropdown, .agent-new) { flex-shrink: 0; }
+/* A setting an own-words edit just changed (5c). */
+.ui-dropdown.changed .ui-dropdown-field { box-shadow: var(--color-key) 0 0 0 1px inset; }
 .agent-job { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .agent-settings { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-1_5); color: var(--color-text-soft);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.chip-button { padding: 0; border: 0; background: none; cursor: pointer; }
-.agent-chip { display: inline-flex; align-items: center; gap: var(--spacing-1); padding: var(--spacing-0_5) var(--spacing-2); border-radius: var(--radius-sm); background: var(--color-raised);
-  box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap; }
-.agent-chip.changed { box-shadow: var(--color-key) 0 0 0 1px inset; }
-.agent-chip.fixed .caret { display: none; }
 /* More › and Add an agent are TextActions (sm) pulled into the row's edge, as Paper's negative margins do. */
 .agent-row > .ui-text-action, .agent-card-foot > .ui-text-action { flex-shrink: 0; margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1); }
 /* Five or more agents (Paper 5g): one line each, grouped by role, the list scrolling inside the card. */
 .agent-groups { max-height: 320px; overflow-y: auto; }
+/* The team fits the window and only its list scrolls; a window too low for that scrolls the page. */
+.team-body.fit { min-height: 480px; }
+.fit .team-main { min-height: 0; }
+.fit .agent-groups { flex: 0 1 auto; min-height: 0; max-height: none; }
 .agent-group + .agent-group { border-top: 1px solid var(--color-border); }
 .agent-group-title { padding: var(--spacing-3) var(--spacing-4) var(--spacing-1); color: var(--color-text-mute);
   font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .agent-line { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2) var(--spacing-4); }
 .agent-line > .agent-name { flex-shrink: 0; width: calc(var(--spacing-10) * 2 + var(--spacing-4)); }
-.agent-line > :last-child { margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1) calc(var(--spacing-1) * -1) auto; }
+.agent-line + .agent-line, .agent-line-notes + .agent-line { border-top: 1px solid var(--color-border); }
+.agent-line > :nth-last-child(2) { margin-left: auto; }
+.agent-line > :last-child { margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1); }
 /* Paper draws the 40 x 52 musician at half size (20 x 26) in one-line rows. */
 .agent-line-avatar { flex-shrink: 0; zoom: 0.5; }
 .agent-line-notes { display: flex; flex-direction: column; gap: var(--spacing-2); padding: 0 var(--spacing-4) var(--spacing-2); }
 .agent-card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-4); padding: var(--spacing-3) var(--spacing-4);
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .agent-card-foot .grow { flex: 1; }
-.warn-inline { color: var(--color-needs-you-text); }
-.row-note { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2_5) var(--spacing-3); border-radius: var(--radius-row);
-  background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset; color: var(--color-text-soft);
-  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.row-note > span { flex: 1; }
-.row-note.warn { gap: var(--spacing-2); padding: var(--spacing-2_5) var(--spacing-3); border-radius: var(--radius-sm);
-  background: var(--color-needs-you-tint); box-shadow: var(--color-needs-you-border) 0 0 0 1px inset; color: var(--color-needs-you-text);
-  line-height: var(--leading-body); }
 .own-words { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3) var(--spacing-3) var(--spacing-3) var(--spacing-4);
   border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 .own-words input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--color-text);
@@ -163,7 +162,6 @@
 .own-words input::placeholder { color: var(--color-text-mute); }
 .own-words:focus-within { box-shadow: var(--color-focus) 0 0 0 2px inset; }
 .own-words-hint { flex-shrink: 0; white-space: pre-wrap; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.own-words .chip-button { flex-shrink: 0; }
 /* Paper 5c "What changed": a card under the field, a row per change. */
 .change-list { display: flex; flex-direction: column; border-radius: var(--radius-card); background: var(--color-surface);
   box-shadow: var(--color-border-strong) 0 0 0 1px inset; }
@@ -204,6 +202,12 @@
 .more-runs { gap: var(--spacing-2_5) !important; }
 .more-applies { margin-right: auto; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
+/* 5a's thinking effort: menu items that look like Chips, so the arrow keys still reach them. */
+.effort-chips { display: flex; flex-wrap: wrap; gap: var(--spacing-1_5); padding: var(--spacing-1) var(--spacing-3) var(--spacing-2); }
+.effort-chips .ui-menu-item { width: auto; min-height: 0; padding: var(--spacing-1) var(--spacing-3); border-radius: var(--radius-sm); background: var(--color-surface);
+  box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text-soft); }
+.effort-chips .ui-menu-item[aria-checked="true"] { background: var(--color-raised); box-shadow: var(--color-text-mute) 0 0 0 1px inset; color: var(--color-text); font-weight: 600; }
+.effort-chips .check { display: none; }
 /* 5a's tools menu. */
 .tools-menu { display: flex; flex-direction: column; }
 .tools-menu .tools-search { margin: var(--spacing-1) var(--spacing-1) var(--spacing-1_5); padding: 7px var(--spacing-2_5); border: 0; outline: none;
@@ -255,12 +259,13 @@
 .rules-always li { display: flex; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .rules-always li > span:first-child { flex-shrink: 0; width: 28px; }
 
-.menu-side-hint { display: block; max-width: 148px; white-space: normal; text-align: right; font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .newteam-root { display: contents; }
 
 /* The narrow window (as Settings): the team, then what Assieme does for it. */
 @media (max-width: 1023px) {
   .team-body { flex-direction: column; }
   .team-main { flex: none; }
+  .team-body.fit { min-height: auto; }
+  .fit .agent-groups { max-height: 320px; }
   .team-side { width: auto; align-self: stretch; }
 }

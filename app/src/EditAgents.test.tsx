@@ -16,7 +16,7 @@ const ITEMS: ToolItem[] = [
 function show(roles: RoleDraft[], extra: Partial<Parameters<typeof EditAgents>[0]> = {}) {
   const calls = { onEdit: vi.fn(), onAdd: vi.fn(), onMore: vi.fn(), onInstall: vi.fn(), onRules: vi.fn(), onToolPicker: vi.fn(), onDefaults: vi.fn() };
   render(<EditAgents roles={roles} seats={roles.map(() => ({ musician: "violin" as const }))} installed={{ claude: true, codex: true }}
-    models={MODELS} kinds={KINDS} tools={{}} listKey={(x) => x.agent} changed={[]} notes={{}} roleErrors={{}} foot={null}
+    models={MODELS} kinds={KINDS} tools={{}} listKey={(x) => x.agent} changed={[]} notes={{}} roleErrors={{}} foot={null} first={false}
     {...calls} {...extra} />);
   return calls;
 }
@@ -30,6 +30,39 @@ test("a row reads as a sentence: name, role, job, then coding agent, permissions
   screen.getByRole("button", { name: "Coding agent for builder: Claude Code, Opus, High" });
   screen.getByRole("button", { name: "Permissions for builder: Safe" });
   screen.getByText("every installed tool");
+});
+
+test("a first team's row holds the role, the job and what the agent may do; the rest is under More", () => {
+  show([r("builder"), r("reviewer", { kind: "reviewer", level: "read-only", job: "Reads builder’s changes and reports what it finds" })], { first: true });
+  screen.getByRole("button", { name: "Role of builder: Builder" });
+  screen.getByText("writes the change in its own copy.");
+  screen.getByRole("button", { name: "Permissions for builder: Safe permissions" });
+  screen.getByRole("button", { name: "Permissions for reviewer: Read only" });
+  screen.getByRole("button", { name: "More for builder" });
+  expect(screen.queryByRole("button", { name: /^(Coding agent|Tools) for/ })).toBeNull();
+  expect(screen.queryByText("every installed tool")).toBeNull();
+  // a teammate's name inside the job is in code font
+  expect([...document.querySelectorAll(".agent-job code")].map((c) => c.textContent)).toEqual(["builder"]);
+});
+
+test("thinking effort looks like chips and stays in the menu's arrow keys", () => {
+  show([r("builder", { model: "opus", effort: "high" })]);
+  open(/Coding agent for builder/);
+  const effort = screen.getByRole("group", { name: "Thinking effort" });
+  expect([...effort.querySelectorAll('[role="menuitemradio"]')].map((e) => e.textContent)).toEqual(["Default", "High", "Max"]);
+  const max = screen.getByRole("menuitemradio", { name: "Max" });
+  screen.getByRole("menuitemradio", { name: "High" }).focus();
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+  expect(max).toHaveFocus();
+});
+
+test("all four menus are 312 wide", () => {
+  show([r("builder")], { tools: { claude: ITEMS } });
+  for (const name of [/Role of/, /Coding agent for/, /Permissions for/, /Tools for/]) {
+    open(name);
+    expect(screen.getByRole("menu").style.width).toBe("312px");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  }
 });
 
 test("a new role resets the job, instructions, copy and level from the role", () => {
@@ -98,7 +131,7 @@ test("tools: a server switches off in the menu, and the count follows", () => {
 
 test("a changed setting is ringed, a name error shows on its row, More and Add an agent act", () => {
   const c = show([r("reviewer", { agent: "codex" })], { changed: ["reviewer:agent"], roleErrors: { 0: "Names must differ." } });
-  expect(document.querySelector(".agent-chip.changed")?.textContent).toContain("Codex");
+  expect(document.querySelector(".ui-dropdown.changed")?.textContent).toContain("Codex");
   screen.getByText("Names must differ.");
   fireEvent.click(screen.getByRole("button", { name: "More for reviewer" }));
   expect(c.onMore).toHaveBeenCalledWith(0);
@@ -127,6 +160,7 @@ test("five or more agents become one-line rows grouped by role, with the card's 
   expect(screen.queryByText("writes the change in its own copy.")).toBeNull(); // the job sits under More
   screen.getByText("9 agents, grouped by role.");
   screen.getByRole("button", { name: /^Coding agent for reviewer-2/ });
+  expect(screen.getAllByRole("button", { name: /^Permissions for/ })).toHaveLength(9);
   fireEvent.click(screen.getByRole("button", { name: "More for tester" }));
   expect(c.onMore).toHaveBeenCalledWith(8);
   cleanup();

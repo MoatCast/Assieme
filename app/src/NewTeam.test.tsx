@@ -51,6 +51,8 @@ async function open(extra: Partial<Parameters<typeof NewTeam>[0]> = {}) {
   await flush();
   return { onClose, onStarted };
 }
+/** The agent's own row on Team and start, as text (its names are in code font, so they are elements of their own). */
+const rowOf = (agent: string) => button(`More for ${agent}`).parentElement!.textContent;
 async function toTeam(task = "Add rate limiting") {
   fireEvent.change(screen.getByLabelText("Task"), { target: { value: task } });
   fireEvent.click(button("Continue"));
@@ -261,11 +263,32 @@ test("an agent that runs in a container without Docker Desktop waits: it goes wi
   b.containerStatus.mockResolvedValue({ tool: null, running: false, image_ready: false });
   await open();
   await toTeam();
-  screen.getByText(/Docker Desktop isn’t installed, so reviewer can’t start yet/);
+  const row = button("More for reviewer").parentElement!;
+  const note = within(row).getByRole("alert");
+  expect(note.textContent).toContain("Docker Desktop isn’t installed, so reviewer can’t start yetWith the container off, reviewer can read other files on this Mac.");
+  expect(within(note).getAllByRole("button").map((k) => k.textContent)).toEqual(["Turn off the container", "Install Docker Desktop…"]);
   screen.getByText("Once Docker Desktop is installed, reviewer starts by itself.");
   fireEvent.click(button("Start 1 agent"));
   await flush();
   expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => [x.name, x.wait_for])).toEqual([["builder", null], ["reviewer", { kind: "docker" }]]);
+});
+
+test("Turn off the container lets the agent start now; each agent without Docker Desktop has its own note", async () => {
+  b.teamPresets.mockResolvedValue({ presets: [{ id: "builder-reviewer", label: "B", roles: [
+    r("builder", { kind: "builder", agent: "codex", container: true, share_signin: true }),
+    r("reviewer", { kind: "reviewer", checkout: "read-only", container: true })] }], practices: PRACTICES, last: null, models: MODELS,
+    kinds: KINDS, permissions: TABLE, recent: ["/Users/me/shop"] });
+  b.containerStatus.mockResolvedValue({ tool: null, running: false, image_ready: false });
+  await open();
+  await toTeam();
+  expect(screen.getAllByText(/^With the container off/)).toHaveLength(2);
+  expect(document.querySelector(".agent-card-foot .grow")!.textContent).toBe("");
+  fireEvent.click(within(button("More for builder").parentElement!).getByRole("button", { name: "Turn off the container" }));
+  expect(screen.getAllByText(/^With the container off/)).toHaveLength(1);
+  fireEvent.click(button("Start 1 agent"));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => [x.name, x.container, x.share_signin, x.wait_for])).toEqual([
+    ["builder", false, false, null], ["reviewer", true, undefined, { kind: "docker" }]]);
 });
 
 test("Download and build says the container is being built, also after another page, and why a build that failed can be tried again", async () => {
@@ -300,7 +323,7 @@ test("a coding agent not signed in waits at its sign-in: the row says so and Sig
   b.setupStatus.mockResolvedValue({ git: true, agents: { claude: { installed: true, signed_in: false } } });
   await open();
   await toTeam();
-  screen.getByText("Claude Code isn’t signed in on this Mac, so builder can’t start yet.");
+  expect(rowOf("builder")).toContain("Claude Code isn’t signed in on this Mac, so builder can’t start yet.");
   expect(screen.getAllByRole("button", { name: "Sign in" })).toHaveLength(2);
   expect(button("Start 0 agents")).toBeDisabled();
   screen.getByText("Claude Code isn’t signed in on this Mac."); // Paper 5h: no agent can start, so the footer says why
@@ -497,7 +520,7 @@ test("an agent waiting for its sign-in goes with the team: Start counts the othe
   b.setupStatus.mockResolvedValue({ git: true, agents: { claude: { installed: true, signed_in: true }, codex: { installed: true, signed_in: false } } });
   await open();
   await toTeam();
-  screen.getByText("Codex isn’t signed in on this Mac, so lead can’t start yet."); // the waiting row's copy
+  expect(rowOf("lead")).toContain("Codex isn’t signed in on this Mac, so lead can’t start yet."); // the waiting row's copy
   screen.getByText("Once Codex is signed in, lead starts by itself.");
   fireEvent.click(button("Start 2 agents"));
   await flush();
@@ -515,7 +538,7 @@ test("Docker Desktop installed but not running, or a container not built, also w
   render(<NewTeam clis={{ claude: true }} onClose={() => {}} recheckMs={20} />);
   await flush(); await flush();
   await toTeam();
-  screen.getByText(/Docker Desktop isn’t running, so reviewer can’t start yet/);
+  expect(within(button("More for reviewer").parentElement!).getByRole("alert").textContent).toContain("Docker Desktop isn’t running, so reviewer can’t start yet");
   fireEvent.click(button("Open Docker"));
   expect(b.containerOpen).toHaveBeenCalled();
   b.containerStatus.mockResolvedValue({ tool: "docker", running: true, image_ready: true });
@@ -742,11 +765,11 @@ test("an Antigravity agent without team tools still starts; its row offers Conne
   render(<NewTeam clis={{ claude: true, antigravity: true }} onClose={() => {}} />);
   await flush(); await flush();
   await toTeam();
-  screen.getByText("Connect Antigravity to give builder-2 access to Assieme’s team tools.");
+  expect(rowOf("builder-2")).toContain("Connect Antigravity to give builder-2 access to Assieme’s team tools.");
   screen.getByText("Until Antigravity is connected, builder-2 runs without team tools.");
   button("Start 2 agents");
   fireEvent.click(button("Not now"));
-  expect(screen.queryByText(/Connect Antigravity to give/)).toBeNull();
+  expect(rowOf("builder-2")).not.toContain("Connect Antigravity to give");
 });
 
 test("Other teams names the last team's folder and when it ran (Paper 5e)", async () => {
@@ -765,6 +788,7 @@ test("switching an agent to Antigravity takes it out of its container, and no si
     practices: PRACTICES, last: null, models: MODELS, kinds: KINDS, permissions: TABLE, recent: ["/Users/me/shop"] });
   await open({ clis: { codex: true, antigravity: true } });
   await toTeam();
+  fireEvent.click(button("More for builder"));
   fireEvent.click(screen.getByRole("button", { name: /^Coding agent for builder/ }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Antigravity/ }));
   await flush();

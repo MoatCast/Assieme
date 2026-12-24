@@ -29,7 +29,7 @@ import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
 import TeamRules, { changeable, rulesOn } from "./TeamRules";
 import ToolPicker from "./ToolPicker";
-import { PLAIN_TEXT, Key, MenuButton, MenuItem, Sheet, TextAction, TextField } from "./ui";
+import { PLAIN_TEXT, Dropdown, InlineNote, Key, Sheet, TextAction, TextField } from "./ui";
 import Details, { splitDetail } from "./Details";
 import { useSetupStatus } from "./useSetupStatus";
 import "./NewTeam.css";
@@ -558,40 +558,45 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
           {pending ? "Starting…" : `Start ${agentsCount(blocked ? roles.length : startCount)}`}</Key>
       </span>
     </>;
-    const docked = roles.find(noDocker);
     const reviewer = roles.findIndex((r) => (r.kind ?? guessKind(r.name)) === "reviewer");
-    const foot = docked && box(docked)!.running && builds[docked.agent]?.address ? <>Building the container…</>
-      : docked ? <span className="warn-inline">{!box(docked)!.tool ? <>{`Docker Desktop isn’t installed, so ${docked.name} can’t start yet. `}
-          <TextAction onClick={() => void openLink(GET_DOCKER)}>Install Docker Desktop…</TextAction></>
-        : !box(docked)!.running ? <>{`Docker Desktop isn’t running, so ${docked.name} can’t start yet. `}
-          <TextAction onClick={() => void Promise.resolve(containerOpen()).catch((e) => setStartError(errorText(e)))}>Open Docker</TextAction></>
-        : <>{builds[docked.agent]?.error ?? `${docked.name}’s container isn’t built yet. The first time, it downloads about 1.5 GB.`}{" "}
-          <TextAction onClick={() => void build(docked.agent)}>Download and build</TextAction></>}</span>
+    const foot = roles.some(noDocker) ? null
       : roles.length >= 4 && practiceOn.steward !== true ? <>A steward answers the agents’ routine questions for you.{" "}
           <TextAction onClick={() => { setPracticeOn({ ...practiceOn, steward: true }); touched(); }}>Add a steward</TextAction></>
       : reviewer >= 0 && have?.codex && roles.every((r) => r.agent !== "codex") ? <>A second coding agent catches different mistakes.{" "}
           <TextAction onClick={() => edit(reviewer, { agent: "codex" })}>Use Codex for the reviewer</TextAction></>
       : null;
-    const notes = {
-      ...Object.fromEntries(unlinked.filter((r) => !notNow.includes(r.name)).map((r) => [r.name, (
-        <div className="row-note">
-          <span>{`Connect Antigravity to give ${r.name} access to Assieme’s team tools.`}</span>
-          <Key size="sm" onClick={() => setConnecting(true)}>Connect</Key>
-          <TextAction size="sm" onClick={() => setNotNow([...notNow, r.name])}>Not now</TextAction>
-        </div>
-      )])),
-      ...Object.fromEntries(roles.filter(signedOut).filter((r) => !noDocker(r)).map((r) => [r.name, (
-        <div className="row-note warn" role="alert">
-          <span>{`${kindName(r.agent)} isn’t signed in on this Mac, so ${r.name} can’t start yet.`}</span>
-          <Key size="sm" onClick={() => setInstalling({ agent: r.agent, start: "signin" })}>Sign in</Key>
-        </div>
-      )])),
+    // What an agent waits for, in its own row (Paper 5b, 5d); one that needs both Docker and a sign-in says Docker first.
+    const say = (tone: "needs" | "neutral", note: Omit<Parameters<typeof InlineNote>[0], "tone">) =>
+      <div role={tone === "needs" ? "alert" : "status"}><InlineNote tone={tone} {...note} /></div>;
+    const noteOf = (r: RoleDraft, i: number): ReactNode => {
+      const { tool, running } = box(r) ?? {};
+      if (noDocker(r)) {
+        if (running && builds[r.agent]?.address) return say("neutral", { text: "Building the container…" });
+        const off = `With the container off, \`${r.name}\` can read other files on this Mac.`;
+        return say("needs", {
+          title: tool && running ? undefined : `Docker Desktop isn’t ${tool ? "running" : "installed"}, so \`${r.name}\` can’t start yet`,
+          text: tool && running ? `${builds[r.agent]?.error ?? `\`${r.name}\`’s container isn’t built yet. The first time, it downloads about 1.5 GB.`} ${off}` : off,
+          actions: <>
+            <Key size="sm" onClick={() => edit(i, { container: false, share_signin: false })}>Turn off the container</Key>
+            {!tool ? <TextAction size="sm" onClick={() => void openLink(GET_DOCKER)}>Install Docker Desktop…</TextAction>
+              : !running ? <TextAction size="sm" onClick={() => void Promise.resolve(containerOpen()).catch((e) => setStartError(errorText(e)))}>Open Docker</TextAction>
+              : <TextAction size="sm" onClick={() => void build(r.agent)}>Download and build</TextAction>}
+          </>,
+        });
+      }
+      if (signedOut(r)) return say("needs", { beside: true, text: `${kindName(r.agent)} isn’t signed in on this Mac, so \`${r.name}\` can’t start yet.`,
+        actions: <Key size="sm" onClick={() => setInstalling({ agent: r.agent, start: "signin" })}>Sign in</Key> });
+      if (unlinked.includes(r) && !notNow.includes(r.name)) return say("neutral", { beside: true, text: `Connect Antigravity to give \`${r.name}\` access to Assieme’s team tools.`,
+        actions: <><Key size="sm" onClick={() => setConnecting(true)}>Connect</Key>
+          <TextAction size="sm" onClick={() => setNotNow([...notNow, r.name])}>Not now</TextAction></> });
+      return null;
     };
+    const notes = Object.fromEntries(roles.map((r, i) => [r.name, noteOf(r, i)]));
     const lead = roles.find((r) => !r.parent)?.name ?? roles[0]?.name;
     body = (
       <SetupPage stage={stage} position={imported ? "Bring your team over" : onBack ? "4 of 4 · Team" : undefined}
         onBack={() => setPage("task")} onCancel={cancel} footer={footer}>
-        <div className="team-body">
+        <div className={`team-body${roles.length >= GROUP_FROM && !report ? " fit" : ""}`}>
           {blocked ? (
             <div className="team-main">
               <div className="team-head">
@@ -627,7 +632,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
               {/* The answer replaces every agent, so none can be changed while it is on its way. */}
               <div inert={changing} style={{ display: "contents" }}>
                 <EditAgents roles={roles} seats={seats} installed={have ?? {}} models={models} kinds={kinds} tools={tools} listKey={listKey}
-                  changed={report?.changed ?? []} notes={notes} roleErrors={roleErrors} foot={foot}
+                  changed={report?.changed ?? []} notes={notes} roleErrors={roleErrors} foot={foot} first={!last}
                   onEdit={edit} onAdd={add} onMore={setMoreOf} onInstall={(k) => setInstalling({ agent: k, start: "install" })}
                   onRules={setRulesOf} onToolPicker={setToolsOf} onDefaults={saveDefaults} />
               </div>
@@ -638,9 +643,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
                 {changing ? <span className="own-words-hint">{`${editor?.[1] ?? asker} is changing the team…`}</span> : <>
                   <span className="own-words-hint">with</span>
                   {editors.length > 1
-                    ? <MenuButton className="chip-button" width={200} ariaLabel={`Changes made by ${editor![1]}`} label={<span className="agent-chip">{editor![1]}<span className="caret">▾</span></span>}>
-                        {editors.map(([id, label]) => <MenuItem key={id} checked={id === editor![0]} onSelect={() => edits.pickEditor(id)}>{label}</MenuItem>)}
-                      </MenuButton>
+                    ? <Dropdown size="inline" label="Changes made by" value={editor![0]} options={editors.map(([value, label]) => ({ value, label }))} onChange={edits.pickEditor} />
                     : <span className="own-words-hint">{editor?.[1] ?? asker}</span>}
                   <span className="own-words-hint">{"  Return ↵"}</span></>}
               </div>
@@ -675,6 +678,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       {moreOf !== null && roles[moreOf] && (
         <RoleMoreSheet role={roles[moreOf]} roles={roles} musician={seats[moreOf].musician} project={project}
           ownJob={![...Object.values(kinds), ...presets.flatMap((p) => p.roles)].some((x) => x.job === roles[moreOf].job)}
+          installed={have ?? {}} models={models} tools={tools} listKey={listKey} onInstall={(k) => setInstalling({ agent: k, start: "install" })}
+          onToolPicker={() => setToolsOf(moreOf)} onDefaults={saveDefaults}
           onEdit={(c) => edit(moreOf, c)} onBrief={() => setBriefOf(moreOf)} onClose={() => setMoreOf(null)} />
       )}
       {briefOf !== null && roles[briefOf] && perms && (
