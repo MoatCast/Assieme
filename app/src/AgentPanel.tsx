@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, openLink, signinOutcome, teamBringBack,
   type ActivityRow, type AgentDetail as Detail, type AgentWork, type CutOffTeam, type HeldAnswer, type Limit, type MergeResult, type Pane, type ReviewWaiting, type SigninOutcome, type WaitFor } from "./bridge";
 import AgentDetail, { Recent } from "./AgentDetail";
-import { AgentPanelMenu } from "./AgentPanelMenu";
+import { AgentPanelMenu, stoppedNote } from "./AgentPanelMenu";
 import FinishedCard, { type ReviewQueue } from "./FinishedCard";
 import { TellField, useUnsent, type Reply, type Sent } from "./FixButtons";
 import { HeldLine, MessageWaiting, type Delivery } from "./MessageWaiting";
@@ -74,19 +74,30 @@ function OutsideCard({ pane, onChanged, onNotice }: { pane: Pane; onChanged: () 
   const [state, setState] = useState<"idle" | "busy" | "done">("idle");
   const [error, setError] = useState("");
   const [now, setNow] = useState<Awaited<ReturnType<typeof agentBringIn>> | null>(null);
-  const kept = now?.old === "kept" && <><code>{now.role}</code> runs in Assieme. Its old session couldn’t be identified and may still run; close it yourself</>;
-  // The card goes once the new agent takes this row: what is left for the person to do stays in a notice.
+  const keptText = (name: string) => <><code>{name}</code> runs in Assieme. Its old session couldn’t be identified and may still run; close it yourself</>;
+  const kept = now?.old === "kept" && keptText(now.role);
+  const refused = <>Assieme couldn’t start its <code>{pane.role}</code>; the Terminal session still runs.</>;
+  // The card goes once the new agent takes this row, also before the service has answered: what is left for the person to
+  // do stays in a notice.
+  const tell = (state: "note" | "failed", text: ReactNode) => onNotice?.(<Notice state={state} ms={0} onDone={() => onNotice(null)}>{text}</Notice>);
+  const gone = useRef(false);
   const left = useRef(() => {});
-  left.current = () => { if (kept) onNotice?.(<Notice state="note" ms={0} onDone={() => onNotice(null)}>{kept}</Notice>); };
-  useEffect(() => () => left.current(), []);
+  left.current = () => { if (kept) tell("note", kept); };
+  useEffect(() => {
+    gone.current = false;
+    return () => { gone.current = true; left.current(); };
+  }, []);
   const bring = async () => {
     setState("busy");
     setError("");
     try {
-      setNow(await agentBringIn(pane.role));
+      const got = await agentBringIn(pane.role);
+      if (gone.current && got.old === "kept") tell("note", keptText(got.role));
+      setNow(got);
       setState("done");
       onChanged();
     } catch (e) {
+      if (gone.current) tell("failed", <>{refused} {errorText(e)}</>);
       setState("idle");
       setError(errorText(e));
     }
@@ -108,7 +119,7 @@ function OutsideCard({ pane, onChanged, onNotice }: { pane: Pane; onChanged: () 
       </>}
       {state === "done" && now && (kept ? <CheckRow state="note">{kept}</CheckRow>
         : <CheckRow state="done"><code>{now.role}</code> runs in Assieme{now.old ? ", and its Terminal session has stopped" : ". Assieme can now answer and fix it"}</CheckRow>)}
-      {error && <CheckRow state="failed" detail={error}>Assieme couldn’t start its <code>{pane.role}</code>; the Terminal session still runs. <TextAction onClick={() => void bring()}>Try again</TextAction></CheckRow>}
+      {error && <CheckRow state="failed" detail={error}>{refused} <TextAction onClick={() => void bring()}>Try again</TextAction></CheckRow>}
     </div>
   );
 }
@@ -386,7 +397,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
             onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
         </>} />
       )}
-      {said && <p className="panel-said" role="status">{withCode(said)}</p>}
+      {said && !(pane.state === "exited" && said === stoppedNote(role)) && <p className="panel-said" role="status">{withCode(said)}</p>}
       {note && <p className="panel-note" role="alert">{note}</p>}
       {!watchOnly && <div className="panel-usage"><UsageCard team={team} pane={pane} panes={panes} limits={limits} onChanged={onChanged} /></div>}
       {card}

@@ -273,9 +273,9 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
 
   const reviewPanel = reviewing && (
     <Review key={`${reviewing.team}/${reviewing.role}`} team={reviewing.team} role={reviewing.role}
-      from={sel?.kind === "agent" ? sel.role : reviewing.role} onBack={closeReview}
+      from={sel?.kind === "agent" ? sel.role : reviewing.role} onBack={() => closeReview()}
       onMerged={(m) => merged(m, reviewing.team)}
-      onDiscarded={(text, result) => { closeReview(); unpass(reviewing.team, reviewing.role); onDiscarded(text, result, reviewing.team); refresh(); }} />
+      onDiscarded={(text, result) => { closeReview(reviewing); unpass(reviewing.team, reviewing.role); onDiscarded(text, result, reviewing.team); refresh(); }} />
   );
 
   const offer = <CutOff teams={cutOff.filter((t) => t !== offered)} full={!team} onStarted={onCutOffStarted} />;

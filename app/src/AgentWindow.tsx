@@ -1,5 +1,5 @@
 // The agent's own window (Paper "More windows 3"): one agent's panel, with its question and terminal, and nothing else.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { snapshot, windowClose, windowOpen, type Starting } from "./bridge";
 import AgentPanel from "./AgentPanel";
 import { heldFor } from "./FixRow";
@@ -25,6 +25,7 @@ export default function AgentWindow({ team, agent }: { team: string; agent: stri
     if (live()) setStarting(s.starting ?? []);
   }, 5000, []);
   const [said, setSaid] = useState("");
+  const [notice, setNotice] = useState<ReactNode>(null);
   const delivery = useDelivery(team, setSaid, refresh);
   const marks = useMarks(team);
 
@@ -56,7 +57,8 @@ export default function AgentWindow({ team, agent }: { team: string; agent: stri
         failed={failed} mark={{ on: marks.on.includes(agent), toggle: () => marks.toggle(agent) }}
         review={waiting.find((x) => x.team === team && x.role === agent) ?? null}
         done={agentFinished(listModel(map, waiting, starting, {}), agent)}
-        onChanged={refresh} onReview={(t, role) => void windowOpen({ team: t, role, view: "review" })} delivery={delivery} />
+        onChanged={refresh} onReview={(t, role) => void windowOpen({ team: t, role, view: "review" })} delivery={delivery} onNotice={setNotice} />
+      {notice}
     </div>
   );
 }

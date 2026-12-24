@@ -181,6 +181,9 @@ export function useMerge({ team, role, base, off = false, onMerged, onAsked, onP
       if (!isNotAvailableYet(e)) throw e; // an older service: it refuses the merge itself when there are edits
     }
     if (found.ignored?.length) return send(tip, force, []); // no edit is committed, and the refusal says which file is in the way
+    // nobody is there to answer a question any more: it is refused, which the window says
+    if (left.current && found.clashes?.length) throw new Error(`You and \`${role}\` changed the same lines.`);
+    if (left.current && found.files?.length) throw new Error(`Your edits in ${andList(found.files.map((f) => `\`${f}\``))} aren’t saved to git yet.`);
     if (found.clashes?.length) return setAsk({ clashes: found.clashes });
     if (found.files?.length) return setAsk({ files: found.files, tip, force, again });
     return send(tip, force);

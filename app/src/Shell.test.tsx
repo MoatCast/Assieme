@@ -1299,3 +1299,34 @@ test("a notification waits for the answer about unsaved changes", async () => {
   expect(screen.getByText("window for alpha")).toBeInTheDocument();
   expect(screen.getByText("selected a")).toBeInTheDocument();
 });
+
+/** Stops the team shown through its sheet; the window moves to another team that runs. */
+async function stopBeta() {
+  b.recentTeams.mockResolvedValue({ teams: [{ name: "beta", bring_back: true, tasks_done: 0 }] });
+  render(<Shell />);
+  await flush();
+  pressFile("onStopTeam");
+  await flush();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop team" })); });
+  await flush();
+}
+
+test("the notice of a stopped team goes once the team runs again", async () => {
+  await stopBeta();
+  expect(screen.getByTestId("notice").textContent).toBe("beta stopped.");
+  const others = [row("alpha", "a"), row("gamma", "c")];
+  act(() => snap.report!(SNAP(others)));
+  expect(screen.getByTestId("notice").textContent).toBe("beta stopped.");
+  act(() => snap.report!(SNAP([...others, row("beta", "b")])));
+  expect(screen.queryByTestId("notice")).toBeNull();
+});
+
+test("after a stop the window waits for the answer about unsaved changes before it moves on", async () => {
+  leave.hold = true;
+  onTestFinished(() => { leave.hold = false; leave.held = null; });
+  await stopBeta();
+  expect(screen.getByText("window for beta")).toBeInTheDocument();
+  expect(screen.queryByTestId("notice")).toBeNull(); // its own page says it
+  await act(async () => leave.held!());
+  expect(screen.getByText("window for alpha")).toBeInTheDocument();
+});

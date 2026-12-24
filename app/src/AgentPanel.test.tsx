@@ -1019,3 +1019,30 @@ test("an unsent reply and an unsent hint are there again after another agent was
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.getByRole("button", { name: "Give it a hint" })).toBeInTheDocument();
 });
+
+test.each(["kept", "refused"])("an outside agent whose card has gone before the answer: the notice still says it (%s)", async (how) => {
+  let end = { ok: (_: object) => {}, no: (_: Error) => {} };
+  b.agentBringIn.mockReturnValue(new Promise((ok, no) => { end = { ok, no }; }));
+  const onNotice = vi.fn();
+  const { unmount } = await show(pane("builder", { reachable: false }), { watchOnly: true, onNotice });
+  fireEvent.click(screen.getByRole("button", { name: "Bring it into Assieme" }));
+  unmount();
+  expect(onNotice).not.toHaveBeenCalled();
+  await act(async () => (how === "kept" ? end.ok({ team: "shop", role: "builder-2", old: "kept" }) : end.no(new Error("builder didn't start."))));
+  expect(onNotice).toHaveBeenCalledTimes(1);
+  expect(render(onNotice.mock.calls[0][0]).container.textContent).toContain(how === "kept"
+    ? "builder-2 runs in Assieme. Its old session couldn’t be identified and may still run; close it yourself"
+    : "Assieme couldn’t start its builder; the Terminal session still runs. builder didn't start.");
+});
+
+test("a stop that answers after the agent has exited is said once", async () => {
+  let done = (_: object) => {};
+  b.agentStop.mockReturnValue(new Promise((r) => { done = r; }));
+  const { rerender, props } = await show(pane("builder-3"));
+  fireEvent.click(screen.getByRole("button", { name: "More for builder-3" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop builder-3" }));
+  rerender(<AgentPanel {...props} pane={pane("builder-3", { state: "exited", live: false, can_return: true })} />);
+  await act(async () => done({ ok: true, detail: "" }));
+  expect(screen.getAllByText(/stopped\./)).toHaveLength(1);
+});

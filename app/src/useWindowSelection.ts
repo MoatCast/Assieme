@@ -40,6 +40,9 @@ export function useWindowSelection({ model, team, open, waiting, undone, refresh
   // Review opens in the panel; Back returns to the agent (spec "The panel").
   const review = (t: string, role: string) =>
     setReviewing({ team: t, role, ahead: waiting.find((x) => x.team === t && x.role === role)?.ahead ?? 0 });
+  /** `only`: this review, and not one opened since. */
+  const closeReview = (only?: { team: string; role: string }) =>
+    setReviewing((now) => (only && now && (now.team !== only.team || now.role !== only.role) ? now : null));
   /** A change of team `of` was merged: the next change in merge order opens, not the agent that just stopped. A merge can
    *  answer after the person left its review or card, and then what they opened since stays. */
   const showMerged = (m: MergeResult, of: string) => {
@@ -61,7 +64,7 @@ export function useWindowSelection({ model, team, open, waiting, undone, refresh
   useEffect(() => {
     if (!undone || undone.nonce === seenUndo.current) return;
     seenUndo.current = undone.nonce;
-    if (team && undone.team && undone.team !== team) return refresh(); // another team's work: what is open here stays
+    if (undone.team && undone.team !== team) return refresh(); // another team's work: what is open here stays
     setReviewing(null);
     if (team) setChosen({ team, sel: { kind: "agent", role: undone.role } });
     refresh();
@@ -95,5 +98,5 @@ export function useWindowSelection({ model, team, open, waiting, undone, refresh
       setChosen({ team, sel: { kind: "view", view: "overview" } });
   }, [model, team, sel]);
 
-  return { sel, select, reviewing, review, closeReview: () => setReviewing(null), showMerged };
+  return { sel, select, reviewing, review, closeReview, showMerged };
 }

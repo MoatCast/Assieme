@@ -15,10 +15,11 @@ const FakePanel = vi.hoisted(() => ({ team, pane, fixes, onReview, onFullSize, d
   <><MessageWaiting pane={pane} delivery={delivery} />{real.card && <div className="agent-panel"><div className="panel-usage"><div data-card><div className="ui-card-actions"><button type="button">Move remaining work</button></div></div></div><div data-card><button type="button">Next: tester ›</button><div className="ui-card-actions"><button type="button">Behind a flag</button></div></div></div>}<div data-testid="panel-agent" data-fixes={fixes.length}>{pane.role}<div data-terminal tabIndex={-1} data-testid="term" /></div>
     <button type="button" onClick={() => onReview(team, pane.role)}>Review changes</button>
     <button type="button" onClick={() => onFullSize(true)}>Open full size</button></>));
-vi.mock("./Review", () => ({ default: ({ team, role, from, onBack, onMerged }: { team: string; role: string; from: string; onBack: () => void; onMerged: (m: object) => void }) => (
+vi.mock("./Review", () => ({ default: ({ team, role, from, onBack, onMerged, onDiscarded }: { team: string; role: string; from: string; onBack: () => void; onMerged: (m: object) => void; onDiscarded: (t: string) => void }) => (
   <div data-testid="panel-review" data-team={team}>review of {role} from {from}
     <button type="button" onClick={onBack}>back</button>
-    <button type="button" onClick={() => onMerged({ role, base: "main", problem: null, undo: "u1" })}>merge</button></div>) }));
+    <button type="button" onClick={() => onMerged({ role, base: "main", problem: null, undo: "u1" })}>merge</button>
+    <button type="button" onClick={() => onDiscarded("Discarded.")}>discard</button></div>) }));
 vi.mock("./TeamOverview", async (actual) => { const Real = (await actual<typeof import("./TeamOverview")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <div data-testid="panel-overview" /> }; });
 vi.mock("./Terminals", () => ({ default: () => <div data-testid="panel-terminals" /> }));
 vi.mock("./Board", async (actual) => { const Real = (await actual<typeof import("./Board")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <div data-testid="panel-board" /> }; });
@@ -1217,16 +1218,18 @@ test("the merge order keeps what Next left for later, with its failed tests, and
   expect(queueRows().some((r) => r!.includes(open))).toBe(true);
 });
 
+/** What a key does, to run after its screen has gone: an answer that comes late. */
+const later = (key: HTMLElement) => (Object.entries(key).find(([k]) => k.startsWith("__reactProps"))![1] as { onClick: () => void }).onClick;
+
 test("a merge that answers after the person opened another agent leaves that agent open", async () => {
   b.reviewWaiting.mockResolvedValue([{ team: "shop", project: "/p", role: "tester", branch: "b", ahead: 1 }]);
   const { props } = await show(MAP({ panes: [pane("tester", { state: "idle" }), pane("docs", { state: "idle" }), pane("api")] }));
   fireEvent.click(screen.getByRole("button", { name: /^tester,/ }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
-  const answer = screen.getByRole("button", { name: "merge" });
-  const late = Object.entries(answer).find(([k]) => k.startsWith("__reactProps"))![1] as { onClick: () => void };
+  const late = later(screen.getByRole("button", { name: "merge" }));
   fireEvent.click(screen.getByRole("button", { name: /^api,/ }));
   expect(screen.getByTestId("panel-agent").textContent).toBe("api");
-  act(() => late.onClick());
+  act(late);
   expect(props.onMerged).toHaveBeenCalledWith(expect.objectContaining({ role: "tester" }), "shop");
   expect(screen.getByTestId("panel-agent").textContent).toBe("api");
 });
@@ -1237,4 +1240,25 @@ test("another team's undo leaves what is open here", async () => {
   rerender(<Window {...props} undone={{ team: "docs-site", role: "tester", nonce: 1 }} />);
   await flush();
   expect(screen.getByTestId("panel-agent").textContent).toBe("builder-1");
+});
+
+test("with no team shown, an undo or a discard that answers late leaves the review opened since", async () => {
+  b.recentTeams.mockResolvedValue({ teams: [] });
+  b.reviewWaiting.mockResolvedValue([{ team: "old", project: "/p", role: "tester", branch: "b", ahead: 1 }, { team: "old", project: "/p", role: "docs", branch: "c", ahead: 2 }]);
+  const props = { team: null, starting: [], open: null, onNewTeam: vi.fn(), onNewTask: vi.fn(), onMerged: vi.fn(), onDiscarded: vi.fn(), pollMs: 100000 };
+  const { rerender } = render(<Window {...props} />);
+  await flush();
+  fireEvent.click(screen.getAllByRole("button", { name: "Review ›" })[0]);
+  await flush();
+  const discard = later(screen.getByRole("button", { name: "discard" }));
+  fireEvent.click(screen.getByRole("button", { name: "back" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Review ›" })[1]);
+  await flush();
+  expect(screen.getByTestId("panel-review").textContent).toContain("review of docs");
+  act(discard);
+  expect(props.onDiscarded).toHaveBeenCalledWith("Discarded.", undefined, "old");
+  expect(screen.getByTestId("panel-review").textContent).toContain("review of docs");
+  rerender(<Window {...props} undone={{ team: "old", role: "tester", nonce: 1 }} />);
+  await flush();
+  expect(screen.getByTestId("panel-review").textContent).toContain("review of docs");
 });

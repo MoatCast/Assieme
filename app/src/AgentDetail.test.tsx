@@ -597,3 +597,38 @@ test("in the agent's own window, ⌘W asks while there are changes, and Discard 
   await choose(/^Permissions /, "Read only");
   expect(off).toHaveBeenCalled(); // put back: ⌘W is free again
 });
+
+test("after Keep editing, Save goes nowhere: only Discard follows the link or closes the window", async () => {
+  const calls = await open(D());
+  const go = vi.fn();
+  await choose(/^Permissions /, "Safe");
+  act(() => leaveDetails(away, go));
+  await click("Keep editing");
+  await click("Save");
+  expect(calls.close).toHaveBeenCalledTimes(1);
+  expect(go).not.toHaveBeenCalled();
+  cleanup();
+  await open(D());
+  await choose(/^Permissions /, "Safe");
+  act(() => leaveDetails(away, go));
+  await escape(question()!); // Escape keeps editing too
+  await click("Save");
+  expect(go).not.toHaveBeenCalled();
+});
+
+test("instructions still being typed are a change too: a link asks, and Keep editing returns to them", async () => {
+  await open(D());
+  const go = vi.fn();
+  fireEvent.click(within(screen.getByText("Instructions").closest("section")!).getByRole("button", { name: /Edit/ }));
+  await flush();
+  fireEvent.change(screen.getByRole("textbox", { name: "Instructions" }), { target: { value: "Split the work by file." } });
+  act(() => leaveDetails(away, go));
+  expect(go).not.toHaveBeenCalled();
+  expect(question()).toHaveTextContent("You changed its instructions and haven’t saved them.");
+  await click("Keep editing");
+  expect(screen.getByRole("textbox", { name: "Instructions" })).toHaveValue("Split the work by file.");
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Instructions for planner" })).getByRole("button", { name: "Cancel" }));
+  await flush(); // the sheet's own: what was typed is gone, so nothing is left to ask about
+  act(() => leaveDetails(away, go));
+  expect(go).toHaveBeenCalledTimes(1);
+});

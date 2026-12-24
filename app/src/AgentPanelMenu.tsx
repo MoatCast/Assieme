@@ -17,6 +17,9 @@ const MORE = (
   <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.5" /><circle cx="8" cy="8" r="1.5" /><circle cx="13" cy="8" r="1.5" /></svg>
 );
 
+/** Said until the panel itself shows the agent as stopped. */
+export const stoppedNote = (role: string) => `${role} stopped.`;
+
 /** The panel's ··· menu (Paper "the agent's ··· menu open"). Stop and Remove ask first in a sheet. alone: the menu of the
  *  agent's own window, which has no full size and is its own window already. */
 export function AgentPanelMenu({ team, role, agent, full, alone = false, question, holds, onDetails, onFullSize, onChanged, onNote }: {
@@ -66,7 +69,7 @@ export function AgentPanelMenu({ team, role, agent, full, alone = false, questio
       </MoreMenu>
       {asking === "stop" && (
         <Sheet title={<>Stop <code>{role}</code>?</>} onClose={() => setAsking(null)}
-          actions={<><Key disabled={busy} onClick={() => void run(() => agentStop(team, role), `${role} stopped.`)}>Stop {role}</Key>
+          actions={<><Key disabled={busy} onClick={() => void run(() => agentStop(team, role), stoppedNote(role))}>Stop {role}</Key>
             <Key kind="primary" onClick={() => setAsking(null)}>Keep it running</Key></>}>
           <p>Its copy and changes stay, ready to review.{question && <> Its question stays until you bring <code>{role}</code> back{holds && `, and “${holds}” is not handed out`}.</>} The other agents keep working.</p>
         </Sheet>

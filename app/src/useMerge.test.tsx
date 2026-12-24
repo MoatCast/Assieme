@@ -384,3 +384,23 @@ test("a merge refused after its screen has gone is told to the window, without g
   expect(onProblem).not.toHaveBeenCalledWith(expect.stringContaining("moved on"));
   off();
 });
+
+test("edits or clashes found after the screen has gone: the window hears why there was no merge", async () => {
+  const told = vi.fn();
+  const off = onLateRefusal(told);
+  for (const [found, why] of [
+    [{ files: ["retry.py", "config.py"], ignored: [], clashes: [] }, "`tester` was not merged. Your edits in `retry.py` and `config.py` aren’t saved to git yet."],
+    [{ files: ["retry.py"], ignored: [], clashes: [{ file: "retry.py", lines: [[41, 48]] }] }, "`tester` was not merged. You and `tester` changed the same lines."],
+  ] as const) {
+    let answer = (_: object) => {};
+    b.reviewFolderEdits.mockReturnValue(new Promise((ok) => { answer = ok; }));
+    const { unmount } = render(<Host role="tester" base="main" />);
+    await click("Start");
+    unmount();
+    answer(found);
+    await flush();
+    expect(told).toHaveBeenLastCalledWith(why);
+  }
+  expect(b.reviewMerge).not.toHaveBeenCalled();
+  off();
+});

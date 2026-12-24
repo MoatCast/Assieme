@@ -301,12 +301,21 @@ export default function Shell() {
 
   /** Paper "After stopping checkout-service": the window moves to a team that keeps running and says what stopped. With none, it
    *  stays, and the stopped team's own page says it. */
-  const teamStopped = async (stopped: string, next?: string) => {
+  const teamStopped = (stopped: string, next?: string) => {
     if (!next) return;
-    setPicked(next);
-    const teams = await recentTeams().then((r) => r.teams, () => []);
-    setLeft({ team: stopped, run: teams.find((t) => t.name === stopped) });
+    leaveDetails({ team: next, role: null, review: false }, () => {
+      setPicked(next);
+      void recentTeams().then((r) => r.teams, () => []).then((teams) => setLeft({ team: stopped, run: teams.find((t) => t.name === stopped) }));
+    });
   };
+  // The notice goes when that team runs again, from here or elsewhere. The snapshot may still show its agents as they stop.
+  const ended = useRef("");
+  useEffect(() => {
+    if (!left) return void (ended.current = "");
+    const runs = (snap?.teams ?? []).some((t) => t.team === left.team && t.state === "live");
+    if (!runs) ended.current = left.team;
+    else if (ended.current === left.team) setLeft(null);
+  }, [left, snap]);
   const returnLeft = (t: string, fresh: boolean) => { setLeft(null); act(() => (fresh ? teamStartAgain(t) : teamBringBack(t)), () => startedTeam(t)); };
 
   const brief = () => { setBriefing(true); void tickStep("rules"); };
@@ -551,7 +560,7 @@ export default function Shell() {
           }} />
       )}
       {stopping && team && (
-        <StopTeamSheet team={team} agents={agentsHere} asking={asking} others={others} onClose={() => setStopping(false)} onStopped={() => void teamStopped(team, others[0])} />
+        <StopTeamSheet team={team} agents={agentsHere} asking={asking} others={others} onClose={() => setStopping(false)} onStopped={() => teamStopped(team, others[0])} />
       )}
       {stoppingAll && <StopAllSheet teams={stoppingAll} onClose={() => setStoppingAll(null)} />}
       {connecting && createPortal(

@@ -63,11 +63,13 @@ const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((
 const idle = (n: number) => `${n === 1 ? "One" : n} of today’s messages did no work.`;
 
 /** The instructions, in a sheet of their own. Done only changes the draft; the panel's Save sends it. */
-function InstructionsSheet({ role, project, asker, onDone, onClose }: {
+function InstructionsSheet({ role, project, asker, onDone, onTyped, onClose }: {
   role: RoleDraft;
   project: string;
   asker: string;
   onDone: (brief: string) => void;
+  /** Each change of the text, so that a link to another place can ask before it drops it. */
+  onTyped: (brief: string) => void;
   onClose: () => void;
 }) {
   const [text, setText] = useState(role.brief);
@@ -79,6 +81,9 @@ function InstructionsSheet({ role, project, asker, onDone, onClose }: {
     gone.current = false;
     return () => void (gone.current = true);
   }, []);
+  const said = useRef(onTyped);
+  said.current = onTyped;
+  useEffect(() => said.current(text), [text]);
   const improve = async () => {
     setAsking(true);
     setError("");
@@ -135,6 +140,7 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
   const [agents, setAgents] = useState<SetupStatus["agents"] | null>(null);
   const [nodes, setNodes] = useState<MapNode[]>([]);
   const [open, setOpen] = useState<"brief" | "rules" | "tools" | null>(null);
+  const [typed, setTyped] = useState<string | null>(null); // instructions changed in their sheet, before Done
   const [installing, setInstalling] = useState<AgentKind | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [pointed, setPointed] = useState<Instrument | null>(null);
@@ -237,21 +243,24 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
     }
   };
 
+  const unsafe = dirty || typed !== null;
   const next = useRef<(() => void) | null>(null); // where the person goes on to, after Discard or the Save on its way
   const ask = useCallback((go: () => void) => {
     next.current = go;
     if (!sending.current) setLeaving(true);
   }, []);
   useEffect(() => {
-    if (!dirty) return;
+    if (!unsafe) return;
     const mine = unsavedAt = { team, role, ask };
     const off = alone ? onWindowClose(() => ask(() => void windowDestroy())) : null;
     return () => {
       if (unsavedAt === mine) unsavedAt = null;
       void off?.then((f) => f());
     };
-  }, [dirty, team, role, alone, ask]);
+  }, [unsafe, team, role, alone, ask]);
 
+  /** Keep editing: a Save later on goes nowhere either. */
+  const stay = () => { next.current = null; setLeaving(false); };
   /** Cancel, × and Escape all leave through here. */
   const leave = () => {
     if (sending.current) return; // while Save is on its way the panel stays, so a refusal is seen
@@ -402,8 +411,9 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
         )}
       </SidePanel>
       {open === "brief" && (
-        <InstructionsSheet role={asRole} project={d?.project ?? ""} asker={asker} onClose={() => setOpen(null)}
-          onDone={(text) => { set("brief", text, text.trim() === (d?.brief ?? "").trim()); setOpen(null); }} />
+        <InstructionsSheet role={asRole} project={d?.project ?? ""} asker={asker} onClose={() => { setTyped(null); setOpen(null); }}
+          onTyped={(text) => setTyped(text === brief ? null : text)}
+          onDone={(text) => { setTyped(null); set("brief", text, text.trim() === (d?.brief ?? "").trim()); setOpen(null); }} />
       )}
       {open === "rules" && presets?.permissions && (
         <PermissionsEditor role={asRole} project={d?.project ?? ""} table={presets.permissions} asker={asker}
@@ -425,11 +435,11 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
       )}
       {installing && <InstallSheet agent={installing} start="install" status={setup.status} onClose={() => setInstalling(null)} />}
       {leaving && (
-        <Sheet title={<>Discard your changes to <code>{role}</code>?</>} onClose={() => setLeaving(false)} actions={<>
+        <Sheet title={<>Discard your changes to <code>{role}</code>?</>} onClose={stay} actions={<>
           <Key onClick={() => { onClose(); next.current?.(); }}>Discard</Key>
-          <Key kind="primary" onClick={() => setLeaving(false)}>Keep editing</Key>
+          <Key kind="primary" onClick={stay}>Keep editing</Key>
         </>}>
-          <p>{unsaved(draft)}</p>
+          <p>{unsaved(typed === null ? draft : { ...draft, brief: typed })}</p>
         </Sheet>
       )}
     </div>
