@@ -1,12 +1,13 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import { pane } from "./test/fixtures/window";
+import type { Pane } from "./bridge";
+import { Q, fixRow, pane } from "./test/fixtures/window";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import { unsent } from "./FixButtons";
-import { GroupCard } from "./NeedsCards";
+import { GroupCard, NeedsCard } from "./NeedsCards";
 
 const HELD = "Held: goes in once the prompt is empty.";
 const stuck = (role: string) => pane(role, { state: "stuck", cause: "can’t build: no network", fix: { id: `f-${role}`, text: "Refused",
@@ -55,4 +56,122 @@ test("an unsent reply to a group is there again after another agent was open, fo
   expect(b.agentHint.mock.calls).toEqual([["shop", "codex-2", "Use the mirror"], ["shop", "codex-1", "Use the mirror"]]);
   visit(["codex-1", "codex-2"]);
   expect(field()).toBeNull();
+});
+
+type Props = Parameters<typeof NeedsCard>[0];
+const props = (over: Partial<Props> & { pane: Pane }): Props => ({ team: "shop", panes: over.panes ?? [over.pane], fixes: [], place: "agent",
+  onTerminal: vi.fn(), onChanged: vi.fn(), onSent: vi.fn(), onHinted: vi.fn(), onNote: vi.fn(), ...over });
+const card = (over: Partial<Props> & { pane: Pane }) => {
+  const r = render(<NeedsCard {...props(over)} />);
+  return { ...r, rerender: (next: Partial<Props> & { pane: Pane }) => r.rerender(<NeedsCard {...props(next)} />) };
+};
+const label = () => screen.getByTestId("card").querySelector(".ui-card-label .label")!.textContent;
+const buttons = () => within(screen.getByTestId("card")).queryAllByRole("button").map((x) => x.textContent);
+const digit = (key: string) => act(async () => { fireEvent.keyDown(window, { key }); });
+const asking = ({ role = "planner", ...over }: Partial<Pane>) => pane(role, { state: "asking", fix: Q("Flag or main?"), key: `k-${role}`, ...over });
+const atLimit = (role: string, budget: string) => pane(role, { state: "idle", key: `k-${role}`, fix: { id: `budget:${budget}`, budget, limit: 3_000_000, ask: "assieme",
+  text: `\`${role}\` reached its 3M limit for today.`, detail: "Today: 3.1M", buttons: [{ id: "allow", label: "Allow 1M more", kind: "budget" },
+    { id: "keep", label: budget === "*" ? "Keep paused" : "Keep it paused until midnight", kind: "keep", recommended: true }] } });
+
+test("the label names the card that waits, in the agent's words or the team's", () => {
+  const p = asking({ since_s: 720, holds: "Add retry metrics to the dashboard" });
+  const { rerender } = card({ pane: p, doing: "Its own task" });
+  expect(label()).toBe("Asking you for 12 min, holding up “Add retry metrics to the dashboard”");
+  rerender({ pane: p, place: "team" });
+  expect(label()).toBe("planner is waiting for you, holding up “Add retry metrics to the dashboard”");
+  rerender({ pane: asking({ since_s: 20 }), doing: "Split the retry work" });
+  expect(label()).toBe("Asking you, holding up “Split the retry work”");
+  rerender({ pane: asking({ since_s: 20 }) });
+  expect(label()).toBe("Asking you");
+});
+
+test("an agent that needs no card has none", () => {
+  const { container } = card({ pane: pane("builder-1") });
+  expect(container).toBeEmptyDOMElement();
+});
+
+test("a limit is yellow and offers more first", () => {
+  card({ pane: atLimit("builder-1", "builder-1") });
+  expect(screen.getByTestId("card")).toHaveClass("note");
+  expect(label()).toBe("Paused at its daily limit");
+  expect(screen.getByTestId("card").querySelector(".ui-card-question")!.textContent).toBe("builder-1 reached its 3M limit for today.");
+  expect(screen.queryByText(/3\.1M/)).toBeNull();
+  expect(buttons()).toEqual(["Allow 1M more", "Keep it paused until midnight"]);
+});
+
+test("the whole team at its limit is one card", async () => {
+  const p = atLimit("planner", "*");
+  card({ pane: p, panes: [p, ...["a", "b", "c", "d", "e"].map((r) => pane(r)), pane("gone", { live: false, state: "exited" })], place: "team" });
+  expect(label()).toBe("Team paused at its daily limit");
+  expect(screen.getByText("All 6 agents are paused until midnight")).toBeInTheDocument();
+  expect(buttons()).toEqual(["Allow 1M more", "Keep paused"]);
+  await digit("1");
+  expect(b.paneAct).not.toHaveBeenCalled();
+});
+
+test("Not a problem is on a stuck agent's card, not on a question", () => {
+  const { rerender } = card({ pane: asking({}) });
+  expect(buttons()).toEqual(["1Behind a flag", "2To main", "Write a reply"]);
+  rerender({ pane: { ...stuck("builder-2"), cause: null, key: "k" } });
+  expect(buttons()).toEqual(["Ask it to try another way", "Write a reply", "Not a problem"].map((t, i) => (i ? t : `1${t}`)));
+});
+
+test("a rule's pause ends with Change this rule, where there are settings; Assieme's own does not", () => {
+  const paused = (reason: "nudge" | "high_tokens" | "keeps_acting") => pane("builder-3", { state: "idle", fix: { id: "p", text: "Used 412k tokens.", ask: "assieme",
+    pause: { at: "14:32", of: "f1", reason }, buttons: [{ id: "hint", label: "Give it a hint", kind: "reply", recommended: true }, { id: "resume", label: "Resume without a hint", kind: "action" }] } });
+  const onOpenFixes = vi.fn();
+  const { rerender } = card({ pane: paused("high_tokens"), onOpenFixes });
+  expect(buttons()).toEqual(["Give it a hint", "Resume without a hint", "Change this rule"]);
+  fireEvent.click(screen.getByRole("button", { name: "Change this rule" }));
+  expect(onOpenFixes).toHaveBeenCalledTimes(1);
+  rerender({ pane: paused("keeps_acting"), onOpenFixes });
+  expect(buttons()).toContain("Change this rule");
+  rerender({ pane: paused("keeps_acting") });
+  expect(buttons()).not.toContain("Change this rule");
+  rerender({ pane: paused("nudge"), onOpenFixes });
+  expect(buttons()).not.toContain("Change this rule");
+});
+
+test("one agent's answer, note and open hint stay off the next agent's card", async () => {
+  b.paneAct.mockResolvedValue({ ok: false, detail: "planner has moved on." });
+  const { rerender } = card({ pane: asking({ fix: { ...Q("Flag or main?")!, id: "same" } }), place: "team" });
+  await digit("1");
+  expect(screen.getByRole("alert").textContent).toBe("planner has moved on.");
+  b.paneAct.mockResolvedValue({ ok: true, detail: "" });
+  rerender({ pane: asking({ role: "tester", fix: { ...Q("Rerun?")!, id: "same" } }), place: "team" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  await digit("2");
+  expect(b.paneAct).toHaveBeenLastCalledWith({ team: "shop", role: "tester", fix: "same", button: "b2" });
+});
+
+test("keys={false}: no digit answers, a click does", async () => {
+  card({ pane: asking({}), keys: false });
+  await digit("1");
+  expect(b.paneAct).not.toHaveBeenCalled();
+  b.paneAct.mockResolvedValue({ ok: true, detail: "" });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Behind a flag" })); });
+  expect(b.paneAct).toHaveBeenCalledTimes(1);
+});
+
+test("Assieme's card comes before the agent's own fix while it checks", () => {
+  card({ pane: { ...stuck("builder-3"), cause: null }, fixes: [fixRow("builder-3", "checking", "14:22")] });
+  expect(screen.getByTestId("card")).toHaveClass("assieme");
+  expect(label()).toBe("Assieme is helping it. Started on its own at 14:22");
+});
+
+test("a sandbox request of four agents: two equal keys without numbers, and Don’t allow answers for all four", async () => {
+  b.paneAct.mockResolvedValue({ ok: true, detail: "" });
+  const roles = ["codex-1", "codex-2", "codex-3", "codex-5"];
+  const group = roles.map((r) => pane(r, { agent: "codex", state: "stuck", key: `k-${r}`, cause: "can’t build: the sandbox blocks Zig’s cache", fix: { id: `f-${r}`, text: "Sandbox", ask: "sandbox",
+    buttons: [{ id: "allow", label: "Let all four build outside the sandbox for this task", kind: "answer", recommended: true }, { id: "deny", label: "Don’t allow", kind: "deny" }, { id: "r", label: "Reply", kind: "reply" }] } }));
+  card({ pane: group[0], panes: group });
+  expect(buttons()).toEqual(["Let all four build outside the sandbox for this task", "Don’t allow", "Write one reply to all four"]);
+  const [allow, deny] = within(screen.getByTestId("card")).getAllByRole("button");
+  expect(allow.className).toBe(deny.className);
+  expect(allow.className).not.toContain("primary");
+  await digit("1");
+  await digit("2");
+  expect(b.paneAct).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(deny); });
+  expect(b.paneAct.mock.calls.map((c) => c[0])).toEqual(roles.map((r) => ({ team: "shop", role: r, fix: `f-${r}`, button: "deny" })));
 });

@@ -92,3 +92,16 @@ test("a nudge behind unsent text says it is held, once", async () => {
   rerender(draw({ ...fixWith([nudge, reply]), fix: { id: "q2", text: "Another", buttons: [nudge, reply] } }));
   expect(screen.queryByText(HELD)).toBeNull(); // another problem: the line was about the last one
 });
+
+test("a permission request: two brown keys side by side, then the reply, and no number", async () => {
+  const p = fixWith([{ id: "allow", label: "Allow once", kind: "answer", recommended: true }, reply, { id: "deny", label: "Don’t allow", kind: "deny" }]);
+  render(draw({ ...p, fix: { ...p.fix!, ask: "permission" } }));
+  const keys = screen.getAllByRole("button");
+  expect(keys.map((x) => x.textContent)).toEqual(["Allow once", "Don’t allow", "Write a reply"]);
+  expect(keys[1].className).toBe(keys[0].className);
+  expect(keys[0].className).not.toContain("primary");
+  await act(async () => { fireEvent.keyDown(window, { key: "1" }); fireEvent.keyDown(window, { key: "2" }); });
+  expect(b.paneAct).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(keys[1]); });
+  expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder", fix: "q1", button: "deny" });
+});

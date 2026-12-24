@@ -8,11 +8,11 @@ import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 // The panels have their own tests; here each one only says which it is, and an agent's has its real waiting bar.
-const real = vi.hoisted(() => ({ on: false })); // the real Team overview and agent's panel, for the way from one to the other
+const real = vi.hoisted(() => ({ on: false, card: false })); // the real Team overview and agent's panel, for the way from one to the other
 vi.mock("./Terminal", () => ({ default: () => null }));
 vi.mock("./AgentPanel", async (actual) => { const Real = (await actual<typeof import("./AgentPanel")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <FakePanel {...p} /> }; });
 const FakePanel = vi.hoisted(() => ({ team, pane, fixes, onReview, onFullSize, delivery }: { team: string; pane: Pane; fixes: unknown[]; onReview: (t: string, r: string) => void; onFullSize: (on: boolean) => void; delivery: Delivery }) => (
-  <><MessageWaiting pane={pane} delivery={delivery} /><div data-testid="panel-agent" data-fixes={fixes.length}>{pane.role}<div data-terminal tabIndex={-1} data-testid="term" /></div>
+  <><MessageWaiting pane={pane} delivery={delivery} />{real.card && <div data-card><button type="button">Next: tester ›</button><div className="ui-card-actions"><button type="button">Behind a flag</button></div></div>}<div data-testid="panel-agent" data-fixes={fixes.length}>{pane.role}<div data-terminal tabIndex={-1} data-testid="term" /></div>
     <button type="button" onClick={() => onReview(team, pane.role)}>Review changes</button>
     <button type="button" onClick={() => onFullSize(true)}>Open full size</button></>));
 vi.mock("./Review", () => ({ default: ({ team, role, from, onBack, onMerged }: { team: string; role: string; from: string; onBack: () => void; onMerged: (m: object) => void }) => (
@@ -48,7 +48,7 @@ const selectedRow = () => document.querySelector(".agent-list [aria-current='tru
 
 beforeEach(() => {
   vi.resetAllMocks();
-  real.on = false;
+  real.on = real.card = false;
   b.previewList.mockResolvedValue([]);
   localStorage.clear();
   b.reviewWaiting.mockResolvedValue([]);
@@ -132,6 +132,16 @@ test("Return on a row goes into the panel", async () => {
   fireEvent.keyDown(row, { key: "Enter" });
   await flush();
   expect(document.activeElement).toBe(screen.getByTestId("term"));
+});
+
+test("Return on a row whose panel has a card goes to its first answer, not to a button beside the label", async () => {
+  real.card = true;
+  await show(ASKING);
+  const row = screen.getByRole("button", { name: /^planner,/ });
+  row.focus();
+  fireEvent.keyDown(row, { key: "Enter" });
+  await flush();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Behind a flag" }));
 });
 
 test("⌘3 selects the third agent; views are not on ⌘ digits", async () => {

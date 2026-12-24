@@ -53,11 +53,11 @@ export function useWindowKeys({ team, model, sel, select, leaveFull, enabled, ..
     if (toList) list.current?.querySelector<HTMLElement>("[aria-current='true']")?.focus();
   }, [toList]);
 
-  // Return: the card's first button when the panel has a card, else the terminal.
+  // Return: the card's first answer, or its first button, when the panel has a card, else the terminal.
   useEffect(() => {
     if (!intoPanel) return;
     const p = panel.current;
-    (p?.querySelector<HTMLElement>("[data-card] button") ?? p?.querySelector<HTMLElement>("[data-terminal]"))?.focus();
+    (p?.querySelector<HTMLElement>("[data-card] .ui-card-actions button") ?? p?.querySelector<HTMLElement>("[data-card] button") ?? p?.querySelector<HTMLElement>("[data-terminal]"))?.focus();
   }, [intoPanel]);
 
   const onListKey = (e: React.KeyboardEvent) => {

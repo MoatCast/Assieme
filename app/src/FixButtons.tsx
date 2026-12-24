@@ -45,6 +45,9 @@ export function useUnsent(team: string, role: string, field: "tell" | "reply" | 
 export const takesDigits = (fix: Pane["fix"]) =>
   !!fix && (fix.ask ?? "question") === "question" && fix.buttons.some((b) => b.kind !== "reply" && b.kind !== "deny");
 
+/** A permission or sandbox request: its answers weigh the same, and no digit gives one (Paper, 23 Dec). */
+export const equalKeys = (fix: Pane["fix"]) => fix?.ask === "permission" || fix?.ask === "sandbox";
+
 export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onHinted, replyHere, keys = true }: {
   team: string;
   pane: Pick<Pane, "role" | "fix" | "reachable">;
@@ -70,9 +73,8 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   const buttons = fix?.buttons ?? [];
   const done = !!fix && pressed === fix.id && !fix.failed; // an answer that never arrived can be given again
   const reply = buttons.find((b) => b.kind === "reply" && b.id !== "hint");
-  const answers = buttons.filter((b) => (b.kind !== "reply" || b.id === "hint") && b.kind !== "deny");
-  // a permission or sandbox request's "Don't allow" sits on the right, apart from the answers (Paper, 20 Dec)
-  const deny = buttons.find((b) => b.kind === "deny");
+  const deny = buttons.filter((b) => b.kind === "deny"); // last of the answers, whatever order they came in
+  const answers = [...buttons.filter((b) => (b.kind !== "reply" || b.id === "hint") && b.kind !== "deny"), ...deny];
   // Answers that arrive after the card (the model suggests them a few seconds late) go after the buttons already there, and
   // answer nothing for a moment, so a click aimed at Write a reply never lands on one (bug 68).
   const arrivedWith = useRef(answers.length);
@@ -109,9 +111,9 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
     return <ReplyField team={team} role={pane.role} draft={hint} restored={restored} onDraft={setHint} onCancel={() => setHint(null)} onSent={(s) => { setHint(null); onHinted?.(s); onChanged(); }} />;
   if (replyHere && replyHere.draft !== null) return <AgentReply team={team} role={pane.role} replyHere={replyHere} />;
 
-  const rec = answers.findIndex((b) => b.recommended); // the agent's, or the next step Assieme recommends: the one ivory key
+  const rec = equalKeys(fix) ? -1 : answers.findIndex((b) => b.recommended); // the agent's, or the next step Assieme recommends: the one ivory key
   const keysEl = answers.length > 0 && (
-    <AnswerKeys answers={answers.map((b) => (b.id === "hint" ? "Give it a hint" : b.label))} keys={keys}
+    <AnswerKeys answers={answers.map((b) => (b.id === "hint" ? "Give it a hint" : b.label))} keys={keys && !deny.length}
       ask={fix?.ask ?? "question"} recommended={rec >= 0 ? rec : undefined}
       disabled={pending || done || settling} onAnswer={(i) => void press(answers[i])} />
   );
@@ -122,12 +124,11 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
       {(note || fix?.failed) && <p className="card-note" role="alert">{note || fix?.failed}</p>}
       <div className="card-buttons">
         {!late && keysEl}
-        {(reply || (pane.reachable !== false && !answers.some((b) => b.id === "hint"))) && (
+        {!fix?.budget && (reply || (pane.reachable !== false && !answers.some((b) => b.id === "hint"))) && (
           <TextAction className="reply" onClick={() => (replyHere ? replyHere.setDraft("") : onOpenTerminal(pane.role))}>Write a reply</TextAction>
         )}
         {late && keysEl}
-        {deny && <><span className="grow" /><TextAction disabled={pending || done} onClick={() => void press(deny)}>{deny.label}</TextAction></>}
-        {!deny && more}
+        {!deny.length && more}
       </div>
     </>
   );
