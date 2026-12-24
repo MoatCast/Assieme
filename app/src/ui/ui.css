@@ -291,3 +291,71 @@
 .ui-checkbox .box:focus-visible .square { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .ui-checkbox.disabled { opacity: 0.5; cursor: default; }
 .ui-checkbox .box:disabled { cursor: default; }
+
+/* Paper QuestionCard: the tone sets the fill, the edge, the square and the label's colour. */
+.ui-card { display: flex; flex-direction: column; gap: var(--spacing-3); box-sizing: border-box; min-width: 0;
+  padding: var(--spacing-5) var(--spacing-6) var(--spacing-6); border-radius: var(--radius-card); background: var(--color-raised);
+  box-shadow: var(--color-border) 0 0 0 1px inset; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.ui-card.needs { background: var(--color-needs-you-tint); box-shadow: var(--color-needs-you-border) 0 0 0 1px inset; }
+.ui-card.note { background: var(--color-note-tint); box-shadow: var(--color-note-border) 0 0 0 1px inset; }
+.ui-card.assieme { background: var(--color-assieme-tint); box-shadow: var(--color-assieme-border) 0 0 0 1px inset; }
+.ui-card code { font-family: var(--font-code); }
+.ui-card-head { display: flex; align-items: center; gap: var(--spacing-2); }
+.ui-card-label { display: flex; align-items: flex-start; gap: var(--spacing-2); flex: 1; min-width: 0; color: var(--color-working); font-weight: 600; }
+.ui-card.needs .ui-card-label { color: var(--color-needs-you-text); }
+.ui-card.note .ui-card-label { color: var(--color-note-text); }
+.ui-card.assieme .ui-card-label { color: var(--color-assieme); }
+.ui-card-label .square { flex-shrink: 0; width: 8px; height: 8px; margin-top: 6px; background: currentColor; }
+.ui-card.needs .square { background: var(--color-needs-you); }
+.ui-card-label .badge { display: flex; flex-shrink: 0; margin-top: 2px; }
+.ui-card-label .label { flex: 1; min-width: 0; }
+.ui-card-question { font-size: var(--text-xl); line-height: var(--leading-heading); font-weight: 500; }
+.ui-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3); padding-top: var(--spacing-0_5); }
+.ui-card.compact { gap: var(--spacing-2); padding: var(--spacing-3) var(--spacing-3) var(--spacing-3) var(--spacing-2); }
+.ui-card.compact .ui-card-question { font-size: var(--text-sm); line-height: var(--leading-body); font-weight: 400; }
+.ui-card.compact .ui-card-actions { gap: var(--spacing-2); padding-top: 0; }
+
+/* Paper InlineNote. */
+.ui-note { display: flex; align-items: flex-start; gap: var(--spacing-2); box-sizing: border-box; min-width: 0; padding: var(--spacing-3) var(--spacing-4);
+  border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; color: var(--color-text);
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.ui-note.note { background: var(--color-note-tint); box-shadow: var(--color-note-border) 0 0 0 1px inset; }
+.ui-note.needs { background: var(--color-needs-you-tint); box-shadow: var(--color-needs-you-border) 0 0 0 1px inset; }
+.ui-note code { font-family: var(--font-code); }
+.ui-note .text { display: flex; flex-direction: column; gap: var(--spacing-1); flex: 1; min-width: 0; }
+.ui-note .title { font-weight: 600; }
+.ui-note .body { white-space: pre-wrap; }
+.ui-note.neutral .body { color: var(--color-text-soft); }
+.ui-note.note :is(.title, .body.alone) { color: var(--color-note-text); }
+.ui-note.needs :is(.title, .body.alone) { color: var(--color-needs-you-text); }
+.ui-note .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3); padding-top: var(--spacing-1); }
+.ui-note.beside { align-items: center; padding-block: var(--spacing-2); }
+.ui-note.beside .actions { flex-shrink: 0; padding-top: 0; }
+
+/* Paper Breadcrumb. */
+.ui-breadcrumb { display: inline-flex; align-items: center; align-self: flex-start; gap: var(--spacing-1_5); min-height: var(--size-hit); padding: 0;
+  border: 0; border-radius: var(--radius-xs); background: none; flex-shrink: 0; cursor: pointer; color: var(--color-text-soft);
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap; }
+.ui-breadcrumb.mono span:last-child { font-family: var(--font-code); }
+.ui-breadcrumb:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+/* Paper Radio: the native radio is the 24 px hit area, the 14 px circle is drawn in it; -5 px margins keep the row's height. */
+.ui-radio { display: inline-flex; align-items: center; gap: var(--spacing-2); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui);
+  cursor: pointer; }
+.ui-radio input { appearance: none; -webkit-appearance: none; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: var(--size-hit); height: var(--size-hit); margin: -5px; cursor: inherit; }
+.ui-radio input::before { content: ""; width: 14px; height: 14px; border-radius: 50%; box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+.ui-radio input:checked::before { box-shadow: var(--color-key) 0 0 0 4px inset; }
+.ui-radio input:focus-visible { outline: none; }
+.ui-radio input:focus-visible::before { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.ui-radio code { font-family: var(--font-code); }
+.ui-radio.disabled { opacity: 0.5; cursor: default; }
+
+/* Paper PanelHeader. */
+.ui-panel-header { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-6) var(--spacing-7) var(--spacing-4); }
+.ui-panel-header .who { display: flex; flex-direction: column; gap: var(--spacing-1); flex: 1; min-width: 0; }
+.ui-panel-header h2 { margin: 0; color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); }
+.ui-panel-header h2.mono { font-family: var(--font-code); }
+.ui-panel-header p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.ui-panel-header code { font-family: var(--font-code); }
+.ui-panel-header .end { display: flex; align-items: center; gap: var(--spacing-1); flex-shrink: 0; }

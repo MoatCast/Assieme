@@ -78,3 +78,11 @@ down by the edge it loses), never a gradient or glow. Sizes: md 36 (14/20, paddi
 outline key takes `--color-raised`). Disabled keeps its fill, drops its edge and goes to half opacity, the rule every
 control follows. One ivory key per place; the rest are brown. Text actions are underlined text, not keys. Shared
 pieces live in `app/src/ui/`; use them instead of new CSS.
+
+## Cards, notes and navigation
+
+- `QuestionCard` is the one card for a question or a message with actions: `needs` coral, `note` yellow, `assieme` blue,
+  `neutral` raised with a green label and no square. `compact` is the menu bar's size.
+- `InlineNote` stays inside a page or sheet until its cause is gone; a message that leaves by itself is a `Notice`.
+- `Breadcrumb` goes back one level, `PanelHeader` names a panel, `Radio` is one choice out of several (a chosen one has the
+  thick ivory ring). Put a question's radios in a `radiogroup` with a `name` of their own.
