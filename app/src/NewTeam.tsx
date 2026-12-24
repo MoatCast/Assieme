@@ -18,12 +18,12 @@ import InstallSheet from "./InstallSheet";
 import { AGENT_KINDS, canContain, kindName } from "./kinds";
 import { clearDraft, loadDraft, saveDraft, type Saved } from "./newTeamDraft";
 import { useContainers, useDraftEdit, useNewTeamOptions, useProjectCheck } from "./newTeamHooks";
-import { type Describe, type Later, type TeamChange, folderMovesOn, keptWhen, laterLine, sizeLine, teamSummary, teamTitle, withDefaults } from "./newTeamSteps";
+import { type Describe, type Later, type TeamChange, folderMovesOn, folderUsable, keptWhen, laterLine, sizeLine, teamSummary, teamTitle, withDefaults } from "./newTeamSteps";
 import Musician from "./Musician";
 import Offline from "./Offline";
 import PermissionsEditor, { defaultLevel } from "./PermissionsEditor";
 import ProjectStep, { base } from "./ProjectStep";
-import { remoteCheck, remoteMachines, startTeamOn } from "./remote";
+import { folderSaveOn, remoteCheck, remoteMachines, startTeamOn } from "./remote";
 import SetupStage, { type SeatOnStage, type SetupScene } from "./SetupStage";
 import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
@@ -76,7 +76,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   /** The project already has a running team: add an agent to it instead (New team closes). */
   onAddAgent?: (team: string) => void;
 }) {
-  const { machine, setMachine, changeMachine, project, check, checkError, without, setWithout,
+  const { machine, setMachine, changeMachine, project, check, checkError, files, setFiles,
     folderNote, setFolderNote, verify, choose } = useProjectCheck(recheckMs);
   const [machines, setMachines] = useState<string[]>([]);
   const [there, setThere] = useState<Clis | null>(null); // the agents on that machine, once it answers
@@ -229,7 +229,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     const c = await choose(p);
     setPage(toTeam && c && folderMovesOn(c) ? "team" : "task");
   };
-  const folder = useFolderSetup(project, machine || undefined, !!check?.setup);
+  const folder = useFolderSetup(project, machine || undefined, check?.setup ? "first" : check?.uncommitted ? "unsaved" : false);
 
   // Closing the window keeps the draft; Start and Discard clear it.
   useEffect(() => {
@@ -394,6 +394,11 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     setStartDetail("");
     setDirtyCopy(null);
     try {
+      // The unsaved files now, not at Continue: edits made in between are included too.
+      if (check?.uncommitted) {
+        const how = files.include ? { without: files.without } : { leaveOut: true };
+        await (machine ? folderSaveOn(project, machine, how) : folderSave(project, how));
+      }
       // origin: Activity records the import, with its Undo
       const brought = imported ? {
         ...(imported.from === "bringover" && { scripts: imported.scripts ?? {}, allow_scripts: imported.allow_scripts ?? [], cards: imported.cards ?? [] }),
@@ -470,7 +475,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   );
   else if (page === "task") body = (
     <TaskStep first={!last} position={onBack ? "3 of 4 · Task" : undefined} task={task} onTask={(t) => { setTask(t); touched(); }} project={project} stage={stage}
-      canContinue={!!project && (folderMovesOn(check) || (!!check?.ok && !!check.uncommitted && !check.running_team && without))}
+      canContinue={!!project && folderUsable(check)}
       chips={<ProjectStep machines={machines} machine={machine} project={project} recent={machine ? [] : recent}
         onMachine={(m) => {
           if (m === machine) return;
@@ -480,7 +485,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
         onScript={() => void pickScript().then((p) => { if (p) { setScript(p); setPage("bring"); } }, (e) => setFolderNote(errorText(e)))} />}
       folder={project || folderNote || machineError ? { name, check, error: folderNote || machineError || checkError, setup: folder,
         onChoose: otherFolder, onInstallTools: () => void installTools().catch((e) => setFolderNote(errorText(e))),
-        onSaved: (goOn) => void verify(project, true).then((c) => goOn && task.trim() && folderMovesOn(c) && setPage("team")), onContinueWithout: () => { setWithout(true); setPage("team"); }, onAddAgent } : null}
+        onSaved: (goOn) => void verify(project, true).then((c) => goOn && task.trim() && folderUsable(c) && setPage("team")), files, onFiles: setFiles, onAddAgent } : null}
       onContinue={() => setPage("team")} onSkip={() => { setTask(""); setPage("team"); touched(); }}
       onBack={onBack} onCancel={cancel} />
   );

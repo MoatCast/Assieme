@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { ProjectCheck } from "./bridge";
 import { b } from "./test/bridgeMock";
@@ -6,7 +7,8 @@ import { b } from "./test/bridgeMock";
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import FolderNote, { useFolderSetup } from "./FolderSetup";
-import { flush } from "./test/helpers";
+import type { FileChoice } from "./newTeamHooks";
+import { button, flush } from "./test/helpers";
 
 const PREVIEW = { files: 214, sample: ["index.html"], first: true, empty: false, left_out: [".env", "private-key.pem", "a", "b"] };
 beforeEach(() => {
@@ -16,12 +18,13 @@ beforeEach(() => {
 });
 
 function Note({ check, error = "", calls }: { check: ProjectCheck | null; error?: string; calls: Record<string, () => void> }) {
-  const setup = useFolderSetup("/Users/me/shop", undefined, !!check?.setup);
+  const setup = useFolderSetup("/Users/me/shop", undefined, !!check?.setup || !!check?.uncommitted);
+  const [files, setFiles] = useState<FileChoice>({ include: true, without: [] });
   return <FolderNote name="shop" check={check} error={error} setup={setup} onChoose={calls.choose} onInstallTools={calls.tools}
-    onSaved={calls.saved} onContinueWithout={calls.without} />;
+    onSaved={calls.saved} files={files} onFiles={setFiles} />;
 }
 async function show(check: ProjectCheck | null, error = "") {
-  const calls = { choose: vi.fn(), tools: vi.fn(), saved: vi.fn(), without: vi.fn() };
+  const calls = { choose: vi.fn(), tools: vi.fn(), saved: vi.fn() };
   render(<Note check={check} error={error} calls={calls} />);
   await flush();
   return calls;
@@ -59,13 +62,61 @@ test("an empty folder offers Start project; a failed save keeps git's words and 
   expect(calls.saved).toHaveBeenCalledTimes(1);
 });
 
-test("unsaved files: Save N files or Continue without them", async () => {
-  const calls = await show({ ok: true, uncommitted: 3 });
-  fireEvent.click(screen.getByRole("button", { name: "Continue without them" }));
-  expect(calls.without).toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Save 3 files" }));
+const UNSAVED = { ...PREVIEW, first: false, files: 3, sample: ["src/limits.py", "src/login.py", "tests/test_login.py"], left_out: [".env"], private: [".env"] };
+const box = (name: string) => {
+  const el = screen.getByRole("checkbox", { name }) as HTMLButtonElement;
+  return { el, checked: el.getAttribute("aria-checked") === "true", disabled: el.disabled };
+};
+
+test("unsaved files are included without stopping, and can be shown or left out", async () => {
+  b.folderPreview.mockResolvedValue(UNSAVED);
+  await show({ ok: true, uncommitted: 3 });
+  screen.getByText("3 unsaved files are included,");
+  expect(screen.getByRole("status").textContent).toBe("3 unsaved files are included, so agents see your latest work.");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(button("Show files"));
+  expect(box("src/login.py").checked).toBe(true);
+  expect(box(".env").checked).toBe(false);
+  expect(box(".env").disabled).toBe(true);
+  screen.getByText("Left out: looks private");
+  expect(document.body.textContent).toMatch(/Saved on a separate branch, assieme\/start\. Your branch and files stay as they are\./);
+  fireEvent.click(button("Hide files"));
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  fireEvent.click(button("Leave them out"));
+  screen.getByText("3 unsaved files are left out.");
+  expect(screen.getByRole("status").textContent).toBe("3 unsaved files are left out. Agents start from the last saved version.");
+  fireEvent.click(button("Include them"));
+  screen.getByText("3 unsaved files are included,");
+  expect(b.folderSave).not.toHaveBeenCalled(); // Start saves them
+});
+
+test("the number is the files that are ticked, also down to one and none", async () => {
+  b.folderPreview.mockResolvedValue({ ...UNSAVED, files: 2, sample: ["a.py", "b.py"], private: undefined });
+  await show({ ok: true, uncommitted: 2 });
+  fireEvent.click(button("Show files"));
+  fireEvent.click(box("a.py").el);
+  screen.getByText("1 unsaved file is included,");
+  fireEvent.click(box("b.py").el);
+  screen.getByText("2 unsaved files are left out.");
+  fireEvent.click(button("Include them"));
+  screen.getByText("2 unsaved files are included,");
+  expect(box("a.py").checked).toBe(true);
+});
+
+test("a project with no saved version of its own keeps its files: there is none to start from without them", async () => {
+  b.folderPreview.mockResolvedValue({ ...UNSAVED, first: true });
+  await show({ ok: true, uncommitted: 3 });
+  expect(screen.queryByRole("button", { name: "Leave them out" })).toBeNull();
+});
+
+test("when the unsaved files can't be listed, Try again lists them again", async () => {
+  b.folderPreview.mockRejectedValueOnce(new Error("Listing this folder took too long.")).mockResolvedValue(UNSAVED);
+  await show({ ok: true, uncommitted: 3 });
+  screen.getByText("Listing this folder took too long.");
+  fireEvent.click(button("Try again"));
   await flush();
-  expect(calls.saved).toHaveBeenCalledWith(false);
+  screen.getByText("3 unsaved files are included,");
+  expect(b.folderSave).not.toHaveBeenCalled();
 });
 
 test("too large, developer tools and a check error each have their one action", async () => {

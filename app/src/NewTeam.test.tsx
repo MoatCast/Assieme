@@ -114,14 +114,69 @@ test("the first pages say where they are; an import and a later team carry no nu
   expect(document.querySelector(".setup-position")).toBeNull();
 });
 
-test("a folder with unsaved files blocks Continue until it is saved or skipped", async () => {
+const UNSAVED = { files: 3, sample: ["a.py", "b.py", "c.py"], left_out: [".env"], private: [".env"], empty: false, first: false };
+
+test("a folder with unsaved files does not hold up Continue, and Start saves them first", async () => {
   b.checkProject.mockResolvedValue({ ok: true, uncommitted: 3 });
+  b.folderPreview.mockResolvedValue(UNSAVED);
+  b.folderSave.mockResolvedValue({ ok: true });
+  const { onStarted } = await open();
+  fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
+  expect(button("Continue")).toBeEnabled();
+  await toTeam();
+  screen.getByRole("heading", { name: "Builder and reviewer" });
+  expect(b.folderSave).not.toHaveBeenCalled();
+  b.folderSave.mockRejectedValueOnce(new Error("Saving took too long."));
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(screen.getByRole("alert").textContent).toContain("Saving took too long.");
+  expect(b.startTeam).not.toHaveBeenCalled();
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(b.folderSave).toHaveBeenLastCalledWith("/Users/me/shop", { without: [] });
+  expect(b.folderSave.mock.invocationCallOrder[1]).toBeLessThan(b.startTeam.mock.invocationCallOrder[0]);
+  expect(onStarted).toHaveBeenCalledWith("shop");
+});
+
+test("unsaved files left out stay out, until another project is chosen", async () => {
+  b.checkProject.mockResolvedValue({ ok: true, uncommitted: 3 });
+  b.folderPreview.mockResolvedValue(UNSAVED);
+  b.folderSave.mockResolvedValue({ ok: true });
+  await open();
+  fireEvent.click(button("Leave them out"));
+  await toTeam();
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(b.folderSave).toHaveBeenLastCalledWith("/Users/me/shop", { leaveOut: true });
+  expect(b.startTeam).toHaveBeenCalled();
+  b.pickFolder.mockResolvedValue("/Users/me/other");
+  fireEvent.click(button("Edit task"));
+  fireEvent.click(screen.getByRole("button", { name: /shop/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Choose a folder/ }));
+  await flush(); await flush();
+  screen.getByText("3 unsaved files are included,");
+});
+
+test("a draft or an import whose folder has unsaved files opens on Task, where the line is", async () => {
+  b.checkProject.mockResolvedValue({ ok: true, uncommitted: 3 });
+  b.folderPreview.mockResolvedValue(UNSAVED);
+  for (const from of [undefined, "herdr"] as const) {
+    await open({ draft: { id: "d1", project: "/p", task: "Fix login", practices: {}, why: "", roles: PRESETS[0].roles, from } });
+    screen.getByText("3 unsaved files are included,");
+    expect(button("Continue")).toBeEnabled();
+    cleanup();
+    localStorage.clear();
+  }
+});
+
+test("Save and continue goes on also when the folder counts files again after its first save", async () => {
+  b.checkProject.mockResolvedValue({ ok: false, setup: true });
+  b.folderPreview.mockResolvedValue({ files: 2, sample: ["a", "b"], left_out: [], empty: false, first: true });
+  b.folderSave.mockResolvedValue({ ok: true });
   await open();
   fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
-  expect(button("Continue")).toBeDisabled();
-  screen.getByText(/has 3 unsaved files/);
-  expect(screen.getByRole("alert").textContent).toContain("saves them on a separate branch, assieme/start, and the agents copy from there. Your main branch stays as it is.");
-  fireEvent.click(button("Continue without them"));
+  b.checkProject.mockResolvedValue({ ok: true, uncommitted: 2 });
+  fireEvent.click(button("Save and continue"));
   await flush();
   screen.getByRole("heading", { name: "Builder and reviewer" });
 });

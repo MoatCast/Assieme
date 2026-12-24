@@ -86,6 +86,15 @@
 .folder-note.warm strong { color: var(--color-note-text); }
 .folder-note.large { padding: var(--spacing-3) var(--spacing-4); }
 .folder-note.first { flex-direction: column; align-items: stretch; gap: var(--spacing-2_5); }
+.folder-note.unsaved { flex-direction: column; align-items: stretch; gap: var(--spacing-3); }
+.folder-note code { font-family: var(--font-code); color: var(--color-text); }
+.folder-note-row > [role="status"] { flex: 1; min-width: 0; }
+.folder-note-links { display: flex; flex-shrink: 0; gap: var(--spacing-2); }
+.folder-files { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2); max-height: 280px; overflow-y: auto; margin-left: calc(-1 * var(--spacing-1));
+  padding: var(--spacing-3) 0 var(--spacing-1) var(--spacing-1); /* room for a checkbox's hit area and focus ring */
+  border-top: 1px solid var(--color-border); }
+.folder-files code { overflow-wrap: anywhere; }
+.folder-private { display: flex; align-items: center; gap: var(--spacing-3); color: var(--color-note-text); }
 .folder-note-row { display: flex; align-items: center; gap: var(--spacing-4); }
 .folder-note-text { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
 .folder-note-title { font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }

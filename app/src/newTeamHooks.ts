@@ -55,6 +55,10 @@ export function useNewTeamOptions(retryMs: number, onLoaded: (p: Presets, s: Set
   return { offline, presets, last, recent, loaded, practices, models, kinds, perms, defaults, setDefaults };
 }
 
+/** The folder's unsaved files the team starts with: all of them, without the ones left out one by one, or none. */
+export type FileChoice = { include: boolean; without: string[] };
+const ALL_FILES: FileChoice = { include: true, without: [] };
+
 /** The team's folder, on this Mac or another machine, and what the check of it says. */
 export function useProjectCheck(recheckMs: number) {
   const [machine, showMachine] = useState<string | null>(null); // null: this Mac
@@ -63,7 +67,7 @@ export function useProjectCheck(recheckMs: number) {
   const [project, setProject] = useState("");
   const [check, setCheck] = useState<ProjectCheck | null>(null);
   const [checkError, setCheckError] = useState("");
-  const [without, setWithout] = useState(false); // Continue without the unsaved files
+  const [files, setFiles] = useState<FileChoice>(ALL_FILES);
   const [folderNote, setFolderNote] = useState("");
   const latest = useRef(0); // only the newest folder check may change what is shown
 
@@ -85,7 +89,7 @@ export function useProjectCheck(recheckMs: number) {
   /** A folder chosen: checked. */
   const choose = (p: string) => {
     setProject(p);
-    setWithout(false);
+    setFiles(ALL_FILES);
     setFolderNote("");
     return verify(p);
   };
@@ -116,7 +120,7 @@ export function useProjectCheck(recheckMs: number) {
     return () => { stopped = true; clearInterval(timer); };
   }, [check?.tools, check?.running_team, project, machine, recheckMs]);
 
-  return { machine, setMachine, changeMachine, project, check, checkError, without, setWithout, folderNote, setFolderNote, verify, choose };
+  return { machine, setMachine, changeMachine, project, check, checkError, files, setFiles, folderNote, setFolderNote, verify, choose };
 }
 
 /** Which agent changes a team in your own words, when both are installed: the one picked last. */

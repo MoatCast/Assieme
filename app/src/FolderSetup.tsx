@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { folderPreview, folderSave, type FolderPreview, type ProjectCheck } from "./bridge";
 import { folderPreviewOn, folderSaveOn } from "./remote";
-import { Key, TextAction } from "./ui";
+import type { FileChoice } from "./newTeamHooks";
+import { Checkbox, Key, TextAction } from "./ui";
 import { errorText } from "./format";
 
 const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
@@ -11,8 +12,8 @@ export type FolderSetupState = { preview: FolderPreview | null; error: string; b
   save: () => Promise<boolean>; retry: () => void };
 
 /** A first saved version (or a new one) for the chosen folder. `folderSave` picks the right commit itself.
- *  `load`: look through the folder now (the note shows it); a plain save, for uncommitted files, needs no preview. */
-export function useFolderSetup(project: string, machine?: string, load = true): FolderSetupState {
+ *  `load`: what the note shows of the folder, looked through anew when it changes; false looks at nothing. */
+export function useFolderSetup(project: string, machine?: string, load: string | boolean = true): FolderSetupState {
   const [preview, setPreview] = useState<FolderPreview | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -47,7 +48,9 @@ export type FolderNoteProps = {
   name: string; check: ProjectCheck | null; error: string; setup: FolderSetupState;
   onChoose: () => void; onInstallTools: () => void;
   /** goOn: the person clicked "Save and continue". */
-  onSaved: (goOn: boolean) => void; onContinueWithout: () => void;
+  onSaved: (goOn: boolean) => void;
+  /** Which unsaved files the team starts with. */
+  files: FileChoice; onFiles: (c: FileChoice) => void;
   /** Opens Add agent for the team already running in this project. */
   onAddAgent?: (team: string) => void;
 };
@@ -61,7 +64,7 @@ export function folderState(check: ProjectCheck | null, setup: FolderSetupState,
   if (check.setup) return setup.error ? "failed" : !setup.preview ? "looking" : setup.preview.empty ? "empty" : "first";
   if (!check.ok) return "other";
   if (check.running_team) return "running";
-  if (check.uncommitted) return setup.error ? "failed" : "uncommitted";
+  if (check.uncommitted) return setup.error ? "failed" : !setup.preview ? "looking" : setup.preview.files ? "uncommitted" : null;
   return null;
 }
 
@@ -77,8 +80,46 @@ function Note({ warm, lead, rest, action, detail }: { warm?: boolean; lead: stri
   );
 }
 
+/** The folder's unsaved files (Paper 4b, 4g): included unless the person leaves some or all of them out. Continue stays on. */
+function UnsavedFiles({ preview: p, choice, onChoice }: { preview: FolderPreview; choice: FileChoice; onChoice: (c: FileChoice) => void }) {
+  const [shown, setShown] = useState(false);
+  const n = p.files - choice.without.length;
+  const included = choice.include && n > 0;
+  const say = (count: number, left: string) => `${count} unsaved ${count === 1 ? "file is" : "files are"} ${left}`;
+  const file = (name: string) => (
+    <Checkbox key={name} checked={!choice.without.includes(name)}
+      onChange={(on) => onChoice({ ...choice, without: on ? choice.without.filter((x) => x !== name) : [...choice.without, name] })}><code>{name}</code></Checkbox>
+  );
+  return (
+    <div className="folder-note unsaved">
+      <div className="folder-note-row">
+        <span role="status">{included ? <><strong>{say(n, "included,")}</strong> so agents see your latest work.</>
+          : <><strong>{say(p.files, "left out.")}</strong> Agents start from the last saved version.</>}</span>
+        <div className="folder-note-links">
+          {choice.include && <TextAction size="sm" aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? "Hide files" : "Show files"}</TextAction>}
+          {!included ? <TextAction size="sm" align="end" onClick={() => onChoice({ ...choice, include: true, without: [] })}>Include them</TextAction>
+            : !p.first && <TextAction size="sm" align="end" onClick={() => onChoice({ ...choice, include: false })}>Leave them out</TextAction>}
+        </div>
+      </div>
+      {shown && choice.include && <>
+        <div className="folder-files" role="group" aria-label="Unsaved files">
+          {p.sample.map(file)}
+          {p.files > p.sample.length && <span>{`and ${p.files - p.sample.length} more`}</span>}
+          {p.private?.map((name) => (
+            <div className="folder-private" key={name}>
+              <Checkbox checked={false} disabled onChange={() => {}}><code>{name}</code></Checkbox>
+              <span>Left out: looks private</span>
+            </div>
+          ))}
+        </div>
+        <span>Saved on a separate branch, <code>assieme/start</code>. Your branch and files stay as they are.</span>
+      </>}
+    </div>
+  );
+}
+
 /** One note under the task field for a folder that needs something (Paper 4b), with its one action. */
-export default function FolderNote({ name, check, error, setup, onChoose, onInstallTools, onSaved, onContinueWithout, onAddAgent }: FolderNoteProps) {
+export default function FolderNote({ name, check, error, setup, onChoose, onInstallTools, onSaved, files: choice, onFiles, onAddAgent }: FolderNoteProps) {
   const [all, setAll] = useState(false);
   const state = folderState(check, setup, error);
   const saveThen = (goOn: boolean) => void setup.save().then((ok) => ok && onSaved(goOn));
@@ -95,7 +136,7 @@ export default function FolderNote({ name, check, error, setup, onChoose, onInst
     case "tools": return <Note lead="Apple’s developer tools are needed for this folder." rest=" Assieme checks the folder again once they’re installed."
       action={small("Install developer tools", onInstallTools)} />;
     case "failed": return <Note warm lead="Setting up the folder didn’t work." rest=" Your files stay as they are." detail={setup.error}
-      action={small("Try again", setup.preview || check?.uncommitted ? saveHere : setup.retry)} />;
+      action={small("Try again", setup.preview ? saveHere : setup.retry)} />;
     case "other": return <Note warm lead={check!.reason ?? "This folder can’t be used."} action={small("Choose another folder", onChoose)} />;
     case "running": {
       const t = check!.running_team!;
@@ -103,18 +144,7 @@ export default function FolderNote({ name, check, error, setup, onChoose, onInst
         rest={onAddAgent ? " Add an agent to it, or stop it first from the team menu." : " Stop it first from the team menu."}
         action={onAddAgent ? small(`Add an agent to ${t}`, () => onAddAgent(t)) : small("Choose another folder", onChoose)} />;
     }
-    case "uncommitted": return (
-      <div className="folder-note warm large" role="alert">
-        <div className="folder-note-text">
-          <strong className="folder-note-title"><code>{name}</code> has {check!.uncommitted} unsaved {check!.uncommitted === 1 ? "file" : "files"}</strong>
-          <span>Agents start from the last saved version. To include these files, Assieme saves them on a separate branch, <code>assieme/start</code>, and the agents copy from there. Your main branch stays as it is.</span>
-        </div>
-        <div className="folder-note-side">
-          <Key kind="primary" size="sm" disabled={setup.busy} onClick={saveHere}>{`Save ${files(check!.uncommitted!)}`}</Key>
-          <TextAction className="soft" onClick={onContinueWithout}>Continue without them</TextAction>
-        </div>
-      </div>
-    );
+    case "uncommitted": return <UnsavedFiles preview={setup.preview!} choice={choice} onChoice={onFiles} />;
     case "first": {
       const p = setup.preview!;
       const out = p.left_out;

@@ -340,3 +340,14 @@ test("a terminal is taken only when asked, and its window hears where it shows",
   run({ payload: { address: "t4", by: "agent-1" } });
   expect(heard).toEqual(["here", "elsewhere", "free"]);
 });
+
+test("saving a folder names the files left out, or leaves all of them out", async () => {
+  invoke.mockResolvedValue({ ok: true });
+  const sent = () => invoke.mock.lastCall![1];
+  await bridge.folderSave("/p");
+  expect(sent()).toMatchObject({ method: "setup.folder_save", params: { project: "/p" } });
+  await bridge.folderSave("/p", { without: ["a.py"] });
+  expect(sent().params).toEqual({ project: "/p", without: ["a.py"] });
+  await bridge.folderSave("/p", { leaveOut: true });
+  expect(sent().params).toEqual({ project: "/p", leave_out: true });
+});
