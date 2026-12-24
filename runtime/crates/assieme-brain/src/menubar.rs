@@ -1479,6 +1479,25 @@ mod tests {
         assert_eq!(poll(&bar, &teams, &fixes_nudge("auto")).len(), 1);
     }
 
+    /// `run_automatic` logs a nudge it could not send with a check time all the same, and it never gets an outcome.
+    #[test]
+    fn a_nudge_that_could_not_be_sent_notifies_at_once() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "stuck");
+        live::record(live::Record {
+            action: "nudge",
+            agent: "solo",
+            failed: true,
+            team: Some("t"),
+            by: "auto",
+            now: Some(now()),
+            extra: json!({"check_until": crate::fixes::check_until(now())}).as_object().cloned().unwrap(),
+            ..Default::default()
+        });
+        assert_eq!(poll(&bar, &no_progress(), &fixes_nudge("auto")).len(), 1);
+    }
+
     #[test]
     fn an_agent_assieme_cannot_nudge_notifies() {
         let _env = lock(&ENV);

@@ -287,13 +287,16 @@ fn a_doing_card_has_its_branch() {
         let done = std::process::Command::new("git").arg("-C").arg(&project).args(user).args(args).status().unwrap();
         assert!(done.success(), "git {args:?}");
     };
-    git(&["checkout", "-q", "-b", "assieme/t/builder"]);
-    std::fs::write(project.join("retry.rs"), "fn retry() {}\n").unwrap();
-    git(&["add", "retry.rs"]);
-    git(&["commit", "-qm", "Retry"]);
-    git(&["checkout", "-q", "-"]);
-    let got = branch();
-    assert_eq!((&got["ahead"], &got["files"]), (&json!(1), &json!(1)), "{got}");
+    git(&["branch", "assieme/t/builder"]);
+    for (n, file) in [(1, "retry.rs"), (2, "backoff.rs")] {
+        git(&["checkout", "-q", "assieme/t/builder"]);
+        std::fs::write(project.join(file), "fn retry() {}\n").unwrap();
+        git(&["add", file]);
+        git(&["commit", "-qm", file]);
+        git(&["checkout", "-q", "-"]);
+        let got = branch();
+        assert_eq!((&got["ahead"], &got["files"]), (&json!(n), &json!(n)), "commit {n}: {got}");
+    }
     assert_eq!(card(&id)["status"], "doing", "its agent hasn't finished");
     b.add("t", "Not started", Some("builder"), "").unwrap();
     assert!(b.get("t").unwrap()["cards"][1].get("branch").is_none(), "To do");
