@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { reviewMerge, reviewerHeadline, type ClaimCheck, type Headline, type MergeResult } from "./bridge";
+import { reviewAsk, reviewerHeadline, type ClaimCheck, type Headline, type MergeResult } from "./bridge";
 import type { Step } from "./mergeOrder";
-import { Key, Spinner, StatusMark, TextAction } from "./ui";
+import { HELD } from "./MessageWaiting";
+import { Key, QuestionCard, Spinner, StatusMark, TextAction, type CardTone } from "./ui";
 import "./FinishedCard.css";
 import { errorText, plural } from "./format";
+import { MergeFailed, Refusal, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
 
 /** About two lines of the card's words at its narrowest. */
@@ -21,37 +23,61 @@ export function cut(text: string, max = TWO_LINES): string {
   return out.trimEnd() || `${text.slice(0, max).replace(/\s+\S*$/, "")}…`;
 }
 
-/** "Committed 7a43a7a9 · lint passed · 650 of 651 tests passed" (Paper "Done: …finished card headline", 11 Dec). */
-export function headlineText(h: Headline): ReactNode {
+/** "2 changes · Lint passed · 1 of 651 tests failed" (Paper "Done: …finished card headline", 11 Dec). */
+export function headlineText(h: Headline, ahead: number): ReactNode {
   const t = h.tests;
-  // without counts, only a run that passed or failed is named; any other state stays out of the headline
-  const plain: Record<string, string> = { passed: "tests pass", ok: "tests pass", failed: "tests fail", bad: "tests fail" };
-  const tests = !t ? null : t.total ? `${t.passed ?? 0} of ${t.total} tests passed` : plain[t.state] ?? null;
-  const parts: ReactNode[] = [<>Committed <code>{h.committed}</code></>, h.uncommitted && "changes left out of the commit",
-    h.lint && "lint passed", tests].filter(Boolean);
-  return parts.map((p, i) => <span key={i}>{i > 0 && " · "}{p}</span>);
+  const failed = t?.total ? t.total - (t.passed ?? 0) : 0;
+  // a run that failed without a failing test it could count is never said to have passed; any other state stays out
+  const tests = !t ? null : t.state === "failed" ? (failed > 0 ? `${failed} of ${t.total} tests failed` : "Tests fail")
+    : t.state !== "passed" ? null : failed > 0 ? `${failed} of ${t.total} tests failed` : t.total ? `${t.total} of ${t.total} tests passed` : "Tests pass";
+  return [plural(ahead, "change"), h.lint && "Lint passed", tests, h.uncommitted && "uncommitted edits"].filter(Boolean).join(" · ");
 }
 
+/** What the agent is asked when Assieme's run on main shows that its failing test is its own; the review asks the same. */
+function fixRequest(h: Headline): string {
+  const failed = h.tests?.total ? h.tests.total - (h.tests.passed ?? 0) : 0;
+  return `${failed > 0 ? `${failed} of ${h.tests!.total} tests fail` : "Tests fail"}. Please fix this and commit.`;
+}
+
+/** A change this window merged ("Merged at 14:31") or passed over ("Left for later: 2 tests failed"). */
+export type Past = { role: string; text: string };
+export type ReviewQueue = { order: Step[]; past?: Past[]; onSelect: (role: string) => void };
+
+/** Every change in the queue: the past ones first, then what still waits. */
+const queued = ({ order, past = [] }: ReviewQueue) =>
+  [...new Set([...past.map((p) => p.role), ...order.flatMap((s) => s.roles)])];
+
 /** The merge-order queue over the card: where this change stands, and the order with the overlapping changes together. */
-function Queue({ role, order, onSelect }: { role: string; order: Step[]; onSelect: (role: string) => void }) {
-  const flat = order.flatMap((s) => s.roles);
+function Queue({ role, queue }: { role: string; queue: ReviewQueue }) {
+  const { order, past = [], onSelect } = queue;
+  const flat = queued(queue);
   const i = flat.indexOf(role);
-  const number = (r: string) => flat.indexOf(r) + 1;
-  const name = (r: string) => (
-    <button key={r} type="button" className={`queue-role${r === role ? " now" : ""}`} aria-current={r === role ? "step" : undefined}
-      onClick={() => onSelect(r)}>{number(r)} {r}{r === role && " ‹ now"}</button>
-  );
+  const waits = (r: string) => order.some((s) => s.roles.includes(r)); // a merged one has no review to open
+  const before = flat.slice(0, i).reverse().find(waits), after = flat.slice(i + 1).find(waits);
+  const name = (r: string) => {
+    const text = <>{flat.indexOf(r) + 1} {r}{r === role && <> <span>now reviewing</span></>}</>;
+    return waits(r) ? (
+      <button key={r} type="button" className={`queue-role${r === role ? " now" : ""}`} aria-current={r === role ? "step" : undefined}
+        onClick={() => onSelect(r)}>{text}</button>
+    ) : <div key={r} className="queue-role">{text}</div>;
+  };
+  // a set whose change to take first was left has no true sentence any more: the rest stand alone
+  const steps = order.flatMap((s): Step[] => {
+    const roles = s.roles.filter((r) => !past.some((p) => p.role === r));
+    return roles.length === s.roles.length ? [s] : roles.map((r) => ({ roles: [r], files: [], why: null }));
+  });
   return (
     <div className="queue">
       <div className="queue-nav">
-        <TextAction className="queue-step" disabled={i <= 0} onClick={() => onSelect(flat[i - 1])}>‹ Previous</TextAction>
+        <TextAction className="queue-step" disabled={!before} onClick={() => before && onSelect(before)}>‹ Previous</TextAction>
         <strong>Review {i + 1} of {flat.length} in merge order</strong>
-        <TextAction className="queue-step" disabled={i >= flat.length - 1} onClick={() => onSelect(flat[i + 1])}>Next ›</TextAction>
+        <TextAction className="queue-step" disabled={!after} onClick={() => after && onSelect(after)}>Next ›</TextAction>
       </div>
       <div className="queue-order">
         <div className="queue-label">Merge order</div>
         <div className="queue-steps">
-          {order.map((s) => s.roles.length === 1 ? <div key={s.roles[0]} className="queue-one">{name(s.roles[0])}</div> : (
+          {past.map((p) => <div key={p.role} className="queue-one">{name(p.role)}{p.role !== role && <p>{p.text}</p>}</div>)}
+          {steps.map((s) => s.roles.length === 1 ? <div key={s.roles[0]} className="queue-one">{name(s.roles[0])}</div> : (
             <div key={s.roles.join()} className="queue-set">
               <p>
                 {s.roles.length === 2 ? "Both change" : `${s.roles.length} changes share`}{" "}
@@ -62,56 +88,60 @@ function Queue({ role, order, onSelect }: { role: string; order: Step[]; onSelec
             </div>
           ))}
         </div>
-        <p className="queue-foot">A suggestion from shared files only: changes to different files can still clash in meaning, and the merge check says so.</p>
       </div>
     </div>
   );
 }
 
-/** Paper "Done: finish order, merge order, review queue, finished card headline (11 Dec)": the evidence note's headline
- *  first, then the agent's words at a fixed two-line height, so the keys never move while the card updates. */
 /** The agent's "already failing on main" claim, as Assieme checks it on main (Paper "claim check on the finished card").
  *  shortcut: says "main" whatever the base branch is called; `Headline` has no base yet. */
 function ClaimLine({ check }: { check: ClaimCheck }) {
   const tests = check.tests.map((t, i) => <span key={t}>{i ? (i === check.tests.length - 1 ? " and " : ", ") : ""}<code>{t}</code></span>);
   if (check.state === "pending")
-    return <p className="finished-claim"><Spinner label={null} />Not checked yet: “already failing on main”. Assieme is running {tests} on main.</p>;
-  if (check.state === "matches") return <p className="finished-claim"><StatusMark state="done" />Matches: the test fails on main too.</p>;
-  if (check.state === "mismatch") return <p className="finished-claim"><StatusMark state="failed" />Does not match: the test passes on main.</p>;
+    return <p className="finished-claim"><Spinner label={null} /><span><b>Not checked yet:</b> “already failing on main”. Assieme is running {tests} on main.</span></p>;
+  if (check.state === "matches") return <p className="finished-claim"><StatusMark state="done" inLine /><span><span className="ok">Matches:</span> the test fails on main too.</span></p>;
+  if (check.state === "mismatch") return <p className="finished-claim"><StatusMark state="failed" inLine /><span><span className="bad">Does not match:</span> the test passes on main.</span></p>;
   return null; // cannot tell: Paper draws no line for it
 }
 
-export default function FinishedCard({ team, role, at, ahead, tip, summary, preview, keys, onReview, onFindings, onMerged, queue }: {
+/** Paper "Done: finish order, merge order, review queue, finished card headline (11 Dec)": the evidence note's headline
+ *  first, then the agent's words at a fixed two-line height, so the keys never move while the card updates. */
+export default function FinishedCard({ team, role, at, ahead, tip, summary, preview, tone = "neutral", keys, onReview, onFindings, onMerged, queue }: {
   team: string;
   role: string;
   at: string | null;
   ahead: number; // commits to review
   tip?: string; // the commit the headline is read for: a new one reads it again
   summary: string | null; // the agent's last words
-  preview: string; // "Preview running at localhost:5173", or ""
+  preview: string; // "Preview running at localhost:5173", "The preview didn’t start", or ""
+  tone?: CardTone; // "note" while its preview didn't start
   keys: ReactNode; // the preview's keys
   onReview: () => void;
   /** Its own findings are open: "View findings" while it has no change to review. */
   onFindings?: () => void;
   /** A merge from the card, once the claim check has answered. */
   onMerged?: (m: MergeResult) => void;
-  queue?: { order: Step[]; onSelect: (role: string) => void };
+  queue?: ReviewQueue;
 }) {
   const [headline, setHeadline] = useState<Headline | null | undefined>(ahead ? undefined : null); // undefined while it is read
   const [more, setMore] = useState(false);
-  const [merging, setMerging] = useState(false);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [askedTip, setAskedTip] = useState(""); // the commit the agent was asked to fix
   const claim = headline?.claim_check ?? null;
-  const merge = async (force: boolean) => {
-    if (!headline) return;
-    setMerging(true);
-    setNote("");
+  const sent = (r: { waiting?: boolean }) => setNote({ text: r.waiting ? HELD : `Sent to ${role}.` });
+  const m = useMerge({ team, role, off: !!headline && (headline.uncommitted || claim?.state !== "matches"), onMerged: (r) => onMerged?.(r),
+    onAsked: (r) => sent(r), onProblem: (e) => setNote({ text: errorText(e), bad: true }) });
+  const askToFix = async (h: Headline) => {
+    setNote(null);
+    setAsking(true);
     try {
-      onMerged?.(await reviewMerge(team, role, headline.tip, force));
+      sent(await reviewAsk(team, role, fixRequest(h)));
+      setAskedTip(h.tip);
     } catch (e) {
-      setNote(errorText(e));
+      setNote({ text: errorText(e), bad: true });
     } finally {
-      setMerging(false);
+      setAsking(false);
     }
   };
   usePoll(async (live) => {
@@ -121,39 +151,42 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
     return h?.claim_check?.state === "pending" ? undefined : false; // read again until the check on main ends
   }, 3000, [team, role, ahead, tip], ahead > 0);
 
-  const words = summary ?? (ahead ? `${plural(ahead, "change")} ${ahead === 1 ? "is" : "are"} ready to review.` : onFindings ? "" : "Its preview is ready.");
+  const words = summary ?? (ahead || onFindings ? "" : "Its preview is ready.");
   const short = cut(words);
-  const big = headline === undefined ? <span className="finished-reading">Reading <code>{role}</code>’s message…</span>
-    : headline ? headlineText(headline) : null;
-  const less = short !== words && <> <TextAction className="finished-more" onClick={() => setMore(!more)}>{more ? "Less" : "More"}</TextAction></>;
-  const inQueue = queue && queue.order.flatMap((s) => s.roles).length > 1 && queue.order.some((s) => s.roles.includes(role));
+  const quote = ahead > 0 || headline; // under a headline the words are the agent's own, in quotation marks
+  const shown = more ? words : short;
+  const said = <>
+    {quote ? `“${shown}”` : shown}
+    {short !== words && <> <TextAction className="finished-more" onClick={() => setMore(!more)}>{more ? "Less" : "More"}</TextAction></>}
+  </>;
+  const question = headline === undefined ? <span className="finished-reading">Reading <code>{role}</code>’s message…</span>
+    : headline ? headlineText(headline, ahead) : ahead ? `${plural(ahead, "change")} to review` : words && said;
+  const all = queue ? queued(queue) : [];
   return (
     <>
-      {inQueue && <Queue role={role} order={queue.order} onSelect={queue.onSelect} />}
-      <div className="panel-card finished" data-testid="card" data-card>
-        <div className="card-who finished"><span>{[at ? `${role} finished at ${at}` : `${role} finished`, preview].filter(Boolean).join(" · ")}</span></div>
-        {big ? (
-          <>
-            <div className="card-big finished-headline">{big}</div>
-            <p className={`finished-words${more ? " open" : ""}`}>
-              {summary ? `“${more ? words : short}”` : words}
-              {less}
-            </p>
-          </>
-        ) : words && <div className="card-big">{more ? words : short}{less}</div>}
-        {claim && <ClaimLine check={claim} />}
-        {note && <p className="card-note" role="alert">{note}</p>}
-        <div className="card-buttons">
-          {ahead > 0 && <Key kind="primary" onClick={onReview}>Review changes</Key>}
-          {!ahead && onFindings && <Key kind="primary" onClick={onFindings}>View findings</Key>}
-          {ahead > 0 && claim?.state === "pending" && <Key disabled>Checking on main…</Key>}
-          {ahead > 0 && onMerged && claim?.state === "matches" && <Key disabled={merging} onClick={() => void merge(false)}>Merge into main</Key>}
-          {ahead > 0 && onMerged && claim?.state === "mismatch" && (
-            <Key disabled={merging} onClick={() => void merge(true)}>Merge with {plural(Math.max(claim.failing, 1), "failing test")}</Key>
-          )}
-          {keys}
-        </div>
+      {queue && all.length > 1 && all.includes(role) && <Queue role={role} queue={queue} />}
+      {/* the wrapper keeps the "Tell" field, which a needs or note card right in the panel hides */}
+      <div className="finished">
+        <QuestionCard testId="card" tone={tone} question={question}
+          label={[at ? `\`${role}\` finished at ${at}` : `\`${role}\` finished`, preview].filter(Boolean).join(" · ")}
+          actions={<>
+            {ahead > 0 && <Key kind="primary" onClick={onReview}>Review changes</Key>}
+            {!ahead && onFindings && <Key kind="primary" onClick={onFindings}>View findings</Key>}
+            {ahead > 0 && claim?.state === "pending" && <Key disabled>Checking on main…</Key>}
+            {/* with uncommitted edits the review says what to do first */}
+            {ahead > 0 && onMerged && headline && claim?.state === "matches" && !headline.uncommitted
+              && <Key disabled={m.busy} onClick={() => { setNote(null); void m.merge(headline.tip, false); }}>Merge into main</Key>}
+            {ahead > 0 && headline && claim?.state === "mismatch"
+              && <Key disabled={asking || askedTip === headline.tip} onClick={() => void askToFix(headline)}>Ask {role} to fix it</Key>}
+            {keys}
+          </>}>
+          {quote && words && <p className={`finished-words${more ? " open" : ""}`}>{said}</p>}
+          {claim && <ClaimLine check={claim} />}
+          {note && (note.bad ? <div className="card-note" role="alert"><Refusal text={note.text} /></div> : <p className="card-sub" role="status">{note.text}</p>)}
+          {m.failed && <MergeFailed failed={m.failed} />}
+        </QuestionCard>
       </div>
+      {m.sheet}
     </>
   );
 }

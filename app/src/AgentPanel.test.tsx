@@ -384,13 +384,17 @@ test("while Assieme fixes it: a blue card with the steps, Stop the fix and no pr
   expect(props.onChanged).toHaveBeenCalled();
 });
 
+const cardLabel = () => document.querySelector(".finished .ui-card-label")!.textContent;
+
 test("finished with work to review: Review changes and the preview controls", async () => {
   preview.current = { state: "running", url: "http://localhost:5173" };
   b.agentWork.mockResolvedValue({ task: null, part: null, summary: "Added backoff and its test.", finished_at: "14:20" });
   const { props } = await show(pane("tester", { state: "waiting", since_s: 540 }), { review: waitingFor("tester", 3) });
   const card = screen.getByTestId("card");
-  expect(within(card).getByText("tester finished at 14:20 · Preview running at localhost:5173")).toBeInTheDocument();
-  expect(within(card).getByText("Added backoff and its test.")).toBeInTheDocument();
+  expect(cardLabel()).toBe("tester finished at 14:20 · Preview running at localhost:5173");
+  expect(card).toHaveClass("neutral");
+  expect(within(card).getByText("3 changes to review")).toBeInTheDocument();
+  expect(within(card).getByText("“Added backoff and its test.”")).toBeInTheDocument();
   fireEvent.click(within(card).getByRole("button", { name: "Review changes" }));
   expect(props.onReview).toHaveBeenCalledWith("shop", "tester");
   fireEvent.click(within(card).getByRole("button", { name: "Stop preview" }));
@@ -401,12 +405,24 @@ test("finished with work to review: Review changes and the preview controls", as
 
 test("finished without the agent's own words says how many changes are ready", async () => {
   await show(pane("tester", { state: "waiting", since_s: 540 }), { review: waitingFor("tester", 3) });
-  expect(screen.getByText("3 changes are ready to review.")).toBeInTheDocument();
+  expect(screen.getByText("3 changes to review")).toBeInTheDocument();
+});
+
+test("finished with a preview that did not start: a note that says so, See why, and the Tell field stays", async () => {
+  preview.current = { state: "failed", url: "" };
+  const { props } = await show(pane("tester", { state: "waiting", since_s: 540 }), { review: waitingFor("tester", 3) });
+  const card = screen.getByTestId("card");
+  expect(cardLabel()).toBe("tester finished at 14:20 · The preview didn’t start");
+  expect(card).toHaveClass("note");
+  expect(within(card).getAllByRole("button").map((k) => k.textContent)).toEqual(["Review changes", "See why"]);
+  fireEvent.click(within(card).getByRole("button", { name: "See why" }));
+  expect(props.onReview).toHaveBeenCalledWith("shop", "tester");
+  expect(document.querySelector(".agent-panel > .ui-card.note")).toBeNull(); // that rule hides "Tell …"
 });
 
 test("finished with no preview yet offers one", async () => {
   await show(pane("tester", { state: "waiting", since_s: 540 }), { review: waitingFor("tester", 1) });
-  expect(screen.getByText("tester finished at 14:20")).toBeInTheDocument();
+  expect(cardLabel()).toBe("tester finished at 14:20");
   fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
   expect(pv.start).toHaveBeenCalledWith("shop", "tester");
 });
@@ -415,7 +431,7 @@ test("finished with no change to review: its closing summary, and no preview to 
   b.agentWork.mockResolvedValue({ task: null, part: null, summary: "I tried 12 attacks. The code stopped all 12.", finished_at: "14:31" });
   await show(pane("reviewer", { state: "idle" }), { done: true });
   const card = screen.getByTestId("card");
-  expect(within(card).getByText("reviewer finished at 14:31")).toBeInTheDocument();
+  expect(cardLabel()).toBe("reviewer finished at 14:31");
   expect(within(card).getByText("I tried 12 attacks. The code stopped all 12.")).toBeInTheDocument();
   expect(within(card).queryByRole("button")).toBeNull();
 });

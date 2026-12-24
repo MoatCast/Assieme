@@ -8,7 +8,7 @@ type Suggest = { command: string; runs: number };
 /** The second line of the one Tests line (Paper "Evidence note: one Tests line…", 11 Dec): what Assieme ran, then the
  *  agent's last run with its step. When the two disagree, one sentence in the note colour says so. */
 export function testsSub(c: ReviewCheck, role: string, agent: Fact | undefined,
-  onStep: (row: number, step: number, at: string | null) => void): ReactNode {
+  onStep: () => void): ReactNode {
   const theirs = agent?.state === "passed" || agent?.state === "failed" ? agent.state : null;
   const mine = c.state === "ok" ? "passed" : c.state === "bad" ? "failed" : null;
   if (mine && theirs && mine !== theirs) {
@@ -18,7 +18,7 @@ export function testsSub(c: ReviewCheck, role: string, agent: Fact | undefined,
   }
   const cite = agent?.cites[0];
   const step = cite && cite.row !== null && cite.step
-    ? <button type="button" className="check-step" onClick={() => onStep(cite.row!, cite.step!, cite.at ?? null)}>step {cite.step}</button>
+    ? <button type="button" className="check-step" onClick={onStep}>step {cite.step}</button>
     : null;
   const parts: ReactNode[] = [];
   if (mine && c.command) parts.push(<>Assieme ran <code>{c.command}</code></>);

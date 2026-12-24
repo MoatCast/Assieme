@@ -1,23 +1,20 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   reviewRunTests, reviewerChoose, reviewerLater, reviewerNote, reviewerSources, reviewerWrong,
-  type CheckedClaim, type Cite, type Fact, type Mark, type ReviewerNote, type ReviewerSource,
+  type CheckedClaim, type Fact, type Mark, type ReviewerNote, type ReviewerSource,
 } from "./bridge";
-import { Key, StatusMark, TextAction, type Mark as MarkState } from "./ui";
+import { CheckRow, Key, Radio, StatusMark, TextAction } from "./ui";
 import { errorText } from "./format";
 import { usePoll } from "./usePoll";
 
 /** How often the panel asks again while the claims are being listed or the agent is still working. */
 const PENDING_MS = 3000;
 
-/** Paper StatusMark for each mark: a claim it could not check is the dashed ring of a check not made. */
-const MARKS: Record<Mark, MarkState> = { matches: "done", mismatch: "note", cannot_tell: "pending" };
-
 const SHORT: Record<Exclude<ReviewerNote["state"], "ready">, string> = {
   working: "The agent is still working",
-  not_found: "Assieme could not find this agent's steps",
-  in_container: "This agent's steps are in its container and are not read",
-  moved: "This agent's branch changed after the review opened. Open the review again to see its steps.",
+  not_found: "Assieme could not find this agent’s steps",
+  in_container: "This agent’s steps are in its container and are not read",
+  moved: "This agent’s branch changed after the review opened. Open the review again to see its steps.",
 };
 
 /** The service there says "this Mac" of its own machine. */
@@ -26,20 +23,14 @@ const onMachine = (text: string, machine: string | undefined) => (machine ? text
 /** Paper "Evidence note: states (row D, 8 Dec)": a skip says nothing about the agent, so it has no mark. `source` is
  *  `Source::name`: "your paired computer" or "LM Studio on this Mac". */
 const skipped = (reason: ReviewerNote["reason"], cap: number, source: string | null) => ({
-  cap: `Not checked: the ${cap} checks for today are used. Checking starts again tomorrow.`,
-  plan_limit: "Not checked: your Claude plan is close to its limit. Open the review again in an hour to check.",
-  failed: "Not checked: the model did not answer.",
+  cap: `Claims not checked: the ${cap} checks for today are used. Checking starts again tomorrow.`,
+  plan_limit: "Claims not checked: your Claude plan is close to its limit. Open the review again in an hour to check.",
+  failed: "Claims not checked: the model did not answer.",
   unreachable: source === "your paired computer"
-    ? "Not checked: the model server on your paired computer is not answering. Start it, then try again."
-    : `Not checked: ${source ?? "the model server"} is not answering. Start it, then try again.`,
-  invalid: "Not checked: the model's answer could not be read.",
+    ? "Claims not checked: the model server on your paired computer is not answering. Start it, then try again."
+    : `Claims not checked: ${source ?? "the model server"} is not answering. Start it, then try again.`,
+  invalid: "Claims not checked: the model’s answer could not be read.",
 })[reason ?? "failed"];
-
-/** The part of its sentence a claim checks, named before its mark: one sentence can hold two claims. */
-const PART: Record<CheckedClaim["claim"]["kind"], string> = {
-  tests_pass: "Tests pass", tests_added: "Tests added", builds: "Builds", committed: "Committed",
-  file_changed: "File changed", removed: "File removed", lint_passes: "Lint passes", working_tree_clean: "Working tree clean",
-};
 
 /** A note from git alone: why its steps and claims are missing (note.rs `git_only`). */
 const MISSING = (m: NonNullable<ReviewerNote["missing"]>) => `Its steps and claims are missing: ${{
@@ -48,8 +39,8 @@ const MISSING = (m: NonNullable<ReviewerNote["missing"]>) => `Its steps and clai
   copy_gone: "its copy moved or was removed",
 }[m.why]}.`;
 
-const TOO_BIG = "Cannot tell: the changes are too large to read";
-const UNREADABLE = "Cannot tell: a changed file's name could not be read";
+const TOO_BIG = "the changes are too large to read";
+const UNREADABLE = "a file’s name could not be read";
 
 /** Repo paths in the code face, then "and N more". */
 function files(f: Fact): ReactNode {
@@ -63,15 +54,16 @@ const CANNOT = "Cannot tell whether tests passed after its last edit";
 const counted = (f: Fact, n: number | undefined) => (n !== undefined && f.total ? `, ${n} of ${f.total}` : "");
 
 /** The copy for a fact's `state` key (facts.rs). */
-function factText(f: Fact): ReactNode {
+function factText(f: Fact, role: string): ReactNode {
+  const many = f.text.files.length + f.more > 1;
   const copy: Record<string, ReactNode> = f.kind === "tests" ? {
-    passed: `Tests ran after its last edit and passed${counted(f, f.passed)}`,
-    failed: `Tests ran after its last edit and failed${counted(f, f.total !== undefined && f.passed !== undefined ? f.total - f.passed : undefined)}`,
-    none_ran: "No test command Assieme recognises ran after its last edit",
+    passed: `Tests passed after its last edit${counted(f, f.passed)}`,
+    failed: `Tests failed after its last edit${counted(f, f.total !== undefined && f.passed !== undefined ? f.total - f.passed : undefined)}`,
+    none_ran: "No tests ran after its last edit",
     project_command: CANNOT,
     unclean_run: CANNOT,
+    no_summary: CANNOT,
     unread_file: `${CANNOT}: the run went to a file it never read`,
-    no_summary: `${CANNOT}: the file it read has no summary of the run`,
     piped: <>{CANNOT}: the output was cut by <code>| {f.text.files[0]}</code></>,
     background: `${CANNOT}: the run was still going in the background`,
   } : f.kind === "working_tree" ? {
@@ -81,82 +73,110 @@ function factText(f: Fact): ReactNode {
   } : f.kind === "shared_files" ? {
     shared: <>Shares {files(f)} with <code>{f.with}</code>’s change</>,
   } : f.kind === "outside_edits" ? {
-    all_from_edits: "Every changed file came from its edit calls",
-    outside: <>{files(f)} changed outside its edit calls</>,
-    too_big: TOO_BIG,
-    unreadable_path: UNREADABLE,
+    outside: <>{files(f)} changed, but no step by <code>{role}</code> edited {many ? "them" : "it"}</>,
+    too_big: `Cannot tell whether its steps made every change: ${TOO_BIG}`,
+    unreadable_path: `Cannot tell whether its steps made every change: ${UNREADABLE}`,
   } : {
-    none_added: "No skip markers added, no test files deleted",
-    added: <>Skip marker added in {files(f)}</>,
-    deleted: <>{files(f)} deleted</>,
-    too_big: TOO_BIG,
-    unreadable_path: UNREADABLE,
+    none_added: "No new skips or deleted test files",
+    added: <>Skip added in {files(f)}</>,
+    deleted: <>{files(f)} {many ? "were" : "was"} deleted</>,
+    too_big: `Cannot tell whether tests were skipped or deleted: ${TOO_BIG}`,
+    unreadable_path: `Cannot tell whether tests were skipped or deleted: ${UNREADABLE}`,
   };
   return copy[f.state] ?? "Update Assieme to read this line";
 }
 
-type ShowStep = (row: number, step: number, at: string | null) => void;
-type Open = { onShowStep: ShowStep; onShowDiff: (file: string, line: number) => void };
+/** One row of the list. `line`, `mark` and `row` are what a Wrong mark names; `open` is its proof in the main pane: a
+ *  step (its number; `row` finds it), a file of the diff, or the agent's message (its row). */
+export type Evidence = {
+  key: string; line: Fact["kind"] | CheckedClaim["claim"]["kind"]; mark: Mark; row: number | null; text: ReactNode; wrong: boolean;
+  open?: { step?: number; file?: string; line?: number; message?: number; at?: string | null };
+};
 
-function StepLink({ cite, label, onShowStep }: { cite: { row: number | null; step?: number; at?: string | null }; label: string; onShowStep: Open["onShowStep"] }) {
-  return <><button type="button" className="evidence-link" onClick={() => onShowStep(cite.row!, cite.step!, cite.at ?? null)}>{label} {cite.step}</button>{cite.at && ` · ${cite.at}`}</>;
+function factOpen(f: Fact): Evidence["open"] {
+  const c = f.cites[0];
+  if (c && c.row !== null && c.step) return { step: c.step, at: c.at };
+  const file = c?.file ?? (f.kind === "shared_files" ? f.text.files[0] : undefined);
+  return file ? { file, ...(c?.line ? { line: c.line } : {}) } : undefined;
 }
 
-/** Where a fact comes from: "Step N · HH:MM", a file and line of the diff, or a file no step names. */
-function CiteText({ fact, cite, named, open }: { fact: Fact; cite: Cite; named: boolean; open: Open }) {
-  const file = named && cite.file ? <><code>{cite.file}</code>: </> : null;
-  // a run written to a file is judged from the agent's later read of it
-  const read = fact.kind === "tests" && (fact.state === "passed" || fact.state === "failed") && fact.text.files[0];
-  if (read && cite.row !== null && cite.step)
-    return <span>Read from <code>{read}</code> at <StepLink cite={cite} label="step" onShowStep={open.onShowStep} /></span>;
-  if (cite.row !== null && cite.step)
-    return <span>{file}<StepLink cite={cite} label="Step" onShowStep={open.onShowStep} />{cite.command && <> · <code>{cite.command}</code></>}</span>;
-  if (fact.kind === "outside_edits") return <span>{file}{file ? "not in its steps" : "Not in its steps"}</span>;
-  if (!cite.file) return null;
-  return (
-    <button type="button" className="evidence-link" onClick={() => open.onShowDiff(cite.file!, cite.line ?? 0)}>
-      <code>{cite.file}</code>{cite.line ? `, line ${cite.line}` : ""}
-    </button>
-  );
+/** A claim is listed only when no step shows it, so it always warns. */
+const warns = (e: Evidence) => e.mark === "mismatch" || e.key.startsWith("claim");
+
+/** The note as one list: warnings, what it can't tell, what passed, then the rows marked wrong. A claim
+ *  that holds is left out, and one no step shows is a warning. */
+export function evidenceRows(note: ReviewerNote, role: string): Evidence[] {
+  const facts = note.facts.filter((f) => f.kind !== "outside_edits" || f.mark !== "matches").map((f): Evidence => ({
+    key: f.kind + (f.with ?? ""), line: f.kind, mark: f.mark, row: f.cites[0]?.row ?? null, text: factText(f, role), wrong: !!f.wrong,
+    open: factOpen(f),
+  }));
+  const claims = (note.claims ?? []).map((c, i): Evidence => {
+    const step = c.mark === "mismatch" && c.row !== null ? c.step : undefined;
+    return {
+      key: `claim${i}`, line: c.claim.kind, mark: c.mark, row: c.row, wrong: !!c.wrong,
+      text: <>Said “{c.sentence_text}”, but {step ? `step ${step} shows otherwise` : c.mark === "mismatch" ? "the changes show otherwise" : "no step shows it"}</>,
+      open: step ? { step, at: c.at } : note.message ? { message: note.message.row, at: note.message.at } : undefined,
+    };
+  }).filter((c) => c.mark !== "matches");
+  const order = (e: Evidence) => (e.wrong ? 3 : warns(e) ? 0 : e.mark === "cannot_tell" ? 1 : 2);
+  return [...facts, ...claims].sort((a, b) => order(a) - order(b));
 }
 
-function Wrong({ marked, onMark }: { marked: boolean; onMark: () => void }) {
-  return (
-    <button type="button" className={`evidence-wrong${marked ? " marked" : ""}`} aria-disabled={marked} onClick={() => !marked && onMark()}>
-      {marked ? "Marked wrong" : "Mark as wrong"}
-    </button>
-  );
+/** The brain's note on `tip`, asked again while its claims are being listed. `mark` says a row is wrong, or takes that
+ *  back; it throws when the brain could not save it. */
+export function useNote(team: string, role: string, tip: string | undefined) {
+  const about = `${team}/${role}/${tip}`;
+  const [got, setGot] = useState<{ about: string; note: ReviewerNote | null }>({ about, note: null });
+  const [asked, setAsked] = useState(0); // a new value fetches the note again
+  // the first read after opening asks again when the last check failed: a failure is not kept for the commit
+  const retry = useRef(true);
+  useEffect(() => { retry.current = true; }, [about, asked]);
+  usePoll(async (live) => {
+    if (!tip) return false;
+    try {
+      const n = await reviewerNote(team, role, tip, retry.current);
+      if (!live()) return;
+      retry.current = false;
+      setGot({ about, note: n ?? null });
+      return n?.claims_state === "pending" || n?.state === "working" ? undefined : false;
+    } catch {
+      if (live()) setGot({ about, note: null }); // an older brain, or a failed read: the review works without the note
+      return false;
+    }
+  }, PENDING_MS, [about, asked]);
+  const mark = async (e: Evidence, undo = false) => {
+    await reviewerWrong(team, role, tip!, e.line, e.mark, e.row, undo);
+    // as the brain reads it back: a mark names its kind, mark and row
+    setGot((was) => (was.about !== about || !was.note ? was : { about, note: {
+      ...was.note,
+      facts: was.note.facts.map((f) => (f.kind === e.line && f.mark === e.mark && (f.cites[0]?.row ?? null) === e.row ? { ...f, wrong: !undo } : f)),
+      claims: was.note.claims?.map((c) => (c.claim.kind === e.line && c.mark === e.mark && c.row === e.row ? { ...c, wrong: !undo } : c)) ?? null,
+    } }));
+  };
+  return { note: got.about === about ? got.note : null, again: () => setAsked((n) => n + 1), mark };
 }
 
-function Line({ mark, text, cite, cited, marked, onMark, after }: {
-  mark: Mark;
-  text: ReactNode;
-  cite: ReactNode;
-  after?: ReactNode; // a follow-up under the citation: "Run the tests now"
-  cited: boolean; // its step is the one open in the main pane
-  marked: boolean;
-  onMark: () => void;
-}) {
+const LOOK: Record<Mark, { state: "done" | "note" | "pending"; label: string }> = {
+  matches: { state: "done", label: "Passed" }, mismatch: { state: "note", label: "Note" }, cannot_tell: { state: "pending", label: "Cannot tell" },
+};
+/** "warning", or "check" when it passed: what a row marked wrong was. */
+export const called = (e: Evidence) => (e.mark === "matches" ? "check" : "warning");
+
+/** One row, as Paper CheckRow: its mark, one sentence, and › when it opens its proof. `below`: a follow-up under it. */
+function Row({ e, on, onOpen, onUndo, below }: { e: Evidence; on: boolean; onOpen: () => void; onUndo: () => void; below?: ReactNode }) {
+  const look = e.wrong ? { state: "pending" as const, label: "Marked wrong" } : warns(e) ? LOOK.mismatch : LOOK[e.mark];
+  const line = <>
+    <span className="mark"><StatusMark state={look.state} label={look.label} /></span>
+    <span className="text">{e.text}</span>
+    {e.open && <span className="opens" aria-hidden="true">›</span>}
+  </>;
+  const classes = `ui-check ${look.state}`;
   return (
-    <div className={`evidence-line evidence-${mark}${cited ? " cited" : ""}`}>
-      <span className="evidence-mark" aria-label={{ matches: "Matches", mismatch: "Does not match", cannot_tell: "Cannot tell" }[mark]}><StatusMark state={MARKS[mark]} /></span>
-      <div className="evidence-body">
-        <div className="evidence-text">{text}</div>
-        <div className="evidence-foot">
-          <span className="evidence-cite">{cite}</span>
-          <Wrong marked={marked} onMark={onMark} />
-        </div>
-        {after}
-      </div>
+    <div className={`evidence-row${on ? " on" : ""}${e.wrong ? " wrong" : ""}`}>
+      {e.open ? <button type="button" className={classes} aria-current={on || undefined} onClick={onOpen}>{line}</button> : <div className={classes}>{line}</div>}
+      {e.wrong ? <div className="evidence-below"><span>You marked this {called(e)} wrong</span><TextAction size="sm" onClick={onUndo}>Undo</TextAction></div> : below}
     </div>
   );
-}
-
-function claimCite(c: CheckedClaim, onShowStep: Open["onShowStep"]): ReactNode {
-  const part = `${PART[c.claim.kind] ?? "Claim"} · `;
-  if (c.mark === "cannot_tell") return `${part}No step shows this`;
-  const verb = c.mark === "matches" ? "Matches" : "Does not match";
-  return c.row !== null && c.step ? <>{part}{verb} <StepLink cite={c} label="step" onShowStep={onShowStep} /></> : `${part}${verb} the changes`;
 }
 
 /** The port names `Source::name` gives (sources.rs). */
@@ -191,16 +211,18 @@ function Choice({ team, machine, cap, current, onChoose, onNotNow }: {
     }, () => !stopped && setSources([]));
     return () => { stopped = true; };
   }, []); // read once, when the choice opens
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.scrollIntoView?.({ block: "nearest" }), [sources]); // the menu may open it below the fold
   const run = (fn: () => Promise<void>) => {
     setBusy(true);
     setProblem("");
     fn().catch((e: unknown) => setProblem(errorText(e))).finally(() => setBusy(false));
   };
   return (
-    <div className="evidence-choice">
+    <div className="evidence-choice" ref={box}>
       <div className="evidence-choice-head">
         <strong>Check what agents say against what they did?</strong>
-        <p>A model lists each claim in the agent's last message. Assieme checks every claim against its steps. It never judges the work.</p>
+        <p>A model lists each claim in the agent’s last message. Assieme checks every claim against its steps. It never judges the work.</p>
       </div>
       {sources && sources.length === 0 && <p className="evidence-quiet">{onMachine("Assieme found no model server on this Mac, paired computer or Claude plan.", machine)}</p>}
       {sources && sources.length > 0 && (
@@ -208,11 +230,11 @@ function Choice({ team, machine, cap, current, onChoose, onNotNow }: {
           {sources.map((s, i) => {
             const [name, cost] = sourceText(s, cap);
             return (
-              <button key={`${s.kind}${"base" in s ? s.base : ""}${"model" in s ? s.model : ""}`} type="button" role="radio"
-                aria-checked={i === picked} className={`evidence-source${i === picked ? " on" : ""}`} onClick={() => setPicked(i)}>
-                <i className="evidence-radio" aria-hidden="true" />
-                <span><span className="evidence-source-name">{onMachine(name, machine)}</span><span className="evidence-source-cost">{cost}</span></span>
-              </button>
+              <div key={`${s.kind}${"base" in s ? s.base : ""}${"model" in s ? s.model : ""}`} className={`evidence-source${i === picked ? " on" : ""}`}>
+                <Radio name="who-checks-claims" checked={i === picked} onChange={() => setPicked(i)}>
+                  <><span className="evidence-source-name">{onMachine(name, machine)}</span> <span className="evidence-source-cost">{cost}</span></>
+                </Radio>
+              </div>
             );
           })}
         </div>
@@ -226,138 +248,67 @@ function Choice({ team, machine, cap, current, onChoose, onNotNow }: {
   );
 }
 
-/** The brain's evidence note, from Paper "Main window: review with an evidence note (row D, 7 Dec)": what the agent
- *  did, from its steps, and what it said, each claim checked. Every line cites its step and has a "Mark as wrong" link. */
-export function EvidenceNote({ team, role, tip, stepOpen = false, onShowStep, onShowDiff, onNote, onTestsStarted }: {
+/** The evidence note, from Paper "Evidence note: states" and "Main window: review with an evidence note": what the agent
+ *  did, in one list with the warnings first. A row opens its proof beside it. */
+export function EvidenceNote({ team, role, note, open, onOpen, onUndo, onAgain, reopened = false, onReopened, onTestsStarted }: {
   team: string;
   role: string;
-  tip: string;
-  stepOpen?: boolean; // a step this note cited shows in the main pane
-  onShowStep: ShowStep;
-  onShowDiff: (file: string, line: number) => void;
-  onNote?: (note: ReviewerNote | null) => void; // the Review's Tests line reads the agent's last run from it
+  note: ReviewerNote;
+  open?: string | null; // the key of the row whose proof shows
+  onOpen: (e: Evidence) => void;
+  onUndo: (e: Evidence) => void;
+  onAgain: () => void; // read the note again
+  reopened?: boolean; // the person opened the choice of who checks claims again
+  onReopened?: (on: boolean) => void;
   onTestsStarted?: () => void; // "Run the tests now" started Assieme's run
 }) {
-  const [note, setNote] = useState<ReviewerNote | null>(null);
-  const [asked, setAsked] = useState(0); // a new value fetches the note again
-  const [reopened, setReopened] = useState(false);
-  const [marked, setMarked] = useState<Set<string>>(new Set());
-  const [opened, setOpened] = useState(""); // the line whose citation opened the step
   const [running, setRunning] = useState(false);
   const [runProblem, setRunProblem] = useState("");
-  const told = useRef(onNote);
-  told.current = onNote;
-  useEffect(() => told.current?.(note), [note]);
-
-  // the first read after opening asks again when the last check failed: a failure is not kept for the commit
-  const retry = useRef(true);
-  useEffect(() => { retry.current = true; }, [team, role, tip, asked]);
-  usePoll(async (live) => {
-    try {
-      const n = await reviewerNote(team, role, tip, retry.current);
-      if (!live()) return;
-      retry.current = false;
-      setNote(n ?? null);
-      return n?.claims_state === "pending" || n?.state === "working" ? undefined : false;
-    } catch {
-      if (live()) setNote(null); // an older brain, or a failed read: the review works without the note
-      return false;
-    }
-  }, PENDING_MS, [team, role, tip, asked]);
-
-  if (!note) return null;
-  const show = (key: string): ShowStep => (row, step, at) => { setOpened(key); onShowStep(row, step, at); };
-  const cited = (key: string) => stepOpen && opened === key;
-  const wrong = (key: string, line: Fact["kind"] | CheckedClaim["claim"]["kind"], mark: Mark, row: number | null) => () => {
-    setMarked((m) => new Set(m).add(key));
-    reviewerWrong(team, role, tip, line, mark, row).catch(() =>
-      setMarked((m) => { const n = new Set(m); n.delete(key); return n; }));
-  };
-  const heading = (verb: "did" | "said", right: ReactNode) => (
-    <div className="evidence-head">
-      <span className={`evidence-heading ${verb}`}>What <code>{role}</code> {verb}</span>
-      {right && <span className="evidence-right">{right}</span>}
-    </div>
-  );
-
-  const runNow = (f: Fact) => {
+  const run = note.facts.find((f) => f.kind === "tests" && f.mark === "cannot_tell")?.run;
+  const runNow = () => {
     setRunning(true);
     setRunProblem("");
-    reviewRunTests(team, role, f.run!).then(() => onTestsStarted?.(), (e: unknown) =>
+    reviewRunTests(team, role, run!).then(() => onTestsStarted?.(), (e: unknown) =>
       setRunProblem(errorText(e))).finally(() => setRunning(false));
   };
-  const factLines = note.facts.map((f, i) => (
-    <div key={f.kind + (f.with ?? "")} className="evidence-fact">
-      <Line mark={f.mark} text={factText(f)}
-        cite={f.cites.length === 0
-          ? (f.kind !== "skip_markers" || note.missing ? null : f.mark === "matches" ? "In the test files of the changes" : "Skip markers and deleted tests")
-          : f.cites.map((c, j) => <span key={j}>{j > 0 && ", "}
-            <CiteText fact={f} cite={c} named={f.cites.length > 1} open={{ onShowStep: show(`f${i}`), onShowDiff }} /></span>)}
-        after={f.kind === "tests" && f.mark === "cannot_tell" && f.run && (
-          <div className="evidence-after">
-            <button type="button" className="evidence-run" disabled={running} onClick={() => runNow(f)}>Run the tests now</button>
-            {runProblem && <p className="evidence-problem" role="alert">{runProblem}</p>}
-          </div>
-        )}
-        cited={cited(`f${i}`)}
-        marked={marked.has(`f${i}`)} onMark={wrong(`f${i}`, f.kind, f.mark, f.cites[0]?.row ?? null)} />
-    </div>
+  const rows = evidenceRows(note, role).map((e) => (
+    <Row key={e.key} e={e} on={e.key === open} onOpen={() => onOpen(e)} onUndo={() => onUndo(e)}
+      below={e.line === "tests" && run && <>
+        <div className="evidence-below"><TextAction size="sm" align="start" disabled={running} onClick={runNow}>Run the tests now</TextAction></div>
+        {runProblem && <p className="evidence-problem" role="alert">{runProblem}</p>}
+      </>} />
   ));
-
-  // steps not found: what git alone knows, and why the rest is missing (§14)
-  if (note.state === "not_found" && note.missing)
-    return (
-      <section className="evidence" aria-label="Evidence note">
-        {heading("did", "from git only")}
-        {factLines}
-        <p className="evidence-missing">{MISSING(note.missing)}</p>
-      </section>
-    );
-  if (note.state !== "ready")
-    return (
-      <section className="evidence" aria-label="Evidence note">
-        {heading("did", null)}
-        <p className="evidence-quiet">{SHORT[note.state]}</p>
-      </section>
-    );
-
-  const choosing = note.claims_state === "choose" || reopened;
-  const said = (): ReactNode => {
-    if (note.claims_state === "pending") return <p className="evidence-said-line">Checking what <code>{role}</code> said…</p>;
-    if (note.claims_state === "skipped")
-      return (
-        <p className="evidence-said-line">
-          {onMachine(skipped(note.reason, note.cap, note.source), note.machine)}
-          {(note.reason === "failed" || note.reason === "unreachable") && (
-            <> <TextAction onClick={() => setAsked((n) => n + 1)}>Try again</TextAction></>
-          )}
-        </p>
-      );
-    if (!note.claims?.length) return <p className="evidence-said-line">Its last message has no claims Assieme can check</p>;
-    return note.claims.map((c, i) => (
-      <Line key={`c${i}`} mark={c.mark} text={`“${c.sentence_text}”`} cite={claimCite(c, show(`c${i}`))} cited={cited(`c${i}`)}
-        marked={marked.has(`c${i}`)} onMark={wrong(`c${i}`, c.claim.kind, c.mark, c.row)} />
-    ));
-  };
-
+  const gitOnly = note.state === "not_found" && note.missing;
+  const quiet = note.state !== "ready" && !gitOnly;
+  const right = gitOnly ? "from git only" : note.session?.started && `Read: the ${note.session.started} session`;
+  const choosing = note.state === "ready" && (note.claims_state === "choose" || reopened);
   return (
     <section className="evidence" aria-label="Evidence note">
-      {heading("did", note.session?.started ? `Read: the ${note.session.started} session` : "from its steps")}
-      {factLines}
-      {choosing ? (
+      <div className="evidence-head">
+        <span className="evidence-heading">What <code>{role}</code> did</span>
+        {right && <span>{right}</span>}
+      </div>
+      {quiet ? <p className="evidence-quiet">{SHORT[note.state as keyof typeof SHORT]}</p> : (
+        <div className="evidence-list">
+          {rows}
+          {!choosing && note.claims_state === "pending" && <div className="evidence-checking"><CheckRow state="running">Checking what <code>{role}</code> said…</CheckRow></div>}
+          {!choosing && note.claims_state === "skipped" && (
+            <p className="evidence-skipped">
+              {onMachine(skipped(note.reason, note.cap, note.source), note.machine)}
+              {(note.reason === "failed" || note.reason === "unreachable") && <> <TextAction size="sm" onClick={onAgain}>Try again</TextAction></>}
+            </p>
+          )}
+        </div>
+      )}
+      {gitOnly && <p className="evidence-missing">{MISSING(gitOnly)}</p>}
+      {choosing && (
         <Choice team={team} machine={note.machine} cap={note.cap} current={note.source}
-          onChoose={async (s) => { await reviewerChoose(team, s); setReopened(false); setAsked((n) => n + 1); }}
+          onChoose={async (s) => { await reviewerChoose(team, s); onReopened?.(false); onAgain(); }}
           onNotNow={async () => {
-            if (reopened) await reviewerChoose(team, { kind: "none" }); // reopened from "listed by": Not now turns the checks off
+            if (reopened) return onReopened?.(false); // reopened from the menu: it only closes; Settings turns the checks off
             await reviewerLater(team);
-            setReopened(false);
-            setAsked((n) => n + 1);
+            onAgain();
           }} />
-      ) : note.claims_state !== "off" && (
-        <>
-          {heading("said", note.source && <>listed by <button type="button" className="evidence-link" onClick={() => setReopened(true)}>{onMachine(note.source, note.machine)}</button></>)}
-          {said()}
-        </>
       )}
     </section>
   );

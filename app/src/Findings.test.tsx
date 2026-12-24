@@ -226,7 +226,7 @@ test("a confirmation links to its recorded step, which opens with ‹ Findings",
   fireEvent.click(button("Step 31"));
   expect(screen.getByText("Ran a command")).toBeInTheDocument();
   expect(screen.getByText(/Esc or ‹ Findings goes back to the finding\./)).toBeInTheDocument();
-  fireEvent.click(button("‹ Findings"));
+  fireEvent.click(button("Findings"));
   expect(button("Step 31")).toHaveFocus();
 });
 

@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
+import type { Headline } from "./bridge";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
@@ -16,10 +17,14 @@ const show = async (over: Partial<Parameters<typeof FinishedCard>[0]> = {}) => {
   await flush();
 };
 
+const question = () => document.querySelector(".ui-card-question")!.textContent;
+const label = () => document.querySelector(".ui-card-label")!.textContent;
+
 beforeEach(() => {
   vi.resetAllMocks();
   b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true,
     tests: { by: "assieme", state: "failed", passed: 650, total: 651 } });
+  b.reviewFolderEdits.mockResolvedValue({ files: [], ignored: [], clashes: [] });
 });
 
 test("the agent's words are cut at a sentence end within two lines", () => {
@@ -30,8 +35,8 @@ test("the agent's words are cut at a sentence end within two lines", () => {
 
 test("the card leads with the note's headline, then the words at two lines with More", async () => {
   await show();
-  expect(screen.getByText("builder-2 finished at 14:05")).toBeInTheDocument();
-  expect(document.querySelector(".finished-headline")!.textContent).toBe("Committed 7a43a7a9 · lint passed · 650 of 651 tests passed");
+  expect(label()).toBe("builder-2 finished at 14:05");
+  expect(question()).toBe("2 changes · Lint passed · 1 of 651 tests failed");
   expect(b.reviewerHeadline).toHaveBeenCalledWith("shop", "builder-2");
   const words = document.querySelector(".finished-words")!;
   expect(words.textContent).toBe("“Moved the retry cap into config and added two tests for it. The one failing test was already failing on main.” More");
@@ -44,14 +49,25 @@ test("the card leads with the note's headline, then the words at two lines with 
 test("while the headline is read the card says so, in the same place", async () => {
   b.reviewerHeadline.mockReturnValue(new Promise(() => {}));
   await show();
-  expect(document.querySelector(".finished-headline")!.textContent).toBe("Reading builder-2’s message…");
+  expect(question()).toBe("Reading builder-2’s message…");
   expect(document.querySelector(".finished-words")).toBeTruthy();
 });
 
-test("an older brain without headlines keeps the agent's words alone", async () => {
+test("without a headline the card counts the changes and quotes the agent", async () => {
   b.reviewerHeadline.mockRejectedValue(new Error("no method reviewer.headline"));
   await show({ summary: "Added backoff." });
-  expect(document.querySelector(".card-big")!.textContent).toBe("Added backoff.");
+  expect(question()).toBe("2 changes to review");
+  expect(document.querySelector(".finished-words")!.textContent).toBe("“Added backoff.”");
+  cleanup();
+  await show({ summary: null });
+  expect(question()).toBe("2 changes to review");
+  expect(document.querySelector(".finished-words")).toBeNull();
+});
+
+test("a preview that did not start is in the label, on a note card", async () => {
+  await show({ preview: "The preview didn’t start", tone: "note" });
+  expect(label()).toBe("builder-2 finished at 14:05 · The preview didn’t start");
+  expect(screen.getByTestId("card")).toHaveClass("note");
 });
 
 test("without a headline, long words are cut at a sentence too, with More", async () => {
@@ -71,25 +87,50 @@ test("the queue walks the changes in merge order, the overlapping pair together 
   await show({ queue: { order, onSelect } });
   expect(screen.getByText("Review 3 of 4 in merge order")).toBeInTheDocument();
   expect(document.querySelector(".queue-set p")!.textContent).toBe("Both change launch.rs: take builder-2 first, it finished first and is smaller");
-  expect(screen.getByRole("button", { name: "3 builder-2 ‹ now" }).getAttribute("aria-current")).toBe("step");
+  expect(screen.getByRole("button", { name: "3 builder-2 now reviewing" }).getAttribute("aria-current")).toBe("step");
   fireEvent.click(screen.getByRole("button", { name: "‹ Previous" }));
   expect(onSelect).toHaveBeenLastCalledWith("codex-1");
   fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
   expect(onSelect).toHaveBeenLastCalledWith("builder-4");
-  expect(screen.getByText(/^A suggestion from shared files only/)).toBeInTheDocument();
 });
 
-test("a run without counts reads tests pass or tests fail, and any other state is left out", () => {
-  const text = (state: string) => {
+test("the queue keeps what is merged and what was left for later, and the numbers go on from them", async () => {
+  const onSelect = vi.fn();
+  const order = [{ roles: ["codex-1"], files: [], why: null }, { roles: ["builder-2", "builder-4"], files: ["launch.rs"], why: null }];
+  const past = [{ role: "tester-2", text: "Merged at 14:31" }, { role: "codex-1", text: "Left for later: 2 tests failed" }];
+  await show({ queue: { order, past, onSelect } });
+  expect(screen.getByText("Review 3 of 4 in merge order")).toBeInTheDocument();
+  expect([...document.querySelectorAll(".queue-one")].map((e) => e.textContent)).toEqual(["1 tester-2Merged at 14:31", "2 codex-1Left for later: 2 tests failed"]);
+  expect([...document.querySelectorAll(".queue-set .queue-role")].map((e) => e.textContent)).toEqual(["3 builder-2 now reviewing", "4 builder-4"]);
+  expect(screen.queryByRole("button", { name: /tester-2/ })).toBeNull(); // merged: no review to open
+  fireEvent.click(screen.getByRole("button", { name: "‹ Previous" }));
+  expect(onSelect).toHaveBeenLastCalledWith("codex-1");
+  cleanup();
+  await show({ role: "codex-1", queue: { order, past, onSelect } }); // back at the one left: it stands in its place again
+  expect(screen.getByText("Review 2 of 4 in merge order")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "2 codex-1 now reviewing" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "‹ Previous" })).toBeDisabled(); // only a merged one before it
+  cleanup();
+  await show({ queue: { order: [{ roles: ["builder-2"], files: [], why: null }], past: past.slice(0, 1), onSelect } });
+  expect(screen.getByText("Review 2 of 2 in merge order")).toBeInTheDocument(); // the last one keeps its place
+});
+
+test("the headline: changes, lint, tests, then uncommitted edits", () => {
+  const text = (tests: object | null, over = {}, ahead = 2) => {
     const { container, unmount } = render(<div>{headlineText({ tip: "t", committed: "7a43a7a9", uncommitted: false, lint: false,
-      tests: { by: "agent", state: state as "passed", passed: null, total: null } })}</div>);
+      tests: tests as Headline["tests"], ...over }, ahead)}</div>);
     const out = container.textContent;
     unmount();
     return out;
   };
-  expect(text("passed")).toBe("Committed 7a43a7a9 · tests pass");
-  expect(text("failed")).toBe("Committed 7a43a7a9 · tests fail");
-  expect(text("running")).toBe("Committed 7a43a7a9");
+  const run = (state: string, passed: number | null = null, total: number | null = null) => ({ by: "agent", state, passed, total });
+  expect(text(run("passed", 14, 14))).toBe("2 changes · 14 of 14 tests passed");
+  expect(text(run("failed", 650, 651), { lint: true, uncommitted: true })).toBe("2 changes · Lint passed · 1 of 651 tests failed · uncommitted edits");
+  expect(text(run("passed"))).toBe("2 changes · Tests pass");
+  expect(text(run("failed"))).toBe("2 changes · Tests fail");
+  expect(text(run("failed", 14, 14))).toBe("2 changes · Tests fail"); // it failed outside its tests: never "passed"
+  expect(text(run("running"))).toBe("2 changes");
+  expect(text(null, {}, 1)).toBe("1 change");
 });
 
 test("a check on main that ends while the card is open shows its result, without choosing the agent again", async () => {
@@ -111,7 +152,7 @@ test("a check on main that ends while the card is open shows its result, without
   }
 });
 
-test("the claim check: Checking on main… while the tests run there, then Merge into main or Merge with the failing test", async () => {
+test("the claim check: Checking on main… while the tests run there, then Merge into main, or the agent is asked to fix it", async () => {
   const head = { tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, tests: null };
   b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "pending", tests: ["test_retry_jitter"], failing: 1 } });
   const onMerged = vi.fn();
@@ -132,10 +173,61 @@ test("the claim check: Checking on main… while the tests run there, then Merge
   expect(onMerged).toHaveBeenCalledWith({ role: "builder-2", base: "main", problem: null, undo: "u1" });
   document.body.innerHTML = "";
 
-  b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "mismatch", tests: ["test_retry_jitter"], failing: 1 } });
+  b.reviewerHeadline.mockResolvedValue({ ...head, tests: { by: "assieme", state: "failed", passed: 650, total: 651 },
+    claim_check: { state: "mismatch", tests: ["test_retry_jitter"], failing: 1 } });
+  b.reviewAsk.mockResolvedValue({ restarted: false });
+  b.reviewMerge.mockClear();
   await show({ onMerged });
   expect(document.querySelector(".finished-claim")!.textContent).toBe("Does not match: the test passes on main.");
-  fireEvent.click(screen.getByRole("button", { name: "Merge with 1 failing test" }));
+  expect(screen.queryByRole("button", { name: /^Merge/ })).toBeNull(); // merging with failing tests stays in the review
+  fireEvent.click(screen.getByRole("button", { name: "Ask builder-2 to fix it" }));
   await flush();
-  expect(b.reviewMerge).toHaveBeenLastCalledWith("shop", "builder-2", "7a43a7a9ff", true);
+  expect(b.reviewAsk).toHaveBeenCalledWith("shop", "builder-2", "1 of 651 tests fail. Please fix this and commit.");
+  expect(screen.getByRole("status").textContent).toBe("Sent to builder-2.");
+  expect(b.reviewMerge).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Ask builder-2 to fix it" })).toBeDisabled(); // once for a commit
+  cleanup();
+  b.reviewAsk.mockRejectedValue("builder-2 could not start.");
+  await show({ onMerged });
+  fireEvent.click(screen.getByRole("button", { name: "Ask builder-2 to fix it" }));
+  await flush();
+  expect(screen.getByRole("alert").textContent).toBe("builder-2 could not start.");
+});
+
+test("a change with uncommitted edits has no Merge on the card, also when its claim matches", async () => {
+  b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: true, lint: true, tests: null,
+    claim_check: { state: "matches", tests: ["test_retry_jitter"], failing: 1 } });
+  await show({ onMerged: vi.fn() });
+  expect(question()).toBe("2 changes · Lint passed · uncommitted edits");
+  expect(screen.queryByRole("button", { name: /^Merge/ })).toBeNull();
+});
+
+test("a refusal on the card shows names in the code face, and git's own words under Details", async () => {
+  b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, tests: null,
+    claim_check: { state: "matches", tests: ["test_retry_jitter"], failing: 1 } });
+  b.reviewMerge.mockRejectedValue("This merge changes `.env`.\n\nDetails:\nfatal: x");
+  await show({ onMerged: vi.fn() });
+  fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
+  await flush();
+  expect(screen.getByRole("alert").textContent).toBe("This merge changes .env. Details");
+  expect(screen.getByRole("alert").querySelector("code")!.textContent).toBe(".env");
+});
+
+test("its Merge asks for the person's uncommitted edits first, and says so when their commit fails", async () => {
+  b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, tests: null,
+    claim_check: { state: "matches", tests: ["test_retry_jitter"], failing: 1 } });
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [] });
+  b.reviewMerge.mockRejectedValue("Your edits could not be committed.\n\nDetails:\nruff: E501");
+  const onMerged = vi.fn();
+  await show({ onMerged });
+  fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
+  await flush();
+  expect(screen.getByRole("dialog", { name: "Commit your edits before merging?" })).toBeInTheDocument();
+  expect(screen.getByRole("dialog").textContent).toContain("Assieme can commit them for you, then merge"); // the card doesn't know the branch
+  expect(b.reviewMerge).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Commit my edits and merge" }));
+  await flush();
+  expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-2", "7a43a7a9ff", false, ["retry.py"]);
+  expect(screen.getByRole("alert").textContent).toContain("Not merged: your edits could not be committed");
+  expect(onMerged).not.toHaveBeenCalled();
 });
