@@ -480,7 +480,8 @@ pub fn folder_preview(project: &str) -> Result<Value, SetupError> {
     )
 }
 
-fn add_exclusions(project: &str) -> Result<(), SetupError> {
+/// Keep what a save leaves out, and Assieme's own folder, out of git: lines in the repository's info/exclude.
+pub(crate) fn add_exclusions(project: &str) -> Result<(), SetupError> {
     let out = read(project, &["rev-parse", "--git-path", "info/exclude"])?.0;
     let path = String::from_utf8_lossy(&out).trim().to_string();
     let path = if Path::new(&path).is_absolute() { PathBuf::from(path) } else { Path::new(project).join(path) };

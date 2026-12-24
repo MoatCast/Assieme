@@ -441,6 +441,67 @@ fn failed(name: &str, args: &[&str], r: &Git) -> WorktreeError {
     WorktreeError::new(format!("Assieme couldn't make {name}'s copy."), format!("git {}\n{}", args.join(" "), r.err))
 }
 
+/// Copies the private files the person ticked at setup from `project` into an agent's copy, where git must ignore them:
+/// then no agent's `git add` takes one. A folder brings the files in it. A file that is in the copy already stays as it
+/// is, and one gone from the project is passed over. For a copy no container has run in: it reads the copy's settings.
+pub fn copy_private(project: &str, copy: &str, files: &[String]) -> Result<(), WorktreeError> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let refused = |file: &str, why: &str| WorktreeError::new(format!("{file} {why}"), "");
+    let away = "leads out of this project, so it can't be copied for the agents. Leave it out, then start again.";
+    let odd = "isn't a plain file, so it can't be copied for the agents. Leave it out, then start again.";
+    let inside = |f: &&String| Path::new(f).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+    if let Some(f) = files.iter().find(|f| !inside(f)) {
+        return Err(refused(f, away));
+    }
+    crate::setup::add_exclusions(copy).map_err(|e| WorktreeError::new(BrainError::from(e).message, ""))?;
+    let top = real(project);
+    let prefix = run(project, &["rev-parse", "--show-prefix"]).out; // the project may be a folder in its repository
+    for ticked in files {
+        let Ok(real) = std::fs::canonicalize(top.join(ticked)) else { continue };
+        if !real.starts_with(&top) {
+            return Err(refused(ticked, away));
+        }
+        if !real.is_file() && !real.is_dir() {
+            return Err(refused(ticked, odd)); // a pipe, which git doesn't list and a copy would wait on for ever
+        }
+        // the files themselves, also for a folder; a tracked one is in the copy already
+        let listed = run(project, &["--literal-pathspecs", "ls-files", "-o", "-z", "--", ticked]);
+        if !listed.ok {
+            return Err(refused(ticked, away)); // behind a link
+        }
+        for file in listed.out.split('\0').filter(|f| !f.is_empty()) {
+            let Ok(from) = std::fs::canonicalize(top.join(file)) else { continue };
+            if !from.starts_with(&top) {
+                return Err(refused(file, away));
+            }
+            let in_repo = format!("{prefix}{file}");
+            let to = Path::new(copy).join(&in_repo);
+            if std::fs::symlink_metadata(&to).is_ok() {
+                continue;
+            }
+            if !from.is_file() {
+                return Err(refused(file, odd));
+            }
+            // `./`, as a name can start with `:`
+            let args = ["-C", copy, "check-ignore", "-q", "--", &format!("./{in_repo}")];
+            let ignored = std::process::Command::new("git").args(args).stdin(std::process::Stdio::null()).status();
+            if !ignored.is_ok_and(|s| s.success()) {
+                let why = "isn't ignored by git in this project, so an agent could commit it. Add it to .gitignore, or \
+                           leave it out, then start again.";
+                return Err(refused(file, why));
+            }
+            let made = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::copy(&from, &to));
+            if let Err(e) = made {
+                let _ = std::fs::remove_file(&to); // half a file would count as there already
+                return Err(WorktreeError::new(format!("{file} couldn't be copied for the agents."), e.to_string()));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The role's worktree path: created on first use, reused while clean, never reset. A brought-over role works in
 /// its own folder as it is, uncommitted work included; when that folder has gone, it gets an Assieme copy that
 /// starts from its branch.
@@ -474,6 +535,7 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
         Some(b) if !b.is_empty() && !Path::new(&path).is_dir() && exists(b) => b.as_str(),
         _ => base(&team.project),
     };
+    let private = team.private_files();
     exclude(&team.project, ".assieme/");
     if Path::new(&path).is_dir() {
         let top = run(&path, &["rev-parse", "--show-toplevel"]);
@@ -510,11 +572,24 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
             bring_up_to_date(team, role, &path)?;
         }
         fill_submodules(&team.project, &path); // a copy made before submodules were filled
+        if !role.container {
+            copy_private(&team.project, &path, &private)?; // ticked for this start, while the copy is from an earlier one
+        }
         return Ok(path);
     }
     let read_only = role.checkout == "read-only";
     if role.container {
-        return clone(&team.project, &path, &branch, read_only, &role.name);
+        let had = exists(&branch);
+        let path = clone(&team.project, &path, &branch, read_only, &role.name)?;
+        if let Err(e) = copy_private(&team.project, &path, &private) {
+            // the next start makes a new one: this one would look ready without them
+            let _ = std::fs::remove_dir_all(&path);
+            if !read_only && !had {
+                run(&team.project, &["branch", "-D", &branch]);
+            }
+            return Err(e);
+        }
+        return Ok(path);
     }
     let args: Vec<&str> = if read_only {
         vec!["worktree", "add", "--detach", &path, base(&team.project)]
@@ -537,6 +612,14 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
         note_start(&team.project, &branch);
     }
     fill_submodules(&team.project, &path);
+    if let Err(e) = copy_private(&team.project, &path, &private) {
+        // made a moment ago: a new start makes it again, with the team's setup script
+        run(&team.project, &["worktree", "remove", "--force", &path]);
+        if !read_only {
+            run(&team.project, &["branch", "-D", &branch]);
+        }
+        return Err(e);
+    }
     Ok(path)
 }
 
@@ -585,6 +668,7 @@ pub fn check_out_again(team: &Team, role: &Role) -> Result<String, WorktreeError
         return Err(failed(&role.name, &args, &r));
     }
     fill_submodules(&team.project, &path);
+    copy_private(&team.project, &path, &team.private_files())?;
     Ok(path)
 }
 

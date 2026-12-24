@@ -706,3 +706,49 @@ fn a_setup_script_that_writes_a_file_does_not_stop_the_start() {
     let again = start().unwrap_err();
     assert!(again.message.contains("builder's copy has changes that aren't saved yet"), "{}", again.message);
 }
+
+/// The private files the person ticked are kept with the team: an agent added later and the next start get them. Any
+/// other way to start a team brings none, whatever its agents say.
+#[test]
+fn ticked_private_files_stay_with_the_team() {
+    let k = kit("", &[]);
+    let (_core, rt) = core(&k, vec![], "");
+    let starter = Starter::new(rt, k.teams.clone(), Box::new(BTreeSet::new));
+    let project = k.t.0.join("proj");
+    std::fs::write(project.join(".env"), "KEY=1").unwrap();
+    let roles = [json!({"name": "lead", "agent": "claude", "job": "", "brief": "Build.", "private_files": ["a.txt"]})];
+    let done = |team: &str| {
+        testkit::wait_until("the start", Duration::from_secs(20), || {
+            starter.records().iter().any(|r| r["team"] == team && r["done"] == true)
+        });
+        let tm = assieme_brain::preset::load(&k.teams.join(team), true).unwrap();
+        tm.roles.iter().map(|r| r.private_files.clone()).collect::<Vec<_>>()
+    };
+    let p = project.to_str().unwrap();
+    starter.start(p, "", &roles, &json!({}), Some("crew"), None, &[]).unwrap();
+    assert_eq!(done("crew"), [vec![] as Vec<String>], "only the person's tick counts");
+    let env = [".env".to_string()];
+    starter.start_with_private(p, "", &roles, &json!({}), Some("crew"), None, &[], &env).unwrap();
+    assert_eq!(done("crew"), [env.to_vec()]);
+    assert_eq!(std::fs::read_to_string(project.join(".assieme/worktrees/lead/.env")).unwrap(), "KEY=1");
+    starter.start_again("crew", "").unwrap();
+    assert_eq!(done("crew"), [env.to_vec()]);
+}
+
+#[test]
+fn an_agent_added_later_gets_the_teams_private_files_and_no_others() {
+    let roles = LEAD_AND_ADDED.replacen("job =", "private_files = [\".env\"]\njob =", 1);
+    let k = kit(&roles, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (_core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    let starter = Starter::new(rt, k.teams.clone(), Box::new(BTreeSet::new));
+    let project = k.t.0.join("proj");
+    std::fs::write(project.join(".env"), "KEY=1").unwrap();
+    std::fs::write(project.join("id_rsa"), "key").unwrap();
+    let asked = json!({"name": "builder-3", "agent": "claude", "kind": "builder", "private_files": ["id_rsa"]});
+    starter.add_agent("shop", &asked).unwrap();
+    wait_done(&starter);
+    let copy = project.join(".assieme/worktrees/builder-3");
+    assert_eq!((copy.join(".env").exists(), copy.join("id_rsa").exists()), (true, false));
+    let of = |name: &str| load(&k.teams).roles.into_iter().find(|r| r.name == name).unwrap().private_files;
+    assert_eq!(of("builder-3"), [".env"]);
+}

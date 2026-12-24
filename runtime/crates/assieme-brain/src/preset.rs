@@ -66,6 +66,9 @@ pub struct Role {
     #[serde(default = "yes")]
     pub tools_new: bool,
     pub tools_known: Vec<String>,
+    /// Private files of the project the person ticked at setup: copied into every agent's copy, never into git. The
+    /// same on each role of a team, which is what keeps them when the team is saved again.
+    pub private_files: Vec<String>,
     pub musician: Option<String>,
     /// Never saved: this start picks up the agent's last conversation (Restart with these).
     #[serde(skip)]
@@ -96,6 +99,13 @@ pub struct Team {
     pub practices: Map<String, Value>,
     pub roles: Vec<Role>,
     pub scripts: BTreeMap<String, String>,
+}
+
+impl Team {
+    /// The private files its agents' copies get.
+    pub fn private_files(&self) -> Vec<String> {
+        self.roles.iter().flat_map(|r| &r.private_files).cloned().collect::<BTreeSet<_>>().into_iter().collect()
+    }
 }
 
 #[derive(Deserialize)]

@@ -31,6 +31,9 @@ struct StartTeam {
     scripts: Option<BTreeMap<String, String>>,
     #[serde(default)]
     allow_scripts: Vec<String>,
+    /// Private files the person ticked, for the agents' copies only.
+    #[serde(default)]
+    private_files: Vec<String>,
     #[serde(default)]
     cards: Vec<Value>,
     origin: Option<Origin>,
@@ -134,7 +137,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
                 (roles, skipped) = bringover::not_running(&roles, &o.tool);
             }
             let scripts = p.scripts.unwrap_or_default();
-            let mut got = starter.start(
+            let mut got = starter.start_with_private(
                 &p.project,
                 &p.task,
                 &newteam::one_lead(&roles),
@@ -142,6 +145,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
                 p.name.as_deref(),
                 Some(&scripts),
                 &p.allow_scripts,
+                &p.private_files,
             )?;
             let team_name = got["team"].as_str().unwrap_or("").to_string();
             crate::budget::apply_default(&team_name, &budget_rt);

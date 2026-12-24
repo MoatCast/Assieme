@@ -160,7 +160,27 @@ impl Starter {
         scripts_: Option<&BTreeMap<String, String>>,
         allow_scripts: &[String],
     ) -> Result<Value, BrainError> {
+        self.start_with_private(project, task, roles, practices, name, scripts_, allow_scripts, &[])
+    }
+
+    /// [`start`](Self::start) with the private files the person ticked. What a role itself says about them never
+    /// counts: a draft, a schedule or a team from elsewhere can't take a private file along.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_with_private(
+        &self,
+        project: &str,
+        task: &str,
+        roles: &[Value],
+        practices: &Value,
+        name: Option<&str>,
+        scripts_: Option<&BTreeMap<String, String>>,
+        allow_scripts: &[String],
+        private_files: &[String],
+    ) -> Result<Value, BrainError> {
         validate(roles)?;
+        let mut roles = roles.to_vec();
+        roles.iter_mut().for_each(|r| r["private_files"] = json!(private_files));
+        let roles = &roles[..];
         let project = expanduser(project);
         let check = project_check(&project);
         if check["ok"] != true {
@@ -293,7 +313,16 @@ impl Starter {
         let goal = crate::brief::load(team_name)["goal"].as_str().unwrap_or("").to_string();
         let task = if task.trim().is_empty() { goal.as_str() } else { task };
         let practices = Value::Object(tm.practices.clone());
-        self.start(&tm.project, task, &roles, &practices, Some(team_name), Some(&tm.scripts), &[])
+        self.start_with_private(
+            &tm.project,
+            task,
+            &roles,
+            &practices,
+            Some(team_name),
+            Some(&tm.scripts),
+            &[],
+            &tm.private_files(),
+        )
     }
 
     /// A failed start of `tm` whose project folder isn't there, with the steps Assieme took.
@@ -383,6 +412,7 @@ impl Starter {
         }
         let mut role = role.clone();
         let (saved_team, mut all) = saved(&folder)?;
+        role["private_files"] = json!(saved_team.private_files()); // the person's ticks at setup, never the caller's
         if let Some(n) = str_of(&role, "name").filter(|n| all.iter().any(|r| str_of(r, "name") == Some(n))) {
             return Err(NewTeamError::new("name", format!("{n} is already in this team. Choose another name.")));
         }
