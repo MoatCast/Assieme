@@ -136,13 +136,13 @@ test("setup calls use the brain's method names and arguments", async () => {
 });
 
 test("the new brain calls use the brain's method names", async () => {
-  const { activityList, activityUndo, agentDetail, listTeams, quietPairs, quietSet, setGroups, setSetting, stopTeam, teamMap, getSettings } = bridge;
+  const { activityList, agentDetail, listTeams, quietPairs, quietSet, setGroups, setSetting, stopTeam, teamMap, getSettings } = bridge;
   invoke.mockResolvedValue({});
   const calls: [() => unknown, string, object][] = [
     [() => agentDetail("t", "r"), "agent.detail", { team: "t", role: "r" }],
     [() => stopTeam("t"), "team.stop", { team: "t" }],
     [() => listTeams(), "teams.list", {}], [() => activityList("t", "you"), "activity.list", { team: "t", filter: "you" }],
-    [() => activityUndo("i"), "activity.undo", { id: "i" }], [() => getSettings(), "settings.get", {}],
+    [() => getSettings(), "settings.get", {}],
     [() => setSetting("k", 1), "settings.set", { key: "k", value: 1 }], [() => quietPairs("t"), "quiet.pairs", { team: "t" }],
     [() => quietSet({ from_cwd: "a", to_cwd: "b", label: "l", on: true }), "quiet.set", { from_cwd: "a", to_cwd: "b", label: "l", on: true }],
     [() => setGroups({ a: "b" }), "groups.set", { groups: { a: "b" } }],
@@ -352,4 +352,21 @@ test("saving a folder names the files left out, or leaves all of them out", asyn
   expect(sent().params).toEqual({ project: "/p", without: ["a.py"] });
   await bridge.folderSave("/p", { leaveOut: true });
   expect(sent().params).toEqual({ project: "/p", leave_out: true });
+});
+
+test("the calls that commit, merge and undo wait as long as the service may take", async () => {
+  invoke.mockResolvedValue({});
+  const calls: [() => unknown, string, object, number | undefined][] = [
+    [() => bridge.reviewMerge("t", "r", "abc", false), "review.merge", { team: "t", role: "r", tip: "abc", force: false }, 930],
+    [() => bridge.reviewMerge("t", "r", "abc", true, ["a.py"]), "review.merge", { team: "t", role: "r", tip: "abc", force: true, commit_edits: ["a.py"] }, 930],
+    [() => bridge.reviewResolve("t", "r"), "review.ask", { team: "t", role: "r", conflicts: true }, 90],
+    [() => bridge.reviewResolve("t", "r", true), "review.ask", { team: "t", role: "r", conflicts: true, mine: true }, 90],
+    [() => bridge.reviewCommitUnsaved("t", "r", "abc"), "review.commit_unsaved", { team: "t", role: "r", tip: "abc" }, 60],
+    [() => bridge.reviewShowLine("t", "a.py", 41), "review.show_line", { team: "t", path: "a.py", line: 41 }, undefined],
+    [() => bridge.activityUndo("i"), "activity.undo", { id: "i" }, 60],
+  ];
+  for (const [call, method, params, timeoutS] of calls) {
+    await call();
+    expect(invoke).toHaveBeenLastCalledWith("brain_call", { method, params, ...(timeoutS ? { timeoutS } : {}) });
+  }
 });

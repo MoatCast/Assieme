@@ -20,6 +20,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true,
     tests: { by: "assieme", state: "failed", passed: 650, total: 651 } });
+  b.reviewFolderEdits.mockResolvedValue({ files: [], ignored: [], clashes: [] });
 });
 
 test("the agent's words are cut at a sentence end within two lines", () => {
@@ -138,4 +139,22 @@ test("the claim check: Checking on main… while the tests run there, then Merge
   fireEvent.click(screen.getByRole("button", { name: "Merge with 1 failing test" }));
   await flush();
   expect(b.reviewMerge).toHaveBeenLastCalledWith("shop", "builder-2", "7a43a7a9ff", true);
+});
+
+test("its Merge asks for the person's uncommitted edits first, and says so when their commit fails", async () => {
+  b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, tests: null,
+    claim_check: { state: "matches", tests: ["test_retry_jitter"], failing: 1 } });
+  b.reviewFolderEdits.mockResolvedValue({ files: ["retry.py"], ignored: [], clashes: [] });
+  b.reviewMerge.mockRejectedValue("Your edits could not be committed.\n\nDetails:\nruff: E501");
+  const onMerged = vi.fn();
+  await show({ onMerged });
+  fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
+  await flush();
+  expect(screen.getByRole("dialog", { name: "Commit your edits before merging?" })).toBeInTheDocument();
+  expect(b.reviewMerge).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Commit my edits and merge" }));
+  await flush();
+  expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-2", "7a43a7a9ff", false, ["retry.py"]);
+  expect(screen.getByRole("alert").textContent).toContain("Not merged: your edits could not be committed");
+  expect(onMerged).not.toHaveBeenCalled();
 });

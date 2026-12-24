@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { activityUndo, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, teamBringBack, teamLeaveStopped, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type CutOffTeam, type MergeResult, type FolderEntry, type Snapshot, type TaskDraft, type TeamDraft, type TeamListing } from "./bridge";
+import { activityUndo, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, teamBringBack, teamLeaveStopped, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type Clash, type CutOffTeam, type MergeResult, type FolderEntry, type Snapshot, type TaskDraft, type TeamDraft, type TeamListing, type UndoEdits } from "./bridge";
 import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, trimName, type Ref, type Row, type TeamRow } from "./folders";
 import { useMenuReorder } from "./useMenuReorder";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
 import ConnectMachine from "./ConnectMachine";
-import { Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote, Notice, StatusMark, TextAction } from "./ui";
+import { Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote, Notice, StatusMark, TextAction, withCode } from "./ui";
 import { UpdateNotice, UpdatedNotice } from "./UpdateNotice";
+import { UndoClashSheet, undoneText } from "./useMerge";
 import { useUpdateState } from "./updates";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
@@ -126,7 +127,8 @@ export default function Shell() {
   const [justStarted, setJustStarted] = useState<string | null>(null);
   const [awaiting, setAwaiting] = useState(false); // from a start until the next snapshot: "Opening …", not "No team is running"
   const onSnapshot = useCallback((s: Snapshot) => { setSnap(s); setAwaiting(false); }, []);
-  const [merged, setMerged] = useState<MergeResult | null>(null);
+  const [merged, setMerged] = useState<(MergeResult & { team: string }) | null>(null);
+  const [clash, setClash] = useState<{ team: string; role: string; clashes: Clash[] } | null>(null); // an undo that newer edits stopped
   const [undone, setUndone] = useState<{ role: string; nonce: number } | null>(null);
   const [discarded, setDiscarded] = useState<{ text: string; role: string; undo: string } | null>(null);
   const [notice, setNotice] = useState("");
@@ -267,26 +269,23 @@ export default function Shell() {
     startedTeam(startedHere);
   }, [startedHere]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const undo = async (m: MergeResult) => {
-    setMerged(null);
+  const bringBack = async (role: string, of: string, run: () => Promise<UndoEdits>) => {
     try {
-      await reviewUndo(m.undo);
-      setNotice(`Undone. ${m.role}’s work is back, ready to review.`);
-      setUndone((u) => ({ role: m.role, nonce: (u?.nonce ?? 0) + 1 }));
+      const r = await run();
+      if (r?.clashes?.length) return setClash({ team: of, role, clashes: r.clashes }); // the merge still stands
+      setNotice(undoneText(role, r?.kept));
+      setUndone((u) => ({ role, nonce: (u?.nonce ?? 0) + 1 }));
     } catch (e) {
       setNotice(errorText(e));
     }
   };
-
-  const undoDiscard = async (d: { role: string; undo: string }) => {
+  const undo = (m: MergeResult & { team: string }) => {
+    setMerged(null);
+    void bringBack(m.role, m.team, () => reviewUndo(m.undo));
+  };
+  const undoDiscard = (d: { role: string; undo: string }) => {
     setDiscarded(null);
-    try {
-      await activityUndo(d.undo);
-      setNotice(`Undone. ${d.role}’s work is back, ready to review.`);
-      setUndone((u) => ({ role: d.role, nonce: (u?.nonce ?? 0) + 1 }));
-    } catch (e) {
-      setNotice(errorText(e));
-    }
+    void bringBack(d.role, team ?? "", () => activityUndo(d.undo));
   };
 
   const brief = () => { setBriefing(true); void tickStep("rules"); };
@@ -457,7 +456,7 @@ export default function Shell() {
           <Window team={team} opening={opening} cutOff={team ? cutOff.filter((t) => t.live) : cutOff} onCutOffStarted={startedTeam} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
             onNewTeam={() => setCreating(true)} onNewTask={() => setTasking([])} onAddTasks={setTasking}
             onOtherApps={() => { setSettingsAt("apps"); setSettings(true); }}
-            onMerged={(m) => { setNotice(""); setMerged(m); void tickStep("review"); }} onDiscarded={(text, r) => { setNotice(""); setDiscarded(r?.undo ? { text, role: r.role, undo: r.undo } : null); if (!r?.undo) setNotice(text); }} undone={undone}
+            onMerged={(m) => { setNotice(""); setMerged({ ...m, team: team ?? "" }); void tickStep("review"); }} onDiscarded={(text, r) => { setNotice(""); setDiscarded(r?.undo ? { text, role: r.role, undo: r.undo } : null); if (!r?.undo) setNotice(text); }} undone={undone}
             onOpenFixes={() => { setSettingsAt("fixes"); setSettings(true); }}
             onSettings={() => { setSettingsAt(undefined); setSettings(true); }}
             onHelp={() => setSettings(false)}
@@ -470,8 +469,8 @@ export default function Shell() {
       {merged && (
         <Notice key={merged.undo} ms={10_000} onDone={() => setMerged(null)}
           action={<TextAction size="sm" onClick={() => undo(merged)}>Undo</TextAction>}>
-          Merged <strong>{merged.role}</strong> into {merged.base}.{merged.problem && <> {merged.problem}</>}
-          {merged.undo_until ? ` Undo stays in Activity until ${untilText(merged.undo_until)}.` : " Undo stays in Activity."}
+          {merged.committed?.length ? "Committed your edits and merged" : "Merged"} <code>{merged.role}</code> into <code>{merged.base}</code>.{merged.problem && <> {merged.problem}</>}
+          {merged.committed?.length ? " Undo reverses both." : merged.undo_until ? ` Undo stays in Activity until ${untilText(merged.undo_until)}.` : " Undo stays in Activity."}
         </Notice>
       )}
       {discarded && (
@@ -484,7 +483,8 @@ export default function Shell() {
           Notifications are off, so Assieme can’t tell you when an agent needs you.
         </Notice>
       )}
-      {notice && <Notice key={notice} ms={8000} onDone={() => setNotice("")}>{notice}</Notice>}
+      {notice && <Notice key={notice} ms={8000} onDone={() => setNotice("")}>{withCode(notice)}</Notice>}
+      {clash && <UndoClashSheet {...clash} onClose={() => setClash(null)} />}
       {creating && (
         <div inert={settings}>
           <NewTeam key={draft?.id ?? "new"} clis={installedOf(snap?.clis)} draft={draft} on={startOn} limits={snap?.limits} onDailyLimit={openDailyLimit} settingsOpen={settings}
