@@ -23,8 +23,8 @@ test('no tracking, and no request to another site', () => {
   assert.doesNotMatch(html, /<(script|img|video|source|iframe)[^>]+(src|srcset)="https?:/);
   assert.doesNotMatch(css, /url\(["']?https?:/);
 });
-test('every file the page names is there, under the base address', () => {
-  const files = new Set([...(html + css).matchAll(/(?<!MoatCast)\/assieme\/([\w./@-]+\.\w+)/g)].map((m) => m[1]));
+test('every file the page names is there', () => {
+  const files = new Set([...(html + css).matchAll(/(?<=["'(=\s,])\/([\w@-][\w./@-]*\.\w+)/g)].map((m) => m[1]));
   assert.ok(files.size > 40);
   for (const f of files) assert.ok(existsSync(dist + f), f);
 });
@@ -37,7 +37,7 @@ test('figures: no memory figure until one is confirmed', () => {
 });
 test('the demo waits for its click', () => {
   assert.doesNotMatch(html, /<iframe/);
-  assert.match(html, /data-address="\/assieme\/demo\/index\.html\?team=bookshop&(amp;|#38;)?demo"/);
+  assert.match(html, /data-address="\/demo\/index\.html\?team=bookshop&(amp;|#38;)?demo"/);
   assert.ok(existsSync(`${dist}demo/index.html`));
 });
 
@@ -52,7 +52,7 @@ test('the 16 docs pages are built, listed in llms.txt and searchable', () => {
   assert.equal(Object.keys(pages).filter((f) => f.startsWith('docs/')).length, 16);
   for (const id of docs) {
     assert.match(pages[`${id}/index.html`], /<main[^>]*data-pagefind-body/, id);
-    assert.ok(list.includes(`https://moatcast.github.io/assieme/${id}/): `), id);
+    assert.ok(list.includes(`https://assieme.dev/${id}/): `), id);
   }
   assert.ok(existsSync(`${dist}pagefind/pagefind.js`));
 });
@@ -60,11 +60,10 @@ test('every link inside the site, and every heading it names, is there', () => {
   let links = 0;
   for (const [file, page] of Object.entries(pages)) {
     for (const [, href] of page.matchAll(/<a\b[^>]*?\shref="([^"]*)"/g)) {
-      const url = new URL(href.replaceAll('&#38;', '&').replaceAll('&amp;', '&'), `https://moatcast.github.io/assieme/${file.replace(/index\.html$/, '')}`);
-      if (url.host !== 'moatcast.github.io') continue;
+      const url = new URL(href.replaceAll('&#38;', '&').replaceAll('&amp;', '&'), `https://assieme.dev/${file.replace(/index\.html$/, '')}`);
+      if (url.host !== 'assieme.dev') continue;
       links++;
-      assert.ok(url.pathname.startsWith('/assieme/'), `${file}: ${href}`);
-      const to = url.pathname.slice('/assieme/'.length), target = to === '' || to.endsWith('/') ? `${to}index.html` : to;
+      const to = url.pathname.slice(1), target = to === '' || to.endsWith('/') ? `${to}index.html` : to;
       assert.ok(existsSync(dist + target), `${file}: ${href}`);
       if (url.hash) assert.ok(pages[target].includes(` id="${decodeURIComponent(url.hash.slice(1))}"`), `${file}: ${href}`);
     }
@@ -80,7 +79,7 @@ test('docs: no private paths, no request to another site, no picture without wor
   }
 });
 test('the landing page loads no part of the docs', () => {
-  const sheets = [...html.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="\/assieme\/([^"]+)"/g)].map((m) => readFileSync(dist + m[1], 'utf8'));
+  const sheets = [...html.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="\/([^"]+)"/g)].map((m) => readFileSync(dist + m[1], 'utf8'));
   assert.ok(sheets.length);
   assert.doesNotMatch(html + sheets.join(''), /starlight|--sl-/);
 });
@@ -93,7 +92,7 @@ test('every page names the picture for shared links', () => {
   const png = readFileSync(`${dist}share.png`);
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
   for (const [file, page] of Object.entries(pages)) {
-    for (const [name, value] of [['og:image', 'https://moatcast.github.io/assieme/share.png'], ['og:image:width', '1200'], ['og:image:height', '630'], ['og:image:alt', 'Coding agents']]) {
+    for (const [name, value] of [['og:image', 'https://assieme.dev/share.png'], ['og:image:width', '1200'], ['og:image:height', '630'], ['og:image:alt', 'Coding agents']]) {
       const tags = [...page.matchAll(new RegExp(`<meta property="${name}" content="([^"]*)"`, 'g'))];
       assert.equal(tags.length, 1, `${file}: ${name}`);
       assert.ok(tags[0][1].startsWith(value), `${file}: ${name}`);

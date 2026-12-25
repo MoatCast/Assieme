@@ -19,13 +19,13 @@ let server, chrome, root, address;
 before(async () => {
   if (skip) return;
   server = createServer((q, a) => {
-    let file = dist + new URL(q.url, 'http://x').pathname.replace(/^\/assieme/, '');
+    let file = dist + new URL(q.url, 'http://x').pathname;
     if (file.endsWith('/')) file += 'index.html';
     if (!existsSync(file) || !statSync(file).isFile()) return a.writeHead(404).end();
     a.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  root = `http://127.0.0.1:${server.address().port}/assieme/`;
+  root = `http://127.0.0.1:${server.address().port}/`;
   chrome = spawn(program, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   let said = '';
   for await (const part of chrome.stderr) if ((address = (said += part).match(/ws:\/\/([^/\s]+)\/\S+/)?.[1])) break;
