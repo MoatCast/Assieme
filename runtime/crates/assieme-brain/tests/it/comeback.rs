@@ -1490,7 +1490,12 @@ fn an_agent_stopped_by_hand_stays_out_of_a_restart_offer() {
     let rows = run_team(&k, &rt, &[("lead", "working"), ("builder", "idle"), ("codexer", "idle")]);
     rt.stop("t-old-lead").unwrap();
     comeback::forget_look();
-    look_in(&k, &rt, ms(), "b", &[killed(&rows[..1]), end_all(&rows[1..])].concat(), &[]);
+    let ended = [killed(&rows[..1]), end_all(&rows[1..])].concat();
+    look_in(&k, &rt, ms(), "b", &ended, &[]);
+    // the team's own page offers Bring back too, also for those nobody stopped
+    core.answer("terminal.list", json!({ "terminals": ended }));
+    let map = brain_of(&k, &rt).map("shop").unwrap();
+    assert!(map["panes"].as_array().unwrap().iter().all(|p| p["can_return"] == true), "{map}");
     let s = starter(&k, &rt);
     let offer = s.cut_off()[0].clone();
     let names: Vec<&str> = offer["agents"].as_array().unwrap().iter().map(|a| a["role"].as_str().unwrap()).collect();

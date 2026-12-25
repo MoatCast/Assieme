@@ -523,7 +523,7 @@ test("Stop agent in the ••• menu says it stopped, and offers it back once 
 });
 
 test("the ••• menu's stop sheet names the Board card that waits for the agent's question", async () => {
-  await show(pane("planner", { state: "asking", fix: { id: "q", text: "Go?", buttons: [] }, holds: "Add retry metrics to the dashboard" }));
+  await show(pane("planner", { state: "asking", fix: { id: "q", text: "Go?", buttons: [] }, holds: "Add retry metrics to the dashboard" }), { panes: [pane("planner"), pane("builder-1")] });
   fireEvent.click(screen.getByRole("button", { name: "More for planner" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /^Stop planner/ }));
   expect(screen.getByRole("dialog", { name: "Stop planner?" }).textContent).toContain("Its copy and changes stay, ready to review. Its question stays until you bring planner back, and “Add retry metrics to the dashboard” is not handed out. The other agents keep working.");

@@ -203,7 +203,11 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   // An open page of edits or conflicts follows the copy.
   useEffect(() => {
     const get = page.current;
-    get?.().then((v) => { if (page.current === get) setView(v); }, () => {}); // a failed read keeps what is shown
+    get?.().then((v) => {
+      if (page.current !== get) return;
+      if (!v.files.length) page.current = null; // resolved or committed: back to the changes
+      setView(v.files.length ? v : null);
+    }, () => {}); // a failed read keeps what is shown
   }, [data]);
 
   useEffect(() => {

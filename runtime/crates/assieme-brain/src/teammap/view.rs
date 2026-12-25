@@ -637,9 +637,9 @@ pub(super) fn build(
     if let Some(run) =
         pane_list.iter().any(|p| p["state"] == panes::EXITED).then(|| comeback::run_of(team_name)).flatten()
     {
-        let stopped =
-            |p: &Value| p["state"] == panes::EXITED && run.roles.get(text(p, "role")).is_some_and(|e| e.stopped());
-        pane_list.iter_mut().filter(|p| stopped(p)).for_each(|p| p["can_return"] = json!(true));
+        let returns =
+            |p: &Value| p["state"] == panes::EXITED && run.roles.get(text(p, "role")).is_some_and(|e| run.returns(e));
+        pane_list.iter_mut().filter(|p| returns(p)).for_each(|p| p["can_return"] = json!(true));
     }
     let mut strip = objects(&v, "strip");
     let mut nodes = nodes_of(&mut pane_list, rows, &alias, found, roster);

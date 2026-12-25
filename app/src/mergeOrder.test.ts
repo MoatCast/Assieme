@@ -31,8 +31,8 @@ test("the reason names only what is true; changes linked through a third share o
 });
 
 test("a Done row names the files its change shares", () => {
-  expect(shares(CHANGES[2], CHANGES)).toBe("launch.rs");
+  expect(shares(CHANGES[2], CHANGES)).toBe("`launch.rs`");
   expect(shares(CHANGES[3], CHANGES)).toBeNull();
   const two = [{ role: "a", at: 1, files: ["f", "g"] }, { role: "b", at: 2, files: ["f", "g"] }];
-  expect(shares(two[0], two)).toBe("f and 1 more");
+  expect(shares(two[0], two)).toBe("`f` and 1 more");
 });

@@ -111,7 +111,11 @@ pub fn found_groups(
     let taken: BTreeSet<String> = taken_cwds.iter().filter_map(|c| real(Some(c))).collect();
     let mut out: Vec<(String, Vec<Agent>)> = vec![];
     // An agent in one of Assieme's own copies is a team's, even after its terminal stopped (a merge, say).
-    let in_copy = |a: &Agent| a.cwd.as_deref().is_some_and(|c| c.contains("/.assieme/worktrees/"));
+    // The log of one just brought in still names its old folder: Claude Code keeps it under the copy's.
+    let in_copy = |a: &Agent| {
+        a.cwd.as_deref().is_some_and(|c| c.contains("/.assieme/worktrees/"))
+            || a.path.to_string_lossy().contains("--assieme-worktrees-")
+    };
     for a in agents.iter().filter(|a| {
         a.state != status::EXITED
             && !real(a.cwd.as_deref()).is_some_and(|c| taken.contains(&c))

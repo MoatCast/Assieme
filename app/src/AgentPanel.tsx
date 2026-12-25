@@ -407,14 +407,14 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           <h2 data-tauri-drag-region><code>{role}</code></h2>
           <span className="panel-team" data-tauri-drag-region>{team}</span>
           {flag}
-          <AgentPanelMenu team={team} role={role} agent={pane.agent} full={false} alone question={pane.state === "asking" ? pane.fix?.text : null} holds={pane.holds}
+          <AgentPanelMenu team={team} role={role} agent={pane.agent} full={false} alone only={!panes.some((p) => p.role !== role && p.state !== "exited")} question={pane.state === "asking" ? pane.fix?.text : null} holds={pane.holds}
             onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
         </div>
       ) : (
         // its line is kept while it loads, so the card's keys never move
         <PanelHeader name={role} mono line={subtitle || "\u00a0"} end={<>
           {flag}
-          <AgentPanelMenu team={team} role={role} agent={pane.agent} full={full} question={pane.state === "asking" ? pane.fix?.text : null} holds={pane.holds}
+          <AgentPanelMenu team={team} role={role} agent={pane.agent} full={full} only={!panes.some((p) => p.role !== role && p.state !== "exited")} question={pane.state === "asking" ? pane.fix?.text : null} holds={pane.holds}
             onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
         </>} />
       )}

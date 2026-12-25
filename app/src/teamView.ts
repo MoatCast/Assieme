@@ -195,13 +195,12 @@ function stateOf(p: Pane, map: TeamMap, spans: NonNullable<ReturnType<typeof rea
   return last < midnightOf(now) ? { mark: "done", words: `Finished ${atWhen(last, now)}` } : { mark: null, words: "No activity recorded" };
 }
 
-const lowerWords = (s: string) => (s.startsWith("Assieme") ? s : lowerFirst(s));
 
 /** The sentence an agent's button is read as: "builder-2, finished at 14:20, handed work to tester and reviewer". */
 function sentence(role: string, state: State, handovers: ReturnType<typeof handoversOf>): string {
   const gave = [...new Set(handovers.filter((h) => h.from === role).map((h) => h.to))];
   const need = state.mark === "needs" && !state.words.startsWith("Waiting for you") ? "needs you, " : "";
-  return `${role}, ${need}${lowerWords(state.words)}${gave.length ? `, handed work to ${andList(gave)}` : ""}`;
+  return `${role}, ${need}${lowerFirst(state.words)}${gave.length ? `, handed work to ${andList(gave)}` : ""}`;
 }
 
 const spansOf = (timeline: Timeline, role: string, now: number) => (timeline.roles.find((r) => r.role === role)?.spans ?? [])

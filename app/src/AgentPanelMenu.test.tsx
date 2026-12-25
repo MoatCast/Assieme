@@ -42,9 +42,10 @@ test("••• menu: each action is one line, its note under it (the item is a 
 });
 
 test("••• menu: an agent without a question stops with nothing said about one", () => {
-  menu({ holds: "Add retry metrics" });
+  menu({ holds: "Add retry metrics", only: true });
   fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
-  expect(screen.getByRole("dialog").textContent).toContain("Its copy and changes stay, ready to review. The other agents keep working.");
+  expect(screen.getByRole("dialog").textContent).toContain("Its copy and changes stay, ready to review.");
+  expect(screen.getByRole("dialog").textContent).not.toContain("other agents"); // the team's only agent
 });
 
 test("••• menu: a refused stop says why", async () => {

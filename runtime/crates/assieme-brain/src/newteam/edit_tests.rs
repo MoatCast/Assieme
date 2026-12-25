@@ -450,3 +450,21 @@ fn an_agent_waiting_for_docker_waits_for_its_container() {
     assert_eq!(row, "Starts once Docker is running and its container is built");
     assert_eq!(started, "Its container is ready now.");
 }
+
+/// An agent that asked first, was answered and worked is no failed start once the person stops its team.
+#[test]
+fn a_stopped_team_drops_its_finished_starts() {
+    let tmp = crate::testkit::Temp::new();
+    let rt = Runtime::new("t", Some(tmp.0.join("no-core.sock")));
+    let starter = Starter::new(rt, tmp.0.join("teams"), Box::new(BTreeSet::new));
+    let recs = [record("shop", "/p", &["a"]), record("shop", "/p", &["b"]), record("web", "/w", &["a"])];
+    for r in [&recs[0], &recs[2]] {
+        fill(r, &[team::Started { role: "a".into(), address: None, state: "needs-you".into(), note: String::new() }]);
+        finish(r, Ok(Ok(())));
+    }
+    lock(&starter.recs).0.extend(recs);
+    starter.stopped("shop");
+    let left = starter.records();
+    let left: Vec<_> = left.iter().map(|r| (r["team"].as_str().unwrap(), r["done"] == true)).collect();
+    assert_eq!(left, [("shop", false), ("web", true)], "one still under way and another team's stay");
+}

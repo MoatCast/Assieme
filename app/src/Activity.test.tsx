@@ -39,6 +39,12 @@ test("rows are grouped by day", async () => {
   expect(screen.getByText("Because 1")).toBeInTheDocument();
 });
 
+test("names in a title without an agent are in the code face", async () => {
+  await open([row("1", { title: "`.env` stays in the old folder of `builder`" })]);
+  expect(screen.getByText(".env").tagName).toBe("CODE");
+  expect(document.querySelector(".activity-title")).toHaveTextContent(".env stays in the old folder of builder");
+});
+
 test("the button says what the brain says, and rows without one have none", async () => {
   await open([row("1", { undo: { label: "Undo" } }), row("2", { undo: { label: "Stop" } }), row("3")]);
   expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();

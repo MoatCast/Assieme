@@ -85,10 +85,12 @@ function TeamView({ team, map, day, ...rest }: {
 }
 
 /** Paper TaskHeader: the task, how far it is, since when it runs, and the day's tokens, which open the daily limits. */
-function TaskHeader({ team, map, starting, ended, action, onLimits }: {
+function TaskHeader({ team, map, starting, began = Infinity, ended, action, onLimits }: {
   team: string; map: TeamMap;
   /** How many agents start; 0 once one runs. */
   starting: number;
+  /** When a finished team's first stretch began: a team brought back has run since before its agents' own start. */
+  began?: number;
   /** When a finished team finished; null while it isn't known. */
   ended?: number | null;
   action: React.ReactNode; onLimits: () => void;
@@ -101,7 +103,7 @@ function TaskHeader({ team, map, starting, ended, action, onLimits }: {
   const parts = [
     t && `${t.done} of ${plural(t.total, "task")} done${t.review ? `, ${t.review} in review` : ""}`,
     starting ? `${plural(starting, "agent")} ${starting === 1 ? "is" : "are"} starting`
-      : start === null ? null : ended === undefined ? `Running since ${when(start, now)}` : ended && `Ran from ${when(start, now)} to ${when(ended, now)}`,
+      : start === null ? null : ended === undefined ? `Running since ${when(start, now)}` : ended && `Ran from ${when(Math.min(start, began), now)} to ${when(ended, now)}`,
   ].filter(Boolean);
   return (
     <div className="overview-head">
@@ -188,6 +190,7 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
   // the end of a finished team, as the Score's axis has it
   const over = finished && day.timeline && day.timeline.ready !== false ? scoreModel({ map: shown, timeline: day.timeline, now: day.now, finished, range: "day" }) : null;
   const ended = !finished ? undefined : over?.rows.some((r) => r.bars.length) ? over.to : null;
+  const began = over ? Math.min(...[...over.rows, ...over.folded].flatMap((r) => r.bars.map((b) => b.from))) : undefined;
   const { card, notice: sent } = useTeamCard({ team, map, model, cut, watchOnly, answers, onAnswer, onMessage, onChanged: onRefresh, onFailed });
 
   return (
@@ -207,7 +210,7 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
           <Key size="sm" onClick={() => { setNotice(false); void setSetting("fixes_notice", false).catch(() => {}); }}>Close notice</Key>
         </div>
       )}
-      <TaskHeader team={team} map={map} starting={starting ? model.startingCount || map.nodes.length : 0} ended={ended} onLimits={() => setLimits(true)}
+      <TaskHeader team={team} map={map} starting={starting ? model.startingCount || map.nodes.length : 0} began={began} ended={ended} onLimits={() => setLimits(true)}
         action={<NewInstruction map={map} model={model} onMessage={onMessage} onNewTask={onNewTask} onOtherApps={onOtherApps} />} />
       {card}
       {finished && !card

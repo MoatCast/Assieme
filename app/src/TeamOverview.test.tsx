@@ -68,6 +68,10 @@ test("the header while the team starts, once it has finished, and without tasks 
   await show(MAP({ panes: [pane("a", { state: "idle", since_s: 540 })], tasks: { done: 1, review: 0, total: 1 }, started_ms: at(14, 10), running_min: 30, budget: { ...BUDGET, limit: 2_000_000, used: 400_000 } }));
   expect(line()).toBe("1 of 1 task done · Ran from 14:10 to 14:31 · 400K of 2M tokens today ›");
   cleanup();
+  // brought back at 14:35, after its work
+  await show(MAP({ panes: [pane("a", { state: "idle", since_s: 300 })], started_ms: at(14, 35), running_min: 5, budget: { ...BUDGET, limit: null } }));
+  expect(line()).toBe("Ran from 14:10 to 14:31 · 4.2M tokens today ›");
+  cleanup();
   await show(MAP({ panes: [pane("a")], started_ms: at(14, 10), running_min: 30, budget: { ...BUDGET, limit: null } }));
   expect(line()).toBe("Running since 14:10 · 4.2M tokens today ›");
 });

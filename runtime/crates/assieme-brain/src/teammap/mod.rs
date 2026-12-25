@@ -694,6 +694,9 @@ impl Brain {
         if n == 0 && !running.is_empty() {
             return Ok(json!({"stopped": 0, "running": running}));
         }
+        if running.is_empty() {
+            self.starter.stopped(team_name);
+        }
         let (title, reason) = if running.is_empty() {
             (format!("Stopped {team_name}"), format!("You stopped its {n} agent{}.", if n == 1 { "" } else { "s" }))
         } else {
@@ -855,6 +858,7 @@ impl Brain {
         };
         let address = text(&row, "address");
         self.rt.stop(address)?;
+        self.starter.forget(team_name, role);
         live::record(live::Record {
             action: "stop_agent",
             agent: role,
@@ -1189,7 +1193,7 @@ impl Brain {
             let files: Vec<String> = saved.private.iter().map(|f| format!("`{f}`")).collect();
             let stay = if files.len() == 1 { "stays" } else { "stay" };
             let title =
-                format!("{} {stay} in the old folder of {}.", util::and_list(&files, 3), util::and_list(&named, 3));
+                format!("{} {stay} in the old folder of {}", util::and_list(&files, 3), util::and_list(&named, 3));
             let why = "Files that may hold passwords or keys are not saved in git. Copy them over yourself if the new agent needs them.";
             olds.row("bring_in_late", &title, why);
         }
@@ -1626,7 +1630,10 @@ mod found_tests {
             a.cwd = Some(cwd.into());
             a
         };
-        let agents = [agent("mine", "/p/app"), agent("builder", "/p/app/.assieme/worktrees/builder")];
+        // one brought in: its copied log still says it works in the old folder
+        let mut moved = agent("moved", "/p/app");
+        moved.path = "/c/projects/-p-app--assieme-worktrees-moved/1.jsonl".into();
+        let agents = [agent("mine", "/p/app"), agent("builder", "/p/app/.assieme/worktrees/builder"), moved];
         let names: Vec<String> = found_groups(&agents, &Map::new(), &BTreeSet::new())
             .into_iter()
             .flat_map(|(_, a)| a)
@@ -2701,7 +2708,7 @@ mod bring_in_tests {
         std::fs::create_dir(o.project.join("node_modules")).unwrap();
         std::fs::write(o.project.join("node_modules/a.js"), "x\n").unwrap();
         assert_eq!(o.bring_in(true).unwrap()["old"], "stopped");
-        let line = "`.env` and `secrets.py` stay in the old folder of `builder`.";
+        let line = "`.env` and `secrets.py` stay in the old folder of `builder`";
         assert!(titles().iter().any(|t| t == line), "{:?}", titles());
     }
 

@@ -59,7 +59,7 @@ export function ran(min: number) {
 const plain = (s: string) => s.replace(/`/g, "");
 
 /** Why a start failed, after "Didn't start: ". A coding agent keeps its capital. */
-const didntStart = (why: string) => `Didn’t start: ${(/^(Claude|Codex|Assieme)\b/.test(why) ? why : lowerFirst(why)).replace(/ on this Mac\.?$/, "")}`;
+const didntStart = (why: string) => `Didn’t start: ${lowerFirst(why).replace(/ on this Mac\.?$/, "")}`;
 
 /** The agents that didn't come back; one whose terminal runs again is newer than the list. */
 export const missing = (cut: CutOffTeam | undefined, panes: Pane[]) =>
@@ -151,7 +151,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     if (!w.files) return all; // an older brain
     const t = w.tests;
     const file = shares(changes.find((c) => c.role === role)!, changes);
-    const share = file ? `shares \`${file}\`` : undefined;
+    const share = file ? `shares ${file}` : undefined;
     if (t?.state !== "bad") return share ? { line: t ? "Tests passed" : plural(n, "change"), share, at: w.at } : all;
     if (t.failed && t.passed !== null) return { line: `${t.failed} of ${t.failed + t.passed} tests failed`, share, at: w.at };
     const failed = t.failed ? `${plural(t.failed, "test")} failed` : "Tests failed";
@@ -286,7 +286,7 @@ function grouped(map: TeamMap, rows: Row[], section: "working" | "done"): (Row |
     const mine = rows.filter((r) => g.roles.includes(r.role));
     if (!mine.length) continue;
     // a group of one agent has nothing to fold
-    if (map.panes.filter((p) => g.roles.includes(p.role) && p.state !== "exited").length === 1 && mine.length === 1) continue;
+    if (map.panes.filter((p) => g.roles.includes(p.role)).length === 1) continue;
     mine.forEach((r) => taken.add(r.role));
     // the lead's own row first: the one the group is named after, else one the others in it report to
     const rank = (r: Row) => (r.role === g.name ? 0 : map.nodes.some((n) => n.parent === r.role && g.roles.includes(n.role)) ? 1 : 2);

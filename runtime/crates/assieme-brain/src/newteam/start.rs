@@ -537,6 +537,14 @@ impl Starter {
         st.0.retain(|r| lock(r)["roles"].as_array().is_some_and(|a| !a.is_empty()));
     }
 
+    /// The person stopped the whole team: its finished starts say no more, even of an agent that asked first.
+    pub fn stopped(&self, team_name: &str) {
+        lock(&self.recs).0.retain(|r| {
+            let r = lock(r);
+            r["team"] != team_name || r["done"] == false
+        });
+    }
+
     pub fn records(&self) -> Vec<Value> {
         let mut st = lock(&self.recs);
         st.0.retain(|r| {

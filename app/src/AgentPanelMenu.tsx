@@ -22,12 +22,14 @@ export const stoppedNote = (role: string) => `${role} stopped.`;
 
 /** The panel's ··· menu (Paper "the agent's ··· menu open"). Stop and Remove ask first in a sheet. alone: the menu of the
  *  agent's own window, which has no full size and is its own window already. */
-export function AgentPanelMenu({ team, role, agent, full, alone = false, question, holds, onDetails, onFullSize, onChanged, onNote }: {
+export function AgentPanelMenu({ team, role, agent, full, alone = false, only = false, question, holds, onDetails, onFullSize, onChanged, onNote }: {
   team: string;
   role: string;
   agent: string;
   full: boolean;
   alone?: boolean;
+  /** No other agent of the team runs: the stop sheet names none. */
+  only?: boolean;
   /** Its question to the person, if any: the stop sheet says it stays. */
   question?: string | null;
   /** The title of the Board card that waits for that answer. */
@@ -71,7 +73,7 @@ export function AgentPanelMenu({ team, role, agent, full, alone = false, questio
         <Sheet title={<>Stop <code>{role}</code>?</>} onClose={() => setAsking(null)}
           actions={<><Key disabled={busy} onClick={() => void run(() => agentStop(team, role), stoppedNote(role))}>Stop <code>{role}</code></Key>
             <Key kind="primary" onClick={() => setAsking(null)}>Keep it running</Key></>}>
-          <p>Its copy and changes stay, ready to review.{question && <> Its question stays until you bring <code>{role}</code> back{holds && `, and “${holds}” is not handed out`}.</>} The other agents keep working.</p>
+          <p>Its copy and changes stay, ready to review.{question && <> Its question stays until you bring <code>{role}</code> back{holds && `, and “${holds}” is not handed out`}.</>}{!only && " The other agents keep working."}</p>
         </Sheet>
       )}
       {asking === "remove" && (

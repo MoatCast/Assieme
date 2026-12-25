@@ -470,6 +470,21 @@ const FAILING = [
 ] as ReviewData["checks"];
 const VIEW = { title: "Conflicts with main", files: ["retry.py"], diff: DIFF };
 
+test("an open page of conflicts follows the copy, and closes once they are resolved", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ checks: FAILING, notes: [] }));
+  b.reviewConflicts.mockResolvedValue(VIEW);
+  await open();
+  await click("Show conflicts ›");
+  b.reviewConflicts.mockResolvedValue({ ...VIEW, title: "Conflicts with main, read again" });
+  b.reviewGet.mockResolvedValue(withChecks({ checks: FAILING, notes: [] }));
+  await later();
+  expect(screen.getByText("Conflicts with main, read again")).toBeInTheDocument();
+  b.reviewConflicts.mockResolvedValue({ ...VIEW, files: [], diff: "" });
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [] }));
+  await later();
+  expect(screen.queryByText(/Conflicts with main, read/)).toBeNull();
+});
+
 test("each check that needs a follow-up links to it", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ checks: FAILING, notes: [] }));
   b.reviewConflicts.mockResolvedValue(VIEW);

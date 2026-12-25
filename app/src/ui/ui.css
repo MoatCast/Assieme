@@ -118,6 +118,7 @@
   background: var(--color-border-strong); cursor: pointer; opacity: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui);
   text-decoration: underline 1px var(--color-text-mute); text-underline-position: from-font; }
 .ui-menu-row:hover > .ui-menu-second, .ui-menu-row:focus-within > .ui-menu-second { opacity: 1; }
+.ui-menu-row:is(:hover, :focus-within):has(> .ui-menu-second) .hint { visibility: hidden; } /* a longer hint would show beside it */
 
 /* Paper MenuFolder (This Mac menu): a team inside an open folder moves in by the chevron. */
 .ui-menu-item.indent { padding-left: calc(var(--spacing-3) + var(--spacing-5)); }

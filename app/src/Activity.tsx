@@ -85,12 +85,12 @@ export function withAgent(text: string, agent: string | null) {
   const said = into ? into[1] : text;
   const end = into && <code>{into[2]}</code>;
   const at = agent ? said.indexOf(agent) : -1;
-  if (!agent || at < 0) return <>{said}{end}</>;
+  if (!agent || at < 0) return <>{withCode(said)}{end}</>;
   return <>{said.slice(0, at)}<code>{agent}</code>{said.slice(at + agent.length)}{end}</>;
 }
 
 /** Every mention of the row's agent in the code face. */
-const mention = (text: string, agent: string | null) => !agent ? text
+const mention = (text: string, agent: string | null) => !agent ? withCode(text)
   : text.split(new RegExp(`(?<![\\w-])(${agent.replace(/[^\w-]/g, "\\$&")})(?![\\w-])`)).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
 
 function Tag({ row }: { row: ActivityRow }) {

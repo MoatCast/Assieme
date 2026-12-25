@@ -189,7 +189,8 @@ export function sourceText(s: ReviewerSource, cap: number): [string, string] {
 }
 
 /** Paper "evidence note, claim check not chosen yet": the one-time choice of who lists the claims. */
-function Choice({ team, machine, cap, current, onChoose, onNotNow }: {
+function Choice({ team, machine, cap, current, asked, onChoose, onNotNow }: {
+  asked: boolean; // the person opened it from the menu, which may be below the fold
   team: string;
   machine?: string; // the team's, when it isn't this Mac
   cap: number;
@@ -212,7 +213,7 @@ function Choice({ team, machine, cap, current, onChoose, onNotNow }: {
     return () => { stopped = true; };
   }, []); // read once, when the choice opens
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.scrollIntoView?.({ block: "nearest" }), [sources]); // the menu may open it below the fold
+  useEffect(() => { if (asked) box.current?.scrollIntoView?.({ block: "nearest" }); }, [sources]); // eslint-disable-line react-hooks/exhaustive-deps
   const run = (fn: () => Promise<void>) => {
     setBusy(true);
     setProblem("");
@@ -302,7 +303,7 @@ export function EvidenceNote({ team, role, note, open, onOpen, onUndo, onAgain, 
       )}
       {gitOnly && <p className="evidence-missing">{MISSING(gitOnly)}</p>}
       {choosing && (
-        <Choice team={team} machine={note.machine} cap={note.cap} current={note.source}
+        <Choice asked={reopened} team={team} machine={note.machine} cap={note.cap} current={note.source}
           onChoose={async (s) => { await reviewerChoose(team, s); onReopened?.(false); onAgain(); }}
           onNotNow={async () => {
             if (reopened) return onReopened?.(false); // reopened from the menu: it only closes; Settings turns the checks off
