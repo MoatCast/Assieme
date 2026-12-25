@@ -37,7 +37,8 @@ codex plugin add assieme@assieme
 - **`skills/use-assieme/scripts/install.sh`,** only when the app is missing and you ask for Assieme. It downloads the
   latest release from [GitHub](https://github.com/MoatCast/assieme/releases), checks that Assieme's developer signed it
   and that Apple notarised it, moves it to Applications and opens it. The app then adds a background service and keeps
-  itself up to date. The script uses no `sudo` and changes no security setting.
+  itself up to date. The script uses no `sudo` and changes no security setting. It cannot run in a sandbox, so Codex asks
+  for your permission first.
 
 After the first installation, start a new session, so that it can connect to the app.
 
