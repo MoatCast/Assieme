@@ -74,8 +74,12 @@ The coding agents differ in these ways:
   block the web tools of Claude Code or Codex, or any agent's web search.
 - **Read only.** In Claude Code and Codex, a macOS sandbox also refuses changes that a command tries to make to the
   project's files. Codex can ask to run a command outside its sandbox, and its automatic reviewer decides. MCP servers
-  run outside the sandbox. In the other coding agents, only their own settings protect the files. Tests that must write
+  run outside the sandbox. Grok Build 2 runs entirely inside a
+  macOS sandbox at this level, which refuses changes to the project and to your home folder, except Grok Build's own folder.
+  In the other coding agents, only their own settings protect the files. Tests that must write
   files inside the project can fail at this level.
+
+If Assieme does not recognise the installed version of Grok Build, it does not start the agent and says why.
 
 At Safe and Trusted, Codex runs outside its own sandbox, because the sandbox stops many builds. Its rules still apply.
 

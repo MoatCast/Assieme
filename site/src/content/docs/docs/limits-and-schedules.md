@@ -33,9 +33,9 @@ team start`.
 Assieme reads the tokens from each agent's own log, so the count can be up to two minutes behind and a team can go
 slightly over its limit. The count starts again at midnight.
 
-Tokens are counted for Claude Code, Codex, Gemini CLI, OpenCode and Antigravity. Agents in a container are counted too.
-Grok Build agents are not counted, because Grok Build does not record its tokens. A limit does not stop a team that uses only
-Grok Build.
+Tokens are counted for Claude Code, Codex, Gemini CLI, OpenCode, Antigravity and Grok Build 2. Agents in a container are
+counted too. The older Cursor CLI does not record its tokens, so its agents are not counted. That includes every Grok Build
+agent in a container. A limit does not stop a team that uses only the Cursor CLI.
 
 ### When a team reaches its limit
 

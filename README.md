@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  Assieme is a free, open-source desktop app for Mac that runs multiple Claude Code and Codex agents in parallel, as one team.<br>
+  Assieme is a free, open-source desktop app for Mac that runs multiple Claude Code and Codex agents in parallel, as one team.
   The optimisations are built in: it helps stuck agents, holds back needless messages and tests the work before you merge it.
 </p>
 

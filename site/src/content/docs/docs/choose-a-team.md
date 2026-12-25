@@ -57,15 +57,18 @@ how much each one tells Assieme about its work.
 | Runs most commands without asking you | Yes | Yes | No | No | No | No |
 | [Spots and fixes a stuck agent](./stuck-agents.md) | Yes | Yes | No | No | No | No |
 | [Checks what the agent says it did](./how-it-checks-claims.md) | Yes | Yes | No | No | No | No |
-| Returns to its conversation after a restart | Yes | Yes | No | No | No | No |
+| Returns to its conversation after a restart | Yes | Yes | No | No | Yes | No |
 | Warns you when your plan is nearly used up | Yes | Yes | No | No | No | No |
-| Counts tokens for a [daily limit](./limits-and-schedules.md) | Yes | Yes | Yes | Yes | No | Yes |
+| Counts tokens for a [daily limit](./limits-and-schedules.md) | Yes | Yes | Yes | Yes | Yes | Yes |
 | Choose the model and effort | Yes | Yes | No | No | No | No |
 | Choose its tools | Yes | Yes | Yes | No | Some | No |
 | Runs in a [container](./permissions-and-privacy.md#run-an-agent-in-a-container) | Yes | Yes | Yes | Yes | Yes | No |
 
+For Grok Build, returning to its conversation and counting tokens need Grok Build 2. The older Cursor CLI does neither, and
+an agent in a container uses the Cursor CLI.
+
 An agent in a container is not checked for being stuck, whichever coding agent it uses. Its tokens are counted, except
-for Grok Build.
+for the Cursor CLI.
 
 [Install Assieme](./install.md) lists the plan, key or account that each one needs. Assieme can install any of them:
 open an agent's coding agent menu and click **Install…** beside the one you want. In your first team, this menu is under

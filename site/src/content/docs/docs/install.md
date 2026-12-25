@@ -18,7 +18,7 @@ plans or API keys.
 | Antigravity | A Google account |
 | Gemini CLI | A paid API key or a company licence, and [Node.js](https://nodejs.org) |
 | OpenCode | An account or key with a model provider, and [Node.js](https://nodejs.org) |
-| Grok Build (formerly Cursor) | A Cursor account. Assieme uses its `cursor-agent` command |
+| Grok Build (formerly Cursor) | A SpaceXSI or Cursor account. Assieme works with Grok Build 2 (`grok`) and the older Cursor CLI (`cursor-agent`), and uses Grok Build if you have both |
 
 Claude Code and Codex have the most complete support: [automatic fixes](./stuck-agents.md) work only for those two. See
 [Coding agents compared](./choose-a-team.md#coding-agents-compared).
