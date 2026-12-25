@@ -1,0 +1,24 @@
+---
+import Content from '@astrojs/starlight/components/MarkdownContent.astro';
+---
+<Content><slot /></Content>
+
+<script>
+  // Each recording shows its still, until it may play. Its key stops it and shows the still again.
+  const gifs = import.meta.glob<string>('../../../../assets/readme/{overview,needs-you,merge}.gif', { eager: true, query: '?url', import: 'default' });
+  for (const img of document.querySelectorAll<HTMLImageElement>('.sl-markdown-content img')) {
+    const name = /\/([\w-]+)-still\./.exec(img.src)?.[1], still = img.src;
+    if (!name) continue;
+    const key = document.createElement('button');
+    let on = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const show = () => {
+      img.src = on ? gifs[`../../../../assets/readme/${name}.gif`]! : still;
+      key.innerHTML = `<svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path d="${on ? 'M4 2v12M10 2v12' : 'M2 2l10 6-10 6V2z'}" /></svg>${on ? 'Pause' : 'Play'}`;
+    };
+    key.type = 'button';
+    key.className = 'play';
+    key.onclick = () => { on = !on; show(); };
+    show();
+    img.after(key);
+  }
+</script>

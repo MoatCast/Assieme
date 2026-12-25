@@ -1,0 +1,115 @@
+---
+title: Limits and schedules
+description: Pause a team at a daily number of tokens, see how much of your plan is left, and start teams at set times.
+---
+
+A daily limit stops a team from using more tokens than you planned. A schedule starts a team at a set time, for example
+every night.
+
+## Set a daily limit
+
+1. Open the team's overview and click today's tokens at the top, for example **1.2M tokens today ›**. The **Daily
+   limits** panel opens.
+2. Under **The whole team**, type a number in millions of tokens. `3` means 3 million a day.
+3. To limit one agent, type a number in its row. It cannot be higher than the team's limit.
+4. Choose what happens **When a limit is reached**:
+   - **Pause and ask me** is the default.
+   - **Keep going and tell me** only sends you a notification. **When you are needed** must be on in **Settings ›
+     Notifications**.
+5. Click **Save**.
+
+Leave a field empty for no limit. A limit below today's use takes effect as soon as you save it.
+
+For an earlier warning, type a percentage in **Tell me at**, from 1 to 100. Assieme sends you a notification once a day
+when the team, or an agent with its own limit, reaches that share. It does the same for a Claude or Codex plan that the
+team's agents use, even if you set no daily limit.
+
+To give each team you start in the app a limit, open **Settings › General** and choose a **Daily limit**. A new schedule
+for one agent also starts with this limit, and you can change it there. It does not apply to teams started with `assieme
+team start`.
+
+### What is counted
+
+Assieme reads the tokens from each agent's own log, so the count can be up to two minutes behind and a team can go
+slightly over its limit. The count starts again at midnight.
+
+Tokens are counted for Claude Code, Codex, Gemini CLI, OpenCode and Antigravity. Agents in a container are counted too.
+Grok Build agents are not counted, because Grok Build does not record its tokens. A limit does not stop a team that uses only
+Grok Build.
+
+### When a team reaches its limit
+
+Assieme pauses the agents, lists them under **Paused** and shows a card in the team's overview. If only one agent
+reaches its own limit, that agent moves to **Needs you**. The terminals stay open and the work is kept. Messages from
+other agents wait until the paused agents continue. On the card, click one of these:
+
+- **Allow 1M more** lets them continue today. The amount is about a fifth of the limit, and at least 1 million unless
+  the limit is smaller.
+- **Keep paused** leaves them paused until the count starts again at midnight. For one agent, the button is **Keep it
+  paused until midnight**, and the agent then moves to **Paused**.
+
+After midnight, Assieme tells the agents with unfinished work to continue and delivers the messages that waited. An
+agent that had no work left and no waiting messages gets no message, so it uses no tokens. An agent that is asking you a
+question stays paused until you answer it.
+
+You can also raise the limit. If today's use is below the new limit, the agents continue as soon as you save.
+
+## Watch your plan
+
+A daily limit is yours. Your Claude or ChatGPT plan has limits of its own, and Assieme cannot raise them.
+
+When you have used 80% of the Claude or Codex plan that your agents use, a bar appears above the agents in the list with
+the percentage and the time it resets. The agents on that plan also show a card. Click **Keep going on Claude Code** or
+**Keep going on Codex** to close it.
+
+For Codex agents, the card also has **Move remaining work to Claude Code**. It replaces every running Codex agent in the
+team with a Claude Code agent, which continues in the same copy and branch but without the earlier conversation. Claude
+Code must be installed.
+
+The **Daily limits** panel shows how much of each plan is used and when it resets. **Claude plan** appears there after a
+Claude Code agent in Assieme has given its first answer. It disappears if no agent has reported it for an hour. Agents
+in a container do not report it. If a Claude Code agent was already running when you updated Assieme, restart it.
+
+When a plan is used up, its agents stop until it resets, whatever daily limit you set. The exception is a Codex account
+with credits: its agents continue and spend the credits.
+
+## Schedule a run
+
+A scheduled run starts a team on a task by itself, such as updating dependencies every Monday.
+
+1. Open **Settings › Scheduled runs** and click **New schedule**.
+2. Give it a name, choose the project folder, and describe the task.
+3. Choose the team:
+   - For **One agent**, set **Uses** (the coding agent and model), **Permissions** and **Daily limit**. The limit starts
+     at the one in **Settings › General**. If you have not set one there, the agent has no limit.
+   - For a team, choose **Saved team**, then pick it from the list. It keeps its own agents, permissions and daily
+     limits. The list also has Assieme's built-in teams. You can choose **Saved team** only after you have saved a team.
+4. Choose when it runs: **Daily**, **Weekly** or **Every few hours**.
+5. Save the schedule.
+
+Describe the task completely, because you may not be there to answer a question. Say what the result should be and how
+to check it.
+
+### Before the first run
+
+- **Leave Assieme open.** The window can be closed, but Assieme must be in the menu bar. If you quit it, runs do not
+  start.
+- **Expect a delay if the Mac sleeps.** A run missed during sleep, or while Assieme was closed, starts once when the Mac
+  wakes or Assieme opens. If several were missed, only one starts.
+- **Runs do not overlap.** If a run is still going at the next start time, that start is skipped.
+
+### After a run
+
+When the team reports that it is done, its agents stop and their work waits in **Review**. Assieme does not merge it.
+You get a notification if **When work finishes** is on in **Settings › Notifications**.
+
+If a run could not start, you get a notification if **When you are needed** is on, and the schedule's row shows the
+reason. Click **Try again now**, or leave it until the next start time.
+
+To stop future runs, click **Pause schedule**. Click **Resume schedule** to start them again. To delete a schedule,
+click **Edit**, then **Delete schedule…**, and confirm with **Delete schedule**. The work from earlier runs stays in
+Review. Neither stops a run in progress: click **Stop run…** for that.
+
+## Next step
+
+[How Assieme spots and fixes stuck agents](./stuck-agents.md): save tokens when an agent stops making progress.

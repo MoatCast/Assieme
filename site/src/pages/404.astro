@@ -1,0 +1,18 @@
+---
+import Base from '../layouts/Base.astro';
+import logo from '../assets/sprites/logo.png';
+import { base, links } from '../data/site';
+---
+<Base title="Page not found | Assieme" description="This address has no page.">
+  <nav class="bar" aria-label="Main"><a class="brand" href={base}><img src={logo.src} width="32" height="32" alt="" />Assieme</a></nav>
+  <main id="main" class="wrap lost">
+    <h1>Page not found</h1>
+    <p class="lead">Check the address, or search the docs.</p>
+    <p class="keys"><a class="key large" href={links.docs}>Open the docs</a><a class="link" href={base}>Go to the start page</a></p>
+  </main>
+</Base>
+<style>
+  .lost { padding-block: 96px; }
+  h1 { font: var(--h2); margin-bottom: 16px; }
+  .keys { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; margin-top: 32px; }
+</style>
