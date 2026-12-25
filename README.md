@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  Assieme runs a team of Claude Code and Codex agents on your Mac. It gets stuck agents moving again,<br>
-  brings you their questions, and shows you what they made and found before you merge it.
+  Assieme runs a team of Claude Code and Codex agents on your Mac. When an agent gets stuck, Assieme helps it<br>
+  and checks the result. When work is ready, it runs the tests and shows you the evidence before you merge.
 </p>
 
 <p align="center">
@@ -27,25 +27,25 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/overview.webp" width="880" alt="The team overview in Assieme. The task is to add discount codes to the checkout. The result reads: 2 changes to review, 3 findings open, with the two most important findings confirmed by the tester. Below it, a timeline shows when each of the five agents worked, waited for an answer and received work, and the two times Assieme helped.">
+  <img src="assets/readme/overview.gif" width="880" alt="A team of five agents adds discount codes to a checkout. A timeline shows when each agent works. builder-1 makes no progress for 10 minutes, so Assieme asks it to try another way, and marks it as fixed. builder-2 asks a question, and one click answers it. At the end, the team has 2 changes to review, both with passing tests, and 3 open findings.">
 </p>
 
 Assieme ("together", in Italian) is a free, open-source app. You do not need to know how to set up a team of agents:
-describe the task, and Assieme sets up the team, gives each agent its instructions and follows the work. Each agent has
-a live terminal, and each one that edits works on its own branch, in its own copy of your project.
+describe the task, and Assieme sets up the team and gives each agent its instructions. Each agent has a live terminal,
+and each one that edits works on its own branch, in its own copy of your project.
 
 ## How it works
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<a href="assets/readme/new-team.webp"><img src="assets/readme/new-team.webp" alt="A new team of a builder and a reviewer, each with its coding agent, permissions and tools."></a>
+<a href="assets/readme/new-team.webp"><img src="assets/readme/new-team.webp" alt="A new team for the task: a planner, two builders, a reviewer and a tester, each with its coding agent and permissions. Below it, a field to change the team in your own words, and what Assieme does for the team."></a>
 <br><strong>1. Start a team</strong><br>
-Describe the task and start with a builder and a reviewer. Change the team in your own words, or let Assieme suggest
-one for the task.
+Describe the task and start with a builder and a reviewer, or let Assieme suggest a team for the task. Change it in
+your own words before it starts.
 </td>
 <td width="50%" valign="top">
-<a href="assets/readme/needs-you.webp"><img src="assets/readme/needs-you.webp" alt="builder-2 asks whether a discount code should work in capitals and small letters alike, with two answer buttons above its live terminal."></a>
+<a href="assets/readme/needs-you.gif"><img src="assets/readme/needs-you.gif" alt="builder-2 asks whether a discount code should work in capitals and small letters alike. A click on Yes, both work answers it. The agent then updates the code, runs the tests and finishes."></a>
 <br><strong>2. Answer when an agent asks</strong><br>
 An agent with a question goes to the top of the list. Answer with one click, or write a reply.
 </td>
@@ -54,12 +54,14 @@ An agent with a question goes to the top of the list. Answer with one click, or 
 <td width="50%" valign="top">
 <a href="assets/readme/findings.webp"><img src="assets/readme/findings.webp" alt="The Findings page lists three problems by priority. The first, an order saved even when the payment fails, shows the code, who found it, and how the tester confirmed it."></a>
 <br><strong>3. Read what the agents found</strong><br>
-Each problem has its file, its priority and whether another agent confirmed it. Turn it into a task for an agent.
+Each problem has its file, its priority and whether another agent confirmed it. An agent cannot confirm its own
+finding. Turn a problem into a task for an agent.
 </td>
 <td width="50%" valign="top">
-<a href="assets/readme/review.webp"><img src="assets/readme/review.webp" alt="A review of builder-2's change. The tests pass, one claim matches a recorded step, and no step shows that the production build works. Beside it, the changed code with a comment from the reviewer."></a>
+<a href="assets/readme/merge.gif"><img src="assets/readme/merge.gif" alt="A review of builder-2's change: 42 of 42 tests passed, there are no conflicts, and its tests passed after its last edit. After a click on Merge, Assieme asks to commit the person's own edits first, shows each step, and then offers Undo, which reverses both."></a>
 <br><strong>4. Check the work and merge it</strong><br>
-See whether the tests really ran and passed. After you merge, you can undo it for 24 hours.
+Assieme runs your tests and shows whether the agent's own run passed after its last edit. Your uncommitted edits do
+not block a merge: Assieme commits them once you agree. One Undo reverses both, for up to 24 hours.
 </td>
 </tr>
 </table>
@@ -67,16 +69,17 @@ See whether the tests really ran and passed. After you merge, you can undo it fo
 ## What Assieme does without being asked
 
 <p align="center">
-  <a href="assets/readme/fixing.webp"><img src="assets/readme/fixing.webp" width="640" alt="builder-1 made no progress for 10 minutes: no saved edit or passing test. Assieme asked it to try another way and is checking the result."></a>
+  <a href="assets/readme/fixing.gif"><img src="assets/readme/fixing.gif" width="760" alt="builder-1 runs the same failing test again and again. After 10 minutes without progress, Assieme asks it to try another way and checks the result. The agent finds the real cause, all 42 tests pass, and the agent list shows: Fixed by Assieme."></a>
 </p>
 
-- **Helps a stuck agent.** Assieme asks it to try another way, then checks for up to 10 minutes whether that worked. If
-  it did not, Assieme asks you, and pauses an agent that is silent or repeats the same command.
+- **Helps a stuck agent.** When an agent makes no progress for 10 minutes, Assieme asks it to try another way, then
+  checks for up to 10 minutes whether that worked. If it did not, Assieme asks you, and pauses the agent unless it is
+  working again.
+- **Prevents needless wake-ups.** Each message makes an agent read its whole memory again. When one agent keeps waking
+  another that has no new work, Assieme holds its routine messages for up to 20 minutes and delivers them together.
+  Questions go straight through.
 - **Frees up memory.** When an idle agent's memory is over 75% full, Assieme has the agent summarise it to make room.
 - **Stops repeated refusals.** An agent that keeps trying a blocked command is told why it is blocked.
-- **Prevents needless wake-ups.** Each message makes an agent read its whole memory again. When one agent keeps waking
-  another that has no new work, Assieme holds its routine messages for up to 20 minutes. Questions always go
-  straight through.
 - **Starts every agent with good habits.** Built-in team rules tell each agent to keep messages short, to stop and
   report after two failed repairs, and to run only the tests that matter until the work is done.
 
@@ -85,12 +88,13 @@ to "Ask first" or "Off", and change the team rules.
 
 ## Also in Assieme
 
-- **Teams come back.** After a restart or a crash, Assieme offers to bring your team back. Claude Code and Codex
-  agents return to their own conversations.
+- **Teams come back.** Bring a team back after a restart or a crash, or after you stopped it yourself. Claude Code and
+  Codex agents return to their own conversations.
 - **Use it from Claude Code or Codex.** Add Assieme to them in Settings › General, then ask a session to start a
   team, follow it and merge its work. Starting agents and merging ask you first, unless Claude Code is in auto mode.
 - **Run agents elsewhere.** Use a Linux server or a second Mac over SSH, in the same window.
-- **Limit what a team uses.** Set a daily number of tokens for a team or an agent.
+- **Limit what a team uses.** Set a daily number of tokens for a team or an agent. At the limit, the agents pause and
+  you decide whether they carry on.
 
 ## Get started
 
@@ -118,10 +122,11 @@ Install Assieme on this Mac. Follow https://raw.githubusercontent.com/MoatCast/a
 | Own copy, review, tests and merge | Yes | Yes |
 | Runs most commands without asking you | Yes | No |
 | Spots and helps a stuck agent | Yes | No |
-| Checks what the agent says it did | Yes | No |
-| Returns to its conversation after a restart | Yes | No |
+| Shows evidence of what the agent did | Yes | No |
+| Returns to its conversation when you bring it back | Yes | No |
 
-Checking what an agent says is off until you choose what does it: your Claude plan or a model you run yourself.
+Assieme can also check each claim in an agent's closing message against that evidence. This is off until you choose what
+does it: your Claude plan or a model you run yourself.
 
 For an agent in a container, Assieme does not spot when it is stuck, check what it says or run its tests. Gemini CLI
 needs a paid API key or a company licence.
