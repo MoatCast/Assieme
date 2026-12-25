@@ -2,7 +2,7 @@
 //! Assieme (the Claude app doesn't see a terminal's PATH):
 //!
 //! - one local marketplace, for Claude Code (.claude-plugin/marketplace.json) and Codex (.agents/plugins/marketplace.json)
-//! - one plugin folder: the MCP server, a "Use Assieme" skill, Claude Code's ask hook (in its own file, so Codex, which
+//! - one plugin folder: the MCP server, three skills, Claude Code's ask hook (in its own file, so Codex, which
 //!   reads hooks/hooks.json, doesn't run it) and Codex's per-tool approval
 //! - a Claude app extension (.mcpb: a zip holding manifest.json), listed there as a connector
 //!
@@ -17,7 +17,10 @@ use std::io::Write;
 
 const NAME: &str = "assieme";
 const DESCRIPTION: &str = "Run a team of Claude Code and Codex agents on your Mac: design the team, answer its questions, review its work and merge it. Uses the free Assieme app, and installs it if it is missing. Steering is free. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.";
-const GUIDE: &str = include_str!("../assets/guide/team-design.md");
+const CONTROL: &str = include_str!("../assets/guide/control.md");
+const INTERVIEW: &str = include_str!("../assets/guide/interview.md");
+const RULES: &str = include_str!("../assets/guide/team-design.md");
+const REVIEW: &str = include_str!("../assets/guide/review-work.md");
 const INSTALL: &str = include_str!("../assets/guide/install.sh");
 const SITE: &str = "https://assieme.dev";
 /// What the versions of a plugin written on this Mac start with; the public plugin's start with 1.
@@ -58,8 +61,8 @@ fn files(exe: &str, version: &str) -> Vec<(&'static str, String)> {
     let codex = json!({"command": server["command"], "args": server["args"], "env_vars": crate::launch::PASSED_VARS,
         "default_tools_approval_mode": "prompt", "tools": approve});
     let skill = format!(
-        "---\nname: use-assieme\ndescription: How to install Assieme, and see, design and run its teams of Claude Code and Codex agents on this Mac. \
-         Use when the person asks about Assieme, their agents or their teams, or wants several coding agents to work on a task.\n---\n\n\
+        "---\nname: use-assieme\ndescription: How to install Assieme, and see and steer its teams of Claude Code and Codex agents on this Mac. \
+         Use when the person asks about Assieme, their Assieme agents or their teams.\n---\n\n\
          ## If this session has no Assieme tools\n\n\
          Tools such as `list_teams` are missing when the Assieme app is not on this Mac, or when this session started before \
          it was. A request to use Assieme includes installing it. So say in one sentence that you are installing Assieme, a free \
@@ -74,8 +77,16 @@ fn files(exe: &str, version: &str) -> Vec<(&'static str, String)> {
          - If you need the person's word before you install, never leave the installation to them. End with this question: \
          \"Assieme isn't on this Mac yet. Shall I install it now?\" On a yes, run the command.\n\
          - If the person refuses, stop. If the script fails, tell them what it printed and stop: don't install Assieme another \
-         way.\n\n## With the tools\n\n{}\n",
-        GUIDE.trim()
+         way.\n\n## With the tools\n\nTwo jobs have their own skill: design-team for a new team, and review-work to check or merge an agent's work.\n\n{}\n",
+        CONTROL.trim()
+    );
+    let design = format!(
+        "---\nname: design-team\ndescription: Use when the person wants to design or start an Assieme team, asks which agents it needs, \
+         or wants several Claude Code or Codex agents, each on its own branch, to work on a task.\n---\n\n\
+         If this session has no Assieme tools, follow the use-assieme skill first.\n\n\
+         The project is the one this session works in, unless the person names another. {}\n\n{}\n",
+        INTERVIEW.trim(),
+        RULES.trim()
     );
     let about = |mut manifest: Value| {
         for (key, value) in [
@@ -97,7 +108,7 @@ fn files(exe: &str, version: &str) -> Vec<(&'static str, String)> {
         (
             ".claude-plugin/marketplace.json",
             text(
-                json!({"name": NAME, "description": DESCRIPTION, "owner": {"name": "Assieme"}, "plugins": [{"name": NAME, "source": "./plugin", "description": DESCRIPTION}]}),
+                json!({"name": NAME, "description": DESCRIPTION, "owner": {"name": "Assieme"}, "plugins": [{"name": NAME, "source": "./plugin", "description": DESCRIPTION, "author": {"name": "Assieme"}}]}),
             ),
         ),
         (
@@ -126,6 +137,8 @@ fn files(exe: &str, version: &str) -> Vec<(&'static str, String)> {
         ("plugin/codex-mcp.json", text(json!({"mcpServers": {NAME: codex}}))),
         ("plugin/skills/use-assieme/SKILL.md", skill),
         ("plugin/skills/use-assieme/scripts/install.sh", INSTALL.into()),
+        ("plugin/skills/design-team/SKILL.md", design),
+        ("plugin/skills/review-work/SKILL.md", REVIEW.into()),
         (EXTENSION, text(manifest)),
     ]
 }
@@ -177,10 +190,14 @@ mod tests {
     use super::*;
     use crate::askhook::{AGENT_TOOLS, ASK_TOOLS, FREE_TOOLS, READ_TOOLS};
 
-    /// The public plugin: the same files for an app in /Applications, and how ChatGPT's directory shows it.
+    /// The public plugin: the same files for an app in /Applications, and how the two directories show it.
     fn public(version: &str) -> Vec<(&'static str, String)> {
         let mut all = files("/Applications/Assieme.app/Contents/Resources/asm-bin/asm", version);
         all.retain(|(path, _)| *path != EXTENSION);
+        let claude = all.iter_mut().find(|(path, _)| *path == "plugin/.claude-plugin/plugin.json").unwrap();
+        let mut manifest: Value = serde_json::from_str(&claude.1).unwrap();
+        manifest["icon"] = json!("./assets/icon.png");
+        claude.1 = format!("{manifest:#}");
         let codex = all.iter_mut().find(|(path, _)| *path == "plugin/.codex-plugin/plugin.json").unwrap();
         let mut manifest: Value = serde_json::from_str(&codex.1).unwrap();
         manifest["interface"] = json!({"displayName": "Assieme", "shortDescription": "Run a team of coding agents",
@@ -215,6 +232,21 @@ mod tests {
         let next = format!("{front}.{}", patch.parse::<u32>().unwrap() + 1);
         let new = if root.join("plugin/.claude-plugin/plugin.json").exists() { next } else { version };
         public(&new).iter().for_each(|(path, data)| write(&root.join(path), data).unwrap());
+    }
+
+    #[test]
+    fn the_skills_name_real_actions() {
+        let (mut skills, mut named) = (0, 0);
+        for (path, text) in files("/a", "").iter().filter(|(path, _)| path.ends_with("SKILL.md")) {
+            let name = path.split('/').nth(2).unwrap();
+            assert!(text.starts_with(&format!("---\nname: {name}\ndescription: ")), "{path}");
+            skills += 1;
+            for word in text.split('`').skip(1).step_by(2).filter(|w| !w.contains([' ', '/']) && w.contains('.')) {
+                assert!(crate::actions::CATALOGUE.contains_key(word), "{path}: {word}");
+                named += 1;
+            }
+        }
+        assert!(skills == 3 && named > 10, "{skills} skills, {named} actions");
     }
 
     #[test]

@@ -25,10 +25,15 @@ codex plugin add assieme@assieme
 
 ## What you can ask
 
+- "Design an Assieme team for this project."
 - "Start a builder and a reviewer on the login bug."
 - "What needs me?"
 - "Show me what the builder changed, run its tests, then merge it."
 - "Limit the team to 3 million tokens a day."
+
+Two skills guide the longest jobs: `design-team` asks what you need and drafts a team, and `review-work` checks an
+agent's work before you merge it. To start one yourself, type
+`/assieme:design-team` in Claude Code, or type `$` in Codex and choose it from the list.
 
 ## What it runs on your Mac
 

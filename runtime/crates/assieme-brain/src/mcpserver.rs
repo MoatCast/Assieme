@@ -20,7 +20,10 @@ const NOT_RUNNING: &str =
 const NOT_DONE: &str = "Not done: the person said no.";
 pub(crate) const OLDER: &str = "The Assieme on that team's machine is older. Update it first.";
 const CALL_TIMEOUT_S: u64 = 130; // starting a team creates worktrees first
-const TEAM_DESIGN: &str = include_str!("../assets/guide/team-design.md");
+/// The server's instructions. Claude Code cuts them off at 4,096 characters.
+const GUIDE: &str =
+    concat!(include_str!("../assets/guide/control.md"), "\n", include_str!("../assets/guide/team-design.md"));
+const _: () = assert!(GUIDE.len() <= 4096);
 const NUMBERS: &str = include_str!("../assets/guide/numbers.md");
 
 /// One request to the brain: over its socket, or from inside a container over the bridge (`ASSIEME_BRIDGE=host:port/ticket`).
@@ -1129,7 +1132,7 @@ impl ServerHandler for Server {
         let info = if self.address.is_some() {
             ServerConfig::new(tools.build()).with_instructions(AGENT_INSTRUCTIONS)
         } else {
-            ServerConfig::new(tools.enable_prompts().enable_resources().build()).with_instructions(TEAM_DESIGN)
+            ServerConfig::new(tools.enable_prompts().enable_resources().build()).with_instructions(GUIDE)
         };
         info.with_server_info(Implementation::new("assieme", env!("CARGO_PKG_VERSION")))
     }
@@ -1165,9 +1168,8 @@ impl ServerHandler for Server {
         } else {
             format!("The project is {project}. ")
         };
-        let text = format!(
-            "Help me design an Assieme team. {about}Read the project enough to judge it, and read the resources assieme://role-templates and assieme://numbers. Then ask me these, one at a time, skipping any I have already answered:\n1. What should the team get done?\n2. How big is the change: a small fix, a feature, or a large change?\n3. Do you want to review every change, or just the end result?\n4. Keep it lean, or does speed matter more than cost?\n\nThen say which team you suggest and why, in a few lines, following the design rules in your instructions. Start small. When I agree, call draft_team, and tell me it is in New team for me to review and start. Don't start anything yourself."
-        );
+        let text =
+            format!("Help me design an Assieme team. {about}{}", include_str!("../assets/guide/interview.md").trim());
         Ok(GetPromptResult::new(vec![PromptMessage::new_text(rmcp::model::Role::User, text)]).into())
     }
 

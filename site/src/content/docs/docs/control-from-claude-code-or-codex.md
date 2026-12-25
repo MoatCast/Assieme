@@ -52,11 +52,17 @@ app in another folder, use **Install** in **Settings › General** instead.
 
 - **Follow the work.** "What are my agents doing?" "Tell me when the builder finishes."
 - **Answer and steer.** "Tell the builder to keep the old API." "Answer the reviewer: yes, both formats."
-- **Design a team.** "Design a team for this project." The draft opens in Assieme, where you check it and start it.
+- **Design a team.** "Design an Assieme team for this project." The session asks up to four questions, then drafts the
+  team. The draft opens in Assieme, where you check it and start it.
 - **Review and merge.** "Show me what the builder changed." "Run its tests, then merge it."
 - **Change a setting.** "Limit the team to 3 million tokens a day." "Run this every Monday morning."
 
-The session can do almost all the work that the Assieme app can. Say the team's name if you run more than one.
+The session can do almost all the work that the Assieme app can. Say the team's name if you run more than one. In Codex,
+say "Assieme" in your request, so that it knows which agents you mean.
+
+The plugin has a skill for each of the two longest jobs: `design-team` for a new team, and `review-work` to review, send
+back or merge an agent's work. To start one yourself, type `/assieme:design-team` in Claude Code, or type `$` in Codex and
+choose it from the list.
 
 ## What asks you first
 
