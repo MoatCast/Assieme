@@ -6,9 +6,7 @@ const films = import.meta.glob<string>('../assets/clips/*.mp4', { eager: true, q
 
 // The length of each scene, and the second its still shows. A scene starts at its still, so the picture never jumps.
 const TIMES: Record<string, [seconds: number, still: number]> = {
-  opening: [22, 13.2], evening: [12, 4.8], storm: [14, 4.2], blackout: [15, 4.1], end: [24, 1],
-  'phone-opening': [22, 13], 'phone-held': [12, 4.8], 'phone-blocked': [12, 4.8], 'phone-stalled': [12, 3.6],
-  'phone-storm': [14, 4.2], 'phone-relit': [15, 4.1], 'phone-end': [24, 1],
+  opening: [22, 13.2], end: [24, 1], 'phone-opening': [22, 13], 'phone-end': [24, 1],
 };
 
 const key = document.querySelector<HTMLButtonElement>('[data-motion]')!;
@@ -98,31 +96,14 @@ const tags = [...document.querySelectorAll<HTMLElement>('[data-tag]')].map((el) 
 const opening = scenes.find((s) => s.el.closest('.hero'))!;
 opening.onframe = (t) => { for (const { el, at } of tags) el.hidden = t < at[0] || t >= at[1]; };
 
-// The storm: the chosen time follows the scene, and choosing a time moves the scene there.
-const stuck = document.querySelector<HTMLElement>('[data-stuck]')!;
-const storm = scenes.find((s) => stuck.contains(s.el))!;
-const times = [...stuck.querySelectorAll<HTMLButtonElement>('[data-at]')];
-const message = stuck.querySelector<HTMLElement>('[data-message]')!;
-const show = (t: number) => {
-  const now = times.findLast((b) => Number(b.dataset.at) <= t);
-  for (const b of times) b.setAttribute('aria-pressed', String(b === now));
-  message.classList.toggle('off', t < 3 || t >= 7.4);
-};
-storm.onframe = show;
-for (const b of times) b.onclick = () => {
-  storm.t = Number(b.dataset.at);
-  show(storm.t);
-  storm.step(0);
-};
-
-// Clips: the file loads when its tab is open, near the screen and allowed to move. Each has its own key.
+// Clips: the file loads when its tab is open, near the screen and allowed to move. Each has its own key, and a click on the picture does the same.
 class Clip {
   on = playing;
   private seen = false;
   private key: HTMLButtonElement;
   constructor(private video: HTMLVideoElement) {
     this.key = video.parentElement!.querySelector<HTMLButtonElement>('[data-play]')!;
-    this.key.onclick = () => this.set(!this.on);
+    this.key.onclick = video.onclick = () => this.set(!this.on);
     new IntersectionObserver((e) => { this.seen = e.at(-1)!.isIntersecting; this.update(); }, { threshold: 0.25 }).observe(video);
     this.label();
   }

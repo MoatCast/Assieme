@@ -1,5 +1,5 @@
 ---
-// The main key: a download on a computer, the share menu on a phone (scripts/send.ts).
+// The main key: a download on a computer, the share menu on a phone (scripts/page.ts).
 import { links } from '../data/site';
 ---
 <a class="key large wide-key" href={links.download}>
@@ -8,5 +8,6 @@ import { links } from '../data/site';
 </a>
 <button class="key large phone-key" type="button" data-send>
   <span aria-live="polite">Send to your Mac</span>
-  <svg width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><path d="M8 11.5V1.8M4.2 5.4L8 1.6l3.8 3.8M4.6 8H2v8.6h12V8h-2.6" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
+  <svg class="i-share" width="16" height="18" viewBox="0 0 16 18" aria-hidden="true"><path d="M8 11.5V1.8M4.2 5.4L8 1.6l3.8 3.8M4.6 8H2v8.6h12V8h-2.6" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>
+  <svg class="i-sent" width="16" height="16" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 7.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
 </button>

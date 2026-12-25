@@ -1,5 +1,5 @@
 ---
-// One pixel scene: a still now, which scenes.ts replaces with the moving canvas. `wide` shows from 768 px and `phone` below.
+// One pixel scene: a still now, which motion.ts replaces with the moving canvas. `wide` shows from 768 px and `phone` below.
 interface Props { wide?: string; phone?: string; alt: string; eager?: boolean; class?: string }
 const { wide, phone, alt, eager, class: name } = Astro.props;
 const files = import.meta.glob<ImageMetadata>('../assets/scenes/*-still.webp', { eager: true, import: 'default' });

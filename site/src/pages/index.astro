@@ -3,18 +3,17 @@ import Base from '../layouts/Base.astro';
 import Scene from '../components/Scene.astro';
 import Download from '../components/Download.astro';
 import Demo from '../components/Demo.astro';
-import Note from '../components/Note.astro';
+import Rows from '../components/Rows.astro';
+import Chart from '../components/Chart.astro';
 import logo from '../assets/sprites/logo.png';
-import demo from '../assets/demo.webp';
 import * as s from '../data/site';
 
 const sprites = import.meta.glob<ImageMetadata>('../assets/sprites/*.webp', { eager: true, import: 'default' });
 const sprite = (n: string) => sprites[`../assets/sprites/${n}.webp`]!;
 const stills = import.meta.glob<ImageMetadata>('../assets/clips/*.webp', { eager: true, import: 'default' });
-const windows = import.meta.glob<ImageMetadata>('../assets/windows/*.webp', { eager: true, import: 'default' });
-const win = (n: string) => windows[`../assets/windows/${n}.webp`]!.src;
+const pictures = import.meta.glob<ImageMetadata>('../assets/pictures/*.webp', { eager: true, import: 'default' });
+const picture = (n: string) => pictures[`../assets/pictures/${n}.webp`]!.src;
 const narrow = s.clips.filter((c) => c.short);
-const [held, blocked, stalled] = s.incidents;
 ---
 <Base title={`Assieme: ${s.title.toLowerCase()}`} description={s.intro}>
   <header class="hero">
@@ -34,6 +33,7 @@ const [held, blocked, stalled] = s.incidents;
       <h1>Coding agents you<br />don’t have to watch</h1>
       <p class="lead">{s.intro}</p>
       <div class="get"><Download /><p class="wide-line small">Free and open source, built in Rust.</p></div>
+      <p class="phone-line small" data-note>Sends a link to this page.<br />Free and open source, built in Rust.</p>
     </div>
     <p class="tag working" data-tag="5-20" aria-hidden="true"><span><code>builder-1</code> working</span></p>
     <p class="tag needs" data-tag="11-15.5" aria-hidden="true"><span><code>planner</code> needs you</span></p>
@@ -42,26 +42,31 @@ const [held, blocked, stalled] = s.incidents;
       <span>Pause motion</span>
     </button>
   </header>
-  <p class="phone-line small wrap">Free and open source, built in Rust.</p>
 
   <main id="main">
     <section class="try wrap wide-try" aria-labelledby="try-h" data-tabs>
       <h2 id="try-h">Try Assieme in your browser</h2>
       <div class="tabs" role="tablist" aria-labelledby="try-h">
         <button role="tab" id="tab-demo" aria-controls="view-demo" aria-selected="true">Live demo</button>
-        {s.clips.map((c) => <button role="tab" id={`tab-${c.id}`} aria-controls={`view-${c.id}`} aria-selected="false" tabindex="-1">{c.tab}</button>)}
+        {s.clips.map((c) => <button role="tab" id={`tab-${c.id}`} aria-controls={`view-${c.id}`} aria-selected="false" tabindex="-1"><svg width="12" height="13" viewBox="0 0 12 13" aria-hidden="true"><path d="M2 1.8l8 4.7-8 4.7V1.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>{c.tab}</button>)}
       </div>
       <div class="views">
         <div role="tabpanel" id="view-demo" aria-labelledby="tab-demo">
           <p class="caption">{s.demoText}</p>
           <div class="panel player">
             <img class="px violin" src={sprite('violin').src} width="80" height="104" alt="" loading="lazy" />
-            <img class="window" src={demo.src} width="1120" height="644" loading="lazy" alt="Assieme’s window with five agents. builder-2 needs you, and four agents are working." />
+            <div class="window start" data-demo>
+              <img src={picture('demo-start')} width="1120" height="700" loading="lazy" alt="Assieme’s window with five agents. builder-2 asks: Should a discount code work in capitals and small letters alike?" />
+              <div>
+                <button class="key" type="button">
+                  <svg width="16" height="18" viewBox="0 0 14 16" aria-hidden="true"><path d="M2 2l10 6-10 6V2z" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" /></svg>Start the demo
+                </button>
+                <p>Five clicks, about a minute. Each one is labelled.</p>
+              </div>
+            </div>
             <div class="foot">
-              <button class="key large" type="button" data-demo>
-                <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path d="M2 2l10 6-10 6V2z" fill="none" stroke="currentColor" stroke-width="1.8" /></svg>Start the demo
-              </button>
-              <p>This is the app’s own interface with a made-up team and shortened times. It takes about 2 minutes.</p>
+              <ol class="marks">{s.demoSteps.map((t, i) => <li><i>{i + 1}</i>{t}</li>)}</ol>
+              <p>The app’s own interface with a made-up team</p>
             </div>
           </div>
         </div>
@@ -70,12 +75,12 @@ const [held, blocked, stalled] = s.incidents;
             <p class="caption">{c.text}</p>
             <div class="panel player">
               <img class="px violin" src={sprite('violin').src} width="80" height="104" alt="" loading="lazy" />
-              <video class="window" width="1120" height="644" poster={stills[`../assets/clips/clip-${c.id}.webp`]!.src} data-clip={`clip-${c.id}`} muted loop playsinline preload="none" aria-label={c.text}></video>
+              <video class="window" width="1120" height="700" poster={stills[`../assets/clips/${c.id}.webp`]!.src} data-clip={`${c.id}`} muted loop playsinline preload="none" aria-label={c.text}></video>
               <div class="foot">
                 <button class="key second large" type="button" data-play>
                   <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path class="i-pause" d="M4 2v12M10 2v12" /><path class="i-play" d="M2 2l10 6-10 6V2z" /></svg><span>Pause</span>
                 </button>
-                <p>Recorded in the app’s own interface with a made-up team. Times are shortened.</p>
+                <p>A recording of the Mac app with a made-up team. Times are shortened.</p>
               </div>
             </div>
           </div>
@@ -93,165 +98,90 @@ const [held, blocked, stalled] = s.incidents;
           <div role="tabpanel" id={`view-n-${c.id}`} aria-labelledby={`tab-n-${c.id}`} hidden={i > 0}>
             <p class="caption">{c.text}</p>
             <div class="panel player">
-              <video class="window" width="350" height="424" poster={stills[`../assets/clips/narrow-${c.id}.webp`]!.src} data-clip={`narrow-${c.id}`} muted loop playsinline preload="none" aria-label={c.text}></video>
+              <video class="window" width="350" height="480" poster={stills[`../assets/clips/phone-${c.id}.webp`]!.src} data-clip={`phone-${c.id}`} muted loop playsinline preload="none" aria-label={c.text}></video>
               <div class="foot">
                 <button class="key second" type="button" data-play aria-label="Pause">
                   <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path class="i-pause" d="M4 2v12M10 2v12" /><path class="i-play" d="M2 2l10 6-10 6V2z" /></svg>
                 </button>
-                <p>The app’s own interface, cropped for a phone. The team is made up and times are shortened.</p>
+                <p>A recording of the Mac app with a made-up team. Times are shortened.</p>
               </div>
             </div>
           </div>
         ))}
       </div>
-      <p class="body after">On a computer, this page has a live demo that you can click through.</p>
+      <p class="body after">The live demo runs in a browser on your computer. It takes five clicks.</p>
     </section>
 
-    <section class="watch" aria-labelledby="watch-h">
-      <div class="wrap words">
-        <h2 id="watch-h">Assieme watches the team while it works</h2>
-        <p class="lead">It looks for messages with no new work, blocked agents and stalled commands. Here is one example of each.</p>
-      </div>
-      <div class="stage">
-        <Scene wide="evening" class="evening" alt="Sunset to night on one stage: Assieme holds four notes, three players raise a hand, and one drum is silent." />
-        <div class="incidents wrap">
-          <article>
-            <Scene phone="held" alt="Assieme holds four notes while the cellist waits." />
-            <div class="card">
-              <Note>Assieme, on its own at 14:05</Note>
-              <p class="says">Started holding notes from <code>writer</code></p>
-              <p class="act"><span class="link">Stop</span></p>
-            </div>
-            <h3>{held!.title}</h3><p class="body">{held!.text}</p>
-          </article>
-          <article>
-            <Scene phone="blocked" alt="Three players raise a hand." />
-            <div class="card ask">
-              <p class="from"><i></i><span>3 agents stopped for one reason</span></p>
-              <p class="says">3 Claude Code agents can’t run <code>docker</code></p>
-              <p class="keys"><span class="key">Tell it to stop retrying</span><span class="link">Reply to all three</span></p>
-            </div>
-            <h3>{blocked!.title}</h3><p class="body">{blocked!.text}</p>
-          </article>
-          <article>
-            <Scene phone="stalled" alt="A drummer sits silent beside a sleeping cat." />
-            <div class="card">
-              <Note>Assieme told <code>tester</code> to run it again</Note>
-              <p class="says">The build has been silent for 20 min</p>
-              <p class="act fixed"><svg width="14" height="12" viewBox="0 0 14 12" aria-hidden="true"><path d="M1.5 6.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2" /></svg>Fixed</p>
-            </div>
-            <h3>{stalled!.title}</h3><p class="body">{stalled!.text}</p>
-          </article>
+    <section class="task wrap" aria-labelledby="task-h">
+      <h2 id="task-h">From one task to merged work</h2>
+      <p class="lead">The team, its rules, the checks and the merge are built into one app. Bring your coding agents and a task. <span class="choose">Choose a step to see it in the app.</span></p>
+      <img class="shot phone-only" src={picture('task-1-phone')} width="350" height="336" loading="lazy" alt={s.steps[0]!.alt} />
+      <ol class="plain">{s.steps.map((x, i) => <li><i>{i + 1}</i><div><h3>{x.title}</h3><p class="body">{x.text}</p></div></li>)}</ol>
+      <div class="choice" data-steps>
+        <div class="list">
+          {s.steps.map((x, i) => <button type="button" aria-pressed={i ? 'false' : 'true'}><i>{i + 1}</i><span><b>{x.title}</b> {x.text}</span></button>)}
         </div>
+        <div class="shots">{s.steps.map((x, i) => <img class:list={['shot', { on: !i }]} src={picture(`task-${i + 1}`)} width="760" height="672" loading="lazy" alt={x.alt} />)}</div>
       </div>
     </section>
 
-    <section class="stuck wrap" aria-labelledby="stuck-h">
-      <h2 id="stuck-h">What happens when an agent gets stuck</h2>
-      <p class="lead">This is a simulated example. Choose a time to see what Assieme does.</p>
-      <div class="panel" data-stuck>
-        <Scene wide="storm" phone="storm" alt="A storm cloud hangs over the bass player. Assieme stands beside the player." />
-        <div class="message" data-message>
-          <Note>Assieme to <code>builder-3</code></Note>
-          <p>You have run the same command 4 times and it still fails. Try a different approach.</p>
-        </div>
-        <div class="times">
-          {s.stuckTimes.map((t, i) => <button type="button" data-at={t.at} aria-pressed={i === 1 ? 'true' : 'false'}><span>{t.time}</span><b>{t.text}</b></button>)}
-        </div>
+    <section class="watch wrap" aria-labelledby="watch-h">
+      <h2 id="watch-h">Assieme watches the team while it works</h2>
+      <p class="lead">For Claude Code and Codex agents, Assieme looks for stuck agents, full memory and needless messages. It acts on its own and shows you each fix.</p>
+      <div class="day"><img src={picture('watch')} width="1248" height="374" loading="lazy" alt="A chart of five agents from 14:16 to now. Assieme helped three times: it asked builder-1 to try another way at 14:39, freed planner’s memory at 14:43 and held a message from tester at 14:47. All three are fixed." /></div>
+      <Chart />
+      <div class="halves">
+        <Rows rows={s.watching} />
+        <img class="shot wide-only" src={picture('stuck-window')} width="656" height="572" loading="lazy" alt="The window of builder-1. Assieme is helping it, started on its own at 14:39 and checks again until 14:49. The terminal shows Assieme’s message and the agent’s new approach." />
       </div>
-      <p class="body after">If <code>builder-3</code> is still stuck 10 minutes later, Assieme pauses it, keeps the messages sent to it and asks you. You can stop a fix while it is running. In Settings, each kind of fix can be automatic, ask you first or be off.</p>
     </section>
 
-    <section class="claims wrap" aria-labelledby="claims-h">
-      <div class="words">
-        <h2 id="claims-h"><span class="wide-line">Check an<br />agent’s claims<br />before you merge</span><span class="phone-line">Check an agent’s<br />claims before<br />you merge</span></h2>
-        <p class="lead">Agents sometimes report work they did not do. Review compares what an agent says with the steps it took, and links to the step behind each answer.</p>
-      </div>
-      <p class="limits">For Claude Code and Codex agents outside containers. The claim list is off until you choose your Claude plan or a model on your Mac to read the agent’s last message.</p>
-      <div class="panel evidence">
+    <section class="check wrap" aria-labelledby="check-h">
+      <h2 id="check-h">Check the work before you merge</h2>
+      <p class="lead">Assieme runs your tests, lists the problems the agents found and compares what an agent said with the steps it took.</p>
+      <div class="found">
         <img class="px reader" src={sprite('reviewer').src} width="80" height="104" alt="" loading="lazy" />
-        <p class="group"><b>What <code>builder-3</code> did</b><span>from its steps</span></p>
-        <ul>
-          <li class="ok">Tests ran after its last edit and passed, 42 of 42<small><u>Step 38</u> · 14:27 · <code>npm</code></small></li>
-          <li class="odd">Skip marker added in <code>checkout.test.ts</code><small><u><code>checkout.test.ts</code>, line 88</u></small></li>
-        </ul>
-        <p class="group said"><b>What <code>builder-3</code> said</b><span>listed by <u>your Claude plan</u></span></p>
-        <ul>
-          <li class="ok">“All tests pass.”<small>Tests pass · Matches <u>step 38</u> · 14:27</small></li>
-          <li class="odd">“Lint is clean.”<small>Lint passes · Does not match <u>step 41</u> · 14:29</small></li>
-          <li class="none">“The app still builds.”<small>Builds · No step shows this</small></li>
-        </ul>
+        <picture>
+          <source media="(max-width: 1023px)" srcset={picture('findings-phone')} width="350" height="481" />
+          <img class="shot" src={picture('findings')} width="1248" height="450" loading="lazy" alt="Three findings. The first has high priority and was confirmed by tester: An order is saved even when the payment fails. The third was not confirmed by another agent." />
+        </picture>
       </div>
-    </section>
-
-    <section class="back" aria-labelledby="back-h">
-      <div class="wrap words">
-        <h2 id="back-h">Bring a team back<br />after a restart</h2>
-        <p class="lead">A Mac restart or a crash stops every agent. One click returns each agent to its own conversation, with its unsaved changes.</p>
-      </div>
-      <Scene wide="blackout" phone="relit" alt="A dark stage. A stagehand at the lighting desk brings the lights back, player by player." />
-      <div class="wrap">
-        <div class="panel offer">
-          <p class="offer-title"><code>bookshop</code> stopped when your Mac restarted.</p>
-          <p class="small">5 agents were running. Each can go back to its own conversation, with its changes.</p>
-          <ul>{s.offer.map((o) => <li><code>{o.agent}</code><span>{o.was}</span><span>{o.will}</span></li>)}</ul>
-          <p class="keys"><span class="key">Bring the team back</span><span class="key second">Start fresh</span><span class="link">Leave it stopped</span></p>
-        </div>
-      </div>
-    </section>
-
-    <section class="teams wrap" aria-labelledby="teams-h">
-      <h2 id="teams-h">Run several teams<br class="phone-br" /> side by side</h2>
-      <p class="lead">Keep the ones you need on screen and the rest in folders.</p>
-      <div class="windows">
-        <img src={win('team-2-840')} width="840" height="640" loading="lazy" style="--x: 408; --y: 0; --w: 840" alt="The window of a second team, payments-api, with four agents. It says that two other teams need you." />
-        <img src={win('team-menu-820')} width="820" height="720" loading="lazy" style="--x: 0; --y: 100; --w: 820" alt="The window of the bookshop team with its team menu open. The folder Work holds bookshop and payments-api. The closed folder Open source shows 3 teams, and 1 needs you." />
-        <img src={win('agent')} width="576" height="620" loading="lazy" style="--x: 672; --y: 250; --w: 576" alt="The agent builder-2 in its own window, with its question about discount codes, two answers to choose from and its terminal." />
-      </div>
-      <div class="captions">
+      <div class="halves">
         <div>
-          <img src={win('menu')} width="350" height="329" loading="lazy" alt="The team menu. The folder Work holds bookshop and payments-api. The closed folder Open source shows 3 teams, and 1 needs you." />
-          <h3>{s.teams[0]!.title}</h3>
-          <p class="body">{s.teams[0]!.text}</p>
+          <div class="panel evidence">
+            <p>What <code>builder-3</code> did</p>
+            <ul>
+              <li class="odd"><span>Said “Lint is clean.”, but step 41 shows otherwise</span></li>
+              <li class="odd"><span>Said “The app still builds.”, but no step shows it</span></li>
+              <li class="odd"><span>Skip added in <code>checkout.test.ts</code></span></li>
+              <li class="ok"><span>Tests passed after its last edit, 42 of 42</span></li>
+            </ul>
+          </div>
+          <p class="fine"><span class="wide-line">Each</span><span class="phone-line">In the Mac app, each</span> line opens the step it refers to. The lines that begin with “Said” appear after you choose your Claude plan or a model on your Mac to read the agent’s last message. This card covers Claude Code and Codex agents that do not run in a container.</p>
         </div>
-        <div>
-          <img class="ring" src={win('agent-narrow')} width="350" height="680" loading="lazy" alt="The agent builder-2 in its own window, with its question about discount codes, two answers to choose from and its terminal." />
-          <h3>{s.teams[1]!.title}</h3>
-          <p class="body">{s.teams[1]!.text}</p>
-        </div>
+        <Rows rows={s.merging} />
       </div>
     </section>
 
-    <section class="agents wrap" aria-labelledby="agents-h">
-      <h2 id="agents-h">Works with five<br class="phone-br" /> coding agents</h2>
-      <p class="lead">You can mix them in one team. Each agent that edits files works on its own branch.</p>
-      <ul>
+    <section class="also wrap" aria-labelledby="also-h">
+      <h2 id="also-h">Also built in</h2>
+      <div class="pair wide-only">
+        <img class="shot" src={picture('window-bookshop')} width="612" height="510" loading="lazy" alt="The bookshop team’s window with its team menu open. The folder Work holds bookshop and payments-api, and the folder Open source holds 3 teams." />
+        <img class="shot" src={picture('window-payments')} width="612" height="510" loading="lazy" alt="The window of a second team, payments-api, with four agents at work." />
+      </div>
+      <img class="menu phone-only" src={picture('menu-phone')} width="350" height="245" loading="lazy" alt="The team menu. The folder Work holds bookshop and payments-api, and the folder Open source holds 3 teams." />
+      <dl class="extras">{s.builtIn.map((r) => <div><dt>{r.title}</dt><dd>{r.text}</dd></div>)}</dl>
+      <h3 class="five">Works with five coding agents</h3>
+      <p class="body">You can mix them in one team. Each agent that edits files works on its own branch.</p>
+      <ul class="agents">
         {s.agents.map((a) => <li><img class="px" src={sprite(a.art).src} width="80" height="104" alt="" loading="lazy" style={`left:${a.left}px`} />{a.name}</li>)}
       </ul>
     </section>
 
-    <section class="session wrap" aria-labelledby="session-h">
-      <div class="words">
-        <h2 id="session-h">Run the team<br class="wide-br" /> from Claude Code<br class="wide-br" /> or Codex</h2>
-        <p class="lead">Add Assieme to either one in Settings, then ask for what you need in a normal session.</p>
-      </div>
-      <div class="panel terminal">
-        <p class="small">Claude Code in bookshop</p>
-        <div>
-          <p class="you">How is the bookshop team doing?</p>
-          <p>Four agents are working. builder-2 asks if a discount code works in capitals.</p>
-          <p class="you">Yes, it does. Merge the work when it is done.</p>
-          <p>I sent your answer. builder-2 has finished, and its tests passed.</p>
-          <div class="card ask"><p>Assieme asks before this.</p><p>Merge builder-2’s work into main?</p><p>› 1. Yes<span>2. No</span></p></div>
-        </div>
-      </div>
-      <dl>{s.session.map((r) => <div><dt>{r.title}</dt><dd>{r.text}</dd></div>)}</dl>
-    </section>
-
     <section class="rust wrap" aria-labelledby="rust-h">
       <div class="words">
-        <h2 id="rust-h">Built in Rust, fast<br class="wide-br" /> and light on memory</h2>
-        <p class="lead">The terminals and the background service are written in Rust. That leaves more memory for your agents.</p>
+        <h2 id="rust-h">Built in Rust</h2>
+        <p class="lead">The terminals and the background service are written in Rust. That leaves more of your Mac’s memory for your agents.</p>
       </div>
       <div class="figures">
         <img class="px cat" src={sprite('cat').src} width="64" height="50" alt="" loading="lazy" />
@@ -262,14 +192,14 @@ const [held, blocked, stalled] = s.incidents;
 
     <section class="questions wrap" aria-labelledby="questions-h">
       <h2 id="questions-h">Common questions</h2>
-      <div>{s.questions.map((x) => <article><h3>{x.q}</h3><p class="body">{x.a}</p></article>)}</div>
+      <div>{s.questions.map((x) => <article><h3>{x.q}</h3><p class="body" set:html={x.a} /></article>)}</div>
     </section>
 
     <section class="ending" aria-labelledby="ending-h">
       <div class="wrap words">
         <h2 id="ending-h">Start with two agents</h2>
         <p class="lead">A builder and a reviewer are enough for most changes. Describe the task, check the team and press Start.</p>
-        <div class="get"><Download /><p class="small">{s.needs[0]}<br class="wide-br" /> {s.needs[1]}</p></div>
+        <div class="get"><Download /><p class="small" data-note>{s.needs[0]}<br class="wide-br" /> {s.needs[1]}</p></div>
       </div>
       <Scene wide="end" phone="end" alt="Night on the same stage: a violinist plays, a reviewer reads and Assieme stands beside them." />
     </section>
@@ -277,7 +207,7 @@ const [held, blocked, stalled] = s.incidents;
 
   <footer class="wrap">
     <p>Assieme means “together” in Italian. <br class="phone-br" />Apache 2.0 licence.</p>
-    <p><a href={s.links.github}>GitHub</a><a href={s.links.problem}>Report a problem</a></p>
+    <p><a href={s.links.docs}>Docs</a><a href={s.links.github}>GitHub</a><a href={s.links.problem}>Report a problem</a></p>
   </footer>
   <Demo />
 </Base>

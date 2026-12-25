@@ -1,0 +1,31 @@
+---
+// The day of the example team on a phone, where the app's own chart is too small to read. The bars are decoration: the
+// states and the fixes say the same in words.
+import { chart, fixes } from '../data/site';
+const faces = import.meta.glob<ImageMetadata>('../assets/pictures/face-*.webp', { eager: true, import: 'default' });
+const face = (name: string) => faces[`../assets/pictures/face-${name.toLowerCase()}.webp`]!.src;
+---
+<div class="panel chart">
+  <p class="day-title">Today, agent by agent</p>
+  <p class="ends" aria-hidden="true"><span>14:16</span><span>Now</span></p>
+  <ul>
+    {chart.map((r) => (
+      <li class:list={{ own: r.name === 'Assieme' }}>
+        <img class="px" src={face(r.name)} width={r.name === 'Assieme' ? 24 : 27} height="24" alt="" loading="lazy" />
+        <b>{r.name}</b><span>{r.state}</span>
+        <div aria-hidden="true">
+          {r.bars.map(([x, w, stuck]) => <i class:list={{ stuck }} style={`--x:${x};--w:${w}`} />)}
+          {r.got !== undefined && <i class="got" style={`--x:${r.got}`} />}
+          {r.helped.map((x) => <i class="helped" style={`--x:${x}`} />)}
+        </div>
+      </li>
+    ))}
+  </ul>
+  {fixes.map((f) => (
+    <div class="fix">
+      <p><code>{f.agent}</code> {f.at}</p>
+      <p set:html={f.text} />
+      <p class="done"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 7.5l3 3 6-7" fill="none" stroke="var(--color-working)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>Fixed</p>
+    </div>
+  ))}
+</div>

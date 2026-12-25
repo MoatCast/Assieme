@@ -1,4 +1,4 @@
-// Tabs, and "Send to your Mac" on a phone.
+// Tabs, the four steps, and "Send to your Mac" on a phone.
 for (const root of document.querySelectorAll<HTMLElement>('[data-tabs]')) {
   const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role=tab]')];
   const open = (tab: HTMLButtonElement) => {
@@ -22,15 +22,31 @@ for (const root of document.querySelectorAll<HTMLElement>('[data-tabs]')) {
   });
 }
 
+const steps = document.querySelector<HTMLElement>('[data-steps]')!;
+const buttons = [...steps.querySelectorAll('button')], shots = steps.querySelectorAll('.shot');
+buttons.forEach((b, i) => {
+  b.onclick = () => buttons.forEach((other, n) => {
+    other.ariaPressed = String(n === i);
+    shots[n]!.classList.toggle('on', n === i);
+  });
+});
+
 for (const key of document.querySelectorAll<HTMLButtonElement>('[data-send]')) {
-  const label = key.querySelector('span')!, text = label.textContent!;
-  const say = (words: string) => { label.textContent = words; setTimeout(() => (label.textContent = text), 4000); };
+  const label = key.querySelector('span')!, text = label.textContent!, note = key.closest('.words, .hero-words')!.querySelector('[data-note]')!, words = [...note.childNodes];
+  let timer = 0;
+  const say = (title: string, help?: string) => {
+    label.textContent = title;
+    key.classList.toggle('sent', !!help);
+    if (help) note.textContent = help;
+    clearTimeout(timer);
+    timer = window.setTimeout(() => { label.textContent = text; key.classList.remove('sent'); note.replaceChildren(...words); }, 4000);
+  };
   key.onclick = async () => {
     const url = document.querySelector<HTMLLinkElement>('link[rel=canonical]')!.href;
     try {
       if (navigator.share) return await navigator.share({ title: document.title, url });
       await navigator.clipboard.writeText(url);
-      say('Link copied');
+      say('Link copied', 'Paste the link in a message to yourself and open it on your Mac.');
     } catch (e) {
       if ((e as Error).name !== 'AbortError') say('Link not copied'); // AbortError: the visitor closed the share menu
     }
