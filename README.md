@@ -15,6 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/MoatCast/assieme/releases/latest"><strong>Download for Mac</strong></a>
+  &nbsp;·&nbsp; <a href="https://assieme.dev">Website</a>
   &nbsp;·&nbsp; <a href="https://github.com/MoatCast/assieme/releases">Release notes</a>
   &nbsp;·&nbsp; <a href="https://github.com/MoatCast/assieme/discussions">Discussions</a>
   &nbsp;·&nbsp; <a href="CONTRIBUTING.md">Contributing</a>
