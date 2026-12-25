@@ -225,13 +225,13 @@ html:has(.demo[open]) { overflow: hidden; }
 
 @media (scripting: none) { .motion, .key.phone-key, [data-play], .start div, .start::after, .tabs, .list, .choose { display: none !important; } .key.wide-key { display: inline-flex !important; } .choice { display: block; } .plain { display: grid !important; } }
 @media (min-width: 1280px) { .tag { width: 200px; padding: 0; justify-content: center; } .tag.working { width: 190px; } }
-@media (min-width: 1441px) { .hero { --cut: calc(max(0px, var(--px) - 3px) * 24); } }
+/* Wide windows leave out empty sky, so the players show down to their feet. The sun then rises, and the links make room for it. */
+@media (min-width: 1441px) { .hero { --cut: min((var(--px) - 3px) * 138, var(--px) * 34.5); } .hero .bar { right: var(--gutter); } }
 
 @media (min-width: 1024px) and (max-width: 1399px) {
   .wide-try .caption { max-width: 560px; margin-inline: auto; } /* clear of the violinist */
   .marks { gap: 20px; } .foot { gap: 20px; font-size: 16px; }
 }
-@media (max-width: 1439px) { .hero-words :is(.lead, .small) { text-shadow: 0 0 4px #5A1626, 0 0 10px #5A1626; } } /* the hills come closer */
 @media (max-width: 1279px) {
   .rust { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); column-gap: 48px; }
   .figures li { grid-template-columns: 150px 1fr; }
@@ -277,6 +277,19 @@ html:has(.demo[open]) { overflow: hidden; }
 }
 
 /* Tablets: the words need a taller sky, so the opening leaves out the two people at its edges */
+/* The opening's words shrink with the scene, so they end above the hills, where they read best. */
+@media (min-width: 768px) and (max-width: 1199px) {
+  .hero-words { top: 56px; gap: 8px; }
+  h1 { font-size: 42px; line-height: 46px; }
+  .hero-words .lead { font-size: 16px; line-height: 23px; max-width: 400px; }
+  .hero-words .wide-line { max-width: 150px; white-space: normal; line-height: 18px; }
+}
+@media (min-width: 1200px) and (max-width: 1439px) {
+  .hero-words { top: calc(104px - (3px - var(--px)) * 44); max-width: none; gap: calc(var(--px) * 6); }
+  h1 { font-size: calc(var(--px) * 22); line-height: calc(var(--px) * 23.33); }
+  .hero-words .lead { font-size: calc(var(--px) * 6.8); line-height: 1.45; max-width: calc(var(--px) * 250); }
+  .hero-words .get { padding-top: calc(12px - (3px - var(--px)) * 14); }
+}
 @media (min-width: 768px) and (max-width: 1023px) { .rows > div { grid-template-columns: 180px 1fr; } .halves .shot { display: block; max-width: 656px; margin-inline: auto; } .hero { --px: calc(100vw / 368); --mid: 253; } }
 
 @media (max-width: 767px) {
