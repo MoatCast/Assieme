@@ -11,6 +11,8 @@ ready() {
   echo '{}' | "$app/Contents/Resources/asm-bin/asm" cli call assistants.status 2>/dev/null | grep -q '"apps"'
 }
 
+# A sandbox blocks the checks below, the download and the Applications folder
+[ -z "${CODEX_SANDBOX:-}${SANDBOX_RUNTIME:-}" ] || stop "This script can't run in a sandbox. Ask the person to allow it to run outside the sandbox."
 [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ] || stop "Assieme needs a Mac with Apple silicon."
 
 if [ ! -d "$app" ]; then

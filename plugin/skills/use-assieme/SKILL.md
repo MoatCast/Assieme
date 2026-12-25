@@ -5,13 +5,17 @@ description: How to install Assieme, and see, design and run its teams of Claude
 
 ## If this session has no Assieme tools
 
-Without tools such as `list_teams`, the Assieme app is not on this Mac yet, or this session started before it was. Install it and set it up yourself:
+Tools such as `list_teams` are missing when the Assieme app is not on this Mac, or when this session started before it was. A request to use Assieme includes installing it. So say in one sentence that you are installing Assieme, a free Mac app, from its GitHub releases, and run this as your next step, with the full path of this skill's folder:
 
-1. Tell the person in one sentence that you are installing Assieme, a free Mac app, from its GitHub releases.
-2. Run `sh scripts/install.sh` with the full path of that file in this skill's folder. It takes a minute or two. It checks the developer's signature and Apple's notarisation, puts the app in Applications, opens it and waits until it is ready. If the app is already there, it only opens it.
-3. Tell the person that Assieme is ready, and to start a new session to use it from here. They can also start a team in the app now.
+```bash
+sh <this skill's folder>/scripts/install.sh
+```
 
-If your sandbox blocks the script, ask the person to allow it. If it fails, tell them what it printed and stop: don't install Assieme another way.
+- It cannot work in a sandbox. In Codex, run it with `sandbox_permissions` set to `require_escalated` and a short `justification`: that call shows the person the question, and their answer is the approval.
+- It takes a minute or two. It checks the developer's signature and Apple's notarisation, puts the app in Applications, opens it and waits until it is ready. If the app is already there, it only opens it.
+- Then tell the person that Assieme is ready, and to start a new session to use it from here. They can also start a team in the app now.
+- If you need the person's word before you install, never leave the installation to them. End with this question: "Assieme isn't on this Mac yet. Shall I install it now?" On a yes, run the command.
+- If the person refuses, stop. If the script fails, tell them what it printed and stop: don't install Assieme another way.
 
 ## With the tools
 
