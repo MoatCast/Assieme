@@ -1,6 +1,6 @@
 export const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 export const links = {
-  download: 'https://github.com/MoatCast/assieme/releases/download/v0.7.0/Assieme-0.7.0.dmg', // the file itself: change it with each release
+  download: 'https://github.com/MoatCast/assieme/releases/latest/download/Assieme.dmg', // the newest release's: app/scripts/release.sh makes it
   github: 'https://github.com/MoatCast/assieme',
   problem: 'https://github.com/MoatCast/assieme/issues',
   docs: `${base}docs/`,

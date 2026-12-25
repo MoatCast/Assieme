@@ -90,10 +90,10 @@ test('the landing page loads no part of the docs', () => {
   assert.ok(sheets.length);
   assert.doesNotMatch(html + sheets.join(''), /starlight|--sl-/);
 });
-test('Download names the disk image itself', () => {
+test('Download is always the newest release’s disk image', () => {
   const keys = [...html.matchAll(/<a\b[^>]*class="key large[^"]*"[^>]*href="([^"]+)"/g)].map((m) => m[1]);
   assert.ok(keys.length >= 3);
-  for (const href of keys) assert.match(href, /^https:\/\/github\.com\/MoatCast\/assieme\/releases\/download\/v(\d+\.\d+\.\d+)\/Assieme-\1\.dmg$/);
+  for (const href of keys) assert.equal(href, 'https://github.com/MoatCast/assieme/releases/latest/download/Assieme.dmg');
 });
 test('every page names the picture for shared links', () => {
   const png = readFileSync(`${dist}share.png`);
@@ -124,7 +124,7 @@ test('AI agents: each page has a Markdown version, and the start page states the
   }
   assert.equal(readFileSync(`${dist}index.md`, 'utf8'), readFileSync(`${dist}llms.txt`, 'utf8'));
   const app = JSON.parse(/<script type="application\/ld\+json">(.*?)<\/script>/s.exec(html)[1]);
-  assert.ok(app.downloadUrl.includes(`Assieme-${app.softwareVersion}.dmg`));
+  assert.ok(app.downloadUrl.endsWith('/latest/download/Assieme.dmg'));
 });
 test('the IndexNow key has its file', () => {
   const key = /const key = '(\w+)'/.exec(readFileSync(new URL('../scripts/indexnow.mjs', import.meta.url), 'utf8'))[1];
