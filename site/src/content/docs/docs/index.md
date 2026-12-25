@@ -3,9 +3,9 @@ title: What Assieme is
 description: A Mac app that runs a team of coding agents in one window, and what it does that a terminal does not.
 ---
 
-Assieme is a free, open-source Mac app for running several coding agents at once. It shows every agent in one window,
-tells you which ones need you, helps the ones that get stuck, and checks finished work before you merge it. The name
-means "together" in Italian.
+Assieme is a free, open-source Mac app to run and manage several coding agents at once. It shows every agent in one
+window, tells you which ones need you, helps the ones that get stuck, and checks finished work before you merge it. The
+name means "together" in Italian.
 
 ![The Assieme window: the agents in a list on the left, and Team overview on the right with a timeline of when each agent worked. An agent's question is answered with one click, and at the end the team has 2 changes to review.](../../assets/readme/overview.gif)
 
