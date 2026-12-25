@@ -13,7 +13,8 @@ Most shortcuts, and the number keys, do not work while you type in a terminal or
 move to the list. **⌘K** works everywhere.
 
 If you run more than one team, the team name in the top bar also shows when another team needs you. Click it to see
-which teams need you and which have changes to review, including teams you stopped.
+which teams need you and which have changes to review, including teams you stopped. [Several teams](./several-teams.md)
+explains folders and windows.
 
 ## Answer a question
 

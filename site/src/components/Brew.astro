@@ -1,0 +1,12 @@
+---
+// The same download with Homebrew, for the opening. scripts/page.ts copies the command.
+import { brew } from '../data/site';
+---
+<div class="brew">
+  <span aria-hidden="true">$</span><code>{brew}</code>
+  <button type="button" data-copy aria-label="Copy the Homebrew command">
+    <svg class="i-share" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5.5h8v8h-8z M10.5 5.5v-3h-8v8h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
+    <svg class="i-sent" width="16" height="16" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 7.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+  </button>
+  <span class="unseen" role="status"></span>
+</div>

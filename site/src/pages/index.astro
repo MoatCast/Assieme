@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import Scene from '../components/Scene.astro';
 import Download from '../components/Download.astro';
+import Brew from '../components/Brew.astro';
 import Demo from '../components/Demo.astro';
 import Rows from '../components/Rows.astro';
 import Chart from '../components/Chart.astro';
@@ -55,6 +56,7 @@ const app = {
       <h1>Coding agents you<br />don’t have to watch</h1>
       <p class="lead">{s.intro}</p>
       <div class="get"><Download /><p class="on-mac small">Free and open source, built in Rust.</p></div>
+      <Brew />
       <p class="on-phone small" data-note>Sends a link to this page.<br />Free and open source, built in Rust.</p>
     </div>
     <p class="tag working" data-tag="5-20" aria-hidden="true"><span><code>builder-1</code> working</span></p>
@@ -71,11 +73,10 @@ const app = {
       <h2 id="try-h">Try Assieme in your browser</h2>
       <div class="tabs" role="tablist" aria-labelledby="try-h">
         <button role="tab" id="tab-demo" aria-controls="view-demo" aria-selected="true">Live demo</button>
-        {s.clips.map((c) => <button role="tab" id={`tab-${c.id}`} aria-controls={`view-${c.id}`} aria-selected="false" tabindex="-1"><svg width="12" height="13" viewBox="0 0 12 13" aria-hidden="true"><path d="M2 1.8l8 4.7-8 4.7V1.8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>{c.tab}</button>)}
+        {s.clips.map((c) => <button role="tab" id={`tab-${c.id}`} aria-controls={`view-${c.id}`} aria-selected="false" tabindex="-1">{c.tab}</button>)}
       </div>
       <div class="views">
         <div role="tabpanel" id="view-demo" aria-labelledby="tab-demo">
-          <p class="caption">{s.demoText}</p>
           <div class="panel player">
             <img class="px violin" src={sprite('violin').src} width="80" height="104" alt="" loading="lazy" />
             <div class="window start" data-demo>
@@ -95,7 +96,6 @@ const app = {
         </div>
         {s.clips.map((c) => (
           <div role="tabpanel" id={`view-${c.id}`} aria-labelledby={`tab-${c.id}`} hidden>
-            <p class="caption">{c.text}</p>
             <div class="panel player">
               <img class="px violin" src={sprite('violin').src} width="80" height="104" alt="" loading="lazy" />
               <video class="window" width="1120" height="700" data-clip={c.id} data-still={still(c.id)} data-start={start(c.id)} muted loop playsinline preload="none" aria-label={c.text}></video>
@@ -119,7 +119,6 @@ const app = {
       <div class="views">
         {narrow.map((c, i) => (
           <div role="tabpanel" id={`view-n-${c.id}`} aria-labelledby={`tab-n-${c.id}`} hidden={i > 0}>
-            <p class="caption">{c.text}</p>
             <div class="panel player">
               <video class="window" width="350" height="480" data-clip={`phone-${c.id}`} data-still={still(`phone-${c.id}`)} data-start={start(`phone-${c.id}`)} poster={i ? undefined : still(`phone-${c.id}`)} muted loop playsinline preload="none" aria-label={c.text}></video>
               <div class="foot">
@@ -136,8 +135,7 @@ const app = {
     </section>
 
     <section class="task wrap" aria-labelledby="task-h">
-      <h2 id="task-h">From one task to merged work</h2>
-      <p class="lead">Several agents can work on parts of a task at the same time and check each other’s code. The team, its rules, the checks and the merge are built into one app. <span class="choose">Choose a step to see it in the app.</span></p>
+      <h2 id="task-h">One app, from task to merged work</h2>
       <img class="shot phone-only" src={picture('task-1-phone')} width="350" height="336" loading="lazy" alt={s.steps[0]!.alt} />
       <ol class="plain">{s.steps.map((x, i) => <li><i>{i + 1}</i><div><h3>{x.title}</h3><p class="body">{x.text}</p></div></li>)}</ol>
       <div class="choice" data-steps>
@@ -149,8 +147,7 @@ const app = {
     </section>
 
     <section class="watch wrap" aria-labelledby="watch-h">
-      <h2 id="watch-h">Assieme watches the team while it works</h2>
-      <p class="lead">For Claude Code and Codex agents, Assieme looks for stuck agents, full memory and needless messages. It acts on its own and shows you each fix.</p>
+      <h2 id="watch-h">Assieme watches the team and steps in</h2>
       <div class="day"><img src={picture('watch')} width="1248" height="374" loading="lazy" alt="A chart of five agents from 14:16 to now. Assieme helped three times: it asked builder-1 to try another way at 14:39, freed planner’s memory at 14:43 and held a message from tester at 14:47. All three are fixed." /></div>
       <Chart />
       <div class="halves">
@@ -161,7 +158,6 @@ const app = {
 
     <section class="check wrap" aria-labelledby="check-h">
       <h2 id="check-h">Check the work before you merge</h2>
-      <p class="lead">Assieme runs your tests, lists the problems the agents found and compares what an agent said with the steps it took.</p>
       <div class="found">
         <img class="px reader" src={sprite('reviewer').src} width="80" height="104" alt="" loading="lazy" />
         <picture>
@@ -170,58 +166,49 @@ const app = {
         </picture>
       </div>
       <div class="halves">
-        <div>
-          <div class="panel evidence">
-            <p>What <code>builder-3</code> did</p>
-            <ul>
-              <li class="odd"><span>Said “Lint is clean.”, but step 41 shows otherwise</span></li>
-              <li class="odd"><span>Said “The app still builds.”, but no step shows it</span></li>
-              <li class="odd"><span>Skip added in <code>checkout.test.ts</code></span></li>
-              <li class="ok"><span>Tests passed after its last edit, 42 of 42</span></li>
-            </ul>
-          </div>
-          <p class="fine"><span class="wide-line">Each</span><span class="phone-line">In the Mac app, each</span> line opens the step it refers to. The lines that begin with “Said” appear after you choose your Claude plan or a model on your Mac to read the agent’s last message. This card covers Claude Code and Codex agents that do not run in a container.</p>
+        <div class="panel evidence">
+          <p><a href={s.links.claims} aria-label="What builder-3 did: read how Assieme checks claims">What <code>builder-3</code> did</a></p>
+          <ul>
+            <li class="odd"><span>Said “Lint is clean.”, but step 41 shows otherwise</span></li>
+            <li class="odd"><span>Said “The app still builds.”, but no step shows it</span></li>
+            <li class="odd"><span>Skip added in <code>checkout.test.ts</code></span></li>
+            <li class="ok"><span>Tests passed after its last edit, 42 of 42</span></li>
+          </ul>
         </div>
         <Rows rows={s.merging} />
       </div>
     </section>
 
     <section class="also wrap" aria-labelledby="also-h">
-      <h2 id="also-h">Also built in</h2>
+      <h2 id="also-h">Run several teams side by side</h2>
       <div class="pair wide-only">
         <img class="shot" src={picture('window-bookshop')} width="612" height="510" loading="lazy" alt="The bookshop team’s window with its team menu open. The folder Work holds bookshop and payments-api, and the folder Open source holds 3 teams." />
         <img class="shot" src={picture('window-payments')} width="612" height="510" loading="lazy" alt="The window of a second team, payments-api, with four agents at work." />
       </div>
       <img class="menu phone-only" src={picture('menu-phone')} width="350" height="245" loading="lazy" alt="The team menu. The folder Work holds bookshop and payments-api, and the folder Open source holds 3 teams." />
       <dl class="extras">{s.builtIn.map((r) => <div><dt>{r.title}</dt><dd>{r.text}</dd></div>)}</dl>
-      <h3 class="five">Works with five coding agents</h3>
-      <p class="body">You can mix them in one team. Each agent that edits files works on its own branch.</p>
+      <h3 class="five">Mix five coding agents in one team</h3>
       <ul class="agents">
         {s.agents.map((a) => <li><img class="px" src={sprite(a.art).src} width="80" height="104" alt="" loading="lazy" style={`left:${a.left}px`} />{a.name}</li>)}
       </ul>
     </section>
 
     <section class="rust wrap" aria-labelledby="rust-h">
-      <div class="words">
-        <h2 id="rust-h">Built in Rust</h2>
-        <p class="lead">The terminals and the background service are written in Rust. That leaves more of your Mac’s memory for your agents.</p>
-      </div>
+      <h2 id="rust-h">Built in Rust</h2>
       <div class="figures">
         <img class="px cat" src={sprite('cat').src} width="64" height="50" alt="" loading="lazy" />
         <ul>{s.figures.map((f) => <li><b>{f.value}</b><span>{f.text}</span></li>)}</ul>
-        <p class="small">Measured on a Mac with an M5 chip.</p>
       </div>
     </section>
 
     <section class="questions wrap" aria-labelledby="questions-h">
       <h2 id="questions-h">Common questions</h2>
-      <div>{s.questions.map((x) => <article><h3>{x.q}</h3><p class="body" set:html={x.a} /></article>)}</div>
+      <div>{s.questions.map((x) => <details><summary><h3>{x.q}</h3></summary><p class="body" set:html={x.a} /></details>)}</div>
     </section>
 
     <section class="ending" aria-labelledby="ending-h">
       <div class="wrap words">
-        <h2 id="ending-h">Start with two agents</h2>
-        <p class="lead">A builder and a reviewer are enough for most changes. Describe the task, check the team and press Start.</p>
+        <h2 id="ending-h">Start with a builder and a reviewer</h2>
         <p class="body"><a class="link" href={s.links.firstTeam}>Read the guide to your first team</a></p>
         <div class="get"><Download /><p class="small" data-note>{s.needs[0]}<br class="wide-br" /> {s.needs[1]}</p></div>
       </div>

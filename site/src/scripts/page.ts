@@ -52,3 +52,19 @@ for (const key of document.querySelectorAll<HTMLButtonElement>('[data-send]')) {
     }
   };
 }
+
+// The Homebrew command. Where the browser refuses the clipboard, the command is selected instead.
+const copy = document.querySelector<HTMLButtonElement>('[data-copy]')!;
+const command = copy.parentElement!.querySelector('code')!, said = copy.parentElement!.querySelector('[role=status]')!;
+let copied = 0;
+copy.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(command.textContent!);
+  } catch {
+    return getSelection()!.selectAllChildren(command);
+  }
+  copy.classList.add('sent');
+  said.textContent = 'Copied';
+  clearTimeout(copied);
+  copied = window.setTimeout(() => { copy.classList.remove('sent'); said.textContent = ''; }, 2000);
+};

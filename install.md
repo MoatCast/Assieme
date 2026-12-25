@@ -73,29 +73,32 @@ If macOS asks whether to open an app from the internet, the person chooses Open.
 ## 5. Add the plugin
 
 With the plugin, the person can start teams, answer agents and merge their work from a session with you. It exists for
-Claude Code and for Codex. If you are another agent, skip this step. If the person did not ask for the plugin, ask them
-first.
+Claude Code and for Codex, and comes from [Assieme's GitHub repository](https://github.com/MoatCast/assieme/tree/main/plugin).
+If you are another agent, skip this step. If the person did not ask for the plugin, ask them first.
 
-Set `app` to `claude-code` if you are Claude Code, or to `codex` if you are Codex. Then run this as one script. It waits
-up to a minute for Assieme to start:
+If you are Claude Code:
 
 ```sh
-app=claude-code
-core=/Applications/Assieme.app/Contents/Resources/asm-bin/assieme-core
-for i in $(seq 30); do
-  echo '{}' | "$core" cli call assistants.status | grep -q '"apps"' && break
-  sleep 2
-done
-echo "{\"app\": \"$app\"}" | "$core" cli call assistants.install
+claude plugin list | grep assieme@assieme ||
+  claude plugin install assieme --marketplace MoatCast/assieme
 ```
 
-It worked if the reply shows `"installed":true` for your app and no `problem`. If it did not, tell the person what the
-reply says. They can also add the plugin in Assieme: **Settings › General › Use Assieme from other apps › Install**.
+If you are Codex:
+
+```sh
+grep -s 'assieme@assieme' "${CODEX_HOME:-$HOME/.codex}/config.toml" ||
+  { codex plugin marketplace add MoatCast/assieme && codex plugin add assieme@assieme; }
+```
+
+- It prints a line with `assieme@assieme` straight away: the plugin was already there. Leave it as it is.
+- It worked if the last line says `Successfully installed plugin` (Claude Code) or `Installed plugin root` (Codex).
+- The `claude` or `codex` command is missing, or the installation fails: tell the person what it printed. They can add the
+  plugin in Assieme instead: **Settings › General › Use Assieme from other apps › Install**.
 
 ## 6. Tell the person
 
 - Assieme is installed and open.
 - If you added the plugin: it works in a new session, where they can ask, for example, "What needs me?" They can remove
-  it in the same place in Settings.
+  it in Assieme, under **Settings › General › Use Assieme from other apps**.
 - Assieme finds the coding agents already on this Mac, with their own sign-ins and plans.
 - Next, they choose a project, describe the task and start the team. Leave that to them.

@@ -12,8 +12,8 @@ const text = html.replace(/<(script|style)[\s\S]*?<\/\1>/g, '').replace(/<[^>]+>
 
 test('sections in the order of the drawing', () => {
   assert.deepEqual([...html.matchAll(/<h2[^>]*>(.*?)<\/h2>/gs)].map((m) => m[1].replace(/<[^>]+>/g, '').trim()), [
-    'Try Assieme in your browser', 'See how Assieme helps a team', 'From one task to merged work', 'Assieme watches the team while it works',
-    'Check the work before you merge', 'Also built in', 'Built in Rust', 'Common questions', 'Start with two agents', 'The demo is finished']);
+    'Try Assieme in your browser', 'See how Assieme helps a team', 'One app, from task to merged work', 'Assieme watches the team and steps in',
+    'Check the work before you merge', 'Run several teams side by side', 'Built in Rust', 'Common questions', 'Start with a builder and a reviewer', 'The demo is finished']);
 });
 test('no private paths or loose words', () => {
   for (const word of ['/Users/', 'TODO']) assert.ok(!html.includes(word), word);
@@ -32,9 +32,15 @@ test('every file the page names is there', () => {
 test('every picture says what it shows or is marked as decoration', () => {
   for (const [img] of html.matchAll(/<img[^>]*>/g)) assert.match(img, / alt(=|\s|>)/, img);
 });
-test('figures: no memory figure until one is confirmed', () => {
-  assert.match(text, /40 MB/);
-  assert.doesNotMatch(text, /\d+ MB of memory/);
+test('figures: only the measured ones, and the memory names what it covers', () => {
+  const figures = /<div class="figures">(.*?)<\/ul>/s.exec(html)[1];
+  assert.deepEqual([...figures.matchAll(/<b>(.*?)<\/b>/g)].map((m) => m[1].replace('&lt;', '<')), ['<15 ms', '~28 MB', '40 MB']);
+  assert.match(text, /~28 MB of memory for the background service when idle/);
+});
+test('the Homebrew command is on the page, and answers stay closed until a click', () => {
+  assert.match(html, /<code>brew install --cask moatcast\/assieme\/assieme<\/code>/);
+  assert.equal([...html.matchAll(/<details>\s*<summary>\s*<h3>/g)].length, 6);
+  assert.doesNotMatch(html, /<details[^>]*\sopen/);
 });
 test('the demo waits for its click', () => {
   assert.doesNotMatch(html, /<iframe/);
@@ -47,10 +53,10 @@ const pages = Object.fromEntries(readdirSync(dist, { recursive: true })
   .filter((f) => f.endsWith('.html') && !f.startsWith('demo')).map((f) => [f, readFileSync(dist + f, 'utf8')]));
 const docs = sidebar.flatMap((g) => g.items);
 
-test('the 17 docs pages are built, listed in llms.txt and searchable', () => {
+test('the 18 docs pages are built, listed in llms.txt and searchable', () => {
   const list = readFileSync(`${dist}llms.txt`, 'utf8');
-  assert.equal(docs.length, 17);
-  assert.equal(Object.keys(pages).filter((f) => f.startsWith('docs/')).length, 17);
+  assert.equal(docs.length, 18);
+  assert.equal(Object.keys(pages).filter((f) => f.startsWith('docs/')).length, 18);
   for (const id of docs) {
     assert.match(pages[`${id}/index.html`], /<main[^>]*data-pagefind-body/, id);
     assert.ok(list.includes(`https://assieme.dev/${id}/): `), id);
@@ -127,7 +133,10 @@ test('the IndexNow key has its file', () => {
 test('AI agents: the install instructions are the repository’s, and their skill matches its digest', () => {
   const install = readFileSync(new URL('../../install.md', import.meta.url), 'utf8');
   assert.equal(readFileSync(`${dist}install.md`, 'utf8'), install);
-  assert.ok(readFileSync(`${dist}llms.txt`, 'utf8').includes('https://assieme.dev/install.md'));
+  const llms = readFileSync(`${dist}llms.txt`, 'utf8');
+  assert.ok(llms.includes('https://assieme.dev/install.md'));
+  for (const command of ['plugin install assieme --marketplace MoatCast/assieme', 'codex plugin marketplace add MoatCast/assieme', 'codex plugin add assieme@assieme'])
+    for (const text of [install, llms]) assert.ok(text.includes(command), command);
   const folder = `${dist}.well-known/agent-skills/`;
   const [entry] = JSON.parse(readFileSync(`${folder}index.json`, 'utf8')).skills;
   const skill = readFileSync(folder + entry.url, 'utf8');

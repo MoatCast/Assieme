@@ -7,7 +7,10 @@ export const links = {
   demo: `${base}demo/index.html?team=bookshop&demo`,
   firstTeam: `${base}docs/your-first-team/`,
   permissions: `${base}docs/permissions-and-privacy/`,
+  claims: `${base}docs/how-it-checks-claims/`,
 };
+
+export const brew = 'brew install --cask moatcast/assieme/assieme';
 
 export const title = 'Coding agents you don’t have to watch';
 export const intro =
@@ -27,15 +30,14 @@ export const features = [
 ];
 export const needs = ['You need a Mac with Apple silicon and a coding agent.', 'Agents use your own sign-ins and plans.'];
 
-// Both are Assieme 0.7.0: the size of its disk image, and the time measured on 25 December 2026. Its median was 3.9 ms back to
-// back, 5.5 ms with other work on the Mac and 12.7 ms on a quiet Mac. The memory of the background service has no confirmed
-// figure yet, so the page shows none.
+// All three are Assieme 0.7.0 on an M5 Mac, 25 December 2026. The slowest signal took 13.8 ms. The memory is the footprint macOS
+// reports with no team running, a few minutes after the start: 23 to 29 MB, with short rises to about 50 MB, so never "under 30 MB".
 export const figures = [
-  { value: '<15 ms', text: 'to receive a signal when an agent starts, stops or asks (median)' },
+  { value: '<15 ms', text: 'to receive a signal when an agent starts, stops or asks' },
+  { value: '~28 MB', text: 'of memory for the background service when idle' },
   { value: '40 MB', text: 'to download' },
 ];
 
-export const demoText = 'Five agents are working on a bookshop’s checkout. One has a question for you, and Assieme is helping another.';
 export const demoSteps = ['Answer a question', 'See Assieme help an agent', 'Merge the result'];
 export const clips = [
   { id: 'question', tab: 'A question', short: 'Question', text: 'builder-2 asks how discount codes should work. After an answer, it finishes the change.' },
@@ -51,7 +53,7 @@ export const steps = [
     alt: 'The New team page in Assieme: a planner, two builders, a tester and a reviewer, each with its coding agent and its permissions.',
   },
   {
-    title: 'The team works',
+    title: 'The team works in parallel',
     text: 'Each agent that edits has its own copy of the project on its own git branch. Built-in team rules keep messages short and limit test runs.',
     alt: 'Assieme with five agents at work. builder-2 is open, with its terminal.',
   },
@@ -69,23 +71,22 @@ export const steps = [
 
 // Rows of a short name and what it does
 export const watching = [
-  { title: 'No progress', text: 'After 10 minutes without a saved edit or a passing test, Assieme asks the agent to try another way.' },
-  { title: 'Still stuck', text: 'If there is still no progress 10 minutes later, Assieme asks you what to do. It pauses the agent if it is silent or repeats the same command. An agent that is still working keeps running.' },
-  { title: 'Full memory', text: 'An agent can hold only so much of its conversation. When an idle agent is over 75% full, Assieme has it summarise the conversation before its next task.' },
-  { title: 'Needless messages', text: 'When one agent keeps waking another that has no new work, Assieme holds its routine messages for up to 20 minutes.' },
-  { title: 'You decide', text: 'Stop a fix at any time, or set each kind of fix to ask you first or be off.' },
+  { title: 'No progress', text: 'After 10 minutes, Assieme asks the agent to try another way.' },
+  { title: 'Still stuck', text: 'After 10 more minutes, Assieme asks you what to do.' },
+  { title: 'Full memory', text: 'The agent summarises its conversation before the next task.' },
+  { title: 'Needless messages', text: 'Assieme holds routine messages that bring no new work.' },
+  { title: 'You decide', text: 'Set each kind of fix to run, ask you first or stay off.' },
 ];
 export const merging = [
-  { title: 'Your tests', text: 'Assieme runs them itself on the agent’s last commit, in a separate copy of the project.' },
-  { title: 'Findings', text: 'A finding is a problem an agent reports. Only another agent can confirm it, and you choose which ones become tasks.' },
-  { title: 'Your own edits', text: 'If your folder has uncommitted edits, Assieme lists them and commits them once you agree, then merges.' },
-  { title: 'Undo', text: 'One Undo reverses the merge and the commit of your own edits, for up to 24 hours. It ends sooner if the main branch has changed, the merge has been pushed or the agent has started again.' },
+  { title: 'Your tests', text: 'Assieme runs them on the agent’s last commit.' },
+  { title: 'Findings', text: 'One agent reports a problem, and another can confirm it.' },
+  { title: 'Your own edits', text: 'Assieme lists uncommitted edits and asks before it merges.' },
+  { title: 'Undo', text: 'One click reverses the merge, for up to 24 hours.' },
 ];
 export const builtIn = [
-  { title: 'Several teams side by side', text: 'Keep teams in folders, and open a team or an agent in its own window.' },
-  { title: 'Daily token limits', text: 'Set one for a team or an agent. At the limit, the agents pause until midnight, or until you allow more tokens.' },
-  { title: 'Back after a restart', text: 'After a restart of your Mac, one click returns Claude Code and Codex agents to their conversations.' },
-  { title: 'Control from Claude Code or Codex', text: 'Add Assieme to either one in Settings, then start a team, follow it and merge its work from a session. Starting agents and merging ask you first, unless Claude Code is in auto mode.' },
+  { title: 'Daily token limits', text: 'Agents pause at the limit until midnight, or until you allow more.' },
+  { title: 'Back after a restart', text: 'One click reopens Claude Code and Codex conversations.' },
+  { title: 'Control from a session', text: 'Start, follow and merge a team from Claude Code or Codex.' },
   { title: 'Other machines', text: 'Run agents on a Linux server or a second Mac over SSH.' },
 ];
 
