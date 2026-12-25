@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { sidebar } from '../src/data/docs.mjs';
 
 const dist = new URL('../dist/', import.meta.url).pathname;
 const html = readFileSync(`${dist}index.html`, 'utf8');
@@ -25,7 +26,6 @@ test('no tracking, and no request to another site', () => {
 test('every file the page names is there, under the base address', () => {
   const files = new Set([...(html + css).matchAll(/\/assieme\/([\w./@-]+\.\w+)/g)].map((m) => m[1]));
   assert.ok(files.size > 40);
-  files.delete('llms.txt'); // comes with the docs
   for (const f of files) assert.ok(existsSync(dist + f), f);
 });
 test('every picture says what it shows or is marked as decoration', () => {
@@ -39,4 +39,48 @@ test('the demo waits for its click', () => {
   assert.doesNotMatch(html, /<iframe/);
   assert.match(html, /data-address="\/assieme\/demo\/index\.html\?team=bookshop&(amp;|#38;)?demo"/);
   assert.ok(existsSync(`${dist}demo/index.html`));
+});
+
+// Every built page, the docs and 404.html included. The demo is the app's own build.
+const pages = Object.fromEntries(readdirSync(dist, { recursive: true })
+  .filter((f) => f.endsWith('.html') && !f.startsWith('demo')).map((f) => [f, readFileSync(dist + f, 'utf8')]));
+const docs = sidebar.flatMap((g) => g.items);
+
+test('the 16 docs pages are built, listed in llms.txt and searchable', () => {
+  const list = readFileSync(`${dist}llms.txt`, 'utf8');
+  assert.equal(docs.length, 16);
+  assert.equal(Object.keys(pages).filter((f) => f.startsWith('docs/')).length, 16);
+  for (const id of docs) {
+    assert.match(pages[`${id}/index.html`], /<main[^>]*data-pagefind-body/, id);
+    assert.ok(list.includes(`https://moatcast.github.io/assieme/${id}/): `), id);
+  }
+  assert.ok(existsSync(`${dist}pagefind/pagefind.js`));
+});
+test('every link inside the site, and every heading it names, is there', () => {
+  let links = 0;
+  for (const [file, page] of Object.entries(pages)) {
+    for (const [, href] of page.matchAll(/<a\b[^>]*?\shref="([^"]*)"/g)) {
+      const url = new URL(href.replaceAll('&#38;', '&').replaceAll('&amp;', '&'), `https://moatcast.github.io/assieme/${file.replace(/index\.html$/, '')}`);
+      if (url.host !== 'moatcast.github.io') continue;
+      links++;
+      assert.ok(url.pathname.startsWith('/assieme/'), `${file}: ${href}`);
+      const to = url.pathname.slice('/assieme/'.length), target = to === '' || to.endsWith('/') ? `${to}index.html` : to;
+      assert.ok(existsSync(dist + target), `${file}: ${href}`);
+      if (url.hash) assert.ok(pages[target].includes(` id="${decodeURIComponent(url.hash.slice(1))}"`), `${file}: ${href}`);
+    }
+  }
+  assert.ok(links > 500, `${links} links`);
+});
+test('docs: no private paths, no request to another site, no picture without words', () => {
+  for (const [file, page] of Object.entries(pages)) {
+    assert.doesNotMatch(page, /\/Users\/|href="\.[^"]*\.md[#"]/, file);
+    assert.doesNotMatch(page, /<(script|img|video|source|iframe)[^>]+(src|srcset)="https?:/, file);
+    assert.doesNotMatch(page, /<link[^>]+rel="(stylesheet|preload|preconnect)"[^>]+href="https?:/, file);
+    if (file.startsWith('docs/')) for (const [img] of page.split('sl-markdown-content')[1].matchAll(/<img[^>]*>/g)) assert.match(img, / alt="[^"]{20,}"/, file);
+  }
+});
+test('the landing page loads no part of the docs', () => {
+  const sheets = [...html.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="\/assieme\/([^"]+)"/g)].map((m) => readFileSync(dist + m[1], 'utf8'));
+  assert.ok(sheets.length);
+  assert.doesNotMatch(html + sheets.join(''), /starlight|--sl-/);
 });

@@ -2,3 +2,5 @@ node_modules/
 dist/
 .astro/
 public/demo/
+# The pages of the website are public, also where a local rule leaves out folders named docs
+!docs/

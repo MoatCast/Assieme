@@ -13,10 +13,11 @@ export const intro =
   'Assieme is a Mac app that runs Claude Code, Codex and other coding agents as a team. It helps agents that get stuck and tells you when one needs an answer.';
 export const needs = ['You need a Mac with Apple silicon and a coding agent.', 'Agents use your own sign-ins and plans.'];
 
-// The size is Assieme 0.7.0's disk image. The time was measured on 3 December 2026: measure it again on the release the site
-// launches with. The memory of the background service has no confirmed figure yet, so the page shows none.
+// Both are Assieme 0.7.0: the size of its disk image, and the time measured on 25 December 2026. Its median was 3.9 ms back to
+// back, 5.5 ms with other work on the Mac and 12.7 ms on a quiet Mac. The memory of the background service has no confirmed
+// figure yet, so the page shows none.
 export const figures = [
-  { value: '~5 ms', text: 'to receive a signal when an agent starts, stops or asks (median)' },
+  { value: '<15 ms', text: 'to receive a signal when an agent starts, stops or asks (median)' },
   { value: '40 MB', text: 'to download, with no separate add-ons to install' },
 ];
 

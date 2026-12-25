@@ -1,0 +1,37 @@
+/* The docs: Starlight in the app's colours and fonts, dark only like the landing page. Pages of the docs load this and
+   tokens.css, never site.css. */
+@media screen { :root {
+  --sl-color-white: var(--color-text); --sl-color-gray-1: var(--color-text); --sl-color-gray-2: var(--color-text-soft); --sl-color-gray-3: var(--color-text-mute);
+  --sl-color-gray-4: var(--color-control-edge); --sl-color-gray-5: var(--color-border); --sl-color-gray-6: var(--color-surface); --sl-color-black: var(--color-ground);
+  --sl-color-accent-low: var(--color-raised); --sl-color-accent: var(--color-control-edge); --sl-color-accent-high: var(--color-text); --sl-color-text-invert: var(--color-key-text);
+  --sl-color-bg-nav: var(--color-ground); --sl-color-bg-sidebar: var(--color-ground); --sl-color-bg-inline-code: var(--color-raised);
+  --sl-color-hairline: var(--color-border); --sl-color-hairline-light: var(--color-border); --sl-color-hairline-shade: var(--color-border); --sl-color-backdrop-overlay: var(--color-scrim);
+} }
+@media print { html, body { background: #fff; color: #000; } }
+:root {
+  --sl-font: var(--font-ui); --sl-font-mono: var(--font-code);
+  --sl-text-h1: 2.25rem; --sl-text-h2: 1.625rem; --sl-text-h3: 1.25rem; --sl-text-h4: 1.125rem; --sl-text-body: 1.0625rem; --sl-line-height: 1.65;
+}
+@media (min-width: 50em) { :root { --sl-text-h1: 2.75rem; --sl-text-h2: 1.875rem; --sl-text-h3: 1.375rem; } }
+
+html { font-size: 100%; }
+body { font-size: var(--sl-text-body); }
+:is(h1, h2, h3, h4) { font-weight: 500 !important; letter-spacing: -.02em; text-wrap: balance; }
+.site-title { gap: 12px; font-size: 1.375rem; color: var(--color-text); }
+.site-title img { image-rendering: pixelated; height: 32px; }
+.social-icons::after { display: none; } /* it divides the links from the theme choice, which is not there */
+.sl-markdown-content a { text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.sl-markdown-content img { border-radius: var(--radius-window); }
+.sl-markdown-content .play { display: flex; align-items: center; gap: 10px; min-height: 38px; margin: 12px 0 0; padding: 0 16px; border: 0; border-radius: var(--radius-key); background: var(--color-key-secondary); box-shadow: 0 3px 0 var(--color-key-secondary-edge); color: var(--color-text); font: 600 15px/20px var(--font-ui); cursor: pointer; }
+.play:hover { background: var(--color-key-secondary-hover); }
+.play:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--color-key-secondary-edge); }
+.play path { fill: none; stroke: currentColor; stroke-width: 1.8; }
+@media screen {
+  .expressive-code .frame pre { background: var(--color-terminal); border-radius: var(--radius-row); }
+  .expressive-code .frame pre :is(code, span) { color: var(--color-terminal-text); } /* one colour, as in the app's terminal */
+}
+.sl-skip-link { color: var(--color-key-text); }
+@media (max-width: 480px) { /* the four columns of the permissions table fit a phone */
+  .sl-markdown-content table { font-size: .9375rem; }
+  .sl-markdown-content :is(th, td):not(:last-child) { padding-inline-end: .75rem; }
+}

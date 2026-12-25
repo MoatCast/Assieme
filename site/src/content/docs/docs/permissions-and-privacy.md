@@ -1,0 +1,172 @@
+---
+title: Permissions, privacy and security
+description: What an agent may do on your Mac, how firmly each limit holds, and where your code and data go.
+---
+
+Agents run as you: their programs start with your user account and its access to files. Assieme limits them with
+permission levels, separate copies of the project and, if you choose it, a container. This page explains what each one
+stops, and what it does not.
+
+## Choose a level
+
+Each agent has a permission level. Set it on the team page: click the level in the agent's row, for example **Safe**.
+
+To change it after the team has started, open the agent's **•••** menu, choose **Agent details**, pick another level
+beside **Permissions**, and click **Save**. The change reaches the agent at its next task, not in the middle of its
+work. A reviewer or planner that has no branch of its own stays at Read only.
+
+| | **Safe** | **Read only** | **Trusted** |
+|---|---|---|---|
+| Read the project and run tests | Yes | Yes | Yes |
+| Edit files and commit on its own branch | Yes | No | Yes |
+| Run common install commands, such as `npm install` | No | No | Yes |
+| Run common download and network commands, such as `curl` | No | No | Yes |
+| Read passwords and keys | Blocked, except in Codex | Blocked, except in Codex | Blocked, except in Codex |
+| Push, tag or merge | No | No | No |
+
+Safe is the default for agents that edit. Read only is the default for reviewers and planners. Use Trusted only when the
+task needs new packages or the network.
+
+"Passwords and keys" means `~/.ssh`, `~/.aws`, `~/.config/gcloud`, `~/.azure`, `~/.gnupg`, `~/.netrc` and the macOS
+keychain. Other places are not protected, such as a `.env` file in the project, `~/.npmrc` or your GitHub command line
+sign-in.
+
+When you choose the project folder, Assieme leaves unsaved files that look private out of the agents' copies, such as
+`.env`, `*.pem` and `*.key` files. If the agents need one, click **Include it**, or **Show files** and select it when
+there are several. Each agent then gets a copy, and Assieme does not save the file in git. Leaving a file out does not
+lock it: an agent can still read the original in your project folder. A file that is already in git is in every copy.
+
+### Allow or block one command
+
+To block one more command, or to allow one that the agent would otherwise ask about, add a rule. A rule cannot allow a
+command that the level blocks, such as `npm install` or `curl` at Safe. For those, choose Trusted.
+
+To add a rule:
+
+1. On the team page, click the agent's permission level, for example **Safe**, and choose **Add a rule in your own
+   words…**. For an agent that has already started, open its **•••** menu, choose **Agent details**, click the level
+   beside **Permissions**, and choose **Your own rules…**. Click **Save** in the panel at the end.
+2. Under **Add a rule**, describe the rule in your own words, for example "Don't run the cloud launcher", and click
+   **Add**.
+3. Assieme asks your own Claude Code or Codex which command you mean, and shows the rule it becomes.
+4. If the rule is right, click **Add** again, then **Save**.
+
+A rule matches the program that runs, not text that mentions it. You cannot add a rule that allows `git push`, or one
+that allows a program such as `bash` that can run any other command.
+
+## How firmly a limit holds
+
+Assieme writes each level into the coding agent's own permission settings, and the coding agent applies it. The limits
+prevent mistakes. They are not a security boundary: an agent that sets out to avoid them can find another way, for
+example by calling the network from a script.
+
+The coding agents differ in these ways:
+
+- **Files outside the agent's copy.** Safe and Trusted do not lock an agent into its copy. Codex can write to any file
+  that you can. In Claude Code, the automatic mode decides. The other coding agents ask you.
+- **Commands that no rule names.** In Claude Code and Codex, the agent's automatic mode allows or refuses them. The
+  other coding agents ask you.
+- **Passwords and keys.** Claude Code blocks its file tools and the commands that name these folders. Gemini CLI,
+  OpenCode, Grok Build and Antigravity block their file tools and the `security` command. Codex blocks only the `security`
+  command, which reads the keychain.
+- **The network.** At Safe and Read only, Assieme blocks a list of common commands, not every connection. At these
+  levels it also blocks the tool that Gemini CLI, OpenCode, Grok Build and Antigravity use to open web pages. It does not
+  block the web tools of Claude Code or Codex, or any agent's web search.
+- **Read only.** In Claude Code and Codex, a macOS sandbox also refuses changes that a command tries to make to the
+  project's files. Codex can ask to run a command outside its sandbox, and its automatic reviewer decides. MCP servers
+  run outside the sandbox. In the other coding agents, only their own settings protect the files. Tests that must write
+  files inside the project can fail at this level.
+
+At Safe and Trusted, Codex runs outside its own sandbox, because the sandbox stops many builds. Its rules still apply.
+
+### Pushing
+
+Every agent in a team also gets a git setting that makes `git push` fail. It does not stop a deployment tool, the GitHub
+command line tool, or a remote that has its own push address in your git settings.
+
+### Controlling Assieme
+
+An agent in a team cannot control Assieme. Assieme refuses commands from an agent's terminal that would start or stop
+agents, answer a permission request, merge work or change settings, and you cannot add a rule that allows them. This
+prevents mistakes. A program that detaches from the agent's terminal is not recognised.
+
+## Run an agent in a container
+
+A container is the strongest limit Assieme offers. The agent sees its own copy of the project and none of your other
+files. Use one when an agent works with code or web pages you do not trust.
+
+1. Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) and open it.
+2. On the team page, open the agent's **More** and turn on **Run in a container**.
+3. The first time you use a coding agent in a container, click **Download and build** below the list of agents. This
+   downloads about 1.5 GB. Each coding agent has its own container.
+
+The agent signs in once for each project, inside the container. For Codex, Gemini CLI and OpenCode, you can turn on
+**Let it use my Codex sign-in** instead (the name matches the coding agent). The container then gets your sign-in file,
+read only.
+
+A container has costs:
+
+- It can still use the network. The agent's level is the only limit on that.
+- Assieme cannot read what the agent did, so it does not spot when it is stuck or check its claims.
+- Assieme does not run its tests or start a preview on your Mac, and you resolve merge conflicts yourself.
+- Antigravity cannot run in a container.
+
+## Where your code goes
+
+Assieme has no account, no telemetry and no server. Your code goes only to:
+
+- **The coding agents you run**, under the terms of your plan with each one.
+- **Your git remote**, when you push or open a pull request.
+- **A machine you connect over SSH**, when agents run there.
+- **An assistant you connect**, such as a Claude Code session. It can read your agents' terminals when you ask it to.
+- **A computer you pair** to check what agents say. It gets the closing message of an agent. Without Tailscale, the
+  connection is not encrypted.
+
+Assieme also uses your own Claude Code or Codex for small jobs, such as suggesting answers to a question, turning your
+words into a rule, changing a team or improving an agent's instructions. That text goes to Anthropic or OpenAI, as in
+any session you start yourself.
+
+The [closing message check](./how-it-checks-claims.md#choose-who-reads-the-message) is off until you choose a model.
+Choose it, or turn it off, in **Settings › Privacy** under **Check what agents say**. The model can run on your Mac, on
+another computer of yours, or be your Claude plan. For another computer, click **Pair a computer…** first. Assieme keeps
+that computer's address and key on your Mac.
+
+Assieme contacts GitHub to look for updates.
+
+## What Assieme keeps on your Mac
+
+Assieme reads the logs that the coding agents already save on your Mac. **Settings › Privacy** lists the main items that
+Assieme itself keeps:
+
+- **Activity**, for 30 days: which agent did what, why, and the answers you gave. To delete it now, click **Clear
+  activity…**.
+- **Messages that wait** for an agent, until they are delivered.
+- **The latest report** of an agent that is blocked, until it continues.
+
+The page also lists **Agent logs**. Assieme keeps them in `~/.local/state/assieme` and uses them to spot stuck agents.
+They can hold commands, parts of their output, error messages and the closing messages of Claude Code and Codex agents.
+They stay on your Mac, up to 100 MB, and the oldest are removed first. **Clear activity…** does not delete them. To
+delete them, click **Delete logs…** beside **Agent logs**, then **Delete logs**. You cannot undo this. The logs that
+Claude Code and Codex save themselves stay.
+
+Commands can contain passwords, so in most places Assieme's window shows only the names of programs and files. Two
+places show the whole command: a permission request, so that you can judge it, and a step you open in Review. To see
+whole commands everywhere, turn on **Show commands in full** in **Settings › Privacy**. The agent's terminal always
+shows them.
+
+Assieme checks whether a coding agent is signed in, but does not read or store its password or token.
+
+## Reduce the risk
+
+- Keep Safe or Read only unless the task needs more.
+- Read a command before you allow it.
+- Read a change before you merge it, above all one that edits build scripts or dependencies.
+- Treat what an agent says as you would treat a web page. It may repeat instructions from a file or page it read.
+- For code you do not trust, use a container.
+
+To report a security problem, use [GitHub's private form](https://github.com/MoatCast/assieme/security/advisories/new),
+not a public issue.
+
+## Next step
+
+[Choose a team and coding agents](./choose-a-team.md): what Assieme can do with each coding agent.
