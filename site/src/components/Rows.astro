@@ -1,0 +1,5 @@
+---
+// A short name and what it does, one under the other.
+interface Props { rows: { title: string; text: string }[] }
+---
+<dl class="rows">{Astro.props.rows.map((r) => <div><dt>{r.title}</dt><dd>{r.text}</dd></div>)}</dl>

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Assieme, live demo</title>
+    <style>
+      .lights { position: fixed; left: 18px; top: 20px; display: flex; gap: 8px; z-index: 9998; }
+      .lights i { width: 12px; height: 12px; border-radius: 50%; background: #4E4136; }
+      [data-ended] .notice { display: none; } /* the ending panel covers it */
+
+      /* guide.ts. The yellow is the website's --guide and no colour of the app */
+      .guide { position: fixed; inset: 0; z-index: 9999; pointer-events: none; } .guide [hidden], .guide[hidden] { display: none; }
+      .guide-dim { position: absolute; inset: 0; background: #0C090780; }
+      [data-dim] { opacity: .4; }
+      .guide-ring { position: absolute; border-radius: 12px; box-shadow: 0 0 0 3px #F5CF4E; }
+      .guide-line { position: absolute; border: solid #F5CF4E; border-width: 0 4px 4px 0; }
+      .guide-label { box-sizing: border-box; position: absolute; padding: 18px 22px 20px; border-radius: 12px; background: #F5CF4E; color: #17130F; font: 400 18px/25px var(--font-ui); pointer-events: auto; }
+      .guide-label b { display: block; margin-bottom: 4px; font: 700 22px/28px var(--font-ui); letter-spacing: -.01em; } .guide-label p { margin: 0; }
+      .guide-label code { font: inherit; font-family: var(--font-code); letter-spacing: 0; }
+      .guide-label button { height: 42px; margin-top: 12px; padding: 0 20px; border: 0; border-radius: 8px; background: #17130F; color: #F1E7D6; font: 600 18px/24px var(--font-ui); cursor: pointer; }
+      .guide-label button:focus-visible { outline: 3px solid #17130F; outline-offset: 3px; }
+      .guide-label i { position: absolute; width: 28px; height: 14px; background: inherit; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+      .guide-label[data-side='right'] i { width: 14px; height: 28px; clip-path: polygon(0 50%, 100% 0, 100% 100%); } .guide-label[data-side='above'] i { display: none; }
+      /* the ring marks the target; the app's own focus line shows from the first key on */
+      body:not([data-keys]) .guide-label button:focus-visible, body:not([data-keys]) #root :focus-visible { outline: 0 !important; }
+      body:not([data-keys]) #root .list-row.agent:focus-visible { box-shadow: none !important; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

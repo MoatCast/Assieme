@@ -1,0 +1,31 @@
+---
+import '../../../app/src/tokens.css';
+import '../styles/site.css';
+import sans from '../../../app/src/assets/fonts/instrument-sans-latin-wght-normal.woff2?url';
+import { base } from '../data/site';
+interface Props { title: string; description: string }
+const { title, description } = Astro.props;
+const address = new URL(Astro.url.pathname, Astro.site).href;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#17130F" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={address} />
+    <link rel="canonical" href={address} />
+    <link rel="icon" href={`${base}favicon.png`} type="image/png" />
+    <link rel="alternate" type="text/plain" href={`${base}llms.txt`} title="Plain-text version" />
+    <link rel="preload" href={sans} as="font" type="font/woff2" crossorigin />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <slot />
+  </body>
+</html>
