@@ -21,10 +21,14 @@ body { font-size: var(--sl-text-body); }
 .site-title img { image-rendering: pixelated; height: 32px; }
 .social-icons::after { display: none; } /* it divides the links from the theme choice, which is not there */
 .sl-markdown-content a { text-decoration-thickness: 1px; text-underline-offset: 4px; }
-.sl-markdown-content img { border-radius: var(--radius-window); }
+.sl-markdown-content img { border-radius: var(--radius-window); box-shadow: 0 0 0 1px var(--color-border-strong); }
+.sl-markdown-content img[src*='/needs-you'] { max-width: min(100%, 462px); } .sl-markdown-content img[src*='/merge'] { max-width: min(100%, 474px); } /* half their pixels, the app's own size */
+.sidebar-content [aria-current='page'], .sidebar-content [aria-current='page']:hover { background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-control-edge); color: var(--color-text); }
 .sl-markdown-content .play { display: flex; align-items: center; gap: 10px; min-height: 38px; margin: 12px 0 0; padding: 0 16px; border: 0; border-radius: var(--radius-key); background: var(--color-key-secondary); box-shadow: 0 3px 0 var(--color-key-secondary-edge); color: var(--color-text); font: 600 15px/20px var(--font-ui); cursor: pointer; }
 .play:hover { background: var(--color-key-secondary-hover); }
 .play:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--color-key-secondary-edge); }
+.full { display: block; width: fit-content; margin-top: 12px; }
+@media (min-width: 768px) { .full { display: none; } }
 .play path { fill: none; stroke: currentColor; stroke-width: 1.8; }
 @media screen {
   .expressive-code .frame pre { background: var(--color-terminal); border-radius: var(--radius-row); }
