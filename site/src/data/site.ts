@@ -6,7 +6,6 @@ export const links = {
   docs: `${base}docs/`,
   demo: `${base}demo/index.html?team=bookshop&demo`,
   permissions: `${base}docs/permissions-and-privacy/`,
-  measured: `${base}docs/how-we-measured/`,
 };
 
 export const title = 'Coding agents you don’t have to watch';

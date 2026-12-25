@@ -185,7 +185,7 @@ dt { font-weight: 500; } dd { color: var(--color-text-soft); }
 .figures li { display: grid; grid-template-columns: 190px 1fr; align-items: baseline; padding: 24px 0; border-top: 1px solid var(--color-border); color: var(--color-text-soft); }
 .figures li:last-child { border-bottom: 1px solid var(--color-border); }
 .figures b { font: 500 34px/40px var(--font-ui); letter-spacing: -.02em; color: var(--color-text); }
-.figures .small { padding-top: 18px; } .figures .small a { margin-left: 2px; }
+.figures .small { padding-top: 18px; }
 
 /* Questions, ending, footer */
 .questions code { color: inherit; } .questions .link { white-space: nowrap; }
@@ -322,7 +322,7 @@ html:has(.demo[open]) { overflow: hidden; }
   .agents li { width: 122px; font: 500 18px/24px var(--font-ui); } .agents li:nth-child(3) { width: 104px; } .agents img { margin-bottom: 10px; }
   .figures li { grid-template-columns: 1fr; gap: 2px; padding: 16px 0; line-height: 26px; }
   .cat { right: 24px; }
-  .figures .small { padding-top: 14px; } .figures .small a { margin: 0; display: block; width: fit-content; line-height: 44px; }
+  .figures .small { padding-top: 14px; }
   .questions > div { grid-template-columns: 1fr; gap: 28px; margin-top: 28px; } .questions h3 { margin-bottom: 6px; }
   .ending .get { flex-direction: column; align-items: flex-start; gap: 20px; padding-bottom: 0; } .ending .get .small { line-height: 23px; }
   footer { flex-direction: column-reverse; gap: 8px; padding-block: 20px 32px; } footer a { display: inline-block; line-height: 44px; }
