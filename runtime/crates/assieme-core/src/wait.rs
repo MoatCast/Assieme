@@ -25,7 +25,7 @@ pub struct WaitResult {
     pub terminal: String,
     /// False on timeout: a check-in, the terminal is still running.
     pub ended: bool,
-    /// status, exit (including program loss in a kept terminal), output, timeout,
+    /// status, exit, output, timeout,
     /// or not_started (after a send: it did not start working; a plain wait
     /// still follows that send's turn); with
     /// `children`: children; message (someone messaged the waiter, any
@@ -55,10 +55,25 @@ fn stuck(word: Option<&str>) -> bool {
     matches!(word, Some("blocked" | "error"))
 }
 
+const ESC: u8 = 0x1b;
+
 /// The text of a chunk of output after what the last one `held`: a character
-/// cut at the chunk's end waits there for the rest instead of becoming U+FFFD.
+/// or an escape sequence cut at the chunk's end waits there for the rest
+/// instead of becoming U+FFFD or text.
 fn text_of(held: &mut Vec<u8>, bytes: &[u8]) -> String {
     held.extend_from_slice(bytes);
+    if let Some(at) = open_escape(held) {
+        let mut rest = held.split_off(at);
+        let text = strip(held);
+        // Its start and a last ESC tell how it goes on: the rest of it, an image say, can be long.
+        if rest.len() > 2 {
+            let last = rest.pop().filter(|b| *b == ESC);
+            rest.truncate(2);
+            rest.extend(last);
+        }
+        *held = rest;
+        return text;
+    }
     // Only a start that more bytes could still make valid; anything else is U+FFFD now.
     let open =
         |at: usize| std::str::from_utf8(&held[at..]).is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none());
@@ -69,35 +84,55 @@ fn text_of(held: &mut Vec<u8>, bytes: &[u8]) -> String {
     text
 }
 
-/// Output without escape sequences, for matching what a person would read.
-fn strip(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes);
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '\x1b' {
-            if !c.is_control() || c == '\n' {
-                out.push(c);
-            }
-            continue;
-        }
-        match chars.next() {
-            Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
-            Some(']') | Some('P') | Some('_') => {
-                while let Some(c) = chars.next() {
-                    if c == '\x07' {
-                        break;
-                    }
-                    if c == '\x1b' && chars.peek() == Some(&'\\') {
-                        chars.next();
-                        break;
-                    }
-                }
-            }
-            _ => {}
+/// Where an escape sequence starts that these bytes don't end.
+fn open_escape(bytes: &[u8]) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        at += bytes[at..].iter().position(|b| *b == ESC)?;
+        match escape(&bytes[at..]) {
+            Some(len) => at += len,
+            None => return Some(at),
         }
     }
-    out
+}
+
+/// How long the escape sequence these bytes start with is; None: it goes on after them. Another ESC ends it early.
+fn escape(bytes: &[u8]) -> Option<usize> {
+    let find = |from: usize, ends: fn(u8) -> bool| Some(from + bytes[from..].iter().position(|b| ends(*b))?);
+    match bytes.get(1)? {
+        b'[' => {
+            let at = find(2, |b| b == ESC || (0x40..=0x7e).contains(&b))?;
+            Some(at + usize::from(bytes[at] != ESC))
+        }
+        b']' | b'P' | b'_' => {
+            let at = find(2, |b| matches!(b, 0x07 | 0x18 | 0x1a | ESC))?;
+            match (bytes[at], bytes.get(at + 1)) {
+                (ESC, None) => None,
+                (ESC, Some(b'\\')) => Some(at + 2),
+                (ESC, _) => Some(at),
+                _ => Some(at + 1),
+            }
+        }
+        _ => {
+            let at = find(1, |b| !(0x20..=0x2f).contains(&b))?;
+            Some(at + usize::from((0x30..=0x7e).contains(&bytes[at])))
+        }
+    }
+}
+
+/// Output without escape sequences, for matching what a person would read.
+fn strip(bytes: &[u8]) -> String {
+    let mut text = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == ESC {
+            at += escape(&bytes[at..]).unwrap_or(bytes.len());
+        } else {
+            text.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8_lossy(&text).chars().filter(|c| !c.is_control() || *c == '\n').collect()
 }
 
 /// A wait's subscription and output watch, gone with it however it returns.
@@ -159,7 +194,7 @@ impl Core {
         let _registered = Registered { core: self, id, events: tx, output: out_tx };
         let result =
             |ended: bool, reason: &str, word: Option<Option<String>>| self.wait_result(id, ended, reason, word);
-        let Some(start) = start.filter(|t| t.is_live() && !t.program_lost()) else {
+        let Some(start) = start.filter(|t| t.is_live()) else {
             return result(true, "exit", None);
         };
         if spec.after_turn.is_some_and(|k| start.turn > k) {
@@ -195,14 +230,14 @@ impl Core {
                             let new = event["data"]["status"]["state"].as_str().map(String::from);
                             let stop = if spec.output.is_some() { stuck(new.as_deref()) } else { ends(prev.as_deref(), new.as_deref()) };
                             // A finish clears the status just before it says how the program
-                            // ended: that is an exit, and its finished or lost event follows.
-                            let gone = || !self.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live() && !t.program_lost());
+                            // ended: that is an exit, and its finished event follows.
+                            let gone = || !self.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live());
                             if stop && !(new.is_none() && gone()) {
                                 return result(true, "status", Some(new));
                             }
                             prev = new;
                         }
-                        Some("finished") | Some("lost") | Some("removed") => {
+                        Some("finished") | Some("removed") => {
                             // With --rm the record may already be gone: the event says how it ended.
                             let mut r = result(true, "exit", Some(None));
                             let data = &event["data"];
@@ -250,6 +285,32 @@ mod tests {
     #[test]
     fn output_is_matched_without_escape_sequences() {
         assert_eq!(strip(b"\x1b[31mRE\x1b[0mADY\x1b]2;t\x07!\r\n"), "READY!\n");
+        assert_eq!(strip(b"\x1b(BREADY\x1b)0!\x1b7"), "READY!", "a character set takes one more byte");
+        assert_eq!(
+            strip(b"\x1b]2;never closed\x1b[1mREADY\x1b\n"),
+            "READY\n",
+            "the next sequence ends it, as on screen"
+        );
+    }
+
+    #[test]
+    fn an_escape_sequence_cut_between_chunks_is_no_text() {
+        let out = "\x1b[38;5;12mRE\x1b[0m\x1b(BADY\x1b]2;a titlé\x1b\\ \x1bPq#0\x1b\\é\x1b]0;t\x07!\n".as_bytes();
+        for cut in 0..=out.len() {
+            let mut held = Vec::new();
+            let text = text_of(&mut held, &out[..cut]) + &text_of(&mut held, &out[cut..]);
+            assert_eq!(text, "READY é!\n", "cut at byte {cut}");
+            assert!(held.is_empty());
+        }
+        let mut held = Vec::new();
+        let mut most = 0;
+        let mut text = String::new();
+        for b in out {
+            text += &text_of(&mut held, &[*b]);
+            most = most.max(held.len());
+        }
+        assert_eq!(text, "READY é!\n", "one byte at a time");
+        assert!(most <= 3, "a long sequence is not kept: {most} bytes");
     }
 
     #[test]

@@ -6,7 +6,7 @@ import {
 import "react-diff-view/style/index.css";
 import { type ReviewData, type ReviewNote, type ReviewerStep, type ReviewView } from "./bridge";
 import { plural } from "./format";
-import { StatusMark, TextAction } from "./ui";
+import { Breadcrumb, StatusMark, TextAction } from "./ui";
 import "./Review.css";
 
 /** The diff viewer of Review: one agent's change file by file, a check's view, and a step opened from the evidence note. */
@@ -21,7 +21,7 @@ function NoteCard({ note, role, away, busy, onAct }: {
   // Paper "Review: a note for a line no longer in the diff": the mark, "commented on", and Hide in place of Ignore.
   if (away)
     return (
-      <div className="note away">
+      <div className="line-note away">
         <div className="note-head"><StatusMark state="note" /><span><code>{note.author}</code> commented on {away === "file" && <><code>{note.file}</code>, </>}line {note.line}, which this change {away === "file" ? "doesn’t touch" : "no longer includes"}:</span></div>
         <div className="note-text">{note.text}</div>
         <div className="note-actions">
@@ -31,7 +31,7 @@ function NoteCard({ note, role, away, busy, onAct }: {
       </div>
     );
   return (
-    <div className="note">
+    <div className="line-note">
       <div className="note-head"><span><code>{note.author}</code> on line {note.line}</span></div>
       <div className="note-text">{note.text}</div>
       <div className="note-actions">
@@ -93,7 +93,7 @@ export function ViewPane({ view, onBack }: { view: ReviewView; onBack: () => voi
   }, [view.diff]);
   return (
     <>
-      <div className="view-head"><strong>{view.title}</strong><span className="grow" /><TextAction size="sm" onClick={onBack}>Back to the changes</TextAction></div>
+      <div className="step-head"><Breadcrumb label="Changes" onClick={onBack} /><span className="crumb-sep">/</span><strong>{view.title}</strong></div>
       {view.files.length > 0 && <p className="view-files">{view.files.join(", ")}</p>}
       <div className="diff-area">
         {files.length === 0 ? <p className="diff-message">This change has no lines to show.</p> : files.map((f) => (
@@ -107,20 +107,22 @@ export function ViewPane({ view, onBack }: { view: ReviewView; onBack: () => voi
   );
 }
 
-/** A step a note's citation opened: its number and time, what it did, and the end of its output. */
-export type OpenStep = ReviewerStep & { n: number; when: string | null };
+/** What a row of the evidence note opened: a step, with its number and time, what it did and the end of its output, or
+ *  the message of the agent `by` names. */
+export type OpenStep = ReviewerStep & { n: number; when: string | null; by?: string };
 const RAN = ["Bash", "exec_command"];
 const EDITED = ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"];
 
 /** Paper "Main window: a step opened from the evidence note (row D, 8 Dec)", in place of the diff. */
-export function StepPane({ step, onBack }: { step: OpenStep; onBack: () => void }) {
-  const back = useRef(onBack);
-  back.current = onBack;
+/** `end`: at the end of its head, "This warning is wrong". */
+export function StepPane({ step, onBack, back = "Changes", end }: { step: OpenStep; onBack: () => void; back?: "Changes" | "Findings"; end?: ReactNode }) {
+  const leave = useRef(onBack);
+  leave.current = onBack;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // a sheet or menu open over the review owns Esc
       if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[aria-modal="true"], [role="menu"]')) return;
-      back.current();
+      leave.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -130,13 +132,15 @@ export function StepPane({ step, onBack }: { step: OpenStep; onBack: () => void 
   return (
     <>
       <div className="step-head">
-        <button type="button" className="step-back" onClick={onBack}>‹ Changes</button>
+        <Breadcrumb label={back} onClick={onBack} />
         <span className="crumb-sep">/</span>
-        <strong>Step {step.n}</strong>
+        <strong>{step.by ? <><code>{step.by}</code>’s message</> : `Step ${step.n}`}</strong>
         {(step.at ?? step.when) && <span className="step-at">{step.at ?? step.when}</span>}
+        <span className="grow" />
+        {end}
       </div>
       <div className="step-area">
-        {title === null ? <p className="step-missing">Assieme could not find this step</p> : (
+        {title === null ? <p className="step-missing">Assieme could not find this {step.by ? "message" : "step"}</p> : step.by ? <p className="step-message">{step.output}</p> : (
           <>
             <div className="step-title">
               <h2>{title}</h2>
@@ -145,7 +149,7 @@ export function StepPane({ step, onBack }: { step: OpenStep; onBack: () => void 
             {step.output && <pre className="step-output">{step.output}</pre>}
           </>
         )}
-        <p className="step-foot">The step as the agent's session recorded it: the last 4,000 characters of its output, with keys hidden. Esc or ‹ Changes goes back to the diff.</p>
+        <p className="step-foot">{step.by ? "The message as the agent’s session recorded it, with keys hidden." : "The step as the agent’s session recorded it: the last 4,000 characters of its output, with keys hidden."} {back === "Changes" ? "Esc or ‹ Changes goes back to the diff." : "Esc or ‹ Findings goes back to the finding."}</p>
       </div>
     </>
   );

@@ -3,7 +3,7 @@
 //! notification, no retry of a failed start. An agent removed from its team meanwhile never starts.
 use super::*;
 
-const FILE: &str = "waiting.json";
+pub(super) const FILE: &str = "waiting.json";
 
 /// `[{role, for}]` of the team in `folder`; `for` is `{kind: "signin", agent}` or `{kind: "docker"}`.
 pub fn waiting(folder: &Path) -> Vec<Value> {
@@ -52,7 +52,7 @@ impl Starter {
         let mut out = vec![];
         let Ok(dirs) = std::fs::read_dir(&self.teams) else { return out };
         for folder in dirs.flatten().map(|d| d.path()).filter(|f| f.join(FILE).is_file()) {
-            let Ok(tm) = preset::load(&folder, false) else { continue };
+            let Ok(tm) = preset::load(&folder, true) else { continue };
             let live = self
                 .rt
                 .list(&BTreeMap::from([(team::TEAM.to_string(), tm.name.clone())]), false)
@@ -71,9 +71,9 @@ impl Starter {
                     continue;
                 }
                 // started once: a start that fails shows on its row, like any other, and is not tried again
-                let got = worktree::ensure(&tm, r)
-                    .map_err(|e| BrainError::new(e.to_string()))
-                    .and_then(|_| team::start(&tm, None, &self.rt, &|_| true, Some(role)));
+                let got = worktree::ensure(&tm, r).map_err(|e| BrainError::new(e.to_string())).and_then(|_| {
+                    team::start(&tm, bring_back::goal(&tm, r).as_deref(), &self.rt, &|_| true, Some(role))
+                });
                 let ok = got.as_ref().is_ok_and(|s| s.iter().any(|s| !matches!(s.state.as_str(), "exited" | "failed")));
                 crate::live::record(crate::live::Record {
                     action: "start_waiting",

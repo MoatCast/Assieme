@@ -1,27 +1,31 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { activityUndo, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, teamBringBack, teamLeaveStopped, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type CutOffTeam, type MergeResult, type FolderEntry, type Snapshot, type TeamDraft, type TeamListing } from "./bridge";
+import { activityUndo, agentStartFresh, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, recentTeams, teamBringBack, teamLeaveStopped, teamStartAgain, teamSwitchBack, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type Clash, type CutOffTeam, type MergeResult, type FolderEntry, type RecentTeam, type ReviewWaiting, type Snapshot, type Stays, type TaskDraft, type TeamDraft, type TeamListing, type UndoEdits } from "./bridge";
 import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, trimName, type Ref, type Row, type TeamRow } from "./folders";
 import { useMenuReorder } from "./useMenuReorder";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
+import { leaveDetails } from "./AgentDetail";
 import ConnectMachine from "./ConnectMachine";
-import { Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote, Notice, StatusMark, TextAction } from "./ui";
+import { Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote, Notice, StatusMark, TextAction, withCode } from "./ui";
 import { UpdateNotice, UpdatedNotice } from "./UpdateNotice";
+import { reason } from "./CutOff";
+import { onLateRefusal, UndoClashSheet, undoneText } from "./useMerge";
 import { useUpdateState } from "./updates";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
-import { NewTask } from "./Board";
+import NewTask, { type Draft } from "./NewTask";
 import FirstRun from "./FirstRun";
+import { refreshFindings } from "./Findings";
 import NewTeam from "./NewTeam";
 import Settings from "./Settings";
 import StopTeamSheet, { assiemeTeams, StopAllSheet } from "./StopTeamSheet";
 import TeamBrief from "./TeamBrief";
 import Window from "./Window";
 import { tickStep } from "./GettingStarted";
-import type { OpenLink } from "./useWindowSelection";
+import type { OpenLink, Undone } from "./useWindowSelection";
 import "./Shell.css";
-import { agentsCount, clock, errorText, plural } from "./format";
+import { agentsCount, andList, clock, errorText, plural } from "./format";
 import { usePoll } from "./usePoll";
 import { startOf } from "./start";
 
@@ -56,15 +60,12 @@ export function untilText(iso: string, now = new Date()) {
   return `${day}, ${clock(t)}`;
 }
 
-/** What the top bar's one notice slot shows, first that applies: another team needs you, a team stopped, an update is
- *  ready, Assieme was updated (plan, Review focus 4). */
-export type Slot = { kind: "needs"; teams: { name: string; needs: number }[] } | { kind: "stopped"; cut: CutOffTeam }
-  | { kind: "ready" } | { kind: "updated" } | null;
-export function slotOf(needing: { name: string; needs: number }[], stopped: CutOffTeam[], ready: boolean, updated: boolean): Slot {
-  if (needing.length) return { kind: "needs", teams: needing };
-  if (stopped.length) return { kind: "stopped", cut: stopped[0] };
-  if (ready) return { kind: "ready" };
-  if (updated) return { kind: "updated" };
+/** The news in the team switcher (Paper TopBar), first that applies: another team needs you, a scheduled run didn't
+ *  start (the newest), a team stopped. Its menu says the rest. */
+export function slotOf(needing: string[], failed: { name: string }[], stopped: CutOffTeam[]): { kind: "needs" | "failed" | "stopped"; text: string } | null {
+  if (needing.length) return { kind: "needs", text: needing.length === 1 ? `${needing[0]} needs you` : `${needing.length} teams need you` };
+  if (failed.length) return { kind: "failed", text: `${failed[0].name} didn’t start` };
+  if (stopped.length) return { kind: "stopped", text: `${stopped[0].team} stopped` };
   return null;
 }
 
@@ -77,18 +78,19 @@ const needsYou = (n: number) => (n > 0 ? `${n} need${n === 1 ? "s" : ""} you` : 
 /** The This Mac menu's teams, grouped by machine (this Mac first), each with what its agents are doing. */
 /** Each team as the service lists it: how many need the person, by its own rule (asking, stuck, paused by a fix or at a
  *  limit), and who asks a question. A team it doesn't list falls back to the terminals that show a prompt. */
-export type Listed = Record<string, Pick<TeamListing, "need" | "asking">>;
+export type Listed = Record<string, Pick<TeamListing, "need" | "asking"> & Partial<Pick<TeamListing, "agents" | "to_review">>>;
 
 export function teamsByMachine(snap: Snapshot | null, names: string[], listed: Listed = {}) {
   const rows = (snap?.teams ?? []).filter((t) => t.state === "live");
-  const groups = new Map<string, { reachable: boolean; teams: { name: string; agents: number; needs: number; found: boolean }[] }>();
+  const groups = new Map<string, { reachable: boolean; teams: TeamRow[] }>();
   for (const name of names) {
     const mine = rows.filter((t) => t.team === name);
     const machine = mine[0]?.machine ?? HERE;
     const g = groups.get(machine) ?? { reachable: true, teams: [] };
     if (mine.some((t) => t.reachable === false)) g.reachable = false;
-    g.teams.push({ name, agents: mine.length, needs: listed[name]?.need ?? mine.filter((t) => t.status === "blocked").length,
-      found: !mine.length && !!snap?.found_teams?.includes(name) });
+    const found = !mine.length && !!snap?.found_teams?.includes(name);
+    g.teams.push({ name, agents: found ? listed[name]?.agents ?? 0 : mine.length, needs: listed[name]?.need ?? mine.filter((t) => t.status === "blocked").length,
+      review: listed[name]?.to_review ?? 0, found });
     groups.set(machine, g);
   }
   return [...groups].sort(([a], [b]) => (a === HERE ? -1 : b === HERE ? 1 : a.localeCompare(b)));
@@ -113,21 +115,31 @@ export default function Shell() {
   const [creating, setCreating] = useState(false);
   const [adding, setAdding] = useState(false);
   const [briefing, setBriefing] = useState(false);
-  const [tasking, setTasking] = useState(false);
+  // The New task panel: the findings it is filled in from, none for an empty one, null while it is closed. `picked`: the agent
+  // just added for them; `away`: Add agent is open for them, and they come back after it.
+  const [cards, setCards] = useState<{ drafts: TaskDraft[] | Draft[]; picked?: string; away?: boolean } | null>(null);
+  const tasking = cards && !cards.away ? cards : null;
   const [boardKey, setBoardKey] = useState(0);
   const [paletteKey, setPaletteKey] = useState(0);
   const [settings, setSettings] = useState(false);
-  const [settingsAt, setSettingsAt] = useState<string | undefined>();
-  const openDailyLimit = () => { setSettingsAt("general"); setSettings(true); };
+  const [settingsAt, setSettingsAt] = useState<{ section?: string; asked: number }>({ asked: 0 });
+  /** Settings opens on its section once: `asked` opens it anew when a section is asked for while it is open on another. */
+  const openSettings = (section?: string) => { setSettingsAt((at) => ({ section, asked: at.asked + (section ? 1 : 0) })); setSettings(true); };
+  const openDailyLimit = () => openSettings("general");
   const [open, setOpen] = useState<OpenLink | null>(null);
   // A team just started in New team: shown as soon as it is live (until then the picked team would snap back).
   const [justStarted, setJustStarted] = useState<string | null>(null);
   const [awaiting, setAwaiting] = useState(false); // from a start until the next snapshot: "Opening …", not "No team is running"
   const onSnapshot = useCallback((s: Snapshot) => { setSnap(s); setAwaiting(false); }, []);
-  const [merged, setMerged] = useState<MergeResult | null>(null);
-  const [undone, setUndone] = useState<{ role: string; nonce: number } | null>(null);
-  const [discarded, setDiscarded] = useState<{ text: string; role: string; undo: string } | null>(null);
+  const [merged, setMerged] = useState<(MergeResult & { team: string }) | null>(null);
+  const [clash, setClash] = useState<{ team: string; role: string; clashes: Clash[] } | null>(null); // an undo that newer edits stopped
+  const [undone, setUndone] = useState<Undone | null>(null);
+  const [toReviewAll, setToReviewAll] = useState<ReviewWaiting[]>([]); // every team's work to review, as the window reads it
+  const [discarded, setDiscarded] = useState<{ text: string; team: string; role: string; undo: string } | null>(null);
   const [notice, setNotice] = useState("");
+  const [refused, setRefused] = useState(""); // a merge that was refused after the person left its review
+  useEffect(() => onLateRefusal(setRefused), []);
+  const [left, setLeft] = useState<{ team: string; run?: RecentTeam } | null>(null); // the team just stopped while another runs
   const [draft, setDraft] = useState<TeamDraft | null>(null);
   const [stopping, setStopping] = useState(false);
   const [stoppingAll, setStoppingAll] = useState<TeamListing[] | null>(null);
@@ -188,23 +200,30 @@ export default function Shell() {
   const keep = !!picked && (names.includes(picked) || startingTeams.includes(picked) || (snap?.teams ?? []).some((t) => t.team === picked));
   const team = keep ? picked : neediest;
   const opening = !team && awaiting ? justStarted : null;
+  const shownTeam = team ?? opening;
   const started = (snap?.teams ?? []).some((t) => t.team === team && t.state === "live");
   const row = (snap?.teams ?? []).find((t) => t.team === team); // a team on another machine says which (step 15)
   const away = row?.reachable === false;
   // Until the first snapshot answers, nothing decides: First run is what a new person should see.
   const shown: Tab = tab ?? (snap?.first_run_done ? "window" : "first-run");
+  // Findings belong to their team: the panel filled in from them doesn't follow the window to another one.
+  useEffect(() => setCards((c) => (c?.away || c?.drafts.some((d) => d.finding !== undefined) ? null : c)), [team]);
 
-  useEffect(() => {
-    const asked = onOpenSettings(() => { setSettingsAt(undefined); setSettings(true); });
-    const newTeam = onNewTeam(() => { setSettings(false); setCreating(true); });
-    const palette = onPalette(() => setPaletteKey((n) => n + 1));
-    const stop = onOpen(({ team: t, role, view }) => {
+  /** Another place, from outside the window: the team switches, and the window then selects the agent, or opens its review in the
+   *  panel. Settings closes first, as it would cover the question about unsaved changes. */
+  const goTo = (t: string, role: string | null, review: boolean) => {
+    setSettings(false);
+    leaveDetails({ team: t, role, review: review && !!role }, () => {
       setPicked(t);
-      setSettings(false);
-      // The team switches; the window then selects the agent, or opens its review in the panel (Review Focus 5).
-      setOpen({ team: t, role, view: view === "review" && role ? "review" : null, nonce: Date.now() });
+      setOpen({ team: t, role, view: review && role ? "review" : null, nonce: Date.now() });
       setTab("window");
     });
+  };
+  useEffect(() => {
+    const asked = onOpenSettings((section) => openSettings(section));
+    const newTeam = onNewTeam(() => { setSettings(false); setCreating(true); });
+    const palette = onPalette(() => setPaletteKey((n) => n + 1));
+    const stop = onOpen(({ team: t, role, view }) => goTo(t, role, view === "review"));
     void Promise.all([stop, asked, newTeam]).then(() => pageReady()).catch(() => {});
     return () => { void stop.then((off) => off()); void asked.then((off) => off()); void newTeam.then((off) => off()); void palette.then((off) => off()); };
   }, []);
@@ -263,45 +282,81 @@ export default function Shell() {
     startedTeam(startedHere);
   }, [startedHere]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const undo = async (m: MergeResult) => {
-    setMerged(null);
+  const bringBack = async (role: string, of: string, run: () => Promise<UndoEdits>) => {
     try {
-      await reviewUndo(m.undo);
-      setNotice(`Undone. ${m.role}’s work is back, ready to review.`);
-      setUndone((u) => ({ role: m.role, nonce: (u?.nonce ?? 0) + 1 }));
+      const r = await run();
+      if (r?.clashes?.length) return setClash({ team: of, role, clashes: r.clashes }); // the merge still stands
+      setNotice(undoneText(role, r?.kept));
+      setUndone((u) => ({ team: of, role, nonce: (u?.nonce ?? 0) + 1 }));
     } catch (e) {
       setNotice(errorText(e));
     }
   };
-
-  const undoDiscard = async (d: { role: string; undo: string }) => {
+  const undo = (m: MergeResult & { team: string }) => {
+    setMerged(null);
+    void bringBack(m.role, m.team, () => reviewUndo(m.undo));
+  };
+  const undoDiscard = (d: { team: string; role: string; undo: string }) => {
     setDiscarded(null);
-    try {
-      await activityUndo(d.undo);
-      setNotice(`Undone. ${d.role}’s work is back, ready to review.`);
-      setUndone((u) => ({ role: d.role, nonce: (u?.nonce ?? 0) + 1 }));
-    } catch (e) {
-      setNotice(errorText(e));
-    }
+    void bringBack(d.role, d.team, () => activityUndo(d.undo));
+  };
+
+  /** Paper "After stopping checkout-service": the window moves to a team that keeps running and says what stopped. With none, it
+   *  stays, and the stopped team's own page says it. */
+  const teamStopped = (stopped: string, next?: string) => {
+    if (!next) return;
+    leaveDetails({ team: next, role: null, review: false }, () => {
+      setPicked(next);
+      void recentTeams().then((r) => r.teams, () => []).then((teams) => setLeft({ team: stopped, run: teams.find((t) => t.name === stopped) }));
+    });
+  };
+  // The notice goes when that team runs again, from here or elsewhere. The snapshot may still show its agents as they stop.
+  const ended = useRef("");
+  useEffect(() => {
+    if (!left) return void (ended.current = "");
+    const runs = (snap?.teams ?? []).some((t) => t.team === left.team && t.state === "live");
+    if (!runs) ended.current = left.team;
+    else if (ended.current === left.team) setLeft(null);
+  }, [left, snap]);
+  // No agent of a team can come back: why, kept until it is closed, with the way back when Assieme has one.
+  const [stays, setStays] = useState<(Stays & { team: string }) | null>(null);
+  const bringTeamBack = (t: string) => teamBringBack(t).then((r) => {
+    setStays(r?.stays ? { ...r.stays, team: t } : null);
+    if (!r?.stays) startedTeam(t);
+  });
+  const returnLeft = (l: NonNullable<typeof left>, fresh: boolean) => {
+    setLeft(null);
+    act(() => (fresh ? teamStartAgain(l.team).then(() => startedTeam(l.team)) : bringTeamBack(l.team)).catch((e) => { setLeft(l); throw e; })); // refused: it is still the only way back
   };
 
   const brief = () => { setBriefing(true); void tickStep("rules"); };
   const settingsButton = (
-    <button type="button" className="bar-action" onClick={() => { setSettingsAt(undefined); setSettings(true); }}>Settings</button>
+    <button type="button" className="bar-action" onClick={() => openSettings()}>Settings</button>
   );
 
   // A sheet or Settings covers the window: what's behind can't be reached by keyboard or VoiceOver either
-  const covered = creating || adding || briefing || tasking || settings || stopping || !!stoppingAll || connecting;
+  const covered = creating || adding || briefing || !!tasking || settings || stopping || !!stoppingAll || connecting;
   const agentsHere = (snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").length;
   // Paper "stop the team (sheet)": whose question waits, and which teams on this Mac keep running.
   const asking = (team ? listed[team]?.asking : undefined) ?? (snap?.teams ?? []).filter((t) => t.team === team && t.status === "blocked" && t.role).map((t) => t.role!);
-  const others = names.filter((n) => n !== team && !(snap?.teams ?? []).some((t) => t.team === n && t.machine));
-  // Paper "another team needs you" and "Team cut off": the notice slot after the switcher. A team cut off while another
-  // runs is offered there; with no team running the panel offers it in full.
-  const needing = teamsByMachine(snap, names, listed).flatMap(([, g]) => g.teams).filter((t) => t.name !== team && t.needs > 0);
+  // `names` also has a schedule's team between its runs, which doesn't run.
+  const others = names.filter((n) => n !== team && ((snap?.teams ?? []).some((t) => t.team === n && t.state === "live" && !t.machine) || snap?.found_teams?.includes(n)));
+  // Paper TopBar: the other teams' news in the switcher; without any, a dot for changes to review. A team cut off while
+  // another runs is offered in its menu; with no team running the panel offers it in full.
+  const machines = teamsByMachine(snap, names, listed);
+  const elsewhere = machines.flatMap(([, g]) => g.teams).filter((t) => t.name !== team);
   const cutOff = snap?.cut_off ?? [];
   const stoppedTeams = team ? cutOff.filter((t) => !t.live) : [];
-  const slot = slotOf(needing, stoppedTeams, update?.state === "ready" && !!update.version, !!update?.updated);
+  const failedRuns = snap?.failed_schedules ?? [];
+  const news = slotOf(elsewhere.filter((t) => t.needs > 0).map((t) => t.name), failedRuns, stoppedTeams);
+  // A stopped team's changes, while another team's window is open: with no team running the panel lists them. A team cut off
+  // is offered back first. One on another machine is left out: once its terminals are gone, its review can't be reached.
+  const ownWork = toReviewAll.filter((w) => !w.machine);
+  const stoppedWork = !team ? [] : [...new Set(ownWork.map((w) => w.team))]
+    .filter((t) => t !== team && !names.includes(t) && !startingTeams.includes(t) && !cutOff.some((c) => c.team === t))
+    .map((name) => ({ name, roles: ownWork.filter((w) => w.team === name).map((w) => w.role) }));
+  const toReview = news ? "" : andList([...elsewhere.map((t) => ({ name: t.name, n: t.review ?? 0 })), ...stoppedWork.map((t) => ({ name: `${t.name}, stopped,`, n: t.roles.length }))]
+    .filter((t) => t.n).map((t) => `${t.name} has ${plural(t.n, "change")} to review`));
   const canStop = shown === "window" && started && !away && !covered;
   const canStopAll = !covered && (snap?.teams ?? []).some((t) => t.state === "live" && !t.machine);
   useEffect(() => { void stopMenu(canStop, canStopAll).catch(() => {}); }, [canStop, canStopAll]);
@@ -322,7 +377,6 @@ export default function Shell() {
     return () => offs.forEach((off) => void off.then((f) => f()));
   }, []);
   const openWindow = (t: string) => void windowNew(t).catch((e) => setNotice(errorText(e)));
-  const machines = teamsByMachine(snap, names, listed);
   const all = machines.flatMap(([, g]) => g.teams.map((t) => t.name));
   const fieldOk = (error: string | null) => (setFieldError(error), !error);
   const folderRow = (r: Extract<Row, { kind: "folder" }>) => renaming === r.name
@@ -344,6 +398,8 @@ export default function Shell() {
     return ["reorder-row", lifted(r) && "dragging", here && target?.line === k && "drop-before", here && target?.after === k && "drop-after",
       here && r.kind === "folder" && target?.into === r.name && "drop-into"].filter(Boolean).join(" ");
   };
+  // a team offered back has its own rows under these
+  const running = (teams: TeamRow[]) => teams.filter((t) => !stoppedTeams.some((c) => c.team === t.name));
   const altArrow = (e: React.KeyboardEvent) => {
     const el = e.target as HTMLElement, row = el.closest<HTMLElement>("[data-reorder]");
     if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || !row || el.closest("[data-popover]")) return;
@@ -351,7 +407,7 @@ export default function Shell() {
     e.stopPropagation();
     const g = machines.find(([m]) => m === row.closest<HTMLElement>("[data-machine]")?.dataset.machine)?.[1];
     const key = row.dataset.reorder!;
-    const next = g && step(saved, all, arrange(g.teams, saved), refOfKey(key), e.key === "ArrowUp" ? -1 : 1);
+    const next = g && step(saved, all, arrange(running(g.teams), saved), refOfKey(key), e.key === "ArrowUp" ? -1 : 1);
     if (next) {
       save(next);
       setRefocus(key);
@@ -362,7 +418,8 @@ export default function Shell() {
     return (
       <MenuItem key={`team:${t.name}`} mono indent={!!inFolder} checked={t.name === team} onSelect={() => setPicked(t.name)}
         second={{ label: "Open in new window", spoken: `Open ${t.name} in new window`, onSelect: () => openWindow(t.name) }}
-        hint={t.found ? "Outside Assieme" : t.agents ? agentsCount(t.agents) : "Stopped"} needs={t.agents ? needsYou(t.needs) : undefined}
+        hint={!t.agents ? (t.found ? "Outside Assieme" : "Stopped") : t.needs ? agentsCount(t.agents) : t.review ? `${plural(t.review, "change")} to review`
+          : t.found ? `${agentsCount(t.agents)} outside Assieme` : agentsCount(t.agents)} needs={t.agents ? needsYou(t.needs) : undefined}
         rowMenu={<>
           <MenuHeading>{t.name}</MenuHeading>
           <MenuItem onSelect={() => openWindow(t.name)}>Open in new window</MenuItem>
@@ -388,14 +445,33 @@ export default function Shell() {
       </MenuItem>
     );
   };
-  // The This Mac menu: from the switcher, and from the notice slot when another team needs you.
+  const act = (call: () => Promise<unknown>, done?: () => void) => void call().then(done, (e) => setNotice(errorText(e)));
+  /** Paper "Team cut off": the team that stopped, and what can be done with it. Its row opens only what the window still has. */
+  const cutOffRows = ({ team: t, cause, agents: { length: n } }: CutOffTeam) => {
+    const hint = cause === "mac_restart" ? "Stopped at restart" : "Stopped";
+    return (
+      <div key={t} role="group" aria-label={`${t}, ${hint}`}>
+        {names.includes(t) ? <MenuItem mono checked={t === team} onSelect={() => setPicked(t)} hint={hint}>{t}</MenuItem>
+          : <div className="menu-cut-off" role="presentation"><code>{t}</code><span>{hint}</span></div>}
+        <MenuItem indent detail={n === 1 ? "1 agent goes back to its conversation and edits." : `${n} agents go back to their conversations and edits.`}
+          onSelect={() => act(() => bringTeamBack(t))}>Bring the team back</MenuItem>
+        <MenuItem indent onSelect={() => act(() => teamLeaveStopped(t))}>Leave it stopped</MenuItem>
+      </div>
+    );
+  };
+  /** The review opens over the team shown: a stopped team has no window to go to. */
+  const reviewStopped = (t: string, role: string) => leaveDetails({ team: t, role, review: true }, () => {
+    setOpen({ team: t, role, view: "review", nonce: Date.now() });
+    setTab("window");
+  });
+  // The This Mac menu, opened by the team switcher.
   const thisMac = <>
             <div {...reorder} onKeyDown={altArrow}>
               {machines.map(([machine, g], i) => (
                 <div key={machine} role="group" aria-label={`On ${machine}`} data-machine={machine}>
                   {i > 0 && <MenuDivider />}
                   <MenuHeading aside={machine === HERE ? "Ready now" : g.reachable ? <span className="ok">Connected</span> : "Can’t be reached"}>On {machine}</MenuHeading>
-                  {arrange(g.teams, saved).map((r) => (
+                  {arrange(running(g.teams), saved).map((r) => (
                     <div key={keyOf(r)} data-reorder={keyOf(r)} data-in={inFolder(r) ?? undefined} className={rowClass(r, machine)}
                       style={lifted(r) ? { transform: "translate(6px, -8px)" } : undefined}>
                       {r.kind === "folder" ? folderRow(r) : teamRow(r.team, r.inFolder, g.teams)}
@@ -405,35 +481,42 @@ export default function Shell() {
                 </div>
               ))}
             </div>
-            {names.length > 0 && <MenuDivider />}
+            {stoppedTeams.map(cutOffRows)}
+            {stoppedWork.length > 0 && (
+              <div role="group" aria-label="Stopped" className="menu-stopped">
+                <MenuDivider />
+                <MenuHeading>Stopped</MenuHeading>
+                {stoppedWork.map(({ name, roles }) => (
+                  <MenuItem key={name} mono hint={`${plural(roles.length, "change")} to review`} onSelect={() => reviewStopped(name, roles[0])}>{name}</MenuItem>
+                ))}
+              </div>
+            )}
+            {failedRuns.length > 0 && <>
+              {names.length > 0 && <MenuDivider />}
+              {failedRuns.map((f) => <MenuItem key={f.id} detail="See why in Scheduled runs" onSelect={() => openSettings("schedules")}>{f.name} didn’t start</MenuItem>)}
+            </>}
+            {names.length + failedRuns.length > 0 && <MenuDivider />}
             <MenuItem hint="⌘N" onSelect={() => setCreating(true)}>New team…</MenuItem>
             <MenuItem onSelect={() => setConnecting(true)}>Connect a machine…</MenuItem>
-            {started && !away && <><MenuDivider /><MenuItem onSelect={() => setStopping(true)}>Stop {team}…</MenuItem></>}
+            {started && !away && <><MenuDivider /><MenuItem onSelect={() => setStopping(true)}>Stop <code>{team}</code>…</MenuItem></>}
   </>;
   return (
     <div className="shell">
       {shown !== "first-run" && (
         <div className="shell-bar" data-tauri-drag-region inert={covered}>
-          {/* Paper "agent selected (A)" top bar: the team switcher opens the This Mac menu. */}
-          <MenuButton className="team-switch" width={360} onOpen={() => { setNaming(null); setRenaming(null); void readFolders(); }} ariaLabel={team ?? opening ? `Team: ${team ?? opening}, ${row?.machine ?? HERE}` : `No team running, ${HERE}`} label={<>
-            <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" />
-            <span className="team-name">{team ?? opening ?? "No team running"}</span>
-            <span className="where">{row?.machine ?? HERE}</span>{CHEVRON}
-          </>}>
+          {/* Paper TopBar: one control for the team shown, its machine when that is another one, and the other teams' news. */}
+          <MenuButton className="team-switch" width={360} onOpen={() => { setNaming(null); setRenaming(null); void readFolders(); }}
+            ariaLabel={[shownTeam ? `Team: ${shownTeam}` : "No team running", row?.machine, news?.text, toReview].filter(Boolean).join(", ")} label={<>
+              <img className="brand" src={mark16} srcSet={`${mark32} 2x`} width="16" height="16" alt="" />
+              <span className="team-name">{shownTeam ?? "No team running"}</span>
+              {row?.machine && <span className="where">{row.machine}</span>}
+              {news && <span className={`news ${news.kind}`}>{news.kind === "needs" && <StatusMark state="needs" />}<span>{news.text}</span></span>}
+              {toReview && <span className="dot" title={toReview} />}
+              {CHEVRON}
+            </>}>
             {thisMac}
           </MenuButton>
-          {slot?.kind === "needs" && (
-            <MenuButton className="slot-pill needs" width={360} onOpen={() => { setNaming(null); setRenaming(null); void readFolders(); }} label={<>
-              <StatusMark state="needs" />
-              <span>{slot.teams.length === 1 ? <>{slot.teams[0].name} needs you · {slot.teams[0].needs}</>
-                : <>{slot.teams.length} teams need you · {slot.teams.reduce((n, t) => n + t.needs, 0)}</>}</span>{CHEVRON}
-            </>}>
-              {thisMac}
-            </MenuButton>
-          )}
-          {slot?.kind === "stopped" && <StoppedPill cut={slot.cut} onBack={startedTeam} onNote={setNotice} />}
-          {slot?.kind === "ready" && <UpdateNotice />}
-          {slot?.kind === "updated" && <UpdatedNotice />}
+          {update?.state === "ready" && update.version ? <UpdateNotice /> : update?.updated && <UpdatedNotice />}
           <div className="shell-grow" data-tauri-drag-region />
           <div className="shell-actions">
             {started && <button type="button" className="bar-action" disabled={away} onClick={brief}>Team brief</button>}
@@ -451,26 +534,46 @@ export default function Shell() {
       {shown === "window" && (
         <div className="shell-page" inert={covered}>
           <Window team={team} opening={opening} cutOff={team ? cutOff.filter((t) => t.live) : cutOff} onCutOffStarted={startedTeam} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
-            onNewTeam={() => setCreating(true)} onNewTask={() => setTasking(true)}
-            onMerged={(m) => { setNotice(""); setMerged(m); void tickStep("review"); }} onDiscarded={(text, r) => { setNotice(""); setDiscarded(r?.undo ? { text, role: r.role, undo: r.undo } : null); if (!r?.undo) setNotice(text); }} undone={undone}
-            onOpenFixes={() => { setSettingsAt("fixes"); setSettings(true); }}
-            onSettings={() => { setSettingsAt(undefined); setSettings(true); }}
+            onNewTeam={() => setCreating(true)} onNewTask={() => setCards({ drafts: [] })} onAddTasks={(drafts) => setCards({ drafts })}
+            onOtherApps={() => openSettings("apps")}
+            onMerged={(m, of) => { setNotice(""); setMerged({ ...m, team: of }); void tickStep("review"); }} onDiscarded={(text, r, of) => { setNotice(""); setDiscarded(r?.undo ? { text, team: of, role: r.role, undo: r.undo } : null); if (!r?.undo) setNotice(text); }} undone={undone}
+            onOpenFixes={() => openSettings("fixes")}
+            onSettings={() => openSettings()}
+            onHelp={() => setSettings(false)}
             onAddAgent={started && !away ? () => setAdding(true) : undefined}
             onStopTeam={canStop ? () => setStopping(true) : undefined}
             onTeamBrief={started && !away ? brief : undefined}
+            onWaiting={setToReviewAll}
             onFolders={() => document.querySelector<HTMLElement>(".team-switch")?.click()} />
         </div>
       )}
       {merged && (
         <Notice key={merged.undo} ms={10_000} onDone={() => setMerged(null)}
           action={<TextAction size="sm" onClick={() => undo(merged)}>Undo</TextAction>}>
-          Merged <strong>{merged.role}</strong> into {merged.base}.{merged.problem && <> {merged.problem}</>}
-          {merged.undo_until ? ` Undo stays in Activity until ${untilText(merged.undo_until)}.` : " Undo stays in Activity."}
+          {merged.committed?.length ? "Committed your edits and merged" : "Merged"} <code>{merged.role}</code> into <code>{merged.base}</code>.{merged.problem && <> {merged.problem}</>}
+          {merged.committed?.length ? " Undo reverses both." : merged.undo_until ? ` Undo stays in Activity until ${untilText(merged.undo_until)}.` : " Undo stays in Activity."}
         </Notice>
       )}
       {discarded && (
         <Notice key={discarded.undo} ms={10_000} onDone={() => setDiscarded(null)}
           action={<TextAction size="sm" onClick={() => undoDiscard(discarded)}>Undo</TextAction>}>{discarded.text}</Notice>
+      )}
+      {left && ( // kept until it is closed: while another team runs, a team that was stopped is listed nowhere else
+        <Notice key={left.team} ms={0} onDone={() => setLeft(null)}
+          action={<TextAction size="sm" onClick={() => returnLeft(left, left.run?.bring_back === false)}>{left.run?.bring_back === false ? "Start fresh" : "Bring back"}</TextAction>}>
+          <code>{left.team}</code> stopped{left.run?.tasks_done ? ` with ${plural(left.run.tasks_done, "task")} done` : ""}.
+        </Notice>
+      )}
+      {stays && (
+        <Notice key={`${stays.team}/${stays.role}`} ms={0} state="failed" onDone={() => setStays(null)}
+          action={stays.problem.switch || stays.problem.fresh ? <TextAction size="sm" onClick={() => {
+            setStays(null);
+            act(() => (stays.problem.switch ? teamSwitchBack : agentStartFresh)(stays.team, stays.role), () => startedTeam(stays.team));
+          }}>{stays.problem.switch ? "Switch it back" : "Start it fresh"}</TextAction> : undefined}>
+          {withCode(stays.problem.switch
+            ? `\`${stays.role}\` can’t come back: its copy is on ${stays.problem.switch.now ? `the branch \`${stays.problem.switch.now}\`` : "no branch"}.`
+            : reason(stays))}
+        </Notice>
       )}
       {notifyOff && (
         <Notice ms={30_000} onDone={() => setNotifyOff(false)}
@@ -478,57 +581,40 @@ export default function Shell() {
           Notifications are off, so Assieme can’t tell you when an agent needs you.
         </Notice>
       )}
-      {notice && <Notice key={notice} ms={8000} onDone={() => setNotice("")}>{notice}</Notice>}
+      {refused && <Notice key={refused} ms={0} state="failed" onDone={() => setRefused("")}>{withCode(refused)}</Notice>}
+      {notice && <Notice key={notice} ms={8000} onDone={() => setNotice("")}>{withCode(notice)}</Notice>}
+      {clash && <UndoClashSheet {...clash} onClose={() => setClash(null)} />}
       {creating && (
         <div inert={settings}>
-          <NewTeam key={draft?.id ?? "new"} clis={installedOf(snap?.clis)} draft={draft} on={startOn} onDailyLimit={openDailyLimit} settingsOpen={settings}
+          <NewTeam key={draft?.id ?? "new"} clis={installedOf(snap?.clis)} draft={draft} on={startOn} limits={snap?.limits} onDailyLimit={openDailyLimit} settingsOpen={settings}
             onClose={leaveNewTeam} onStarted={startedTeam}
             onAddAgent={(t) => { leaveNewTeam(); setPicked(t); setTab("window"); setAdding(true); }} />
         </div>
       )}
       {adding && team && (
         <AddAgent team={team} roles={(snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").map((t) => t.role ?? t.address)}
-          clis={installedOf(snap?.clis)} onClose={() => setAdding(false)} />
+          clis={installedOf(snap?.clis)} onClose={([picked]) => { setAdding(false); setCards((c) => c && { drafts: c.drafts, picked }); }} />
       )}
       {briefing && team && <TeamBrief team={team} onClose={() => setBriefing(false)} />}
       {tasking && team && (
-        <NewTask team={team} roles={(snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").map((t) => t.role ?? t.address)}
+        <NewTask team={team} drafts={tasking.drafts} picked={tasking.picked} onAddAgent={(drafts) => { setCards({ drafts, away: true }); setAdding(true); }}
           onClose={(added, note) => {
-            setTasking(false);
-            if (added) { setBoardKey((k) => k + 1); void tickStep("board"); }
+            setCards(null);
+            if (added) { setBoardKey((k) => k + 1); refreshFindings(); void tickStep("board"); }
             if (note) setNotice(note);
           }} />
       )}
       {stopping && team && (
-        <StopTeamSheet team={team} agents={agentsHere} asking={asking} others={others} onClose={() => setStopping(false)} />
+        <StopTeamSheet team={team} agents={agentsHere} asking={asking} others={others} onClose={() => setStopping(false)} onStopped={() => teamStopped(team, others[0])} />
       )}
       {stoppingAll && <StopAllSheet teams={stoppingAll} onClose={() => setStoppingAll(null)} />}
       {connecting && createPortal(
         <ConnectMachine onClose={() => setConnecting(false)} onUse={(m) => { setConnecting(false); setStartOn(m); setCreating(true); }} />, document.body,
       )}
       {settings && (
-        <Settings team={team} section={settingsAt} onClose={() => setSettings(false)}
-          onDraft={(d) => { setSettings(false); setDraft(d); setCreating(true); }}
-          onOpenTeam={(t, role) => {
-            setSettings(false);
-            setPicked(t);
-            setOpen({ team: t, role, view: role ? "review" : null, nonce: Date.now() });
-            setTab("window");
-          }} />
+        <Settings key={settingsAt.asked} team={team} section={settingsAt.section} onClose={() => setSettings(false)}
+          onOpenTeam={(t, role) => goTo(t, role, true)} />
       )}
     </div>
-  );
-}
-
-/** Paper "Team cut off" with another team running: "docs-site stopped ⌄" in the notice slot, its menu offering it back. */
-function StoppedPill({ cut, onBack, onNote }: { cut: CutOffTeam; onBack: (team: string) => void; onNote: (text: string) => void }) {
-  const n = cut.agents.length;
-  const run = (call: () => Promise<unknown>, done?: () => void) => void call().then(done, (e) => onNote(errorText(e)));
-  return (
-    <MenuButton className="slot-pill" label={<><span><code>{cut.team}</code> stopped</span>{CHEVRON}</>}>
-      <MenuItem strong detail={n === 1 ? "1 agent goes back to its conversation, with its changes." : `${n} agents go back to their conversations, with their changes.`}
-        onSelect={() => run(() => teamBringBack(cut.team), () => onBack(cut.team))}>Bring the team back</MenuItem>
-      <MenuItem onSelect={() => run(() => teamLeaveStopped(cut.team))}>Leave it stopped</MenuItem>
-    </MenuButton>
   );
 }

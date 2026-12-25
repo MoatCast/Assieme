@@ -23,23 +23,23 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("team.map", "Shows who wakes whom in a team, with the wake-ups between agents.", &[("team", "team name")], false),
     ("team.presets", "Lists the team presets New team offers.", &[], false),
     ("project.check", "Checks a project folder before starting a team in it.", &[("path", "full path of the folder")], false),
-    ("team.suggest", "Suggests a team for a project, with sizes, a reviewer and a budget.", &[("project", "full path"), ("size", "small, medium or large"), ("review", "true or false"), ("budget", "daily limit in dollars, or null"), ("task", "optional: what the team works on; then size may be empty")], false),
+    ("team.suggest", "Suggests a team for a project, with sizes, a reviewer and a budget.", &[("project", "full path"), ("size", "small, feature or large"), ("review", "every for every change, or end for the end result"), ("budget", "lean or fast"), ("task", "optional: what the team works on; then size may be empty")], false),
     ("team.start", "Starts a team: its agents, each in its own terminal and branch.", &[("project", "full path"), ("task", "what the team works on"), ("roles", "list of roles as in New team"), ("practices", "team practices, {} for the defaults"), ("name", "optional team name")], true),
     ("team.start_again", "Starts a stopped team again with its saved agents and its task.", &[("team", "team name"), ("task", "optional new task")], true),
-    ("team.bring_back", "Brings back a team cut off by a Mac restart or a quit: each agent returns to its own conversation.", &[("team", "team name")], true),
+    ("team.bring_back", "Brings back a team that was stopped, or cut off by a Mac restart or a quit: each agent returns to its own conversation. With a role, only that agent.", &[("team", "team name"), ("role", "optional agent name in the team")], true),
+    ("team.switch_back", "Puts the copy of an agent that could not return back on the agent's own branch, with its uncommitted edits, and returns the agent to its conversation. Commits on the other branch stay there.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("agent.start_fresh", "Starts an agent that could not return in a new conversation, in its own copy with its changes.", &[("team", "team name"), ("role", "agent name in the team")], true),
-    ("team.leave_stopped", "Leaves a team that was cut off, or one of its agents, stopped. Its copies and changes stay.", &[("team", "team name"), ("role", "optional agent name in the team")], true),
-    ("teams.recent", "Lists saved teams that have stopped, last first, with their last run.", &[], false),
+    ("team.leave_stopped", "Leaves a team that was cut off, or one of its agents, stopped. Its conversations, copies and changes stay, and it can still be brought back.", &[("team", "team name"), ("role", "optional agent name in the team")], true),
+    ("teams.recent", "Lists saved teams that have stopped, last first, with their last run and whether they can be brought back.", &[], false),
     ("teams.clear_recent", "Clears the Recent teams list. The teams, their copies and their changes stay.", &[], true),
     ("team.timeline", "Shows when each agent of a team was busy today, and who is waiting now.", &[("team", "team name")], false),
     ("held.send_now", "Sends the notes held for an agent now instead of with its next turn.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("team.stop", "Stops every agent of a team. Their branches and files stay.", &[("team", "team name")], true),
     ("team.add_agent", "Adds an agent to a running team.", &[("team", "team name"), ("role", "the role, as in New team"), ("task", "optional first task")], true),
-    ("team.allow_script", "Allows one setup or test script a team brought over may run.", &[("team", "team name"), ("which", "setup or test"), ("line", "the exact command line")], true),
+    ("team.allow_script", "Allows one setup, run or archive script a team brought over may run.", &[("team", "team name"), ("which", "setup, run or archive"), ("line", "the exact command line")], true),
     ("team.run_found", "Lets Assieme apply automatic fixes on a team found in herdr, or takes that back.", &[("team", "team name"), ("on", "true or false")], true),
     ("team.band", "Shows the instrument each agent plays.", &[("team", "team name")], false),
     ("team.improve", "Checks a running team and lists improvements to its setup.", &[("team", "team name")], false),
-    ("team.improve_apply", "Applies chosen improvements to a team.", &[("team", "team name"), ("ids", "list of improvement ids")], true),
     ("team.edit_draft", "Changes a draft team as you describe it, or asks up to two questions back. Nothing is saved.", &[("project", "full path"), ("task", "the team's task"), ("roles", "the draft's roles"), ("words", "the change in plain words"), ("agent", "optional: claude or codex makes the change")], false),
     ("board.for_project", "Lists open cards earlier teams left in a project, to start a new team on.", &[("project", "full path")], false),
     ("team.improve_brief", "Drafts a better brief for one role.", &[("project", "full path"), ("role", "the role")], false),
@@ -49,34 +49,44 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("agent.remove", "Removes an agent from the team and stops it. Its branch and files stay.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("team.move_kind", "Moves the remaining work of a team's agents of one kind to Claude Code: each carries on in its own copy.", &[("team", "team name"), ("from", "agent kind, such as codex")], true),
     ("agent.restart", "Restarts an agent with its saved choice. Whatever it is doing stops.", &[("team", "team name"), ("role", "agent name in the team")], true),
-    ("agent.stop", "Stops one agent. Its copy and changes stay, ready to review; Start again restarts it.", &[("team", "team name"), ("role", "agent name in the team")], true),
+    ("agent.stop", "Stops one agent. Its conversation, copy and changes stay, ready to review; team.bring_back returns it.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("fix.stop", "Stops Assieme's fix on one agent; the agent is left as it is.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("agent.hint", "Gives a paused or stuck agent a hint in your words and lets it carry on.", &[("team", "team name"), ("role", "agent name in the team"), ("text", "the hint")], true),
-    ("agent.bring_in", "Brings an agent started outside Assieme in: a new agent in its own copy with the same conversation.", &[("name", "the agent's name as teams.list shows it")], true),
+    ("agent.bring_in", "Brings an agent started outside Assieme in: a new agent in its own copy with the same conversation and unsaved edits.", &[("name", "the agent's name as teams.list shows it"), ("stop_old", "true stops the old session once the new agent runs; otherwise it keeps running")], true),
     ("agent.work", "Shows what an agent works on and, once it finished, its summary.", &[("team", "team name"), ("role", "agent name in the team")], false),
+    ("agent.log_screen", "Shows the last of what an agent started outside Assieme said and did, from its log.", &[("address", "the agent's address in team.map, log: and its name")], false),
     ("agent.tools", "Lists the skills and MCP servers an agent has on and off.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("agent.set_tools", "Turns an agent’s skills and MCP servers on or off.", &[("team", "team name"), ("role", "agent name in the team"), ("tools_off", "list of ids turned off"), ("tools_new", "true to add newly installed ones")], true),
-    ("agent.set_musician", "Changes the instrument an agent plays. Only its look changes.", &[("team", "team name"), ("role", "agent name in the team"), ("musician", "one of the nine instruments")], true),
+    ("agent.set_role", "Changes the settings of one agent. A running agent gets them at its next task, never in the middle of one; another coding agent starts a new conversation in the same copy.", &[("team", "team name"), ("role", "agent name in the team"), ("brief", "optional, its instructions"), ("level", "optional, safe, read-only or trusted"), ("rules", "optional, list of {decision, program, words}"), ("agent", "optional, agent kind, such as codex"), ("model", "optional model name"), ("effort", "optional thinking effort"), ("tools_off", "optional, list of ids turned off"), ("tools_new", "optional, true to add newly installed ones"), ("musician", "optional, the instrument's name, such as harp")], true),
+    ("agent.set_musician", "Changes the instrument an agent plays. Only its look changes.", &[("team", "team name"), ("role", "agent name in the team"), ("musician", "the instrument's name, such as harp")], true),
     ("tools.find", "Lists the skills and MCP servers installed for a kind of agent.", &[("kind", "agent kind"), ("project", "optional full path"), ("own_copy", "optional, true or false")], false),
     ("tools.suggest", "Suggests which skills and MCP servers a role needs.", &[("role_kind", "planner, builder, reviewer or tester"), ("kind", "agent kind"), ("project", "optional full path"), ("own_copy", "optional, true or false")], false),
     ("review.waiting", "Lists the agents whose work is ready to review.", &[], false),
     ("review.get", "Shows an agent’s changes and its checks: tests, conflicts with the branch it started from, files touched.", &[("team", "team name"), ("role", "agent name in the team")], false),
-    ("review.merge", "Merges an agent’s work into the branch it started from.", &[("team", "team name"), ("role", "agent name in the team"), ("tip", "the commit shown by review.get"), ("force", "optional, true to merge despite failing checks")], true),
-    ("review.folder_edits", "Lists the uncommitted edits in the project folder that keep a merge from going ahead.", &[("team", "team name"), ("role", "agent name in the team")], false),
-    ("review.ask", "Sends an agent a request for changes to its work.", &[("team", "team name"), ("role", "agent name in the team"), ("text", "what to change"), ("conflicts", "optional, true instead of text to have it resolve its conflicts with the branch it started from")], true),
+    ("review.merge", "Merges an agent’s work into the branch it started from.", &[("team", "team name"), ("role", "agent name in the team"), ("tip", "the commit shown by review.get"), ("force", "optional, true to merge despite failing checks"), ("commit_edits", "optional, exactly the files review.folder_edits lists, to commit the person's own uncommitted edits in them first")], true),
+    ("review.merge_step", "Shows where a merge that commits the person's own edits first is: checks (the project's own commit checks run), commit or merge, and for how many seconds. Null when none runs.", &[("team", "team name"), ("role", "agent name in the team")], false),
+    ("review.merge_stop", "Stops a merge before it has committed the person's own edits: their edits stay uncommitted and the agent's work unmerged. Refused after the commit.", &[("team", "team name"), ("role", "agent name in the team")], true),
+    ("review.folder_edits", "Lists the person's uncommitted edits in the project folder that a merge waits for, which of them git ignores (a merge is refused until those are moved), and the lines the agent changed too.", &[("team", "team name"), ("role", "agent name in the team")], false),
+    ("review.ask", "Sends an agent a request for changes to its work.", &[("team", "team name"), ("role", "agent name in the team"), ("text", "what to change"), ("conflicts", "optional, true instead of text to have it resolve its conflicts with the branch it started from"), ("mine", "optional, true with conflicts to have it resolve the ones with the person's own uncommitted edits")], true),
     ("review.discard", "Throws away an agent’s work on its branch; Undo in Activity brings it back for a day.", &[("team", "team name"), ("role", "agent name in the team"), ("tip", "the commit shown by review.get")], true),
     ("review.note", "Acts on a reviewer’s note: asks the builder to fix it, or ignores it.", &[("team", "team name"), ("role", "agent name in the team"), ("note", "note id"), ("action", "fix or ignore")], true),
-    ("review.pull_request", "Opens a pull request for an agent’s work.", &[("team", "team name"), ("role", "agent name in the team"), ("include_saved", "optional, true once the person agreed to publish the uncommitted edits they saved for the team")], true),
+    ("review.pull_request", "Opens a pull request for an agent’s work.", &[("team", "team name"), ("role", "agent name in the team"), ("tip", "the commit shown by review.get"), ("include_saved", "optional, true once the person agreed to publish the uncommitted edits they saved for the team")], true),
     ("review.undo", "Undoes a merge made in the last day.", &[("id", "the merge id")], true),
+    ("review.remove", "Starts an agent that removes a merge which can no longer be undone, in its own copy. Its work is reviewed and merged like any other.", &[("id", "the merge's id in activity.list")], true),
     ("board.get", "Shows a team’s task board: to do, doing, review and done.", &[("team", "team name")], false),
-    ("board.add", "Adds a card to a team’s board.", &[("team", "team name"), ("title", "the task"), ("role", "optional agent to give it to"), ("note", "optional notes")], true),
+    ("board.add", "Adds a card to a team’s board.", &[("team", "team name"), ("title", "the task"), ("role", "optional agent to give it to"), ("note", "optional notes"), ("finding", "optional number of the finding this task fixes")], true),
     ("board.move", "Moves a card to another column.", &[("team", "team name"), ("id", "card id"), ("status", "todo, doing, review or done")], true),
     ("board.remove", "Removes a card from a team’s board.", &[("team", "team name"), ("id", "card id")], true),
     ("board.assign", "Gives a card to an agent, which is told; no role takes it back.", &[("team", "team name"), ("id", "card id"), ("role", "optional agent name")], true),
     ("board.edit", "Changes a card's title or notes.", &[("team", "team name"), ("id", "card id"), ("title", "optional new title"), ("note", "optional new notes")], true),
     ("board.undo", "Undoes your last change to a card, a removal included.", &[("team", "team name"), ("id", "card id")], true),
+    ("findings.list", "Shows what a team’s agents found, each with its checks, its task and whether it is fixed.", &[("team", "team name")], false),
+    ("findings.ignore", "Sets a finding aside, or takes that back.", &[("team", "team name"), ("id", "the finding’s number"), ("on", "false takes it back")], true),
+    ("findings.step", "Shows the command an agent ran before it checked a finding.", &[("team", "team name"), ("id", "the finding’s number"), ("check", "the check’s place in the finding’s checks, from 0")], false),
     ("review.conflicts", "Shows what an agent's work conflicts with in main.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("review.compare", "Compares an agent's work with another agent's in the files both changed.", &[("team", "team name"), ("role", "agent name in the team"), ("other", "the other agent")], false),
+    ("review.show_line", "Opens a file of the project folder at a line in the person's editor.", &[("team", "team name"), ("path", "file in the project"), ("line", "line number")], false),
+    ("review.commit_unsaved", "Commits what a stopped agent left uncommitted in its copy.", &[("team", "team name"), ("role", "agent name in the team"), ("tip", "the commit shown by review.get")], true),
     ("review.unsaved", "Shows the changes an agent has not committed yet.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("app.open", "Shows Assieme's window, on an agent, its review, Settings or New team.", &[("team", "optional team name"), ("role", "optional agent name in the team"), ("view", "optional: terminals, review, settings or new_team")], true),
     ("app.quit", "Quits Assieme as Stop agents and quit does: its agents on this Mac and its background service stop, and their work stays in their copies.", &[("stops", "every agent it stops, as team/agent")], true),
@@ -94,20 +104,21 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("brief.save", "Changes a team’s shared brief.", &[("team", "team name"), ("goal", "optional new goal"), ("rules", "optional list of rules")], true),
     ("brief.remove", "Removes one decision from a team’s shared brief.", &[("team", "team name"), ("id", "decision id")], true),
     ("brief.answer", "Changes the answer of one decision in a team’s shared brief.", &[("team", "team name"), ("id", "decision id"), ("answer", "the new answer")], true),
-    ("budget.set", "Sets a team’s daily spend limits.", &[("team", "team name"), ("limits", "limits per team and agent"), ("at_limit", "optional, pause or warn")], true),
+    ("budget.set", "Sets a team’s daily spend limits.", &[("team", "team name"), ("limits", "tokens a day for each agent name, and for the team under *"), ("at_limit", "optional, pause or tell")], true),
     ("tip.apply", "Applies a suggested fix to a team.", &[("team", "team name"), ("tip", "tip id")], true),
     ("quiet.pairs", "Lists the pairs of agents whose routine notes wait until the receiver is free.", &[("team", "optional team name")], false),
     ("quiet.set", "Holds or stops holding routine notes between two agents.", &[("from_cwd", "sender folder"), ("to_cwd", "receiver folder"), ("label", "optional"), ("on", "optional, true or false")], true),
     ("activity.list", "Lists what Assieme did, with its reason, newest first.", &[("team", "optional team name")], false),
     ("activity.undo", "Undoes an action from Activity, where it can be undone.", &[("id", "activity id")], true),
+    ("logs.clear", "Deletes what agents reported to Assieme as they worked. It can’t be undone.", &[], true),
     ("settings.get", "Shows Assieme’s settings.", &[], false),
-    ("ladder.status", "Shows how much evidence each pause rule has gathered, as counts.", &[], false),
     ("settings.set", "Changes one Assieme setting.", &[("key", "setting name, for example notify.needs_you"), ("value", "its new value")], true),
     ("notifications.pause", "Pauses Assieme’s Mac notifications for one hour.", &[], true),
     ("notifications.resume", "Turns Assieme’s Mac notifications back on.", &[], true),
     ("schedule.list", "Lists scheduled runs.", &[("teams", "optional, true to include their teams")], false),
     ("schedule.save", "Creates or changes a scheduled run.", &[("name", "run name"), ("project", "full path"), ("preset", "preset name"), ("task", "what to do"), ("every", "when it runs"), ("id", "optional, to change an existing run")], true),
     ("schedule.pause", "Pauses or resumes a scheduled run.", &[("id", "run id"), ("paused", "optional, true or false")], true),
+    ("schedule.seen", "Marks the scheduled runs that didn’t start as seen.", &[], true),
     ("schedule.run_now", "Starts a scheduled run now.", &[("id", "run id")], true),
     ("schedule.stop", "Stops a scheduled run that is going.", &[("id", "run id")], true),
     ("schedule.remove", "Deletes a scheduled run.", &[("id", "run id")], true),
@@ -122,7 +133,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("remote.machines", "Lists the machines Assieme is set up on.", &[], false),
     ("remote.hosts", "Lists the SSH hosts this Mac knows.", &[], false),
     ("remote.check", "Checks that a machine is reachable and ready.", &[("machine", "machine name")], false),
-    ("remote.test", "Tests an SSH connection and adds the machine to Assieme.", &[("target", "SSH host or user@address")], true),
+    ("remote.test", "Tests an SSH connection and adds the machine to Assieme. A machine whose SSH key is new to this Mac is trusted by the person, in the app under Connect a machine.", &[("target", "SSH host or user@address")], true),
     ("remote.connect", "Connects to a machine Assieme is set up on.", &[("machine", "machine name")], true),
     ("remote.setup", "Sets Assieme up on a machine over SSH.", &[("target", "SSH host or user@address")], true),
     ("remote.forget", "Removes a machine from Assieme. Its files stay.", &[("machine", "machine name")], true),
@@ -130,7 +141,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("setup.status", "Shows which agents are installed and signed in on this Mac.", &[], false),
     ("setup.commands", "Lists the install and sign-in commands for each kind of agent.", &[], false),
     ("setup.folder_preview", "Shows what turning a folder into a project would create.", &[("project", "full path")], false),
-    ("setup.folder_save", "Turns a folder into a git project for a team.", &[("project", "full path")], true),
+    ("setup.folder_save", "Saves a folder's unsaved files for a team, turning it into a git project first if it isn't one. The person's branch and files stay as they are.", &[("project", "full path"), ("without", "optional list of files to leave out"), ("leave_out", "true leaves every unsaved file out: agents start from the last saved version")], true),
     ("setup.folder_create", "Creates a new project folder.", &[("path", "full path")], true),
     ("container.status", "Shows whether an agent kind’s container is built.", &[("agent", "agent kind")], false),
     ("container.build", "Builds the container an agent kind runs in.", &[("agent", "agent kind")], true),
@@ -144,9 +155,19 @@ pub static CATALOGUE: LazyLock<BTreeMap<&'static str, Action>> = LazyLock::new(|
         .collect()
 });
 
-/// The changes an assistant makes without asking the person: a hint, and cards on a team's board. A new change asks.
-pub const FREE: &[&str] =
-    &["agent.hint", "board.add", "board.move", "board.remove", "board.assign", "board.edit", "board.undo", "app.open"];
+/// The changes an assistant makes without asking the person: a hint, cards on a team's board, and findings
+/// set aside. A new change asks.
+pub const FREE: &[&str] = &[
+    "agent.hint",
+    "board.add",
+    "board.move",
+    "board.remove",
+    "board.assign",
+    "board.edit",
+    "board.undo",
+    "findings.ignore",
+    "app.open",
+];
 
 /// Whether this action needs the person's yes.
 pub fn asks(name: &str) -> bool {
@@ -167,7 +188,7 @@ fn listing(filter: &str) -> Value {
 
 /// The reads that show text from a terminal. Only these are scrubbed: a brief or a draft the assistant reads and saves
 /// back must stay exact.
-const FROM_TERMINALS: [&str; 3] = ["team.view", "team.map", "agent.detail"];
+const FROM_TERMINALS: [&str; 4] = ["team.view", "team.map", "agent.detail", "agent.log_screen"];
 
 /// Carry out one catalogued action through the brain's own handler. Any failure comes back as its plain message.
 fn run(table: &Methods, name: &str, params: &Value, call: &Call) -> Result<Value, BrainError> {
@@ -242,7 +263,7 @@ mod tests {
 
     #[test]
     fn the_new_actions_ask() {
-        for name in ["review.set_test_command", "review.run_tests", "reviewer.choose"] {
+        for name in ["review.set_test_command", "review.run_tests", "reviewer.choose", "logs.clear"] {
             assert!(asks(name), "{name}");
         }
         for name in ["review.test_command", "reviewer.sources", "reviewer.status"] {

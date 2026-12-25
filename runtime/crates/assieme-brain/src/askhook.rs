@@ -2,6 +2,8 @@
 //! and answers "ask" for every other Assieme tool, so Claude Code shows its own Allow prompt, which reaches the phone
 //! (Assieme's own question doesn't). The server started by the plugin takes that call as the person's yes
 //! (`actions::CLIENT_ASKS`). In a mode where Claude Code would approve without the person, an asking tool is refused.
+//! In auto mode the hook leaves an asking tool to Claude Code's own check of what the person asked for, so no prompt
+//! shows (owner, 23 December 2026). A team's agents never get these tools (`mcpserver`'s agent router).
 //! These lists are the only place that says which tools ask.
 use crate::prelude::*;
 use serde_json::json;
@@ -40,6 +42,9 @@ pub const AGENT_TOOLS: &[&str] = &[
     "list_tasks",
     "add_task",
     "set_task",
+    "report_finding",
+    "list_findings",
+    "check_finding",
 ];
 /// Modes where Claude Code approves without showing the person a prompt (checked 17 December 2026).
 const NO_PERSON: [&str; 2] = ["bypassPermissions", "dontAsk"];
@@ -77,6 +82,7 @@ pub fn answer(input: &[u8]) -> Option<Value> {
     };
     let (decision, why) = match decision {
         "allow" => ("allow", "Assieme runs this without asking."),
+        _ if mode == "auto" => return None,
         _ if NO_PERSON.contains(&mode) => (
             "deny",
             "This needs your own yes, and this session’s permission mode can’t ask you. Switch to the default or auto mode to do it.",

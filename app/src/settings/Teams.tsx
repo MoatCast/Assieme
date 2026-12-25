@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
 import Musician from "../Musician";
 import { guessSeat, useBand } from "../band";
-import { listTeams, setSetting, setTeamDefaults, stopTeam, type AgentKind, type Level, type Settings as Values, type TeamDefaults, type TeamListing } from "../bridge";
-import { agentsCount, errorText } from "../format";
-import { Key, Segmented, Sheet, TextField, Toggle } from "../ui";
+import { listTeams, setSetting, setTeamDefaults, stopTeam, type Level, type Settings as Values, type TeamDefaults, type TeamListing } from "../bridge";
+import { agentsCount, errorText, upperFirst } from "../format";
+import { AGENT_KINDS, kindName } from "../kinds";
+import { Dropdown, Key, Segmented, Sheet, TextField, Toggle } from "../ui";
 import StopTeamSheet from "../StopTeamSheet";
 import { Head, Row } from "./parts";
 
 /** A team's musicians: each agent's own seat, as in the main window's list. */
 function TeamBand({ team, roles }: { team: string; roles: string[] }) {
   const band = useBand(team);
-  return roles.map((role, i) => <Musician key={`${role}${i}`} instrument={(band[role] ?? guessSeat(role)).musician} state="idle" role={role} scale={1} noDot />);
+  return roles.map((role, i) => <Musician key={`${role}${i}`} instrument={(band[role] ?? guessSeat(role)).musician} state="idle" role={role} noDot />);
 }
 
 /** One line for a team: where it started and who is on it. */
@@ -22,16 +23,16 @@ function teamLine(t: TeamListing) {
 }
 
 const DEFAULT_ROWS = {
-  agent: (d?: TeamDefaults) => d?.agent || d?.model ? `${d?.agent ? KIND_NAMES[d.agent] : "Claude Code"}${d?.model ? `, ${d.model}` : ""}` : "Claude Code chooses the model",
+  agent: (d?: TeamDefaults) => d?.agent || d?.model ? `${kindName(d.agent ?? "claude")}${d?.model ? `, ${(d.agent ?? "claude") === "claude" ? upperFirst(d.model) : d.model}` : ""}` : "Claude Code chooses the model",
   level: (d?: TeamDefaults) => (d?.level ? LEVEL_WORDS[d.level] : "Safe for agents that edit; Read only for reviewers and planners"),
 };
-const KIND_NAMES: Partial<Record<AgentKind, string>> = { claude: "Claude Code", codex: "Codex" };
 const LEVEL_WORDS: Record<Level, string> = { safe: "Safe", "read-only": "Read only", trusted: "Trusted" };
 
 /** Change… for the agent, model and permissions a new team starts with. */
 function DefaultsSheet({ field, current, onClose, onSaved }: { field: "agent" | "level"; current: TeamDefaults; onClose: () => void; onSaved: (v: Values) => void }) {
   const [draft, setDraft] = useState<TeamDefaults>(current);
   const [error, setError] = useState("");
+  const agent = draft.agent ?? "claude";
   const save = async () => {
     try {
       onSaved(await setTeamDefaults(draft));
@@ -44,8 +45,9 @@ function DefaultsSheet({ field, current, onClose, onSaved }: { field: "agent" | 
       actions={<><Key onClick={onClose}>Cancel</Key><Key kind="primary" onClick={save}>Save</Key></>}>
       {field === "agent" ? (
         <div className="set-block">
-          <Segmented<"claude" | "codex"> label="Coding agent" value={draft.agent === "codex" ? "codex" : "claude"}
-            options={[{ value: "claude", label: "Claude Code" }, { value: "codex", label: "Codex" }]} onChange={(agent) => setDraft({ ...draft, agent })} />
+          {/* Model names belong to one coding agent. */}
+          <Dropdown label="Coding agent" value={agent} options={AGENT_KINDS.map((k) => ({ value: k.id, label: k.name }))}
+            onChange={(to) => setDraft({ ...draft, agent: to, model: to === agent ? draft.model : null })} />
           <TextField mono label="Model" value={draft.model ?? ""} placeholder="The agent’s default"
             onChange={(model) => setDraft({ ...draft, model: model || null })} />
         </div>
@@ -78,7 +80,7 @@ export function Teams({ values, onValues, onChangeGroups }: { values: Values | n
             <div className="team-row" key={t.name}>
               <div className="set-text">
                 <b>{t.name}</b>
-                <span>{teamLine(t)}{t.need ? <> · <span className="team-need">{t.need} needs you</span></> : t.kind === "assieme" && !t.host && t.need === 0 ? ", all quiet" : null}</span>
+                <span>{teamLine(t)}{t.need ? <> · <span className="team-need">{t.need} needs you</span></> : null}</span>
               </div>
               <div className="team-band">
                 <TeamBand team={t.name} roles={t.roles ?? []} />
@@ -110,8 +112,7 @@ export function Teams({ values, onValues, onChangeGroups }: { values: Values | n
             <Key size="sm" disabled={!values} onClick={() => setEditing("agent")}>Change model…</Key></div>
           <div className="default-row"><span className="what">Permissions</span><span className="is">{DEFAULT_ROWS.level(values?.defaults)}</span>
             <Key size="sm" disabled={!values} onClick={() => setEditing("level")}>Change permissions…</Key></div>
-          <div className="default-row"><span className="what">Tools</span><span className="is">Each role’s suggested tools; tools you install later are turned on</span>
-            <Key size="sm" disabled title="Set these while you set up a team">Change tools…</Key></div>
+          <div className="default-row"><span className="what">Tools</span><span className="is">Each role’s suggested tools; tools you install later are turned on</span></div>
         </div>
       </div>
       {error && <p className="set-error">{error}</p>}

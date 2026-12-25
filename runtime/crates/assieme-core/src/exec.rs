@@ -19,7 +19,8 @@ pub const MAX_STDOUT: usize = 8 << 20;
 pub const MAX_STDERR: usize = 1 << 20;
 pub const MAX_STDIN: usize = 8 << 20;
 pub const DEFAULT_TIMEOUT: f64 = 60.0;
-const MAX_TIMEOUT: f64 = 600.0;
+/// The longest call to a connected machine is a merge there, which runs the project's own hooks.
+const MAX_TIMEOUT: f64 = 7200.0;
 const MAX_RUNNING: usize = 16;
 /// How long output may still come after everything was ended (a process that
 /// escaped the sweep may hold a pipe).

@@ -10,7 +10,6 @@ const ON_A_TERMINAL: &[&str] = &[
     "terminal.kill",
     "terminal.rm",
     "terminal.label",
-    "terminal.keep",
     "terminal.read",
     "terminal.send",
     "terminal.keys",
@@ -46,10 +45,7 @@ fn named(core: &Core, st: &State, prefix: &str) -> Result<Option<To>, RpcError> 
 pub fn route(core: &Core, method: &str, params: &Value) -> Result<Option<(To, Value)>, RpcError> {
     let st = core.lock();
     let mut params = params.clone();
-    let to = if matches!(
-        method,
-        "terminal.run" | "machine.exec" | "file.read" | "file.write" | "file.edit" | "doc.get" | "doc.set"
-    ) {
+    let to = if matches!(method, "terminal.run" | "machine.exec" | "file.read" | "file.write" | "file.edit") {
         let Some(on) = params["on"].as_str().map(String::from) else { return Ok(None) };
         params.as_object_mut().map(|p| p.remove("on"));
         match named(core, &st, &on)? {
@@ -125,7 +121,7 @@ pub(super) async fn line(core: &Core, m: &Machine) -> Result<Arc<Line>, RpcError
 
 /// Sends a call to `m` and returns the reply with addresses as this core sees them.
 /// How long a call there may take: `machine_timeout`, plus the wait it asks
-/// for when it waits (`wait`, a waited `run` or `send`), and template readiness.
+/// for when it waits (`wait`, a waited `run` or `send`).
 pub(super) fn deadline_for(core: &Core, method: &str, params: &Value) -> Duration {
     let config = crate::config::load(&core.paths.config).unwrap_or_default();
     if method == "machine.exec" {
@@ -139,11 +135,7 @@ pub(super) fn deadline_for(core: &Core, method: &str, params: &Value) -> Duratio
         Some(secs) => secs,
         None => config.wait_timeout.unwrap_or(180.0),
     };
-    // Only the remote core knows whether argv names one of its templates.
-    let ready = if method == "terminal.run" { crate::templates::ready_timeout() } else { Duration::ZERO };
-    config.machine_timeout()
-        + ready
-        + if waits { Duration::from_secs_f64(wait.clamp(0.0, 86_400.0)) } else { Duration::ZERO }
+    config.machine_timeout() + if waits { Duration::from_secs_f64(wait.clamp(0.0, 86_400.0)) } else { Duration::ZERO }
 }
 
 pub(super) fn waits(method: &str, params: &Value) -> bool {
@@ -210,7 +202,6 @@ async fn forward_waiting(core: &Core, m: &Machine, method: &str, mut params: Val
                 record["output"] = crate::api::tail(text.as_str().unwrap_or_default().to_string(), id).into();
                 record
             }
-            "terminal.send" => json!({"status": r["status"], "turn": r["turn"], "wait": r}),
             _ => r,
         });
     }
@@ -244,7 +235,7 @@ pub async fn forward_to(core: &Core, to: &To, method: &str, params: Value) -> Re
             };
             let deadline = deadline_for(core, method, &params) + pause;
             let reply = line.call(name, method, params, deadline).await?;
-            Ok(if method.starts_with("doc.") { reply } else { localize(core, name, &[calls_me.as_str()], reply) })
+            Ok(localize(core, name, &[calls_me.as_str()], reply))
         }
     }
 }

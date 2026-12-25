@@ -11,14 +11,6 @@
 .sheet section { display: flex; flex-direction: column; gap: 10px; }
 .sheet section > b { font-weight: 600; }
 /* Skills and servers (step 32), Paper "v2 — Tools: agent details, changed". */
-.detail-tools .link-btn { font-size: var(--text-sm); color: var(--color-text); text-decoration: underline 1px; }
-.detail-tools-next { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; background: var(--color-note-tint);
-  border: 1px solid var(--color-note-border); border-radius: var(--radius-row); }
-.detail-tools-next p { margin: 0; font-size: var(--text-sm); line-height: 18px; color: var(--color-note-text); }
-.detail-tools-next div { display: flex; gap: 8px; }
-.meter-head { display: flex; justify-content: space-between; }
-.meter-head b { font-weight: 600; }
-.meter-head span.amber { color: var(--color-note-text); }
 .fine { margin: 0; font-size: var(--text-xs); line-height: 16px; color: var(--color-text-soft); }
 .recent { display: flex; flex-direction: column; gap: 8px; }
 .recent div { display: flex; gap: 12px; }
@@ -47,13 +39,6 @@
 .spend .limit { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
 .spend .link { color: var(--color-assieme); font-weight: 500; }
 /* Step 31: Agent details › Instrument. Tiles hold the 40 x 52 musician at 1x with a 2 px rim; the chosen one has the accent ring. */
-.agent-details { display: flex; flex-direction: column; gap: var(--spacing-5); }
-.detail-instrument { display: flex; flex-direction: column; gap: 10px; }
-.instrument-tiles { display: flex; gap: 6px; flex-wrap: wrap; }
-.instrument-tiles button { width: 44px; height: 56px; display: flex; align-items: center; justify-content: center; padding: 0;
-  border: 1px solid var(--color-border); border-radius: var(--radius-row); background: var(--color-surface); cursor: pointer; }
-.instrument-tiles button.on { border: 2px solid var(--color-text); background: var(--color-raised); }
-.instrument-tiles button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
 /* Side panels built on ui/SidePanel: Paper "Add agent", "Team brief" and "Daily limits". Fields are ui/TextField and ui/Dropdown. */
 .sp-body { display: flex; flex-direction: column; gap: var(--spacing-3); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -91,7 +76,7 @@
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .sp-step button:disabled { color: var(--color-text-mute); cursor: default; }
 .sp-step button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.sp-step output { padding: 0 var(--spacing-1_5); color: var(--color-text); font-family: var(--font-code); }
+.sp-step output { padding: 0 var(--spacing-1_5); color: var(--color-text); }
 /* Container states under the switch (Paper "Add agent: container states"). */
 .sp-container { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-3); border-radius: var(--radius-row);
   background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -122,7 +107,7 @@
 .sp-limit { display: grid; grid-template-columns: 32px 92px 1fr 104px; align-items: center; column-gap: var(--spacing-2); row-gap: var(--spacing-1_5);
   padding-block: var(--spacing-0_5); border-top: 1px solid var(--color-border); }
 .sp-limit .face { display: flex; align-items: flex-end; justify-content: center; grid-row: 1; width: 32px; height: 36px; }
-.sp-limit .who { grid-row: 1; overflow: hidden; text-overflow: ellipsis; color: var(--color-text); font-family: var(--font-code); }
+.sp-limit .who { grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font-family: var(--font-code); }
 .sp-limit .used { grid-row: 1; text-align: right; color: var(--color-text-mute); }
 .sp-limit .ui-text-field-input { grid-column: 4; }
 .sp-limit .ui-field-message { grid-column: 2 / -1; padding-bottom: var(--spacing-1_5); }

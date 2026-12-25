@@ -67,6 +67,37 @@ fn running_in_names_the_live_team_of_that_project_only() {
     assert_eq!(scheduled.running_in(project.to_str().unwrap()), None);
 }
 
+/// Two projects in folders of the same name: the second one's team gets its own name, and the first one's saved team,
+/// with its waiting work, stays.
+#[test]
+fn a_new_team_never_takes_over_the_saved_team_of_another_project() {
+    use crate::testkit::{ENV, Temp};
+    let _env = lock(&ENV);
+    let tmp = Temp::new();
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+    let (one, two) = (tmp.git_repo("one/api"), tmp.git_repo("two/api"));
+    let (one, two) = (one.to_str().unwrap(), two.to_str().unwrap());
+    let teams = tmp.0.join("teams");
+    let roles = [json!({"name": "b", "agent": "claude", "job": "builds"})];
+    let rt = Runtime::new("t", Some(tmp.0.join("no-core.sock")));
+    let named = |sched: &'static [&str], project: &str, name: Option<&str>| {
+        let sched = Box::new(|| sched.iter().map(|s| s.to_string()).collect());
+        Starter::new(rt.clone(), teams.clone(), sched).reserve(project, &BTreeSet::from(["b"]), name, false)
+    };
+    save(one, &roles, &Map::new(), "api", &teams, None).unwrap();
+    assert_eq!(named(&[], one, None).unwrap(), "api", "its own team starts again under its name");
+    assert_eq!(named(&[], two, None).unwrap(), "api-2");
+    save(two, &roles, &Map::new(), "api-2", &teams, None).unwrap();
+    assert_eq!(named(&[], two, None).unwrap(), "api-2", "and keeps that one");
+
+    let e = named(&[], two, Some("api")).unwrap_err();
+    assert_eq!(e.field, "name", "New team shows it at the name");
+    assert_eq!(e.message, format!("api is the saved team of {one}. Choose another name."));
+    assert_eq!(named(&[], one, Some("api")).unwrap(), "api");
+    assert_eq!(named(&["api"], two, Some("api")).unwrap(), "api", "a schedule can move to another project");
+}
+
 /// Row 51: a team too big for New team says how to get the rest.
 #[test]
 fn too_many_agents_says_how_to_add_the_rest() {
@@ -380,6 +411,7 @@ fn a_missing_project_folder_is_a_cause_and_choosing_it_starts_the_team() {
         ]
     );
     assert_eq!(rec["roles"][0]["detail"], "Waiting for the project folder");
+    assert!(rec["done_at"].as_f64().is_some_and(|t| (now() - t).abs() < 60.0), "a failed start keeps its time: {rec}");
     assert!(failed(&rec), "the row stays until the folder is chosen");
 
     let _ = starter.set_project("shop", project.to_str().unwrap()); // whether the agent starts here doesn't matter
@@ -417,4 +449,22 @@ fn an_agent_waiting_for_docker_waits_for_its_container() {
     let (row, started) = waits_for(&json!({"kind": "docker"}));
     assert_eq!(row, "Starts once Docker is running and its container is built");
     assert_eq!(started, "Its container is ready now.");
+}
+
+/// An agent that asked first, was answered and worked is no failed start once the person stops its team.
+#[test]
+fn a_stopped_team_drops_its_finished_starts() {
+    let tmp = crate::testkit::Temp::new();
+    let rt = Runtime::new("t", Some(tmp.0.join("no-core.sock")));
+    let starter = Starter::new(rt, tmp.0.join("teams"), Box::new(BTreeSet::new));
+    let recs = [record("shop", "/p", &["a"]), record("shop", "/p", &["b"]), record("web", "/w", &["a"])];
+    for r in [&recs[0], &recs[2]] {
+        fill(r, &[team::Started { role: "a".into(), address: None, state: "needs-you".into(), note: String::new() }]);
+        finish(r, Ok(Ok(())));
+    }
+    lock(&starter.recs).0.extend(recs);
+    starter.stopped("shop");
+    let left = starter.records();
+    let left: Vec<_> = left.iter().map(|r| (r["team"].as_str().unwrap(), r["done"] == true)).collect();
+    assert_eq!(left, [("shop", false), ("web", true)], "one still under way and another team's stay");
 }

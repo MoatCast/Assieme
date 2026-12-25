@@ -53,15 +53,20 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
   const [warn, setWarn] = useState(budget.warn_at ? String(budget.warn_at) : "");
   const [mode, setMode] = useState(budget.at_limit);
   const [plans, setPlans] = useState<[string, Limit][]>([]);
+  const [uncounted, setUncounted] = useState<string[]>([]); // Grok Build's agents: it stores no token counts
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const saving = useRef(false);
+  const form = JSON.stringify([typed, warn, mode]);
+  const [opened] = useState(form);
   const body = useRef<HTMLDivElement>(null);
   const band = useBand(team);
 
   useEffect(() => {
-    void teamMap(team).then((m) => setPlans(Object.entries(m.limits ?? {}).filter(([, l]) => l.used !== null)))
-      .catch(() => {}); // the plan lines are extra: without them the sheet is complete
+    void teamMap(team).then((m) => {
+      setPlans(Object.entries(m.limits ?? {}).filter(([, l]) => l.used !== null));
+      setUncounted((m.panes ?? []).filter((p) => p.agent === "cursor").map((p) => p.role));
+    }).catch(() => {}); // both are extra: without them the limits can still be set
   }, [team]);
 
   const set = (key: string, value: string) => setTyped((t) => ({ ...t, [key]: value }));
@@ -112,7 +117,7 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
   const reached = plans.filter(([, l]) => l.reached || l.used! >= 100);
 
   return (
-    <SidePanel title="Daily limits" onClose={onClose}
+    <SidePanel title="Daily limits" changed={form !== opened} onClose={onClose}
       subtitle={<>How many tokens <code>{team}</code> may use in a day, counted from each agent’s own log up to two minutes behind. The count starts again at midnight.</>}
       footer={<>
         {error && <span className="sp-error" role="alert">{error}</span>}
@@ -154,13 +159,14 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
             return (
               <div key={a.role}>
                 <div className="sp-limit sp-gridded">
-                  <span className="face"><Musician instrument={seat.musician} state="idle" role={a.role} scale={1} noDot /></span>
+                  <span className="face"><Musician instrument={seat.musician} state="idle" role={a.role} noDot /></span>
                   <span className="who">{a.role}</span>
-                  <span className="used">{tokens(a.used)} today</span>
+                  <span className="used">{uncounted.includes(a.role) ? "" : `${tokens(a.used)} today`}</span>
                   <TextField aria-label={`${a.role}, in millions of tokens a day`} inputMode="decimal" value={typed[a.role] ?? ""} placeholder="No limit"
                     error={errors[a.role]} onChange={(v) => set(a.role, v)} />
                 </div>
-                {below(a.used, typed[a.role] ?? "", <code>{a.role}</code>)}
+                {uncounted.includes(a.role) ? <p className="sp-warn">Not counted: Grok Build doesn’t record its tokens</p>
+                  : below(a.used, typed[a.role] ?? "", <code>{a.role}</code>)}
               </div>
             );
           })}
@@ -172,9 +178,12 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
           <p className="sp-line-note" key={kind}>{PLAN[kind] ?? `${kindName(kind as AgentKind)} plan`} {planUse(l)}. {kindName(kind as AgentKind)} agents stop until then, whatever the limits above say.</p>
         ))}
         <div className="sp-bottom">
-          <span className="sp-mute">When a limit is reached</span>
+          <div className="sp-head" style={{ borderBottom: 0, padding: 0 }}>
+            <span>When a limit is reached</span>
+            {mode === "pause" && <span>The team limit pauses every agent</span>}
+          </div>
           <Segmented label="When a limit is reached" value={mode} onChange={setMode}
-            options={[{ value: "pause", label: "Pause the agent and ask me" }, { value: "tell", label: "Keep going and tell me" }]} />
+            options={[{ value: "pause", label: "Pause and ask me" }, { value: "tell", label: "Keep going and tell me" }]} />
         </div>
       </div>
     </SidePanel>

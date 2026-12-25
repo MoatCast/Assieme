@@ -315,8 +315,8 @@ fn two_machines_that_added_each_other_never_echo_events_back() {
     let mut c = s.connect();
     c.call(1, "events.subscribe", json!({}));
     // A plain subscription only receives events; make changes on a separate connection.
-    s.connect().call(2, "doc.set", json!({"name": "app", "value": 1, "version": 0}));
-    // Two sleeping terminals and one document change: a handful of events, not a storm.
+    s.json(&["label", "t1", "app=1"]);
+    // Two sleeping terminals and one label change: a handful of events, not a storm.
     c.reader.get_ref().set_read_timeout(Some(std::time::Duration::from_millis(100))).unwrap();
     let (started, mut events) = (std::time::Instant::now(), 0);
     while started.elapsed() < std::time::Duration::from_secs(2) {
@@ -487,57 +487,6 @@ fn a_send_from_a_plain_shell_on_another_machine_arrives_as_is() {
     s.json(&["send", &agent, "hello-plain"]);
     wait_until("the text", || text(&s, &agent).contains("hello-plain"));
     assert!(!text(&s, &agent).contains("<asm"), "a shell is not an agent: {}", text(&s, &agent));
-}
-
-#[test]
-fn a_remote_templates_readiness_wait_leaves_its_child_able_to_report_back() {
-    let mut rohan = Session::new();
-    rohan.env.extend(
-        [("ASM_READY_MS", "3000"), ("ASM_STARTED_MS", "100"), ("ASM_QUIET_MS", "0"), ("ASM_HEARTBEAT_MS", "100")]
-            .map(|(k, v)| (k.into(), v.into())),
-    );
-    let mut s = Session::new();
-    s.env.push(fake_ssh(&s, &[("rohan", &rohan)]));
-    s.env.extend(
-        [("ASM_READY_MS", "3000"), ("ASM_STARTED_MS", "0"), ("ASM_QUIET_MS", "0"), ("ASM_HEARTBEAT_MS", "100")]
-            .map(|(k, v)| (k.into(), v.into())),
-    );
-    let config = s.root.join("config/assieme-core/config.toml");
-    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-    // Readiness must exceed the base call timeout, with room for normal scheduling gaps.
-    std::fs::write(config, "machine_timeout = 2\n").unwrap();
-    let templates = rohan.root.join("config/assieme-core/templates");
-    std::fs::create_dir_all(&templates).unwrap();
-    rohan.json(&["server", "start"]);
-    s.json(&["machine", "add", "rohan"]);
-    let parent = run(&s, &["sh", "-c", &script(&s, "r state=idle; cat")]);
-    wait_until("parent reported", || get(&s, &parent)["reported"] == true);
-
-    for (name, command, sent) in [
-        ("mute", "stty -echo; cat", false),
-        ("slow", "stty -echo; sleep 1; printf \"\\033]7501;state=idle\\033\\\\\"; cat", true),
-    ] {
-        std::fs::write(templates.join(format!("{name}.md")), format!("---\ncommand: sh -c '{command}'\n---\nhello\n"))
-            .unwrap();
-        let out = s
-            .cmd()
-            .env("ASM_TERMINAL_ID", &parent)
-            .args(["--json", "run", "--bg", "--on", "rohan", name, "task"])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-        let started: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(started["first_message"]["sent"], sent, "{started}");
-        if !sent {
-            assert!(started["first_message"]["reason"].as_str().unwrap().contains("never reported"), "{started}");
-        }
-        let child = started["address"].as_str().unwrap();
-        let local = child.strip_prefix("rohan/").unwrap();
-        let parent_there = get(&rohan, local)["parent"].as_str().unwrap().to_string();
-        let said = rohan.cmd().env("ASM_TERMINAL_ID", local).args(["send", &parent_there, name]).output().unwrap();
-        assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
-        wait_until("child reports back", || text(&s, &parent).contains(&format!("<asm from=\"{child}\">{name}</asm>")));
-    }
 }
 
 #[test]

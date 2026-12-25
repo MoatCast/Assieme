@@ -8,6 +8,7 @@
 .whats-new h4 { margin: 0; color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .whats-new h5 { margin: var(--spacing-1_5) 0 0; color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .whats-new p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.whats-new p[role="alert"] { color: var(--color-needs-you-text); }
 .whats-new .when { color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .whats-new section { display: flex; flex-direction: column; gap: var(--spacing-1_5); padding-bottom: var(--spacing-6); }
 .whats-new section > header { margin-bottom: var(--spacing-1_5); }

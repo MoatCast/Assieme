@@ -1,6 +1,7 @@
 // Plan limits (Paper "Main window: command palette, plan limits"): a bar only near the limit (owner, 19 Dec), one per agent
 // kind, the note amber once the limit is reached; the same for Tokens when the team has a daily limit.
 import type { Limit } from "./bridge";
+import { resetsAt } from "./DailyLimits";
 import Explain from "./Explain";
 import { tokens as short } from "./format";
 import "./PlanBars.css";
@@ -10,8 +11,8 @@ const NEAR = 80;
 
 const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex" };
 
-/** "15:00": local time of an epoch in seconds. */
-export const hhmm = (s: number) => new Date(s * 1000).toTimeString().slice(0, 5);
+/** "Back at 15:00" today, "Back on Monday" or "Back on 28 Nov" another day. */
+const backAt = (s: number) => `Back ${new Date(s * 1000).toDateString() === new Date().toDateString() ? "at" : "on"} ${resetsAt(s)}`;
 
 /** `tokens`: the team's tokens today and its daily limit (spend.tokens, budget.limit); no limit, no bar. */
 export default function PlanBars({ limits, tokens }: { limits: Record<string, Limit>; tokens?: { used: number; limit: number | null } | null }) {
@@ -22,12 +23,12 @@ export default function PlanBars({ limits, tokens }: { limits: Record<string, Li
     <div className="plan-use">
       <div className="plan-bars">
         {shown.map(([kind, l]) => {
-          const back = l.resets_at ? `Back at ${hhmm(l.resets_at)}` : "Limit reached";
+          const back = l.resets_at ? backAt(l.resets_at) : "Limit reached";
           return (
             <div key={kind} className={l.reached ? "plan-bar reached" : "plan-bar"}>
               <span className="plan-name">{NAMES[kind] ?? kind}</span>
               <i className="plan-track" aria-hidden="true"><i style={{ width: l.reached ? "100%" : `${Math.min(100, l.used ?? 0)}%` }} /></i>
-              <span className="plan-text">{l.reached ? back : `${Math.round(l.used ?? 0)}%${l.resets_at ? ` · resets ${hhmm(l.resets_at)}` : " used"}`}</span>
+              <span className="plan-text">{l.reached ? back : `${Math.round(l.used ?? 0)}%${l.resets_at ? ` · resets ${resetsAt(l.resets_at)}` : " used"}`}</span>
             </div>
           );
         })}

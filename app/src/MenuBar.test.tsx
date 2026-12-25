@@ -59,7 +59,7 @@ test("a team with nobody waiting but changes ready to review says so instead of 
     { name: "docs-site", where: "This Mac", need: 0, items: [], review: 0 }] });
   render(<MenuBar />);
   await flush();
-  expect(screen.getByRole("menuitem", { name: /^flow-demo\s*7 to review$/ })).toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: /^flow-demo\s*7 changes to review$/ })).toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: /^docs-site\s*all quiet$/ })).toBeInTheDocument();
 });
 
@@ -140,6 +140,7 @@ test("no teams, and no service, both still offer the way in", async () => {
   render(<MenuBar />);
   await flush();
   expect(screen.getByText("Assieme’s background service isn’t running.")).toBeInTheDocument();
+  expect(screen.getByText("Your agents keep running, but no fixes or notifications reach you until it starts.")).toBeInTheDocument();
   expect(screen.getByText("Open Assieme")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Start the service" }));
   await flush();
@@ -226,7 +227,7 @@ test("Escape on the quit sheet keeps the agents running", async () => {
   expect(screen.queryByText("Stop agents and quit?")).toBeNull();
 });
 
-test("a quit that fails closes the sheet and says why, and the keys wait while it runs", async () => {
+test("a quit that fails keeps the question open and says why, and the keys wait while it runs", async () => {
   b.quitCheck.mockResolvedValue(["docs-site"]);
   let fail: (e: Error) => void = () => {};
   b.quitApp.mockReturnValue(new Promise((_, no) => { fail = no; }));
@@ -239,8 +240,53 @@ test("a quit that fails closes the sheet and says why, and the keys wait while i
   expect(b.quitApp).toHaveBeenCalledTimes(1);
   expect((screen.getByRole("button", { name: "Don’t quit" }) as HTMLButtonElement)).toBeDisabled();
   await act(async () => fail(new Error("The service didn’t stop.")));
+  expect(screen.getByRole("dialog", { name: "Stop agents and quit?" })).toBeInTheDocument();
+  expect(screen.getByRole("alert").textContent).toBe("The service didn’t stop.");
+  expect(b.quitSheet).toHaveBeenLastCalledWith(true); // closing the sheet hides the panel, and the reason with it
+  fireEvent.click(screen.getByRole("button", { name: "Don’t quit" }));
   expect(b.quitSheet).toHaveBeenLastCalledWith(false);
-  expect(screen.queryByText("Stop agents and quit?")).toBeNull();
+  fireEvent.click(screen.getByText("Quit Assieme…"));
+  await flush();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("a quit that can’t tell whether agents run offers Quit anyway, which leaves them and the service alone", async () => {
+  b.quitCheck.mockRejectedValue(new Error("Assieme’s service isn’t answering."));
+  render(<MenuBar />);
+  await flush();
+  await act(async () => { pushed.quit(); });
+  await flush();
+  expect(screen.getByRole("alert").textContent).toBe("Assieme’s service isn’t answering. If you quit anyway, any running agents keep running.");
+  expect(b.quitApp).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Quit anyway" }));
+  await flush();
+  expect(b.quitApp.mock.calls).toEqual([[false]]);
+});
+
+test("a quit that can’t tell shows Quit anyway in place of an open sheet", async () => {
+  b.quitCheck.mockResolvedValueOnce(["docs-site"]).mockRejectedValue(new Error("Assieme’s service isn’t answering."));
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByText("Quit Assieme…"));
+  await flush();
+  screen.getByRole("dialog", { name: "Stop agents and quit?" });
+  await act(async () => { pushed.quit(); });
+  await flush();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  screen.getByRole("button", { name: "Quit anyway" });
+});
+
+test("a quit that can’t stop the service with no agents running offers Quit anyway", async () => {
+  b.quitCheck.mockResolvedValue([]);
+  b.quitApp.mockRejectedValueOnce(new Error("launchctl failed."));
+  render(<MenuBar />);
+  await flush();
+  await act(async () => { pushed.quit(); });
+  await flush();
+  expect(screen.getByRole("alert").textContent).toContain("launchctl failed.");
+  fireEvent.click(screen.getByRole("button", { name: "Quit anyway" }));
+  await flush();
+  expect(b.quitApp.mock.calls).toEqual([[true], [false]]);
 });
 
 test("the quit text names the agents here, the teams that keep running elsewhere and the open question", () => {
@@ -262,10 +308,12 @@ test("what Assieme is checking, a paused agent and a team on another machine eac
     { role: "builder-1", state: "idle", since_s: 60, text: "", says: "", fix: "f3", buttons: [{ id: "hint", label: "Give it a hint", kind: "reply" }] }] }] });
   render(<MenuBar />);
   await flush();
-  expect(screen.getByText("Assieme is checking")).toBeInTheDocument();
+  expect(screen.getByText("Assieme is helping it")).toBeInTheDocument();
+  expect(screen.queryByText("This Mac")).toBeNull(); // named only for another machine
   expect(screen.getByText("Give it a hint ›")).toBeInTheDocument();
-  expect(screen.getByRole("menuitem", { name: /^ml-pipeline\s*On gpu-box\s*2 agents working$/ })).toBeInTheDocument();
   expect(screen.getByText("Today: 4.2M tokens, Assieme fixed 2 problems")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("menuitem", { name: /^ml-pipeline\s*On gpu-box\s*2 agents working$/ }));
+  expect(b.windowOpen).toHaveBeenCalledWith({ team: "ml-pipeline" });
 });
 
 const HERE = { machine: null, label: "This Mac", reachable: true, teams: [
@@ -367,6 +415,8 @@ test("Check for updates… answers in place: checking, the latest, and no connec
   expect(screen.getByRole("menuitem", { name: /^Check for updates…\s*0\.4\.0 is the latest$/ })).toBeInTheDocument();
   await update({ state: "failed", error: "offline" });
   expect(screen.getByRole("menuitem", { name: /^Check for updates…\s*Couldn’t reach GitHub$/ })).toBeInTheDocument();
+  await update({ state: "downloading", version: "0.5.0" });
+  expect(screen.getByRole("menuitem", { name: "Downloading 0.5.0…" })).toBeDisabled();
   expect(screen.queryByText("Assieme 0.5.0 is ready")).toBeNull();
 });
 
@@ -400,12 +450,14 @@ test("an answer sent from the panel says so and can be undone until the agent re
   await flush();
   fireEvent.click(screen.getByText("Behind a flag"));
   await flush();
-  expect(screen.getByText("Sent to planner: “Behind a flag”")).toBeInTheDocument();
-  expect(screen.getByText("Undo until planner reads it")).toBeInTheDocument();
+  const sent = document.querySelector(".mb-sent")!;
+  expect(sent.textContent).toContain("Sent to planner: “Behind a flag”");
+  expect(sent.textContent).toContain("Undo until planner reads it");
+  expect([...sent.querySelectorAll("code, .mb-code")].map((c) => c.textContent)).toEqual(["planner", "planner"]);
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   await flush();
   expect(b.answerUndo).toHaveBeenCalledWith("h1");
-  expect(screen.queryByText("Sent to planner: “Behind a flag”")).toBeNull();
+  expect(document.querySelector(".mb-sent")).toBeNull();
 });
 
 test("a team whose agent doesn’t exit within 10 seconds says so, and Force stop ends it", async () => {
@@ -499,4 +551,14 @@ test("only menu items sit inside a menu: cards, keys and notes stay ordinary con
   expect(menus.length).toBeGreaterThan(0);
   for (const m of menus) expect(m.querySelectorAll("button:not([role^='menuitem'])")).toHaveLength(0);
   expect(screen.getByRole("button", { name: "Turn on" }).closest("[role='menu']")).toBeNull();
+});
+
+test("an agent paused after a failed fix says what still fails above Give it a hint", async () => {
+  b.menuState.mockResolvedValue({ ...STATE, count: 1, teams: [{ name: "checkout-service", where: "gpu-box", need: 1, items: [
+    { role: "builder-3", state: "idle", since_s: 60, text: "`test_retry_backoff` still fails.", says: "", fix: "f3", buttons: [{ id: "hint", label: "Give it a hint", kind: "reply" }] }] }] });
+  render(<MenuBar />);
+  await flush();
+  const card = document.querySelector(".mb-card")!;
+  expect(card.textContent).toContain("test_retry_backoff still fails.Give it a hint ›");
+  expect(screen.getByText("gpu-box")).toBeInTheDocument();
 });

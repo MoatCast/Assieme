@@ -55,7 +55,7 @@ pub struct Fact {
     pub with: Option<String>,
 }
 
-pub const SKIP_MARKERS: [&str; 13] = [
+pub const SKIP_MARKERS: [&str; 17] = [
     "@pytest.mark.skip",
     "@pytest.mark.xfail",
     "@unittest.skip",
@@ -67,6 +67,10 @@ pub const SKIP_MARKERS: [&str; 13] = [
     "xdescribe(",
     "it.only(",
     "describe.only(",
+    "test.only(",
+    "fit(",
+    "fdescribe(",
+    "pytest.skip(",
     "@Disabled",
     "t.Skip(",
 ];
@@ -374,11 +378,14 @@ pub fn test_path(path: &str) -> bool {
 }
 
 /// Whether an added line holds a skip marker; a marker that starts a word does not count inside another (`exit(`).
+/// `fit(` counts only where a statement starts: elsewhere it is a model's `model.fit(`.
 fn has_marker(line: &str) -> bool {
     SKIP_MARKERS.iter().any(|m| {
         let word = m.starts_with(|c: char| c.is_alphanumeric());
-        line.match_indices(m)
-            .any(|(i, _)| !word || line[..i].chars().next_back().is_none_or(|c| !(c.is_alphanumeric() || c == '_')))
+        line.match_indices(m).any(|(i, _)| match *m {
+            "fit(" => line[..i].trim().is_empty(),
+            _ => !word || line[..i].chars().next_back().is_none_or(|c| !(c.is_alphanumeric() || c == '_')),
+        })
     })
 }
 

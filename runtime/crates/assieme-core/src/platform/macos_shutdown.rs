@@ -228,11 +228,11 @@ mod tests {
     }
 
     #[test]
-    fn private_loginwindow_notifications_keep_shutdown_exits_but_not_explicit_kills() {
+    fn private_loginwindow_notifications_tell_a_shutdown_exit_from_an_explicit_kill() {
         // Shutdown evidence is process-global; keep it out of the other tests.
         if std::env::var_os("ASM_MAC_SHUTDOWN_TEST_CHILD").is_none() {
             assert!(std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "platform::macos_shutdown::tests::private_loginwindow_notifications_keep_shutdown_exits_but_not_explicit_kills", "--nocapture"])
+                .args(["--exact", "platform::macos_shutdown::tests::private_loginwindow_notifications_tell_a_shutdown_exit_from_an_explicit_kill", "--nocapture"])
                 .env("ASM_MAC_SHUTDOWN_TEST_CHILD", "1")
                 .status().unwrap().success());
             return;
@@ -280,10 +280,7 @@ mod tests {
                 let mut st = core.lock();
                 let id = st
                     .reg
-                    .create(
-                        NewTerminal { argv: vec!["sh".into()], keep: true, ..Default::default() },
-                        crate::runtime::now_ms(),
-                    )
+                    .create(NewTerminal { argv: vec!["sh".into()], ..Default::default() }, crate::runtime::now_ms())
                     .unwrap();
                 if killed {
                     st.killing.insert(id);
@@ -294,15 +291,14 @@ mod tests {
             assert_eq!(child.wait().unwrap().code(), Some(1));
             let mut st = core.lock();
             core.finish(&mut st, id, Exit { code: Some(1), signal: None });
-            assert_eq!(st.reg.terminals[&id].is_live(), !killed);
             assert_eq!(st.reg.terminals[&id].reason.as_deref(), Some(if killed { "killed" } else { "host_shutdown" }));
         }
         drop(core);
         drop(registration);
         SHUTDOWN.get().unwrap().store(0, Ordering::Release);
         let restarted = Core::start(paths(), info()).unwrap();
-        assert!(restarted.lock().reg.terminals[&1].is_live());
-        assert!(!restarted.lock().reg.terminals[&2].is_live());
+        let reasons: Vec<_> = restarted.lock().reg.terminals.values().map(|t| t.reason.clone().unwrap()).collect();
+        assert_eq!(reasons, ["host_shutdown", "killed"], "still told apart after the next start");
         drop(restarted);
         std::fs::remove_dir_all(root).unwrap();
     }

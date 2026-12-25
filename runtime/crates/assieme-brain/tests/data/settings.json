@@ -11,8 +11,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -26,7 +24,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -40,20 +38,8 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
-  "after": null
- },
- {
-  "file": null,
-  "call": [
-   "migrate"
-  ],
-  "ok": false,
   "after": null
  },
  {
@@ -68,8 +54,6 @@
     "tell": "ask",
     "quiet": "ask"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -83,7 +67,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -97,20 +81,8 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
-  "after": null
- },
- {
-  "file": "",
-  "call": [
-   "migrate"
-  ],
-  "ok": false,
   "after": null
  },
  {
@@ -125,8 +97,6 @@
     "tell": "ask",
     "quiet": "ask"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -140,7 +110,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -154,20 +124,8 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
-  "after": null
- },
- {
-  "file": "not json",
-  "call": [
-   "migrate"
-  ],
-  "ok": false,
   "after": null
  },
  {
@@ -182,8 +140,6 @@
     "tell": "ask",
     "quiet": "ask"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -197,7 +153,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -211,20 +167,8 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
-  "after": null
- },
- {
-  "file": "[1, 2]",
-  "call": [
-   "migrate"
-  ],
-  "ok": false,
   "after": null
  },
  {
@@ -239,8 +183,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -254,7 +196,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -268,62 +210,9 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": null
- },
- {
-  "file": "{}",
-  "call": [
-   "migrate"
-  ],
-  "ok": true,
-  "after": {
-   "fixes": {
-    "nudge": "auto",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": true,
-   "fixes_version": 2,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": true,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {},
-   "first_run_done": false,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 10,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  }
  },
  {
   "file": "\"x\"",
@@ -337,8 +226,6 @@
     "tell": "ask",
     "quiet": "ask"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -352,7 +239,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -366,20 +253,8 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
-  "after": null
- },
- {
-  "file": "\"x\"",
-  "call": [
-   "migrate"
-  ],
-  "ok": false,
   "after": null
  },
  {
@@ -394,8 +269,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -409,7 +282,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -423,62 +296,9 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": null
- },
- {
-  "file": "{\"fixes\": {\"nudge\": \"ask\", \"compact\": \"auto\"}, \"notify\": {\"stalls\": false}}",
-  "call": [
-   "migrate"
-  ],
-  "ok": true,
-  "after": {
-   "fixes": {
-    "nudge": "auto",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": true,
-   "fixes_version": 2,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": false,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {},
-   "first_run_done": false,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 10,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  }
  },
  {
   "file": "{\"fixes\": {\"nudge\": \"ask\", \"compact\": \"weird\", \"tell\": \"ask\", \"extra\": \"ask\"}, \"fixes_version\": 2, \"notify\": {\"needs_you\": false, \"stalls\": 0, \"finished\": null, \"other\": false}, \"practices\": {\"tests\": true, \"lint\": \"yes\", \"fmt\": false}, \"groups\": {\"a\": \"One\", \"b\": \"  \", \"c\": 3, \"d\": \" x \"}, \"show_commands\": 1, \"notify_paused_until\": \"2027-01-15T08:00:00Z\", \"first_run_done\": true, \"fixes_notice\": \"true\", \"run_found\": {\"t1\": true, \"t2\": 1, \"a.b\": true, \"t3\": false}, \"thresholds\": {\"quiet_minutes\": 30, \"memory_full\": 0.96, \"other\": 5}, \"unknown\": 1}",
@@ -492,8 +312,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -516,7 +334,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -530,20 +348,8 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
-  "after": null
- },
- {
-  "file": "{\"fixes\": {\"nudge\": \"ask\", \"compact\": \"weird\", \"tell\": \"ask\", \"extra\": \"ask\"}, \"fixes_version\": 2, \"notify\": {\"needs_you\": false, \"stalls\": 0, \"finished\": null, \"other\": false}, \"practices\": {\"tests\": true, \"lint\": \"yes\", \"fmt\": false}, \"groups\": {\"a\": \"One\", \"b\": \"  \", \"c\": 3, \"d\": \" x \"}, \"show_commands\": 1, \"notify_paused_until\": \"2027-01-15T08:00:00Z\", \"first_run_done\": true, \"fixes_notice\": \"true\", \"run_found\": {\"t1\": true, \"t2\": 1, \"a.b\": true, \"t3\": false}, \"thresholds\": {\"quiet_minutes\": 30, \"memory_full\": 0.96, \"other\": 5}, \"unknown\": 1}",
-  "call": [
-   "migrate"
-  ],
-  "ok": false,
   "after": null
  },
  {
@@ -558,8 +364,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -573,7 +377,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -587,62 +391,9 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": null
- },
- {
-  "file": "{\"fixes_version\": 2.0}",
-  "call": [
-   "migrate"
-  ],
-  "ok": true,
-  "after": {
-   "fixes": {
-    "nudge": "auto",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": true,
-   "fixes_version": 2,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": true,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {},
-   "first_run_done": false,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 10,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  }
  },
  {
   "file": "{\"fixes_version\": true}",
@@ -656,8 +407,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -671,7 +420,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -685,62 +434,9 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": null
- },
- {
-  "file": "{\"fixes_version\": true}",
-  "call": [
-   "migrate"
-  ],
-  "ok": true,
-  "after": {
-   "fixes": {
-    "nudge": "auto",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": true,
-   "fixes_version": 2,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": true,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {},
-   "first_run_done": false,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 10,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  }
  },
  {
   "file": "{\"fixes_version\": 3, \"thresholds\": {\"quiet_minutes\": 5, \"memory_full\": 0.5}}",
@@ -754,8 +450,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 3,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -769,7 +463,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -783,20 +477,8 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
-  "after": null
- },
- {
-  "file": "{\"fixes_version\": 3, \"thresholds\": {\"quiet_minutes\": 5, \"memory_full\": 0.5}}",
-  "call": [
-   "migrate"
-  ],
-  "ok": false,
   "after": null
  },
  {
@@ -811,8 +493,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -826,7 +506,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -840,62 +520,9 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": null
- },
- {
-  "file": "{\"thresholds\": {\"quiet_minutes\": 120.0, \"memory_full\": 1}}",
-  "call": [
-   "migrate"
-  ],
-  "ok": true,
-  "after": {
-   "fixes": {
-    "nudge": "auto",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": true,
-   "fixes_version": 2,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": true,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {},
-   "first_run_done": false,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 120.0,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  }
  },
  {
   "file": "{\"thresholds\": {\"quiet_minutes\": true}}",
@@ -909,8 +536,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -924,7 +549,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -938,62 +563,9 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": null
- },
- {
-  "file": "{\"thresholds\": {\"quiet_minutes\": true}}",
-  "call": [
-   "migrate"
-  ],
-  "ok": true,
-  "after": {
-   "fixes": {
-    "nudge": "auto",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": true,
-   "fixes_version": 2,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": true,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {},
-   "first_run_done": false,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 10,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  }
  },
  {
   "file": "{\"thresholds\": {\"quiet_minutes\": NaN}}",
@@ -1007,8 +579,6 @@
     "tell": "ask",
     "quiet": "ask"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -1022,7 +592,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1036,20 +606,8 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
-  "after": null
- },
- {
-  "file": "{\"thresholds\": {\"quiet_minutes\": NaN}}",
-  "call": [
-   "migrate"
-  ],
-  "ok": false,
   "after": null
  },
  {
@@ -1064,8 +622,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -1079,7 +635,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1093,62 +649,9 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": null
- },
- {
-  "file": "{\"notify_paused_until\": 5}",
-  "call": [
-   "migrate"
-  ],
-  "ok": true,
-  "after": {
-   "fixes": {
-    "nudge": "auto",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": true,
-   "fixes_version": 2,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": true,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {},
-   "first_run_done": false,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 10,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  }
  },
  {
   "file": "{\"groups\": []}",
@@ -1162,8 +665,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -1177,7 +678,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1191,62 +692,9 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": null
- },
- {
-  "file": "{\"groups\": []}",
-  "call": [
-   "migrate"
-  ],
-  "ok": true,
-  "after": {
-   "fixes": {
-    "nudge": "auto",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": true,
-   "fixes_version": 2,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": true,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {},
-   "first_run_done": false,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 10,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  }
  },
  {
   "file": "{\"fixes_version\": 1}",
@@ -1260,8 +708,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -1275,7 +721,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1289,62 +735,9 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": null
- },
- {
-  "file": "{\"fixes_version\": 1}",
-  "call": [
-   "migrate"
-  ],
-  "ok": true,
-  "after": {
-   "fixes": {
-    "nudge": "auto",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": true,
-   "fixes_version": 2,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": true,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {},
-   "first_run_done": false,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 10,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  }
  },
  {
   "file": null,
@@ -1360,8 +753,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -1375,7 +766,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1389,10 +780,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -1402,8 +789,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -1417,7 +802,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1431,10 +816,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -1452,8 +833,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -1467,7 +846,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1481,10 +860,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -1494,8 +869,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -1509,7 +882,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1523,10 +896,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -1574,8 +943,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -1589,7 +956,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1603,10 +970,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -1616,8 +979,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -1631,7 +992,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1645,10 +1006,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -1686,8 +1043,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {
     "tests": true
@@ -1703,7 +1058,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1717,10 +1072,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -1730,8 +1081,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {
     "tests": true
@@ -1747,7 +1096,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1761,10 +1110,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -1802,8 +1147,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -1817,7 +1160,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1831,10 +1174,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -1844,8 +1183,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -1859,7 +1196,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -1873,10 +1210,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -1904,98 +1237,6 @@
   "file": null,
   "call": [
    "set_value",
-   "fixes_notice",
-   false
-  ],
-  "ok": {
-   "fixes": {
-    "nudge": "auto",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": false,
-   "fixes_version": 2,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": true,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {},
-   "first_run_done": false,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 10,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  },
-  "after": {
-   "fixes": {
-    "nudge": "auto",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": false,
-   "fixes_version": 2,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": true,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {},
-   "first_run_done": false,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 10,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  }
- },
- {
-  "file": null,
-  "call": [
-   "set_value",
    "run_found.team",
    true
   ],
@@ -2006,8 +1247,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "team": true
    },
@@ -2023,7 +1262,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2037,10 +1276,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -2050,8 +1285,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "team": true
    },
@@ -2067,7 +1300,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2081,10 +1314,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -2102,8 +1331,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "a.b": true
    },
@@ -2119,7 +1346,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2133,10 +1360,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -2146,8 +1369,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "a.b": true
    },
@@ -2163,7 +1384,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2177,10 +1398,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -2198,8 +1415,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2213,7 +1428,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2227,10 +1442,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -2240,8 +1451,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "team": false
    },
@@ -2257,7 +1466,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2271,10 +1480,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -2302,8 +1507,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2317,7 +1520,7 @@
    "groups": {},
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2331,10 +1534,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -2344,8 +1543,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2359,7 +1556,7 @@
    "groups": {},
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2373,10 +1570,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -2394,8 +1587,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2409,7 +1600,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2423,10 +1614,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -2436,8 +1623,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2451,7 +1636,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2465,10 +1650,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -2486,8 +1667,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2501,7 +1680,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2515,10 +1694,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -2528,8 +1703,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2543,7 +1716,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2557,10 +1730,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -2590,8 +1759,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2607,7 +1774,7 @@
    },
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2621,10 +1788,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -2634,8 +1797,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2651,7 +1812,7 @@
    },
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2665,10 +1826,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -2708,8 +1865,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2723,7 +1878,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2737,10 +1892,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -2750,8 +1901,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2765,7 +1914,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2779,10 +1928,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -2800,8 +1945,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2815,7 +1958,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2829,10 +1972,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -2842,8 +1981,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2857,7 +1994,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2871,10 +2008,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -2922,8 +2055,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2937,7 +2068,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2951,10 +2082,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -2964,8 +2091,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -2979,7 +2104,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -2993,10 +2118,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -3034,8 +2155,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -3049,7 +2168,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3063,10 +2182,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -3076,8 +2191,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -3091,7 +2204,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3105,10 +2218,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -3126,8 +2235,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -3141,7 +2248,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3155,10 +2262,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -3168,8 +2271,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -3183,7 +2284,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3197,10 +2298,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -3348,8 +2445,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -3372,7 +2467,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3386,10 +2481,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -3399,8 +2490,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -3423,7 +2512,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3437,10 +2526,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -3458,8 +2543,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -3482,7 +2565,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3496,10 +2579,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -3509,8 +2588,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -3533,7 +2610,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3547,10 +2624,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -3598,8 +2671,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -3622,7 +2693,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3636,10 +2707,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -3649,8 +2716,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -3673,7 +2738,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3687,10 +2752,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -3728,8 +2789,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -3752,7 +2811,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3766,10 +2825,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -3779,8 +2834,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -3803,7 +2856,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3817,10 +2870,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -3858,8 +2907,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -3882,7 +2929,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3896,10 +2943,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -3909,8 +2952,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -3933,7 +2974,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -3947,10 +2988,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -3978,116 +3015,6 @@
   "file": "{\"fixes\": {\"nudge\": \"ask\", \"compact\": \"weird\", \"tell\": \"ask\", \"extra\": \"ask\"}, \"fixes_version\": 2, \"notify\": {\"needs_you\": false, \"stalls\": 0, \"finished\": null, \"other\": false}, \"practices\": {\"tests\": true, \"lint\": \"yes\", \"fmt\": false}, \"groups\": {\"a\": \"One\", \"b\": \"  \", \"c\": 3, \"d\": \" x \"}, \"show_commands\": 1, \"notify_paused_until\": \"2027-01-15T08:00:00Z\", \"first_run_done\": true, \"fixes_notice\": \"true\", \"run_found\": {\"t1\": true, \"t2\": 1, \"a.b\": true, \"t3\": false}, \"thresholds\": {\"quiet_minutes\": 30, \"memory_full\": 0.96, \"other\": 5}, \"unknown\": 1}",
   "call": [
    "set_value",
-   "fixes_notice",
-   false
-  ],
-  "ok": {
-   "fixes": {
-    "nudge": "ask",
-    "compact": "auto",
-    "tell": "ask",
-    "quiet": "auto"
-   },
-   "fixes_notice": false,
-   "fixes_version": 2,
-   "run_found": {
-    "t1": true,
-    "a.b": true
-   },
-   "practices": {
-    "tests": true,
-    "fmt": false
-   },
-   "notify": {
-    "needs_you": false,
-    "stalls": true,
-    "finished": true
-   },
-   "notify_paused_until": "2027-01-15T08:00:00Z",
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {
-    "a": "One",
-    "d": " x "
-   },
-   "first_run_done": true,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 30,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  },
-  "after": {
-   "fixes": {
-    "nudge": "ask",
-    "compact": "auto",
-    "tell": "ask",
-    "quiet": "auto"
-   },
-   "fixes_notice": false,
-   "fixes_version": 2,
-   "run_found": {
-    "t1": true,
-    "a.b": true
-   },
-   "practices": {
-    "tests": true,
-    "fmt": false
-   },
-   "notify": {
-    "needs_you": false,
-    "stalls": true,
-    "finished": true
-   },
-   "notify_paused_until": "2027-01-15T08:00:00Z",
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {
-    "a": "One",
-    "d": " x "
-   },
-   "first_run_done": true,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 30,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  }
- },
- {
-  "file": "{\"fixes\": {\"nudge\": \"ask\", \"compact\": \"weird\", \"tell\": \"ask\", \"extra\": \"ask\"}, \"fixes_version\": 2, \"notify\": {\"needs_you\": false, \"stalls\": 0, \"finished\": null, \"other\": false}, \"practices\": {\"tests\": true, \"lint\": \"yes\", \"fmt\": false}, \"groups\": {\"a\": \"One\", \"b\": \"  \", \"c\": 3, \"d\": \" x \"}, \"show_commands\": 1, \"notify_paused_until\": \"2027-01-15T08:00:00Z\", \"first_run_done\": true, \"fixes_notice\": \"true\", \"run_found\": {\"t1\": true, \"t2\": 1, \"a.b\": true, \"t3\": false}, \"thresholds\": {\"quiet_minutes\": 30, \"memory_full\": 0.96, \"other\": 5}, \"unknown\": 1}",
-  "call": [
-   "set_value",
    "run_found.team",
    true
   ],
@@ -4098,8 +3025,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true,
@@ -4123,7 +3048,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4137,10 +3062,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -4150,8 +3071,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true,
@@ -4175,7 +3094,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4189,10 +3108,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -4210,8 +3125,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -4234,7 +3147,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4248,10 +3161,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -4261,8 +3170,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -4285,7 +3192,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4299,10 +3206,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -4320,8 +3223,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -4344,7 +3245,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4358,10 +3259,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -4371,8 +3268,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true,
@@ -4396,7 +3291,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4410,10 +3305,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -4441,8 +3332,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -4465,7 +3354,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4479,10 +3368,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -4492,8 +3377,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -4516,7 +3399,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4530,10 +3413,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -4551,8 +3430,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -4575,7 +3452,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4589,10 +3466,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -4602,8 +3475,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -4626,7 +3497,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4640,10 +3511,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -4661,8 +3528,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -4685,7 +3550,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4699,10 +3564,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -4712,8 +3573,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -4736,7 +3595,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4750,10 +3609,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -4783,8 +3638,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -4806,7 +3659,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4820,10 +3673,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -4833,8 +3682,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -4856,7 +3703,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4870,10 +3717,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -4913,8 +3756,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -4937,7 +3778,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -4951,10 +3792,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -4964,8 +3801,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -4988,7 +3823,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5002,10 +3837,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -5023,8 +3854,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -5047,7 +3876,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5061,10 +3890,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -5074,8 +3899,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -5098,7 +3921,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5112,10 +3935,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -5163,8 +3982,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -5187,7 +4004,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5201,10 +4018,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -5214,8 +4027,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -5238,7 +4049,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5252,10 +4063,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -5293,8 +4100,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -5317,7 +4122,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5331,10 +4136,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -5344,8 +4145,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -5368,7 +4167,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5382,10 +4181,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -5403,8 +4198,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -5427,7 +4220,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5441,10 +4234,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -5454,8 +4243,6 @@
     "tell": "ask",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 2,
    "run_found": {
     "t1": true,
     "a.b": true
@@ -5478,7 +4265,7 @@
    },
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5492,10 +4279,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -5643,8 +4426,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -5658,7 +4439,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5672,10 +4453,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -5685,8 +4462,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -5700,7 +4475,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5714,10 +4489,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -5735,8 +4506,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -5750,7 +4519,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5764,10 +4533,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -5777,8 +4542,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -5792,7 +4555,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5806,10 +4569,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -5857,8 +4616,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -5872,7 +4629,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5886,10 +4643,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -5899,8 +4652,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -5914,7 +4665,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -5928,10 +4679,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -5969,8 +4716,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {
     "tests": true
@@ -5986,7 +4731,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6000,10 +4745,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -6013,8 +4754,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {
     "tests": true
@@ -6030,7 +4769,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6044,10 +4783,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -6085,8 +4820,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -6100,7 +4833,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6114,10 +4847,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -6127,8 +4856,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -6142,7 +4869,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6156,10 +4883,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -6187,98 +4910,6 @@
   "file": "{\"fixes\": {\"nudge\": \"ask\", \"compact\": \"auto\"}, \"notify\": {\"stalls\": false}}",
   "call": [
    "set_value",
-   "fixes_notice",
-   false
-  ],
-  "ok": {
-   "fixes": {
-    "nudge": "ask",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": false,
-   "fixes_version": 1,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": false,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {},
-   "first_run_done": false,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 10,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  },
-  "after": {
-   "fixes": {
-    "nudge": "ask",
-    "compact": "auto",
-    "tell": "auto",
-    "quiet": "auto"
-   },
-   "fixes_notice": false,
-   "fixes_version": 1,
-   "run_found": {},
-   "practices": {},
-   "notify": {
-    "needs_you": true,
-    "stalls": false,
-    "finished": true
-   },
-   "notify_paused_until": null,
-   "show_commands": false,
-   "show_found_teams": false,
-   "groups": {},
-   "first_run_done": false,
-   "getting_started_done": [],
-   "getting_started_hidden": false,
-   "reviewer": {
-    "source": {
-     "kind": "none"
-    },
-    "plan_cap": 50
-   },
-   "thresholds": {
-    "quiet_minutes": 10,
-    "memory_full": 0.75
-   },
-   "ladder": {
-    "nudges": "ladder",
-    "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
-   }
-  }
- },
- {
-  "file": "{\"fixes\": {\"nudge\": \"ask\", \"compact\": \"auto\"}, \"notify\": {\"stalls\": false}}",
-  "call": [
-   "set_value",
    "run_found.team",
    true
   ],
@@ -6289,8 +4920,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {
     "team": true
    },
@@ -6306,7 +4935,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6320,10 +4949,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -6333,8 +4958,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {
     "team": true
    },
@@ -6350,7 +4973,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6364,10 +4987,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -6385,8 +5004,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {
     "a.b": true
    },
@@ -6402,7 +5019,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6416,10 +5033,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -6429,8 +5042,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {
     "a.b": true
    },
@@ -6446,7 +5057,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6460,10 +5071,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -6481,8 +5088,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -6496,7 +5101,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6510,10 +5115,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -6523,8 +5124,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {
     "team": false
    },
@@ -6540,7 +5139,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6554,10 +5153,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -6585,8 +5180,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -6600,7 +5193,7 @@
    "groups": {},
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6614,10 +5207,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -6627,8 +5216,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -6642,7 +5229,7 @@
    "groups": {},
    "first_run_done": true,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6656,10 +5243,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -6677,8 +5260,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -6692,7 +5273,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6706,10 +5287,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -6719,8 +5296,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -6734,7 +5309,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6748,10 +5323,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -6769,8 +5340,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -6784,7 +5353,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6798,10 +5367,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -6811,8 +5376,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -6826,7 +5389,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6840,10 +5403,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -6873,8 +5432,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -6890,7 +5447,7 @@
    },
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6904,10 +5461,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -6917,8 +5470,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -6934,7 +5485,7 @@
    },
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -6948,10 +5499,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -6991,8 +5538,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -7006,7 +5551,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -7020,10 +5565,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -7033,8 +5574,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -7048,7 +5587,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -7062,10 +5601,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -7083,8 +5618,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -7098,7 +5631,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -7112,10 +5645,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -7125,8 +5654,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -7140,7 +5667,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -7154,10 +5681,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -7205,8 +5728,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -7220,7 +5741,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -7234,10 +5755,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -7247,8 +5764,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -7262,7 +5777,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -7276,10 +5791,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -7317,8 +5828,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -7332,7 +5841,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -7346,10 +5855,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -7359,8 +5864,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -7374,7 +5877,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -7388,10 +5891,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },
@@ -7409,8 +5908,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -7424,7 +5921,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -7438,10 +5935,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   },
   "after": {
@@ -7451,8 +5944,6 @@
     "tell": "auto",
     "quiet": "auto"
    },
-   "fixes_notice": false,
-   "fixes_version": 1,
    "run_found": {},
    "practices": {},
    "notify": {
@@ -7466,7 +5957,7 @@
    "groups": {},
    "first_run_done": false,
    "getting_started_done": [],
-   "getting_started_hidden": false,
+   "getting_started_hidden": false, "fixes_notice": true,
    "reviewer": {
     "source": {
      "kind": "none"
@@ -7480,10 +5971,6 @@
    "ladder": {
     "nudges": "ladder",
     "attention": "ladder"
-   },
-   "pause_rules": {
-    "high_tokens": false,
-    "keeps_acting": false
    }
   }
  },

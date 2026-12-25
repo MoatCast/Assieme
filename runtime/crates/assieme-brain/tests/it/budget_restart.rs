@@ -15,9 +15,10 @@ fn resume_reaches_an_agent_that_restarted_while_paused() {
     let core = testkit::FakeCore::start_failing(&sock, HashMap::from([("terminal.send", json!({}))]), "addr-old");
     let rt = Runtime::new("t", Some(sock));
     budget::set_limits("t", &json!({"*": 100}), "pause", &rt, &BTreeMap::new(), 0, Some(now), Some(&log)).unwrap();
-    let pane = |address: &str| json!({"budget": {"used": 200, "agents": []}, "panes": [{"role": "a", "state": "idle", "address": address}]});
-    assert_eq!(budget::check("t", &pane("addr-old"), &rt, now, None, Some(&log)).len(), 1);
-    budget::check("t", &pane("addr-new"), &rt, now, None, Some(&log)); // the agent restarted: same role, new address
+    let pane = |address: &str, state: &str| json!({"budget": {"used": 200, "agents": []}, "panes": [{"role": "a", "state": state, "address": address}]});
+    assert_eq!(budget::check("t", &pane("addr-old", "stuck"), &rt, now, None, Some(&log)).len(), 1);
+    // the agent restarted: same role, new address, and idle there, with the work it was stopped in still to do
+    budget::check("t", &pane("addr-new", "idle"), &rt, now, None, Some(&log));
 
     let reply = budget::resume("t", "*", 0, &rt, Some(now), "you", Some(&log));
     assert_eq!(reply["ok"], true, "{reply}");

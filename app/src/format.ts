@@ -20,10 +20,11 @@ export const clock = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${St
 export const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 export const upperFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-export const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+/** For text that goes on in a sentence; a product's name keeps its capital. */
+export const lowerFirst = (s: string) => (/^(Claude|Codex|Assieme)\b/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1));
 
 /** Ends the text with a full stop unless it already ends a sentence. */
-export const sentence = (s: string) => (/[.!?”]$/.test(s) ? s : `${s}.`);
+export const sentence = (s: string) => (/[.!?”…]$/.test(s) ? s : `${s}.`);
 
 /** Tokens as Paper writes them: 10M, 38K. */
 export function tokens(n: number) {

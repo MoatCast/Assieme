@@ -25,7 +25,7 @@ pub fn one_lead(roles: &[Value]) -> Vec<Value> {
 /// A finished start stays on First run for 10 minutes; one that failed until the person retries or removes it.
 pub(super) const KEEP_DONE_S: f64 = 600.0;
 
-/// A start's progress record, as the snapshot shows it (`done_at` is dropped from it).
+/// A start's progress record, as the snapshot shows it.
 pub(super) fn record(team: &str, project: &str, roles: &[&str]) -> Shared {
     let roles: Vec<Value> = roles.iter().map(|r| json!({"role": r, "state": "starting", "detail": ""})).collect();
     Arc::new(Mutex::new(
@@ -109,6 +109,7 @@ impl Starter {
             .filter(|n| !joining || name != Some(*n))
             .map(String::from)
             .collect();
+        let elsewhere = saved_elsewhere(&self.teams, project);
         // held only for bookkeeping: the caller's git work must not block records()
         let mut st = lock(&self.recs);
         let open: Vec<Value> = st.0.iter().map(|r| lock(r).clone()).filter(|r| r["done"] == false).collect();
@@ -136,7 +137,12 @@ impl Starter {
         if let Some(n) = name.filter(|n| taken.contains(*n)) {
             return Err(NewTeamError::new("start", format!("{n} is still running.")));
         }
-        let chosen = name.map_or_else(|| team_name(project, &taken), String::from);
+        // a schedule keeps its team when it moves to another project
+        if let Some(n) = name.filter(|n| elsewhere.contains(*n) && !sched.contains(*n)) {
+            let of = self.project_of(n).unwrap_or_default();
+            return Err(NewTeamError::new("name", format!("{n} is the saved team of {of}. Choose another name.")));
+        }
+        let chosen = name.map_or_else(|| team_name(project, &(&taken | &elsewhere)), String::from);
         st.1.insert(project.into(), chosen.clone());
         Ok(chosen)
     }
@@ -154,7 +160,27 @@ impl Starter {
         scripts_: Option<&BTreeMap<String, String>>,
         allow_scripts: &[String],
     ) -> Result<Value, BrainError> {
+        self.start_with_private(project, task, roles, practices, name, scripts_, allow_scripts, &[])
+    }
+
+    /// [`start`](Self::start) with the private files the person ticked. What a role itself says about them never
+    /// counts: a draft, a schedule or a team from elsewhere can't take a private file along.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_with_private(
+        &self,
+        project: &str,
+        task: &str,
+        roles: &[Value],
+        practices: &Value,
+        name: Option<&str>,
+        scripts_: Option<&BTreeMap<String, String>>,
+        allow_scripts: &[String],
+        private_files: &[String],
+    ) -> Result<Value, BrainError> {
         validate(roles)?;
+        let mut roles = roles.to_vec();
+        roles.iter_mut().for_each(|r| r["private_files"] = json!(private_files));
+        let roles = &roles[..];
         let project = expanduser(project);
         let check = project_check(&project);
         if check["ok"] != true {
@@ -205,15 +231,17 @@ impl Starter {
             Ok((tm, fresh, made))
         })();
         lock(&self.recs).1.remove(&project);
-        let (tm, fresh, made) = built?;
+        let (mut tm, fresh, made) = built?;
         crate::comeback::withdraw(&name, None); // it starts fresh: an earlier team of this name no longer returns
         if task.trim().is_empty() {
             // a new team without a task waits for one: an earlier team of this name must not hand it its old goal
             crate::brief::save(&name, Some(""), None)?;
         } else {
-            // the lead moves its task's card on the Board; without one it had no card to move (L8)
-            let lead = tm.roles.iter().find(|r| r.parent.is_none()).map(|r| r.name.as_str());
-            let _ = crate::tasks::add_once(&name, task.trim(), lead);
+            // the lead moves its task's card on the Board; without one it had no card to move (L8). One that waits for
+            // a sign-in is not in `tm`.
+            let lead = roles.iter().find(|r| str_of(r, "parent").is_none_or(str::is_empty));
+            let starts = lead.is_some_and(|r| !r["wait_for"].is_object());
+            let _ = crate::tasks::add_once(&name, task.trim(), lead.and_then(|r| str_of(r, "name")), starts);
         }
         let rec = record(&name, &project, &tm.roles.iter().map(|r| r.name.as_str()).collect::<Vec<_>>());
         for w in &waits {
@@ -239,22 +267,27 @@ impl Starter {
             // anything here would otherwise vanish with the thread
             let run = || -> Result<(), BrainError> {
                 if made > 0 {
-                    started(&tm.name, "start_copies", copies_title(&tm.project, made)); // Start again uses the old ones
+                    started(&tm.name, "start_copies", copies_title(&tm.project, made), made); // Start again uses the old ones
                 }
                 setup_scripts(&rec, &tm, &fresh);
+                // this start made these copies: a change in one is the setup script's, not work to save first
+                tm.roles.iter_mut().for_each(|r| r.keep_changes |= fresh.contains_key(&r.name));
                 // Clicking Start in the app is the person's agreement to trust the folder.
-                let results = team::start(&tm, Some(&task), &rt, &|_| true, None)?;
+                let up = |s: &team::Started| fill(&rec, std::slice::from_ref(s));
+                let results = team::start_telling(&tm, Some(&task), &rt, &|_| true, None, &up)?;
+                if let Some(why) = none_came_up(&lock(&rec)) {
+                    return Err(BrainError::new(why));
+                }
                 for r in tm.roles.iter().filter(|r| r.resume.is_some()) {
                     // a conversation brought over is picked up once; later starts begin fresh
                     if results.iter().any(|s| s.role == r.name && s.address.is_some()) {
                         clear_resume(&team_folder(&teams, &tm.name)?, &r.name)?;
                     }
                 }
-                fill(&rec, &results);
-                let rules = preset::rules_on(&tm.practices).len();
-                if rules > 0 && results.iter().any(|s| s.address.is_some()) {
-                    let rules = if rules == 1 { "1 team rule".into() } else { format!("the {rules} team rules") };
-                    started(&tm.name, "start_rules", format!("Added {rules} to each agent’s instructions"));
+                if results.iter().any(|s| s.address.is_some()) {
+                    let rules = preset::rule_total(&tm.practices);
+                    let what = format!("Added the {rules} team rules to each agent’s instructions");
+                    started(&tm.name, "start_rules", what, rules);
                 }
                 Ok(())
             };
@@ -283,7 +316,16 @@ impl Starter {
         let goal = crate::brief::load(team_name)["goal"].as_str().unwrap_or("").to_string();
         let task = if task.trim().is_empty() { goal.as_str() } else { task };
         let practices = Value::Object(tm.practices.clone());
-        self.start(&tm.project, task, &roles, &practices, Some(team_name), Some(&tm.scripts), &[])
+        self.start_with_private(
+            &tm.project,
+            task,
+            &roles,
+            &practices,
+            Some(team_name),
+            Some(&tm.scripts),
+            &[],
+            &tm.private_files(),
+        )
     }
 
     /// A failed start of `tm` whose project folder isn't there, with the steps Assieme took.
@@ -358,6 +400,25 @@ impl Starter {
 
     /// One more agent for a running team: added to its saved folder, then started like any other.
     pub fn add_agent(&self, team_name: &str, role: &Value) -> Result<Value, NewTeamError> {
+        self.add_agent_with(team_name, role, &|_| Ok(()))
+    }
+
+    /// The next free builder name in a team, and the coding agent `like` runs on (the lead's once `like` has gone).
+    pub(crate) fn next_builder(&self, team_name: &str, like: &str) -> Result<(String, String), BrainError> {
+        let tm = preset::load(&team_folder(&self.teams, team_name)?, false)?;
+        let taken = |n: &String| tm.roles.iter().any(|r| r.name == *n) || worktree::left_over(&tm, n);
+        let name = (1..).map(|n| format!("builder-{n}")).find(|n| !taken(n)).unwrap_or_default();
+        let agent = tm.roles.iter().find(|r| r.name == like).or(tm.roles.first()).map(|r| r.agent.clone());
+        Ok((name, agent.unwrap_or_default()))
+    }
+
+    /// `add_agent`, with `prepare` run in the new copy before the agent starts. When it fails, the agent is not added.
+    pub fn add_agent_with(
+        &self,
+        team_name: &str,
+        role: &Value,
+        prepare: &dyn Fn(&str) -> Result<(), BrainError>,
+    ) -> Result<Value, NewTeamError> {
         let folder = team_folder(&self.teams, team_name)?;
         if !folder.join("team.toml").is_file() {
             return Err(NewTeamError::new(
@@ -373,6 +434,7 @@ impl Starter {
         }
         let mut role = role.clone();
         let (saved_team, mut all) = saved(&folder)?;
+        role["private_files"] = json!(saved_team.private_files()); // the person's ticks at setup, never the caller's
         if let Some(n) = str_of(&role, "name").filter(|n| all.iter().any(|r| str_of(r, "name") == Some(n))) {
             return Err(NewTeamError::new("name", format!("{n} is already in this team. Choose another name.")));
         }
@@ -425,11 +487,14 @@ impl Starter {
         ));
         std::fs::write(folder.join("team.toml"), file).map_err(io)?;
         drop(_one);
-        let tm = preset::load(&folder, true)?;
-        if let Err(e) = worktree::ensure(&tm, tm.roles.iter().find(|r| r.name == name).unwrap_or(&new)) {
+        let mut tm = preset::load(&folder, true)?;
+        let added = tm.roles.iter().find(|r| r.name == name).unwrap_or(&new);
+        if let Err(e) = worktree::ensure_prepared(&tm, added, prepare) {
             let _ = forget_role(&folder, &name);
             return Err(e.into());
         }
+        // the start looks at the copy again: what was prepared in it is no one's unsaved work
+        tm.roles.iter_mut().filter(|r| r.name == name).for_each(|r| r.keep_changes = true);
         let rec = record(team_name, &tm.project, &[&name]);
         lock(&self.recs).0.push(rec.clone());
         let rt = self.rt.clone();
@@ -472,6 +537,14 @@ impl Starter {
         st.0.retain(|r| lock(r)["roles"].as_array().is_some_and(|a| !a.is_empty()));
     }
 
+    /// The person stopped the whole team: its finished starts say no more, even of an agent that asked first.
+    pub fn stopped(&self, team_name: &str) {
+        lock(&self.recs).0.retain(|r| {
+            let r = lock(r);
+            r["team"] != team_name || r["done"] == false
+        });
+    }
+
     pub fn records(&self) -> Vec<Value> {
         let mut st = lock(&self.recs);
         st.0.retain(|r| {
@@ -479,13 +552,7 @@ impl Starter {
             let shown = r["roles"].as_array().is_some_and(|a| !a.is_empty()) || !r["error"].is_null();
             r["done"] == false || shown && (now() - r["done_at"].as_f64().unwrap_or(0.0) <= KEEP_DONE_S || failed(&r))
         });
-        st.0.iter()
-            .map(|r| lock(r).clone())
-            .map(|mut r| {
-                r.as_object_mut().map(|m| m.remove("done_at"));
-                r
-            })
-            .collect()
+        st.0.iter().map(|r| lock(r).clone()).collect()
     }
 }
 
@@ -516,20 +583,34 @@ pub(super) fn finish(rec: &Shared, outcome: std::thread::Result<Result<(), Brain
             p.downcast_ref::<&str>()
                 .map(|s| s.to_string())
                 .or_else(|| p.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "something went wrong".into()),
+                .unwrap_or_else(|| "The start stopped because of an error in Assieme. Choose Try again.".into()),
         ),
     };
     let mut r = lock(rec);
+    if error.is_some() {
+        r["cause"] = json!({"kind": "other", "at": crate::quiet::stamp(crate::status::now_utc()), "steps": []});
+    }
     (r["error"], r["done"], r["done_at"]) = (json!(error), json!(true), json!(now()));
 }
 
-/// What a new team's start did, for "What Assieme did today" and Activity.
-fn started(team: &str, action: &str, title: String) {
+/// Why no agent of a new team came up, in the first one's words; None when one did, or still waits for its turn.
+fn none_came_up(r: &Value) -> Option<String> {
+    let rows = r["roles"].as_array().filter(|a| !a.is_empty())?;
+    if !rows.iter().all(|x| FAILED.iter().any(|s| x["state"] == *s)) {
+        return None;
+    }
+    let why = rows.iter().filter_map(|x| x["detail"].as_str()).find(|d| !d.is_empty());
+    Some(why.unwrap_or("No agent came up.").into())
+}
+
+/// What a new team's start did, for Assieme's notes in Team overview and Activity.
+/// `count`: how many agents or rules it is about.
+fn started(team: &str, action: &str, title: String, count: usize) {
     crate::live::record(crate::live::Record {
         action,
         team: Some(team),
         by: "auto",
-        extra: crate::fixes::obj(json!({"title": title})),
+        extra: crate::fixes::obj(json!({"title": title, "count": count})),
         ..Default::default()
     });
 }
@@ -579,5 +660,27 @@ pub(super) fn setup_scripts(rec: &Shared, tm: &Team, fresh: &BTreeMap<String, St
             by: "assieme",
             ..Default::default()
         });
+    }
+}
+
+#[cfg(test)]
+mod start_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_team_with_no_agent_up_says_why() {
+        let rec = |roles: Value| none_came_up(&json!({"roles": roles}));
+        let row = |state: &str, detail: &str| json!({"role": "r", "state": state, "detail": detail});
+        assert_eq!(rec(json!([row("failed", "bad name"), row("exited", "")])).as_deref(), Some("bad name"));
+        assert_eq!(rec(json!([row("failed", "bad name"), row("running", "")])), None);
+        assert_eq!(rec(json!([row("failed", "bad name"), row("waiting", "")])), None, "one starts after a sign-in");
+    }
+
+    #[test]
+    fn a_failed_start_says_when_and_why_for_the_window() {
+        let r = record("shop", "/p", &["builder"]);
+        finish(&r, Ok(Err(BrainError::new("bad name"))));
+        let r = lock(&r);
+        assert_eq!((&r["error"], &r["cause"]["kind"]), (&json!("bad name"), &json!("other")), "{r}");
     }
 }

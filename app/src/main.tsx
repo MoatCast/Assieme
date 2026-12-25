@@ -6,7 +6,6 @@ import MenuBar from "./MenuBar";
 import { startOf } from "./start";
 import { WhatsNewHost } from "./WhatsNew";
 
-try { localStorage.removeItem("assieme.theme"); } catch { /* the old in-app override: Assieme now follows the Mac */ }
 // Team windows; the menu bar panel and an agent's own window are other pages of the same app. Updates are Tauri's (updates.rs).
 const start = startOf(location.search);
 const agent = start.team && start.agent ? { team: start.team, agent: start.agent } : null;

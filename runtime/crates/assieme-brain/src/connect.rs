@@ -3,10 +3,6 @@
 //! - Claude Code: a plugin from a local marketplace Assieme writes (`plugin`), with its ask hook.
 //! - The Claude app: an extension (.mcpb), opened so the app shows its own install window; listed there as a connector.
 //! - Codex in the ChatGPT app: a plugin from the same marketplace, with per-tool approval.
-//!
-//! The old Connect button added plain `mcp` entries instead; installing removes them so an app never runs Assieme twice.
-//! The Claude app rewrites its config file from memory while open (seen on 8 November 2026), so its old entry is only
-//! removed with the app closed.
 use crate::prelude::*;
 use serde_json::json;
 use std::process::Command;
@@ -21,7 +17,6 @@ const APPS: [(&str, &str, &str); 3] = [
     ("codex", "Codex in the ChatGPT app", "plugin, experimental"),
 ];
 const FINISH_IN_APP: &str = "Finish in the Claude app’s install window.";
-const QUIT_APP: &str = "Quit the Claude app, then open Settings here again to remove its old Assieme entry.";
 const REMOVE_IN_APP: &str = "Remove it in the Claude app: Settings → Extensions → Assieme.";
 const APP_OUTDATED: &str = "An older version is installed. Install it again to update.";
 
@@ -64,10 +59,6 @@ fn cli(args: &[&str]) -> Result<String, String> {
 /// A step that may already be done (a marketplace added before, nothing to remove).
 fn quiet(args: &[&str]) -> bool {
     exec(args).is_ok_and(|o| o.status.success())
-}
-
-fn desktop_open() -> bool {
-    quiet(&["pgrep", "-x", "Claude"])
 }
 
 /// The version of the plugin an app has installed and turned on.
@@ -166,24 +157,6 @@ pub fn refresh() {
     }
 }
 
-fn desktop_config() -> PathBuf {
-    support().join("claude_desktop_config.json")
-}
-
-/// The old Connect button's entry in the Claude app's config, removed only while the app is closed.
-fn drop_old_app_entry() -> Result<Option<String>, String> {
-    let Some(mut data) = load(&desktop_config()) else { return Ok(None) };
-    if !data.get("mcpServers").and_then(Value::as_object).is_some_and(|s| s.contains_key(NAME)) {
-        return Ok(None);
-    }
-    if desktop_open() {
-        return Ok(Some(QUIT_APP.into()));
-    }
-    data["mcpServers"].as_object_mut().map(|s| s.remove(NAME));
-    crate::quiet::write_json(&desktop_config(), &Value::Object(data)).map_err(|e| e.to_string())?;
-    Ok(None)
-}
-
 fn status(problem: Option<(&str, String)>) -> Value {
     let exe = crate::plugin::exe();
     let (want, mine) = (crate::plugin::version(&exe), ours(&market(), Path::new(&exe)));
@@ -195,9 +168,6 @@ fn status(problem: Option<(&str, String)>) -> Value {
         let installed = version.is_some();
         let outdated = version.is_some_and(|v| v != want) && mine;
         let mut problem = problem.as_ref().filter(|(a, _)| *a == app).map(|(_, p)| p.clone());
-        if app == "claude-app" && installed && problem.is_none() {
-            problem = drop_old_app_entry().unwrap_or(None);
-        }
         if app == "claude-app" && outdated && problem.is_none() {
             problem = Some(APP_OUTDATED.into());
         }
@@ -223,10 +193,9 @@ fn install(app: &str) -> Result<Option<String>, String> {
         if !support().is_dir() {
             return Ok(Some("The Claude app isn’t installed on this Mac.".into()));
         }
-        let problem = drop_old_app_entry()?;
         cli(&["open", built["extension"].as_str().unwrap_or_default()])?; // the app's own install window
         let current = installed_version(app, None).is_some_and(|v| v == crate::plugin::version(&crate::plugin::exe()));
-        return Ok(problem.or_else(|| (!current).then(|| FINISH_IN_APP.to_string())));
+        return Ok((!current).then(|| FINISH_IN_APP.to_string()));
     };
     let Some(exe) = crate::setup::agent_path(name) else {
         return Ok(Some(format!(
@@ -235,10 +204,6 @@ fn install(app: &str) -> Result<Option<String>, String> {
         )));
     };
     let exe = exe.to_string_lossy();
-    let scope: &[&str] = if app == "claude-code" { &["--scope", "user"] } else { &[] };
-    if quiet(&[&exe, "mcp", "get", NAME]) {
-        cli(&[&[&exe, "mcp", "remove"], scope, &[NAME]].concat())?; // the old Connect button's entry
-    }
     quiet(&[&exe, "plugin", "marketplace", "add", &market.to_string_lossy()]); // already added: fine
     // installed in another version: Claude Code updates it in place ("Install again"); Codex's add does either
     if app == "claude-code" && installed_version(app, Some(&exe)).is_some() {

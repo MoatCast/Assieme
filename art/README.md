@@ -17,10 +17,8 @@ kept.
     the conductor frames and the band.
   - `logo/final/`: the app icon, menu bar and top bar marks.
 - `setup-stage/`: the Setup stage cast, props and backdrops. `app_export.py` writes `app/src/assets/setup-stage/` and
-  `app/src/setupScene.gen.json`; `service.py` draws `stills/window-1b-split.png`, the source of
-  `app/src/assets/setup-pictures/why-split.png`. `fetch_anims.py` downloads the animations listed in `anims.tsv` from
+  `app/src/setupScene.gen.json`. `fetch_anims.py` downloads the animations listed in `anims.tsv` from
   PixelLab. Tests: `uv run --with pytest --with pillow python -m pytest -q test_check.py`.
-- `musicians.py`: the earlier hand-drawn musicians, kept for `tests/test_art_build.py`.
 
-The team stage art in `app/src/assets/stage/` (backdrop, conductor, note) was edited in PixelLab's editor after export
+The team stage art in `app/src/assets/stage/` (backdrop, conductor) was edited in PixelLab's editor after export
 and has no build script; the app copies are the source.

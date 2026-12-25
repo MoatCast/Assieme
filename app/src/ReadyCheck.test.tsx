@@ -63,9 +63,9 @@ test("more than three git projects name three and count the rest", async () => {
   within(row("projects")).getByText("a, b, c and 2 more");
 });
 
-test("the page says where it is: 2 of 3, and Back and Cancel are its own", async () => {
+test("the page says where it is: 2 of 4, and Back and Cancel are its own", async () => {
   const p = await show(st(true, { claude: { installed: true, signed_in: true } }));
-  screen.getByText("2 of 3 · This Mac");
+  screen.getByText("2 of 4 · This Mac");
   fireEvent.click(button("‹ Back"));
   fireEvent.click(button("Cancel"));
   expect(p.onBack).toHaveBeenCalled();
@@ -110,8 +110,17 @@ test("with no coding agent: one Coding agent row, Continue off and why, and the 
 test("an installed agent that isn't signed in does not block Continue", async () => {
   const p = await show(st(true, { claude: { installed: true, signed_in: false }, codex: NOT }));
   within(row("claude")).getByText("Installed, sign-in needed");
+  expect(button("Sign in")).toHaveClass("ui-key-primary");
+  expect(button("Sign in")).toHaveFocus();
+  expect(button("Continue")).not.toHaveClass("ui-key-primary");
   fireEvent.click(button("Continue"));
   expect(p.onContinue).toHaveBeenCalled();
+});
+
+test("two installed agents, both signed out: only the first Sign in is ivory", async () => {
+  await show(st(true, { claude: { installed: true, signed_in: false }, codex: { installed: true, signed_in: false } }));
+  expect(within(row("claude")).getByRole("button")).toHaveClass("ui-key-primary");
+  expect(within(row("codex")).getByRole("button")).not.toHaveClass("ui-key-primary");
 });
 
 test("choosing Install in the sheet starts the install already confirmed", async () => {

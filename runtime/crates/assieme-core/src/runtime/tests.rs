@@ -459,6 +459,107 @@ async fn label_and_kill_reply_with_the_record_observed_before_flushing() {
     }
 }
 
+#[tokio::test]
+async fn a_held_note_for_a_terminal_removed_meanwhile_is_refused() {
+    let (mut core, root) = test_core();
+    core.flush_saved().await.unwrap();
+    let (release, blocked) = mpsc::channel::<()>();
+    Arc::get_mut(&mut core).unwrap().registry_writer = RegistryWriter::start(move |_| {
+        let _ = blocked.recv_timeout(Duration::from_secs(5));
+        Ok(())
+    })
+    .unwrap();
+    let id = on_unlinked_holder(&core);
+    let sent = {
+        let call = crate::api::Call { core: &core, conn: None, plain: None };
+        let params = json!({"terminal": crate::terminals::address(id), "text": "hello", "deliver": "next_turn"});
+        let request = crate::api::dispatch(&call, "terminal.send", params);
+        tokio::pin!(request);
+        assert!(tokio::time::timeout(Duration::from_millis(10), &mut request).await.is_err());
+        core.remove(&mut core.lock(), id);
+        drop(release);
+        request.await
+    };
+    drop(core);
+    remove_root(&root);
+    assert_eq!(sent.unwrap_err().kind, "not_found");
+}
+
+/// An agent reads what was typed into it during a turn when that turn ends, not when a question stops it.
+#[tokio::test]
+async fn a_message_read_at_the_end_of_a_turn_does_not_end_a_later_wait() {
+    let (core, root) = test_core();
+    let (agent, child) = (on_unlinked_holder(&core), on_unlinked_holder(&core));
+    let report = |state| {
+        let report = ghostty_vt::StatusReport {
+            state,
+            kind: None,
+            progress: None,
+            id: String::new(),
+            app: String::new(),
+            title: String::new(),
+            message: String::new(),
+        };
+        core.report_status(&mut core.lock(), agent, &[report]);
+    };
+    let wait = async || {
+        let spec = crate::wait::WaitSpec { output: None, timeout: Duration::from_millis(10), after_turn: None };
+        core.wait(child, spec, Some(agent)).await.reason
+    };
+    report("working");
+    core.lock().messages.insert(agent, None);
+    report("blocked");
+    assert_eq!(wait().await, "message", "still in its queue");
+    report("working");
+    core.lock().messages.insert(agent, None);
+    report("idle");
+    report("working");
+    assert_eq!(wait().await, "timeout", "its last turn took the message");
+    drop(core);
+    remove_root(&root);
+}
+
+#[tokio::test]
+async fn a_removed_terminal_leaves_no_memory_behind() {
+    let (core, root) = test_core();
+    let id = on_unlinked_holder(&core);
+    let other = on_unlinked_holder(&core);
+    let t = crate::terminals::address(id);
+    let left = |st: &State| {
+        [
+            st.stitched.contains_key(&id),
+            st.gates.contains_key(&id),
+            st.queues.contains_key(&id),
+            st.sends.contains_key(&id),
+            st.last_output.contains_key(&id),
+            st.output_seq.contains_key(&id),
+            st.messages.contains_key(&id),
+            st.last_send.keys().any(|(from, to)| *from == t || *to == id),
+        ]
+    };
+    let mut st = core.lock();
+    st.stitched.insert(id, (0, Default::default()));
+    st.gates.insert(id, Default::default());
+    st.queues.insert(id, Default::default());
+    st.sends.insert(id, Default::default());
+    st.last_output.insert(id, Instant::now());
+    st.output_seq.insert(id, 1);
+    st.messages.insert(id, None);
+    st.last_send.extend([
+        ((t.clone(), other), 1),
+        ((crate::terminals::address(other), id), 1),
+        (("rohan/t1".into(), other), 1),
+    ]);
+    core.record_finish(&mut st, id, Exit { code: Some(0), signal: None }, "exited");
+    assert!(!st.stitched.contains_key(&id), "a finished terminal is read from its saved screen");
+    core.remove(&mut st, id);
+    assert_eq!(left(&st), [false; 8]);
+    assert_eq!(st.last_send.len(), 1, "another terminal's stay");
+    drop(st);
+    drop(core);
+    remove_root(&root);
+}
+
 #[test]
 fn a_blocked_registry_write_does_not_hold_the_core_lock() {
     use std::os::unix::ffi::OsStrExt;
@@ -578,6 +679,24 @@ fn a_new_holder_of_another_build_reports_both_identities() {
 /// A frame no core can read: the reader of a link that gets it fails.
 const GARBAGE: [u8; 9] = [proto::OUTPUT, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff];
 
+/// What the holder "fake" answers a hello: it runs terminal `id`.
+fn fake_welcome(id: u32) -> Vec<u8> {
+    let held = proto::HeldTerminal { id, pid: 0, cols: 80, rows: 24, exit: None, raw_offset: 0, saved_offset: 0 };
+    let welcome = proto::Welcome {
+        version: proto::VERSION,
+        instance: "fake".into(),
+        pid: 0,
+        build: crate::client::build_id(),
+        login_session: None,
+        draining: false,
+        previous: "crash".into(),
+        terminals: vec![held],
+    };
+    let mut frames = proto::json_frame(proto::WELCOME, 0, &welcome);
+    frames.extend(proto::frame(proto::TAIL, id, b""));
+    frames
+}
+
 /// A core with one live terminal on a fake holder. Each connection's hello is
 /// answered as told ("welcome", "garbage", or both), and the fake reports
 /// what it saw: connection number, then "hello", "no hello" or "closed".
@@ -597,19 +716,7 @@ fn on_fake_holder(root: &std::path::Path, answers: &[&str]) -> (Arc<Core>, u32, 
         st.reg.terminals.get_mut(&id).unwrap().holder = Some("fake".into());
         id
     };
-    let held = proto::HeldTerminal { id, pid: 0, cols: 80, rows: 24, exit: None, raw_offset: 0, saved_offset: 0 };
-    let welcome = proto::Welcome {
-        version: proto::VERSION,
-        instance: "fake".into(),
-        pid: 0,
-        build: crate::client::build_id(),
-        login_session: None,
-        draining: false,
-        previous: "crash".into(),
-        terminals: vec![held],
-    };
-    let mut welcome = proto::json_frame(proto::WELCOME, 0, &welcome);
-    welcome.extend(proto::frame(proto::TAIL, id, b""));
+    let welcome = fake_welcome(id);
     let socket = root.join("run/core.holder.fake.sock");
     let listener = platform::listen(&socket).unwrap();
     let answers: Vec<Vec<u8>> = answers
@@ -753,6 +860,132 @@ fn startup_skips_a_holder_that_never_answers_or_speaks_another_protocol_version(
     assert_eq!(core.lock().disconnected.len(), 2, "a stop still reaches both");
     let refused = core.take_over(platform::connect(&other).unwrap(), false, &other, None).unwrap_err();
     assert!(refused.to_string().contains("protocol version"), "{refused}");
+    drop(core);
+    remove_root(&root);
+}
+
+/// A live terminal whose holder is not linked: it did not answer yet, or its link was lost.
+fn on_unlinked_holder(core: &Core) -> u32 {
+    let mut st = core.lock();
+    let new = crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() };
+    let id = st.reg.create(new, 0).unwrap();
+    let t = st.reg.terminals.get_mut(&id).unwrap();
+    (t.holder, t.pid) = (Some("fake".into()), Some(7));
+    id
+}
+
+#[tokio::test]
+async fn a_terminal_out_of_reach_is_refused_and_never_reported_stopped() {
+    let (core, root) = test_core();
+    let id = on_unlinked_holder(&core);
+    let t = crate::terminals::address(id);
+    let call = crate::api::Call { core: &core, conn: None, plain: None };
+    let calls = [
+        ("terminal.send", json!({"terminal": t, "text": "hello"})),
+        ("terminal.send", json!({"terminal": t, "text": "hello", "deliver": "set_aside"})),
+        ("terminal.keys", json!({"terminal": t, "keys": ["esc"]})),
+        ("terminal.interrupt", json!({"terminal": t})),
+        ("terminal.kill", json!({"terminal": t})),
+    ];
+    for (method, params) in calls {
+        let error = crate::api::dispatch(&call, method, params).await.unwrap_err();
+        assert_eq!(error.kind, "unavailable", "{method}: {error:?}");
+        assert!(error.message.contains("out of reach"), "{method}: {error:?}");
+        assert!(still_live(&core, id), "{method}");
+        assert!(core.lock().killing.is_empty(), "{method}: a later end is not this request's");
+    }
+    drop(core);
+    remove_root(&root);
+}
+
+/// The next start asks its holder, or records that it was lost.
+#[tokio::test]
+async fn stopping_the_core_records_no_end_for_a_terminal_out_of_reach() {
+    let (core, root) = test_core();
+    let id = on_unlinked_holder(&core);
+    core.shutdown(false).await.unwrap();
+    assert!(still_live(&core, id));
+    drop(core);
+    remove_root(&root);
+}
+
+#[tokio::test]
+async fn a_message_to_a_terminal_that_has_gone_leaves_no_queue() {
+    let (core, root) = test_core();
+    let none = |_: &State, _: &crate::terminals::Terminal| Ok(((), vec![]));
+    assert_eq!(core.type_in(9, Duration::ZERO, false, none).await.unwrap_err().kind, "finished");
+    assert!(core.lock().queues.is_empty() && core.lock().sends.is_empty());
+    drop(core);
+    remove_root(&root);
+}
+
+#[tokio::test]
+async fn a_program_that_outlives_its_kill_is_not_reported_stopped() {
+    let (core, root) = test_core();
+    let id = on_unlinked_holder(&core);
+    let (writer, frames) = mpsc::channel();
+    let (bye, _) = mpsc::channel();
+    core.lock().holders.push(Link { writer, pid: 0, instance: "fake".into(), current: true, bye, bye_rx: None });
+    let call = crate::api::Call { core: &core, conn: None, plain: None };
+    let killed = crate::api::dispatch(&call, "terminal.kill", json!({"terminal": crate::terminals::address(id)})).await;
+    assert_eq!(frames.try_iter().filter(|f| f[0] == proto::SIGNAL).count(), 3);
+    let error = killed.unwrap_err();
+    assert!(error.kind == "unavailable" && error.message.contains("not stopped"), "{error:?}");
+    // The signals went out, so an end that comes late is still this kill's.
+    core.finish(&mut core.lock(), id, Exit { code: None, signal: Some(9) });
+    assert_eq!(core.lock().reg.terminals[&id].reason.as_deref(), Some("killed"));
+    drop(core);
+    remove_root(&root);
+}
+
+/// A holder answers a hello from a queue: one it got while it was stuck can be served late, which cuts the newer link.
+#[tokio::test]
+async fn a_holder_slow_to_answer_is_taken_back_until_it_is_gone() {
+    let root = crate::test_tmp().join(format!("asm-holder-slow-{}", platform::random_hex()));
+    let paths = Paths {
+        state: root.join("state"),
+        config: root.join("config.toml"),
+        socket: root.join("run/core.sock"),
+        holder_socket: root.join("run/core.holder.sock"),
+    };
+    paths.create_dirs().unwrap();
+    let listener = platform::listen(&root.join("run/core.holder.slow.sock")).unwrap();
+    let (cut, cuts) = mpsc::channel::<()>();
+    let welcome = fake_welcome(1);
+    let holder = std::thread::spawn(move || {
+        let mut unanswered = Vec::new();
+        for (n, stream) in listener.incoming().take(3).enumerate() {
+            let mut stream = stream.unwrap();
+            let _ = proto::read(&mut stream);
+            if n == 0 {
+                unanswered.push(stream);
+                continue;
+            }
+            io::Write::write_all(&mut stream, &welcome).unwrap();
+            let _ = cuts.recv();
+        }
+    });
+    let core = Core::start(paths, CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
+    let id = on_unlinked_holder(&core);
+    assert_eq!((id, core.lock().disconnected.len()), (1, 1));
+    let retries = tokio::spawn(core.clone().retry_holders());
+    let linked = |st: &State| st.link(id).is_some() && st.screens.contains_key(&id);
+    assert!(core.wait_for(Duration::from_secs(10), linked).await, "the holder answered: its terminal is back");
+    assert!(core.lock().disconnected.is_empty());
+    let first = core.lock().link(id).unwrap().writer.clone();
+    cut.send(()).unwrap();
+    let start = Instant::now();
+    while first.send(Vec::new()).is_ok() && start.elapsed() < Duration::from_secs(10) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(core.wait_for(Duration::from_secs(10), linked).await, "a cut link is no lost holder");
+    assert!(still_live(&core, id));
+    cut.send(()).unwrap();
+    holder.join().unwrap();
+    let ended = |st: &State| !st.reg.terminals[&id].is_live();
+    assert!(core.wait_for(Duration::from_secs(20), ended).await, "the holder is gone, and its terminal with it");
+    assert_eq!(core.lock().reg.terminals[&id].reason.as_deref(), Some("holder_lost"));
+    retries.abort();
     drop(core);
     remove_root(&root);
 }

@@ -95,17 +95,28 @@ pub fn status(rt: &Runtime, name: Option<&str>) -> Result<Vec<Value>, RuntimeErr
 
 /// Stop a team's live terminals. Returns how many.
 pub fn stop(rt: &Runtime, name: &str) -> Result<usize, RuntimeError> {
+    crate::comeback::stop_asked(name); // before the list: an agent that starts after it isn't in there
     let live: Vec<String> = status(rt, Some(name))?
         .iter()
         .filter(|r| r["state"] == "live")
         .filter_map(|r| r["address"].as_str().map(String::from))
         .collect();
-    for a in &live {
-        rt.kill(a)?;
+    let ended = stop_all(rt, live)?;
+    crate::comeback::leave(name, None);
+    Ok(ended)
+}
+
+/// Stops each of these terminals, also after one that fails, whose error is the answer.
+fn stop_all(rt: &Runtime, addresses: Vec<String>) -> Result<usize, RuntimeError> {
+    let (mut ended, mut failed) = (vec![], None);
+    for a in addresses {
+        match rt.stop(&a) {
+            Ok(()) => ended.push(a),
+            Err(e) => failed = failed.or(Some(e)),
+        }
     }
-    crate::bridge::revoke(&live);
-    crate::comeback::withdraw(name, None);
-    Ok(live.len())
+    crate::bridge::revoke(&ended);
+    failed.map_or(Ok(ended.len()), Err)
 }
 
 /// How long Stop waits for a working agent to finish its step (21 Dec: "didn't exit within 10 seconds").
@@ -115,6 +126,7 @@ pub const STOP_WAIT_S: f64 = 10.0;
 /// at once; one still working after that keeps running and is named in the answer, for Force stop. Returns (how many
 /// stopped, the roles still running).
 pub fn stop_gently(rt: &Runtime, name: &str, wait_s: f64) -> Result<(usize, Vec<String>), RuntimeError> {
+    crate::comeback::stop_asked(name); // as in `stop`
     let working = |r: &Value| r["status"] == crate::status::WORKING;
     let live: Vec<Value> = status(rt, Some(name))?.into_iter().filter(|r| r["state"] == "live").collect();
     let busy: Vec<&str> = live.iter().filter(|r| working(r)).filter_map(|r| r["address"].as_str()).collect();
@@ -124,29 +136,37 @@ pub fn stop_gently(rt: &Runtime, name: &str, wait_s: f64) -> Result<(usize, Vec<
         }
     });
     let now: Vec<Value> = if busy.is_empty() { live } else { status(rt, Some(name))? };
-    let (mut ended, mut running) = (vec![], vec![]);
+    let (mut ending, mut running) = (vec![], vec![]);
     for r in now.iter().filter(|r| r["state"] == "live") {
         let address = r["address"].as_str().unwrap_or_default().to_string();
         if working(r) {
             running.push(r["role"].as_str().unwrap_or(&address).to_string());
         } else {
-            rt.kill(&address)?;
-            ended.push(address);
+            ending.push(address);
         }
     }
-    crate::bridge::revoke(&ended);
+    let ended = stop_all(rt, ending)?;
     if running.is_empty() {
-        crate::comeback::withdraw(name, None);
+        crate::comeback::leave(name, None);
     }
-    Ok((ended.len(), running))
+    Ok((ended, running))
 }
 
-/// All the core accepts in a name.
+/// All the core accepts in a name (`check_name`): a longer one keeps its start and ends in a mark of its own, so that
+/// two agents whose names begin alike still differ.
 pub fn terminal_name(team_name: &str, role_name: &str) -> String {
-    format!("{team_name}-{role_name}")
+    let full = format!("{team_name}-{role_name}");
+    let name: String = full
+        .to_lowercase()
         .chars()
-        .map(|c| if c.is_alphanumeric() || "_.-".contains(c) { c } else { '-' })
-        .collect()
+        .map(|c| if c.is_ascii_alphanumeric() || "_.-".contains(c) { c } else { '-' })
+        .collect();
+    let name = name.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+    if name.len() <= 32 && !name.is_empty() {
+        return name.to_string();
+    }
+    let mark = crate::util::hex(&Sha256::digest(full.as_bytes())[..3]);
+    format!("{}-{mark}", if name.is_empty() { "agent" } else { &name[..25] })
 }
 
 /// An agent with a parent gets its work from that parent: the whole task would have it do the same work again.
@@ -163,6 +183,15 @@ fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
              list_tasks shows the cards.",
             brief::READ_FIRST
         ),
+        // tried with real agents on 23 December 2026: with other words, some reported the same problem twice
+        "The person reads problems in Findings, not in your terminal. Report every problem you find, high and low, with \
+         report_finding: one call for each problem, before you finish. First look at list_findings: a problem that is \
+         already there is not reported again, use check_finding on it. If you find none, say in your last message what \
+         you checked and what you did not."
+            .into(),
+        "To check a teammate's finding, read it with list_findings, try it yourself, then call check_finding with its \
+         number. When a teammate asks you to check a fix, do the same and record fixed or not_fixed."
+            .into(),
     ];
     if !role.job.trim().is_empty() {
         parts.insert(1, format!("Your job in this team: {}", role.job.trim()));
@@ -194,7 +223,8 @@ fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
         parts.push(format!(
             "These agents report to you and wait for you to send them work (with message_agent):\n{}\n\
              They do nothing until you do this. As soon as there is work for one of them, such as a commit to review, \
-             send it. You are not finished until you have.",
+             send it. When you have reported problems with report_finding yourself, send their numbers to one of them \
+             to check. You are not finished until you have.",
             kids.join("\n")
         ));
     }
@@ -204,6 +234,11 @@ fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
         (None, Some(p)) if !role.cont && !has_own_task(role) => {
             parts.push(format!("{p} will send you your work. Until then, wait and do nothing."))
         }
+        (None, None) if !role.cont && !has_own_task(role) => parts.push(
+            "The person has given you no task yet. Unless your instructions above name work to do now, wait for their \
+             first message: do nothing until then, and don't ask for a task."
+                .into(),
+        ),
         (None, _) => {}
     }
     parts.join("\n\n")
@@ -457,6 +492,24 @@ pub fn pending_brief(rt: &Runtime, t: &str) -> Option<bool> {
     pending(&briefs_dir(), |_| {}).get(&key(rt, t)).map(|p| p.sent)
 }
 
+/// Whether a terminal is so new that its start can still be under way: the start keeps no other record of a brief it is
+/// about to send.
+pub fn starting(created_ms: Option<i64>, now_ms: i64) -> bool {
+    // it waits up to WAIT for the agent, then up to WAIT for its prompt
+    created_ms.is_some_and(|at| now_ms - at < 2 * WAIT.as_millis() as i64)
+}
+
+/// Whether the brief of the agent in this terminal row is still to go in; None when no start is about to send it one.
+pub fn brief_to_come(rt: &Runtime, row: &Value) -> Option<bool> {
+    if row["labels"][BRIEFED] == "1" {
+        return Some(false);
+    }
+    match pending_brief(rt, row["address"].as_str().unwrap_or("")) {
+        Some(sent) => Some(!sent),
+        None => starting(row["created_ms"].as_i64(), Timestamp::now().as_millisecond()).then_some(true),
+    }
+}
+
 /// Whether its brief waits for a person's unsent text.
 pub fn brief_waits(rt: &Runtime, t: &str) -> bool {
     pending(&briefs_dir(), |_| {}).get(&key(rt, t)).is_some_and(|p| !p.sent && p.draft)
@@ -542,7 +595,7 @@ fn watch(dir: PathBuf, k: String) {
 /// Every 2 s at first; an agent not ready after 10 minutes is looked at every 30 s, and given up after a day, but
 /// never while a person's unsent text is what it waits for (`draft`). A typed brief stays recorded until its label is
 /// set or its terminal ends: after a day, every 5 minutes.
-fn poll_every(waited_ms: i64, sent: bool, draft: bool) -> Option<Duration> {
+pub(crate) fn poll_every(waited_ms: i64, sent: bool, draft: bool) -> Option<Duration> {
     if waited_ms < 600_000 {
         Some(Duration::from_secs(2))
     } else if waited_ms < 86_400_000 || draft {
@@ -664,7 +717,8 @@ fn next_step(screen: &str, status: &Value) -> Step {
     if crate::prompts::hook_review(screen) {
         return Step::Review;
     }
-    if crate::prompts::resume_question(screen) || crate::prompts::sign_in(screen) {
+    use crate::prompts::{resume_question, server_question, sign_in};
+    if resume_question(screen) || server_question(screen) || sign_in(screen) {
         return Step::Blocked;
     }
     // Claude Code's offer to install an LSP plugin is not the person's: declined for now, pressed as its digit like any
@@ -922,7 +976,16 @@ impl Later {
 
 /// Starts each agent in order in the team's `run`, calls `on` after each, and lets their messages go once all have
 /// started, so none writes to a teammate that isn't back yet. One that fails is its own row and does not stop the rest.
-pub fn start_back(tm: &Team, rt: &Runtime, run: &str, back: &[Back], on: &dyn Fn(&Started)) -> Vec<Started> {
+/// Once the person has stopped the team after `since` (ms), no agent starts any more: its state is "stopped".
+pub fn start_back(
+    tm: &Team,
+    rt: &Runtime,
+    run: &str,
+    since: i64,
+    back: &[Back],
+    on: &dyn Fn(&Started),
+) -> Vec<Started> {
+    let stopped = || crate::comeback::stopped_since(&tm.name, since);
     let rows = status(rt, Some(&tm.name)).unwrap_or_default();
     let mut addresses: BTreeMap<String, String> = rows
         .iter()
@@ -935,7 +998,14 @@ pub fn start_back(tm: &Team, rt: &Runtime, run: &str, back: &[Back], on: &dyn Fn
     for Back { role, cwd, first } in back {
         let parent = role.parent.as_ref().and_then(|p| addresses.get(p)).cloned();
         let mut go = || -> Result<Started, BrainError> {
+            if stopped() {
+                return Ok(started(&role.name, None, "stopped", ""));
+            }
             let t = launch_role(tm, rt, role, true, parent.as_deref(), cwd, run)?;
+            if stopped() {
+                rt.stop(&t)?; // the stop may have listed the terminals before this one
+                return Ok(started(&role.name, None, "stopped", ""));
+            }
             match first {
                 First::Quiet => mark_briefed(rt, &t, &later.0, &key(rt, &t)),
                 First::Brief(task) => later.add(rt, &t, tm, role, task.as_deref(), None),
@@ -948,7 +1018,10 @@ pub fn start_back(tm: &Team, rt: &Runtime, run: &str, back: &[Back], on: &dyn Fn
             wait_for_program(role);
             s = go();
         }
-        let s = s.unwrap_or_else(|e| started(&role.name, None, "failed", &plain_start_error(&e.message)));
+        let mut s = s.unwrap_or_else(|e| started(&role.name, None, "failed", &plain_start_error(&e.message)));
+        if ["failed", "exited"].contains(&s.state.as_str()) && stopped() {
+            s = started(&role.name, None, "stopped", "");
+        }
         if let Some(a) = &s.address {
             addresses.insert(role.name.clone(), a.clone());
         }
@@ -972,6 +1045,18 @@ pub fn start(
     rt: &Runtime,
     ask: &dyn Fn(&str) -> bool,
     only: Option<&str>,
+) -> Result<Vec<Started>, BrainError> {
+    start_telling(tm, task, rt, ask, only, &|_| {})
+}
+
+/// `start` that tells `on` of each agent as it is up, or has failed, while the others still start.
+pub fn start_telling(
+    tm: &Team,
+    task: Option<&str>,
+    rt: &Runtime,
+    ask: &dyn Fn(&str) -> bool,
+    only: Option<&str>,
+    on: &dyn Fn(&Started),
 ) -> Result<Vec<Started>, BrainError> {
     let mut roles: Vec<&Role> = tm.roles.iter().collect();
     if let Some(o) = only.filter(|o| !o.is_empty()) {
@@ -1058,6 +1143,7 @@ pub fn start(
             Some(row) => brief_live(rt, row["address"].as_str().unwrap_or(""), role, mine, tm),
         };
         addresses.insert(role.name.clone(), s.address.clone());
+        on(&s);
         out.push(s);
     }
     Ok(out)
@@ -1078,6 +1164,22 @@ mod tests {
         );
         assert_eq!(next_step(TRUST, &json!({"state": "idle"})), Step::Trust(vec!["down", "enter"]));
         assert_eq!(next_step(TRUST, &Value::Null), Step::Trust(vec!["down", "enter"]));
+    }
+
+    #[test]
+    fn a_terminals_name_is_one_the_core_accepts() {
+        for (team, role) in [
+            ("Shop App", "Builder"),
+            ("café", "ünit"),
+            ("_x", "y"),
+            ("a-team-with-a-long-name", "documentation-writer"),
+        ] {
+            let name = terminal_name(team, role);
+            assert!(assieme_core::addr::check_name(&name).is_ok(), "{name}");
+        }
+        assert_eq!(terminal_name("shop-app", "builder"), "shop-app-builder", "a good name stays");
+        let long = |role: &str| terminal_name("a-team-with-a-long-name", role);
+        assert_ne!(long("documentation-writer"), long("documentation-reader"));
     }
 
     /// Claude Code 2.1.353's wording, as read on 19 Dec 2026: "No, exit" is first and holds the cursor.
@@ -1102,6 +1204,40 @@ mod tests {
         assert!(text.contains("Your job in this team: implements src/slugify.js"), "{text}");
         let none = Role { job: String::new(), ..role };
         assert!(!brief_text(&none, None, &tm).contains("Your job"));
+    }
+
+    #[test]
+    fn a_parent_is_told_to_have_findings_checked() {
+        let kid = Role { parent: Some("builder".into()), ..Role::new("reviewer", "claude") };
+        let lead = Role::new("builder", "claude");
+        let tm = Team { name: "no-such-team-checks".into(), roles: vec![lead.clone(), kid], ..Team::default() };
+        let text = brief_text(&lead, None, &tm);
+        // tried with real agents on 23 December 2026: without "you reported yourself", a reviewer sent its checker nothing
+        assert!(
+            text.contains(
+                "such as a commit to review, send it. When you have reported problems with report_finding yourself, send \
+                 their numbers to one of them to check. You are not finished until you have."
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_brief_explains_findings() {
+        let report = "The person reads problems in Findings, not in your terminal. Report every problem you find, high and low, with report_finding: one call for each problem, before you finish. First look at list_findings: a problem that is already there is not reported again, use check_finding on it. If you find none, say in your last message what you checked and what you did not.";
+        let check = "To check a teammate's finding, read it with list_findings, try it yourself, then call check_finding with its number. When a teammate asks you to check a fix, do the same and record fixed or not_fixed.";
+        let lead = Role::new("planner", "claude");
+        let roles = [
+            Role { parent: Some("planner".into()), ..Role::new("builder", "codex") },
+            Role { brief: crate::newteam::kind_brief("reviewer"), ..Role::new("reviewer", "claude") },
+            lead,
+        ];
+        let tm = Team { name: "no-such-team-findings".into(), roles: roles.to_vec(), ..Team::default() };
+        for role in &roles {
+            let text = brief_text(role, Some("Look for bugs."), &tm);
+            assert!(text.contains(&format!("\n\n{report}\n\n{check}\n\n")), "{}: {text}", role.name);
+        }
+        assert!(crate::newteam::kind_brief("reviewer").contains("not in report_finding"));
     }
 
     #[test]
@@ -1222,6 +1358,7 @@ mod tests {
         let resume = "Resuming the full session uses a lot of your usage limits.\n ❯ 1. Resume from summary (instant, recommended)\n   2. Resume full session as-is\n Enter to confirm";
         assert_eq!(next_step(resume, &json!({"state": "idle"})), Step::Blocked, "no message is typed into it");
         assert_eq!(next_step(resume, &Value::Null), Step::Blocked);
+        assert_eq!(next_step(crate::prompts::SERVERS, &json!({})), Step::Blocked, "the person chooses");
         assert_eq!(next_step("", &json!({})), Step::Wait);
         assert_eq!(next_step("", &Value::Null), Step::Wait);
     }

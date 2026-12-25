@@ -11,7 +11,7 @@
 .setup-page .soft { color: var(--color-text-soft); }
 .setup-page .mute { color: var(--color-text-mute); }
 
-.starter:focus-visible, .inline-action:focus-visible, .chip-button:focus-visible, .field-chip:focus-visible,
+.inline-action:focus-visible, .field-chip:focus-visible,
 .add-agent:focus-visible, .team-option:focus-visible, .option-text.plain:focus-visible, .rules-open:focus-visible,
 .bring-go:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
@@ -19,7 +19,7 @@
   padding: var(--spacing-10) 0 var(--spacing-10) var(--spacing-10); }
 .setup-head { display: flex; flex-direction: column; gap: var(--spacing-2); width: 640px; }
 .setup-head.wide { width: 772px; }
-.setup-head h1, .team-head h1 { margin: 0; color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); letter-spacing: -0.01em; }
+.setup-head h1, .team-head h1 { margin: 0; color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); }
 .setup-head p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .setup-foot { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: var(--spacing-6);
   padding: var(--spacing-6) var(--spacing-10); border-top: 1px solid var(--color-border); background: var(--color-ground); }
@@ -34,12 +34,6 @@
 .row-error .link { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 .row-error .detail { margin: var(--spacing-1) 0 0; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-code); overflow-wrap: anywhere; }
 .row-error-keys { display: flex; gap: var(--spacing-2); margin-top: var(--spacing-2); }
-.warn-note { margin: 0; width: 640px; max-width: 100%; box-sizing: border-box; padding: var(--spacing-2_5) var(--spacing-3_5);
-  border-radius: var(--radius-key-sm); background: var(--color-needs-you-tint); box-shadow: var(--color-needs-you-border) 0 0 0 1px inset;
-  color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.warn-note.box { display: flex; align-items: center; gap: var(--spacing-3); }
-.warn-note.box > span { flex: 1; }
-.warn-note .ui-text-action, .warn-inline .ui-text-action { min-height: 0; padding: 0; color: inherit; font-size: inherit; }
 
 /* 4 Task: the field with its chips and Continue, then starters. */
 .composer { display: flex; flex-direction: column; gap: var(--spacing-6); width: 640px; box-sizing: border-box;
@@ -55,24 +49,20 @@
 .composer-controls { display: flex; align-items: center; gap: var(--spacing-3); }
 .composer-chips { display: flex; align-items: center; gap: var(--spacing-2); margin-right: auto; }
 .field-chip { display: inline-flex; align-items: center; gap: var(--spacing-1_5); min-height: var(--size-hit); padding: var(--spacing-1) var(--spacing-2);
-  border: 0; border-radius: var(--radius-key-sm); background: var(--color-raised); box-shadow: var(--color-control-edge) 0 0 0 1px inset;
+  border: 0; border-radius: var(--radius-sm); background: var(--color-raised); box-shadow: var(--color-control-edge) 0 0 0 1px inset;
   cursor: pointer; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .field-chip code { font: var(--text-sm)/var(--leading-body) var(--font-code); }
 .field-chip-pre { color: var(--color-text-soft); }
 .field-chip-pre.mute { color: var(--color-text-mute); }
 .field-chip .caret { color: var(--color-text-mute); font-size: var(--text-xs); }
-.agent-chip .caret { color: var(--color-text-mute); } /* Paper: the caret is 14 px, 4 px after the words */
 .field-chip.remote { cursor: default; }
 .field-chip.remote input { width: 240px; border: 0; outline: none; background: none; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-code); }
 .starters { display: flex; flex-direction: column; gap: var(--spacing-3); width: 640px; }
 .starters-label { color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .starters-row { display: flex; flex-wrap: wrap; gap: var(--spacing-2); }
-.starter { padding: var(--spacing-1_5) var(--spacing-3); border: 0; border-radius: var(--radius-key-sm); background: none; cursor: pointer;
-  box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.starter[aria-pressed="true"] { background: var(--color-raised); box-shadow: var(--color-text-soft) 0 0 0 1px inset; color: var(--color-text); }
-.starters-skip { margin: var(--spacing-3) 0 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
-/* 4b: one folder note under the field. */
+/* 4b: one folder note under the field: InlineNotes, and a card for a first version and for unsaved files. */
+.folder-state { width: 640px; max-width: 100%; }
 .folder-checking { margin: 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 /* The task field and its folder note. "Checking this folder…" sits in the gap under the field and takes no room, so the
    starters don't jump up when the check ends with nothing to say. */
@@ -81,27 +71,30 @@
 .folder-note { display: flex; align-items: center; gap: var(--spacing-4); width: 640px; box-sizing: border-box; padding: var(--spacing-3) var(--spacing-4);
   border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset;
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.folder-note.warm { background: var(--color-note-tint); box-shadow: var(--color-note-border) 0 0 0 1px inset; }
 .folder-note strong { font-weight: 600; color: var(--color-text); }
-.folder-note.warm strong { color: var(--color-note-text); }
-.folder-note.large { padding: var(--spacing-3_5) var(--spacing-4_5); }
 .folder-note.first { flex-direction: column; align-items: stretch; gap: var(--spacing-2_5); }
+.folder-note.unsaved { flex-direction: column; align-items: stretch; gap: var(--spacing-3); }
+.folder-note code { font-family: var(--font-code); color: var(--color-text); }
+.folder-note-row > [role="status"] { flex: 1; min-width: 0; }
+.folder-note-links { display: flex; flex-shrink: 0; gap: var(--spacing-2); }
+.folder-files { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2); max-height: 280px; overflow-y: auto; margin-left: calc(-1 * var(--spacing-1));
+  padding: var(--spacing-3) 0 var(--spacing-1) var(--spacing-1); /* room for a checkbox's hit area and focus ring */
+  border-top: 1px solid var(--color-border); }
+.folder-note code { overflow-wrap: anywhere; }
+.folder-private { display: flex; align-items: center; gap: var(--spacing-3); color: var(--color-note-text); }
 .folder-note-row { display: flex; align-items: center; gap: var(--spacing-4); }
 .folder-note-text { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
 .folder-note-title { font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .folder-note-title code { font-weight: 500; }
-.folder-note-detail { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.folder-note-side { display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; gap: var(--spacing-2); }
-.folder-note-side .ui-text-action { min-height: 0; padding: 0; font-size: var(--text-sm); text-decoration: none; }
 .folder-note-files .ui-text-action { display: inline; min-height: 0; padding: 0; font: inherit; }
-.folder-note-files { display: flex; justify-content: space-between; gap: var(--spacing-3); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.folder-note-files { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .folder-box { max-height: 160px; overflow: auto; white-space: pre; padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-row);
   background: var(--color-ground); color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-code); }
 
 /* 5 Team and start: the agents on the left, the rules line on the right. */
 .team-body { display: flex; gap: var(--spacing-10); flex: 1; padding: var(--spacing-10) var(--spacing-10) var(--spacing-6); }
 .team-main { display: flex; flex-direction: column; gap: var(--spacing-5); flex: 1; min-width: 0; }
-.team-main.changed { gap: var(--spacing-3_5); }
+.team-main.changed { gap: var(--spacing-3); }
 /* "What Assieme does for this team" (5): a card beside the team, top aligned with it. */
 .team-side { display: flex; flex-direction: column; gap: var(--spacing-3); align-self: flex-start; flex-shrink: 0; width: 340px; box-sizing: border-box;
   padding: var(--spacing-4); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset;
@@ -109,7 +102,7 @@
 .team-side-title { color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .team-side-part { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .team-side-part b { color: var(--color-text); font-weight: 600; }
-.team-side .ui-text-action, .team-task .ui-text-action, .agent-card-foot .grow .ui-text-action, .team-carries .ui-text-action { display: inline; min-height: 0;
+.team-side .ui-text-action, .team-task .ui-text-action, .agent-card-foot .grow .ui-text-action { display: inline; min-height: 0;
   padding: 0; font-size: inherit; line-height: inherit; text-decoration: underline 1px; }
 .team-head { display: flex; flex-direction: column; gap: var(--spacing-2); }
 .team-title { display: flex; align-items: center; gap: var(--spacing-2); }
@@ -124,52 +117,51 @@
 .agent-main { display: flex; flex-direction: column; gap: var(--spacing-2); flex: 1; min-width: 0; }
 .agent-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); }
 .agent-name { color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-code); }
+.agent-row.one-line { align-items: center; }
+/* A first team's row: the job takes the free width, the permissions stand at the end. */
+.agent-title:has(> .agent-job + .ui-dropdown) { flex-wrap: nowrap; }
+.agent-title:has(> .agent-job + .ui-dropdown) > .agent-job { flex: 1; min-width: 0; }
+.agent-title > :is(.agent-name, .ui-dropdown, .agent-new) { flex-shrink: 0; }
+/* A setting an own-words edit just changed (5c). */
+.ui-dropdown.changed .ui-dropdown-field { box-shadow: var(--color-key) 0 0 0 1px inset; }
 .agent-job { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .agent-settings { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-1_5); color: var(--color-text-soft);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.chip-button { padding: 0; border: 0; background: none; cursor: pointer; }
-.agent-chip { display: inline-flex; align-items: center; gap: var(--spacing-1); padding: var(--spacing-0_5) var(--spacing-2); border-radius: var(--radius-key-sm); background: var(--color-raised);
-  box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap; }
-.agent-chip.changed { box-shadow: var(--color-key) 0 0 0 1px inset; }
-.agent-chip.fixed .caret { display: none; }
 /* More › and Add an agent are TextActions (sm) pulled into the row's edge, as Paper's negative margins do. */
 .agent-row > .ui-text-action, .agent-card-foot > .ui-text-action { flex-shrink: 0; margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1); }
 /* Five or more agents (Paper 5g): one line each, grouped by role, the list scrolling inside the card. */
 .agent-groups { max-height: 320px; overflow-y: auto; }
+/* The team fits the window and only its list scrolls; a window too low for that scrolls the page. */
+.team-body.fit { min-height: 480px; }
+.fit .team-main { min-height: 0; }
+.fit .agent-groups { flex: 0 1 auto; min-height: 0; max-height: none; }
 .agent-group + .agent-group { border-top: 1px solid var(--color-border); }
 .agent-group-title { padding: var(--spacing-3) var(--spacing-4) var(--spacing-1); color: var(--color-text-mute);
   font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .agent-line { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2) var(--spacing-4); }
 .agent-line > .agent-name { flex-shrink: 0; width: calc(var(--spacing-10) * 2 + var(--spacing-4)); }
-.agent-line > :last-child { margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1) calc(var(--spacing-1) * -1) auto; }
+.agent-line + .agent-line, .agent-line-notes + .agent-line { border-top: 1px solid var(--color-border); }
+.agent-line > :nth-last-child(2) { margin-left: auto; }
+.agent-line > :last-child { margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1); }
 /* Paper draws the 40 x 52 musician at half size (20 x 26) in one-line rows. */
 .agent-line-avatar { flex-shrink: 0; zoom: 0.5; }
 .agent-line-notes { display: flex; flex-direction: column; gap: var(--spacing-2); padding: 0 var(--spacing-4) var(--spacing-2); }
 .agent-card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-4); padding: var(--spacing-3) var(--spacing-4);
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .agent-card-foot .grow { flex: 1; }
-.warn-inline { color: var(--color-needs-you-text); }
-.row-note { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2_5) var(--spacing-3); border-radius: var(--radius-row);
-  background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset; color: var(--color-text-soft);
-  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.row-note > span { flex: 1; }
-.row-note.warn { gap: var(--spacing-2); padding: var(--spacing-2_5) var(--spacing-3_5); border-radius: var(--radius-key-sm);
-  background: var(--color-needs-you-tint); box-shadow: var(--color-needs-you-border) 0 0 0 1px inset; color: var(--color-needs-you-text);
-  line-height: var(--leading-body); }
 .own-words { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3) var(--spacing-3) var(--spacing-3) var(--spacing-4);
   border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 .own-words input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--color-text);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.own-words input::placeholder { color: var(--color-text-mute); }
+.own-words input::placeholder { overflow: hidden; color: var(--color-text-mute); text-overflow: ellipsis; }
 .own-words:focus-within { box-shadow: var(--color-focus) 0 0 0 2px inset; }
 .own-words-hint { flex-shrink: 0; white-space: pre-wrap; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.own-words .chip-button { flex-shrink: 0; }
 /* Paper 5c "What changed": a card under the field, a row per change. */
 .change-list { display: flex; flex-direction: column; border-radius: var(--radius-card); background: var(--color-surface);
   box-shadow: var(--color-border-strong) 0 0 0 1px inset; }
 .change-head { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3);
-  padding: var(--spacing-2_5) var(--spacing-3_5) var(--spacing-2_5) var(--spacing-4_5); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.change-row { display: flex; align-items: baseline; gap: var(--spacing-3); padding: var(--spacing-2_5) var(--spacing-4_5); border-top: 1px solid var(--color-border); }
+  padding: var(--spacing-2_5) var(--spacing-3) var(--spacing-2_5) var(--spacing-4); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.change-row { display: flex; align-items: baseline; gap: var(--spacing-3); padding: var(--spacing-2_5) var(--spacing-4); border-top: 1px solid var(--color-border); }
 .change-tag { flex-shrink: 0; width: 68px; }
 .change-tag span, .agent-new { display: inline-block; padding: 1px var(--spacing-1_5); border-radius: var(--radius-xs);
   box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
@@ -178,17 +170,10 @@
 .change-detail { color: var(--color-text-soft); font-size: var(--text-xs); line-height: var(--leading-xs); }
 .change-detail s { color: var(--color-text-mute); }
 .change-detail .now { color: var(--color-text); }
-.team-roster { display: flex; align-items: center; gap: var(--spacing-4); padding: var(--spacing-3_5) 0; border-top: 1px solid var(--color-border);
-  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.roster-band { display: flex; align-items: flex-end; gap: var(--spacing-1); flex-shrink: 0; }
-.team-carries { display: flex; flex-direction: column; gap: var(--spacing-2_5); max-width: 640px; padding-top: var(--spacing-1);
-  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.team-carries p { margin: 0; }
-.team-carries b { font-weight: 600; color: var(--color-text); }
 
 /* 5b More: the side panel's rows. */
 .more-rows { display: flex; flex-direction: column; margin: 0; }
-.more-rows > div { display: flex; gap: var(--spacing-4); padding: var(--spacing-3_5) 0; border-bottom: 1px solid var(--color-border); }
+.more-rows > div { display: flex; gap: var(--spacing-4); padding: var(--spacing-3) 0; border-bottom: 1px solid var(--color-border); }
 .more-rows > div:last-child { border-bottom: 0; }
 .more-rows dt { flex-shrink: 0; width: 104px; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .more-rows dd { display: flex; flex-direction: column; gap: var(--spacing-2); flex: 1; min-width: 0; margin: 0; color: var(--color-text);
@@ -199,15 +184,22 @@
 .more-line.top { align-items: flex-start; }
 .more-brief { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: pre-wrap;
   display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.more-actions { display: flex; gap: var(--spacing-3_5); }
+.more-actions { display: flex; gap: var(--spacing-3); }
 .more-rows .ui-text-action { min-height: 0; padding: 0; font-size: var(--text-sm); }
 .more-runs { gap: var(--spacing-2_5) !important; }
+.more-remove { padding-top: var(--spacing-2); border-top: 1px solid var(--color-border); }
 .more-applies { margin-right: auto; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
+/* 5a's thinking effort: menu items that look like Chips, so the arrow keys still reach them. */
+.effort-chips { display: flex; flex-wrap: wrap; gap: var(--spacing-1_5); padding: var(--spacing-1) var(--spacing-3) var(--spacing-2); }
+.effort-chips .ui-menu-item { width: auto; min-height: 0; padding: var(--spacing-1) var(--spacing-3); border-radius: var(--radius-sm); background: var(--color-surface);
+  box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text-soft); }
+.effort-chips .ui-menu-item[aria-checked="true"] { background: var(--color-raised); box-shadow: var(--color-text-mute) 0 0 0 1px inset; color: var(--color-text); font-weight: 600; }
+.effort-chips .check { display: none; }
 /* 5a's tools menu. */
 .tools-menu { display: flex; flex-direction: column; }
 .tools-menu .tools-search { margin: var(--spacing-1) var(--spacing-1) var(--spacing-1_5); padding: 7px var(--spacing-2_5); border: 0; outline: none;
-  border-radius: var(--radius-key-sm); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset;
+  border-radius: var(--radius-sm); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset;
   color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .tools-menu .tools-search::placeholder { color: var(--color-text-mute); }
 .tools-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--spacing-2_5); padding: var(--spacing-1_5) var(--spacing-2_5);
@@ -218,11 +210,11 @@
 .tools-note { display: flex; align-items: center; gap: var(--spacing-2); padding: var(--spacing-1_5) var(--spacing-2_5); color: var(--color-text-mute);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
-/* 5e Other teams. */
+/* 5e Choose a different team. */
 .team-options { display: flex; flex-direction: column; width: 664px; border-bottom: 1px solid var(--color-border); }
-.team-option { display: flex; align-items: center; gap: var(--spacing-3_5); min-height: 64px; padding: var(--spacing-1_5) 0; border: 0;
+.team-option { display: flex; align-items: center; gap: var(--spacing-3); min-height: 64px; padding: var(--spacing-1_5) 0; border: 0;
   border-top: 1px solid var(--color-border); background: none; cursor: pointer; text-align: left; color: inherit; font: inherit; }
-.team-option.help { cursor: default; padding: var(--spacing-3_5) 0; }
+.team-option.help { cursor: default; padding: var(--spacing-3) 0; }
 .option-text { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
 .option-text.plain { padding: 0; border: 0; background: none; cursor: pointer; text-align: left; color: inherit; font: inherit; }
 .option-text b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -236,9 +228,9 @@
 .rules-card { display: flex; flex-direction: column; flex: 1; border-radius: var(--radius-card); background: var(--color-surface);
   box-shadow: var(--color-border) 0 0 0 1px inset; }
 .rules-group + .rules-group { border-top: 1px solid var(--color-border); }
-.rules-head, .rules-rule { display: flex; align-items: center; gap: var(--spacing-4); padding: var(--spacing-3_5) var(--spacing-4_5); }
+.rules-head, .rules-rule { display: flex; align-items: center; gap: var(--spacing-4); padding: var(--spacing-3) var(--spacing-4); }
 .rules-group.open .rules-head { border-bottom: 1px solid var(--color-border); }
-.rules-rule { align-items: flex-start; padding: var(--spacing-3) var(--spacing-4_5) var(--spacing-3) 30px; }
+.rules-rule { align-items: flex-start; padding: var(--spacing-3) var(--spacing-4) var(--spacing-3) 30px; }
 .rules-rule + .rules-rule { border-top: 1px solid var(--color-border); }
 .rules-text { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; color: var(--color-text-soft);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -248,19 +240,21 @@
 .rules-text small { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .rules-open { padding: 0; border: 0; background: none; cursor: pointer; text-align: left; white-space: pre; }
 .rules-count { color: var(--color-text-mute); font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.rules-always { display: flex; flex-direction: column; flex-shrink: 0; gap: var(--spacing-2); width: 376px; padding-top: var(--spacing-3_5); }
+.rules-always { display: flex; flex-direction: column; flex-shrink: 0; gap: var(--spacing-2); width: 376px; padding-top: var(--spacing-3); }
 .rules-always b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .rules-always small { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .rules-always ol { margin: 0; padding: 0; list-style: none; }
 .rules-always li { display: flex; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .rules-always li > span:first-child { flex-shrink: 0; width: 28px; }
 
-.menu-side-hint { display: block; max-width: 148px; white-space: normal; text-align: right; font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .newteam-root { display: contents; }
 
 /* The narrow window (as Settings): the team, then what Assieme does for it. */
 @media (max-width: 1023px) {
-  .team-body { flex-direction: column; }
+  .team-body { flex-direction: column; padding-top: var(--spacing-6); }
   .team-main { flex: none; }
-  .team-side { width: auto; align-self: stretch; }
+  .team-body.fit { min-height: auto; }
+  .fit .agent-groups { max-height: none; overflow: visible; } /* the page scrolls, not the list inside it */
+  .team-side { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: var(--spacing-5); width: auto; align-self: stretch; }
+  .team-side-title { grid-column: 1 / -1; }
 }

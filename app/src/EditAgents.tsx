@@ -5,10 +5,10 @@ import Musician from "./Musician";
 import type { Instrument } from "./instruments";
 import { guessKind } from "./BriefEditor";
 import { jobPhrase } from "./newTeamSteps";
-import { defaultLevel } from "./PermissionsEditor";
+import { defaultLevel, NO_BRANCH } from "./PermissionsEditor";
 import type { Clis } from "./newTeamSteps";
 import { ToolsMenu, toolsOn } from "./ToolPicker";
-import { MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, TextAction } from "./ui";
+import { DropdownLabel, MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, TextAction, withCode } from "./ui";
 import { agentsCount, upperFirst } from "./format";
 
 /** An import from herdr or another tool: what didn't carry over, and the team still running there (if it is). */
@@ -49,12 +49,12 @@ function AgentChoices({ here, missing, agent, onPick, onInstall }: {
   }
   return <div ref={first} style={{ display: "contents" }}>
     {here.map((k) => (
-      <MenuItem key={k.id} checked={agent === k.id} hint={AGENT_HINT[k.id] && <span className="menu-side-hint">{AGENT_HINT[k.id]}</span>}
+      <MenuItem key={k.id} checked={agent === k.id} detail={AGENT_HINT[k.id]}
         onSelect={() => onPick(k.id)}>{k.name}</MenuItem>
     ))}
     {missing.length > 0 && <>
       <MenuHeading>Not on this Mac yet</MenuHeading>
-      {missing.map((k) => <MenuItem key={k.id} hint="Install…" onSelect={() => onInstall(k.id)}><span className="soft">{k.name}</span></MenuItem>)}
+      {missing.map((k) => <MenuItem key={k.id} hint="Install…" onSelect={() => onInstall(k.id)}>{k.name}</MenuItem>)}
     </>}
   </div>;
 }
@@ -66,8 +66,18 @@ export function agentLabel(r: RoleDraft, models: ModelOptions | null) {
   return [kindName(r.agent), model, r.effort && (EFFORT[r.effort] ?? r.effort)].filter(Boolean).join(", ");
 }
 
-const Chip = ({ children, ring }: { children: ReactNode; ring?: boolean }) =>
-  <span className={`agent-chip${ring ? " changed" : ""}`}>{children}<span className="caret">▾</span></span>;
+/** An agent's setting: an inline Dropdown whose menu is richer than a list. `ring`: an own-words edit just changed it. */
+function Setting({ name, label, ring, children }: { name: string; label: string; ring?: boolean; children: ReactNode }) {
+  return (
+    <div className={`ui-dropdown inline${ring ? " changed" : ""}`}>
+      <MenuButton className="ui-dropdown-field" width={312} ariaLabel={`${name}: ${label}`} label={<DropdownLabel>{label}</DropdownLabel>}>{children}</MenuButton>
+    </div>
+  );
+}
+
+/** The job with the team's agents in code font: "reads `builder`’s changes". */
+export const jobLine = (job: string, roles: Pick<RoleDraft, "name">[]) =>
+  withCode(jobPhrase(job).replace(/[a-z0-9-]+/g, (w) => (roles.some((r) => r.name === w) ? `\`${w}\`` : w)));
 
 export type RowProps = {
   roles: RoleDraft[]; seats: { musician: Instrument }[]; installed: Clis; models: ModelOptions | null;
@@ -78,26 +88,27 @@ export type RowProps = {
   onEdit: (i: number, c: Partial<RoleDraft>) => void; onMore: (i: number) => void; onInstall: (k: AgentKind) => void;
   onRules: (i: number) => void; onToolPicker: (i: number) => void; onDefaults: (d: Partial<TeamDefaults>) => void;
 };
+/** What the coding agent and tools menus need: they sit in the rows and in More. */
+export type MenuProps = Pick<RowProps, "roles" | "installed" | "models" | "tools" | "listKey" | "changed" | "onEdit" | "onInstall" | "onToolPicker" | "onDefaults">;
 
 /** Everything a row's menus need about one agent. */
-function useAgent(i: number, p: RowProps) {
+function agentOf(i: number, p: Pick<RowProps, "roles" | "changed">) {
   const r = p.roles[i];
   // An unset kind means the role's name decides it, as everywhere else in New team; null is a chosen Custom.
   const kind = r.kind !== undefined ? r.kind : guessKind(r.name);
   return { r, kind, ring: (f: string) => p.changed.includes(`${r.name}:${f}`) };
 }
 
-/** The role chip and its menu (5a, the first menu). */
+/** The role and its menu (5a, the first menu). */
 function RoleMenu({ i, p }: { i: number; p: RowProps }) {
-  const { r, kind, ring } = useAgent(i, p);
+  const { r, kind, ring } = agentOf(i, p);
   const setKind = (k: string | null) => {
     const info = k ? p.kinds[k] : undefined;
     const base: Partial<RoleDraft> = { kind: k, tools_off: undefined, tools_new: undefined, container: false };
     p.onEdit(i, info ? { ...base, job: info.job, brief: info.brief, checkout: info.checkout, level: defaultLevel(info) } : base);
   };
   return (
-    <MenuButton className="chip-button" width={292} ariaLabel={`Role of ${r.name}: ${upperFirst(kind ?? "custom")}`}
-      label={<Chip ring={ring("kind")}>{upperFirst(kind ?? "custom")}</Chip>}>
+    <Setting name={`Role of ${r.name}`} label={upperFirst(kind ?? "custom")} ring={ring("kind")}>
       <MenuHeading>Role</MenuHeading>
       {ROLES.map(([k, hint]) => (
         <MenuItem key={k} checked={kind === k} detail={hint} onSelect={() => setKind(k)}>{upperFirst(k)}</MenuItem>
@@ -105,21 +116,20 @@ function RoleMenu({ i, p }: { i: number; p: RowProps }) {
       <MenuItem checked={!kind} detail="You write its job and instructions." onSelect={() => setKind(null)}>Custom</MenuItem>
       <MenuDivider />
       <MenuNote>A new role resets the agent’s copy, permissions, job and instructions.</MenuNote>
-    </MenuButton>
+    </Setting>
   );
 }
 
-/** The coding agent chip and its menu (5a, the second menu). */
-function AgentMenu({ i, p }: { i: number; p: RowProps }) {
-  const { r, ring } = useAgent(i, p);
+/** The coding agent, model and effort, and their menu (5a, the second menu). */
+export function AgentMenu({ i, p }: { i: number; p: MenuProps }) {
+  const { r, ring } = agentOf(i, p);
   const cli = p.models?.[r.agent];
   const model = cli?.models.find((m) => m.id === r.model);
   const efforts = model?.efforts ?? cli?.efforts ?? [];
   const here = AGENT_KINDS.filter((k) => p.installed[k.id]);
   const missing = AGENT_KINDS.filter((k) => !p.installed[k.id]);
   return (
-    <MenuButton className="chip-button" width={292} ariaLabel={`Coding agent for ${r.name}: ${agentLabel(r, p.models)}`}
-      label={<Chip ring={ring("agent")}>{agentLabel(r, p.models)}</Chip>}>
+    <Setting name={`Coding agent for ${r.name}`} label={agentLabel(r, p.models)} ring={ring("agent")}>
       <MenuHeading>Coding agent</MenuHeading>
       <AgentChoices here={here} missing={missing} agent={r.agent} onPick={(agent) => agent !== r.agent && p.onEdit(i, { agent })}
         onInstall={p.onInstall} />
@@ -134,7 +144,7 @@ function AgentMenu({ i, p }: { i: number; p: RowProps }) {
         ))}
         {efforts.length > 0 && <>
           <MenuHeading aside={`Default: ${kindName(r.agent)} chooses`}>Thinking effort</MenuHeading>
-          <div className="ui-menu-grid" role="group" aria-label="Thinking effort">
+          <div className="effort-chips" data-chips role="group" aria-label="Thinking effort">
             <MenuItem checked={!r.effort} onSelect={() => p.onEdit(i, { effort: null })}>Default</MenuItem>
             {efforts.map((e) => <MenuItem key={e} checked={r.effort === e} onSelect={() => p.onEdit(i, { effort: e })}>{EFFORT[e] ?? e}</MenuItem>)}
           </div>
@@ -143,71 +153,95 @@ function AgentMenu({ i, p }: { i: number; p: RowProps }) {
       <MenuDivider />
       <MenuNote>Another coding agent resets the model, effort and tools.</MenuNote>
       <MenuItem onSelect={() => p.onDefaults({ agent: r.agent, model: r.model ?? null })}>Set as default for new teams</MenuItem>
-    </MenuButton>
+    </Setting>
   );
 }
 
-/** One agent on Team and start (Paper 5, 5a): its musician, name (left out when it only repeats the role), role, and its
- *  settings as chips that open menus. */
-function AgentRow({ i, p }: { i: number; p: RowProps }) {
-  const { r, kind, ring } = useAgent(i, p);
-  const level = r.level ?? defaultLevel(r);
-  const items = p.tools[p.listKey(r)];
-  const on = items?.length ? toolsOn(items, r) : 0;
+/** What the agent may do, and its menu (5a, the third menu). `long`: "Safe permissions", where no sentence says it. */
+export function PermissionsMenu({ i, p, long }: { i: number; p: RowProps; long?: boolean }) {
+  const { r, ring } = agentOf(i, p);
+  const noBranch = r.checkout === "read-only"; // an older level may still say Safe
+  const level = noBranch ? "read-only" : r.level ?? defaultLevel(r);
   return (
-    <div className="agent-row">
-      <Musician instrument={p.seats[i]?.musician ?? "violin"} state="idle" role={r.name} scale={1} noDot />
+    <Setting name={`Permissions for ${r.name}`} label={long && level !== "read-only" ? `${LEVEL_NAME[level]} permissions` : LEVEL_NAME[level]} ring={ring("level")}>
+      <MenuHeading>What <code>{r.name}</code> can do</MenuHeading>
+      {LEVELS.filter((l) => !noBranch || l.id === "read-only").map((l) => (
+        <MenuItem key={l.id} strong checked={level === l.id} allowed={l.allowed} refused={l.refused} onSelect={() => p.onEdit(i, { level: l.id })}>
+          {l.title}{l.id === defaultLevel(r) && ", recommended"}
+        </MenuItem>
+      ))}
+      {noBranch && <MenuNote>{NO_BRANCH}</MenuNote>}
+      <MenuDivider />
+      <MenuItem onSelect={() => p.onRules(i)}>Block a program…</MenuItem>
+      <MenuItem onSelect={() => p.onRules(i)}>Add a rule in your own words…</MenuItem>
+      <MenuDivider />
+      <MenuItem onSelect={() => p.onDefaults({ level })}>Set as default for new teams</MenuItem>
+    </Setting>
+  );
+}
+
+/** The agent's tools and their menu (5a, the fourth menu); without a list to choose from, what it gets. */
+export function ToolsButton({ i, p }: { i: number; p: MenuProps }) {
+  const r = p.roles[i];
+  const items = p.tools[p.listKey(r)];
+  if (!items?.length) return <span>every installed tool</span>;
+  const on = toolsOn(items, r);
+  return (
+    <Setting name={`Tools for ${r.name}`} label={on === toolsOn(items, {}) ? `all ${on} tools` : on === 1 ? "1 tool" : `${on} tools`}>
+      <ToolsMenu items={items} role={r} onChange={(c: ToolChoice) => p.onEdit(i, c)} onChoose={() => p.onToolPicker(i)} />
+    </Setting>
+  );
+}
+
+const More = ({ i, p }: { i: number; p: RowProps }) =>
+  <TextAction size="sm" onClick={() => p.onMore(i)} aria-label={`More for ${p.roles[i].name}`}>More ›</TextAction>;
+
+/** One agent on Team and start: its musician, name (left out when it only repeats the role), role and job. A first team
+ *  (Paper 5) adds its permissions, the rest is under More; a later team (5d) says all its settings in a sentence. */
+function AgentRow({ i, p, first }: { i: number; p: RowProps; first: boolean }) {
+  const { r, kind, ring } = agentOf(i, p);
+  const note = p.notes[r.name], error = p.roleErrors[i];
+  return (
+    <div className={`agent-row${first && !note && !error ? " one-line" : ""}`}>
+      <Musician instrument={p.seats[i]?.musician ?? "violin"} state="idle" role={r.name} noDot />
       <div className="agent-main">
         <div className="agent-title">
           {r.name !== kind && <code className="agent-name">{r.name}</code>}
           <RoleMenu i={i} p={p} />
           {ring("new") && <span className="agent-new">New</span>}
-          <span className="agent-job">{jobPhrase(r.job)}</span>
+          <span className="agent-job">{jobLine(r.job, p.roles)}</span>
+          {first && <PermissionsMenu i={i} p={p} long />}
         </div>
-        <div className="agent-settings">
-          <span>Uses</span>
-          <AgentMenu i={i} p={p} />
-          <span>with</span>
-          <MenuButton className="chip-button" width={292} ariaLabel={`Permissions for ${r.name}: ${LEVEL_NAME[level]}`}
-            label={<Chip ring={ring("level")}>{LEVEL_NAME[level]}</Chip>}>
-            <MenuHeading>{`What ${r.name} can do`}</MenuHeading>
-            {LEVELS.map((l) => (
-              <MenuItem key={l.id} strong checked={level === l.id} allowed={l.allowed} refused={l.refused} onSelect={() => p.onEdit(i, { level: l.id })}>
-                {l.title}{l.id === defaultLevel(r) && ", recommended"}
-              </MenuItem>
-            ))}
-            <MenuDivider />
-            <MenuItem onSelect={() => p.onRules(i)}>Block a program…</MenuItem>
-            <MenuItem onSelect={() => p.onRules(i)}>Add a rule in your own words…</MenuItem>
-            <MenuDivider />
-            <MenuItem onSelect={() => p.onDefaults({ level })}>Set as default for new teams</MenuItem>
-          </MenuButton>
-          <span>permissions and</span>
-          {items?.length ? (
-            <MenuButton className="chip-button" width={292} ariaLabel={`Tools for ${r.name}`}
-              label={<Chip>{on === toolsOn(items, {}) ? `all ${on} tools` : on === 1 ? "1 tool" : `${on} tools`}</Chip>}>
-              <ToolsMenu items={items} role={r} onChange={(c: ToolChoice) => p.onEdit(i, c)} onChoose={() => p.onToolPicker(i)} />
-            </MenuButton>
-          ) : <span className="agent-chip fixed">every installed tool</span>}
-        </div>
-        {p.notes[r.name]}
-        {p.roleErrors[i] && <p className="row-error" role="alert">{p.roleErrors[i]}</p>}
+        {!first && (
+          <div className="agent-settings">
+            <span>Uses</span>
+            <AgentMenu i={i} p={p} />
+            <span>with</span>
+            <PermissionsMenu i={i} p={p} />
+            <span>permissions and</span>
+            <ToolsButton i={i} p={p} />
+          </div>
+        )}
+        {note}
+        {error && <p className="row-error" role="alert">{error}</p>}
       </div>
-      <TextAction size="sm" onClick={() => p.onMore(i)} aria-label={`More for ${r.name}`}>More ›</TextAction>
+      <More i={i} p={p} />
     </div>
   );
 }
 
-/** One line per agent for teams of five or more (Paper 5g): musician, name, role and coding agent; the rest under More. */
+/** One line per agent for teams of five or more (Paper 5g): musician, name, role, coding agent and permissions; the rest
+ *  under More. */
 function CompactRow({ i, p }: { i: number; p: RowProps }) {
-  const { r } = useAgent(i, p);
+  const r = p.roles[i];
   return (<>
     <div className="agent-line">
-      <span className="agent-line-avatar"><Musician instrument={p.seats[i]?.musician ?? "violin"} state="idle" role={r.name} scale={1} noDot /></span>
+      <span className="agent-line-avatar"><Musician instrument={p.seats[i]?.musician ?? "violin"} state="idle" role={r.name} noDot /></span>
       <code className="agent-name">{r.name}</code>
       <RoleMenu i={i} p={p} />
       <AgentMenu i={i} p={p} />
-      <TextAction size="sm" onClick={() => p.onMore(i)} aria-label={`More for ${r.name}`}>More ›</TextAction>
+      <PermissionsMenu i={i} p={p} long />
+      <More i={i} p={p} />
     </div>
     {(p.notes[r.name] || p.roleErrors[i]) && <div className="agent-line-notes">
       {p.notes[r.name]}
@@ -228,9 +262,9 @@ export function roleGroups(roles: RoleDraft[]): { title: string; at: number[] }[
 }
 export const GROUP_FROM = 5;
 
-/** Team and start's agent card: one row per agent, then the card's own line (a suggestion, a change report with Undo,
- *  or a blocker) and + Add an agent. */
-export default function EditAgents({ foot, onAdd, ...p }: RowProps & { foot: ReactNode; onAdd: () => void }) {
+/** Team and start's agent card: one row per agent, then the card's own line (a suggestion) and Add an agent. `first`: the
+ *  person's first team, with one line per agent. */
+export default function EditAgents({ foot, first, onAdd, ...p }: RowProps & { foot: ReactNode; first: boolean; onAdd: () => void }) {
   const grouped = p.roles.length >= GROUP_FROM;
   return (
     <div className={`agent-card${grouped ? " grouped" : ""}`}>
@@ -243,7 +277,7 @@ export default function EditAgents({ foot, onAdd, ...p }: RowProps & { foot: Rea
             </div>
           ))}
         </div>
-      ) : p.roles.map((_, i) => <AgentRow key={i} i={i} p={p} />)}
+      ) : p.roles.map((_, i) => <AgentRow key={i} i={i} p={p} first={first} />)}
       <div className="agent-card-foot">
         <span className="grow">{grouped && !foot ? `${agentsCount(p.roles.length)}, grouped by role.` : foot}</span>
         <TextAction size="sm" onClick={onAdd}>Add an agent</TextAction>

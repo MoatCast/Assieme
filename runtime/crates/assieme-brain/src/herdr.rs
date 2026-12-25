@@ -772,7 +772,10 @@ fn sentence(kind: &str, n: usize, details: &[String]) -> Option<String> {
         "refused" => format!("{c} couldn't be carried over as New team would refuse them, so they are left out."),
         "unknown-program" => format!("The program {c} ran is chosen when the script runs, so they are left out."),
         "other-cli" => {
-            format!("{c} ran a CLI Assieme doesn't start yet ({}), so they are left out.", details.join(", "))
+            format!(
+                "{c} ran a CLI this import doesn't cover ({}), so they are left out. It brings over only Claude Code and Codex agents. Add other kinds of agent that Assieme starts in New team.",
+                details.join(", ")
+            )
         }
         "wide" => format!(
             "{c} ran with wider permissions ({}). They start with safe permissions instead: each edits its own copy and can't push.",
@@ -1138,7 +1141,7 @@ fn find_in(cfg: &Path, running: &BTreeSet<String>) -> Value {
             }));
         }
     }
-    json!({"teams": teams, "unreadable": null})
+    json!({"teams": teams})
 }
 
 /// The New team draft for one source from `find`, or `script:<path>`.

@@ -3,13 +3,14 @@
 mod agent_path;
 mod agent_start;
 mod board;
-mod bridge_and_sampler;
+mod bridge;
 mod budget;
 mod budget_empty_panes;
 mod budget_midnight;
 mod budget_restart;
 mod budget_resume_fail;
 mod comeback;
+mod container_logs;
 mod declared;
 mod draft_notes;
 mod held_senders;
@@ -27,6 +28,7 @@ mod runtime_start;
 mod schedule_open;
 mod screen_readers;
 mod server;
+mod set_role;
 mod settings;
 #[path = "../testkit/mod.rs"]
 mod testkit;

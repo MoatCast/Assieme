@@ -142,8 +142,8 @@ pub struct FakeCore {
     refused: Refusals,
 }
 
-/// The kind and text of the error a method is answered with.
-type Refusals = Arc<Mutex<HashMap<&'static str, (&'static str, &'static str)>>>;
+/// The kind and text of the error a method is answered with, and the one terminal it is for (None: any).
+type Refusals = Arc<Mutex<HashMap<&'static str, (&'static str, &'static str, Option<&'static str>)>>>;
 
 /// Answers the nth request (from 1) for a method, given its params.
 type Each = Box<dyn Fn(usize, &Value) -> Value + Send>;
@@ -176,7 +176,8 @@ impl FakeCore {
             kept.lock().unwrap().push(json!({"method": req["method"], "params": req["params"]}));
             let refused = !bad.is_empty() && req["params"].to_string().contains(bad);
             let method = req["method"].as_str().unwrap_or_default();
-            let kind = refusing.lock().unwrap().get(method).copied();
+            let here = |t: &str| req["params"]["terminal"] == t;
+            let kind = refusing.lock().unwrap().get(method).copied().filter(|r| r.2.is_none_or(here));
             let turn = by_turn.lock().unwrap().get_mut(method).map(|(n, f)| {
                 *n += 1;
                 f(*n, &req["params"])
@@ -184,7 +185,7 @@ impl FakeCore {
             let answer = turn.or_else(|| shared.lock().unwrap().get(method).cloned());
             match answer {
                 _ if kind.is_some() => {
-                    let (kind, message) = kind.unwrap();
+                    let (kind, message, _) = kind.unwrap();
                     json!({"jsonrpc": "2.0", "id": req["id"],
                            "error": {"code": -32000, "message": message, "data": {"kind": kind}}})
                 }
@@ -221,7 +222,12 @@ impl FakeCore {
 
     /// Answer `method` with an error of this kind, until it is answered with [`FakeCore::answer`] again.
     pub fn refuse(&self, method: &'static str, kind: &'static str, message: &'static str) {
-        self.refused.lock().unwrap().insert(method, (kind, message));
+        self.refused.lock().unwrap().insert(method, (kind, message, None));
+    }
+
+    /// Like `refuse`, for the requests about one terminal only.
+    pub fn refuse_for(&self, terminal: &'static str, method: &'static str, kind: &'static str, message: &'static str) {
+        self.refused.lock().unwrap().insert(method, (kind, message, Some(terminal)));
     }
 
     /// From now on, answer each request for `method` with `f` (its turn from 1, its params): each `terminal.run` gets

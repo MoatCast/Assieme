@@ -87,7 +87,7 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeav
       {ready || imported ? (
         <NewTeam key={imported?.id ?? "new"} clis={clis} draft={imported}
           onBack={() => { setReady(false); setBack(true); setImported(null); }}
-          onClose={close} onDailyLimit={onDailyLimit} settingsOpen={settingsOpen} onStarted={(t) => { started.current = true; onOpenTeam?.(t); }} />
+          onClose={close} onDailyLimit={onDailyLimit} settingsOpen={settingsOpen} limits={snap?.limits} onStarted={(t) => { started.current = true; onOpenTeam?.(t); }} />
       ) : (
         <SetupPages initial={back ? "ready" : "welcome"} active={shown} onReady={() => setReady(true)}
           onCancel={onLeave} onBringOver={() => setImporting(true)} />

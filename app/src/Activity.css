@@ -20,6 +20,8 @@
 .activity-sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-2); font: var(--text-sm)/var(--leading-body) var(--font-ui); color: var(--color-text-soft); }
 .activity-note { align-items: flex-start; color: var(--color-note-text); }
 .activity-note .ui-mark { height: var(--leading-body); align-items: center; }
+.activity-removing { flex-wrap: nowrap; align-items: flex-start; }
+.activity-removing .ui-mark { height: var(--leading-body); align-items: center; }
 .activity-tag { display: inline-flex; align-items: center; gap: var(--spacing-2); }
 .activity-tag.checking { color: var(--color-assieme); }
 .activity-tag.fixed { color: var(--color-working); }

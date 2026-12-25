@@ -261,9 +261,13 @@ pub fn target_label<R: Runtime>(
 
 /// A menu command for the team window: Settings, New Team, the palette or a stop. The menus and a session's request
 /// both come here.
-pub fn send_to_team_window<R: Runtime>(app: &AppHandle<R>, event: &str) {
+pub fn send_to_team_window<R: Runtime>(
+    app: &AppHandle<R>,
+    event: &str,
+    payload: impl serde::Serialize + Clone,
+) {
     if let Some(label) = open_window(app, None, None, None) {
-        let _ = app.emit_to(label.as_str(), event, ());
+        let _ = app.emit_to(label.as_str(), event, payload);
     }
 }
 
@@ -515,6 +519,16 @@ pub fn window_event<R: Runtime>(w: &Window<R>, event: &WindowEvent) {
     let windows = w.state::<Windows>();
     match event {
         WindowEvent::CloseRequested { api, .. } => {
+            // an agent's own window may ask about unsaved changes and stay: it leaves the list when it is destroyed
+            let own = windows
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| e.label == label && is_agent(e));
+            if own {
+                return;
+            }
             if !close(&mut windows.0.lock().unwrap(), &label) {
                 api.prevent_close();
                 let _ = w.hide();

@@ -1,0 +1,74 @@
+/* The Findings page (Paper "Main window", the "Findings" frames). */
+.findings { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui);
+  overflow-wrap: anywhere; }
+.findings code { font-family: var(--font-code); }
+.findings p, .findings h2, .findings h3, .findings h4, .findings ul { margin: 0; padding: 0; list-style: none; }
+.findings button:focus-visible, .findings-head button:focus-visible, .finding-code-lines:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+.findings-head { display: flex; flex-shrink: 0; align-items: center; gap: var(--spacing-3); padding: var(--spacing-4) var(--spacing-6) var(--spacing-4) var(--spacing-7);
+  border-bottom: 1px solid var(--color-border); }
+.findings-head strong { font-weight: 600; }
+.findings-sep { color: var(--color-text-mute); }
+.findings-back { min-height: var(--size-hit); margin-block: calc(-1 * var(--spacing-0_5)); padding: 0; border: 0; background: none; color: var(--color-text-soft);
+  font: inherit; cursor: pointer; }
+.findings-back:hover { text-decoration: underline; }
+
+.findings-body { display: flex; flex: 1 1 0; min-height: 0; }
+.findings-list { display: flex; flex-direction: column; flex-shrink: 0; gap: var(--spacing-5); box-sizing: border-box; width: 380px; overflow-y: auto;
+  padding: var(--spacing-6) var(--spacing-4); border-right: 1px solid var(--color-border); }
+.findings[data-narrow] .findings-list { width: 100%; border-right: 0; }
+.findings-count { display: flex; flex-direction: column; gap: var(--spacing-1); padding-inline: var(--spacing-3); }
+.findings-count h2, .finding-about h3 { font-size: var(--text-xl); font-weight: 500; line-height: var(--leading-heading); }
+.findings-count p { color: var(--color-text-soft); }
+.findings-list ul { display: flex; flex-direction: column; gap: var(--spacing-1); }
+.findings-list li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--spacing-1) var(--spacing-3); padding: var(--spacing-3); border-radius: var(--radius-row); }
+.findings-list li.selected { background: var(--color-raised); }
+.findings-tick { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 16px; height: var(--leading-body); }
+.finding-row { display: flex; flex: 1 1 0; gap: var(--spacing-3); min-width: 0; padding: 0; border: 0; border-radius: var(--radius-xs); background: none; color: inherit;
+  font: inherit; text-align: left; cursor: pointer; }
+.finding-priority { color: var(--color-text-soft); }
+.finding-priority.high { color: var(--color-note-text); font-weight: 600; }
+.finding-row .finding-priority { flex-shrink: 0; width: 54px; }
+.finding-text { display: flex; flex-direction: column; gap: var(--spacing-1); min-width: 0; }
+.findings-list li.selected .finding-title { font-weight: 600; }
+.finding-place { color: var(--color-text-soft); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.finding-verdict { display: flex; align-items: center; gap: var(--spacing-1_5); color: var(--color-text-soft); }
+.finding-verdict.mute { color: var(--color-text-mute); }
+.finding-on-board { color: var(--color-text-soft); }
+.finding-ignored { display: flex; flex-basis: 100%; align-items: center; justify-content: space-between; box-sizing: border-box; color: var(--color-text-soft);
+  padding-left: calc(16px + 54px + 2 * var(--spacing-3)); }
+.findings-list li:has(.finding-ignored) .finding-title { color: var(--color-text-soft); }
+
+.finding-detail { display: flex; flex: 1 1 0; flex-direction: column; gap: var(--spacing-5); min-width: 0; overflow-y: auto; padding: var(--spacing-6) var(--spacing-7); }
+.finding-detail > * { flex-shrink: 0; }
+.finding-about { display: flex; flex-direction: column; gap: var(--spacing-1); }
+.finding-about h3 + p { margin-top: var(--spacing-4); }
+.finding-code { overflow: clip; border-radius: var(--radius-md); background: var(--color-terminal); }
+.finding-code-head { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3); padding: var(--spacing-2) var(--spacing-3); }
+.finding-code-head .ui-text-action { margin: calc(-1 * var(--spacing-1)) calc(-1 * var(--spacing-2)); }
+.finding-code-head:not(:last-child) { border-bottom: 1px solid var(--color-border); }
+.finding-code-lines { overflow-x: auto; }
+.finding-code-lines:focus-visible { outline-offset: -2px; }
+.finding-code pre { margin: 0; padding: var(--spacing-3); color: var(--color-terminal-text); font: var(--text-xs)/var(--leading-code) var(--font-code); overflow-wrap: normal; }
+.finding-code pre i { display: inline-block; min-width: 2ch; margin-right: var(--spacing-4); color: var(--color-text-mute); font-style: normal; text-align: right; user-select: none; }
+.finding-checks { display: flex; flex-direction: column; gap: var(--spacing-3); }
+.finding-checks h4 { color: var(--color-text-mute); font-size: var(--text-xs); font-weight: 600; line-height: var(--leading-xs); }
+.finding-check { display: flex; align-items: flex-start; gap: var(--spacing-3); }
+.finding-check > div { display: flex; flex: 1 1 0; flex-direction: column; gap: var(--spacing-0_5); min-width: 0; }
+.finding-check .ui-mark { display: inline-flex; margin-left: var(--spacing-1_5); vertical-align: middle; }
+.finding-when { flex-shrink: 0; min-width: 40px; color: var(--color-text-mute); white-space: nowrap; }
+.finding-quote { color: var(--color-text-soft); }
+.finding-step { color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.finding-step button { margin-block: calc(-1 * var(--spacing-1)); padding: var(--spacing-1) 0; border: 0; background: none; color: inherit; font: inherit;
+  text-decoration: underline 1px; text-underline-position: from-font; cursor: pointer; }
+
+.findings-error { padding: var(--spacing-2) var(--spacing-6); color: var(--color-needs-you-text); }
+.findings-foot { display: grid; flex-shrink: 0; grid-template-columns: auto 1fr; grid-template-areas: "leftnote note" "left key"; align-items: center;
+  gap: var(--spacing-2) var(--spacing-6); padding: var(--spacing-4) var(--spacing-6); border-top: 1px solid var(--color-border); }
+.findings[data-narrow] .findings-foot { grid-template-areas: "note note" "left key"; }
+.findings[data-narrow] .findings-foot:has(.left-note) { grid-template-areas: "leftnote leftnote" "note note" "left key"; }
+.findings-foot .left-note { grid-area: leftnote; color: var(--color-text-soft); }
+.findings-foot .left { grid-area: left; margin-left: calc(-1 * var(--spacing-1)); }
+.findings-foot .note { grid-area: note; justify-self: end; color: var(--color-text-soft); text-align: right; }
+.findings-foot .key { grid-area: key; justify-self: end; }
+.findings-step { flex: 1 1 0; min-height: 0; }

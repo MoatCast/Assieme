@@ -4,6 +4,26 @@
 
 use super::*;
 
+/// A holder's welcome, and the last output of each terminal it runs.
+type Greeting = (proto::Welcome, HashMap<u32, Vec<u8>>);
+
+fn greet(stream: &mut UnixStream) -> io::Result<Greeting> {
+    io::Write::write_all(stream, &proto::json_frame(proto::HELLO, 0, &proto::Hello { version: proto::VERSION }))?;
+    let welcome: proto::Welcome = match proto::read(stream)? {
+        Some((proto::WELCOME, _, payload)) => proto::parse(&payload)?,
+        _ => return Err(io::Error::other("holder sent no welcome")),
+    };
+    proto::same_version(welcome.version)?;
+    let mut tails = HashMap::new();
+    for _ in &welcome.terminals {
+        match proto::read(stream)? {
+            Some((proto::TAIL, id, bytes)) => tails.insert(id, bytes),
+            _ => return Err(io::Error::other("holder sent no tail")),
+        };
+    }
+    Ok((welcome, tails))
+}
+
 impl Core {
     /// A holder of our build for new terminals, started if there is none.
     pub async fn ensure_holder(self: &Arc<Self>) -> io::Result<()> {
@@ -61,7 +81,7 @@ impl Core {
                     let answered = handshake_deadline(&stream);
                     match self.take_over(stream, false, &socket, Some(answered)) {
                         Ok(ids) => adopted.extend(ids),
-                        // One bad holder must not stop the core: its terminals wait for the next start.
+                        // One bad holder must not stop the core: its terminals wait until it answers.
                         Err(e) => {
                             logln!("core: skipped holder {}: {e}", socket.display());
                             skipped = true;
@@ -69,23 +89,24 @@ impl Core {
                         }
                     }
                 }
-                Err(_) => {
+                Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
                     platform::remove_endpoint(&socket); // its holder is gone
+                }
+                Err(e) => {
+                    logln!("core: cannot reach holder {}: {e}", socket.display());
+                    skipped = true;
+                    self.lock().disconnected.insert(socket.display().to_string(), socket);
                 }
             }
         }
         let mut st = self.lock();
         let reached: HashSet<String> = st.holders.iter().map(|l| l.instance.clone()).collect();
-        // Kept records already waiting for a shell retain why they stopped.
-        // A normal stop must not turn into crash cleanup on the next start.
-        // A replacement still claimed by a holder (holder set, no pid yet) is
-        // not waiting: if that holder is gone, it was lost like any other.
         // With a holder skipped, only records of a holder that answered are known to be lost.
         let lost: Vec<u32> = st
             .reg
             .terminals
             .values()
-            .filter(|t| t.is_live() && !(t.program_lost() && t.holder.is_none()) && !adopted.contains(&t.id()))
+            .filter(|t| t.is_live() && !adopted.contains(&t.id()))
             .filter(|t| !skipped || t.holder.as_ref().is_some_and(|h| reached.contains(h)))
             .map(|t| t.id())
             .collect();
@@ -112,6 +133,98 @@ impl Core {
         Ok(())
     }
 
+    /// A holder that gave no usable answer still runs its programs: each is asked again until it is linked or gone.
+    pub(crate) async fn retry_holders(self: Arc<Self>) {
+        let mut asking: HashMap<PathBuf, std::thread::JoinHandle<()>> = HashMap::new();
+        loop {
+            asking.retain(|_, thread| !thread.is_finished());
+            let sockets: Vec<PathBuf> = self.lock().disconnected.values().cloned().collect();
+            for socket in sockets {
+                let core = self.clone();
+                asking.entry(socket).or_insert_with_key(|socket| {
+                    let socket = socket.clone();
+                    std::thread::spawn(move || core.ask_again(&socket))
+                });
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    /// One more try, without a deadline: a holder that is stuck answers this connection once it runs again, and
+    /// opening more of them would fill its queue.
+    fn ask_again(self: &Arc<Self>, socket: &std::path::Path) {
+        let mut stream = match platform::connect(socket) {
+            Ok(stream) => stream,
+            Err(e) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
+                let _starting = self.holder_start.lock().unwrap_or_else(|p| p.into_inner());
+                if !self.leaving() {
+                    let mut st = self.lock();
+                    st.disconnected.retain(|_, path| path != socket);
+                    platform::remove_endpoint(socket);
+                    self.lose_unclaimed(&mut st);
+                }
+                return;
+            }
+            Err(_) => return std::thread::sleep(RELINK_GAP),
+        };
+        let ours = stream.try_clone();
+        let mut instance = None;
+        let taken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let greeting = greet(&mut stream)?;
+            let _starting = self.holder_start.lock().unwrap_or_else(|p| p.into_inner());
+            if self.lock().stopping {
+                // The stop's own goodbye can have crossed this hello, which made the holder ignore it.
+                io::Write::write_all(&mut stream, &proto::json_frame(proto::GOODBYE, 0, &Goodbye::Shutdown))?;
+            }
+            if self.leaving() {
+                return Err(io::Error::other("the core is stopping or restarting"));
+            }
+            instance = Some(greeting.0.instance.clone());
+            self.link_up(stream, false, socket, greeting)?;
+            self.lose_unclaimed(&mut self.lock());
+            Ok(())
+        }));
+        if matches!(taken, Ok(Ok(()))) {
+            logln!("core: holder {} answered, its terminals are back", socket.display());
+            return;
+        }
+        if let Ok(ours) = ours {
+            let _ = ours.shutdown(std::net::Shutdown::Both);
+        }
+        if let Some(instance) = instance {
+            self.lock().holders.retain(|l| l.instance != instance);
+        }
+        std::thread::sleep(RELINK_GAP);
+    }
+
+    fn leaving(&self) -> bool {
+        self.lock().stopping || self.restart.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Ends the live records whose holder is neither linked nor still being asked. With `holder_start` held: a holder
+    /// being linked again is in neither list for a moment.
+    fn lose_unclaimed(&self, st: &mut State) {
+        // A holder that never answered is known by its socket only, so any record can be its.
+        if st.disconnected.iter().any(|(name, socket)| *name == socket.display().to_string()) {
+            return;
+        }
+        let claimed = |h: &String| st.disconnected.contains_key(h) || st.holders.iter().any(|l| l.instance == *h);
+        let lost = st.reg.terminals.values().filter(|t| t.is_live() && t.holder.as_ref().is_some_and(|h| !claimed(h)));
+        let lost = lost.map(|t| t.id()).collect();
+        self.lose(st, lost);
+    }
+
+    /// The holder of `ids` is gone (drained, or died), and with it every program it ran.
+    fn lose(&self, st: &mut State, ids: Vec<u32>) {
+        // Its programs may have outlived it (closing the PTY is only a hangup).
+        self.sweep_in_background(ids.iter().filter_map(|id| st.reg.terminals[id].scope.clone()).collect());
+        for id in ids {
+            self.record_finish(st, id, Exit { code: None, signal: None }, "holder_lost");
+        }
+        self.save(st);
+        self.changed.notify_waiters();
+    }
+
     /// Takes over one holder and adopts what it runs; returns the adopted ids.
     /// `answered` is dropped once the holder's welcome and tails are in.
     pub(super) fn take_over(
@@ -121,23 +234,19 @@ impl Core {
         path: &std::path::Path,
         answered: Option<mpsc::Sender<()>>,
     ) -> io::Result<Vec<u32>> {
-        std::io::Write::write_all(
-            &mut stream,
-            &proto::json_frame(proto::HELLO, 0, &proto::Hello { version: proto::VERSION }),
-        )?;
-        let welcome: proto::Welcome = match proto::read(&mut stream)? {
-            Some((proto::WELCOME, _, payload)) => proto::parse(&payload)?,
-            _ => return Err(io::Error::other("holder sent no welcome")),
-        };
-        proto::same_version(welcome.version)?;
-        let mut tails = HashMap::new();
-        for _ in &welcome.terminals {
-            match proto::read(&mut stream)? {
-                Some((proto::TAIL, id, bytes)) => tails.insert(id, bytes),
-                _ => return Err(io::Error::other("holder sent no tail")),
-            };
-        }
+        let greeting = greet(&mut stream)?;
         drop(answered);
+        self.link_up(stream, require_current, path, greeting)
+    }
+
+    /// The rest of a takeover, once the holder answered. `holder_start` is held, except at startup.
+    fn link_up(
+        self: &Arc<Self>,
+        mut stream: UnixStream,
+        require_current: bool,
+        path: &std::path::Path,
+        (welcome, tails): Greeting,
+    ) -> io::Result<Vec<u32>> {
         let (bye, bye_rx) = mpsc::channel();
         let build = crate::client::build_id();
         let current = platform::holder_current(
@@ -174,12 +283,13 @@ impl Core {
         }
         let (adopted, nudge) = {
             let mut st = self.lock();
-            st.disconnected.remove(&welcome.instance);
             st.holders.push(link);
             let adopted = self.adopt(&mut st, &welcome, tails);
+            st.disconnected.retain(|_, socket| socket != path);
             self.save(&st);
             adopted
         };
+        self.changed.notify_waiters();
         let core = self.clone();
         let (instance, path) = (welcome.instance, path.to_path_buf());
         std::thread::spawn(move || core.read_holder(stream, instance, path));
@@ -202,9 +312,7 @@ impl Core {
         let instance = welcome.instance.as_str();
         let handover = welcome.previous == "handover";
         // Records from before holders were tracked per terminal name one holder for all.
-        let legacy = st.reg.holder.clone();
-        let ours =
-            |t: &crate::terminals::Terminal| t.is_live() && t.holder.as_deref().or(legacy.as_deref()) == Some(instance);
+        let ours = |t: &crate::terminals::Terminal| t.is_live() && t.holder.as_deref() == Some(instance);
         let mut nudge = Vec::new();
         let mut exited = Vec::new();
         let mut adopted = Vec::new();
@@ -269,7 +377,7 @@ impl Core {
             rec.cols = h.cols;
             rec.rows = h.rows;
             rec.screen = if exact { "exact" } else { "inexact" }.into();
-            let spawning = rec.reason.is_some() || st.pending.contains_key(&id);
+            let spawning = st.pending.contains_key(&id);
             if exact {
                 // Every handover report is fresh, including endpoints followed by idle.
                 for r in &reports {
@@ -292,12 +400,9 @@ impl Core {
                 if now == was {
                     (rec.status_ms, rec.report_ms) = (since, said);
                 }
-                // Only a changed final word/turn proves new activity in a crash replay.
-                // A repeated done, or done -> idle, entirely during downtime can remain unobservable.
-                let root_report = rec.turn != turn || now != was;
                 // Subscribers hear the final facts once, and only if the replay changed them.
                 let status = facts(rec) != heard;
-                self.status_changed(st, id, crate::status::Change { status, root_report, ..Default::default() });
+                self.status_changed(st, id, crate::status::Change { status, ..Default::default() });
             }
             if spawning {
                 self.spawn_result(st, instance, id, Ok(h.pid));
@@ -338,12 +443,12 @@ impl Core {
         }
         // Never leave the link open with nobody reading: the holder would wait on us.
         let _ = stream.shutdown(std::net::Shutdown::Both);
-        // Only our reading failed (a panic, a bad frame): a holder still there takes us
-        // back. Not while stopping: the goodbye holds `holder_start` until this link ends.
-        let stopping = || self.lock().stopping || self.restart.load(std::sync::atomic::Ordering::SeqCst);
-        let mut relink = !matches!(ended, Ok(Ok(false))) && !stopping();
+        // Our reading failed (a panic, a bad frame), or the holder cut the link, which it also does when it serves an
+        // older hello late: a holder still there takes us back. Not while stopping: the goodbye holds `holder_start`
+        // until this link ends.
+        let mut relink = !self.leaving();
         let _starting = relink.then(|| self.holder_start.lock().unwrap_or_else(|p| p.into_inner()));
-        relink &= !stopping(); // a stop that began meanwhile
+        relink &= !self.leaving(); // a stop that began meanwhile
         let mut st = self.lock();
         let Some(at) = st.holders.iter().position(|l| l.instance == instance) else { return };
         // Kept to the end: dropping it wakes a goodbye, which must find the sweep below counted.
@@ -360,7 +465,6 @@ impl Core {
             }
             st = self.lock();
         }
-        // The holder is gone (drained, or died), and with it every program it ran.
         let theirs: Vec<u32> = st
             .reg
             .terminals
@@ -368,23 +472,17 @@ impl Core {
             .filter(|t| t.is_live() && t.holder.as_deref() == Some(instance.as_str()))
             .map(|t| t.id())
             .collect();
-        // Its programs may have outlived it (closing the PTY is only a hangup).
-        self.sweep_in_background(theirs.iter().filter_map(|id| st.reg.terminals[id].scope.clone()).collect());
-        for id in theirs {
-            self.record_finish(&mut st, id, Exit { code: None, signal: None }, "holder_lost");
-        }
+        self.lose(&mut st, theirs);
         if current {
             for (_, tx) in st.pending.drain() {
                 let _ = tx.send(Err("the holder exited".into()));
             }
         }
-        self.save(&st);
-        self.changed.notify_waiters();
     }
 
     /// Takes over a holder that still answers after our reading of it failed. If
-    /// that fails too (a panic replaying its tails), or keeps happening, it is left
-    /// alone: its programs run on, for the next core start to adopt.
+    /// that fails too (a panic replaying its tails), or keeps happening, its programs run on
+    /// and `retry_holders` asks it again.
     fn relink(self: &Arc<Self>, stream: UnixStream, instance: &str, socket: &std::path::Path) {
         let last = self.lock().relinked.insert(instance.into(), Instant::now());
         let ours = stream.try_clone();
@@ -404,7 +502,7 @@ impl Core {
             logln!("core: lost the link to holder {instance}, reconnected");
             return;
         }
-        logln!("core: lost the link to holder {instance} for good; its terminals wait for the next core start");
+        logln!("core: lost the link to holder {instance}; its terminals wait until it answers again");
         // Closed, so the holder sees us leave instead of waiting on a link nobody reads.
         if let Ok(ours) = ours {
             let _ = ours.shutdown(std::net::Shutdown::Both);
@@ -458,15 +556,10 @@ impl Core {
         let waiting = st.pending.get(&id).is_some_and(|tx| !tx.is_closed());
         let result = match (result, st.reg.terminals.get_mut(&id)) {
             (Ok(pid), Some(t)) if t.is_live() => {
-                let restarted = t.reason.is_some();
                 t.pid = Some(pid);
-                t.program_started_ms = Some(now_ms());
-                t.reason = None;
-                t.exit_code = None;
-                t.signal = None;
                 let created = t.clone();
                 let public = serde_json::to_value(crate::terminals::Public(created.clone())).unwrap_or_default();
-                self.emit(st, if restarted { "restarted" } else { "created" }, id, public);
+                self.emit(st, "created", id, public);
                 self.save(st);
                 Ok(created)
             }
@@ -478,8 +571,11 @@ impl Core {
                 }
                 Err("removed while starting".into())
             }
-            (Err(e), Some(t)) if t.is_live() && (t.reason.is_some() || !waiting) => {
-                self.spawn_failed(st, id);
+            (Err(e), Some(t)) if t.is_live() && !waiting => {
+                (t.holder, t.pid) = (None, None);
+                self.record_finish(st, id, Exit { code: None, signal: None }, "holder_lost");
+                self.save(st);
+                self.changed.notify_waiters();
                 Err(e)
             }
             (Err(e), _) => Err(e),

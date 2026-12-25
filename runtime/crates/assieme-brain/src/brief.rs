@@ -27,7 +27,7 @@ fn rule_count(folder: &Path) -> Option<usize> {
     let file: toml::Table = toml::from_str(&std::fs::read_to_string(folder.join("team.toml")).ok()?).ok()?;
     let chosen =
         file.get("practices").map_or_else(|| Ok(Map::new()), |p| serde_json::from_value(serde_json::to_value(p)?));
-    Some(crate::preset::rules_on(&chosen.ok()?).len())
+    Some(crate::preset::rule_total(&chosen.ok()?))
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -149,16 +149,17 @@ pub fn answer(team: &str, id: &str, answer: &str) -> Result<Value, BrainError> {
 /// What agents read, or "" while the brief is empty. `goal` false for a first message (see `team::send_brief`).
 pub fn text(team: &str, goal: bool) -> String {
     let b = load(team);
-    let lines: Vec<String> = b["decisions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|d| format!("- {} -> {}", util::text(d, "q"), util::text(d, "a")))
-        .collect();
+    let lines = |by_you: bool| -> String {
+        let all = b["decisions"].as_array().into_iter().flatten().filter(|d| (d["by"] == "you") == by_you);
+        all.map(|d| format!("- {} -> {}", util::text(d, "q"), util::text(d, "a"))).collect::<Vec<_>>().join("\n")
+    };
+    // an agent's own notes can be about another agent, or out of date: whoever reads the brief gets them, named as such
+    let (yours, noted) = (lines(true), if goal { lines(false) } else { String::new() });
     let parts: Vec<String> = [
         (goal && !util::text(&b, "goal").is_empty()).then(|| format!("Goal: {}", util::text(&b, "goal"))),
         (!util::text(&b, "rules").is_empty()).then(|| format!("Rules from the person:\n{}", util::text(&b, "rules"))),
-        (!lines.is_empty()).then(|| format!("Decisions the person already made:\n{}", lines.join("\n"))),
+        (!yours.is_empty()).then(|| format!("Decisions the person already made:\n{yours}")),
+        (!noted.is_empty()).then(|| format!("Decisions agents wrote down:\n{noted}")),
     ]
     .into_iter()
     .flatten()
@@ -180,13 +181,28 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let team = "name = \"shop\"\n\n[[role]]\nname = \"dev\"\nagent = \"claude\"\njob = \"builds\"\n";
         std::fs::write(dir.join("team.toml"), team).unwrap();
-        let all = crate::preset::rules_on(&Map::new()).len();
-        assert!(all > 0);
+        let all = crate::preset::rule_total(&Map::new());
+        assert!(all > crate::preset::rules_on(&Map::new()).len(), "the basics count too, as in New team");
         assert_eq!(rule_count(&dir), Some(all));
         std::fs::write(dir.join("team.toml"), format!("{team}\n[practices]\nbrief-file = false\n")).unwrap();
         assert_eq!(rule_count(&dir), Some(all - 1));
         assert_eq!(rule_count(&dir.join("missing")), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Only what the person decided is told as theirs, and a new agent's first message has nothing else.
+    #[test]
+    fn an_agents_own_note_is_not_the_persons_decision() {
+        let _env = util::lock(&crate::testkit::ENV);
+        let tmp = crate::testkit::Temp::new();
+        tmp.set_env();
+        add("shop", "planner", "Restart idler?", "No, it was stopped on purpose", &[], "agent", None).unwrap();
+        assert_eq!(text("shop", false), "");
+        add("shop", "builder", "Which port?", "8080", &[], "you", None).unwrap();
+        let head = "Team brief, shared by every agent in this team:\nDecisions the person already made:\n- Which port? -> 8080";
+        assert_eq!(text("shop", false), head);
+        let noted = "Decisions agents wrote down:\n- Restart idler? -> No, it was stopped on purpose";
+        assert_eq!(text("shop", true), format!("{head}\n{noted}"));
     }
 
     /// A decision keeps the answers its question offered; the person picks another of them, and only one of them.

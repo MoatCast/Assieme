@@ -17,7 +17,7 @@ fn a_paused_team_carries_on_after_midnight() {
     let view = |used: i64, asks: &str| {
         json!({"budget": {"used": used, "agents": []}, "panes": [
             {"role": "a", "state": "idle", "address": "a-1"}, {"role": "b", "state": asks, "address": "b-1"},
-            {"role": "c", "state": "idle", "address": "a-broken"}]})
+            {"role": "c", "state": "stuck", "address": "a-broken"}, {"role": "d", "state": "idle", "address": "d-1"}]})
     };
     let check = |v: &Value, at: Timestamp| budget::check("t", v, &rt, at, None, Some(&log));
     let resumes = || {
@@ -42,6 +42,8 @@ fn a_paused_team_carries_on_after_midnight() {
     assert!(!text.contains("The person has let you"), "nobody did: {text}");
     assert!(!sent.iter().any(|c| c["terminal"] == "b-1"), "its question is the person's to answer first");
     assert!(budget::is_paused("t", "b") && budget::is_paused("t", "c"));
+    assert!(!budget::is_paused("t", "d"));
+    assert!(!sent.iter().any(|c| c["terminal"] == "d-1"), "it was between turns: a message would spend for no work");
     let said = resumes();
     check(&view(5, "asking"), next);
     assert_eq!(resumes(), said, "a message that failed is not sent again at every look");

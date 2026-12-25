@@ -25,6 +25,12 @@
   ]
  },
  {
+  "method": "agent.log_screen",
+  "keys": [
+   "address"
+  ]
+ },
+ {
   "method": "agent.remove",
   "keys": [
    "role",
@@ -249,6 +255,20 @@
   ]
  },
  {
+  "method": "review.merge_step",
+  "keys": [
+   "role",
+   "team"
+  ]
+ },
+ {
+  "method": "review.merge_stop",
+  "keys": [
+   "role",
+   "team"
+  ]
+ },
+ {
   "method": "review.open_editor",
   "keys": [
    "file",
@@ -388,13 +408,6 @@
   "method": "team.bring_in",
   "keys": [
    "stop_old",
-   "team"
-  ]
- },
- {
-  "method": "team.improve_apply",
-  "keys": [
-   "ids",
    "team"
   ]
  },

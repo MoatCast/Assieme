@@ -406,6 +406,17 @@ fn skip_marker_in_test_file() {
     assert_eq!(f.cites[0], Cite { row: None, file: Some("tests/retry.rs".into()), line: Some(3) });
 }
 #[test]
+fn a_focused_or_skipped_test_is_caught_but_not_a_models_fit() {
+    for line in
+        ["  test.only('a', () => {", "fit('a', () => {", "  fdescribe('a', () => {", "    pytest.skip(\"flaky\")"]
+    {
+        assert_eq!(state(&skip_markers(Some(&added("tests/a.py", line)))), (Mark::Mismatch, "added"), "{line}");
+    }
+    for line in ["    model.fit(x, y)", "    m = fit(x, y)", "    benefit(x)"] {
+        assert_eq!(state(&skip_markers(Some(&added("tests/a.py", line)))), (Mark::Matches, "none_added"), "{line}");
+    }
+}
+#[test]
 fn skip_outside_tests_is_ignored() {
     let f = skip_markers(Some(&added("src/x.rs", "let y = v.iter().skip(1); // #[ignore]")));
     assert_eq!((f.mark, f.state.as_str()), (Mark::Matches, "none_added"));

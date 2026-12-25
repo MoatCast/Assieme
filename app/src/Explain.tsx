@@ -1,22 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import "./Explain.css";
 
-type Term = "team-rules" | "copy" | "sealed-off" | "permissions" | "plan-limits";
+type Term = "team-rules" | "plan-limits";
 
 const QUESTION: Record<Term, string> = {
   "team-rules": "What are team rules?",
-  copy: "What is a copy?",
-  "sealed-off": "What does sealed off mean?",
-  permissions: "What are permissions?",
   "plan-limits": "What are plan limits?",
 };
 
 // From the power-tools spec § 5.
 export const EXPLAIN: Record<Term, string> = {
   "team-rules": "Habits Assieme adds to each agent's instructions, so messages stay short and work stays safe. You can turn groups off for this team.",
-  copy: "Each agent works in its own copy of your project, so agents never edit the same files. You choose what gets merged.",
-  "sealed-off": "The agent runs in a container that sees only its copy. It needs Docker.",
-  permissions: "What an agent may do without asking you. Pushing is always blocked.",
   "plan-limits": "Your Claude or ChatGPT plan allows a certain amount of work every few hours. Agents wait when it runs out.",
 };
 

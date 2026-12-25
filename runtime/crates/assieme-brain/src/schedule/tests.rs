@@ -113,11 +113,57 @@ fn a_schedule_can_run_one_agent_of_its_own() {
     assert_eq!(row["inline"], inline);
     let team = row["team"].as_str().unwrap();
     let (roles, _) = sched.roles("", team, &inline).unwrap();
+    let mut contained = inline;
+    contained["container"] = json!(true);
+    assert_eq!(
+        (&roles[0]["container"], &sched.roles("", team, &contained).unwrap().0[0]["container"]),
+        (&Value::Null, &json!(true))
+    );
     assert_eq!(roles.len(), 1);
     assert_eq!(roles[0]["name"], format!("{team}-reviewer"));
     assert_eq!((roles[0]["checkout"].as_str(), roles[0]["model"].as_str()), (Some("read-only"), Some("sonnet")));
     let bad = json!({"role": "Reviewer!", "agent": "claude", "level": "safe"});
     assert!(sched.save("Bad", project.to_str().unwrap(), "", "t", &every, None, &bad).is_err());
+}
+
+/// F142: a team brought over from the person's own folder runs on schedule in copies of its own.
+#[test]
+fn a_scheduled_run_never_works_in_a_brought_over_folder() {
+    let _env = lock(&testkit::ENV);
+    let (tmp, _core, sched) = scheduler_on_a_silent_core("nightly-own", vec![]);
+    let folder = sched.teams.join("mine");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mine = tmp.0.to_string_lossy();
+    std::fs::write(
+        folder.join("team.toml"),
+        format!(
+            "name = \"mine\"\nproject = \"{mine}\"\n\n[[role]]\nname = \"dev\"\nagent = \"claude\"\njob = \"builds\"\n\
+             worktree = \"{mine}\"\nbranch = \"main\"\nresume = \"0b5c5c1e-0000-4000-8000-000000000000\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(folder.join("dev.md"), "Build.").unwrap();
+    let (roles, _) = sched.roles("saved:mine", "nightly-own", &Value::Null).unwrap();
+    assert_eq!(roles[0]["name"], "nightly-own-dev");
+    for k in ["worktree", "branch", "resume"] {
+        assert_eq!(roles[0][k], Value::Null, "{k}: {}", roles[0]);
+    }
+}
+
+/// Each run is a new team: its findings, like its board, are not the last run's.
+#[test]
+fn a_run_starts_without_the_last_runs_findings() {
+    let _env = lock(&testkit::ENV);
+    let (tmp, _core, sched) = scheduler_on_a_silent_core("nightly", vec![]);
+    let copy = tmp.0.to_string_lossy().into_owned();
+    let found = json!({"title": "t", "priority": "low", "file": "a.py", "line": 1, "explanation": "e"});
+    crate::findings::report("nightly", "reviewer", &[&copy], &found, None).unwrap();
+    let mut s = load()[0].clone();
+    s["inline"] = json!({"role": "reviewer", "agent": "claude", "level": "read-only", "daily_limit": null});
+    s["preset"] = json!("");
+    sched.run(&s, Timestamp::now());
+    assert_eq!(load()[0]["last"]["result"], "started");
+    assert!(crate::findings::all("nightly").is_empty());
 }
 
 /// Every run follows its own words: a saved team's daily limits, or the one-agent team's, "No limit" included.
@@ -158,4 +204,96 @@ fn a_run_gets_the_limits_its_schedule_shows() {
     assert_eq!(shown()["limit"], Value::Null);
     let row = load().remove(0);
     assert_eq!((&row["preset_label"], &row["who"]), (&json!("One agent"), &s["who"]), "{row}");
+}
+
+/// A run none of whose agents could start says so, with the reason, and not that its work waits in Review.
+#[test]
+fn a_run_whose_agents_all_failed_to_start_says_why() {
+    let _env = lock(&testkit::ENV);
+    let failed = json!({"team": "no-start", "done": true, "error": null,
+                        "roles": [{"role": "dev", "state": "failed", "detail": "The folder is gone."}]});
+    let (_tmp, core, sched) = scheduler_on_a_silent_core("no-start", vec![failed]);
+    core.answer("terminal.list", json!({"terminals": []}));
+    sched.tick();
+    let last = &load()[0]["last"];
+    assert_eq!((&last["result"], &last["detail"]), (&json!("failed"), &json!("dev failed: The folder is gone.")));
+}
+
+/// The words of Settings › Scheduled runs about a last run that did not end well.
+#[test]
+fn a_schedule_says_what_became_of_its_last_run() {
+    let _env = lock(&testkit::ENV);
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("words", vec![]);
+    let now = Timestamp::now().to_zoned_datetime(TimeZone::system());
+    let yesterday = |h: i8| {
+        let day = now.date().yesterday().unwrap();
+        iso(TimeZone::system().to_zoned_datetime(day.at(h, 0, 0, 0)).unwrap().timestamp())
+    };
+    let row = |fields: Value| {
+        update("s1", fields);
+        sched.rows().remove(0)
+    };
+    let said = |last: Value| text(&row(json!({"running": false, "last": last})), "line").to_string();
+    let failed =
+        said(json!({"at": yesterday(7), "result": "failed", "detail": "a team was already running in shop-api."}));
+    assert!(
+        failed.starts_with("Didn’t start yesterday at 07:00: a team was already running in shop-api. Next: "),
+        "{failed}"
+    );
+    let ended = said(json!({"at": yesterday(23), "result": "ended"}));
+    assert!(
+        ended.starts_with(
+            "Last run yesterday at 23:00 ended without finishing. What it committed waits in Review. Next: "
+        ),
+        "{ended}"
+    );
+    let note = |skipped: Value| row(json!({"running": true, "skipped": skipped}))["note"].clone();
+    assert_eq!(note(json!(yesterday(18))), "Skipped yesterday at 18:00: the last run was still going.");
+    assert_eq!(note(json!("18:00")), "Skipped 18:00: the last run was still going.", "saved by an earlier version");
+}
+
+#[test]
+fn a_skipped_time_is_kept_with_its_day() {
+    let _env = lock(&testkit::ENV);
+    let going = json!({"team": "still-going"});
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("still-going", vec![going]);
+    sched.app_tick();
+    let s = load().remove(0);
+    assert!(parse(&s["skipped"]).is_some(), "{s}");
+    let note = sched.rows()[0]["note"].as_str().unwrap().to_string();
+    assert!(note.starts_with("Skipped today at ") || note.starts_with("Skipped yesterday at "), "{note}");
+}
+
+/// The app says it: the menu bar's notification, and the team switcher until the person has seen it.
+#[test]
+fn a_run_that_did_not_start_is_unseen_until_looked_at_or_run_again() {
+    let _env = lock(&testkit::ENV);
+    let (_tmp, _core, sched) = scheduler_on_a_silent_core("unseen", vec![]);
+    let told = Arc::new(Mutex::new(0));
+    let count = told.clone();
+    let sched = Scheduler { announce: Some(Box::new(move |_: &str, _: &str| *lock(&count) += 1)), ..sched };
+    let first = load().remove(0);
+    let mut second = first.clone();
+    put(&mut second, json!({"id": "s2", "name": "Weekly"}));
+    save_all(&[first.clone(), second.clone()]);
+    sched.failed(&first, Some("2026-12-23T18:00:00Z".into()), "No folder.");
+    sched.failed(&second, Some("2026-12-24T07:00:00Z".into()), "No folder.");
+    let names = json!([{"id": "s2", "name": "Weekly"}, {"id": "s1", "name": "Nightly"}]);
+    assert_eq!(json!(Scheduler::failed_unseen()), names, "newest first");
+    assert_eq!(*lock(&told), 0, "the menu bar tells it, once");
+    let rows = crate::live::recent_actions(None, 10);
+    assert!(rows.iter().any(|r| r["title"] == "Nightly didn’t start"), "{rows:?}");
+    sched.failed(&second, Some("2026-12-24T08:00:00Z".into()), "No folder.");
+    assert_eq!(sched.seen(), json!({"ok": true}));
+    assert!(Scheduler::failed_unseen().is_empty());
+    assert_eq!(load()[1]["last"]["result"], "failed", "its line in Scheduled runs stays");
+    sched.failed(&first, Some("2026-12-24T09:00:00Z".into()), "No folder.");
+    assert_eq!(Scheduler::failed_unseen().len(), 1, "a new failure is news again");
+    let mut s = load().remove(0);
+    put(
+        &mut s,
+        json!({"preset": "", "inline": {"role": "builder", "agent": "claude", "level": "safe", "daily_limit": null}}),
+    );
+    sched.run(&s, Timestamp::now());
+    assert!(Scheduler::failed_unseen().is_empty(), "the next run started");
 }

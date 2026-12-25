@@ -4,8 +4,9 @@
 //! own files.
 
 use crate::holder_proto as proto;
+use crate::input::{Way, way};
 use crate::rpc::{RpcError, methods};
-use crate::runtime::{Core, now_ms};
+use crate::runtime::{Core, State, now_ms};
 use crate::terminals::{NewTerminal, Public, Terminal};
 use crate::wait::{WaitResult, WaitSpec};
 use serde_json::json;
@@ -24,21 +25,20 @@ pub const FEATURES: &[&str] = &[
     "automatic_input",
     "restart_environment",
     "put_chunks",
+    "notes_ack",
 ];
 pub const FINISHED_LINES: usize = 1000;
 /// Terminal identity variables replaced by the core's defaults unless explicitly overridden.
 pub const IDENTITY_VARS: &[&str] = &["TERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "COLORTERM"];
 
-mod doc;
 mod put;
 mod run;
 mod types;
-use doc::*;
 use put::*;
 pub use put::{begin_read, forget_puts};
 mod waiting;
 use run::*;
-pub(crate) use run::{child_env, not_stopping, tail, terminal_env};
+pub(crate) use run::{not_stopping, tail};
 pub use types::*;
 use waiting::*;
 
@@ -74,7 +74,7 @@ methods! { Ctx<'_>;
         "This core's identity, version, pid, uptime, holder and terminal counts, and its brain (assieme session only).",
         errors [];
     "server.stop" => server_stop, StopParams => StopResult,
-        "Stop the core and its programs. Kept terminals remain pending and get new shells when the core next starts.",
+        "Stop the core and its programs.",
         errors [];
     "brain.restart" => brain_restart, Empty => crate::brain::BrainStatus,
         "Start the brain again, reading brain.json anew (assieme session only). Stopping the running one is not a failure; after the brain gave up it tries again.",
@@ -83,25 +83,20 @@ methods! { Ctx<'_>;
         "Planned restart (e.g. after an update): screens are saved, programs keep running, the next core adopts them.",
         errors ["invalid_params"];
     "terminal.run" => terminal_run, RunParams => RunResult,
-        "Start a program in a new terminal; or, when argv[0] names a template, start its command and send its body plus the rest of argv as the first message once the agent is ready. Returns once it runs (and the first message is sent or not).",
-        errors ["invalid_params", "name_taken", "spawn_failed", "unavailable", "invalid_template", "not_found", "machine_unknown", "config"];
-    "templates.list" => templates_list, Empty => TemplatesResult,
-        "Templates by name and description, so you can pick a role without knowing its command.",
-        errors [];
+        "Start a program in a new terminal. Returns once it runs.",
+        errors ["invalid_params", "name_taken", "spawn_failed", "unavailable", "not_found", "machine_unknown", "config"];
     "terminal.list" => terminal_list, ListParams => ListResult,
         "Live terminals (all with `all`), optionally filtered by labels.",
         errors [];
     "terminal.get" => terminal_get, TerminalParams => Public,
         "One terminal's facts, live or finished.",
         errors ["not_found", "machine_unknown"];
-    "terminal.kill" => terminal_kill, TerminalParams => Public,
-        "End the program: hangup, then terminate, then kill. Returns the observed result.",
-        errors ["not_found", "machine_unknown"];
+    "terminal.kill" => terminal_kill, KillParams => Public,
+        "End the program: hangup, then terminate, then kill. Returns the observed result, or an error while the program may still run.",
+        errors ["not_found", "machine_unknown", "unavailable"];
     "terminal.rm" => terminal_rm, TerminalParams => RemoveResult,
         "Remove a finished terminal.",
         errors ["not_found", "machine_unknown", "live"];
-    "terminal.keep" => terminal_keep, KeepParams => Public,
-        "Set whether a live terminal restarts as a shell after loss, including death by signal without an exit code. Exit with a code and explicit kill close it. Recovery runs on every OS after a grace delay, except while the core stops/restarts or the computer shuts down. Streams end on loss; reattach after restarted.", errors ["not_found", "invalid_params"];
     "terminal.label" => terminal_label, LabelParams => Public,
         "Set or remove labels (free-form `key=value`, never interpreted).",
         errors ["not_found", "machine_unknown", "invalid_params"];
@@ -109,7 +104,7 @@ methods! { Ctx<'_>;
         "The screen plus `lines` of history as text, live or finished.",
         errors ["not_found", "machine_unknown"];
     "terminal.attach" => terminal_attach, AttachParams => AttachResult,
-        "Open a raw stream to a live terminal on this framed connection (see `hello` with `framed`). Loss ends the stream even when kept; reattach after the restarted event.",
+        "Open a raw stream to a live terminal on this framed connection (see `hello` with `framed`).",
         errors ["not_found", "machine_unknown", "finished", "unavailable", "needs_framed"];
     "terminal.send" => terminal_send, SendParams => SendResult,
         "Paste text and press Enter at once after a person sends or clears their text, otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses with `draft` while a person's unsent text is in the prompt, and a blocked program unless `force`.",
@@ -153,14 +148,8 @@ methods! { Ctx<'_>;
     "file.edit" => file_edit, FileEditParams => FileResult,
         "Edit a text file here or on a machine (`on`): each `old` must be found exactly once in the file as it was, edits must not overlap; all are made or none. Written like file.write.",
         errors ["invalid_params", "edit_failed", "not_found", "not_text", "io", "machine_unknown", "unavailable", "needs_update"];
-    "doc.get" => doc_get, DocGetParams => DocGetResult,
-        "Read an opaque JSON document and its version (zero when never written). Optional on selects another machine.",
-        errors ["invalid_params", "machine_unknown", "unavailable", "needs_update"];
-    "doc.set" => doc_set, DocSetParams => DocSetResult,
-        "Write an opaque JSON document (at most 1 MiB) if its version still matches. Null deletes the value but retains its version. Persists atomically and emits a doc event.",
-        errors ["invalid_params", "conflict", "internal", "machine_unknown", "unavailable", "needs_update"];
     "events.subscribe" => events_subscribe, SubscribeParams => SubscribeResult,
-        "Snapshot of matching terminals, then every fact change in order (created, lost, restarted, keep, finished, removed, status, turn, title, labels, size, doc) as `event` notifications, `heartbeat` every 15 s, and `missed` + fresh snapshot for a subscriber that fell behind.",
+        "Snapshot of matching terminals, then every fact change in order (created, finished, removed, status, turn, title, labels, size, foreground) as `event` notifications, `heartbeat` every 15 s, and `missed` + fresh snapshot for a subscriber that fell behind.",
         errors ["not_found", "machine_unknown"];
     "machine.add" => machine_add, MachineAddParams => crate::machines::Machine,
         "Add another machine: dial it over ssh, check that asm answers there, and keep it under a name.",
@@ -284,8 +273,9 @@ async fn server_restart(core: Ctx<'_>, p: RestartParams) -> Result<StopResult, R
     Ok(StopResult { stopped: true })
 }
 
-async fn templates_list(core: Ctx<'_>, _: Empty) -> Result<TemplatesResult, RpcError> {
-    Ok(TemplatesResult { templates: crate::templates::list(&core.paths) })
+fn listed(st: &State, t: &Terminal) -> Listed {
+    let draft = t.is_live() && way(st, t, Duration::ZERO) != Way::Clear;
+    Listed { terminal: Public(t.clone()), draft }
 }
 
 async fn terminal_list(core: Ctx<'_>, p: ListParams) -> Result<ListResult, RpcError> {
@@ -303,7 +293,7 @@ async fn terminal_list(core: Ctx<'_>, p: ListParams) -> Result<ListResult, RpcEr
             .collect();
         let hidden = if p.all { 0 } else { matching.iter().filter(|t| !t.is_live()).count() };
         let terminals: Vec<serde_json::Value> =
-            matching.into_iter().filter(|t| p.all || t.is_live()).cloned().map(|t| json!(Public(t))).collect();
+            matching.into_iter().filter(|t| p.all || t.is_live()).map(|t| json!(listed(&st, t))).collect();
         let machines = if afar { Vec::new() } else { st.machines.clone() };
         (terminals, hidden, machines)
     };
@@ -340,11 +330,32 @@ async fn terminal_get(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcErr
     result
 }
 
-async fn terminal_kill(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcError> {
+async fn terminal_kill(core: Ctx<'_>, p: KillParams) -> Result<Public, RpcError> {
     let id = resolve(core, &p.terminal)?;
-    if core.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
-        core.lock().killing.insert(id);
-        core.kill(&[id]).await;
+    let live = |st: &crate::runtime::State| st.reg.terminals.get(&id).is_some_and(|t| t.is_live());
+    let ending = {
+        let mut st = core.lock();
+        let ending = live(&st);
+        if ending {
+            st.check_reach(&st.reg.terminals[&id])?;
+            st.killing.insert(id);
+        }
+        ending
+    };
+    if ending {
+        if p.detached {
+            core.kill_detached(&[id]).await;
+        } else {
+            core.kill(&[id]).await;
+        }
+        if live(&core.lock()) {
+            let t = crate::terminals::address(id);
+            return Err(RpcError::new(
+                "unavailable",
+                format!("{t} has not stopped yet"),
+                format!("check asm read {t}, then retry"),
+            ));
+        }
     }
     core.saw(p.caller.as_deref(), id); // covers the exit it caused
     let result = record(core, id).map(Public);
@@ -367,28 +378,6 @@ async fn terminal_rm(core: Ctx<'_>, p: TerminalParams) -> Result<RemoveResult, R
     }
     core.flush_saved().await?;
     Ok(RemoveResult { removed: crate::terminals::address(id) })
-}
-
-async fn terminal_keep(core: Ctx<'_>, p: KeepParams) -> Result<Public, RpcError> {
-    let id = resolve(core, &p.terminal)?;
-    {
-        let mut st = core.lock();
-        let t = st.reg.terminals.get_mut(&id).ok_or_else(|| removed(id))?;
-        if !t.is_live() {
-            return Err(RpcError::invalid_params("only live terminals can be kept"));
-        }
-        t.keep = p.keep;
-        let lost = (!p.keep && t.holder.is_none()).then(|| t.reason.clone().unwrap_or_else(|| "holder_lost".into()));
-        core.emit(&mut st, "keep", id, json!({"keep": p.keep}));
-        if let Some(reason) = lost {
-            core.record_finish(&mut st, id, proto::Exit { code: None, signal: None }, &reason);
-            core.changed.notify_waiters();
-        }
-        core.save(&st);
-    }
-    let result = record(core, id).map(Public);
-    core.flush_saved().await?;
-    result
 }
 
 async fn terminal_status_set(core: Ctx<'_>, p: StatusSetParams) -> Result<Public, RpcError> {
@@ -438,7 +427,7 @@ async fn terminal_label(core: Ctx<'_>, p: LabelParams) -> Result<Public, RpcErro
     let id = resolve(core, &p.terminal)?;
     {
         let mut st = core.lock();
-        let was = st.reg.terminals.get(&id).cloned();
+        let was = Some(st.reg.terminals.get(&id).cloned().ok_or_else(|| removed(id))?);
         st.reg.label(id, &labels(&p.labels))?;
         core.save(&st);
         let labels = serde_json::to_value(&st.reg.terminals[&id].labels).unwrap_or_default();
@@ -543,7 +532,7 @@ async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult,
 async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcError> {
     let timeout = wait_timeout(core, p.timeout)?; // checked before anything is typed
     let id = resolve(core, &p.terminal)?;
-    let text = core.tagged(p.caller.as_deref(), id, &p.text, false);
+    let text = core.tagged(p.caller.as_deref(), id, &p.text);
     if p.deliver == Some(Deliver::NextTurn) {
         if p.wait || p.force || p.only_if.is_some() {
             return Err(RpcError::invalid_params("deliver next_turn can't be combined with wait, force or if"));
@@ -552,7 +541,7 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
         core.flush_saved().await?;
         let (status, turn) = {
             let st = core.lock();
-            let t = &st.reg.terminals[&id];
+            let t = st.reg.terminals.get(&id).ok_or_else(|| removed(id))?;
             (t.status.as_ref().map(|s| s.state.clone()), t.turn)
         };
         return Ok(SendResult { status, turn, started: None, wait: None, queued: Some(queued), text: None });
@@ -585,13 +574,18 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
             .and_then(|c| st.reg.terminals.get(&c))
             .map(|t| t.address.clone());
         let from = from.or_else(|| p.caller.clone().filter(|c| c.contains('/'))); // a child on another machine
-        st.messages.insert(id, from);
+        if st.reg.terminals.get(&id).is_some_and(crate::status::mid_turn) {
+            st.messages.insert(id, from);
+        }
         drop(st);
         core.changed.notify_waiters();
     }
     core.saw(p.caller.as_deref(), id);
     if let Some(caller) = &p.caller {
-        core.lock().last_send.insert((caller.clone(), id), sent.turn);
+        let mut st = core.lock();
+        if st.reg.terminals.contains_key(&id) {
+            st.last_send.insert((caller.clone(), id), sent.turn);
+        }
     }
     let wait = if p.wait && sent.started == Some(false) {
         Ok(Some(core.wait_result(id, false, "not_started", None)))

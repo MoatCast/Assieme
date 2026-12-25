@@ -31,6 +31,7 @@ pub mod comeback;
 pub mod connect;
 pub mod container;
 pub mod detect;
+pub mod findings;
 pub mod fixes;
 pub mod gate;
 pub mod herdr;
@@ -40,7 +41,6 @@ pub mod ladder;
 pub mod launch;
 pub mod limits;
 pub mod live;
-pub mod machine;
 pub mod mcpserver;
 pub mod mcptools;
 pub mod mcpwait;
@@ -165,9 +165,10 @@ pub fn run(args: Vec<OsString>) -> i32 {
             return 1;
         }
     };
-    // The core holds our stdin: when it exits, so does its brain.
+    // The core holds our stdin: when it exits, so does its brain, with the previews it started.
     std::thread::spawn(|| {
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        preview::stop_all();
         std::process::exit(0);
     });
     let (methods, steps, ladder) = wiring::brain();
@@ -176,7 +177,7 @@ pub fn run(args: Vec<OsString>) -> i32 {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
     runtime.block_on(async move {
         let listener = tokio::net::UnixListener::from_std(listener).expect("socket");
-        server::serve(listener, methods).await;
+        server::serve(listener, methods, runtime::Runtime::new("assieme", None)).await;
     });
     drop(lock);
     0

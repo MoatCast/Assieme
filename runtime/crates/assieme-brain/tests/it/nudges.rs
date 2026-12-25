@@ -107,7 +107,7 @@ fn a_found_team_is_never_nudged() {
 }
 
 #[test]
-fn a_failed_nudge_is_kept_after_a_restart_and_pauses_with_reason_nudge() {
+fn a_failed_nudge_is_kept_after_a_restart_and_pauses_the_agent() {
     let s = scratch("failed");
     let (b, gate, outbox) = brain(&s);
     gate.answer("sess", "w1", None, now());
@@ -128,7 +128,7 @@ fn a_failed_nudge_is_kept_after_a_restart_and_pauses_with_reason_nudge() {
     let queued = st["pending_pauses"]["shop/dev"].clone();
     let pressed = st["paused"]["shop/dev"].clone();
     let entry = if queued.is_object() { queued } else { pressed };
-    assert_eq!(entry["reason"], "nudge", "{st}");
+    assert_eq!(entry["measured"]["pattern"], "repeat_error", "{st}");
     // the hint for that pattern is refused from now on
     let (b, gate, outbox) = brain_again(&s);
     gate.answer("sess", "w1", None, now());

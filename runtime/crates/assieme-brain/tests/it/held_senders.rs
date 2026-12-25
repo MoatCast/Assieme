@@ -100,31 +100,124 @@ fn the_message_tool_is_held_behind_text() {
     assert_eq!(quiet::draft_notes("assieme", "t7")[0]["caller"], "t3");
 }
 
+impl World {
+    /// `planner`'s row without its brief, its terminal made at `created_ms`; or with it.
+    fn briefed(&self, briefed: bool, created_ms: i64) {
+        let mut rows = self.rt.list(&BTreeMap::new(), true).unwrap();
+        rows[0]["labels"]["assieme.briefed"] = json!(if briefed { "1" } else { "" });
+        rows[0]["created_ms"] = json!(created_ms);
+        let (planner, builder) = (rows[0].clone(), rows[1].clone());
+        self.core.answer("terminal.list", json!({"terminals": rows}));
+        self.core.answer_each(
+            "terminal.get",
+            move |_, p| {
+                if p["terminal"] == "t3" { builder.clone() } else { planner.clone() }
+            },
+        );
+    }
+
+    /// `planner`'s brief in `pending.json`: still to send, `draft` while it waits for a person's text.
+    fn brief_to_send(&self, draft: bool) {
+        let p = json!({"session": "assieme", "sock": self.rt.sock, "address": "t7", "folder": "/x", "role": "planner",
+                       "task": null, "goal": false, "cont": false, "trusted": true, "since_ms": 1, "sent": false,
+                       "draft": draft});
+        let briefs = quiet::state_dir().join("briefs/.pending/pending.json");
+        quiet::write_json(&briefs, &json!({format!("assieme|{}|t7", self.rt.sock.display()): p})).unwrap();
+    }
+
+    fn refused(&self, method: &str, params: Value) -> String {
+        let table = mcptools::Tools::handlers(self.tools.clone());
+        let (_, f) = table.iter().find(|(name, _)| *name == method).unwrap();
+        f(params, &Call { by: By::You }).unwrap_err().message
+    }
+}
+
+const STARTING: &str = "Held: `planner` is still starting. It goes in after its brief. Don't send it again.";
+
 /// Told "still starting", a teammate would try again for as long as the text stays.
 #[test]
 fn the_message_tool_is_held_behind_a_brief_that_waits_for_text() {
     let w = world();
-    let mut rows = w.rt.list(&BTreeMap::new(), true).unwrap();
-    rows[0]["labels"]["assieme.briefed"] = json!("");
-    w.core.answer("terminal.list", json!({"terminals": rows}));
-    let briefs = quiet::state_dir().join("briefs/.pending/pending.json");
-    let brief = |draft: bool| {
-        let p = json!({"session": "assieme", "sock": w.rt.sock, "address": "t7", "folder": "/x", "role": "planner",
-                       "task": null, "goal": false, "cont": false, "trusted": true, "since_ms": 1, "sent": false,
-                       "draft": draft});
-        quiet::write_json(&briefs, &json!({format!("assieme|{}|t7", w.rt.sock.display()): p})).unwrap();
-    };
+    w.briefed(false, 1000);
     quiet::set_pair("/w/shop", "/w/shop", "pair", true); // not a quiet note either: one can go before the brief
     quiet::deliver(&[], None, None, None);
-    brief(true);
+    w.brief_to_send(true);
     let message = json!({"address": "t3", "to": "planner", "text": "Tests pass"});
-    assert_eq!(w.call("mcp.message", message.clone())["detail"], TOLD_PLANNER);
+    assert_eq!(w.call("mcp.message", message)["detail"], TOLD_PLANNER);
     assert_eq!(quiet::draft_notes("assieme", "t7").len(), 1);
-    brief(false);
-    let table = mcptools::Tools::handlers(w.tools.clone());
-    let (_, f) = table.iter().find(|(name, _)| *name == "mcp.message").unwrap();
-    let e = f(message, &Call { by: By::You }).unwrap_err();
-    assert!(e.message.contains("still starting"), "{}", e.message);
+}
+
+/// 23 December 2026: refused, a builder's message to a reviewer that started seconds after it was lost, and both sat
+/// idle. A start under way keeps no record of the brief it is about to send; one that ended before it does.
+#[test]
+fn a_message_to_a_starting_teammate_goes_in_after_its_brief() {
+    let now = jiff::Timestamp::now().as_millisecond();
+    for (made, recorded) in [(now, false), (1000, true)] {
+        let w = world();
+        w.briefed(false, made);
+        if recorded {
+            w.brief_to_send(false);
+        }
+        quiet::set_pair("/w/shop", "/w/shop", "pair", true); // a quiet note could go before the brief
+        assert!(w.round("t7").is_empty()); // the deliverer runs, and the prompt takes text
+        let got = w.call("mcp.message", json!({"address": "t3", "to": "planner", "text": "Review it"}));
+        assert_eq!(got, json!({"sent": "held", "detail": STARTING}), "{recorded}");
+        let got = w.call("mcp.send", json!({"team": "shop", "role": "planner", "text": "Be brief"}));
+        assert_eq!(got, json!({"ok": true, "held": true, "detail": STARTING}), "{recorded}");
+        assert!(w.round("t7").is_empty(), "before its brief: {recorded}");
+        let map = w.brain.map("shop").unwrap();
+        let pane = map["panes"].as_array().unwrap().iter().find(|p| p["role"] == "planner").unwrap();
+        assert_eq!(pane["brief_coming"], true, "{pane}");
+        assert!(pane["waiting"].is_null(), "no text of the person's is there: {pane}");
+
+        let _ = std::fs::remove_file(quiet::state_dir().join("briefs/.pending/pending.json"));
+        assert!(w.round("t7").is_empty(), "the brief is on its way, not in: {recorded}");
+        w.briefed(true, made);
+        assert_eq!(w.round("t7"), ["<asm from=\"t3 builder-1\">Review it</asm>", "Be brief"], "{recorded}");
+        assert!(held().is_empty());
+    }
+}
+
+#[test]
+fn a_message_held_for_a_brief_then_waits_for_the_persons_text() {
+    let w = world();
+    let now = jiff::Timestamp::now().as_millisecond();
+    w.briefed(false, now);
+    w.call("mcp.message", json!({"address": "t3", "to": "planner", "text": "Review it"}));
+    w.briefed(true, now);
+    quiet::deliver(&[], None, None, None); // its brief is in, and the person types
+    let got = w.call("mcp.message", json!({"address": "t3", "to": "planner", "text": "And this"}));
+    assert_eq!(got["detail"], TOLD_PLANNER);
+    assert_eq!(w.round("t7").len(), 2);
+}
+
+/// The list of held notes can't be written: the note goes now, and its sender isn't told that it waits.
+#[test]
+fn a_quiet_note_that_cannot_be_kept_goes_now() {
+    let w = world();
+    quiet::set_pair("/w/shop", "/w/shop", "pair", true);
+    assert!(w.round("t7").is_empty()); // the deliverer runs, and the prompt takes text
+    let message = json!({"address": "t3", "to": "planner", "text": "Tests pass"});
+    let kept = w.call("mcp.message", message.clone());
+    assert_eq!((&kept["sent"], held().len()), (&json!("held"), 1), "{kept}");
+    let file = quiet::path(&["held.json"]);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert_eq!(w.call("mcp.message", message), json!({"sent": "now", "detail": "Sent to planner."}));
+    assert_eq!(w.core.calls("terminal.send").len(), 1);
+}
+
+/// No start is about to send its brief: held, the message would wait for good.
+#[test]
+fn a_message_to_an_agent_that_gets_no_brief_is_refused() {
+    let w = world();
+    w.briefed(false, 1000);
+    let e = w.refused("mcp.message", json!({"address": "t3", "to": "planner", "text": "Review it"}));
+    assert_eq!(
+        e,
+        "planner never got its brief, so it can't take messages. Only the person can restart it: call report."
+    );
+    assert!(held().is_empty());
 }
 
 #[test]
@@ -162,7 +255,7 @@ fn a_board_task_is_held_behind_text() {
     let w = world();
     let reviews = Arc::new(review::Review::new(w.rt.clone(), w._t.0.join("teams")));
     let board = tasks::Board::new(w.brain, reviews, Box::new(|_| None));
-    assert_eq!(board.add("shop", "Retry backoff", Some("planner"), "").unwrap()["told"], true);
+    assert_eq!(board.add("shop", "Retry backoff", Some("planner"), "").unwrap()["told"], "unsent_text");
     let held = held();
     assert_eq!((held.len(), held[0].0.as_str()), (1, "the board"));
     assert!(held[0].1.contains("Retry backoff"), "{held:?}");
@@ -232,7 +325,7 @@ fn a_resume_after_a_limit_is_held_behind_text() {
 fn a_resume_after_a_fix_is_held_behind_text() {
     let w = world();
     let pause = json!({"at": quiet::stamp(jiff::Timestamp::now()), "of": "n1", "address": "t7", "stopped": true,
-                       "notes": [{"from": "builder-1", "text": "Tests pass"}], "measured": {}, "reason": "nudge"});
+                       "notes": [{"from": "builder-1", "text": "Tests pass"}], "measured": {}});
     quiet::write_json(&quiet::path(&["fixes.json"]), &json!({"paused": {"shop/planner": pause}})).unwrap();
     assert_eq!(fixes::resume("shop", "planner", &w.rt, None, None, "you")["ok"], true);
     let held = held();

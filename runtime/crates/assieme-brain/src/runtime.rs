@@ -270,8 +270,38 @@ impl Runtime {
     }
 
     pub fn kill(&self, t: &str) -> Result<(), RuntimeError> {
+        let _stopping = crate::comeback::stopping(t);
         self.call("terminal.kill", json!({"terminal": t}))?;
         crate::comeback::ended(t); // stopped, not cut off: it is never offered back
+        Ok(())
+    }
+
+    /// [`Runtime::kill`] for an agent (its row) whose end is no news to its lead, which gets no note: it starts again at
+    /// once, or its work was merged or discarded.
+    pub fn replace(&self, row: &Value) -> Result<(), RuntimeError> {
+        let t = row["address"].as_str().unwrap_or("");
+        let _stopping = crate::comeback::stopping(t);
+        // with the commands it left running: no agent would list or stop those any more
+        let mut p = json!({"terminal": t, "detached": true});
+        if row["parent"].is_string() {
+            p["caller"] = row["parent"].clone(); // as if its lead stopped it: that is no news to the lead
+        }
+        self.call("terminal.kill", p)?;
+        crate::comeback::ended(t);
+        Ok(())
+    }
+
+    /// Like [`Runtime::kill`], for an agent the person stops: it can still return to its conversation.
+    pub fn stop(&self, t: &str) -> Result<(), RuntimeError> {
+        let _stopping = crate::comeback::stopping(t);
+        crate::comeback::stop_begins(t);
+        if let Err(e) = self.call("terminal.kill", json!({"terminal": t})) {
+            // no clear answer: its terminal may have ended all the same
+            if !self.get(t).is_ok_and(|r| r["state"] == "finished") {
+                return Err(e);
+            }
+        }
+        crate::comeback::stopped(t);
         Ok(())
     }
 

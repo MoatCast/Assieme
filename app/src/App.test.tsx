@@ -41,11 +41,11 @@ test("a failed move says how to do it by hand", async () => {
   screen.getByText(/couldn't copy Assieme to \/Applications\. Drag Assieme to Applications in Finder/);
 });
 
-test("Quit leaves the app without stopping any agent", async () => {
+test("Quit Assieme leaves the app without stopping any agent", async () => {
   b.appMisplaced.mockResolvedValue(true);
   render(<App />);
   await flush();
   screen.getByRole("heading", { name: "Move Assieme to Applications" });
-  fireEvent.click(screen.getByRole("button", { name: "Quit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Quit Assieme" }));
   expect(b.quitApp).toHaveBeenCalledWith(false);
 });

@@ -23,7 +23,11 @@
 .window-panel .panel-loading { display: flex; align-items: center; gap: var(--spacing-2); margin: auto; color: var(--color-text-soft); font-size: var(--text-sm); }
 
 /* Paper "Whole team failed to start": the card, then what Assieme did, one step a line. */
-.team-failed { flex-direction: column; align-items: stretch; }
+.team-failed { flex-direction: column; align-items: stretch; padding-top: 0; }
+.overview-head:has(+ .team-failed) { border-bottom: 0; }
+.team-failed-did h3 { margin: 0 0 var(--spacing-2); color: var(--color-assieme); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .team-failed-steps { display: flex; flex-direction: column; gap: var(--spacing-2); margin: 0; padding: 0; list-style: none;
-  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.team-failed-steps li { display: flex; align-items: center; gap: var(--spacing-2); }
+  color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.team-failed-steps li { display: flex; align-items: center; gap: var(--spacing-3); }
+.team-failed-steps time { color: var(--color-text-mute); font-variant-numeric: tabular-nums; }
+.team-failed-steps .pending { color: var(--color-text-soft); }

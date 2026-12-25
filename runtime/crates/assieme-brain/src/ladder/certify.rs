@@ -112,21 +112,6 @@ fn binom_cdf(k: usize, n: usize, p: f64) -> f64 {
         .sum()
 }
 
-/// The one-sided Clopper-Pearson lower bound for a rate with `errors` in `n` at confidence 1 - `delta`: the p at which
-/// seeing this many errors or more has probability `delta`.
-pub fn lower_bound(errors: usize, n: usize, delta: f64) -> f64 {
-    if n == 0 || errors == 0 {
-        return 0.0;
-    }
-    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
-    for _ in 0..100 {
-        let mid = (lo + hi) / 2.0;
-        // P(X >= errors) = 1 - P(X <= errors - 1), rising in p
-        if 1.0 - binom_cdf(errors - 1, n, mid) < delta { lo = mid } else { hi = mid }
-    }
-    lo
-}
-
 /// One-sided exact (Fisher) p that arm 1's rate (`a` of `n1`) is below arm 2's (`b` of `n2`): the hypergeometric lower
 /// tail P(X <= a) with the margins fixed.
 pub fn fisher_less(a: usize, n1: usize, b: usize, n2: usize) -> f64 {
@@ -413,14 +398,6 @@ mod tests {
         assert!(upper_bound(0, 21, 0.1) > 0.1);
         assert!((upper_bound(0, 22, 0.1) - (1.0 - 0.1_f64.powf(1.0 / 22.0))).abs() < 1e-9);
         assert_eq!(upper_bound(5, 5, 0.1), 1.0);
-    }
-
-    #[test]
-    fn lower_bound_matches_known_values() {
-        // one-sided Clopper-Pearson at delta 0.1: 3 of 22 stays below 0.1, 8 of 22 clears it
-        assert!((lower_bound(3, 22, 0.1) - 0.051).abs() < 0.001, "{}", lower_bound(3, 22, 0.1));
-        assert!((lower_bound(8, 22, 0.1) - 0.225).abs() < 0.001, "{}", lower_bound(8, 22, 0.1));
-        assert_eq!(lower_bound(0, 22, 0.1), 0.0);
     }
 
     #[test]

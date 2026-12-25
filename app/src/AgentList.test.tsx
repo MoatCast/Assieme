@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import AgentList, { HOLD_MS, type Selection } from "./AgentList";
+import AgentList, { type Selection } from "./AgentList";
 import type { TeamMap } from "./bridge";
 import { listModel } from "./listModel";
+import { FOUR } from "./test/fixtures/findings";
 import { MAP, Q, fixRow, pane, waitingFor } from "./test/fixtures/window";
 
 
@@ -19,14 +20,12 @@ const show = (selected: Selection = { kind: "agent", role: "planner" }, model = 
   return onSelect;
 };
 
-test("draws the heading and the three sections", () => {
+test("starts with its agents: the three sections, no heading and no line above them", () => {
   show();
-  expect(screen.getByText("1 agent needs you")).toBeInTheDocument();
-  expect(screen.getByText("2 working · 1 to review")).toBeInTheDocument();
+  expect(screen.getByRole("navigation", { name: "Agents" }).firstElementChild).toBe(screen.getByTestId("agent-sections"));
   for (const s of ["Needs you", "Working", "To review"]) expect(screen.getByText(s)).toBeTruthy();
   expect(screen.getByText("Asking: flag or main?")).toBeInTheDocument();
   expect(screen.getByText("Assieme is helping it")).toBeInTheDocument();
-  expect(screen.getByText("1 checking, checked at 14:26")).toBeInTheDocument();
   expect(screen.getByText("3 changes to review ›")).toBeInTheDocument();
 });
 
@@ -34,12 +33,6 @@ test("clicking a row selects its agent", () => {
   const onSelect = show();
   fireEvent.click(screen.getByRole("button", { name: /builder-1, working/ }));
   expect(onSelect).toHaveBeenCalledWith({ kind: "agent", role: "builder-1" });
-});
-
-test("Assieme's line opens Team overview", () => {
-  const onSelect = show();
-  fireEvent.click(screen.getByRole("button", { name: "Assieme fixed 2 problems today ›" }));
-  expect(onSelect).toHaveBeenCalledWith({ kind: "view", view: "overview" });
 });
 
 test("the selected row says so", () => {
@@ -78,25 +71,33 @@ test("only the chevron folds a group, not its name", () => { // suggestion §23
   expect(screen.getByRole("button", { name: /f1, working/ })).toBeInTheDocument();
 });
 
-test("rows keep their places while the pointer moves over them, so a click opens the agent it aimed at", () => { // bug 20
+test("rows keep their places and show what is new while the pointer is over the list", () => { // bug 20
   vi.useFakeTimers();
-  const at = (working: string[]) => listModel(MAP({ panes: [...working.filter((r) => r !== "builder-4").map((r) => pane(r)), pane("builder-4", { state: working.includes("builder-4") ? "working" : "asking", fix: Q("Which file?") })] }),
+  const at = (asks: boolean, more: string[] = []) => listModel(MAP({ panes: [...["builder-1", ...more].map((r) => pane(r)), pane("builder-4", { state: asks ? "asking" : "working", fix: asks ? Q("Which file?") : null })] }),
     [], [], {}, new Date(2026, 10, 20, 14, 26));
-  const onSelect = vi.fn();
-  const before = at(["builder-1", "builder-4"]);
-  const { rerender } = render(<AgentList model={before} selected={{ kind: "view", view: "overview" }} onSelect={onSelect} />);
+  const list = (model: ReturnType<typeof at>) => <AgentList model={model} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} />;
+  const { rerender } = render(list(at(false)));
   const order = () => screen.getAllByRole("button", { name: /^builder/ }).map((b) => b.getAttribute("data-entry"));
   const was = order();
   fireEvent.pointerMove(screen.getByTestId("agent-sections"));
-  rerender(<AgentList model={at(["builder-1"])} selected={{ kind: "view", view: "overview" }} onSelect={onSelect} />); // builder-4 now asks
+  rerender(list(at(true))); // builder-4 now asks
   expect(order()).toEqual(was);
-  act(() => { vi.advanceTimersByTime(HOLD_MS + 10); });
-  expect(order()).not.toEqual(was); // a resting pointer lets the change through
-  fireEvent.pointerMove(screen.getByTestId("agent-sections"));
-  rerender(<AgentList model={before} selected={{ kind: "view", view: "overview" }} onSelect={onSelect} />);
-  expect(order()).not.toEqual(was);
+  expect(screen.getByText("Asking: which file?")).toBeInTheDocument(); // in its old place, with its new line
+  act(() => { vi.advanceTimersByTime(9_000); });
+  expect(order()).toEqual(was); // also under a resting pointer
+  rerender(list(at(true, ["builder-2"]))); // an agent that joins goes last
+  expect(order()).toEqual([...was, "agent:builder-2"]);
   fireEvent.pointerLeave(screen.getByTestId("agent-sections"));
-  expect(order()).toEqual(was); // leaving the list lets it through at once
+  expect(order()).toEqual(["agent:builder-4", "agent:builder-1", "agent:builder-2"]);
+  fireEvent.pointerMove(screen.getByTestId("agent-sections"));
+  rerender(list(at(false)));
+  fireEvent.blur(window); // another app in front: no pointer event may tell that it left
+  expect(order()).toEqual(was);
+  fireEvent.pointerMove(screen.getByTestId("agent-sections"));
+  rerender(list(at(true)));
+  expect(order()).toEqual(was);
+  act(() => { vi.advanceTimersByTime(10_000); }); // left lying there: no heading may go on saying what is over
+  expect(order()).toEqual(["agent:builder-4", "agent:builder-1"]);
   vi.useRealTimers();
 });
 
@@ -114,7 +115,7 @@ test("Done with several changes: what each shares in the note colour, and Review
     [w("b4", 3, ["launch.rs"]), w("b2", 2, ["launch.rs", "x"]), w("t", 1, ["y"])], [], {});
   const onSelect = show({ kind: "agent", role: "t" }, model);
   expect(screen.getByText("To review · 3")).toBeInTheDocument();
-  expect(screen.getAllByText("shares launch.rs")[0].className).toBe("row-share");
+  expect(screen.getAllByText("launch.rs", { selector: "code" })[0].parentElement!.className).toBe("row-share");
   fireEvent.click(screen.getByRole("button", { name: "Review in order ›" }));
   expect(onSelect).toHaveBeenCalledWith({ kind: "agent", role: "t" });
 });
@@ -129,11 +130,13 @@ test("Review in order shows when the only two changes share a file", () => {
 
 test("a view the brain hasn't renewed says how old it is, from 10 seconds, counting up", () => { // suggestion §6
   vi.useFakeTimers();
-  render(<AgentList model={MODEL} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} answeredAt={Date.now()} />);
+  render(<AgentList model={MODEL} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} answeredAt={Date.now()}><p>Claude 84%</p></AgentList>);
+  expect(screen.getByText("Claude 84%")).toBeInTheDocument();
   act(() => { vi.advanceTimersByTime(9000); });
   expect(screen.queryByText(/^Updated/)).toBeNull();
   act(() => { vi.advanceTimersByTime(1000); });
   expect(screen.getByText("Updated 10 s ago")).toBeInTheDocument();
+  expect(screen.queryByText("Claude 84%")).toBeNull(); // one line at most, and the plan's use is as old
   act(() => { vi.advanceTimersByTime(30000); });
   expect(screen.getByText("Updated 40 s ago")).toBeInTheDocument();
   vi.useRealTimers();
@@ -144,6 +147,8 @@ test("a marked row says so and keeps what it already shows: the wait, or Assieme
     marks={{ on: ["planner", "builder-3"], toggle: vi.fn(), next: vi.fn() }} />);
   const planner = screen.getByRole("button", { name: "planner, needs you, asking: flag or main?, 12 minutes, marked for follow-up" });
   expect(within(planner).getByText("12 min")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Mark planner for follow-up" }).getAttribute("aria-pressed")).toBe("true");
+  expect(planner.parentElement!.style.getPropertyValue("--name")).toBe("7"); // the flag's place: after the name's 7 letters
   expect(screen.getByRole("button", { name: /^builder-3,.*marked for follow-up$/ }).querySelector(".ui-spinner")).not.toBeNull();
   expect(screen.getByRole("button", { name: /^builder-1,/ }).getAttribute("aria-label")).not.toContain("marked");
 });
@@ -155,4 +160,59 @@ test("a closed group shows that an agent in it is marked; open, the agent's own 
   fireEvent.click(screen.getByRole("button", { name: "frontend, 2 working, 1 marked" }));
   expect(screen.getByRole("button", { name: "frontend, 2 working" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Mark f2 for follow-up" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+test.each([[false, "Confirmed 3 findings ›"], [true, "Confirmed 3 ›"]])("a findings line opens Findings, the rest of its row the agent (narrow: %s)", (narrow, confirmed) => {
+  const map = MAP({ panes: [pane("builder", { state: "idle" }), pane("reviewer", { state: "idle" })] });
+  const onSelect = show({ kind: "view", view: "overview" }, listModel(map, [], [], {}, new Date(2026, 10, 20, 14, 26), FOUR, narrow));
+  for (const [role, said, text] of [["builder", "4 findings", "4 findings ›"], ["reviewer", "Confirmed 3 findings", confirmed]]) {
+    const line = screen.getByRole("button", { name: `${role}, ${said}. Open Findings` });
+    expect(line.textContent).toBe(text);
+    expect(line.parentElement!.closest("button")).toBeNull();
+    fireEvent.click(line);
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: "findings", finding: null });
+    const row = screen.getByRole("button", { name: new RegExp(`^${role}, done`) });
+    expect(row.textContent).not.toContain("›");
+    fireEvent.click(row);
+    expect(onSelect).toHaveBeenLastCalledWith({ kind: "agent", role });
+  }
+});
+
+test("changes to review stay part of the row", () => {
+  const onSelect = show();
+  fireEvent.click(screen.getByText("3 changes to review ›"));
+  expect(onSelect).toHaveBeenCalledWith({ kind: "agent", role: "tester" });
+});
+
+test("“2 marked ›” stands beside the first group's label, whichever that is, and beside Review in order", () => {
+  const w = (role: string, at: number) => ({ ...waitingFor(role, 1), at, files: ["launch.rs"], tests: null });
+  const next = vi.fn();
+  const draw = (model: ReturnType<typeof listModel>, on: string[]) => {
+    const { unmount } = render(<AgentList model={model} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} marks={{ on, toggle: vi.fn(), next }} />);
+    const key = screen.getByRole("button", { name: `${on.length} marked ›` });
+    const label = key.parentElement!.textContent;
+    fireEvent.click(key);
+    unmount();
+    return label;
+  };
+  expect(draw(MODEL, ["planner", "builder-3"])).toBe("Needs you2 marked ›");
+  expect(draw(listModel(MAP({ panes: [pane("a"), pane("b")] }), [], [], {}), ["b"])).toBe("Working1 marked ›");
+  expect(draw(listModel(MAP({ panes: [pane("a", { state: "idle" }), pane("b", { state: "idle" })] }), [w("a", 1), w("b", 2)], [], {}), ["b"]))
+    .toBe("To review · 21 marked ›Review in order ›");
+  expect(next).toHaveBeenCalledTimes(3);
+});
+
+test("a name in a row's line is in the code font, and a plan's limit has its mark", () => {
+  show({ kind: "view", view: "overview" }, listModel(MAP({ panes: [pane("reviewer", { reading: "tester" }), pane("b", { state: "at-limit", detail: "Codex limit" })] }), [], [], {}));
+  expect(screen.getByText("tester", { selector: ".row-line code" }).parentElement!.textContent).toBe("Reading tester’s changes");
+  expect(screen.getByText("Codex limit").querySelector(".ui-mark")).not.toBeNull();
+});
+
+test("paused agents stand between Working and Done, and Needs you stays in view", () => {
+  const paused = pane("p", { state: "idle", fix: { id: "b", text: "Paused", buttons: [], budget: "p", kept: true, limit: 3_000_000 } });
+  show({ kind: "view", view: "overview" }, listModel(MAP({ panes: [pane("d", { state: "idle" }), paused, pane("w"), pane("n", { state: "asking", fix: Q("Go?") })] }), [], [], {}));
+  expect([...document.querySelectorAll(".list-label")].map((x) => x.textContent)).toEqual(["Needs you", "Working", "Paused", "Done"]);
+  const scroller = document.querySelector<HTMLElement>(".agent-scroll")!;
+  expect(scroller.textContent).toContain("Working");
+  expect(scroller.textContent).not.toContain("Needs you");
 });

@@ -4,7 +4,7 @@ import { ContainerLine } from "./container";
 import Details, { splitDetail } from "./Details";
 import { addAgentWith, fieldOf, teamPresets, toolsFind, toolsSuggest, type AgentKind, type KindInfo, type Level, type ModelOptions,
   type PermissionTable, type ToolChoice, type ToolItem } from "./bridge";
-import { AGENT_KINDS, canContain, canShareSignin, kindName } from "./kinds";
+import { AGENT_KINDS, canContain, canShareSignin, isFullKind, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
 import ToolPicker from "./ToolPicker";
 import { ROLES } from "./EditAgents";
@@ -14,6 +14,7 @@ import Musician from "./Musician";
 import { Dropdown, Key, MenuItem, MenuHeading, SidePanel, TextAction, TextField, Toggle } from "./ui";
 import "./Sheets.css";
 import { andList } from "./format";
+import { NO_BRANCH } from "./PermissionsEditor";
 
 const EFFORT: Record<string, string> = {
   low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra",
@@ -41,8 +42,9 @@ function nextNames(kind: string, taken: string[], n: number) {
 }
 
 const MAX_AT_ONCE = 10;
-/** Why adds failed, each reason with the names it stopped; `started` of the ones asked for went through. */
-type Problem = { failed: [why: string, names: string[]][]; started: number; several: boolean };
+/** Why adds failed, each reason with the names it stopped; `started` of the ones asked for went through. `notes`: what
+ *  an agent that was added is missing. */
+type Problem = { failed: [why: string, names: string[]][]; started: number; several: boolean; notes: string[] };
 
 /** The last agent added to a team: its coding agent, model, thinking and who it reports to, offered again next time. */
 type Last = { agent: AgentKind; model: string; effort: string; parent: string };
@@ -74,7 +76,8 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   team: string;
   roles: string[];
   clis: Partial<Record<AgentKind, boolean>> | null;
-  onClose: () => void;
+  /** With the names of the agents it added. */
+  onClose: (added: string[]) => void;
 }) {
   const installed = AGENT_KINDS.filter((k) => clis?.[k.id]);
   const [last] = useState(() => lastOf(team));
@@ -131,8 +134,9 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   const cli = models?.[agent];
   const efforts = cli?.models.find((m) => m.id === model)?.efforts ?? cli?.efforts ?? [];
   const checkout = kinds[kind]?.checkout ?? (kind === "builder" || kind === "tester" ? "branch" : "read-only");
-  const levelNow: Level = level ?? (checkout === "read-only" ? "read-only" : "safe");
-  const levels = table?.levels.map((l) => ({ id: l.id, title: l.title })) ?? LEVELS;
+  const noBranch = checkout === "read-only"; // the brain keeps it from editing, so there is one level to offer
+  const levelNow: Level = noBranch ? "read-only" : level ?? "safe";
+  const levels = (table?.levels.map((l) => ({ id: l.id, title: l.title })) ?? LEVELS).filter((l) => !noBranch || l.id === "read-only");
   const pick = (k: Kind) => {
     setKind(k);
     setLevel(null);
@@ -156,11 +160,13 @@ export default function AddAgent({ team, roles, clis, onClose }: {
     setProblem(null);
     const started: string[] = [];
     const failed = new Map<string, string[]>();
+    const notes: string[] = [];
     for (const n of names) { // one at a time: one that fails doesn't stop the rest
       try {
-        await addAgentWith(team, { name: n, agent, kind, parent: parent || null, model: model || null, effort: effort || null, level: levelNow,
+        const { note } = await addAgentWith(team, { name: n, agent, kind, parent: parent || null, model: model || null, effort: effort || null, level: levelNow,
           container: inContainer, share_signin: inContainer && shareSignin }, task.trim() || null, items.length ? tools : null);
         started.push(n);
+        if (note) notes.push(note);
       } catch (e) {
         const why = fieldOf(e).message;
         failed.set(why, [...(failed.get(why) ?? []), n]);
@@ -172,11 +178,11 @@ export default function AddAgent({ team, roles, clis, onClose }: {
       forgetBand(team); // its saved instrument: ask again rather than guess from its name
       try { localStorage.setItem(lastKey(team), JSON.stringify({ agent, model, effort, parent } satisfies Last)); } catch { /* not remembered */ }
     }
-    if (!failed.size) return onClose();
-    setProblem({ failed: [...failed], started: started.length, several: names.length > 1 });
-    if (names.length > 1) { // Add now asks only for the ones that are missing
+    if (!failed.size && !notes.length) return onClose([...added, ...started]);
+    setProblem({ failed: [...failed], started: started.length, several: names.length > 1, notes });
+    if (started.length || names.length > 1) { // Add now asks only for the ones that are missing
       setAdded((a) => [...a, ...started]);
-      setCount(names.length - started.length);
+      setCount(Math.max(1, names.length - started.length));
       setNamed(false);
     }
   };
@@ -185,10 +191,10 @@ export default function AddAgent({ team, roles, clis, onClose }: {
 
   return (
     <>
-      <SidePanel title={many ? "Add agents" : "Add agent"} subtitle={<>{many ? "Each joins" : "Joins"} <code>{team}</code> in its own copy, with the standard {kind} instructions and the team rules.</>} onClose={onClose}
+      <SidePanel title={many ? "Add agents" : "Add agent"} subtitle={<>{many ? "Each joins" : "Joins"} <code>{team}</code> in its own copy, with the standard {kind} instructions and the team rules.</>} onClose={() => onClose(added)}
         icon={<Musician instrument={guessSeat(names[0]).musician} role={names[0]} state="idle" noDot />}
         footer={<>
-          <TextAction onClick={onClose}>Cancel</TextAction>
+          <TextAction onClick={() => onClose(added)}>Cancel</TextAction>
           <Key kind="primary" disabled={pending || !clis?.[agent] || (inContainer && !containerReady)} onClick={add}>{pending ? "Adding…" : addLabel}</Key>
         </>}>
         <div className="sp-body sp-rows">
@@ -216,7 +222,8 @@ export default function AddAgent({ team, roles, clis, onClose }: {
           </div>
           <div className="sp-row top">
             <span className="sp-label">Coding agent</span>
-            <AgentKindPicker look="field" value={agent} installed={clis ?? {}} label={codingAgent} onChange={(c) => c.agent && switchCli(c.agent)} onInstall={setInstalling}>
+            <div className="sp-grow">
+            <AgentKindPicker value={agent} installed={clis ?? {}} label={codingAgent} onChange={switchCli} onInstall={setInstalling}>
               {cli && (
                 <>
                   <MenuHeading>{kindName(agent)} settings</MenuHeading>
@@ -233,12 +240,14 @@ export default function AddAgent({ team, roles, clis, onClose }: {
                 </>
               )}
             </AgentKindPicker>
+            {!isFullKind(agent) && <p className="sp-hint">Assieme can’t tell when {kindName(agent)} is stuck.</p>}
+            </div>
           </div>
           <div className="sp-row top">
             <span className="sp-label">Permissions</span>
             <div className="sp-grow">
               <Dropdown size="inline" label="Permissions" value={levelNow} onChange={setLevel} options={levels.map((l) => ({ value: l.id, label: l.title }))} />
-              <p className="sp-hint">{LEVEL_LINE[levelNow]}</p>
+              <p className="sp-hint">{noBranch ? NO_BRANCH : LEVEL_LINE[levelNow]}</p>
             </div>
           </div>
           <div className="sp-row top">
@@ -296,7 +305,8 @@ export default function AddAgent({ team, roles, clis, onClose }: {
                   {splitDetail(why).message} <Details text={splitDetail(why).detail} />
                 </span>
               ))}
-              {problem.started > 0 && <span>{problem.started === 1 ? "The other one is starting." : `The other ${problem.started} are starting.`}</span>}
+              {problem.notes.map((n) => <span key={n}>{n}</span>)}
+              {problem.failed.length > 0 && problem.started > 0 && <span>{problem.started === 1 ? "The other one is starting." : `The other ${problem.started} are starting.`}</span>}
             </div>
           )}
         </div>

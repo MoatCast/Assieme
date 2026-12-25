@@ -56,6 +56,31 @@ fn exits_when_stdin_closes() {
     assert_eq!(exit_within(&mut child, Duration::from_secs(5)), Some(0));
 }
 
+/// Quitting Assieme ends the previews it started: their servers would keep their ports.
+#[test]
+fn its_previews_stop_with_it() {
+    use std::os::unix::process::CommandExt;
+    let env = isolated();
+    let sock = env.root.join("run/brain.sock");
+    let mut child = brain(&env, &sock);
+    wait_answers(&sock);
+    let mut server = std::process::Command::new("/bin/sh")
+        .args(["-c", "sleep 60 & wait"])
+        .current_dir(&env.root)
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let saved = serde_json::json!({"commands": {}, "running": {"t/dev": {"pgid": server.id(), "path": env.root}}});
+    std::fs::write(env.root.join("state/assieme/previews.json"), saved.to_string()).unwrap();
+    drop(child.stdin.take());
+    assert_eq!(exit_within(&mut child, Duration::from_secs(10)), Some(0));
+    let left = server.try_wait().unwrap().is_none();
+    // SAFETY: the group this test started.
+    unsafe { libc::killpg(server.id() as i32, libc::SIGKILL) };
+    let _ = server.wait();
+    assert!(!left, "the preview still ran after the brain was gone");
+}
+
 #[test]
 fn a_second_brain_exits_three() {
     let env = isolated();

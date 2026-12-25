@@ -16,24 +16,28 @@ export function Spinner({ label = "Working", kind = "checking" }: { label?: stri
   );
 }
 
-export type Mark = "checking" | "pending" | "done" | "needs" | "note" | "failed";
-const INK: Record<"done" | "needs" | "note" | "failed", string> = {
+export type Mark = "checking" | "pending" | "done" | "needs" | "note" | "failed" | "limit";
+const INK: Record<Exclude<Mark, "checking" | "pending">, string> = {
   done: "var(--color-working)", needs: "var(--color-needs-you)", note: "var(--color-note-text)", failed: "var(--color-needs-you)",
+  limit: "var(--color-text-mute)",
 };
 
 /** Paper StatusMark: the one 14 × 14 marker for each state, each its own shape so colour is never the only cue. Use it
- *  instead of a typed ✓, ×, ✕, ! or ◌. Silent unless `label` names it for a screen reader. */
-export function StatusMark({ state, label }: { state: Mark; label?: string }) {
+ *  instead of a typed ✓, ×, ✕, ! or ◌. `limit`: not allowed, as intended, so a mute × and never coral. `inLine`: as high
+ *  as a 14 px line, so it sits on the first line of text that wraps. Silent unless `label` names it for a screen reader. */
+export function StatusMark({ state, label, inLine }: { state: Mark; label?: string; inLine?: boolean }) {
+  const box = `ui-mark${inLine ? " in-line" : ""}`;
   if (state === "checking" || state === "pending") {
-    return <span className="ui-mark"><Spinner kind={state} label={label ?? null} /></span>;
+    return <span className={box}><Spinner kind={state} label={label ?? null} /></span>;
   }
   const ink = INK[state];
   return (
-    <span className="ui-mark">
+    <span className={box}>
       <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke={ink} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
         {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}>
         {state === "done" && <path d="M2.5 7.5l3 3 6-7" />}
         {state === "failed" && <><circle cx="7" cy="7" r="6" strokeWidth="1.5" /><path d="M5 5l4 4M9 5l-4 4" strokeWidth="1.5" /></>}
+        {state === "limit" && <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" strokeWidth="1.5" />}
         {state === "needs" && <>
           <rect x="1" y="1" width="12" height="12" rx="3" fill={ink} stroke="none" />
           <path d="M7 3.8v3.6" stroke="var(--color-ground)" strokeWidth="1.75" />
@@ -51,31 +55,33 @@ const SAID: Record<Check, string> = { done: "Done", failed: "Failed", warn: "Nee
 
 /** One line of a checklist (Ready check, connecting a machine, installing). `detail` is quieter text after it; with
  *  `twoLine` the label is a 600 title and the detail its own line under it. */
-export function CheckRow({ state, children, detail, twoLine }: { state: Check; children: ReactNode; detail?: ReactNode; twoLine?: boolean }) {
+export function CheckRow({ state, children, detail, twoLine }: {
+  state: Check; children: ReactNode; detail?: ReactNode; twoLine?: boolean;
+}) {
   return (
     <div className={`ui-check ${state}${twoLine ? " two-line" : ""}`}>
       <span className="mark"><StatusMark state={MARK[state]} /></span>
       <span className="sr-only">{SAID[state]}: </span>
       {twoLine
-        ? <span className="text"><span className="title">{children}</span>{detail && <span className="detail">{detail}</span>}</span>
-        : <span className="text">{children}{detail && <> <span className="detail">{detail}</span></>}</span>}
+        ? <span className="text"><span className="title">{coded(children)}</span>{detail && <span className="detail">{coded(detail)}</span>}</span>
+        : <span className="text">{coded(children)}{detail && <> <span className="detail">{coded(detail)}</span></>}</span>}
     </div>
   );
 }
 
 /** Paper Notice: a short message after an action, its mark saying what happened. It goes by itself after 8 s, or 10 s
- *  with an `action` such as Undo (a TextAction sm); `ms` overrides that, 0 keeps it. The wait pauses while the pointer
+ *  with an `action` such as Undo (a TextAction sm) or with two, `actionBelow`, which stand under the message so it keeps
+ *  its width; `ms` overrides that, 0 keeps it. The wait pauses while the pointer
  *  or keyboard focus is on it and starts again in full when they leave. × or Escape (focus on the notice) closes it. */
-export function Notice({ children, onDone, action, state = "done", close = true, ms }: {
+export function Notice({ children, onDone, action, actionBelow, state = "done", ms }: {
   children: ReactNode;
   onDone: () => void;
   action?: ReactNode;
+  actionBelow?: ReactNode;
   state?: "done" | "failed" | "note" | "needs";
-  /** Off only inside a frame that has its own close. */
-  close?: boolean;
   ms?: number;
 }) {
-  const wait = ms ?? (action ? 10_000 : 8000);
+  const wait = ms ?? (action || actionBelow ? 10_000 : 8000);
   const done = useRef(onDone);
   done.current = onDone; // a new onDone each render must not restart the wait
   const [held, setHeld] = useState(0);
@@ -86,7 +92,7 @@ export function Notice({ children, onDone, action, state = "done", close = true,
   }, [wait, held]); // a new message gets a new `key`
   const hold = (d: number) => () => setHeld((n) => Math.max(0, n + d));
   return (
-    <div className="notice" role="status" onMouseEnter={hold(1)} onMouseLeave={hold(-1)}
+    <div className={`notice${actionBelow ? " tall" : ""}`} role="status" onMouseEnter={hold(1)} onMouseLeave={hold(-1)}
       onFocus={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && hold(1)()}
       onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node) && hold(-1)()}
       onKeyDown={(e) => {
@@ -94,21 +100,24 @@ export function Notice({ children, onDone, action, state = "done", close = true,
         e.stopPropagation();
         done.current();
       }}>
-      <StatusMark state={state} />
-      <div className="notice-text">{children}</div>
+      <StatusMark state={state} inLine={!!actionBelow} />
+      {actionBelow
+        ? <div className="notice-lines"><div className="notice-text">{coded(children)}</div><div className="below">{actionBelow}</div></div>
+        : <div className="notice-text">{coded(children)}</div>}
       {action}
-      {close && <IconButton icon="close" onClick={() => done.current()} />}
+      <IconButton icon="close" onClick={() => done.current()} />
     </div>
   );
 }
 
 /** The dark frame around a terminal: a header (title, `aside` such as "⌘L to leave", then `action`, a TextAction sm),
- *  the body, and `foot` under it. `focused`: typing goes to the terminal. */
-export function TerminalFrame({ title = "Terminal", aside, action, focused, foot, children }:
-  { title?: ReactNode; aside?: ReactNode; action?: ReactNode; focused?: boolean; foot?: ReactNode; children: ReactNode }) {
+ *  the body, and `foot` under it. `focused`: typing goes to the terminal, so the frame has the focus ring; false also
+ *  hides `aside`, the hint for leaving it. Leave it out where `aside` is another note, such as "Read at 14:20". */
+export function TerminalFrame({ title = "Terminal", aside, action, foot, focused, children }:
+  { title?: ReactNode; aside?: ReactNode; action?: ReactNode; foot?: ReactNode; focused?: boolean; children: ReactNode }) {
   return (
     <section className={`ui-terminal${focused ? " focused" : ""}`}>
-      <header className="ui-terminal-head"><span className="title">{title}</span>{aside && <span className="aside">{aside}</span>}{action}</header>
+      <header className="ui-terminal-head"><span className="title">{title}</span>{aside && focused !== false && <span className="aside">{aside}</span>}{action}</header>
       <div className="ui-terminal-body">{children}</div>
       {foot}
     </section>
@@ -120,3 +129,6 @@ export const AssiemeBadge = () => <span className="ui-badge" role="img" aria-lab
 
 /** A sentence whose `quoted` parts are commands, set in code. */
 export const withCode = (text: string) => text.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
+
+/** The shared parts' own texts: a plain string gets `withCode`; anything else is drawn as it comes. */
+export const coded = (text: ReactNode) => (typeof text === "string" ? withCode(text) : text);

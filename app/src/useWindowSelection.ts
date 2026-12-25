@@ -8,7 +8,10 @@ import { isGroup, type ListModel, type Row } from "./listModel";
 /** A link from outside (menu bar, notification): select that agent, or open its review. */
 export type OpenLink = { team: string; role: string | null; view: "review" | null; nonce: number };
 
-export const rows = (m: ListModel): Row[] => [...m.needs, ...[...m.working, ...m.done].flatMap((x) => (isGroup(x) ? x.rows : [x]))];
+/** `team`: whose work it is, which need not be the team shown. */
+export type Undone = { role: string; nonce: number; team?: string };
+
+export const rows = (m: ListModel): Row[] => [...m.needs, ...[...m.working, ...m.paused, ...m.done].flatMap((x) => (isGroup(x) ? x.rows : [x]))];
 
 /** The Needs-you row that has waited longest, else Team overview. */
 export function initialSelection(model: ListModel): Selection {
@@ -19,12 +22,15 @@ export function initialSelection(model: ListModel): Selection {
 export function useWindowSelection({ model, team, open, waiting, undone, refresh }: {
   model: ListModel | null; team: string | null; open: OpenLink | null; waiting: ReviewWaiting[];
   /** A merge was undone (bug 59): its agent's change is back to review. */
-  undone?: { role: string; nonce: number } | null; refresh: () => void;
+  undone?: Undone | null; refresh: () => void;
 }) {
   const [chosen, setChosen] = useState<{ team: string; sel: Selection } | null>(null);
   const [reviewing, setReviewing] = useState<{ team: string; role: string; ahead: number } | null>(null);
   const applied = useRef<number | null>(null); // the link from outside already acted on
   const sel = chosen && chosen.team === team ? chosen.sel : null;
+
+  const live = useRef({ model, team, sel, reviewing });
+  live.current = { model, team, sel, reviewing };
 
   const select = (s: Selection) => {
     if (!team) return;
@@ -34,11 +40,17 @@ export function useWindowSelection({ model, team, open, waiting, undone, refresh
   // Review opens in the panel; Back returns to the agent (spec "The panel").
   const review = (t: string, role: string) =>
     setReviewing({ team: t, role, ahead: waiting.find((x) => x.team === t && x.role === role)?.ahead ?? 0 });
-  /** A change merged from the open review: the next change in merge order opens, not the agent that just stopped. */
-  const showMerged = (m: MergeResult) => {
+  /** `only`: this review, and not one opened since. */
+  const closeReview = (only?: { team: string; role: string }) =>
+    setReviewing((now) => (only && now && (now.team !== only.team || now.role !== only.role) ? now : null));
+  /** A change of team `of` was merged: the next change in merge order opens, not the agent that just stopped. A merge can
+   *  answer after the person left its review or card, and then what they opened since stays. */
+  const showMerged = (m: MergeResult, of: string) => {
+    const { model, team, sel, reviewing } = live.current;
+    if (reviewing ? reviewing.team !== of || reviewing.role !== m.role : team !== of || sel?.kind !== "agent" || sel.role !== m.role) return;
     const flat = (model?.order ?? []).flatMap((s) => s.roles);
     const next = flat.includes(m.role) ? flat.filter((r) => r !== m.role)[flat.indexOf(m.role)] : undefined;
-    if (next && team) setChosen({ team, sel: { kind: "agent", role: next } });
+    if (next && team === of) setChosen({ team, sel: { kind: "agent", role: next } });
     setReviewing(null);
   };
 
@@ -52,6 +64,7 @@ export function useWindowSelection({ model, team, open, waiting, undone, refresh
   useEffect(() => {
     if (!undone || undone.nonce === seenUndo.current) return;
     seenUndo.current = undone.nonce;
+    if (undone.team && undone.team !== team) return refresh(); // another team's work: what is open here stays
     setReviewing(null);
     if (team) setChosen({ team, sel: { kind: "agent", role: undone.role } });
     refresh();
@@ -85,5 +98,5 @@ export function useWindowSelection({ model, team, open, waiting, undone, refresh
       setChosen({ team, sel: { kind: "view", view: "overview" } });
   }, [model, team, sel]);
 
-  return { sel, select, reviewing, review, closeReview: () => setReviewing(null), showMerged };
+  return { sel, select, reviewing, review, closeReview, showMerged };
 }

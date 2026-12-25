@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.4.0"
+version = "0.7.0"
 description = "Run a team of Claude Code and Codex agents without babysitting it."
 authors = ["the Assieme authors"]
 edition = "2024"
@@ -22,7 +22,6 @@ mac-usernotifications = { version = "0.3.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
 objc2 = "0.6"
 
 # A real window: needs the main thread, so no test harness.

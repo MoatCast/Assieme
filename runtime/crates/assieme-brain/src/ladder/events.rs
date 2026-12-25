@@ -56,7 +56,7 @@ pub struct Event {
     pub nudge: bool,
 }
 
-/// A blocked call with its text, for a ticket. Kept apart from `Event`, which holds none.
+/// A blocked call with its text, for a nudge's evidence. Kept apart from `Event`, which holds none.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlockedCall {
     pub at: Timestamp,
@@ -440,7 +440,7 @@ fn codex_rows(rows: &[Map<String, Value>], keep: bool) -> Read<Builder> {
     Ok(b)
 }
 
-/// The calls a blocker ended, with their text, for a ticket. Text is kept here only.
+/// The calls a blocker ended, with their text, for a nudge's evidence. Text is kept here only.
 pub fn blocked_calls(rows: &[Map<String, Value>], source: &str) -> Vec<BlockedCall> {
     let built = match source {
         "claude-code" => claude_rows(rows, true),

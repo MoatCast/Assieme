@@ -13,13 +13,10 @@ Use `asm <command> --help` for exact arguments; `asm --help` lists commands.
 
 ## Delegate a task
 
-First check `asm templates`: ready-made roles may include `reviewer`,
-`simplifier`, or implementers. Use one that fits. Templates are Markdown
-files in `~/.config/assieme-core/templates/<name>.md`: frontmatter has `name`,
-`description`, `command` (including model); the body supplies instructions.
+Start an interactive agent with its task on the command line:
 
 ```sh
-asm run --bg --name review --cwd /path/to/repo reviewer "Review only src/x.rs. Read-only; no subagents. Report findings with asm send $ASM_TERMINAL_ID when done or stuck."
+asm run --bg --name fix --cwd /path/to/repo claude "Fix the failing test in x.rs; do not edit other files or start agents. Report with asm send $ASM_TERMINAL_ID when done or stuck."
 ```
 
 - Always use `--bg` for agents: without it, their whole screen streams into
@@ -28,12 +25,6 @@ asm run --bg --name review --cwd /path/to/repo reviewer "Review only src/x.rs. R
   They must remain watchable, steerable, and available for another turn.
 - Do not let children start more agents unless you explicitly assign that.
 - Put the first task in `run`: a send to a booting agent can be dropped.
-  Templates combine their instructions and your task into the first message.
-- Without a fitting template, start an interactive agent directly:
-
-```sh
-asm run --bg --name fix --cwd /path/to/repo claude "Fix the failing test in x.rs; do not edit other files or start agents. Report with asm send $ASM_TERMINAL_ID when done or stuck."
-```
 
 A plain launch also works, but wait for readiness before sending its task:
 
@@ -43,14 +34,9 @@ asm wait helper
 asm send helper "Inspect x.rs only. No subagents. Report with asm send $ASM_TERMINAL_ID when done or stuck."
 ```
 
-Template launches allow up to 60 seconds for readiness, retrying startup
-settle failures with the same safety rules as `send` (including its startup
-age limit). This covers slow startup without waiting forever on a dialog.
-Check `first_message.sent` in a launch with a task. If false, the task was
-NOT sent; `asm get <t>` keeps `first_message: {sent: false, reason}` for later
-inspection, even after the core restarts. To recover: `asm read <t>`; resolve readiness first (a trust dialog may need
-`asm keys <t> down enter`), then send the task. Do not blindly resend after a
-failed send: it may still have arrived; read first.
+If a send fails, `asm read <t>` first: resolve readiness (a trust dialog may
+need `asm keys <t> down enter`), then send the task. Do not blindly resend: it
+may still have arrived.
 
 ## Talk, wait, and collect results
 
@@ -87,13 +73,8 @@ children finish:
 - `reason: message`: the message arrives as your next input, possibly late;
   it is not output to fetch with `asm read`. Process it and wait again if needed.
 - `reason: timeout` (default 180 seconds): a check-in, not failure; wait again.
-- A child with a sent launch task counts as working until its turn advances
-  past delivery, its root reports done, blocked, error after delivery, or it
-  exits. Startup words and child records do not complete that task in either
-  children mode. Without a launch task, startup idle still counts as stopped.
-  After a core crash, an unchanged final root word/turn cannot prove completion:
-  a repeated done, or done followed by idle while core was absent, may leave
-  the task pending until another root report or exit.
+- An idle child counts as stopped, also one that has not begun the task you just
+  sent it. To send a task and wait for it, use `asm send --wait <t> "<task>"`.
 - `not_started` from `send --wait`: it hasn't begun; read before deciding.
 - `asm wait <t>` waits for just that terminal. Plain programs have no agent
   status, so it normally waits for exit. `asm read <t>` gets output afterward.
@@ -112,7 +93,7 @@ result before summarizing it; never infer success from an expected outcome.
 Ask children to write long answers to a file and send its path. If you receive:
 
 ```text
-<asm from="t3 lead" reach="asm send t3 when done or stuck">Review x.rs</asm>
+<asm from="t3 lead">Review x.rs</asm>
 ```
 
 Report with `asm send t3 "<result or blocker>"` when done or stuck, not just to
@@ -229,30 +210,18 @@ paths start at your current folder. Prefer explicit paths for remote work.
   `asm server restart --fresh` from a normal SSH login outside Assieme.
 - `asm run` without a command starts this machine's own shell. On macOS,
   this is a login shell so it loads the login environment; explicit commands
-  are unchanged. Recovery shells use the same rule.
-- `shell = ["nu"]` in `~/.config/assieme-core/config.toml` overrides the shell for new terminals
-  and recovery. Each list item is one argument. Changes apply on the next
+  are unchanged.
+- `shell = ["nu"]` in `~/.config/assieme-core/config.toml` overrides the shell for new terminals.
+  Each list item is one argument. Changes apply on the next
   launch; running programs stay running. A missing executable reports
-  `spawn_failed`; recovery retries and logs launch errors in `holder.log`.
+  `spawn_failed`.
 - Programs get the login session's environment with the core's terminal identity:
   TERM=xterm-256color, COLORTERM=truecolor and TERM_PROGRAM=ghostty, with no
   TERM_PROGRAM_VERSION. The caller's identity is not forwarded. Explicit API
-  `env` overrides still apply; kept replacement shells retain that identity.
+  `env` overrides still apply.
   A local `DISPLAY` or `WAYLAND_DISPLAY` is left out only when its socket is
   missing or refuses connections. Host displays (including SSH forwarding) stay as they are.
   A missing `XAUTHORITY` file does not remove a display.
-- `asm keep <t>` (or `run --keep`) replaces a lost program with a shell,
-  never reruns a task. `asm keep <t> --off` disables recovery. Signal death
-  without an exit code is loss too. After a grace delay, recovery runs on
-  every OS, including after a host shutdown. On macOS, shutdown warnings
-  preserve kept programs even if they catch a signal and exit with a code;
-  on Linux, systemd stops the core before its holders. Ordinary exits and
-  explicit kills remain final. Set `restore_screen = true` in
-  `~/.config/assieme-core/config.toml` to show the lost program's last saved screen above the new shell, separated
-  by a divider. It defaults to false and applies at the next recovery. `asm read` includes restored text, so scripts
-  reading it can match old output. Saved screens are consumed or discarded once; a power cut
-  that saves nothing starts blank. Streams end on loss; reattach after the
-  restarted event. Pending input/attach may be unavailable: retry after recovery.
 - Once work is accepted: `asm kill <t>`, then `asm rm <t>`. Only clean up
   terminals you started; `asm ls` includes your user's other live work.
 - On macOS, privacy requests from terminal programs belong to Assieme Core,
@@ -287,8 +256,7 @@ paths start at your current folder. Prefer explicit paths for remote work.
 - Updates and `asm server restart` keep the environment the core started with.
   Run `asm server restart --fresh` from a terminal outside Assieme to use that shell's
   environment for new terminals without ending running programs. Existing
-  programs keep their environment; kept terminals use the fresh one after
-  recovery. Stopping and starting also takes a fresh environment. Per-terminal
+  programs keep their environment. Stopping and starting also takes a fresh environment. Per-terminal
   API `env` overrides still apply, as do Linux session refreshes. On macOS, a saved SSH agent socket that no longer answers is replaced
   by the launcher's value. SIGTERM hands over terminals/screens but does not save an environment.
   Preservation is best effort: a failed save never blocks a restart.
@@ -296,8 +264,7 @@ paths start at your current folder. Prefer explicit paths for remote work.
   minutes and cannot cross a boot. Session
   paths (HOME, XDG, ASM_SESSION, ASM_SOCKET) and service bookkeeping stay with the
   new launcher. On macOS, SSH versus launchd is still chosen by that launcher,
-  not by the saved environment. The update from an older core to 0.1.19 takes the
-  updater's environment once: older cores can't write the note for their successor.
+  not by the saved environment.
 - On Unix, exit, `asm kill`, pane close and server stop do not sweep detached
   processes. They hang up the terminal and end its own program and foreground
   job; deliberately detached programs can survive (background server ports may
@@ -313,5 +280,5 @@ paths start at your current folder. Prefer explicit paths for remote work.
 - Errors are `{error: {kind, message, hint}}` on stderr. Exit codes include
   3 not_found, 7 needs_target, 9 blocked, 10 status_mismatch, 11 finished,
   12 draft.
-- Codex must run with `--no-daemon` (including templates), or its commands
+- Codex must run with `--no-daemon`, or its commands
   execute outside asm.

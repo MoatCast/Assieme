@@ -13,7 +13,7 @@ use serde_json::json;
 use std::io::Write;
 
 const NAME: &str = "assieme";
-const DESCRIPTION: &str = "See and run your Assieme teams: design new ones and act on what needs you. Steering is free. Spending, merging and permanent changes ask you first.";
+const DESCRIPTION: &str = "See and run your Assieme teams: design new ones and act on what needs you. Steering is free. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.";
 const GUIDE: &str = include_str!("../assets/guide/team-design.md");
 
 fn write(path: &Path, data: &str) -> Result<(), BrainError> {

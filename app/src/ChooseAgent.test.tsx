@@ -24,17 +24,17 @@ test("shows Claude Code and Codex, folds the other four, and shows how the chose
   screen.getByText("curl codex");
   expect(button(/^Claude Code\s*Anthropic/).getAttribute("aria-expanded")).toBe("false");
   const more = button(/^Other coding agents \(4\) ›/);
-  expect(more).toHaveTextContent("Gemini CLI, Antigravity, OpenCode, Cursor");
+  expect(more).toHaveTextContent("Gemini CLI, Antigravity, OpenCode, Grok Build");
   fireEvent.click(more);
   screen.getByText("Google: paid key only");
-  screen.getByText("Anysphere: Cursor plan");
+  screen.getByText("SpaceX: Cursor plan");
 });
 
 test("an agent from the folded four opens with the others unfolded", async () => {
   render(<ChooseAgent initial="cursor" onInstall={vi.fn()} onClose={vi.fn()} />);
   await flush();
-  screen.getByText("Anysphere: Cursor plan");
-  button("Install Cursor");
+  screen.getByText("SpaceX: Cursor plan");
+  button("Install Grok Build");
 });
 
 test("nothing installs until Install is pressed", async () => {
@@ -61,4 +61,13 @@ test("Install waits for the exact command so it is never run unseen", async () =
   render(<ChooseAgent onInstall={vi.fn()} onClose={vi.fn()} />);
   await flush();
   expect(button("Install Claude Code")).toBeDisabled();
+});
+
+test("one that is installed offers its sign-in, not another install", async () => {
+  const signIn = vi.fn();
+  render(<ChooseAgent initial="codex" signin={(k) => k === "codex"} onSignIn={signIn} onInstall={vi.fn()} onClose={vi.fn()} />);
+  await flush();
+  expect(screen.queryByRole("button", { name: "Install Codex" })).toBeNull();
+  fireEvent.click(button("Sign in to Codex"));
+  expect(signIn).toHaveBeenCalledWith("codex");
 });

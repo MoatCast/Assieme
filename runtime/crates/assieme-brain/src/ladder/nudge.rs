@@ -1,8 +1,8 @@
 //! Ladder nudges (row C, step 4): what the gate hook hands an agent at its next tool call when a fixed rule saw it
 //! loop or keep hitting a blocker. The text lives only in memory and in Activity; the logs hold no text.
 use super::blockers::Blocker;
+use super::blockers::blocker_of;
 use super::events::{self, CallText};
-use super::ticket::blocker_of;
 use crate::prelude::*;
 use crate::util::lock;
 use regex::Regex;
@@ -92,7 +92,7 @@ fn name_of(c: &CallText) -> (String, bool) {
     if c.command.trim().is_empty() { (clean(&c.tool, COMMAND_MAX), false) } else { (normalise(&c.command), true) }
 }
 
-/// The evidence for `detector`'s alarm at `at`, from the turn's calls up to it (as `ticket::build` reads them).
+/// The evidence for `detector`'s alarm at `at`, from the turn's calls up to it.
 pub fn evidence(rows: &[Map<String, Value>], source: &str, detector: &str, at: Timestamp) -> Evidence {
     let steps = super::window::steps(rows);
     let started = steps.iter().rev().find(|s| s.asked().is_some() && s.at.is_some_and(|t| t <= at)).and_then(|s| s.at);
@@ -171,9 +171,21 @@ pub fn hint(detector: &str, e: &Evidence) -> String {
     }
 }
 
+/// One detector for each wording of [`deny_reason`], which the owner approves with the templates.
+const DENY_WORDINGS: [&str; 2] = ["repeat_same", "alternating"];
+
 /// Why the gate refuses the repeated command.
-fn deny_reason(_detector: &str, e: &Evidence) -> String {
-    format!("Assieme blocked `{}`: it already ran {} times with the same result. {OPTIONS}", e.command, e.count)
+fn deny_reason(detector: &str, e: &Evidence) -> String {
+    match (detector, &e.other) {
+        // the count is of both commands together
+        ("alternating", Some(other)) => format!(
+            "Assieme blocked `{}`: the last {} steps alternate between it and `{other}` with the same results. {OPTIONS}",
+            e.command, e.count
+        ),
+        _ => {
+            format!("Assieme blocked `{}`: it already ran {} times with the same result. {OPTIONS}", e.command, e.count)
+        }
+    }
 }
 
 fn has_banned(text: &str) -> bool {
@@ -256,14 +268,12 @@ pub fn load_stages(dir: &Path) -> Value {
     if !v.is_object() {
         v = serde_json::json!({});
     }
-    for (key, kinds) in [("nudges", &KINDS[..]), ("pause_rules", &["high_tokens", "keeps_acting"][..])] {
-        if !v[key].is_object() {
-            v[key] = serde_json::json!({});
-        }
-        for k in kinds {
-            if serde_json::from_value::<Stage>(v[key][*k].clone()).is_err() {
-                v[key][*k] = serde_json::json!(Stage::Shadow);
-            }
+    if !v["nudges"].is_object() {
+        v["nudges"] = serde_json::json!({});
+    }
+    for k in KINDS {
+        if serde_json::from_value::<Stage>(v["nudges"][k].clone()).is_err() {
+            v["nudges"][k] = serde_json::json!(Stage::Shadow);
         }
     }
     if serde_json::from_value::<Stage>(v["attention"].clone()).is_err() {
@@ -304,7 +314,9 @@ fn wording_hash() -> String {
         e.blocker = blocker_of(d);
         h.update(hint(d, &e).as_bytes());
     }
-    h.update(deny_reason("repeat_same", &e).as_bytes());
+    for d in DENY_WORDINGS {
+        h.update(deny_reason(d, &e).as_bytes());
+    }
     h.update(NOTICE.as_bytes());
     crate::util::hex(&h.finalize()[..8])
 }
@@ -359,12 +371,6 @@ pub enum Act {
         session: String,
         id: String,
         detector: String,
-    },
-    Pause {
-        agent: PathBuf,
-        session: String,
-        rule: crate::fixes::Reason,
-        measured: Value,
     },
 }
 
@@ -483,12 +489,6 @@ pub fn log_path(dir: &Path) -> PathBuf {
 impl Tracker {
     pub fn new(gate: crate::gate::Gate, outbox: Arc<Outbox>) -> Tracker {
         Tracker { gate, outbox, cases: vec![], last: BTreeMap::new() }
-    }
-
-    /// The Assieme team and role of the agent whose gate hook ran with `session`; none for an agent found outside
-    /// Assieme.
-    pub fn team_of(&self, session: &str) -> Option<(String, String)> {
-        self.outbox.team_of(&self.gate.terminal_of(session)?)
     }
 
     /// Why an alarm may not nudge, checked before any arm is drawn; None when it may.
@@ -811,12 +811,20 @@ fn harm_stop(dir: &Path, now: Timestamp) -> Vec<&'static str> {
     for kind in KINDS {
         if stage_of(&stages, "nudges", Some(kind)) == Stage::Live {
             // drift: the same test on the live stage's 10% hold moves the kind back to shadow mode
-            let (t, h) = (counts(&rows, kind, "template", &["live"]), counts(&rows, kind, "none", &["live"]));
+            let rule = format!("nudges.{kind}");
+            let at = |r: &Map<String, Value>| r.get("at").and_then(Value::as_str)?.parse::<Timestamp>().ok();
+            // only since the last move back: the alarms that caused it are settled
+            let moved = crate::adapters::rows(&super::drift::log_path(dir))
+                .iter()
+                .filter(|r| r.get("rule").and_then(Value::as_str) == Some(&rule))
+                .filter_map(at)
+                .max();
+            let new: Vec<_> = rows.iter().filter(|r| at(r) > moved).cloned().collect();
+            let (t, h) = (counts(&new, kind, "template", &["live"]), counts(&new, kind, "none", &["live"]));
             if t.1 >= HARM_MIN && h.1 >= HARM_MIN {
                 let p = super::certify::fisher_less(t.0, t.1, h.0, h.1);
                 if p <= 0.05 {
-                    let rule = format!("nudges.{kind}");
-                    super::drift::back_to_shadow(dir, &rule, t.1 + h.1, t.1 + h.1, t.1 - t.0, p, now);
+                    super::drift::back_to_shadow(dir, kind, t.1, t.1 - t.0, p, now);
                     stopped.push(kind);
                 }
             }
@@ -1083,7 +1091,9 @@ pub fn preview(dir: &Path) -> String {
             if ok { "" } else { "; failed the check, the notice is sent" }
         ));
     }
-    out.push(format!("deny reason (from an example):\n  {}", deny_reason("repeat_same", &example)));
+    for d in DENY_WORDINGS {
+        out.push(format!("deny reason for {d} (from an example):\n  {}", deny_reason(d, &example)));
+    }
     out.push(format!("notice:\n  {NOTICE}"));
     out.push(format!("wording hash: {}", wording_hash()));
     out.join("\n\n")

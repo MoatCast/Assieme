@@ -1,9 +1,9 @@
 /* Board, from Paper "Review and Board" (Board, Board: card menu, Board: new task, Board: states). It fills the window's panel. */
 .board { flex: 1; min-height: 0; display: flex; flex-direction: column; font-family: var(--font-ui); color: var(--color-text); }
 .board-body { flex: 1; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; }
-.board code, .board .mono, .new-task code, .ui-side code { font-family: var(--font-code); }
+.board code, .board .mono, .ui-side code { font-family: var(--font-code); }
 .board-head { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-6) var(--spacing-6) var(--spacing-4); }
-.board-head h1 { margin: 0; font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board-head h1 { margin: 0; font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .board-head p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .board-loading { display: flex; align-items: center; gap: var(--spacing-2); margin: 0; padding: var(--spacing-6); color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .board .grow { flex: 1 1 0; }
@@ -17,10 +17,8 @@
 .board-count { color: var(--color-text-mute); }
 .board-cards { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: var(--spacing-3); overflow-y: auto; scrollbar-width: thin;
   scrollbar-color: var(--color-control-edge) transparent; }
-.board-none { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2); padding: var(--spacing-4) var(--spacing-3);
-  border: 1px dashed var(--color-border-strong); border-radius: var(--radius-card); color: var(--color-text-mute); font-size: var(--text-sm); line-height: var(--leading-body); }
-.board-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-6); border-radius: var(--radius-card);
-  background: var(--color-surface); box-shadow: inset 0 0 0 1px var(--color-border); color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
+.board-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-6);
+  color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .board-empty h3 { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
 .board-empty p { margin: 0; }
 
@@ -32,19 +30,21 @@
 .task.merged { box-shadow: inset 0 0 0 1px var(--color-working); }
 .task-head { display: flex; align-items: flex-start; gap: var(--spacing-2); }
 .task-title { flex: 1; min-width: 0; color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); overflow-wrap: anywhere; }
-.task.finished .task-title { color: var(--color-text-soft); }
+.task.resting .task-title { color: var(--color-text-soft); }
 .task-head .task-more { margin-top: -2px; }
 .task-line { display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--spacing-2); }
 .task-line .ui-mark { margin-top: 3px; }
 .task-line > span:not(.ui-mark) { flex: 1 1 0; min-width: 0; }
-.task-unassigned { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-2); }
+.task-unassigned { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-3); }
 
 /* Who, as a sprite beside its name. */
 .task-who { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); }
 .task-seat { display: inline-flex; align-items: center; gap: var(--spacing-2); }
 .task-seat .name { color: var(--color-text); font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); }
-.task.finished .task-seat .name { color: var(--color-text-soft); }
+.task.resting .task-seat .name { color: var(--color-text-soft); }
 .task .says, .task-waits { color: var(--color-needs-you-text); }
+.task-helped { color: var(--color-assieme); }
+.task-paused { color: var(--color-text); }
 .task .add { color: var(--color-diff-add-text); font-weight: 400; }
 .task .del { color: var(--color-diff-del-text); font-weight: 400; }
 
@@ -52,9 +52,10 @@
 .task-checks { display: flex; flex-direction: column; gap: var(--spacing-2); color: var(--color-text); }
 .task-checks .check-warn { color: var(--color-note-text); }
 .task-checks .check-running { color: var(--color-assieme); }
-.task .card-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-2); }
+.task-preview { display: flex; flex: 1 1 0; min-width: 0; flex-direction: column; align-items: flex-start; }
+.task .card-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-1) var(--spacing-3); }
 .task > .ui-key { align-self: flex-start; }
-.task:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.task:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; } /* outside, the column cuts it */
 .task { -webkit-user-select: none; user-select: none; } /* a press on a card starts a drag, never a text selection */
 .task.dragging { opacity: 0.4; }
 /* The card under the pointer (Paper "Lifted card"). */
@@ -71,22 +72,9 @@
 .board-chosen { position: absolute; left: var(--spacing-6); bottom: var(--spacing-4); z-index: 5; display: flex; align-items: center; gap: var(--spacing-3);
   padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) var(--spacing-4); border-radius: var(--radius-card); background: var(--color-raised);
   box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 14px 36px; font-size: var(--text-sm); line-height: var(--leading-body); }
+body:has(.board-chosen) .notice { bottom: calc(var(--spacing-6) + 60px); } /* over the bar, not on it */
 .board-chosen strong { font-weight: 600; }
 .board-chosen-rule { width: 1px; height: 20px; background: var(--color-border-strong); }
 
-/* The sheets behind "Give it to…" and "Edit…", and the New task panel. */
-.board-field { display: flex; flex-direction: column; gap: var(--spacing-2); color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.board-field > span { font-weight: 500; }
-.board-field em { color: var(--color-text-mute); font-style: normal; font-weight: 400; font-size: var(--text-xs); margin-left: var(--spacing-1_5); }
-.board-field input, .board-field textarea { box-sizing: border-box; width: 100%; padding: var(--spacing-3) var(--spacing-3); color: var(--color-text);
-  background: var(--color-ground); border: 0; border-radius: var(--radius-md); box-shadow: inset 0 0 0 1px var(--color-control-edge); outline: none;
-  font: 400 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.board-field .ui-dropdown { font-weight: 400; }
-.board-field textarea { resize: vertical; min-height: 84px; }
-.board-field input:focus, .board-field textarea:focus { box-shadow: inset 0 0 0 1.5px var(--color-focus); }
-.board-field small { color: var(--color-text-soft); font: 400 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.new-task { display: flex; flex-direction: column; gap: var(--spacing-5); }
-.new-task-says { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.new-task .error { margin: 0; color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 .team.empty { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-6); color: var(--color-text-soft); font-size: var(--text-sm); }
 .team.empty p { margin: 0; }

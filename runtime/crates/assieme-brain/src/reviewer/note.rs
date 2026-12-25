@@ -48,6 +48,8 @@ pub(crate) struct Env {
     pub now: Timestamp,
     pub caps: PathBuf,
     pub cache: PathBuf,
+    /// The lines marked wrong (`wrong_at`).
+    pub wrong: PathBuf,
     pub ask: Ask,
     /// The branch tip when the answer comes back: an answer for a moved tip is dropped.
     pub tip_now: Arc<dyn Fn() -> String + Send + Sync>,
@@ -285,14 +287,16 @@ fn cited(v: &mut Value, rows: &[Map<String, Value>], calls: &[turn::Call]) {
     }
 }
 
-/// Facts as the panel reads them: the files under `text`, each cite with its step, time and command.
-fn shown(facts: &[Fact], rows: &[Map<String, Value>], calls: &[turn::Call]) -> Vec<Value> {
+/// Facts as the panel reads them: the files under `text`, each cite with its step, time and command, and whether the
+/// person marked it wrong (by its first cite's row, as the app sends it).
+fn shown(facts: &[Fact], rows: &[Map<String, Value>], calls: &[turn::Call], marked: &Marked) -> Vec<Value> {
     facts
         .iter()
         .map(|f| {
             let mut v = json!(f);
             v["text"] = json!({"files": v.as_object_mut().and_then(|o| o.remove("files"))});
             v["cites"].as_array_mut().into_iter().flatten().for_each(|c| cited(c, rows, calls));
+            v["wrong"] = json!(marked.has(&v["kind"], &v["mark"], &v["cites"][0]["row"]));
             v
         })
         .collect()
@@ -303,8 +307,9 @@ fn shown(facts: &[Fact], rows: &[Map<String, Value>], calls: &[turn::Call]) -> V
 pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &str, work: Work, retry: bool) -> Value {
     let empty = |state: &str| {
         json!({"state": state, "session": null, "facts": [], "claims": null, "claims_state": "off", "reason": null,
-               "source": null, "cap": env.cap})
+               "source": null, "cap": env.cap, "message": null})
     };
+    let marked = Marked::read(&env.wrong, team, role, tip);
     if work.tip != tip {
         return empty("moved");
     }
@@ -317,7 +322,7 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
         facts.extend(work.shared.iter().map(|(with, files)| facts::shared_files(with, files)));
         let since = if why == "no_log" { hh_mm(work.born) } else { Value::Null };
         let mut v = empty("not_found");
-        v["facts"] = json!(shown(&facts, &[], &[]));
+        v["facts"] = json!(shown(&facts, &[], &[], &marked));
         v["missing"] = json!({"why": why, "since": since});
         v
     };
@@ -336,14 +341,15 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
     let diff = work.diff.as_deref();
     let facts =
         vec![facts::tests(&turn, &work.extra), facts::outside_edits(&edited, &turn, diff), facts::skip_markers(diff)];
+    let (message, said) = claims::closing_message(&turn).unzip();
     let sentences: Vec<String> =
-        claims::sentences(&claims::closing_message(&turn)).iter().map(|s| window::scrub_secrets(s)).collect();
+        claims::sentences(&said.unwrap_or_default()).iter().map(|s| window::scrub_secrets(s)).collect();
     let length = std::fs::metadata(&main.path).map_or(0, |m| m.len());
     // the source is part of the key: a failure under one source is not shown once the person picks another
     let source_id = serde_json::to_string(&env.source).unwrap_or_default();
     let key = format!("{team}|{role}|{tip}|{length}|{}|{source_id}", claims::prompt_hash());
     let calls = turn::raw(&turn.rows).calls;
-    let shown = shown(&facts, &turn.rows, &calls);
+    let shown = shown(&facts, &turn.rows, &calls, &marked);
     let rows = turn.rows.clone();
     let (claims_state, reason, claims) = if env.source == Source::None {
         (if env.not_now { "off" } else { "choose" }, None, None)
@@ -376,16 +382,18 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
                 let text = sentences.get(c.claim.sentence.wrapping_sub(1)).map_or("", String::as_str);
                 v["sentence_text"] = json!(plain(text));
                 cited(&mut v, &rows, &calls);
+                v["wrong"] = json!(marked.has(&v["claim"]["kind"], &v["mark"], &v["row"]));
                 v
             })
             .collect::<Vec<_>>()
     });
+    let message = message.map(|row| json!({"row": row, "at": hh_mm(row_time(&rows, row))}));
     // the session read is named when another main session could be the one the person means
     let session = (mains.len() > 1).then(|| json!({"started": hh_mm(main.started)}));
     let source = (env.source != Source::None).then(|| env.source.name());
     // `cap`: the plan's daily limit, for the copy that names it
     json!({"state": "ready", "session": session, "facts": shown, "claims": claims, "claims_state": claims_state,
-           "reason": reason, "source": source, "cap": env.cap})
+           "reason": reason, "source": source, "cap": env.cap, "message": message})
 }
 
 /// A sentence as plain words on one line: no list or heading marker before it, and no `**` or backticks around
@@ -420,7 +428,29 @@ pub(crate) fn not_now(settings: &Value, now: Timestamp) -> bool {
     settings["reviewer"]["not_now_until"].as_str().and_then(|t| t.parse::<Timestamp>().ok()).is_some_and(|t| t > now)
 }
 
+/// The Wrong log's lines about one version of an agent's work, oldest first.
+struct Marked(Vec<Map<String, Value>>);
+
+impl Marked {
+    fn read(file: &Path, team: &str, role: &str, tip: &str) -> Marked {
+        let mut lines = crate::adapters::rows(file);
+        lines.retain(|l| {
+            [("team", team), ("role", role), ("tip", tip)].iter().all(|(k, v)| l.get(*k) == Some(&json!(v)))
+        });
+        Marked(lines)
+    }
+
+    /// The last line about it says: marked wrong, or taken back.
+    fn has(&self, line: &Value, mark: &Value, row: &Value) -> bool {
+        let about = |l: &&Map<String, Value>| {
+            [("line", line), ("mark", mark), ("row", row)].iter().all(|(k, v)| l.get(*k) == Some(*v))
+        };
+        self.0.iter().rfind(about).is_some_and(|l| l.get("undone") != Some(&json!(true)))
+    }
+}
+
 /// `reviewer.wrong`: one line per line marked wrong, its kind, mark and row only; the same line again is not added.
+/// With `undo` the mark is taken back: the same line, with `undone`.
 pub(crate) fn wrong_at(file: &Path, p: &Value, staged: bool, now: Timestamp) -> Result<(), BrainError> {
     let name = |k: &str| p[k].as_str().filter(|s| !s.is_empty()).map(String::from);
     let (Some(team), Some(role), Some(tip)) = (name("team"), name("role"), name("tip")) else {
@@ -436,15 +466,16 @@ pub(crate) fn wrong_at(file: &Path, p: &Value, staged: bool, now: Timestamp) -> 
     {
         return Err(BrainError::new("That line of the note is not recognised."));
     }
-    let line = json!({"team": team, "role": role, "tip": tip, "line": p["line"], "mark": p["mark"], "row": row,
-                      "staged": staged});
+    let undo = p["undo"] == true;
     let _one = lock(&WRONG);
-    let same = |r: &Map<String, Value>| line.as_object().is_some_and(|l| l.iter().all(|(k, v)| r.get(k) == Some(v)));
-    if crate::adapters::rows(file).iter().any(same) {
+    if Marked::read(file, &team, &role, &tip).has(&p["line"], &p["mark"], row) != undo {
         return Ok(());
     }
-    let mut line = line;
-    line["at"] = json!(now.to_string());
+    let mut line = json!({"team": team, "role": role, "tip": tip, "line": p["line"], "mark": p["mark"], "row": row,
+                          "staged": staged, "at": now.to_string()});
+    if undo {
+        line["undone"] = json!(true);
+    }
     let max = crate::ladder::shadow::SHADOW_MAX_BYTES;
     if !crate::ladder::shadow::append_capped(file, &line.to_string(), max, true) {
         return Err(BrainError::new("Assieme could not save the Wrong mark. Try again."));
@@ -459,11 +490,17 @@ fn same_tip(asked: &str, now: &str) -> Result<(), BrainError> {
     if asked == now { Ok(()) } else { Err(BrainError::new(MOVED)) }
 }
 
-/// `reviewer.step`: the call at `row`, its time and the end of its output, scrubbed; `{}` when no call starts there.
-/// `source` is `turn::Session::source`.
+/// `reviewer.step`: the call at `row`, its time and the end of its output, scrubbed; for a row where the agent only
+/// says a text, that text whole; `{}` for any other. `source` is `turn::Session::source`.
 pub(crate) fn step(rows: &[Map<String, Value>], source: &str, row: usize) -> Value {
     let source = if source == "codex" { "codex" } else { "claude-code" };
-    let Some(c) = events::call_texts(rows, source).into_iter().find(|c| c.row == row) else { return json!({}) };
+    let Some(c) = events::call_texts(rows, source).into_iter().find(|c| c.row == row) else {
+        let text = turn::raw(rows).says.into_iter().rfind(|(r, t)| *r == row && !t.trim().is_empty());
+        return text.map_or(
+            json!({}),
+            |(_, t)| json!({"title": "message", "at": hh_mm(row_time(rows, row)), "output": window::scrub_secrets(&t)}),
+        );
+    };
     let output = window::scrub_secrets(&c.output);
     let tail: String = output.chars().skip(output.chars().count().saturating_sub(OUTPUT_TAIL)).collect();
     json!({"title": c.tool, "command": window::scrub_secrets(&c.command), "at": hh_mm(Some(c.at)), "output": tail})
@@ -495,6 +532,7 @@ fn live(reviews: &Arc<Review>, team: &str, role: &str, tip: &str, retry: bool) -
         now: Timestamp::now(),
         caps: crate::quiet::state_dir().join(CAPS_FILE),
         cache: crate::quiet::state_dir().join(NOTES_FILE),
+        wrong: crate::quiet::state_dir().join(WRONG_FILE),
         ask: Arc::new(move |system, user| admission::ask(&ask_source, system, user, claims::schema())),
         // the tip alone: `Review::get` would start a test run of its own
         tip_now: Arc::new(move || {

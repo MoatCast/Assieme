@@ -8,9 +8,9 @@ use serde_json::json;
 const SELF: [&str; 2] = ["assieme", "assieme_assieme"]; // Assieme's own team server: always on
 const SKILL_SHARED: &str =
     "Gemini CLI reads skill settings from the project folder, so every Gemini agent working there gets the same ones.";
-const SERVER_HOME: &str = "Cursor reads this server from your home folder, so every Cursor agent gets it.";
+const SERVER_HOME: &str = "Grok Build reads this server from your home folder, so every Grok Build agent gets it.";
 const SERVER_SHARED: &str =
-    "Cursor reads its servers from the project folder, so every Cursor agent working there gets the same ones.";
+    "Grok Build reads its servers from the project folder, so every Grok Build agent working there gets the same ones.";
 const OPENCODE_SERVER: &str = "OpenCode can't turn one server off for a single agent without being given that server's whole settings, so every OpenCode agent gets the same ones.";
 const CLAUDE_SKILL: &str = "Claude Code can turn skills off only all together, with “All skills”.";
 const ANTIGRAVITY: &str =

@@ -40,9 +40,9 @@ export const CONFIRM: Record<AgentKind, { body: string; guide: string; guideName
     guideName: "Google’s install guide",
   },
   cursor: {
-    body: "This downloads Cursor’s installer from cursor.com and runs it. Cursor’s agent needs a Cursor account.",
-    guide: "https://cursor.com/docs/cli/overview",
-    guideName: "Cursor’s install guide",
+    body: "This downloads Grok Build’s installer from cursor.com and runs it. Grok Build was called Cursor, and its agent needs a Cursor account.",
+    guide: "https://cursor.com/cli",
+    guideName: "Grok Build’s install guide",
   },
 };
 
@@ -80,7 +80,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
   machine?: string;
   /** The person already agreed to the install (Setup 2a): it begins at once and the sheet starts at "Installing". */
   confirmed?: boolean;
-  /** "Choose another coding agent", offered when an install failed or the plan lacks the agent. */
+  /** "Choose another coding agent", offered when an install or a sign-in stopped. */
   onChoose?: () => void;
 }) {
   const install = machine ? (a: AgentKind) => installAgentOn(a, machine) : installAgent;
@@ -316,13 +316,13 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
   );
 
   let cardName = name, right = "Installed", body: React.ReactNode, state: React.ReactNode = null, key: React.ReactNode = null, links: React.ReactNode = showDetails;
-  let foot: React.ReactNode = notNow;
+  let foot: React.ReactNode = <>{another}{notNow}</>;
   if (step === "tools") {
     cardName = "Apple’s developer tools";
     right = "Installing";
     body = "macOS shows its own window to install them. Choose Install there; it takes about 5 minutes and this sheet updates by itself. If you closed that window, open it again. Stop setup closes this sheet; the macOS window keeps installing.";
     links = null;
-    state = error ? <span className="say bad" role="status">{error}</span> : <span className="say"><Spinner label={null} />Waiting for macOS to finish</span>;
+    state = error ? <span className="say bad" role="status">{error}</span> : <CheckRow state="running">Waiting for macOS to finish</CheckRow>;
     key = <Key size="sm" onClick={() => void openTools()}>Open the macOS window again</Key>;
     foot = <TextAction onClick={onSkip}>Stop setup</TextAction>;
   } else if (step === "installing") {
@@ -346,7 +346,6 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
       : `The installer stopped before ${name} was installed. Try again.`;
     links = null;
     key = <Key kind="primary" disabled={busy} onClick={() => void begin("install")}>Try again</Key>;
-    foot = <>{another}{notNow}</>;
   } else if (o?.state === "cancelled") {
     body = `${name} is installed. Sign in before using it with the team.`;
     state = <span className="say bad">Sign-in was cancelled</span>;
@@ -361,7 +360,6 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
     links = <>{PLANS[agent] && <TextAction size="sm" onClick={() => openLink(PLANS[agent]!)}>See {PLAN_OF[agent]} plans</TextAction>}{showDetails}</>;
     state = <span className="say bad">{name} isn’t available on this plan</span>;
     key = <Key kind="primary" disabled={busy} onClick={() => void begin("signin")}>Sign in with another account</Key>;
-    foot = <>{another}{notNow}</>;
   } else if (o?.state === "failed") {
     body = o.detail || `The sign-in didn’t finish.`;
     state = <span className="say bad">Sign-in didn’t work</span>;
@@ -371,7 +369,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
     // On another machine the sign-in can't open a window here (bug 85).
     body = machine ? (url ? <>Open the link in your browser. If the page gives you a code, click Show details and paste it in the terminal. The link: {link}</> : `The sign-in runs on ${machine}. Its link shows here in a moment.`)
       : <>A browser window opens{url ? ` on ${new URL(url).host}` : ""}. Finish there; this updates by itself.{url && <> If no window opens, use this link: {link}</>}</>;
-    state = error ? <span className="say bad" role="status">{error}</span> : <span className="say"><Spinner label={null} />Waiting for you in the browser</span>;
+    state = error ? <span className="say bad" role="status">{error}</span> : <CheckRow state="running">Waiting for you in the browser</CheckRow>;
     key = <Key size="sm" disabled={busy} onClick={() => void begin("signin")}>Open the sign-in page again</Key>;
     foot = <TextAction data-escape onClick={stopped}>Cancel sign-in</TextAction>;
   }
@@ -403,7 +401,7 @@ const left = (s: number) => (s < 60 ? `about ${Math.max(1, Math.round(s))} s lef
 /** Who runs each installer, for "Assieme is running Anthropic’s installer from claude.ai." */
 const INSTALLER: Partial<Record<AgentKind, string>> = {
   claude: "Anthropic’s installer from claude.ai", codex: "OpenAI’s installer from chatgpt.com",
-  antigravity: "Google’s installer from antigravity.google", cursor: "Cursor’s installer from cursor.com",
+  antigravity: "Google’s installer from antigravity.google", cursor: "Grok Build’s installer from cursor.com",
   gemini: "npm, which installs Google’s Gemini CLI", opencode: "npm, which installs OpenCode",
 };
 const HOST: Partial<Record<AgentKind, string>> = { claude: "claude.ai", codex: "chatgpt.com", antigravity: "antigravity.google", cursor: "cursor.com" };

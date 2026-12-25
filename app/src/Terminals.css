@@ -1,6 +1,6 @@
 /* All terminals, from Paper "Main window: all terminals": tiles edge to edge, thin borders between them. */
 .terminals { display: flex; flex-direction: column; box-sizing: border-box; min-height: 0; min-width: 0; flex: 1; }
-.terminals.empty { align-items: center; justify-content: center; gap: var(--spacing-3); padding: var(--spacing-3_5); color: var(--color-text-soft);
+.terminals.empty { align-items: center; justify-content: center; gap: var(--spacing-3); padding: var(--spacing-3); color: var(--color-text-soft);
   font-size: var(--text-sm); }
 .terminals .mono { font-family: var(--font-code); }
 /* At most --tile-columns side by side, and never under 220 px: a narrow window gets fewer columns. */
@@ -8,25 +8,26 @@
 .terminals .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(220px, calc((100% - (var(--tile-columns, 3) - 1) * var(--spacing-0_5)) / var(--tile-columns, 3))), 1fr)); grid-auto-rows: minmax(240px, 1fr); gap: var(--spacing-0_5);
   flex: 1; min-height: 0; overflow-y: auto; }
 /* The dividers are the tiles' own outlines, so an empty place in the last row stays the panel's colour. */
-.terminals .pane { outline: var(--spacing-0_5) solid var(--color-border); display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--color-terminal); overflow: clip; }
-.terminals .pane.needs { box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
-.terminals .pane-head { display: flex; align-items: center; gap: var(--spacing-1_5); padding: var(--spacing-2_5) var(--spacing-3_5); cursor: pointer;
+.terminals .pane { position: relative; outline: var(--spacing-0_5) solid var(--color-border); display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--color-terminal); overflow: clip; }
+/* Over the tile, as the terminal's screen would cover an inset shadow; the screen's own layers stay under it. */
+.terminals .pane.needs::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 1px var(--color-needs-you-border); pointer-events: none; }
+.terminals .pane-head { display: flex; align-items: center; gap: var(--spacing-1_5); padding: var(--spacing-2_5) var(--spacing-3); cursor: pointer;
   font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-xs); }
 :where(.terminals) button { font: inherit; }
-.terminals .pane-name { padding: 0; border: 0; background: none; cursor: pointer; font: 500 var(--text-sm)/var(--leading-body) var(--font-code); color: var(--color-text); }
+.terminals .pane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: 0; background: none; cursor: pointer; font: 500 var(--text-sm)/var(--leading-body) var(--font-code); color: var(--color-text); }
 .terminals .pane-head .dot { width: 8px; height: 8px; flex-shrink: 0; background: var(--color-needs-you); }
 .terminals .pane-state { flex: 1; min-width: 0; margin-left: var(--spacing-1_5); color: var(--color-text-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .terminals .pane-time { color: var(--color-text-mute); white-space: nowrap; }
 .terminals .pane.needs .pane-state, .terminals .pane.needs .pane-time { color: var(--color-needs-you-text); }
 .terminals .pane.assieme .pane-time { color: var(--color-assieme); }
-.terminals .pane-screen { flex: 1; min-height: 0; overflow: hidden; display: flex; background: var(--color-terminal); }
+.terminals .pane-screen { isolation: isolate; flex: 1; min-height: 0; overflow: hidden; display: flex; background: var(--color-terminal); }
 .terminals .pane-screen .terminal { flex: 1; min-width: 0; gap: 0; }
-.terminals .pane-screen .terminal-bar { padding: var(--spacing-1) var(--spacing-3_5); min-height: 20px; }
+.terminals .pane-screen .terminal-bar { padding: var(--spacing-1) var(--spacing-3); min-height: 20px; }
 .terminals .pane-screen .terminal-screen { border-radius: 0; }
 /* A tile selects its agent (Paper has no "Type here" on it); the bar stays only for a note such as "Reconnecting…". */
 .terminals .pane-screen .terminal-bar button { display: none; }
 .terminals .pane-screen .terminal-bar:not(:has(.terminal-note)) { display: none; }
-.terminals .foot { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--spacing-2); row-gap: var(--spacing-1_5); padding: var(--spacing-2_5) var(--spacing-3_5) var(--spacing-3);
+.terminals .foot { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--spacing-2); row-gap: var(--spacing-1_5); padding: var(--spacing-2_5) var(--spacing-3) var(--spacing-3);
   font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-soft); }
 /* Paper: answers and "Write a reply" share one row and wrap only when they do not fit; a long answer wraps inside its key. */
 .terminals .foot .ui-key-answer { max-width: 100%; height: auto; white-space: normal; padding: var(--spacing-1_5) var(--spacing-3) var(--spacing-1); border-radius: var(--radius-sm); text-align: left; }
@@ -35,5 +36,5 @@
 .terminals .assieme-foot { color: var(--color-assieme); gap: var(--spacing-1_5); }
 .terminals .assieme-foot .checking { display: inline-flex; align-items: center; gap: var(--spacing-1); font-weight: 600; }
 .terminals .assieme-foot .ui-text-action { font-size: var(--text-xs); padding: 0; min-height: 0; }
-.terminals .offline { align-self: flex-start; color: var(--color-needs-you-text); font-size: var(--text-sm); padding: var(--spacing-2) var(--spacing-3_5); }
+.terminals .offline { align-self: flex-start; color: var(--color-needs-you-text); font-size: var(--text-sm); padding: var(--spacing-2) var(--spacing-3); }
 .terminals .waiting { width: 640px; max-width: 100%; margin-top: 0; }

@@ -1,70 +1,7 @@
 // Changed by Assieme: renamed and adapted from herdr-core v0.1.21; see NOTICE.
-//! `asm run …`: flags after a template's task, and what a run that waited prints.
+//! `asm run …`: what a run that waited prints.
 
 use super::*;
-
-/// A template's task is plain text, so `--name x` after it is asm's, not part
-/// of the task. A program's arguments stay its own.
-/// Flags given before the program stay; flags after the task are added.
-/// Also says whether those flags asked for --json.
-pub(super) fn flags_after_task(paths: &Paths, p: RunParams) -> Result<(RunParams, bool), RpcError> {
-    let Some((q, json)) = trailing_flags(paths, &p.argv)? else { return Ok((p, false)) };
-    let merged = RunParams {
-        argv: q.argv,
-        name: q.name.or(p.name),
-        cwd: q.cwd.or(p.cwd),
-        on: q.on.or(p.on),
-        labels: [p.labels, q.labels].concat(),
-        parent: q.parent.or(p.parent),
-        no_parent: p.no_parent || q.no_parent,
-        no_notify: p.no_notify || q.no_notify,
-        outlive_parent: p.outlive_parent || q.outlive_parent,
-        rm: p.rm || q.rm,
-        keep: p.keep || q.keep,
-        bg: p.bg || q.bg,
-        timeout: q.timeout.or(p.timeout),
-        ..p
-    };
-    if merged.parent.is_some() && merged.no_parent {
-        return Err(RpcError::new("usage", "--parent and --no-parent together", "see `asm run --help`"));
-    }
-    Ok((merged, json))
-}
-
-/// The task with asm's flags moved out of it, parsed on their own (behind a
-/// `--`, so a flag missing its value can't take the template's name).
-fn trailing_flags(paths: &Paths, argv: &[String]) -> Result<Option<(RunParams, bool)>, RpcError> {
-    use clap::CommandFactory;
-    if argv.len() < 2 || !matches!(crate::templates::load(paths, &argv[0]), Ok(Some(_))) {
-        return Ok(None);
-    }
-    let cli = Cli::command();
-    let Some(run) = cli.find_subcommand("run") else { return Ok(None) };
-    let (mut flags, mut task) = (Vec::new(), Vec::new());
-    let mut rest = argv[1..].iter();
-    while let Some(a) = rest.next() {
-        let long = a.strip_prefix("--").map(|l| l.split('=').next().unwrap_or(l));
-        match long.and_then(|l| run.get_arguments().chain(cli.get_arguments()).find(|arg| arg.get_long() == Some(l))) {
-            Some(arg) => {
-                flags.push(a.clone());
-                if arg.get_action().takes_values() && !a.contains('=') {
-                    flags.extend(rest.next().cloned());
-                }
-            }
-            None => task.push(a.clone()),
-        }
-    }
-    if flags.is_empty() {
-        return Ok(None);
-    }
-    let args =
-        ["asm".to_string(), "run".into()].into_iter().chain(flags).chain(["--".into(), argv[0].clone()]).chain(task);
-    match Cli::try_parse_from(args) {
-        Ok(Cli { cmd: Some(Cmd::Run(q)), json, .. }) => Ok(Some((q, json))),
-        Ok(_) => Ok(None),
-        Err(e) => Err(RpcError::new("usage", usage_message(&e), "see `asm run --help`")),
-    }
-}
 
 /// A run that waited: its output as text (like read), a last line when there
 /// is more to say, and the program's exit code as asm's (124: still running).
@@ -93,9 +30,6 @@ pub(super) fn ran(r: &Value) -> Result<Option<Out>, RpcError> {
         _ => (Some(format!("{t} is {status}: asm send {t} <text>")), 0),
     };
     let mut text = r["output"].as_str().unwrap_or_default().trim_end().to_string();
-    if let Some(first) = r.get("first_message").filter(|f| f["sent"] != true) {
-        text.push_str(&format!("\n[asm] first message NOT sent: {}", first["reason"].as_str().unwrap_or("?")));
-    }
     if let Some(note) = note {
         text.push_str(&format!("\n[asm] {note}"));
     }

@@ -52,9 +52,9 @@ function YourAssistants({ onValues }: { onValues: (v: Values) => void }) {
   const [guide, setGuide] = useState(false);
   const apps = got?.apps ?? [];
   const sub = outdated ? "The background service is out of date, so it can’t add Assieme to your assistants yet. Your agents keep running while it updates."
-    : "Assieme in the apps you already use: they see your teams, design new ones and run them. Steering needs no approval. Spending, merging and permanent changes ask you first.";
+    : "Assieme in the apps you already use: they see your teams, design new ones and run them. Steering needs no approval. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.";
   return (
-    <div className="assistants">
+    <div className="assistants" id="set-apps" tabIndex={-1} role="group" aria-label="Use Assieme from other apps">
       <Row title="Use Assieme from other apps" sub={sub}>
         {outdated && <Key kind="primary" size="sm" disabled={busy} onClick={update}>Update it</Key>}
       </Row>
@@ -151,7 +151,7 @@ function ReadyCheckRow() {
       </Row>
       {rows && (
         <div className="ready-rows">
-          {rows.map((r) => <CheckRow key={r.id} state={r.state === "ok" ? "done" : r.state === "bad" ? "failed" : "warn"} detail={r.detail || undefined}>{r.text}</CheckRow>)}
+          {rows.map((r) => <CheckRow key={r.id} state={r.state === "ok" ? "done" : r.state === "bad" ? "failed" : r.id === "projects" ? "pending" : "warn"} detail={r.detail || undefined}>{r.text}</CheckRow>)}
         </div>
       )}
       {error && <p className="set-error">{error}</p>}
@@ -197,7 +197,7 @@ function Version() {
       <Row title={`Assieme ${u.current}`} sub={sub}>
         {u.state === "ready" && <Key size="sm" onClick={() => run(updateRestart)}>Restart to update</Key>}
         <TextAction size="sm" onClick={openWhatsNew}>What’s new</TextAction>
-        <Key size="sm" disabled={checking} onClick={() => run(updateCheck)}>Check for updates</Key>
+        {u.state !== "ready" && <Key size="sm" disabled={checking || u.state === "downloading"} onClick={() => run(updateCheck)}>Check for updates</Key>}
       </Row>
       {error && <p className="set-error">{error}</p>}
     </>

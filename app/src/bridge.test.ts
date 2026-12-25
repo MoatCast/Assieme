@@ -78,6 +78,12 @@ test("readTerminal names the session", async () => {
   expect(invoke).toHaveBeenCalledWith("terminal_read", { session: "default", address: "t1" });
 });
 
+test("the last screen of an agent started outside Assieme is read from its log", async () => {
+  invoke.mockResolvedValue({ text: "> Add a search" });
+  expect(await bridge.readTerminal("default", "log:app")).toEqual({ text: "> Add a search" });
+  expect(invoke).toHaveBeenCalledWith("brain_call", { method: "agent.log_screen", params: { address: "log:app" } });
+});
+
 test("suggestTeam waits up to 3 minutes; other calls keep the default", async () => {
   invoke.mockResolvedValue({ roles: [], why: "" });
   const a = { project: "/p", size: "feature", review: "every", budget: "lean" };
@@ -136,13 +142,13 @@ test("setup calls use the brain's method names and arguments", async () => {
 });
 
 test("the new brain calls use the brain's method names", async () => {
-  const { activityList, activityUndo, agentDetail, listTeams, quietPairs, quietSet, setGroups, setSetting, stopTeam, teamMap, getSettings } = bridge;
+  const { activityList, agentDetail, listTeams, quietPairs, quietSet, setGroups, setSetting, stopTeam, teamMap, getSettings } = bridge;
   invoke.mockResolvedValue({});
   const calls: [() => unknown, string, object][] = [
     [() => agentDetail("t", "r"), "agent.detail", { team: "t", role: "r" }],
     [() => stopTeam("t"), "team.stop", { team: "t" }],
     [() => listTeams(), "teams.list", {}], [() => activityList("t", "you"), "activity.list", { team: "t", filter: "you" }],
-    [() => activityUndo("i"), "activity.undo", { id: "i" }], [() => getSettings(), "settings.get", {}],
+    [() => getSettings(), "settings.get", {}],
     [() => setSetting("k", 1), "settings.set", { key: "k", value: 1 }], [() => quietPairs("t"), "quiet.pairs", { team: "t" }],
     [() => quietSet({ from_cwd: "a", to_cwd: "b", label: "l", on: true }), "quiet.set", { from_cwd: "a", to_cwd: "b", label: "l", on: true }],
     [() => setGroups({ a: "b" }), "groups.set", { groups: { a: "b" } }],
@@ -161,6 +167,21 @@ test("one call reaches the brain, and a task with notes waits longer for it", as
   expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "board.add", params: { team: "t", title: "Fix it", role: null } });
   await bridge.boardAdd("t", "Fix it", "b", "see x.py");
   expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "board.add", params: { team: "t", title: "Fix it", role: "b", note: "see x.py" }, timeoutS: 40 });
+  await bridge.boardAdd("t", "Fix: it", "b", "see x.py", 3);
+  expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "board.add", params: { team: "t", title: "Fix: it", role: "b", note: "see x.py", finding: 3 }, timeoutS: 40 });
+});
+
+test("the findings calls use the brain's method names", async () => {
+  invoke.mockResolvedValue({});
+  const calls: [() => unknown, string, object, number?][] = [
+    [() => bridge.findingsList("t"), "findings.list", { team: "t" }, 60], // reads the agents' copies from git, as the Board does
+    [() => bridge.findingIgnore("t", 2, true), "findings.ignore", { team: "t", id: 2, on: true }],
+    [() => bridge.findingStep("t", 2, 0), "findings.step", { team: "t", id: 2, check: 0 }],
+  ];
+  for (const [call, method, params, timeoutS] of calls) {
+    await call();
+    expect(invoke).toHaveBeenLastCalledWith("brain_call", { method, params, ...(timeoutS ? { timeoutS } : {}) });
+  }
 });
 
 test("an action the background service lacks is recognised, as the plain text the bridge rejects with or as an Error", () => {
@@ -193,26 +214,25 @@ test("isNotAvailableYet also knows an older service's answer, and nothing else",
   expect(bridge.isNotAvailableYet(new Error("Couldn't reach the agent."))).toBe(false);
 });
 
-test("a call added by the 21 Dec plan throws NotAvailableYet while the service or the app lacks it", async () => {
-  invoke.mockRejectedValue("Command release_notes not found");
-  const e = await bridge.releaseNotes().catch((x: unknown) => x);
-  expect(e).toBeInstanceOf(bridge.NotAvailableYet);
-  expect(e).toMatchObject({ method: "release_notes" });
-  expect(bridge.isNotAvailableYet(new bridge.NotAvailableYet("x"))).toBe(true);
-  invoke.mockRejectedValue("The project folder isn't there.");
-  await expect(bridge.teamSetProject("t", "/p")).rejects.toBe("The project folder isn't there.");
-});
-
 test("the 21 Dec contract uses the brain's method names", async () => {
   invoke.mockResolvedValue({});
   const calls: [() => unknown, string, object, number?][] = [
     [() => bridge.stopTeam("t", true), "team.stop", { team: "t", force: true }],
     [() => bridge.activityList("t", "agent", "b"), "activity.list", { team: "t", filter: "agent", agent: "b" }],
     [() => bridge.briefAnswer("t", "d1", "Main"), "brief.answer", { team: "t", id: "d1", answer: "Main" }],
-    [() => bridge.teamBringIn("notes", true), "team.bring_in", { team: "notes", stop_old: true }, 180],
+    [() => bridge.teamBringIn("notes"), "team.bring_in", { team: "notes", stop_old: true }, 180],
     [() => bridge.reviewFolderEdits("t", "r"), "review.folder_edits", { team: "t", role: "r" }],
     [() => bridge.remoteTrustHost("box", "SHA256:x"), "remote.trust_host", { target: "box", fingerprint: "SHA256:x" }, 30],
     [() => bridge.installProgress("a1"), "setup.install_progress", { address: "a1" }],
+    [() => bridge.agentBringIn("t5"), "agent.bring_in", { name: "t5", stop_old: true }, 180],
+    [() => bridge.logsClear(), "logs.clear", {}],
+    [() => bridge.scheduleSeen(), "schedule.seen", {}],
+    [() => bridge.reviewerPair("192.0.2.1:1234", "k"), "reviewer.pair", { address: "192.0.2.1:1234", key: "k" }, 30],
+    [() => bridge.reviewerPair("192.0.2.1:1234", "k", "qwen"), "reviewer.pair", { address: "192.0.2.1:1234", key: "k", model: "qwen" }, 30],
+    [() => bridge.reviewerWrong("t", "r", "abc", "tests_pass", "matches", 80), "reviewer.wrong",
+      { team: "t", role: "r", tip: "abc", line: "tests_pass", mark: "matches", row: 80 }],
+    [() => bridge.reviewerWrong("t", "r", "abc", "tests_pass", "matches", 80, true), "reviewer.wrong",
+      { team: "t", role: "r", tip: "abc", line: "tests_pass", mark: "matches", row: 80, undo: true }],
   ];
   for (const [call, method, params, timeoutS] of calls) {
     await call();
@@ -255,6 +275,8 @@ test("the setup and settings calls use the brain's method names", async () => {
     params: { team: "t", role: { ...role, tools_off: ["x"], tools_new: false }, task: "Fix it" }, timeoutS: 120 });
   await bridge.diagnostics();
   expect(invoke).toHaveBeenLastCalledWith("diagnostics");
+  await bridge.loginItemsOpen();
+  expect(invoke).toHaveBeenLastCalledWith("login_items_open");
 });
 
 test("a drop is reported in the page's own points, zoomed or not, and only once it lands", async () => {
@@ -280,6 +302,35 @@ test("menu commands reach one window", async () => {
   expect(any).not.toHaveBeenCalled();
 });
 
+test("Settings opens at Scheduled runs only when asked", async () => {
+  const run = vi.fn();
+  await bridge.onOpenSettings(run);
+  const press = (own.mock.calls[own.mock.calls.length - 1] as unknown as [string, (e: { payload: unknown }) => void])[1];
+  press({ payload: "schedules" });
+  expect(run).toHaveBeenLastCalledWith("schedules");
+  for (const payload of [null, "general"]) {
+    press({ payload });
+    expect(run).toHaveBeenLastCalledWith(undefined);
+  }
+});
+
+test("a role change sends only what changed", async () => {
+  invoke.mockResolvedValue({ ok: true, id: "c1", when: "now", new_conversation: false });
+  await bridge.agentSetRole("shop", "planner", { level: "safe" });
+  expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "agent.set_role", params: { team: "shop", role: "planner", level: "safe" } });
+});
+
+test("a team comes back whole, or one agent of it", async () => {
+  invoke.mockResolvedValue({ team: "shop" });
+  const sent = () => JSON.parse(JSON.stringify(invoke.mock.calls[invoke.mock.calls.length - 1][1])).params;
+  await bridge.teamBringBack("shop");
+  expect(sent()).toEqual({ team: "shop" });
+  await bridge.teamBringBack("shop", "planner");
+  expect(sent()).toEqual({ team: "shop", role: "planner" });
+  await bridge.teamSwitchBack("shop", "builder-1");
+  expect(invoke).toHaveBeenLastCalledWith("brain_call", { method: "team.switch_back", params: { team: "shop", role: "builder-1" }, timeoutS: 120 });
+});
+
 test("a terminal is taken only when asked, and its window hears where it shows", async () => {
   invoke.mockResolvedValue(7);
   await bridge.openTerminal("t3", 100, 30, false, () => {}, () => {});
@@ -298,4 +349,34 @@ test("a terminal is taken only when asked, and its window hears where it shows",
   run({ payload: { address: "t3", by: null } });
   run({ payload: { address: "t4", by: "agent-1" } });
   expect(heard).toEqual(["here", "elsewhere", "free"]);
+});
+
+test("saving a folder names the files left out, or leaves all of them out", async () => {
+  invoke.mockResolvedValue({ ok: true });
+  const sent = () => invoke.mock.lastCall![1];
+  await bridge.folderSave("/p");
+  expect(sent()).toMatchObject({ method: "setup.folder_save", params: { project: "/p" } });
+  await bridge.folderSave("/p", { without: ["a.py"] });
+  expect(sent().params).toEqual({ project: "/p", without: ["a.py"] });
+  await bridge.folderSave("/p", { leaveOut: true });
+  expect(sent().params).toEqual({ project: "/p", leave_out: true });
+});
+
+test("the calls that commit, merge and undo wait as long as the service may take", async () => {
+  invoke.mockResolvedValue({});
+  const calls: [() => unknown, string, object, number | undefined][] = [
+    [() => bridge.reviewMerge("t", "r", "abc", false), "review.merge", { team: "t", role: "r", tip: "abc", force: false }, 5530],
+    [() => bridge.reviewMerge("t", "r", "abc", true, ["a.py"]), "review.merge", { team: "t", role: "r", tip: "abc", force: true, commit_edits: ["a.py"] }, 5530],
+    [() => bridge.reviewMergeStep("t", "r"), "review.merge_step", { team: "t", role: "r" }, undefined],
+    [() => bridge.reviewMergeStop("t", "r"), "review.merge_stop", { team: "t", role: "r" }, 30],
+    [() => bridge.reviewResolve("t", "r"), "review.ask", { team: "t", role: "r", conflicts: true }, 90],
+    [() => bridge.reviewResolve("t", "r", true), "review.ask", { team: "t", role: "r", conflicts: true, mine: true }, 90],
+    [() => bridge.reviewCommitUnsaved("t", "r", "abc"), "review.commit_unsaved", { team: "t", role: "r", tip: "abc" }, 60],
+    [() => bridge.reviewShowLine("t", "a.py", 41), "review.show_line", { team: "t", path: "a.py", line: 41 }, undefined],
+    [() => bridge.activityUndo("i"), "activity.undo", { id: "i" }, 60],
+  ];
+  for (const [call, method, params, timeoutS] of calls) {
+    await call();
+    expect(invoke).toHaveBeenLastCalledWith("brain_call", { method, params, ...(timeoutS ? { timeoutS } : {}) });
+  }
 });

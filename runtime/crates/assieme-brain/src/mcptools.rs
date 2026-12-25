@@ -3,10 +3,11 @@
 use crate::ladder::window::{scrub_secrets, scrubbed};
 use crate::prelude::*;
 use crate::server::{Method, on_all};
-use crate::team::{BRIEFED, ROLE, TEAM};
+use crate::team::{ROLE, TEAM};
 use crate::util::text;
 use crate::{
-    brief, bringover, budget, codexhooks, fixes, herdr, live, musicians, newteam, preset, quiet, reports, settings,
+    brief, bringover, budget, codexhooks, findings, fixes, herdr, live, musicians, newteam, preset, quiet, reports,
+    settings,
 };
 use serde_json::json;
 
@@ -199,13 +200,22 @@ impl Tools {
             let names = if names.is_empty() { "none".into() } else { names.join(", ") };
             return fail(format!("No running agent named {to}. Your teammates: {names}."));
         };
-        // its brief waits for a person's text: this waits behind it
-        let brief_waits = crate::team::brief_waits(&self.rt, target["address"].as_str().unwrap_or(""));
-        if label(target, BRIEFED) != "1" && !brief_waits {
-            return fail(format!("{to} is still starting. Send this when it has started.")); // a message to a booting agent is dropped
-        }
         let (target_address, held) =
             (target["address"].as_str().unwrap_or(""), |detail: String| json!({"sent": "held", "detail": detail}));
+        let from = quiet::Sender { name: &me, caller: Some(address) };
+        match crate::team::brief_to_come(&self.rt, target) {
+            Some(true) => {
+                reports::noted(&name, to);
+                quiet::hold_for_brief(&self.rt, target_address, text, &from, &[])?;
+                return Ok(held(quiet::held_line(to)));
+            }
+            Some(false) => {}
+            None => {
+                return fail(format!(
+                    "{to} never got its brief, so it can't take messages. Only the person can restart it: call report."
+                ));
+            }
+        }
         let not_held = |e: std::io::Error| BrainError::new(format!("Not held: {e}"));
         if budget::hold(&name, to, &me, text).map_err(not_held)? {
             return Ok(held(format!(
@@ -218,28 +228,20 @@ impl Tools {
             )));
         }
         let (from_cwd, to_cwd) = (info["cwd"].as_str().unwrap_or(""), target["cwd"].as_str().unwrap_or(""));
-        if !brief_waits
-            && !from_cwd.is_empty()
+        if !from_cwd.is_empty()
             && !to_cwd.is_empty()
             && quiet::is_quiet(from_cwd, to_cwd)
             && !quiet::urgent(text)
             && quiet::deliverer_alive(None)
         {
             let (session, sock) = (&self.rt.session, &self.rt.sock);
-            quiet::hold_note(
-                target_address,
-                to_cwd,
-                text,
-                Some(session),
-                Some(sock),
-                None,
-                &me,
-                &quiet::real(from_cwd),
-            );
-            return Ok(held(format!("{to} gets this with its next turn. It was not woken.")));
+            let from_cwd = quiet::real(from_cwd);
+            let kept = quiet::hold_note(target_address, to_cwd, text, Some(session), Some(sock), None, &me, &from_cwd);
+            if kept.is_ok() {
+                return Ok(held(format!("{to} gets this with its next turn. It was not woken.")));
+            }
         }
         reports::noted(&name, to);
-        let from = quiet::Sender { name: &me, caller: Some(address) };
         Ok(match quiet::send_or_hold(&self.rt, target_address, text, &from)? {
             quiet::Went::Now(_) => json!({"sent": "now", "detail": format!("Sent to {to}.")}),
             quiet::Went::Held(_) => held(quiet::held_line(to)),
@@ -289,6 +291,27 @@ impl Tools {
         let (name, me, _) = self.me(address)?;
         brief::add(&name, &me, question, answer, &[], "agent", None)?;
         Ok(json!({"ok": true, "detail": "Saved in the team brief."}))
+    }
+
+    fn finding_report(&self, address: &str, p: &Value) -> R {
+        let (name, me, info) = self.me(address)?;
+        // a teammate that stopped has a copy too; an earlier run can be another project's
+        let rows = self.rt.list(&BTreeMap::from([(TEAM.to_string(), name.clone())]), true).unwrap_or_default();
+        let rows = crate::panes::current_run(&rows);
+        let copies: Vec<&str> = std::iter::once(&info).chain(&rows).filter_map(|r| r["cwd"].as_str()).collect();
+        let f = findings::report(&name, &me, &copies, p, None)?;
+        Ok(json!({"ok": true, "finding": f["id"], "file": f["file"], "line": f["line"]}))
+    }
+
+    fn findings(&self, address: &str) -> R {
+        let (name, me, _) = self.me(address)?;
+        Ok(json!({"team": name, "you": me, "findings": findings::listed(&name)}))
+    }
+
+    fn finding_check(&self, address: &str, p: &Value) -> R {
+        let (name, me, _) = self.me(address)?;
+        findings::check(&name, &me, p, None)?;
+        Ok(json!({"ok": true, "detail": "Recorded."}))
     }
 
     // --- reading -----------------------------------------------------------------------------------------
@@ -382,21 +405,22 @@ impl Tools {
 
     // --- acting (the MCP process has already got the person's yes, or the setting says Automatic) --------
 
-    /// A message from the person's assistant. It waits, and says so, for an agent paused at a daily limit or after a
-    /// fix, or while the person's own text is in its prompt.
+    /// A message from the person's assistant. It waits, and says so, for an agent that is still starting or is paused at
+    /// a daily limit or after a fix, or while the person's own text is in its prompt.
     fn send(&self, team: &str, role: &str, text: &str) -> R {
         let p = self.reach(team, role)?;
         let address = p["address"].as_str().unwrap_or("");
         let row = self.live(team).into_iter().find(|r| label(r, ROLE) == role).unwrap_or_default();
-        if label(&row, BRIEFED) != "1" && !crate::team::brief_waits(&self.rt, address) {
-            return fail(match crate::team::pending_brief(&self.rt, address) {
-                Some(_) => format!("{role} is still starting. Send this when it has started."),
-                None => format!("{role} never got its brief. Restart it first (agent.restart)."), // it would be lost
-            });
-        }
+        let Some(brief_first) = crate::team::brief_to_come(&self.rt, &row) else {
+            return fail(format!("{role} never got its brief. Restart it first (agent.restart).")); // it would be lost
+        };
         let not_held = |e: std::io::Error| BrainError::new(format!("Not held: {e}"));
         let sender = "your assistant";
-        let held = if budget::hold(team, role, sender, text).map_err(not_held)? {
+        let from = quiet::Sender { name: sender, caller: None };
+        let held = if brief_first {
+            quiet::hold_for_brief(&self.rt, address, text, &from, &[])?;
+            Some(quiet::held_line(role))
+        } else if budget::hold(team, role, sender, text).map_err(not_held)? {
             Some(format!("{role} is paused at a daily spend limit. It gets this when the person lets it carry on."))
         } else if fixes::hold(team, role, sender, text).map_err(not_held)? {
             Some(format!("{role} is paused until the person resumes it. It gets this message when it carries on."))
@@ -407,7 +431,6 @@ impl Tools {
             Some(h) => Some(h),
             None => {
                 crate::steer::check(team, role, address, &self.rt)?;
-                let from = quiet::Sender { name: sender, caller: None };
                 match quiet::send_or_hold(&self.rt, address, text, &from)? {
                     quiet::Went::Now(_) => None,
                     quiet::Went::Held(_) => Some(quiet::held_line(role)),
@@ -730,7 +753,7 @@ impl Tools {
             return fail(format!("No running agent named {role} in {team}."));
         };
         let address = row["address"].as_str().unwrap_or("");
-        self.rt.kill(address)?;
+        self.rt.stop(address)?;
         let why = "You approved this from your assistant. Its branch and files stay.";
         live::record(live::Record {
             action: "stop_agent",
@@ -888,7 +911,7 @@ impl Tools {
     }
 
     pub fn handlers(this: Arc<Tools>) -> Handlers {
-        let table: [(&'static str, Method<Tools>); 26] = [
+        let table: [(&'static str, Method<Tools>); 29] = [
             ("mcp.teammates", |t, p| t.teammates(text(p, "address"))),
             ("mcp.message", |t, p| t.message(text(p, "address"), text(p, "to"), text(p, "text"))),
             ("mcp.report", |t, p| t.report(text(p, "address"), text(p, "state"), text(p, "note"))),
@@ -928,6 +951,9 @@ impl Tools {
             ("mcp.record_decision", |t, p| {
                 t.record_decision(text(p, "address"), text(p, "question"), text(p, "answer"))
             }),
+            ("mcp.finding_report", |t, p| t.finding_report(text(p, "address"), p)),
+            ("mcp.findings", |t, p| t.findings(text(p, "address"))),
+            ("mcp.finding_check", |t, p| t.finding_check(text(p, "address"), p)),
             ("brief.get", |_, p| Ok(brief::load(text(p, "team")))),
             ("brief.save", |_, p| brief::save(text(p, "team"), p["goal"].as_str(), p["rules"].as_str())),
         ];
@@ -1266,6 +1292,41 @@ pub(crate) mod tests {
         assert!(untouched(&core));
     }
 
+    /// Text typed into Claude Code's own last choice takes the place of "Type something else" (screens recorded 23 Dec):
+    /// the menu is still the question's, the text is no choice, and a digit pressed with the pointer there is typed.
+    #[test]
+    fn a_question_with_a_half_typed_answer_is_still_a_question() {
+        let _env = lock(&ENV);
+        let mut log = question_tool();
+        log[1]["message"]["content"][0]["input"]["questions"] = json!([{"question": "Add subtract too?", "options": [
+            {"label": "Yes, add it", "description": "Add subtract as well."}, {"label": "No, leave it out"}]}]);
+        let screen = format!(
+            "{}\n  Ask · Subtract\n\n  Add subtract too?\n    1. Yes, add it\n       Add subtract as well.\n    2. No, leave it out\n  \
+             ❯ 3. only if it has a test of\n       its own\n\n  ↑/↓ to navigate · enter to submit · esc to cancel",
+            "─".repeat(62)
+        );
+        let up = screen.replace("❯ 3.", "  3.").replace("  2. No", "❯ 2. No");
+        for (screen, keys) in [(&screen, json!(["up", "1"])), (&up, json!(["1"]))] {
+            let (tools, core, _tmp) = crew(row("blocked"), screen, &log);
+            let q = tools.question("crew", "b").unwrap();
+            assert_eq!(q["permission"], false, "{q}");
+            assert!(!q.to_string().contains("\"only if"), "typed text is no choice: {q}");
+            let got = tools.answer("crew", "b", "Yes, add it", q["question"].as_str(), false).unwrap();
+            assert_eq!(got["ok"], true, "{got}");
+            assert_eq!(core.calls("terminal.keys")[0]["keys"], keys);
+        }
+        // another menu, up while the log has the question open: still a permission request
+        let other = " Bash(rm -rf build)\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel";
+        for choices in [
+            json!([{"label": "Yes, add it"}, {"label": "No, leave it out"}]),
+            json!([{"label": "Yes"}, {"label": "No"}]),
+        ] {
+            log[1]["message"]["content"][0]["input"]["questions"][0]["options"] = choices;
+            let (tools, _core, _tmp) = crew(row("blocked"), other, &log);
+            assert_eq!(tools.question("crew", "b").unwrap()["permission"], true);
+        }
+    }
+
     /// 22 Dec: Activity quotes the person's answer and the task's title, never a permission choice or a question.
     #[test]
     fn activity_quotes_an_answer_and_a_finished_task() {
@@ -1300,6 +1361,66 @@ pub(crate) mod tests {
         assert_eq!(crate::tasks::finishing("crew", "a", Some(later)), None, "two cards: neither is named");
     }
 
+    /// The caller's name and the copies come from its terminal and its team's, never from the call.
+    #[test]
+    fn findings_go_through_the_tools() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = asking();
+        let handlers = Tools::handlers(Arc::new(tools));
+        let call = |name: &str, p: Value| {
+            let (_, f) = handlers.iter().find(|(n, _)| *n == name).unwrap();
+            f(p, &crate::server::Call { by: crate::server::By::You })
+        };
+        let p = json!({"address": "t3", "by": "x", "title": "No title", "priority": "low", "file": "README", "line": 1, "explanation": "Why."});
+        assert_eq!(call("mcp.finding_report", p).unwrap()["finding"], 1);
+        let checked = json!({"address": "t3", "finding": 1, "result": "confirmed", "evidence": "I looked."});
+        assert!(call("mcp.finding_check", checked.clone()).unwrap_err().message.starts_with("You found it."));
+        core.answer("terminal.get", json!({"address": "t2", "labels": {"assieme.team": "crew", "assieme.role": "b"}}));
+        call("mcp.finding_check", checked).unwrap();
+        let got = call("mcp.findings", json!({"address": "t2"})).unwrap();
+        let f = &got["findings"][0];
+        let keys: Vec<&str> = f.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys.len(), 9, "{keys:?}");
+        assert_eq!(f["explanation"], "Why.", "a teammate needs it to try the finding");
+        assert_eq!((&f["by"], &f["file"], &f["state"]), (&json!("a"), &json!("README"), &json!("open")));
+        assert_eq!((&f["checks"][0]["by"], &f["checks"][0]["result"]), (&json!("b"), &json!("confirmed")));
+        assert_eq!(crate::findings::all("crew")[0]["code"]["lines"], json!(["hello"]));
+    }
+
+    /// The core keeps finished terminals for a day, and a team of another project can have had the same name.
+    #[test]
+    fn findings_use_only_this_runs_folders() {
+        let _env = lock(&ENV);
+        let (tools, core, tmp) = asking();
+        let folder = |name: &str, file: &str| {
+            let dir = tmp.0.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(file), "text\n").unwrap();
+            dir.to_string_lossy().into_owned()
+        };
+        let row = |address: &str, role: &str, state: &str, run: &str, cwd: &str| {
+            json!({"address": address, "state": state, "created_ms": 1, "cwd": cwd,
+                   "labels": {"assieme.team": "crew", "assieme.role": role, "assieme.run": run}})
+        };
+        let (here, stopped, old) = (folder("here", "a.py"), folder("stopped", "b.py"), folder("old", "old.py"));
+        let rows = [
+            row("t1", "old", "exited", "1000", &old),
+            row("t2", "b", "exited", "2000", &stopped),
+            row("t3", "a", "live", "2000", &here),
+        ];
+        core.answer("terminal.get", rows[2].clone());
+        core.answer("terminal.list", json!({"terminals": rows}));
+        let report = |file: &str| {
+            let p = json!({"title": "T", "priority": "low", "file": file, "line": 1, "explanation": "Why."});
+            tools.finding_report("t3", &p).map(|_| crate::findings::all("crew").pop().unwrap())
+        };
+        assert_eq!(report("b.py").unwrap()["code"]["lines"], json!(["text"]), "a teammate that stopped in this run");
+        assert_eq!(report(&format!("{stopped}/b.py")).unwrap()["file"], "b.py");
+        assert_eq!(report("old.py").unwrap()["code"], Value::Null, "another run's code");
+        let outside = format!("{old}/old.py");
+        assert_eq!(report(&outside).unwrap_err().message, format!("{outside} is not a file in this project."));
+    }
+
     #[test]
     fn a_message_waits_for_an_agent_paused_after_a_fix() {
         let _env = lock(&ENV);
@@ -1328,7 +1449,8 @@ pub(crate) mod tests {
         let _env = lock(&ENV);
         let mut unbriefed = row("idle");
         unbriefed["labels"]["assieme.briefed"] = json!(null);
-        let (tools, core, _tmp) = crew(unbriefed, &box_below(), &[]);
+        let (tools, core, _tmp) = crew(unbriefed.clone(), &box_below(), &[]);
+        core.answer("terminal.get", unbriefed);
         let got = tools.send("crew", "b", "Use the new port.").unwrap_err();
         assert_eq!(got.message, "b never got its brief. Restart it first (agent.restart).");
         let pending = |draft: bool| {
@@ -1341,12 +1463,12 @@ pub(crate) mod tests {
             quiet::write_json(&path, &brief).unwrap();
         };
         pending(false);
-        let got = tools.send("crew", "b", "Use the new port.").unwrap_err();
-        assert_eq!(got.message, "b is still starting. Send this when it has started.");
-        assert!(core.calls("terminal.send").is_empty());
+        let got = tools.send("crew", "b", "Use the new port.").unwrap();
+        assert_eq!(got["detail"], "Held: `b` is still starting. It goes in after its brief. Don't send it again.");
         pending(true); // its brief waits behind the person's text: this waits behind it
         let got = tools.send("crew", "b", "Use the new port.").unwrap();
         assert_eq!(got["held"], true, "{got}");
+        assert!(core.calls("terminal.send").is_empty());
     }
 
     /// The card with the question makes the terminal below it shorter, so the screen alone lost the question again.

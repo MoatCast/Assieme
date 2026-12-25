@@ -50,7 +50,6 @@ pub struct Core {
 #[derive(Default)]
 pub struct State {
     pub reg: Registry,
-    pub docs: std::collections::BTreeMap<String, crate::api::DocGetResult>,
     pub screens: HashMap<u32, Screen>,
     pub relays: HashMap<u32, Relay>,
     /// One deadline per terminal; image streams replace it instead of spawning timers.
@@ -70,7 +69,7 @@ pub struct State {
     /// Waited runs holding their `--rm` terminal through output collection.
     pub waited_removals: HashSet<u32>,
     /// A message was typed into this agent while it worked (so it sits in its
-    /// queue) and no wait of its has returned since: who sent it.
+    /// queue), the turn goes on and no wait of its has returned since: who sent it.
     pub messages: HashMap<u32, Option<String>>,
     /// Parents with a note delivery running.
     pub note_tasks: HashSet<u32>,
@@ -104,7 +103,8 @@ pub struct State {
     pub machine_outbox: HashMap<String, Vec<serde_json::Value>>,
     /// When each holder was last reconnected to after our reading of it failed.
     pub relinked: HashMap<String, Instant>,
-    /// Failed relinks still own programs; explicit stop must tell them to exit.
+    /// Failed relinks still own programs: asked again until they answer; explicit stop must tell them to exit.
+    /// By instance, or by socket path for one that never answered.
     pub disconnected: HashMap<String, PathBuf>,
     /// Each connected machine's terminals as seen from here, kept current by
     /// its events: machine id -> address (`rohan/t7`) -> record.
@@ -131,6 +131,18 @@ impl State {
     pub fn link(&self, id: u32) -> Option<&Link> {
         let instance = self.reg.terminals.get(&id)?.holder.as_deref()?;
         self.holders.iter().find(|l| l.instance == instance)
+    }
+
+    /// Refuses what only `t`'s holder can do while it is not linked.
+    pub fn check_reach(&self, t: &crate::terminals::Terminal) -> Result<(), crate::rpc::RpcError> {
+        if t.is_live() && t.holder.is_some() && self.link(t.id()).is_none() {
+            return Err(crate::rpc::RpcError::new(
+                "unavailable",
+                format!("{} is out of reach: the process that runs it is not answering", t.address),
+                "its program may still be running; try again shortly",
+            ));
+        }
+        Ok(())
     }
 
     /// The holder new terminals go to.
@@ -191,14 +203,6 @@ fn finish_reason(killed: bool, stopping: bool, host_shutdown: bool) -> &'static 
 impl Core {
     pub fn start(paths: Paths, info: CoreInfo) -> io::Result<Arc<Core>> {
         let reg: Registry = read_state(&paths.state.join("terminals.json"))?;
-        let docs_path = paths.state.join("docs.json");
-        let docs = read_state(&docs_path).unwrap_or_else(|e| {
-            logln!("core: cannot load documents, starting empty: {e}");
-            if let Err(e) = std::fs::rename(&docs_path, paths.state.join("docs.json.bad")) {
-                logln!("core: cannot quarantine documents: {e}");
-            }
-            Default::default()
-        });
         std::fs::create_dir_all(paths.state.join("screens"))?;
         let machines = read_state(&paths.state.join("machines.json"))?;
         let peers = read_state(&paths.state.join("peers.json"))?;
@@ -211,7 +215,7 @@ impl Core {
             restart: Default::default(),
             registry_writer: RegistryWriter::new(paths.state.join("terminals.json"))?,
             paths,
-            state: Mutex::new(State { reg, docs, machines, peers, ..Default::default() }),
+            state: Mutex::new(State { reg, machines, peers, ..Default::default() }),
             changed: Notify::new(),
             jobs,
             jobs_rx: Mutex::new(Some(jobs_rx)),
@@ -311,32 +315,18 @@ impl Core {
         if !st.reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
             return;
         }
-        let reason = if st.killing.remove(&id) {
-            "killed"
-        } else if reason == "exited" && st.reg.terminals[&id].keep && exit.code.is_none() && exit.signal.is_some() {
-            "signaled"
-        } else {
-            reason
-        };
+        let reason = if st.killing.remove(&id) { "killed" } else { reason };
         if let Some(t) = st.reg.terminals.get_mut(&id) {
-            t.first_task_turn = None;
             let change = crate::status::reset(t);
             self.status_changed(st, id, change);
         }
         st.reg.finish(id, exit.code, exit.signal, reason, now_ms());
         let finished_ms = st.reg.terminals.get(&id).and_then(|t| t.finished_ms);
         let end = serde_json::json!({"reason": reason, "exit_code": exit.code, "signal": exit.signal, "finished_ms": finished_ms});
-        let pending = st.reg.terminals[&id].is_live();
-        self.emit(st, if pending { "lost" } else { "finished" }, id, end.clone());
-        if pending {
-            let t = st.reg.terminals.get_mut(&id).expect("lost");
-            t.news += 1;
-            t.told_parent = false;
-        } else {
-            self.news(st, id);
-            let _ = self.jobs.send(crate::notes::Job::Orphaned(id));
-            crate::remote::orphaned_afar(self, st, id); // before `--rm` forgets where it reached
-        }
+        self.emit(st, "finished", id, end.clone());
+        self.news(st, id);
+        let _ = self.jobs.send(crate::notes::Job::Orphaned(id));
+        crate::remote::orphaned_afar(self, st, id); // before `--rm` forgets where it reached
         if let (Some(relay), Some(screen)) = (st.relays.get_mut(&id), st.screens.get_mut(&id)) {
             relay.flush(screen);
         }
@@ -345,6 +335,7 @@ impl Core {
             v.conn.with(|out| out.finish(v.channel, end.to_string().as_bytes()));
         }
         st.relays.remove(&id);
+        st.stitched.remove(&id);
         if let Some(snapshot) = st.screens.remove(&id).and_then(|s| s.snapshot())
             && let Err(e) = write_atomic(&self.snapshot_path(id), &snapshot)
         {
@@ -389,6 +380,14 @@ impl Core {
         // fell behind must not bring it back.
         let Some(was) = st.reg.terminals.remove(&id) else { return };
         self.emit_from(st, "removed", id, serde_json::json!({}), Some(&was));
+        st.stitched.remove(&id);
+        st.gates.remove(&id);
+        st.queues.remove(&id);
+        st.sends.remove(&id);
+        st.last_output.remove(&id);
+        st.output_seq.remove(&id);
+        st.messages.remove(&id);
+        st.last_send.retain(|(from, to), _| *from != was.address && *to != id);
         let _ = std::fs::remove_file(self.snapshot_path(id));
         crate::api::forget_puts(st, |t| t.terminal == id);
         let _ = std::fs::remove_dir_all(crate::put::dir(&self.paths.state, id));
@@ -425,17 +424,8 @@ impl Core {
         {
             let mut st = self.lock();
             for &id in ids {
-                if st
-                    .reg
-                    .terminals
-                    .get(&id)
-                    .is_some_and(|t| t.is_live() && (t.holder.is_none() || (t.reason.is_some() && t.pid.is_none())))
-                {
+                if st.reg.terminals.get(&id).is_some_and(|t| t.is_live() && t.holder.is_none()) {
                     let reason = if st.killing.contains(&id) { "killed" } else { "server_stop" };
-                    if let Some(link) = st.link(id) {
-                        link.send(&proto::json_frame(proto::SIGNAL, id, &proto::Signal { signal: signal::KILL }));
-                        link.send(&proto::frame(proto::RELEASE, id, &[]));
-                    }
                     self.record_finish(&mut st, id, Exit { code: None, signal: None }, reason);
                 }
             }
@@ -452,6 +442,23 @@ impl Core {
                 return;
             }
         }
+    }
+
+    /// `kill`, and what those programs started that left their terminal.
+    pub async fn kill_detached(&self, ids: &[u32]) {
+        let scopes: Vec<String> = {
+            let st = self.lock();
+            ids.iter().filter_map(|id| st.reg.terminals.get(id)?.scope.clone()).collect()
+        };
+        // Looked up before the kill: some can only be told by a parent that it ends.
+        let (tokens, seen) = tokio::task::spawn_blocking(move || {
+            let seen = crate::sweep::find(&scopes, &[]);
+            (scopes, seen)
+        })
+        .await
+        .unwrap_or_default();
+        self.kill(ids).await;
+        let _ = tokio::task::spawn_blocking(move || crate::sweep::sweep_seen(&tokens, &seen)).await;
     }
 
     /// Ends every link on purpose and waits until each holder confirms.
@@ -572,6 +579,13 @@ impl Core {
         })
         .await
         .unwrap_or_default();
+        // One whose holder can't be reached may run on: the next start says what became of it.
+        let live: Vec<u32> = {
+            let st = self.lock();
+            let reached =
+                |id: &u32| st.reg.terminals.get(id).is_none_or(|t| t.holder.is_none()) || st.link(*id).is_some();
+            live.into_iter().filter(reached).collect()
+        };
         self.kill(&live).await;
         let _ = tokio::task::spawn_blocking(move || crate::sweep::sweep_seen(&tokens, &seen)).await;
         crate::exec::wait_all().await;

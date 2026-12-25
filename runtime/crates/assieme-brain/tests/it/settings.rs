@@ -19,7 +19,6 @@ fn settings_as_recorded() {
         let call = c["call"].as_array().unwrap();
         let mut got = match call[0].as_str().unwrap() {
             "load" => json!({"ok": settings::load(Some(&file))}),
-            "migrate" => json!({"ok": settings::migrate(Some(&file))}),
             _ => match settings::set_value(call[1].as_str().unwrap(), &call[2], Some(&file)) {
                 Ok(v) => json!({"ok": v}),
                 Err(e) => json!({"error": e.message}),
@@ -74,6 +73,18 @@ fn fresh() -> (testkit::Temp, std::path::PathBuf) {
     let t = testkit::Temp::new();
     let file = t.0.join("settings.json");
     (t, file)
+}
+
+/// The notice about automatic fixes: shown until the person closes it, then never again.
+#[test]
+fn the_fixes_notice_shows_until_it_is_closed() {
+    let (_t, file) = fresh();
+    assert_eq!(settings::load(Some(&file))["fixes_notice"], true);
+    std::fs::write(&file, r#"{"show_commands": true}"#).unwrap();
+    assert_eq!(settings::load(Some(&file))["fixes_notice"], true, "a file from before it");
+    assert_eq!(settings::set_value("fixes_notice", &json!(false), Some(&file)).unwrap()["fixes_notice"], false);
+    assert_eq!(settings::set_value("show_commands", &json!(false), Some(&file)).unwrap()["fixes_notice"], false);
+    assert!(settings::set_value("fixes_notice", &json!("no"), Some(&file)).is_err());
 }
 
 #[test]

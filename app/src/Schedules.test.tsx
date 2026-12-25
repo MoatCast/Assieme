@@ -26,6 +26,12 @@ const click = async (name: string) => {
   fireEvent.click(screen.getByRole("button", { name }));
   await flush();
 };
+/** In an open panel: Saved team, then "cheap". */
+const chooseSaved = () => {
+  fireEvent.click(screen.getByRole("radio", { name: "Saved team" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Saved team (Choose|cheap)/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^cheap/ }));
+};
 
 beforeEach(() => vi.resetAllMocks());
 
@@ -42,8 +48,8 @@ test("a row names the agents and models that will run", async () => {
 });
 
 test("a running run offers Open and Stop run, and shows a skipped time", async () => {
-  const onOpen = await open([row({ state: "running", result: "running", line: "Running now, started 12:00.", note: "Skipped 18:00: the last run was still going." })]);
-  expect(screen.getByText("Skipped 18:00: the last run was still going.")).toBeInTheDocument();
+  const onOpen = await open([row({ state: "running", result: "running", line: "Running now, started 12:00.", note: "Skipped yesterday at 18:00: the last run was still going." })]);
+  expect(screen.getByText("Skipped yesterday at 18:00: the last run was still going.")).toBeInTheDocument();
   await click("Open");
   expect(onOpen).toHaveBeenCalledWith("nightly-tests", null);
   b.scheduleStop.mockResolvedValue([row({ result: "stopped" })]);
@@ -63,7 +69,7 @@ test("a finished run opens its branch in Review", async () => {
 });
 
 test("a run that couldn't start can try again now, and says why if it can't", async () => {
-  await open([row({ result: "failed", line: "Couldn’t start today at 02:00: the folder is gone." })]);
+  await open([row({ result: "failed", line: "Didn’t start today at 02:00: the folder is gone." })]);
   b.scheduleRunNow.mockRejectedValue(new Error("run: It is running now."));
   await click("Try again now");
   expect(b.scheduleRunNow).toHaveBeenCalledWith("s1");
@@ -72,10 +78,12 @@ test("a run that couldn't start can try again now, and says why if it can't", as
 
 test("pause and resume", async () => {
   await open([row({ paused: true, state: "paused", line: "Paused. It won’t start until you resume it." })]);
-  expect(screen.queryByRole("button", { name: "Pause" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Pause schedule" })).toBeNull();
   b.schedulePause.mockResolvedValue([row({})]);
-  await click("Resume");
+  await click("Resume schedule");
   expect(b.schedulePause).toHaveBeenCalledWith("s1", false);
+  await click("Pause schedule");
+  expect(b.schedulePause).toHaveBeenLastCalledWith("s1", true);
 });
 
 test("a new weekly schedule is saved with its day and time", async () => {
@@ -86,8 +94,7 @@ test("a new weekly schedule is saved with its day and time", async () => {
   fireEvent.change(screen.getByPlaceholderText("Name this schedule"), { target: { value: "Deps" } });
   await click("Choose…");
   fireEvent.change(screen.getByPlaceholderText("Describe the task for each run"), { target: { value: "Update the dependencies." } });
-  fireEvent.click(screen.getByRole("button", { name: /^Saved team / }));
-  fireEvent.click(screen.getByRole("menuitemradio", { name: /^cheap \(saved\)/ }));
+  chooseSaved();
   fireEvent.click(screen.getByRole("radio", { name: "Weekly" }));
   fireEvent.click(screen.getByRole("button", { name: /^Day / }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Wednesday" }));
@@ -110,13 +117,11 @@ test("a new schedule runs one agent set up in the sheet, as an inline team", asy
   fireEvent.change(screen.getByPlaceholderText("Describe the task for each run"), { target: { value: "Run the tests." } });
   screen.getByText("builder");
   expect(screen.getByRole("button", { name: "Uses Claude Code, default model" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Daily limit 2M tokens" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Daily limit No limit" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /^Uses / }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Claude Code, Opus" }));
   fireEvent.click(screen.getByRole("button", { name: /^Permissions / }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Read only" }));
-  fireEvent.click(screen.getByRole("button", { name: /^Daily limit / }));
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "No limit" }));
   b.scheduleSave.mockResolvedValue([row({ name: "Tests" })]);
   await click("Save");
   expect(b.scheduleSave).toHaveBeenCalledWith({ name: "Tests", project: "/Users/x/shop", preset: "", task: "Run the tests.", every: { kind: "day", at: "02:00" },
@@ -148,22 +153,23 @@ test("a folder that needs setting up says so, and a refusal shows by its field",
   expect(screen.getByText("This folder has no saved version yet. Set it up first.")).toBeInTheDocument();
 });
 
-test("Remove asks first, and Keep it or Escape keeps the schedule", async () => {
-  await open([row({})]);
+test("Delete asks first, and the default key, Escape and Keep it all keep the schedule", async () => {
+  await open([row({ name: "Lint fixes" })]);
   await click("Edit");
-  expect(screen.getByRole("dialog", { name: "Edit schedule" })).toBeInTheDocument();
+  expect(screen.queryByText(/Runs start while Assieme is open, menu bar included/)).toBeNull();
+  const ask = () => screen.getByRole("dialog", { name: "Delete “Lint fixes”?" });
   b.scheduleRemove.mockResolvedValue([]);
-  await click("Remove schedule");
-  expect(b.scheduleRemove).not.toHaveBeenCalled();
+  await click("Delete schedule…");
+  expect(within(ask()).getByRole("button", { name: "Keep it" })).toHaveFocus(); // Return keeps it
+  expect(ask()).toHaveTextContent("It won’t run again. A run going now carries on, and what its runs committed stays in Review.");
   await click("Keep it");
-  expect(screen.queryByRole("dialog", { name: "Remove Nightly tests?" })).toBeNull();
-  await click("Remove schedule");
-  fireEvent.keyDown(screen.getByRole("dialog", { name: "Remove Nightly tests?" }), { key: "Escape" });
+  await click("Delete schedule…");
+  fireEvent.keyDown(ask(), { key: "Escape" });
   await flush();
-  expect(screen.queryByRole("dialog", { name: "Remove Nightly tests?" })).toBeNull();
   expect(screen.getByRole("dialog", { name: "Edit schedule" })).toBeInTheDocument(); // Escape closed only the question
-  await click("Remove schedule");
-  fireEvent.click(within(screen.getByRole("dialog", { name: "Remove Nightly tests?" })).getByRole("button", { name: "Remove schedule" }));
+  expect(b.scheduleRemove).not.toHaveBeenCalled();
+  await click("Delete schedule…");
+  fireEvent.click(within(ask()).getByRole("button", { name: "Delete schedule" }));
   await flush();
   expect(b.scheduleRemove).toHaveBeenCalledWith("s1");
   expect(screen.getByText("No schedules yet")).toBeInTheDocument();
@@ -204,4 +210,148 @@ test("Escape closes only the sheet", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(outer).not.toHaveBeenCalled();
   window.removeEventListener("keydown", outer);
+});
+
+test("a click beside the panel closes it only while its form is unchanged", async () => {
+  await open([]);
+  const beside = () => fireEvent.click(document.querySelector(".ui-side-scrim")!);
+  await click("New schedule");
+  beside();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await click("New schedule");
+  fireEvent.change(screen.getByLabelText("What to do"), { target: { value: "Run the tests." } });
+  beside();
+  expect(screen.getByLabelText("What to do")).toHaveValue("Run the tests.");
+  await click("Cancel");
+  await click("New schedule");
+  fireEvent.click(screen.getByRole("radio", { name: "Weekly" })); // a choice counts as much as typed text
+  beside();
+  expect(screen.getByRole("dialog", { name: "New schedule" })).toBeInTheDocument();
+});
+
+test("a schedule that repeats in minutes keeps its repeat when its name is edited, and the minutes can be changed", async () => {
+  await open([row({ every: { kind: "minutes", n: 30 }, when: "Every 30 minutes" })]);
+  await click("Edit");
+  expect(screen.getByRole("radio", { name: "Every few minutes" })).toHaveAttribute("aria-checked", "true");
+  expect(screen.getByRole("textbox", { name: "Minutes" })).toHaveValue("30");
+  fireEvent.change(screen.getByPlaceholderText("Name this schedule"), { target: { value: "Half-hourly tests" } });
+  b.scheduleSave.mockRejectedValueOnce(new Error("every: Choose between 5 and 1440 minutes.")).mockResolvedValue([row({})]);
+  await click("Save");
+  expect(b.scheduleSave.mock.calls[0][0]).toMatchObject({ name: "Half-hourly tests", every: { kind: "minutes", n: 30 } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Minutes" }), { target: { value: "45" } });
+  await click("Save");
+  expect(b.scheduleSave.mock.calls[1][0].every).toEqual({ kind: "minutes", n: 45 });
+});
+
+test("the schedule's own agent keeps its name when the panel is saved", async () => {
+  await open([row({ preset: "", inline: { role: "reviewer", agent: "claude", model: null, level: "read-only", daily_limit: null } })]);
+  await click("Edit");
+  expect(document.querySelector(".team-agent")!.textContent).toBe("reviewer");
+  b.scheduleSave.mockRejectedValue(new Error("run: The service is away."));
+  await click("Save");
+  expect(b.scheduleSave.mock.calls[0][0].inline.role).toBe("reviewer"); // an edit elsewhere never makes it a builder
+});
+
+test("One agent and Saved team are one choice; switching back keeps the agent's settings", async () => {
+  await open([row({ preset: "", inline: { role: "builder", agent: "codex", model: null, level: "trusted", daily_limit: null } })]);
+  await click("Edit");
+  const menus = () => screen.queryAllByRole("button", { name: /^(Uses|Permissions|Daily limit) / });
+  const save = () => screen.getByRole("button", { name: "Save" });
+  fireEvent.click(screen.getByRole("radio", { name: "Saved team" }));
+  expect(menus()).toHaveLength(0);
+  expect(save()).toBeDisabled(); // no team chosen yet
+  chooseSaved();
+  screen.getByRole("button", { name: "Saved team cheap" });
+  screen.getByText("Its agents, models, permissions and daily limits apply to every run.");
+  expect(save()).toBeEnabled();
+  fireEvent.click(screen.getByRole("radio", { name: "One agent" }));
+  expect(menus()).toHaveLength(3);
+  screen.getByRole("button", { name: "Permissions Trusted" });
+  b.scheduleSave.mockRejectedValue(new Error("run: The service is away."));
+  await click("Save");
+  expect(b.scheduleSave.mock.calls[0][0]).toMatchObject({ preset: "", inline: { agent: "codex", level: "trusted", daily_limit: null } });
+});
+
+test("without any saved team, Saved team is disabled and says why", async () => {
+  b.scheduleList.mockResolvedValue({ schedules: [], teams: [TEAMS[0], { id: "full", label: "Full team", who: "" }] });
+  render(<Schedules onOpen={vi.fn()} />);
+  await flush();
+  await click("New schedule");
+  expect(screen.getByRole("radio", { name: "Saved team" })).toBeDisabled();
+  expect(screen.getByTitle("You have no saved team yet")).toHaveTextContent("Saved team");
+});
+
+test("before the teams have loaded, Saved team doesn’t say there is none", async () => {
+  b.scheduleList.mockReturnValue(new Promise(() => {}));
+  render(<Schedules onOpen={vi.fn()} />);
+  await flush();
+  await click("New schedule");
+  expect(screen.queryByTitle("You have no saved team yet")).toBeNull();
+});
+
+test("opening the page marks the runs that didn't start as seen, once", async () => {
+  vi.useFakeTimers();
+  try {
+    b.scheduleList.mockResolvedValue({ schedules: [], teams: TEAMS });
+    b.scheduleSeen.mockResolvedValue({ ok: true });
+    render(<Schedules onOpen={vi.fn()} />);
+    await act(async () => {});
+    await act(async () => { vi.advanceTimersByTime(15000); });
+    expect(b.scheduleSeen).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a list that couldn't be read says so only until the service answers; a refused button press stays", async () => {
+  vi.useFakeTimers();
+  try {
+    const poll = () => act(async () => { vi.advanceTimersByTime(5000); });
+    b.scheduleList.mockResolvedValue({ schedules: [row({ result: "failed" })], teams: TEAMS });
+    render(<Schedules onOpen={vi.fn()} />);
+    await act(async () => {});
+    b.scheduleList.mockRejectedValueOnce(new Error("The service is away."));
+    await poll();
+    screen.getByText("The service is away.");
+    await poll();
+    expect(screen.queryByText("The service is away.")).toBeNull();
+    b.scheduleRunNow.mockRejectedValue(new Error("run: It is running now."));
+    fireEvent.click(screen.getByRole("button", { name: "Try again now" }));
+    await act(async () => {});
+    await poll();
+    screen.getByText("It is running now.");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a schedule saved with the older one-agent preset keeps it and gets no daily limit unless its agent is changed", async () => {
+  await open([row({})]);
+  await click("Edit");
+  expect(screen.getByRole("button", { name: "Daily limit No limit" })).toBeInTheDocument();
+  fireEvent.change(screen.getByPlaceholderText("Name this schedule"), { target: { value: "Tests at night" } });
+  b.scheduleSave.mockRejectedValue(new Error("run: The service is away."));
+  await click("Save");
+  expect(b.scheduleSave.mock.calls[0][0]).toEqual({ id: "s1", name: "Tests at night", project: "/Users/x/shop", preset: "one-agent", task: "Run the tests.",
+    every: { kind: "day", at: "02:00" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Permissions / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Read only" }));
+  await click("Save");
+  expect(b.scheduleSave.mock.calls[1][0]).toMatchObject({ preset: "",
+    inline: { role: "builder", agent: "claude", model: null, level: "read-only", daily_limit: null } });
+});
+
+test("a new schedule's agent starts from the defaults for new teams; a saved one keeps its own", async () => {
+  b.getSettings.mockResolvedValue({ defaults: { agent: "codex", model: "gpt-5.5", level: "trusted", container: true, daily_limit: 5000000 } });
+  await open([row({ preset: "", inline: { role: "builder", agent: "claude", model: null, level: "safe", daily_limit: null } })]);
+  await click("New schedule");
+  screen.getByRole("button", { name: "Uses codex, gpt-5.5" });
+  screen.getByRole("button", { name: "Permissions Trusted" });
+  screen.getByRole("button", { name: "Daily limit 5M tokens" });
+  screen.getByText(/^It runs in a container/);
+  fireEvent.click(document.querySelector(".ui-side-scrim")!);
+  expect(screen.queryByRole("dialog")).toBeNull(); // the person has changed no field
+  await click("Edit");
+  screen.getByRole("button", { name: "Uses Claude Code, default model" });
+  screen.getByRole("button", { name: "Permissions Safe" });
 });

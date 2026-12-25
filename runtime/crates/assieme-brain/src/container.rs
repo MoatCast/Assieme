@@ -23,12 +23,19 @@ impl From<ContainerError> for BrainError {
 const HOST: &str = "host.docker.internal"; // how a container reaches this Mac
 const HOME: &str = "/home/node";
 const DOCKERFILE: &str = include_str!("../assets/container/Dockerfile");
-// The sign-in files that can be shared, each read-only. Claude Code and Cursor keep theirs in the Mac's Keychain:
+// The sign-in files that can be shared, each read-only. Claude Code and Grok Build keep theirs in the Mac's Keychain:
 // they sign in inside. Read-only: a sign-in that needs renewing asks again inside the container.
 const SIGNIN: [(&str, &[&str]); 3] = [
     ("codex", &[".codex/auth.json"]),
     ("gemini", &[".gemini/oauth_creds.json", ".gemini/google_accounts.json"]),
     ("opencode", &[".local/share/opencode/auth.json"]),
+];
+/// Where each kind keeps the logs that hold its tokens, below its home folder. Grok Build writes no tokens.
+const LOGS: [(&str, &str); 4] = [
+    ("claude", ".claude/projects"),
+    ("codex", ".codex/sessions"),
+    ("gemini", ".gemini/projects.json .gemini/tmp"),
+    ("opencode", ".local/share/opencode/opencode.db*"),
 ];
 const NOT_RUNNING: &str = "Docker is on this Mac but not running.";
 const NONE: &str = "Containers need Docker, and it isn't on this Mac.";
@@ -144,6 +151,54 @@ pub fn run_argv(
     a.push(image(&role.agent));
     a.extend(inner.iter().cloned());
     a
+}
+
+/// The home volume in `docker ps`'s mounts, and the kind of agent it is for.
+fn home_volume(mounts: &str) -> Option<(&str, &str)> {
+    let volume = mounts.split(',').find(|m| m.starts_with("assieme-home-"))?;
+    let (kind, key) = volume.strip_prefix("assieme-home-")?.split_once('-')?;
+    (LOGS.iter().any(|(k, _)| *k == kind) && key.bytes().all(|b| b.is_ascii_hexdigit())).then_some((volume, kind))
+}
+
+/// The last day's logs of the agents in containers: (kind, a copy of the home folder with only its logs). The copies
+/// stay for a day, as a container is gone once its agent ends.
+// shortcut: copies the day's logs whole at each call, upgrade to only their new lines when a day's logs get large
+pub fn logs() -> Vec<(String, PathBuf)> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let state = crate::quiet::state_dir();
+    let copies = state.join("container-logs");
+    // no image was ever built on this Mac, or another call copies now
+    if let (true, Some(docker), Ok(_one)) = (state.join("container").is_dir(), docker(), ONE.try_lock()) {
+        let mut cmd = Command::new(&docker);
+        cmd.args(["ps", "--no-trunc", "--filter", "name=^assieme-", "--format", "{{.Names}}\t{{.Mounts}}"]);
+        let out = crate::setup::run(cmd, None, Duration::from_secs(5)).ok().flatten();
+        let out = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        // agents of one kind and project share a volume
+        let volumes: BTreeMap<&str, (&str, &str)> = out
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .filter_map(|(name, mounts)| home_volume(mounts).map(|(volume, kind)| (volume, (name, kind))))
+            .collect();
+        for (volume, (name, kind)) in volumes {
+            let to = copies.join(volume);
+            let from = LOGS.iter().find(|(k, _)| *k == kind).map_or("", |(_, from)| from);
+            if std::fs::create_dir_all(&to).is_err() {
+                continue;
+            }
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "\"$1\" exec \"$2\" sh -c \"$3\" | tar -xf - -C \"$4\"", "sh"]).arg(&docker).arg(name);
+            cmd.arg(format!("cd && find {from} -type f -mtime -1 -print0 2>/dev/null | tar --null -cf - -T -"))
+                .arg(&to);
+            let _ = crate::setup::run(cmd, None, Duration::from_secs(15)); // the last copy is read when this one fails
+        }
+        if copies.is_dir() {
+            let mut cmd = Command::new("find");
+            cmd.arg(&copies).args(["-type", "f", "-mtime", "+1", "-delete"]);
+            let _ = crate::setup::run(cmd, None, Duration::from_secs(5));
+        }
+    }
+    let Ok(all) = std::fs::read_dir(&copies) else { return vec![] };
+    all.flatten().filter_map(|e| Some((home_volume(e.file_name().to_str()?)?.1.to_string(), e.path()))).collect()
 }
 
 #[cfg(test)]

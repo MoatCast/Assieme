@@ -96,7 +96,13 @@ impl Line {
 
     /// A reply to one of our calls: to whoever waits for it.
     fn take_reply(&self, mut reply: Value) {
-        let Some((waiter, sink)) = reply["id"].as_u64().and_then(|id| lock(&self.pending).remove(&id)) else { return };
+        let Some((waiter, sink)) = reply["id"].as_u64().and_then(|id| lock(&self.pending).remove(&id)) else {
+            // Its caller gave up: nobody will read the stream this answer opened there.
+            if let Some(there) = reply["result"]["channel"].as_u64() {
+                let _ = self.frames.send(wire::encode(there as u32, wire::CLOSE, b""));
+            }
+            return;
+        };
         if let (Some((sink, require_resize)), Some(there)) = (sink, reply["result"]["channel"].as_u64()) {
             if require_resize && reply["result"]["resize_notifications"] != true {
                 let _ = self.frames.send(wire::encode(there as u32, wire::CLOSE, b""));
@@ -419,10 +425,6 @@ async fn hold(core: &Arc<Core>, m: &Machine, mut d: crate::machines::Dialed) {
                     None if message["id"] == mirror_call => {
                         lock(&line.mirror).1 = message["result"]["channel"].as_u64().map(|c| c as u32);
                         mirror_replace(core, m, message["result"]["terminals"].as_array().cloned().unwrap_or_default());
-                        if message["result"]["channel"].is_u64() {
-                            // Docs are not in terminal snapshots: readers must refetch after a gap.
-                            core.documents_missed(&mut core.lock());
-                        }
                     }
                     None => line.take_reply(message),
                     Some("$/cancelRequest") => {
@@ -514,10 +516,18 @@ async fn from_machine(core: Arc<Core>, m: Machine, line: Arc<Line>, message: Val
     if method == "notes" {
         if let (Some(id), Some(text)) = (parent, params["text"].as_str()) {
             let mut st = core.lock();
-            st.reg.afar_notes.entry(id).or_default().push(text.into());
-            core.save(&st);
+            if message["id"].as_str().is_none_or(|note| st.reg.first_heard(note)) {
+                st.reg.afar_notes.entry(id).or_default().push(text.into());
+                core.save(&st);
+            }
             drop(st);
             let _ = core.jobs.send(crate::notes::Job::Notes(id));
+        }
+        // Without this answer it comes again with the next line: only once it is on disk, or its parent is gone.
+        if let Some(id) = message.get("id")
+            && core.flush_saved().await.is_ok()
+        {
+            line.message(&crate::rpc::response(id.clone(), Ok(json!({}))));
         }
         return;
     }

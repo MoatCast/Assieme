@@ -16,7 +16,7 @@ export type Shortcuts = { palette(): void; list(): void; agent(i: number): void;
 /** A text field, a menu or a terminal (xterm types through a hidden textarea) has focus. */
 export function typing(el: Element | null) {
   if (!el) return false;
-  return el.matches("input, textarea, select, [contenteditable=''], [contenteditable='true']") || !!el.closest("[data-terminal]");
+  return el.matches("input:not([type='radio']), textarea, select, [contenteditable=''], [contenteditable='true']") || !!el.closest("[data-terminal]");
 }
 
 export function useShortcuts(handlers: Shortcuts, enabled = true) {
@@ -44,6 +44,7 @@ export function useShortcuts(handlers: Shortcuts, enabled = true) {
         return;
       }
       if (e.altKey) return;
+      if (/^[1-4]$/.test(key) && document.activeElement?.closest("[data-move-keys]")) return; // they move the Board's card
       if (/^[1-9]$/.test(key)) return run(() => h.current.agent(Number(key) - 1));
       if (key === "j") return run(() => h.current.needsYou());
       if (key === "n") return run(() => h.current.newTeam());

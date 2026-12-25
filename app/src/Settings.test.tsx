@@ -29,8 +29,6 @@ beforeEach(() => {
   b.setSetting.mockImplementation(async (k: string, v: unknown) => ({ ...VALUES, fixes: { ...VALUES.fixes, [k.split(".")[1]]: v } }));
   b.quietPairs.mockResolvedValue({ pairs: [], agents: [{ role: "a", cwd: "/w/a" }, { role: "b", cwd: "/w/b" }], held: 0 });
   b.quietSet.mockResolvedValue({ ok: true });
-  b.ladderStatus.mockResolvedValue({ bound: 3, after_blocked: 5, target: 22,
-    rules: { high_tokens: { scored: 9, ready: false, live: false }, keeps_acting: { scored: 22, ready: true, live: false } } });
   b.listTeams.mockResolvedValue({ teams: [], found_agents: [] });
   b.serviceRunning.mockResolvedValue(true);
   b.updateState.mockResolvedValue({ state: "latest", version: null, current: "0.4.0", checked_at: "2026-12-21T14:02:00" });
@@ -43,6 +41,13 @@ beforeEach(() => {
     basics: [{ title: "One coordinator", detail: "does outside work" }],
     bigger: [{ id: "steward", title: "Steward agent", summary: "s", detail: "d" }, { id: "research-pairs", title: "Research pairs", summary: "r", detail: "d" }],
   } });
+});
+
+test("opened at apps, it shows General with focus on Use Assieme from other apps", async () => {
+  render(<Settings team="shop" section="apps" onClose={vi.fn()} />);
+  await flush();
+  expect(screen.getByRole("button", { name: "General" }).getAttribute("aria-current")).toBe("true");
+  expect(document.activeElement).toBe(screen.getByRole("group", { name: "Use Assieme from other apps" }));
 });
 
 test("it can open straight at a section", async () => {
@@ -229,6 +234,7 @@ test("team rules: a second group opens from its count and closes the first", asy
 });
 
 test("Improve this team says so when no team started outside Assieme is running", async () => {
+  b.getSettings.mockResolvedValue({ ...VALUES, show_found_teams: true });
   await open("Team rules");
   fireEvent.click(screen.getByRole("button", { name: "Improve a team…" }));
   await flush();
@@ -236,12 +242,141 @@ test("Improve this team says so when no team started outside Assieme is running"
   screen.getByText(/No teams started outside Assieme are running on this Mac/);
 });
 
+test("notifications: what each switch covers", async () => {
+  await open("Notifications");
+  screen.getByText("A Mac notification when you are needed, when a team stalls or when work finishes. Routine progress and fixes that worked never notify.");
+  screen.getByRole("switch", { name: "When you are needed" });
+  screen.getByText("Agents are waiting on each other and no agent is moving.");
+  screen.getByText("An agent’s work is ready to review.");
+  expect(screen.queryByText("Mac notifications are off for Assieme.")).toBeNull();
+});
+
+test("notifications: the line about macOS shows only while they are off", async () => {
+  b.notificationsOff.mockResolvedValue(true);
+  b.notificationSettingsOpen.mockResolvedValue(undefined);
+  await open("Notifications");
+  screen.getByText("Mac notifications are off for Assieme.");
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  expect(b.notificationSettingsOpen).toHaveBeenCalled();
+  b.notificationsOff.mockResolvedValue(false);
+  fireEvent(window, new Event("focus"));
+  await flush();
+  expect(screen.queryByText("Mac notifications are off for Assieme.")).toBeNull();
+});
+
+const LM = { kind: "server", base: "http://localhost:1234", model: "qwen" };
+const claims = () => screen.getByRole("button", { name: /^Check what agents say / });
+const source = (name: string) => screen.getByRole("menuitemradio", { name });
+
+test("Privacy: Check what agents say saves Off, and keeps a saved source that isn't running", async () => {
+  b.getSettings.mockResolvedValue({ ...VALUES, reviewer: { source: LM, plan_cap: 20 } });
+  b.reviewerSources.mockResolvedValue({ sources: [{ kind: "claude" }] });
+  b.reviewerChoose.mockResolvedValue({ source: { kind: "none" } });
+  await open("Privacy");
+  expect(b.reviewerSources).toHaveBeenCalledWith("");
+  expect(claims()).toHaveTextContent("LM Studio on this Mac");
+  fireEvent.click(claims());
+  source("LM Studio on this Mac");
+  source("Your Claude plan");
+  expect(b.reviewerChoose).not.toHaveBeenCalled();
+  fireEvent.click(source("Off"));
+  await flush();
+  expect(b.reviewerChoose).toHaveBeenCalledWith("", { kind: "none" });
+  expect(claims()).toHaveTextContent("Off");
+});
+
+test("Privacy: the saved source shows while the servers are still being asked; a refusal keeps it", async () => {
+  b.getSettings.mockResolvedValue({ ...VALUES, reviewer: { source: LM, plan_cap: 20 } });
+  b.reviewerSources.mockReturnValue(new Promise(() => {}));
+  b.reviewerChoose.mockRejectedValue(new Error("Assieme couldn’t save that."));
+  await open("Privacy");
+  expect(claims()).toHaveTextContent("LM Studio on this Mac");
+  fireEvent.click(claims());
+  fireEvent.click(source("Off"));
+  await flush();
+  screen.getByText("Assieme couldn’t save that.");
+  expect(claims()).toHaveTextContent("LM Studio on this Mac");
+});
+
+test("Privacy: two models on one server are two choices, and the one clicked is saved", async () => {
+  const other = { ...LM, model: "llama" };
+  b.reviewerSources.mockResolvedValue({ sources: [LM, other] });
+  b.reviewerChoose.mockResolvedValue({ source: other });
+  await open("Privacy");
+  fireEvent.click(claims());
+  source("LM Studio on this Mac qwen · no cost");
+  fireEvent.click(source("LM Studio on this Mac llama · no cost"));
+  await flush();
+  expect(b.reviewerChoose).toHaveBeenCalledWith("", other);
+});
+
+test("Privacy: pairing a computer checks it first, then asks which of its models to use", async () => {
+  b.reviewerSources.mockResolvedValue({ sources: [{ kind: "claude" }] });
+  b.reviewerPair.mockRejectedValueOnce(new Error("The computer refused the key."));
+  b.reviewerPair.mockResolvedValue({ models: ["qwen", "gemma"], warning: "This connection is not encrypted." });
+  await open("Privacy");
+  fireEvent.click(screen.getByRole("button", { name: "Pair a computer…" }));
+  const pair = () => screen.getByRole("button", { name: "Pair" });
+  expect(screen.getByLabelText("Address")).toHaveFocus();
+  fireEvent.change(screen.getByLabelText("Address"), { target: { value: "192.168.1.20:1234" } });
+  expect(pair()).toBeDisabled(); // no key yet
+  expect(screen.getByLabelText("Key")).toHaveAttribute("type", "password");
+  fireEvent.change(screen.getByLabelText("Key"), { target: { value: "secret" } });
+  fireEvent.click(pair());
+  await flush();
+  screen.getByText("The computer refused the key.");
+  fireEvent.keyDown(screen.getByLabelText("Key"), { key: "Enter" });
+  await flush();
+  screen.getByText("This connection is not encrypted.");
+  expect(b.reviewerPair).toHaveBeenLastCalledWith("192.168.1.20:1234", "secret"); // no model: it only looked
+  fireEvent.click(screen.getByRole("button", { name: /^Model that checks what agents say/ }));
+  fireEvent.click(source("gemma"));
+  fireEvent.click(screen.getByRole("button", { name: "Use this model" }));
+  await flush();
+  expect(b.reviewerPair).toHaveBeenLastCalledWith("192.168.1.20:1234", "secret", "gemma");
+  expect(screen.queryByText("Choose a model")).toBeNull();
+  expect(claims()).toHaveTextContent("Your paired computer");
+});
+
+test("Privacy: Delete logs asks, and the ivory key keeps them", async () => {
+  b.logsClear.mockResolvedValue({ ok: true });
+  await open("Privacy");
+  const ask = () => screen.getByRole("dialog", { name: "Delete agent logs?" });
+  fireEvent.click(screen.getByRole("button", { name: "Delete logs…" }));
+  expect(within(ask()).getByRole("button", { name: "Keep them" })).toHaveFocus();
+  expect(ask()).toHaveTextContent("It can’t be undone. The logs Claude Code and Codex save themselves stay.");
+  fireEvent.click(within(ask()).getByRole("button", { name: "Keep them" }));
+  expect(b.logsClear).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Delete logs…" }));
+  fireEvent.click(within(ask()).getByRole("button", { name: "Delete logs" }));
+  await flush();
+  expect(b.logsClear).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("dialog", { name: "Delete agent logs?" })).toBeNull();
+});
+
+test.each([
+  [3, "3 actions can still be undone. Each one stays in Activity until its Undo ends."],
+  [1, "1 action can still be undone. It stays in Activity until its Undo ends."],
+  [0, null],
+])("Privacy: the clear question says how many actions can still be undone (%i)", async (n, line) => {
+  const row = (label?: string) => ({ undo: label ? { label } : null });
+  b.activityList.mockResolvedValue({ rows: [...Array.from({ length: n }, () => row("Undo")), row("Stop"), row()] });
+  await open("Privacy");
+  fireEvent.click(screen.getByRole("button", { name: "Clear activity…" }));
+  await flush();
+  const ask = screen.getByRole("dialog", { name: "Clear activity?" });
+  expect(b.activityList).toHaveBeenCalledWith(null, "all");
+  expect(ask).toHaveTextContent("This removes the entries in Activity for good: which agent did what, why, and the answers you gave.");
+  if (line) expect(within(ask).getByText((_, el) => el?.textContent === line)).toBeInTheDocument();
+  else expect(ask).not.toHaveTextContent("still be undone");
+});
+
 test("notifications: all three switches work", async () => {
   await open("Notifications");
   fireEvent.click(screen.getByRole("switch", { name: "When a team stalls" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("notify.stalls", false);
-  fireEvent.click(screen.getByRole("switch", { name: "When work finishes, or a fix didn’t work" }));
+  fireEvent.click(screen.getByRole("switch", { name: "When work finishes" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("notify.finished", false);
 });
@@ -276,13 +411,33 @@ test("Teams: Defaults for new teams, and Change… saves through setTeamDefaults
   screen.getByText("Claude Code chooses the model");
   fireEvent.click(screen.getByRole("button", { name: "Change model…" }));
   screen.getByRole("button", { name: "Change permissions…" });
-  screen.getByRole("button", { name: "Change tools…" });
-  fireEvent.click(screen.getByRole("radio", { name: "Codex" }));
+  expect(screen.queryByRole("button", { name: "Change tools…" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Coding agent Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
   fireEvent.change(screen.getByLabelText("Model"), { target: { value: "gpt-5" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await flush();
   expect(b.setTeamDefaults).toHaveBeenCalledWith({ agent: "codex", model: "gpt-5", level: null, container: false });
   screen.getByText("Codex, gpt-5");
+});
+
+test("Teams: any coding agent can be the default, and another one starts without the last one's model", async () => {
+  const defaults = { agent: "gemini", model: "gemini-pro", level: null, container: false };
+  b.getSettings.mockResolvedValue({ ...VALUES, defaults });
+  b.setTeamDefaults.mockResolvedValue({ ...VALUES, defaults });
+  await open("Teams");
+  screen.getByText("Gemini CLI, gemini-pro");
+  fireEvent.click(screen.getByRole("button", { name: "Change model…" }));
+  const pick = (from: string, to: string) => {
+    fireEvent.click(screen.getByRole("button", { name: `Coding agent ${from}` }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: to }));
+  };
+  pick("Gemini CLI", "Gemini CLI");
+  expect(screen.getByLabelText("Model")).toHaveValue("gemini-pro");
+  pick("Gemini CLI", "OpenCode");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await flush();
+  expect(b.setTeamDefaults).toHaveBeenCalledWith({ ...defaults, agent: "opencode", model: null });
 });
 
 test("privacy: the switch, and plain words about what's kept", async () => {
@@ -293,8 +448,8 @@ test("privacy: the switch, and plain words about what's kept", async () => {
   expect(screen.getByText(/has no server of its own/)).toBeInTheDocument();
   expect(screen.getByText(/your answers to agents’ questions and the titles of their tasks. Not what your agents said or asked/)).toBeInTheDocument();
   expect(screen.queryByText(/Everything stays/)).toBeNull();
-  // the logs behind stuck agents do hold what agents said, and Clear activity leaves them
-  expect(screen.getByText(/commands, errors and closing messages.*Clear activity doesn’t remove them/)).toBeInTheDocument();
+  // the logs behind stuck agents do hold what agents said
+  expect(screen.getByText(/commands, errors and closing messages.*Up to 100 MB; the oldest are removed first\./)).toBeInTheDocument();
 });
 
 test("a failed change shows, and the switch stays as it was", async () => {
@@ -366,7 +521,7 @@ test("Use Assieme from other apps lists each app", async () => {
   b.assistantsStatus.mockResolvedValue(APPS({ code: true, app: true }));
   await open();
   screen.getByText("Use Assieme from other apps");
-  screen.getByText("Assieme in the apps you already use: they see your teams, design new ones and run them. Steering needs no approval. Spending, merging and permanent changes ask you first.");
+  screen.getByText("Assieme in the apps you already use: they see your teams, design new ones and run them. Steering needs no approval. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.");
   screen.getByText("Claude Code");
   screen.getByText("The Claude app");
   screen.getByText("Codex in the ChatGPT app");
@@ -546,49 +701,11 @@ test("Teams: agents started outside Assieme are hidden until the switch is on, a
   expect(screen.getByRole("button", { name: "Change the groups" })).toBeInTheDocument();
 });
 
-test("pause rules are off by default and show their evidence state", async () => {
+test("Fixes: freeing memory says what it can lose, and there is no Troubleshooting", async () => {
   await open("Fixes");
-  const tokens = screen.getByRole("switch", { name: "High token use" });
-  const acting = screen.getByRole("switch", { name: "Keeps acting when blocked" });
-  expect([tokens.getAttribute("aria-checked"), acting.getAttribute("aria-checked")]).toEqual(["false", "false"]);
-  expect(screen.getByText("Pause an agent whose last 20 steps used 3 times this repository’s usual tokens.")).toBeInTheDocument();
-  expect(screen.getByText("Pause an agent that runs 5 more commands after a command failed in a way it cannot fix.")).toBeInTheDocument();
-  expect(screen.getByText("Learning this repository’s usual token use: 9 of 22 runs seen")).toBeInTheDocument();
-  expect(screen.getByText("Ready to turn on: tested on 22 earlier runs, it paused an agent that was fine at most 1 time in 10.")).toBeInTheDocument();
-  expect(tokens).toBeDisabled(); // it can't act before it has learned
-  fireEvent.click(acting);
-  await flush();
-  expect(b.setSetting).toHaveBeenCalledWith("pause_rules.keeps_acting", true);
-});
-
-test("a pause rule shows on only while it acts, and can always be turned off", async () => {
-  const rule = (live: boolean) => ({ bound: 3, after_blocked: 5, target: 22,
-    rules: { high_tokens: { scored: 9, ready: false, live }, keeps_acting: { scored: 22, ready: true, live: false } } });
-  b.getSettings.mockResolvedValue({ ...VALUES, pause_rules: { high_tokens: true, keeps_acting: true } });
-  b.ladderStatus.mockResolvedValue(rule(true));
-  await open("Fixes");
-  const tokens = screen.getByRole("switch", { name: "High token use" });
-  expect(tokens.getAttribute("aria-checked")).toBe("true");
-  expect(tokens).toBeEnabled();
-  expect(screen.getByRole("switch", { name: "Keeps acting when blocked" }).getAttribute("aria-checked")).toBe("false"); // moved back to learning
-  b.ladderStatus.mockResolvedValue(rule(false));
-  fireEvent.click(tokens);
-  await flush();
-  expect(b.setSetting).toHaveBeenCalledWith("pause_rules.high_tokens", false);
-});
-
-test("earlier rules switches set ladder nudges and ladder attention to today", async () => {
-  await open("Fixes");
-  expect(screen.queryByRole("radiogroup", { name: "Suggestions" })).toBeNull(); // Troubleshooting starts closed
-  fireEvent.click(screen.getByRole("button", { name: /Troubleshooting/ }));
-  const suggestions = screen.getByRole("radiogroup", { name: "Suggestions" });
-  expect(within(suggestions).getByRole("radio", { name: "Current" }).getAttribute("aria-checked")).toBe("true");
-  fireEvent.click(within(suggestions).getByRole("radio", { name: "Earlier" }));
-  await flush();
-  expect(b.setSetting).toHaveBeenCalledWith("ladder.nudges", "today");
-  fireEvent.click(within(screen.getByRole("radiogroup", { name: "Notifications" })).getByRole("radio", { name: "Earlier" }));
-  await flush();
-  expect(b.setSetting).toHaveBeenCalledWith("ladder.attention", "today");
+  screen.getByText("The agent sums up its conversation so far to make room. Small details can be lost.");
+  expect(screen.queryByRole("button", { name: /Troubleshooting/ })).toBeNull();
+  expect(screen.queryByRole("radiogroup", { name: "Suggestions" })).toBeNull();
 });
 
 test("General: the Appearance row sets the musician mode, and Light is not offered yet", async () => {
@@ -633,8 +750,16 @@ test("General: the version row while checking, and when an update is ready", asy
   b.updateRestart.mockResolvedValue(undefined);
   await open();
   screen.getByText("0.5.0 is downloaded. Your agents keep running while Assieme restarts.");
+  expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Restart to update" }));
   expect(b.updateRestart).toHaveBeenCalledOnce();
+});
+
+test("General: no other check while an update is coming down", async () => {
+  b.updateState.mockResolvedValue({ state: "downloading", version: "0.5.0", current: "0.4.0", checked_at: null });
+  await open();
+  screen.getByText("Downloading 0.5.0…");
+  expect(screen.getByRole("button", { name: "Check for updates" })).toBeDisabled();
 });
 
 test("Fixes: no progress waits 10 minutes unless the settings say otherwise", async () => {
@@ -643,7 +768,7 @@ test("Fixes: no progress waits 10 minutes unless the settings say otherwise", as
   cleanup();
   b.getSettings.mockResolvedValue({ ...VALUES, thresholds: { quiet_minutes: 25, memory_full: 0.75 } });
   await open("Notifications");
-  screen.getByText("A question, a permission prompt, a plan to approve, or no saved edit or passing test for 25 min (Settings › Fixes).");
+  screen.getByText(/Also no progress for 25 min, unless Assieme fixes that on its own \(Settings › Fixes\)\./);
 });
 
 test("Team rules: a Waiting line counts the agents that have not got the latest change", async () => {

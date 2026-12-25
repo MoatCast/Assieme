@@ -187,19 +187,6 @@ def test_short_cells_and_kinds_are_shown_but_left_out_of_the_pass():
     assert not labelling.report([])['passed']
 
 
-def test_corrected_accuracy():
-    assert labelling.corrected_accuracy(90, 100, 0, 100)[0] == pytest.approx(0.9)
-    assert labelling.corrected_accuracy(90, 100, 10, 100)[0] == pytest.approx(1.0)   # agreement 1 - e means perfect
-    p, lo, hi = labelling.corrected_accuracy(80, 100, 5, 100)
-    assert 0 <= lo <= p <= hi <= 1
-    assert labelling.corrected_accuracy(3, 4, 3, 4)[1:] == (0.0, 1.0)   # so few checks that Claude may be chance
-
-
-def test_corrected_accuracy_refuses_when_claude_is_no_better_than_chance():
-    with pytest.raises(ValueError, match='chance'):
-        labelling.corrected_accuracy(3, 6, 5, 6)   # 5 wrong in 6, with 6 states
-
-
 def exported(i, label, staged=False):
     """A row as `assieme ladder-export` writes it."""
     return {'id': i, 'kind': 'codex', 'session': 'r@0', 't': 0, 'text': f'pending call exec: make {i}', 'label': label,

@@ -2,13 +2,13 @@
 // in the person's own words, and the containers its agents need.
 import { useEffect, useRef, useState } from "react";
 import {
-  checkProject, containerStatus, draftEdit, fieldOf, getSettings, suggestTeam, teamPresets,
+  checkProject, containerBuild, containerStatus, draftEdit, fieldOf, getSettings, teamPresets, terminalState,
   type AgentKind, type ContainerState, type KindInfo, type ModelOptions, type PermissionTable, type Practices, type Preset,
   type ProjectCheck, type RoleDraft, type Settings, type TeamForm,
 } from "./bridge";
 import { errorText } from "./format";
 import { editReport, type Describe, type TeamChange } from "./newTeamSteps";
-import { checkProjectOn, suggestTeamOn } from "./remote";
+import { checkProjectOn } from "./remote";
 import { usePoll } from "./usePoll";
 
 /** The last team started, with the folder it worked in and its task. */
@@ -55,6 +55,11 @@ export function useNewTeamOptions(retryMs: number, onLoaded: (p: Presets, s: Set
   return { offline, presets, last, recent, loaded, practices, models, kinds, perms, defaults, setDefaults };
 }
 
+/** The folder's unsaved files the team starts with: all of them, without the ones left out one by one, or none. `private`: files
+ *  that look private and were ticked; the brain copies them into the agents' copies and they never go into git. */
+export type FileChoice = { include: boolean; without: string[]; private: string[] };
+const ALL_FILES: FileChoice = { include: true, without: [], private: [] };
+
 /** The team's folder, on this Mac or another machine, and what the check of it says. */
 export function useProjectCheck(recheckMs: number) {
   const [machine, showMachine] = useState<string | null>(null); // null: this Mac
@@ -63,7 +68,7 @@ export function useProjectCheck(recheckMs: number) {
   const [project, setProject] = useState("");
   const [check, setCheck] = useState<ProjectCheck | null>(null);
   const [checkError, setCheckError] = useState("");
-  const [without, setWithout] = useState(false); // Continue without the unsaved files
+  const [files, setFiles] = useState<FileChoice>(ALL_FILES);
   const [folderNote, setFolderNote] = useState("");
   const latest = useRef(0); // only the newest folder check may change what is shown
 
@@ -85,7 +90,7 @@ export function useProjectCheck(recheckMs: number) {
   /** A folder chosen: checked. */
   const choose = (p: string) => {
     setProject(p);
-    setWithout(false);
+    setFiles(ALL_FILES);
     setFolderNote("");
     return verify(p);
   };
@@ -116,47 +121,52 @@ export function useProjectCheck(recheckMs: number) {
     return () => { stopped = true; clearInterval(timer); };
   }, [check?.tools, check?.running_team, project, machine, recheckMs]);
 
-  return { machine, setMachine, changeMachine, project, check, checkError, without, setWithout, folderNote, setFolderNote, verify, choose };
+  return { machine, setMachine, changeMachine, project, check, checkError, files, setFiles, folderNote, setFolderNote, verify, choose };
 }
 
 /** Which agent changes a team in your own words, when both are installed: the one picked last. */
 const EDITOR_KEY = "assieme.team-editor";
-type Answers = { review: string; priority: string };
 
-/** The team changed in the person's own words or by the two questions, with what changed and Undo. `team` is the team on
+/** The team changed in the person's own words, with what changed and Undo. `team` is the team on
  *  screen; `replace` puts another in its place. */
-export function useDraftEdit({ team, replace, form, machine, installed, fit, defaults, describe, touched }: {
+export function useDraftEdit({ team, replace, form, installed, fit, defaults, describe, touched }: {
   team: { roles: RoleDraft[]; why: string; chosen: string };
   replace: (t: { roles: RoleDraft[]; why: string; chosen: string }) => void;
-  form: () => TeamForm; machine: string | null; installed: (readonly [AgentKind, string])[];
+  form: () => TeamForm; installed: (readonly [AgentKind, string])[];
   fit: (roles: RoleDraft[], d?: Settings["defaults"] | null) => RoleDraft[]; defaults: Settings["defaults"];
   describe: Describe; touched: () => void;
 }) {
   const [words, setWords] = useState("");
   const [changing, setChanging] = useState(false);
   const [changeError, setChangeError] = useState("");
-  const [report, setReport] = useState<{ changes: TeamChange[]; changed: string[]; by: string; undo: typeof team & { answers: Answers } } | null>(null);
-  const [answers, setAnswers] = useState<Answers>({ review: "", priority: "" });
+  const [report, setReport] = useState<{ changes: TeamChange[]; changed: string[]; by: string; undo: typeof team } | null>(null);
   const [editorPick, setEditorPick] = useState(() => localStorage.getItem(EDITOR_KEY));
   // Who changes the team in your own words: Claude Code or Codex, the one you picked last when both are installed.
   const editors = installed.filter(([id]) => id === "claude" || id === "codex");
   const editor = editors.find(([id]) => id === editorPick) ?? editors[0];
   const pickEditor = (id: string) => { localStorage.setItem(EDITOR_KEY, id); setEditorPick(id); };
-  const undoChange = () => { if (!report) return; const { answers: a, ...was } = report.undo; replace(was); setAnswers(a); setReport(null); };
+  const now = useRef(team); // the team as the answer arrives: an improved brief can land while it is on its way
+  now.current = team;
+  const asked = useRef(0); // only the newest change may land
+  /** Another team takes this one's place: the last change's report goes, and one still on its way is dropped. */
+  const reset = () => { asked.current++; setChanging(false); setReport(null); };
+  const undoChange = () => { if (!report) return; replace(report.undo); setReport(null); };
 
   /** Runs one change of the team: what comes back replaces it, and the card says what changed. */
   const change = async (by: string, ask: () => Promise<{ roles: RoleDraft[]; why: string }>) => {
+    const id = ++asked.current;
     setChanging(true);
     setChangeError("");
     try {
       const { roles, why } = await ask();
-      setReport({ ...editReport(team.roles, roles, describe), by, undo: { ...team, answers } });
+      if (id !== asked.current) return;
+      setReport({ ...editReport(now.current.roles, roles, describe), by, undo: now.current });
       replace({ roles, why, chosen: "" });
       touched();
     } catch (e) {
-      setChangeError(fieldOf(e).message);
+      if (id === asked.current) setChangeError(fieldOf(e).message);
     } finally {
-      setChanging(false);
+      if (id === asked.current) setChanging(false);
     }
   };
   /** 5c: the team changed in the person's own words; the card says what changed, with Undo. */
@@ -169,36 +179,35 @@ export function useDraftEdit({ team, replace, form, machine, installed, fit, def
       return { roles, why: d.why || team.why };
     });
   };
-  /** 5c's two questions: each answer asks for a team that fits, as Help me choose does. */
-  const answer = async (next: Answers) => {
-    setAnswers(next);
-    await change("Assieme", async () => {
-      const { project, task } = form();
-      const a = { project, size: task ? "" : "feature", review: next.review === "end" ? "end" : "every",
-        budget: next.priority === "fast" ? "fast" : "lean", ...(task ? { task } : {}) };
-      const s = await (machine ? suggestTeamOn(a, machine) : suggestTeam(a));
-      return { roles: fit(s.roles, defaults ?? null), why: s.why };
-    });
-  };
-
-  return { words, setWords, changing, changeError, report, clearReport: () => setReport(null), undoChange, changeTeam, answers, answer,
+  return { words, setWords, changing, changeError, report, reset, undoChange, changeTeam,
     editors, editor, pickEditor };
 }
 
-/** Containers need Docker Desktop running and the container built: asked again every few seconds while `on`. */
+/** Containers need Docker Desktop running and the container built: asked again every few seconds while `on`. `builds`:
+ *  each Download and build under way, by its terminal, or why the last one failed. */
 export function useContainers(roles: RoleDraft[], on: boolean, recheckMs: number) {
   const [docker, setDocker] = useState<Partial<Record<AgentKind, ContainerState>>>({});
   const boxed = [...new Set(roles.filter((r) => r.container).map((r) => r.agent))].join(",");
-  useEffect(() => {
-    if (!boxed || !on) return;
-    let stopped = false;
-    const ask = () => {
-      for (const k of boxed.split(",") as AgentKind[])
-        Promise.resolve(containerStatus(k)).then((st) => { if (!stopped && st) setDocker((d) => ({ ...d, [k]: st })); }, () => {});
-    };
-    ask();
-    const t = setInterval(ask, recheckMs);
-    return () => { stopped = true; clearInterval(t); };
-  }, [boxed, on, recheckMs]);
-  return docker;
+  const [builds, setBuilds] = useState<Partial<Record<AgentKind, { address?: string; error?: string }>>>({});
+  usePoll(async (live) => {
+    await Promise.all((boxed.split(",") as AgentKind[]).map(async (k) => {
+      const address = builds[k]?.address;
+      // the terminal first: a build that ends between the two answers must not read as failed
+      const ended = !!address && (await terminalState(address).catch(() => "running")) === "finished";
+      const st = await containerStatus(k);
+      if (!live() || !st) return;
+      setDocker((d) => ({ ...d, [k]: st }));
+      if (address && (ended || st.image_ready))
+        setBuilds((b) => ({ ...b, [k]: st.image_ready ? undefined : { error: "The build didn’t finish. Its terminal shows why; try again." } }));
+    }));
+  }, recheckMs, [boxed, builds], !!boxed && on);
+  const build = async (k: AgentKind) => {
+    try {
+      const { address } = await containerBuild(k);
+      setBuilds((b) => ({ ...b, [k]: { address } }));
+    } catch (e) {
+      setBuilds((b) => ({ ...b, [k]: { error: errorText(e) } }));
+    }
+  };
+  return { docker, builds, build };
 }

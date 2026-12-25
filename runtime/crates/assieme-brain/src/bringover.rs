@@ -89,21 +89,17 @@ use crate::quiet::real;
 
 // --- what agents ran where -------------------------------------------------------------------------------------------
 
-/// The first `n` JSON rows of a log; bad lines are skipped. A line ends at `\n`, `\r\n` or a lone `\r`, as text
-/// files read it.
+/// The first `n` JSON rows of a log, read no further; bad lines are skipped. A line ends at `\n`, `\r\n` or a lone
+/// `\r`, as text files read it.
 fn rows(path: &Path, n: usize) -> Vec<Value> {
-    let Ok(bytes) = std::fs::read(path) else { return vec![] };
-    let text = String::from_utf8_lossy(&bytes).replace("\r\n", "\n").replace('\r', "\n");
-    let mut out = vec![];
-    for line in text.split_inclusive('\n') {
-        if let Ok(v) = crate::util::parse_json_bytes(line.as_bytes()) {
-            out.push(v);
-        }
-        if out.len() >= n {
-            break;
-        }
-    }
-    out
+    use std::io::BufRead;
+    let Ok(file) = std::fs::File::open(path) else { return vec![] };
+    let chunks = std::io::BufReader::new(file).split(b'\n').map_while(Result::ok);
+    let parsed = chunks.flat_map(|chunk| {
+        let lines = String::from_utf8_lossy(&chunk).into_owned();
+        lines.split('\r').filter_map(|l| crate::util::parse_json_bytes(l.as_bytes()).ok()).collect::<Vec<_>>()
+    });
+    parsed.take(n).collect()
 }
 
 fn files(pattern: &str) -> Vec<PathBuf> {
@@ -165,27 +161,59 @@ pub(crate) fn history(claude_dir: &Path, codex_dir: &Path, now: Timestamp, days:
     out
 }
 
-/// The agent programs Assieme knows that are running, from their working folders (`lsof`, asked as
-/// `sysinfo` would add crates the notices script can't give a license text for).
+/// The agent programs Assieme knows that are running, from their working folders (`lsof` and `ps`, asked as
+/// `sysinfo` would add crates the notices script can't give a license text for). None of them when one of these doesn't
+/// answer: with a part of the list, two agents in one folder can look like one.
 pub(crate) fn running_agents() -> Vec<Proc> {
-    let mut cmd = std::process::Command::new("lsof");
-    cmd.args(["-a", "-d", "cwd", "-Fpcn"]);
-    for (program, _) in AGENT_PROGRAMS {
-        cmd.args(["-c", program]);
+    let ask = |program: &str, args: &[&str]| {
+        let mut cmd = std::process::Command::new(program);
+        cmd.args(args);
+        let out = crate::setup::run(cmd, None, LIMIT).ok().flatten()?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let cwds = ["-a", "-d", "cwd", "-Fpcn"];
+    let by_file: Vec<&str> = cwds.into_iter().chain(AGENT_PROGRAMS.iter().flat_map(|(p, _)| ["-c", p])).collect();
+    // `lsof` names a program after its file, and Claude Code's own installer names that after the version: `claude` is a
+    // link to it. `ps` gives the name it was started by.
+    let (Some(files), Some(names)) = (ask("lsof", &by_file), ask("ps", &["-axo", "pid=,comm="])) else {
+        return vec![];
+    };
+    let mut out = parse_lsof(&files, &BTreeMap::new());
+    let mut named = started_as(&names);
+    named.retain(|pid, _| !out.iter().any(|p| p.pid == *pid));
+    if !named.is_empty() {
+        let pids = named.keys().map(i32::to_string).collect::<Vec<_>>().join(",");
+        let Some(more) = ask("lsof", &[&cwds[..], &["-p", &pids]].concat()) else { return vec![] };
+        out.extend(parse_lsof(&more, &named));
     }
-    let Ok(Some(listed)) = crate::setup::run(cmd, None, LIMIT) else { return vec![] };
-    parse_lsof(&String::from_utf8_lossy(&listed.stdout))
+    out
 }
 
-/// `lsof -Fpcn` lines: a `p` line starts a process, its `c` line names its command, each `n` line is a folder.
-fn parse_lsof(text: &str) -> Vec<Proc> {
+/// The agent programs among `ps` lines of a process and the name it was started by, which can hold spaces.
+fn started_as(ps: &str) -> BTreeMap<i32, &'static str> {
+    let kind = |name: &str| AGENT_PROGRAMS.iter().find(|(p, _)| *p == base_name(name)).map(|(_, k)| *k);
+    ps.lines()
+        .filter_map(|l| {
+            let (pid, name) = l.trim().split_once(' ')?;
+            Some((pid.parse().ok()?, kind(name.trim())?))
+        })
+        .collect()
+}
+
+/// `lsof -Fpcn` lines: a `p` line starts a process, its `c` line names its command, each `n` line is a folder. `named`:
+/// the kinds of the processes known by another name.
+fn parse_lsof(text: &str, named: &BTreeMap<i32, &'static str>) -> Vec<Proc> {
     let (mut out, mut kind, mut pid) = (vec![], None::<&str>, 0);
     for line in text.lines() {
         let (tag, value) = line.split_at(line.chars().next().map_or(0, char::len_utf8));
+        // lsof cuts a command's name at nine characters
+        let by_file = || AGENT_PROGRAMS.iter().find(|(p, _)| value.starts_with(&p[..p.len().min(9)])).map(|(_, k)| *k);
         match tag {
-            "p" => (kind, pid) = (None, value.parse().unwrap_or(0)),
-            // lsof cuts a command's name at nine characters
-            "c" => kind = AGENT_PROGRAMS.iter().find(|(p, _)| value.starts_with(&p[..p.len().min(9)])).map(|(_, k)| *k),
+            "p" => {
+                pid = value.parse().unwrap_or(0);
+                kind = named.get(&pid).copied();
+            }
+            "c" => kind = kind.or_else(by_file),
             "n" => out.extend(kind.map(|k| Proc { kind: k.into(), cwd: value.to_string(), pid })),
             _ => {}
         }
@@ -995,19 +1023,14 @@ pub fn draft(id: &str, ticked: &[String]) -> Result<Value, BrainError> {
     let by_branch_task: BTreeMap<&str, &VkTask> =
         g.tasks.iter().filter_map(|t| Some((t.branch.as_deref().filter(|b| !b.is_empty())?, t))).collect();
     let (mut roles, mut by_branch) = (vec![], BTreeMap::<String, String>::new());
-    let clis: Vec<&str> = crate::launch::CLIS.iter().map(|(k, _)| *k).collect();
     for (n, f) in chosen.iter().enumerate() {
         let name = format!("builder-{}", n + 1);
-        let agent = f.kind.as_deref().filter(|k| clis.contains(k)).unwrap_or("claude");
-        match f.kind.as_deref() {
-            None => note(
+        let agent = f.kind.as_deref().unwrap_or("claude");
+        if f.kind.is_none() {
+            note(
                 "Which agent worked here isn't recorded, so they start with Claude Code. Change it if needed.",
                 Some(&name),
-            ),
-            Some(k) if !clis.contains(&k) => {
-                note("They ran an agent Assieme doesn't start yet, so they start with Claude Code.", Some(&name))
-            }
-            _ => {}
+            );
         }
         let task = by_branch_task.get(f.branch.as_str());
         let mut brief = task.map_or(String::new(), |t| {

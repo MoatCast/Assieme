@@ -45,13 +45,36 @@ struct Inner {
     answer: Option<Phase>,
     answers: u64,
     found: Option<(Update, Vec<u8>)>,
-    /// The version being downloaded.
+    /// The version being downloaded or installed.
     coming: Option<String>,
     error: Option<String>,
     downloaded_at: Option<u64>,
     checked_at: Option<u64>,
     /// The version just installed, until its "Updated to" notice is dealt with.
     updated: Option<String>,
+}
+
+impl Inner {
+    /// Starts a check, or answers false when none is needed: one is out already, or an update is downloaded. Asked by
+    /// hand while one is out, that one becomes the person's and shows its answer.
+    fn begin(&mut self, by_hand: bool) -> bool {
+        if self.phase == Phase::Ready {
+            return false;
+        }
+        if by_hand {
+            self.asked = true;
+            self.answer = None;
+            if self.phase != Phase::Downloading {
+                self.phase = Phase::Checking;
+            }
+        }
+        if self.busy {
+            return false;
+        }
+        self.busy = true;
+        self.error = None;
+        true
+    }
 }
 
 /// Managed state: the update, and the Assieme menu item that reads "Check for Updates…" or "Restart to Update".
@@ -227,20 +250,11 @@ async fn look(app: &AppHandle) -> Result<Option<Update>, String> {
 /// update is downloaded: it stays until Assieme restarts.
 pub async fn check(app: &AppHandle, by_hand: bool) {
     let u = app.state::<Updates>();
-    {
-        let mut g = lock(&u);
-        if g.busy || g.phase == Phase::Ready {
-            return;
-        }
-        g.busy = true;
-        g.error = None;
-        if by_hand {
-            g.phase = Phase::Checking;
-            g.asked = true;
-            g.answer = None;
-        }
-    }
+    let started = lock(&u).begin(by_hand);
     publish(app);
+    if !started {
+        return;
+    }
     let result = match look(app).await {
         Ok(Some(update)) => {
             {
@@ -258,7 +272,7 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
         Ok(None) => Ok(None),
         Err(e) => Err(e),
     };
-    {
+    let answered = {
         let mut g = lock(&u);
         g.busy = false;
         g.coming = None;
@@ -276,7 +290,7 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
             Err(e) => {
                 eprintln!("assieme: the update check failed: {e}");
                 // The hourly check is silent: a failure there leaves what the person last saw.
-                g.phase = if by_hand {
+                g.phase = if g.asked {
                     g.error = Some("Couldn’t reach GitHub".into());
                     Phase::Failed
                 } else if matches!(g.phase, Phase::Checking | Phase::Downloading) {
@@ -286,11 +300,7 @@ pub async fn check(app: &AppHandle, by_hand: bool) {
                 };
             }
         }
-    }
-    let answered = {
-        let mut g = lock(&u);
-        g.asked = false;
-        if by_hand && matches!(g.phase, Phase::Latest | Phase::Failed) {
+        if std::mem::take(&mut g.asked) && matches!(g.phase, Phase::Latest | Phase::Failed) {
             g.answer = Some(g.phase);
             g.answers += 1;
             Some(g.answers)
@@ -329,18 +339,62 @@ pub fn watch(app: &AppHandle) {
     });
 }
 
-/// Installs the downloaded update, once. Takes it first, so a second call (restart, then exit) does nothing.
-fn install(app: &AppHandle) -> Result<bool, String> {
-    let found = lock(&app.state::<Updates>()).found.take();
-    let Some((update, bytes)) = found else {
+/// Takes the kept download with `swap` and runs `install` on it. False when there is none. One that fails is put back:
+/// it can be tried again, or installed at quit.
+fn install_kept<T>(
+    swap: impl Fn(Option<T>) -> Option<T>,
+    install: impl FnOnce(&T) -> Result<(), String>,
+) -> Result<bool, String> {
+    let Some(kept) = swap(None) else {
         return Ok(false);
     };
-    update.install(bytes).map_err(|e| e.to_string())?;
-    Ok(true)
+    let done = install(&kept);
+    if done.is_err() {
+        swap(Some(kept));
+    }
+    done.map(|()| true)
 }
 
-/// Quitting with an update downloaded installs it, so the next launch is the new version.
+/// Held while an update installs.
+static INSTALLING: Mutex<()> = Mutex::new(());
+
+/// Installs the downloaded update, once. Takes it first, so a second call (restart, then exit) does nothing.
+fn install(app: &AppHandle) -> Result<bool, String> {
+    let _one = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
+    let u = app.state::<Updates>();
+    install_kept(
+        |update| {
+            let mut g = lock(&u);
+            let taken = std::mem::replace(&mut g.found, update);
+            // the pages name the version while it installs
+            g.coming = taken.as_ref().map(|(u, _)| u.version.clone());
+            taken
+        },
+        |(update, bytes)| {
+            let failed = |e| format!("Couldn’t install Assieme {}: {e}", update.version);
+            update.install(bytes).map_err(failed)
+        },
+    )
+}
+
+/// Waits for `busy` to be free, at most `most`.
+fn wait_for(busy: &Mutex<()>, most: Duration) {
+    let until = std::time::Instant::now() + most;
+    while matches!(busy.try_lock(), Err(std::sync::TryLockError::WouldBlock))
+        && std::time::Instant::now() < until
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Quitting with an update downloaded installs it, so the next launch is the new version. A quit while one installs
+/// waits for it: ending halfway could leave no app to open.
 pub fn install_at_exit(app: &AppHandle) {
+    // bounded: an install that asks for an administrator needs this thread
+    wait_for(&INSTALLING, Duration::from_secs(20));
+    if INSTALLING.try_lock().is_err() {
+        return;
+    }
     if let Err(e) = install(app) {
         eprintln!("assieme: installing the update at quit failed: {e}");
     }
@@ -379,10 +433,23 @@ pub async fn update_restart(app: AppHandle) -> Result<(), String> {
 
 async fn restart(app: AppHandle) -> Result<(), String> {
     crate::windows::save(&app);
-    if !install(&app)? {
-        return Err("no update is downloaded".into());
+    let installed = install(&app).inspect_err(|e| {
+        lock(&app.state::<Updates>()).error = Some(e.clone());
+        publish(&app); // the notices show it: the native menu has no place for it
+    })?;
+    if !installed {
+        return none_left(lock(&app.state::<Updates>()).phase);
     }
     app.restart()
+}
+
+/// The answer to a press that found no download to install. While an earlier press installs it the phase stays
+/// `Ready`, and that press restarts Assieme or shows why it couldn't.
+fn none_left(phase: Phase) -> Result<(), String> {
+    match phase {
+        Phase::Ready => Ok(()),
+        _ => Err("no update is downloaded".into()),
+    }
 }
 
 /// The "Updated to" notice is dealt with (clicked, closed, or the window open for an hour): it does not come back.
@@ -397,7 +464,7 @@ pub fn update_seen(app: AppHandle) {
 /// Help › What's New, the Assieme menu's item, and the panel's "What's new": the change log in a window of its own.
 #[tauri::command]
 pub fn update_whats_new(app: AppHandle) {
-    crate::windows::send_to_team_window(&app, "assieme-whats-new");
+    crate::windows::send_to_team_window(&app, "assieme-whats-new", ());
 }
 
 #[derive(Serialize, PartialEq, Debug)]
@@ -470,7 +537,42 @@ pub async fn release_notes(app: AppHandle) -> Result<Releases, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Phase, Release, iso, menu_label, releases, updated};
+    use super::{Inner, Phase, install_kept, iso, menu_label, none_left, releases, updated};
+    use std::cell::RefCell;
+
+    #[test]
+    fn an_update_that_fails_to_install_is_kept_for_another_try() {
+        let kept = RefCell::new(Some("0.5.0"));
+        let swap = |u| kept.replace(u);
+        let failed = install_kept(swap, |_| Err("no room".into()));
+        assert_eq!(failed, Err("no room".to_string()));
+        assert_eq!(*kept.borrow(), Some("0.5.0"));
+        assert_eq!(install_kept(swap, |_| Ok(())), Ok(true));
+        assert_eq!(install_kept(swap, |_| Ok(())), Ok(false), "installed once");
+    }
+
+    #[test]
+    fn a_second_restart_during_an_install_is_no_error() {
+        assert_eq!(none_left(Phase::Ready), Ok(()), "the first one restarts");
+        assert!(none_left(Phase::Idle).is_err());
+    }
+
+    #[test]
+    fn asking_during_the_hourly_check_gets_its_answer() {
+        let mut g = Inner::default();
+        assert!(g.begin(false));
+        assert!(!g.begin(true), "one check at a time");
+        assert_eq!(
+            menu_label(g.phase, g.asked, g.answer),
+            ("Checking for Updates…", false)
+        );
+        g.phase = Phase::Downloading;
+        assert!(!g.begin(true));
+        assert!(g.phase == Phase::Downloading && g.asked);
+        g.phase = Phase::Ready;
+        g.asked = false;
+        assert!(!g.begin(true) && !g.asked);
+    }
 
     #[test]
     fn the_notice_shows_only_after_a_restart_into_another_version() {

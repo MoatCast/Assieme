@@ -7,12 +7,12 @@ export const AGENT_KINDS: { id: AgentKind; name: string; maker: string }[] = [
   { id: "antigravity", name: "Antigravity", maker: "Google" },
   { id: "gemini", name: "Gemini CLI", maker: "Google · paid key only" },  // personal accounts were cut off in June 2026
   { id: "opencode", name: "OpenCode", maker: "open source" },
-  { id: "cursor", name: "Cursor", maker: "Anysphere" },
+  { id: "cursor", name: "Grok Build", maker: "SpaceX · formerly Cursor" },
 ];
 export const kindName = (k: AgentKind) => AGENT_KINDS.find((x) => x.id === k)?.name ?? k;
 /** Antigravity isn't in the container recipe (runtime/crates/assieme-brain/assets/container/Dockerfile). */
 export const canContain = (k: AgentKind) => k !== "antigravity";
-/** Kinds whose sign-in is a file a container can read; Claude Code and Cursor keep theirs in the Mac's Keychain. */
+/** Kinds whose sign-in is a file a container can read; Claude Code and Grok Build keep theirs in the Mac's Keychain. */
 export const canShareSignin = (k: AgentKind) => ["codex", "gemini", "opencode"].includes(k);
 /** Kinds that continue their conversation after a restart (`resumes` in launch.rs), and whose own auto mode decides
  *  what no permission rule names. The others start a new conversation, and ask the person. */

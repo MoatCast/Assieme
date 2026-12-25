@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { expect, test, vi } from "vitest";
-import { Checkbox, Dropdown, TextField } from "./Fields";
+import { Checkbox, Dropdown, DropdownLabel, TextField } from "./Fields";
+import { MenuButton, MenuItem } from "./Menu";
 
 test("Checkbox: Space toggles, Enter and held keys do not, mixed reads as mixed and becomes checked", () => {
   const onChange = vi.fn();
@@ -68,4 +69,23 @@ test("TextField: labelled, one line or several, invalid with its message read ou
   expect([area.tagName, area.getAttribute("rows"), area.getAttribute("spellcheck")]).toEqual(["TEXTAREA", "4", "false"]);
   expect(area).toBeInvalid();
   expect(area).toHaveAccessibleDescription("A team needs a name.");
+});
+
+test("Dropdown: its label shows above only when asked, and names it either way; an option's hint is at the end of its row", () => {
+  const field = (showLabel?: boolean) => <Dropdown label="Give it to" showLabel={showLabel} value="a" onChange={() => {}}
+    options={[{ value: "a", label: "builder-1", hint: "Working" }]} />;
+  const { rerender } = render(field());
+  expect(screen.getByText("Give it to")).not.toBeVisible();
+  rerender(field(true));
+  expect(screen.getByText("Give it to")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Give it to builder-1" }));
+  expect(screen.getByRole("menuitemradio").querySelector(".hint")!.textContent).toBe("Working");
+});
+
+test("DropdownLabel: a menu of its own rows looks like a Dropdown", () => {
+  const { container } = render(<><Dropdown label="Role" value="b" onChange={() => {}} options={[{ value: "b", label: "Builder" }]} />
+    <MenuButton className="ui-dropdown-field" label={<DropdownLabel>Builder</DropdownLabel>}><MenuItem>Builder</MenuItem></MenuButton></>);
+  const [own, made] = container.querySelectorAll(".ui-dropdown-field");
+  expect(made.querySelector(".value")!.textContent).toBe("Builder");
+  expect(made.querySelector(".chevron")!.outerHTML).toBe(own.querySelector(".chevron")!.outerHTML);
 });

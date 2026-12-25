@@ -35,5 +35,5 @@ export function mergeOrder(changes: Change[]): Step[] {
 export function shares(change: Change, all: Change[]): string | null {
   const files = [...new Set(all.filter((c) => c.role !== change.role).flatMap((c) => shared(change, c)))];
   if (!files.length) return null;
-  return files.length === 1 ? files[0] : `${files[0]} and ${files.length - 1} more`;
+  return files.length === 1 ? `\`${files[0]}\`` : `\`${files[0]}\` and ${files.length - 1} more`;
 }

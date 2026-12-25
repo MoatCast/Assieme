@@ -6,27 +6,31 @@ use crate::prelude::*;
 use crate::server::Handler;
 use crate::team::{ROLE, TEAM};
 use crate::util::{self, lock};
-use crate::{adapters, agenttools, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
+use crate::{adapters, agenttools, findings, live, newteam, preset, scripts, setup, status, tasks, team, worktree};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha1::Digest;
-use std::any::Any;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
 mod claim;
+mod edits;
 mod git;
 mod merge;
+mod steps;
 mod tests_run;
 mod views;
+use edits::*;
+pub(crate) use edits::{Clash, carry, two_versions};
 use git::*;
-pub(crate) use git::{status, tip};
+pub(crate) use git::{folder_edits, staged_refusal, status, tip, unfinished, untracked};
 use merge::*;
+use steps::*;
 pub use tests_run::test_command;
 use tests_run::*;
+use views::Heard;
 pub(crate) use views::NoteBranch;
-pub use views::{claude_said, codex_said};
 
 const MAX_DIFF: usize = 2_000_000;
 const TEAM_TESTS: &str = "team-tests.json";
@@ -34,7 +38,20 @@ const TESTS_TIMEOUT: Duration = Duration::from_secs(900);
 const PUSH_TIMEOUT: Duration = Duration::from_secs(120);
 const REVIEW_GIT_TIMEOUT: Duration = Duration::from_secs(120);
 const DEPENDENCIES: [&str; 3] = ["node_modules", ".venv", "venv"];
-const EDITORS: [&str; 4] = ["cursor", "code", "zed", "subl"];
+/// Each editor's command, and where its app keeps that command when the person never put it on the PATH.
+const EDITORS: [(&str, &str); 4] = [
+    ("cursor", "Cursor.app/Contents/Resources/app/bin/cursor"),
+    ("code", "Visual Studio Code.app/Contents/Resources/app/bin/code"),
+    ("zed", "Zed.app/Contents/MacOS/cli"),
+    ("subl", "Sublime Text.app/Contents/SharedSupport/bin/subl"),
+];
+
+/// The first editor whose command is on the PATH, else the first whose app is in one of `apps`.
+fn editor(apps: &[PathBuf], on_path: &dyn Fn(&str) -> Option<PathBuf>) -> Option<(&'static str, PathBuf)> {
+    let named = || EDITORS.iter().find_map(|(e, _)| Some((*e, on_path(e)?)));
+    let in_app = |(e, at): &(&'static str, &str)| Some((*e, apps.iter().map(|d| d.join(at)).find(|p| p.is_file())?));
+    named().or_else(|| EDITORS.iter().find_map(in_app))
+}
 const LOCAL_CHANGES: &str =
     "Your main checkout has uncommitted changes in the same files. Commit or set them aside, then merge again.";
 
@@ -82,6 +99,7 @@ fn team_file(folder: &Path) -> Option<toml::Table> {
 type Kept = BTreeMap<String, (String, String)>;
 
 /// A merge left in the agent's copy for it to finish: what to ask it, and whether this call started the merge.
+#[derive(Debug)]
 struct Resolving {
     path: String,
     text: String,
@@ -94,14 +112,20 @@ struct State {
     test_locks: BTreeMap<String, Arc<Mutex<()>>>,
     undos: BTreeMap<String, Undo>,
     /// (project, "<base tip> <tests>") -> how the "already failing on main" check of those tests stands.
-    claims: BTreeMap<(String, String), &'static str>,
-    transcripts: BTreeMap<PathBuf, (SystemTime, Box<dyn Any + Send>)>,
+    claims: BTreeMap<(String, String), claim::Checked>,
+    /// (team, role) -> the merge that runs with the person's edits to commit first.
+    merging: BTreeMap<(String, String), Arc<Mutex<Now>>>,
+    transcripts: BTreeMap<PathBuf, Heard>,
+    /// The folder each Codex session works in, from its first line, which never changes.
+    codex_folders: BTreeMap<PathBuf, String>,
     /// team -> (its refs as git lists them, its `waiting` rows): reused while no ref moves.
     waiting: BTreeMap<String, (String, Vec<Value>)>,
 }
 
 /// Tells the preview of (team, role) to stop; what it answers says whether one was running.
 pub type OnArchive = dyn Fn(&str, &str) -> Value + Send + Sync;
+/// The reviewer that reads the work of (team, role) now, if any.
+pub type Reading = dyn Fn(&str, &str) -> Option<String> + Send + Sync;
 
 /// Review: each agent's branch, its checks, merge, undo and discard.
 pub struct Review {
@@ -110,10 +134,36 @@ pub struct Review {
     lock: Mutex<()>, // one merge, undo or discard at a time
     state: Arc<Mutex<State>>,
     on_archive: Mutex<Box<OnArchive>>,
+    reading: Mutex<Box<Reading>>,
     /// The Activity log; None is the brain's own.
     pub log: Option<PathBuf>,
     /// Each team's test command, as the person chose it (§15).
     pub team_tests: PathBuf,
+}
+
+/// Every file the commits of the work add or change, also one taken out again since.
+fn committed(role: &str, [project, base, tip]: [&str; 3]) -> Result<Vec<String>, ReviewError> {
+    let range = format!("{base}..{tip}");
+    let log = ["log", "-m", "-z", "--format=", "--name-only", "--no-renames", "--diff-filter=d", &range, "--"];
+    let brought = git(project, &log);
+    if !brought.ok() {
+        return Err(err(format!("Couldn't read {role}'s commits: {}", brought.err.trim())));
+    }
+    let files = brought.out.split('\0').map(|f| f.trim_start_matches('\n')).filter(|f| !f.is_empty());
+    Ok(files.map(String::from).collect())
+}
+
+/// The refusal for `files`, if any: `why` they can't go, and `then`, what the person asked for.
+fn no_committed(role: &str, files: &[String], why: &str, then: &str) -> Result<(), ReviewError> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<String> = files.iter().map(|f| format!("`{f}`")).collect();
+    let it = if files.len() == 1 { "it" } else { "them" };
+    Err(err(format!(
+        "`{role}` committed {}, {why}. Ask `{role}` to take {it} out of its commits, then {then} again.",
+        util::and_list(&named, 3)
+    )))
 }
 
 impl Review {
@@ -124,6 +174,7 @@ impl Review {
             lock: Mutex::new(()),
             state: Arc::default(),
             on_archive: Mutex::new(Box::new(|_, _| Value::Null)),
+            reading: Mutex::new(Box::new(|_, _| None)),
             log: None,
             team_tests: crate::quiet::state_dir().join(TEAM_TESTS),
         }
@@ -132,6 +183,11 @@ impl Review {
     /// The brain stops the agent's preview before its folder goes.
     pub fn set_on_archive(&self, f: Box<OnArchive>) {
         *lock(&self.on_archive) = f;
+    }
+
+    /// The brain knows from the agents' sessions which reviewer reads whose work.
+    pub fn set_reading(&self, f: Box<Reading>) {
+        *lock(&self.reading) = f;
     }
 
     fn rows(&self, name: Option<&str>) -> Result<Vec<Value>, ReviewError> {
@@ -163,12 +219,53 @@ impl Review {
         out
     }
 
+    /// Removes the checkouts of test runs that were cut short, at brain start. The refs of a discard stay: they hold the
+    /// person's only copy of its unsaved edits.
+    pub(crate) fn tidy(&self) {
+        let projects: BTreeSet<String> = self.known_teams().into_values().collect();
+        for project in projects {
+            let gate = lock(&self.state).test_locks.entry(project.clone()).or_default().clone();
+            let _no_run_meanwhile = lock(&gate);
+            remove_left_checkouts(&project);
+        }
+    }
+
     /// Bring a team's container branches back; a team that does not load is not synced.
     fn sync(&self, name: &str) {
         let loaded = newteam::team_folder(&self.teams, name).ok().and_then(|f| preset::load(&f, true).ok());
         if let Some(team) = loaded {
             worktree::sync(&team);
         }
+    }
+
+    /// The private files the person ticked for the team, also while the rest of its team.toml can't be used.
+    fn ticked(&self, team: &str) -> Vec<String> {
+        let all = newteam::team_folder(&self.teams, team).ok().and_then(|f| team_file(&f));
+        let Some(all) = all else { return vec![] };
+        let roles = all.get("role").and_then(|r| r.as_array()).into_iter().flatten();
+        let files = roles.filter_map(|r| r.get("private_files")?.as_array()).flatten();
+        files.filter_map(|f| f.as_str()).map(String::from).collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// Refuses work with a private file the person ticked in any of its commits, also one taken out again since: a
+    /// merge and a push bring them all. `then`: what the person asked for.
+    fn no_private(&self, team: &str, role: &str, at: [&str; 3], then: &str) -> Result<(), ReviewError> {
+        let ([project, base, _], ticked) = (at, self.ticked(team));
+        if ticked.is_empty() {
+            return Ok(());
+        }
+        let files = private(project, &ticked, base, committed(role, at)?);
+        let kind = if files.len() == 1 { "a private file" } else { "private files" };
+        no_committed(role, &files, &format!("{kind} you ticked for this team"), then)
+    }
+
+    /// Refuses to publish a file git ignores in the project folder, ticked or not: it can hold passwords.
+    fn no_ignored(role: &str, [project, base, tip]: [&str; 3], then: &str) -> Result<(), ReviewError> {
+        let top = git(project, &["rev-parse", "--show-toplevel"]).out; // a push also brings the files beside the project
+        let top = top.trim_end_matches('\n');
+        let all = [String::new()]; // the folder that every file is in
+        let files = private(top, &all, base, committed(role, [project, base, tip])?);
+        no_committed(role, &files, "which git ignores in your project folder", then)
     }
 
     fn project(&self, name: &str) -> Result<String, ReviewError> {
@@ -212,8 +309,9 @@ impl Review {
             })
     }
 
-    pub fn team_live(&self, team: &str) -> bool {
-        self.rows(Some(team)).unwrap_or_default().iter().any(|r| r["state"] == "live")
+    /// Whether an agent of the team runs; an error when the core doesn't answer, which is not the same as "stopped".
+    pub fn team_live(&self, team: &str) -> Result<bool, ReviewError> {
+        Ok(self.rows(Some(team))?.iter().any(|r| r["state"] == "live"))
     }
 
     /// What the agent's work is compared with: the branch it goes back to, or while Assieme can't tell which that is
@@ -366,7 +464,9 @@ impl Review {
         let Some(r) = rows.iter().filter(mine).max_by_key(|r| r["created_ms"].as_i64().unwrap_or(0)) else {
             return Ok(json!({"live": false, "working": false, "address": null}));
         };
-        Ok(json!({"live": true, "working": r["status"]["state"] == "working", "address": r["address"]}))
+        Ok(
+            json!({"live": true, "working": r["status"]["state"] == "working", "address": r["address"], "parent": r["parent"]}),
+        )
     }
 
     fn ignored(project: &str) -> BTreeSet<String> {
@@ -392,17 +492,28 @@ impl Review {
         let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
         let mut tests = self.tests_check(team, &project, &path, &tip, &changed, retest, run_tests);
         tests["id"] = json!("tests");
+        let extra = tests.as_object_mut().and_then(|t| t.remove("extra"));
         let mut checks = vec![tests];
+        if let Some(mut x) = extra {
+            // the command names its folder already
+            let said = x["text"].as_str().unwrap_or("").rsplit(": ").next().unwrap_or("").to_string();
+            x["text"] = json!(format!("{}: {said}", x["command"].as_str().unwrap_or("")));
+            x["id"] = json!("extra-tests");
+            checks.push(x);
+        }
         let (goes_to, noted) = (self.goes_to(&project, &branch), worktree::started_from(&project, &branch));
         let own = match &goes_to {
             Ok(_) => own_branch(&project, &base),
             Err(_) => noted.clone().unwrap_or("its branch".into()),
         };
         let plan = self.plan(&project, &base, &tip).unwrap_or_default();
+        let mut conflicting = vec![];
         if let Err(e) = &goes_to {
             checks.push(json!({"id": "base", "state": "bad", "text": e.message, "detail": ""}));
         } else {
-            let conflicts = match conflicts(&project, plan.onto.as_ref().unwrap_or(&base), &branch) {
+            let found = conflicts(&project, plan.onto.as_ref().unwrap_or(&base), &branch);
+            conflicting = found.clone().unwrap_or_default();
+            let conflicts = match found {
                 None => ("none", "Couldn't check for conflicts".to_string()),
                 Some(f) if f.is_empty() => ("ok", format!("No conflicts with {own}")),
                 Some(f) => {
@@ -421,10 +532,15 @@ impl Review {
             .into_iter()
             .map(|(other, shared)| format!("{other} also changed {}", shared.join(", ")))
             .collect();
-        let text = if overlaps.is_empty() { "Only touched its own files".to_string() } else { overlaps.join("; ") };
-        checks.push(json!({"id": "own-files", "state": if overlaps.is_empty() { "ok" } else { "warn" }, "text": text, "detail": ""}));
+        if !overlaps.is_empty() {
+            checks.push(json!({"id": "own-files", "state": "warn", "text": overlaps.join("; "), "detail": ""}));
+        } else if !changed.is_empty() && changed.iter().all(|f| crate::reviewer::facts::test_path(f)) {
+            checks.push(json!({"id": "own-files", "state": "ok", "text": "Changes test files only", "detail": ""}));
+        }
+        let on = git(&path, &["branch", "--show-current"]).out.trim().to_string();
+        let other = Some(on).filter(|on| !on.is_empty() && *on != branch && Path::new(&path).is_dir());
         if dirty(&path) {
-            checks.push(json!({"id": "uncommitted", "state": "bad", "text": "Has uncommitted changes", "detail": ""}));
+            checks.push(json!({"id": "uncommitted", "state": "bad", "text": format!("{role} has uncommitted edits in its copy"), "detail": ""}));
         }
         // the diff leaves the saved edits out, so they are named; with other edits in the folder the merge waits anyway
         if !plan.saved.is_empty() && plan.edits.is_empty() {
@@ -433,13 +549,18 @@ impl Review {
                 format!("Merging {does} the edits you saved for this team in {}", util::and_list(&plan.saved, 3));
             checks.push(json!({"id": "saved-edits", "state": "warn", "text": text, "detail": ""}));
         }
+        let reading = (lock(&self.reading))(team, role);
+        if let Some(reader) = &reading {
+            checks.push(json!({"id": "reviewer", "state": "running", "text": format!("{reader} is still reading"), "detail": ""}));
+        }
+        let agent = self.agent(team, role).ok();
         Ok(
             json!({"team": team, "role": role, "project": util::file_name(&project), "base": own, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &from, &branch), "files": files, "diff": if too_big { "" } else { &diff },
-                  "too_big": too_big, "checks": checks, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "saved": plan.saved,
-                  "container": worktree::is_clone(&path),
-                  "claim_check": self.claim_check(team, role),
-                  "agent": self.agent(team, role).unwrap_or_else(|_| json!({"live": false, "working": false, "address": null}))}),
+                  "too_big": too_big, "checks": checks, "conflicts": conflicting, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "ignored": plan.ignored, "saved": plan.saved,
+                  "unsaved": Self::unsaved(&path, &branch, agent.as_ref()), "container": worktree::is_clone(&path), "copy_on": other,
+                  "claim_check": self.claim_check(team, role), "reading": reading,
+                  "agent": agent.unwrap_or_else(|| json!({"live": false, "working": false, "address": null}))}),
         )
     }
 
@@ -481,7 +602,9 @@ impl Review {
                 detail: detail.unwrap_or_default(),
             };
             let folder = newteam::team_folder(&self.teams, team).map_err(|e| stopped(e.message, None))?;
-            let tm = crate::preset::load(&folder, true).map_err(|e| stopped(e.0, None))?;
+            let mut tm = crate::preset::load(&folder, true).map_err(|e| stopped(e.0, None))?;
+            // its own edits, or the merge Assieme has just started for it, are what it goes on with
+            tm.roles.iter_mut().filter(|r| r.name == role).for_each(|r| r.keep_changes = true);
             let rows = self.rows(Some(team)).map_err(|e| stopped(e.message, None))?;
             let before = agenttools::addresses(rows.iter().filter(|r| r["labels"][ROLE] == role));
             let started = team::start(&tm, Some(text), &self.rt, &|_| true, Some(role))
@@ -497,10 +620,11 @@ impl Review {
         Ok(out)
     }
 
-    /// Ask the agent to resolve its conflicts, in the merge `start_resolving` left in its copy.
-    pub fn resolve(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
+    /// Ask the agent to resolve its conflicts, in the merge `start_resolving` left in its copy. `mine`: its conflicts
+    /// with the person's own uncommitted edits.
+    pub fn resolve(&self, team: &str, role: &str, mine: bool) -> Result<Value, ReviewError> {
         let _op = lock(&self.lock);
-        let Resolving { path, text, started } = self.start_resolving(team, role)?;
+        let Resolving { path, text, started } = self.start_resolving(team, role, mine)?;
         self.ask(team, role, &text).inspect_err(|_| {
             if started {
                 git(&path, &["merge", "--abort"]);
@@ -509,8 +633,10 @@ impl Review {
     }
 
     /// An agent may not run `git merge`, so the merge of its base is started in its copy, and the agent edits the
-    /// files, adds them and commits. Asked again, a merge already started stands.
-    fn start_resolving(&self, team: &str, role: &str) -> Result<Resolving, ReviewError> {
+    /// files, adds them and commits. Asked again, a merge already started stands. The person's own edits (`mine`) go in
+    /// as files saved for the team (`setup::BEFORE_TEAM_MESSAGE`): the merge then commits them itself, unless they
+    /// change again.
+    fn start_resolving(&self, team: &str, role: &str, mine: bool) -> Result<Resolving, ReviewError> {
         let (project, _, branch, path) = self.worktree(team, role)?;
         let base = self.goes_to(&project, &branch)?;
         let own = own_branch(&project, &base);
@@ -522,13 +648,47 @@ impl Review {
         if !Path::new(&path).is_dir() {
             return Err(err(format!("{role}'s copy is gone.")));
         }
-        let onto = self.plan(&project, &base, &branch)?.onto.unwrap_or(base);
+        let plan = self.plan(&project, &base, &branch)?;
+        let with_edits = checkout_of(&project, &base).filter(|_| mine && !plan.edits.is_empty());
+        let onto = match &with_edits {
+            Some(checkout) => {
+                // with the files saved for the team that are still uncommitted, which `plan` does not name
+                let edits = folder_edits(checkout, &plan.merging).unwrap_or(plan.edits);
+                let staged = two_versions(checkout, &edits).map_err(err)?;
+                if !staged.is_empty() {
+                    return Err(err(staged_refusal(&staged, "merge")));
+                }
+                // before any copy of them is made: they can hold passwords (owner, 24 Dec)
+                let private = ignored(checkout, &edits).map_err(err)?;
+                if !private.is_empty() {
+                    let named: Vec<String> = private.iter().map(|f| format!("`{f}`")).collect();
+                    let (is, they, them) =
+                        if named.len() == 1 { ("is", "it is", "it") } else { ("are", "they are", "them") };
+                    return Err(err(format!(
+                        "{} in your project folder {is} ignored by git, so {they} not sent to `{role}`. Move {them}, then \
+                         ask again.",
+                        util::and_list(&named, 3)
+                    )));
+                }
+                let theirs = snapshot(checkout, &tip(&project, &base), &edits, setup::BEFORE_TEAM_MESSAGE);
+                let theirs = theirs.map_err(err)?;
+                joined(&project, &theirs, &branch, &edits).map_or(theirs, |j| j.commit)
+            }
+            None => plan.onto.unwrap_or(base),
+        };
         let files = conflicts(&project, &onto, &branch).unwrap_or_default();
         if files.is_empty() {
-            return Err(err(format!("{role}'s work no longer conflicts with {own}.")));
+            let with = if mine { "your edits" } else { &own };
+            return Err(err(format!("{role}'s work no longer conflicts with {with}.")));
         }
         let merging = || git(&path, &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).ok();
         let started = !merging();
+        // another merge, or one of edits that have changed since: it does not hold the person's version
+        if !started && with_edits.is_some() && !git(&path, &["diff", "--quiet", "MERGE_HEAD", &onto, "--"]).ok() {
+            return Err(err(format!(
+                "`{role}`'s copy is in the middle of a merge or rebase. Ask it to finish that first."
+            )));
+        }
         if started {
             if self.agent(team, role)?["working"] == true {
                 return Err(err(format!("{role} is still working. Ask it again when it has finished.")));
@@ -541,13 +701,87 @@ impl Review {
                 return Err(err(format!("Couldn't start the merge in {role}'s copy: {}{}", r.err, r.out.trim())));
             }
         }
+        let files = files.join(", ");
+        let (why, version, how) = if with_edits.is_some() {
+            (
+                format!("Your work and the person's own uncommitted edits change the same lines in {files}."),
+                "their version",
+                "Keep their edits and fit your work around them,",
+            )
+        } else {
+            (format!("Your work conflicts with {own} in {files}."), &*own, "Edit them so that both changes work,")
+        };
         let text = format!(
-            "Your work conflicts with {own} in {}. Assieme has started merging {own} into your copy, so git status lists \
-             the files to resolve. Edit them so that both changes work, remove the conflict markers, and run the tests. \
-             Then git add those files and run git commit --no-edit. Don't run git merge: it is blocked for you.",
-            files.join(", ")
+            "{why} Assieme has started merging {version} into your copy, so git status lists the files to resolve. {how} \
+             remove the conflict markers, and run the tests. Then git add those files and run git commit --no-edit. \
+             Don't run git merge: it is blocked for you."
         );
         Ok(Resolving { path, text, started })
+    }
+
+    /// What can be done about the uncommitted edits in an agent's copy; None also when the copy is on another branch or
+    /// the agent's state is unknown.
+    fn unsaved(path: &str, branch: &str, agent: Option<&Value>) -> Option<&'static str> {
+        let agent = agent.filter(|_| dirty(path))?;
+        let on = git(path, &["branch", "--show-current"]).out;
+        if !["", branch].contains(&on.trim()) {
+            return None;
+        }
+        if unfinished(path) {
+            return Some(if agent["working"] == true { "resolving" } else { "finish" });
+        }
+        if on.trim().is_empty() {
+            return None;
+        }
+        Some(if agent["live"] == true || worktree::is_clone(path) { "ask" } else { "commit" })
+    }
+
+    /// Commit what a stopped agent left uncommitted in its copy, on the commit the person looked at.
+    pub fn commit_unsaved(&self, team: &str, role: &str, expected: &str) -> Result<Value, ReviewError> {
+        let _op = lock(&self.lock);
+        let (project, _, branch, path) = self.worktree(team, role)?;
+        Self::same_tip(&project, &branch, expected, role)?;
+        if self.agent(team, role)?["live"] == true {
+            return Err(err(format!("{role} is running. Ask it to commit them.")));
+        }
+        if worktree::is_clone(&path) {
+            return Err(err(format!("{role} works in a container. Ask it to commit them.")));
+        }
+        let on = git(&path, &["branch", "--show-current"]);
+        let on = if on.ok() { on.out.trim() } else { return Err(err(format!("{role}'s copy can't be read."))) };
+        if !["", &branch].contains(&on) {
+            return Err(err(format!("`{role}`'s copy is on `{on}`, so its edits can't be committed for this work.")));
+        }
+        if unfinished(&path) {
+            return Err(err(format!(
+                "`{role}`'s copy is in the middle of a merge or rebase. Ask it to finish that first."
+            )));
+        }
+        if on.is_empty() {
+            return Err(err(format!(
+                "`{role}`'s copy is on no branch, so its edits can't be committed for this work."
+            )));
+        }
+        if status(&path) != Some(true) {
+            return Err(err(format!("{role} has no uncommitted edits.")));
+        }
+        let base = self.base(&project, &branch)?;
+        let private = private(&project, &self.ticked(team), &base, changed_in(&path));
+        if !private.is_empty() {
+            let named: Vec<String> = private.iter().map(|f| format!("`{f}`")).collect();
+            let (are, them) =
+                if named.len() == 1 { ("is a private file", "it") } else { ("are private files", "them") };
+            return Err(err(format!(
+                "{} {are} you ticked for this team, and `{role}`'s copy no longer ignores {them}. Ask `{role}` to \
+                 ignore {them} again, then try again.",
+                util::and_list(&named, 3)
+            )));
+        }
+        commit_all(&path, "Uncommitted edits, committed by Assieme").map_err(|detail| ReviewError {
+            message: format!("Git could not commit {role}'s edits. Its copy is unchanged."),
+            detail,
+        })?;
+        Ok(json!({"tip": tip(&project, &branch)}))
     }
 
     pub fn note(&self, team: &str, role: &str, note: &str, action: &str) -> Result<Value, ReviewError> {
@@ -619,13 +853,27 @@ impl Review {
         Self::launch_editor(full.to_string_lossy().into_owned(), line)
     }
 
+    /// Open a tracked file of the team's project folder in the person's editor.
+    pub fn show_line(&self, team: &str, path: &str, line: i64) -> Result<Value, ReviewError> {
+        // the review's paths start at the root of the repository, which can be above the project
+        let root = git(&self.project(team)?, &["rev-parse", "--show-toplevel"]).out;
+        let root = root.trim_end_matches('\n');
+        let listed = git(root, &["ls-files", "-z", "--", &format!(":(literal){path}")]);
+        let full = Path::new(root).join(path);
+        // the app's word isn't enough to open a path
+        if root.is_empty() || path.is_empty() || !listed.out.split('\0').any(|f| f == path) || !full.is_file() {
+            return Err(err("That file isn't in this project."));
+        }
+        Self::launch_editor(full.to_string_lossy().into_owned(), Some(line))
+    }
+
     fn launch_editor(full: String, line: Option<i64>) -> Result<Value, ReviewError> {
         let where_ = match line.filter(|l| *l > 0) {
             Some(l) => format!("{full}:{l}"),
             None => full.clone(),
         };
-        let editor = EDITORS.iter().find_map(|e| setup::agent_path(e).map(|p| (*e, p)));
-        let (program, args) = match editor {
+        let apps = ["/Applications".into(), PathBuf::from(crate::rules::home()).join("Applications")];
+        let (program, args) = match editor(&apps, &setup::agent_path) {
             None => (PathBuf::from("open"), vec!["-t".to_string(), full]),
             Some(("cursor" | "code", p)) => (p, vec!["--goto".into(), where_]),
             Some((_, p)) => (p, vec![where_]),
@@ -654,8 +902,10 @@ impl Review {
             action: String,
             file: String,
             force: bool,
+            commit_edits: Vec<String>,
             include_saved: bool,
             conflicts: bool,
+            mine: bool,
             other: String,
             retest: bool,
             run_tests: bool,
@@ -677,20 +927,28 @@ impl Review {
         vec![
             ("review.waiting", h(|r, _| Ok(json!(r.waiting())))),
             ("review.get", h(|r, p| r.get(&p.team, &p.role, p.retest, p.run_tests))),
-            ("review.merge", h(|r, p| r.merge(&p.team, &p.role, &p.tip, p.force))),
+            ("review.merge", h(|r, p| r.merge(&p.team, &p.role, &p.tip, p.force, &p.commit_edits))),
+            ("review.merge_step", h(|r, p| r.merge_step(&p.team, &p.role))),
+            ("review.merge_stop", h(|r, p| r.merge_stop(&p.team, &p.role))),
             ("review.folder_edits", h(|r, p| r.folder_edits(&p.team, &p.role))),
             ("review.conflicts", h(|r, p| r.conflict_view(&p.team, &p.role))),
             ("review.compare", h(|r, p| r.compare_view(&p.team, &p.role, &p.other))),
             ("review.unsaved", h(|r, p| r.unsaved_view(&p.team, &p.role))),
             ("review.undo", h(|r, p| r.undo(&p.id))),
             ("review.discard", h(|r, p| r.discard(&p.team, &p.role, &p.tip))),
-            ("review.pull_request", h(|r, p| r.pull_request(&p.team, &p.role, p.include_saved))),
+            ("review.pull_request", h(|r, p| r.pull_request(&p.team, &p.role, &p.tip, p.include_saved))),
             (
                 "review.ask",
-                h(|r, p| if p.conflicts { r.resolve(&p.team, &p.role) } else { r.ask(&p.team, &p.role, &p.text) }),
+                h(
+                    |r, p| {
+                        if p.conflicts { r.resolve(&p.team, &p.role, p.mine) } else { r.ask(&p.team, &p.role, &p.text) }
+                    },
+                ),
             ),
             ("review.note", h(|r, p| r.note(&p.team, &p.role, &p.note, &p.action))),
             ("review.open_editor", h(|r, p| r.open_editor(&p.team, &p.role, &p.file, p.line))),
+            ("review.commit_unsaved", h(|r, p| r.commit_unsaved(&p.team, &p.role, &p.tip))),
+            ("review.show_line", h(|r, p| r.show_line(&p.team, &p.path, p.line.unwrap_or(0)))),
             ("review.test_command", h(|r, p| r.test_command(&p.team))),
             ("review.set_test_command", h(|r, p| r.set_test_command(&p.team, &p.command))),
             ("review.run_tests", h(|r, p| r.run_agent_tests(&p.team, &p.role, &p.command, &p.dir, &p.argv))),

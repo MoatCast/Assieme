@@ -29,7 +29,7 @@ test("a downloaded update leads, with its key; the installed version is open; ol
   const restart = vi.fn();
   invoke.mockImplementation(async (c: string) => (c === "release_notes" ? { releases: RELEASES } : c === "update_restart" ? restart() : undefined));
   render(<WhatsNew onClose={() => {}} state={state({ state: "ready", version: "0.5.0", notes: "## Windows\nOpen a team.", downloaded_at: new Date().toISOString() })} />);
-  expect(screen.getByText("Downloaded today, ready to install")).toBeInTheDocument();
+  expect(screen.getByText("Downloaded today. Your agents keep running while it restarts.")).toBeInTheDocument();
   expect(screen.getByText("Windows")).toBeInTheDocument();
   expect(await screen.findByText("13 December · Installed")).toBeInTheDocument();
   expect(screen.getByText("Smarter about your agents")).toBeInTheDocument();
@@ -39,6 +39,12 @@ test("a downloaded update leads, with its key; the installed version is open; ol
   expect(screen.getByText("14 November · First release")).toBeInTheDocument();
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Restart to update" })); });
   expect(restart).toHaveBeenCalled();
+});
+
+test("an update that didn't install says why under its key", async () => {
+  answers({ releases: [] });
+  render(<WhatsNew onClose={() => {}} state={state({ state: "ready", version: "0.5.0", error: "Couldn’t install Assieme 0.5.0: no space left" })} />);
+  expect((await screen.findByRole("alert")).textContent).toBe("Couldn’t install Assieme 0.5.0: no space left");
 });
 
 test("with nothing downloaded there is no key, and a failed list says so", async () => {

@@ -50,13 +50,28 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
     // the 200 already over the limit and the step more (bug 66); the button names the step, and keeping the pause is the
     // other answer (21 Dec)
     assert_eq!((team["add"].as_i64(), team["label"].as_str()), (Some(1200 - 1000 + 1000), Some("Allow 1K more")));
-    assert_eq!(team["keep"], "Keep the team paused until midnight");
-    assert_eq!(team["text"], "t reached its 1K limit for today.");
+    assert_eq!((&team["keep"], &team["limit"]), (&json!("Keep paused"), &json!(1000)));
+    assert_eq!(team["text"], "`t` reached its 1K limit for today.");
     let steps: Vec<i64> = [3_000_000, 10_000_000, 400].map(budget::step).into();
     assert_eq!(steps, [1_000_000, 2_000_000, 400]);
     // only dev is stopped: qa's question is the person's first, and ops couldn't be interrupted (no core)
     assert_eq!(team["roles"], json!(["dev"]));
     assert_eq!(team["detail"], "t used 1K of the team’s 1K tokens. Messages to it wait until you decide.");
+
+    // "Keep paused" is kept, by the service: the pause stays and asks no more
+    let kept = || {
+        budget::view("t", &used, 1200, now)["asks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["kept"] == true)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kept(), [false, false]);
+    assert_eq!(budget::keep("t", "*")["ok"], true);
+    assert_eq!(kept(), [true, false], "the team's, not dev's own");
+    assert!(budget::check("t", &built, &rt, now, None, Some(&log)).is_empty(), "still one pause");
+    assert_eq!(budget::keep("t", "nobody"), json!({"ok": false, "detail": "This has already carried on."}));
 
     budget::resume("t", "*", 450, &rt, Some(now), "you", Some(&log));
     let rows = || -> Vec<serde_json::Value> {

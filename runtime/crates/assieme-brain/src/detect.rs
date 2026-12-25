@@ -1,4 +1,4 @@
-//! F5 context meter additions, F6 heavy-job guard, F7 retry loops and F10 paid compute: reading commands, and the
+//! F5 context meter additions, F6 heavy-job guard, F7 retry loops: reading commands, and the
 //! checks. No command, output or message text is kept: only program names, counts, times and a failure's fingerprint.
 //! Every finding says what is wrong, why it matters and the one thing that fixes it.
 use crate::adapters::secs;
@@ -31,9 +31,6 @@ pub const LOOP_WINDOW: f64 = 2.0 * 3600.0;
 pub const LOOP_LIVE: f64 = 30.0 * 60.0;
 pub const REVIEW_ROUNDS: usize = 5;
 pub const FIX_CYCLES: i64 = 5;
-pub const BOX_LOW_CPU: f64 = 30.0;
-pub const BOX_MIN_HOURS: f64 = 1.0;
-pub const BOX_LIVE_HOURS: i64 = 3;
 
 use crate::shell::commands_of;
 
@@ -231,6 +228,11 @@ pub fn note_call(
 ) -> Option<usize> {
     let cmds = commands_of(command);
     let raw = command.unwrap_or("");
+    if let Some(turn) = s.turns.last_mut() {
+        // Codex calls Assieme's tools from a script
+        turn.recorded |=
+            [tool.unwrap_or(""), raw].iter().any(|t| t.contains("__check_finding") || t.contains("__report_finding"));
+    }
     if let Some(turn) = s.turns.last_mut().filter(|t| !t.changed) {
         turn.changed = changes_something(tool, None)
             || cmds.iter().any(|c| changes_something(tool, Some(c)))
@@ -588,8 +590,7 @@ fn loop_findings(
 }
 
 /// Sessions -> `{findings, agents: new columns per agent, detectors: each one's count and why it is quiet}`.
-/// Machine samples are not read here: `machine` only shows in the detector line.
-pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], machine: &[Value]) -> Value {
+pub fn analyse(sessions: &[Session], now: Option<Timestamp>) -> Value {
     let mut findings: Vec<Value> = vec![];
     let mut per: Vec<(&str, Vec<&Session>)> = vec![];
     for s in sessions {
@@ -600,12 +601,10 @@ pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], ma
     let (agents, everyone) = context_findings(&per, now, &mut findings);
     let (overlaps, worst_repeat, worst_minutes) = heavy_findings(&jobs, &mut findings);
     let (fail_total, most_rounds, most_cycles) = loop_findings(sessions, &per, &jobs, &mut findings);
-    findings.extend(box_findings(boxes));
 
     let fired = |kind: &str| findings.iter().filter(|f| f["kind"] == kind).count();
     let most = |k: &str| agents.values().filter_map(|a| a[k].as_i64()).max().unwrap_or(0);
     let memory_full = crate::settings::threshold("memory_full");
-    let paid: BTreeSet<&str> = boxes.iter().filter_map(|b| b["box"].as_str()).filter(|b| *b != "local").collect();
     let detectors = [
         (
             "F5 growth",
@@ -661,15 +660,6 @@ pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], ma
             ),
         ),
         (
-            "F6 pressure",
-            "pressure",
-            format!(
-                "{} machine samples, 0 past the limit during heavy jobs{}",
-                machine.len(),
-                if machine.is_empty() { "; the brain has not sampled this window" } else { "" }
-            ),
-        ),
-        (
             "F7 same failure",
             "loop",
             format!(
@@ -692,59 +682,10 @@ pub fn analyse(sessions: &[Session], now: Option<Timestamp>, boxes: &[Value], ma
             "cycles",
             format!("most on one branch {most_cycles}; flags past {FIX_CYCLES}; main is not counted"),
         ),
-        (
-            "F10 paid compute",
-            "box",
-            format!(
-                "{} boxes with metrics{}",
-                paid.len(),
-                if boxes.is_empty() { "; no metrics file, nothing reports cloud boxes yet" } else { "" }
-            ),
-        ),
     ];
     let detectors: Vec<Value> =
         detectors.iter().map(|(id, k, why)| json!({"id": id, "fired": fired(k), "reason": why})).collect();
     json!({"findings": findings, "agents": agents, "detectors": detectors})
-}
-
-/// F10: boxes using far less than what is paid for, or slower than the local run.
-pub fn box_findings(rows: &[Value]) -> Vec<Value> {
-    let mean = |v: Vec<f64>| (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64);
-    let num = |r: &Value, k: &str| r.get(k).and_then(Value::as_f64);
-    let local = mean(rows.iter().filter(|r| r["box"] == "local").filter_map(|r| num(r, "rate")).collect());
-    let boxes: BTreeSet<&str> = rows.iter().filter_map(|r| r["box"].as_str()).filter(|b| *b != "local").collect();
-    let mut out = vec![];
-    for b in boxes {
-        let mut mine: Vec<&Value> = rows.iter().filter(|r| r["box"] == b).collect();
-        mine.sort_by(|x, y| x["ts"].as_f64().unwrap_or(0.0).total_cmp(&y["ts"].as_f64().unwrap_or(0.0)));
-        let span =
-            (mine[mine.len() - 1]["ts"].as_f64().unwrap_or(0.0) - mine[0]["ts"].as_f64().unwrap_or(0.0)) / 3600.0;
-        let cpu = mean(mine.iter().filter_map(|r| num(r, "cpu")).collect());
-        let rate = mean(mine.iter().filter_map(|r| num(r, "rate")).collect());
-        let low = cpu.filter(|c| *c < BOX_LOW_CPU);
-        let slow = matches!((rate, local), (Some(r), Some(l)) if r < l);
-        if span < BOX_MIN_HOURS || (low.is_none() && !slow) {
-            continue;
-        }
-        let words: Vec<String> =
-            [low.map(|c| format!("{c:.0}% CPU for {span:.0} h")), slow.then(|| "slower than the local run".into())]
-                .into_iter()
-                .flatten()
-                .collect();
-        let why = match num(mine[mine.len() - 1], "usd_per_hour").filter(|p| *p != 0.0) {
-            Some(p) => format!("About ${:.2} paid for this stretch", p * span),
-            None => "You are paying for time it is not using".into(),
-        };
-        out.push(finding(
-            "box",
-            Some(b),
-            format!("box {b}: {}", words.join("; ")),
-            why,
-            "Stop or shrink the box, or move the job back to this Mac",
-            json!({}),
-        ));
-    }
-    out
 }
 
 /// What `status` and the fix cards show: only what is happening now, from each agent's log tail.

@@ -111,7 +111,7 @@
     },
     {
       "name": "server.stop",
-      "description": "Stop the core and its programs. Kept terminals remain pending and get new shells when the core next starts.",
+      "description": "Stop the core and its programs.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -200,21 +200,9 @@
     },
     {
       "name": "terminal.run",
-      "description": "Start a program in a new terminal; or, when argv[0] names a template, start its command and send its body plus the rest of argv as the first message once the agent is ready. Returns once it runs (and the first message is sent or not).",
+      "description": "Start a program in a new terminal. Returns once it runs.",
       "paramStructure": "by-name",
       "params": [
-        {
-          "name": "deny_programs",
-          "required": false,
-          "schema": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "A program it may not run, however it is called (repeatable; macOS)."
-          },
-          "description": "A program it may not run, however it is called (repeatable; macOS)."
-        },
         {
           "name": "argv",
           "required": false,
@@ -223,10 +211,10 @@
             "items": {
               "type": "string"
             },
-            "description": "Program and arguments, or a template name and its task. With neither\nargv nor line: that machine's own shell.",
+            "description": "Program and arguments. With neither argv nor line: that machine's own\nshell.",
             "default": []
           },
-          "description": "Program and arguments, or a template name and its task. With neither\nargv nor line: that machine's own shell."
+          "description": "Program and arguments. With neither argv nor line: that machine's own\nshell."
         },
         {
           "name": "line",
@@ -377,16 +365,6 @@
           "description": "Keep it running when its parent's program ends (by default it ends too)."
         },
         {
-          "name": "die_with_parent",
-          "required": false,
-          "schema": {
-            "type": "boolean",
-            "description": "Ignored: children end with their parent unless `outlive_parent`.",
-            "default": false
-          },
-          "description": "Ignored: children end with their parent unless `outlive_parent`."
-        },
-        {
           "name": "rm",
           "required": false,
           "schema": {
@@ -395,16 +373,6 @@
             "default": false
           },
           "description": "Remove it right after it exits (once a waiting parent has the exit code)."
-        },
-        {
-          "name": "keep",
-          "required": false,
-          "schema": {
-            "type": "boolean",
-            "description": "Replace lost programs with a shell in place, never re-run the original command.",
-            "default": false
-          },
-          "description": "Replace lost programs with a shell in place, never re-run the original command."
         },
         {
           "name": "wait",
@@ -479,13 +447,6 @@
         },
         {
           "code": -32000,
-          "message": "invalid_template",
-          "data": {
-            "kind": "invalid_template"
-          }
-        },
-        {
-          "code": -32000,
           "message": "not_found",
           "data": {
             "kind": "not_found"
@@ -506,19 +467,6 @@
           }
         }
       ]
-    },
-    {
-      "name": "templates.list",
-      "description": "Templates by name and description, so you can pick a role without knowing its command.",
-      "paramStructure": "by-name",
-      "params": [],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/TemplatesResult"
-        }
-      },
-      "errors": []
     },
     {
       "name": "terminal.list",
@@ -609,7 +557,7 @@
     },
     {
       "name": "terminal.kill",
-      "description": "End the program: hangup, then terminate, then kill. Returns the observed result.",
+      "description": "End the program: hangup, then terminate, then kill. Returns the observed result, or an error while the program may still run.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -632,6 +580,16 @@
             "description": "Who is calling; a parent looking at its child has seen its news."
           },
           "description": "Who is calling; a parent looking at its child has seen its news."
+        },
+        {
+          "name": "detached",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Also end programs that left the terminal's session, such as a command an\nagent runs in the background. By default they survive.",
+            "default": false
+          },
+          "description": "Also end programs that left the terminal's session, such as a command an\nagent runs in the background. By default they survive."
         }
       ],
       "result": {
@@ -653,6 +611,13 @@
           "message": "machine_unknown",
           "data": {
             "kind": "machine_unknown"
+          }
+        },
+        {
+          "code": -32000,
+          "message": "unavailable",
+          "data": {
+            "kind": "unavailable"
           }
         }
       ]
@@ -710,53 +675,6 @@
           "message": "live",
           "data": {
             "kind": "live"
-          }
-        }
-      ]
-    },
-    {
-      "name": "terminal.keep",
-      "description": "Set whether a live terminal restarts as a shell after loss, including death by signal without an exit code. Exit with a code and explicit kill close it. Recovery runs on every OS after a grace delay, except while the core stops/restarts or the computer shuts down. Streams end on loss; reattach after restarted.",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "terminal",
-          "required": true,
-          "schema": {
-            "type": "string",
-            "description": "The terminal: `t7`, a name, or `machine/t7`."
-          },
-          "description": "The terminal: `t7`, a name, or `machine/t7`."
-        },
-        {
-          "name": "keep",
-          "required": true,
-          "schema": {
-            "type": "boolean",
-            "description": "Keep this live terminal after loss. Existing streams end with the loss reason; reattach after `restarted`."
-          },
-          "description": "Keep this live terminal after loss. Existing streams end with the loss reason; reattach after `restarted`."
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/Terminal"
-        }
-      },
-      "errors": [
-        {
-          "code": -32000,
-          "message": "not_found",
-          "data": {
-            "kind": "not_found"
-          }
-        },
-        {
-          "code": -32602,
-          "message": "invalid_params",
-          "data": {
-            "kind": "invalid_params"
           }
         }
       ]
@@ -880,7 +798,7 @@
     },
     {
       "name": "terminal.attach",
-      "description": "Open a raw stream to a live terminal on this framed connection (see `hello` with `framed`). Loss ends the stream even when kept; reattach after the restarted event.",
+      "description": "Open a raw stream to a live terminal on this framed connection (see `hello` with `framed`).",
       "paramStructure": "by-name",
       "params": [
         {
@@ -1322,9 +1240,9 @@
                 "type": "null"
               }
             ],
-            "description": "Wait on children instead: all = until none is working, any = next news or a message to you.\n\n`all`: until none of the children is working (one that hasn't reported\nyet counts as working). `any`: the parent's unseen news (a turn ended, it\nblocked, it hit an error, it exited), else the next child to stop working; for the parent\nitself, also a message typed into it while it worked (reason `message`).\nA child with a sent launch task counts as working until its turn advances\npast delivery, or it reports done, blocked, error, or exits. Startup idle\ndoes not complete that task in either mode. Without a launch task, idle\nstill counts as stopped."
+            "description": "Wait on children instead: all = until none is working, any = next news or a message to you.\n\n`all`: until none of the children is working (one that hasn't reported\nyet counts as working). `any`: the parent's unseen news (a turn ended, it\nblocked, it hit an error, it exited), else the next child to stop working; for the parent\nitself, also a message typed into it while it worked (reason `message`).\nAn idle child counts as stopped, also one that has not begun the task\nyou just sent it."
           },
-          "description": "Wait on children instead: all = until none is working, any = next news or a message to you.\n\n`all`: until none of the children is working (one that hasn't reported\nyet counts as working). `any`: the parent's unseen news (a turn ended, it\nblocked, it hit an error, it exited), else the next child to stop working; for the parent\nitself, also a message typed into it while it worked (reason `message`).\nA child with a sent launch task counts as working until its turn advances\npast delivery, or it reports done, blocked, error, or exits. Startup idle\ndoes not complete that task in either mode. Without a launch task, idle\nstill counts as stopped."
+          "description": "Wait on children instead: all = until none is working, any = next news or a message to you.\n\n`all`: until none of the children is working (one that hasn't reported\nyet counts as working). `any`: the parent's unseen news (a turn ended, it\nblocked, it hit an error, it exited), else the next child to stop working; for the parent\nitself, also a message typed into it while it worked (reason `message`).\nAn idle child counts as stopped, also one that has not begun the task\nyou just sent it."
         },
         {
           "name": "output",
@@ -1999,9 +1917,9 @@
               "null"
             ],
             "format": "double",
-            "description": "Seconds before it and everything it started are ended (default 60, at most 600)."
+            "description": "Seconds before it and everything it started are ended (default 60, at most 7200)."
           },
-          "description": "Seconds before it and everything it started are ended (default 60, at most 600)."
+          "description": "Seconds before it and everything it started are ended (default 60, at most 7200)."
         },
         {
           "name": "input",
@@ -2394,165 +2312,8 @@
       ]
     },
     {
-      "name": "doc.get",
-      "description": "Read an opaque JSON document and its version (zero when never written). Optional on selects another machine.",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "name",
-          "required": true,
-          "schema": {
-            "type": "string",
-            "description": "Document name, using the terminal name rules."
-          },
-          "description": "Document name, using the terminal name rules."
-        },
-        {
-          "name": "on",
-          "required": false,
-          "schema": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Another machine; omitted for this core."
-          },
-          "description": "Another machine; omitted for this core."
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DocGetResult"
-        }
-      },
-      "errors": [
-        {
-          "code": -32602,
-          "message": "invalid_params",
-          "data": {
-            "kind": "invalid_params"
-          }
-        },
-        {
-          "code": -32000,
-          "message": "machine_unknown",
-          "data": {
-            "kind": "machine_unknown"
-          }
-        },
-        {
-          "code": -32000,
-          "message": "unavailable",
-          "data": {
-            "kind": "unavailable"
-          }
-        },
-        {
-          "code": -32000,
-          "message": "needs_update",
-          "data": {
-            "kind": "needs_update"
-          }
-        }
-      ]
-    },
-    {
-      "name": "doc.set",
-      "description": "Write an opaque JSON document (at most 1 MiB) if its version still matches. Null deletes the value but retains its version. Persists atomically and emits a doc event.",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "name",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        },
-        {
-          "name": "value",
-          "required": true,
-          "schema": {
-            "description": "Any JSON value, at most 1 MiB when serialized; null deletes it."
-          },
-          "description": "Any JSON value, at most 1 MiB when serialized; null deletes it."
-        },
-        {
-          "name": "version",
-          "required": true,
-          "schema": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "Current version from doc.get; zero for a name never written."
-          },
-          "description": "Current version from doc.get; zero for a name never written."
-        },
-        {
-          "name": "on",
-          "required": false,
-          "schema": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "$ref": "#/components/schemas/DocSetResult"
-        }
-      },
-      "errors": [
-        {
-          "code": -32602,
-          "message": "invalid_params",
-          "data": {
-            "kind": "invalid_params"
-          }
-        },
-        {
-          "code": -32000,
-          "message": "conflict",
-          "data": {
-            "kind": "conflict"
-          }
-        },
-        {
-          "code": -32603,
-          "message": "internal",
-          "data": {
-            "kind": "internal"
-          }
-        },
-        {
-          "code": -32000,
-          "message": "machine_unknown",
-          "data": {
-            "kind": "machine_unknown"
-          }
-        },
-        {
-          "code": -32000,
-          "message": "unavailable",
-          "data": {
-            "kind": "unavailable"
-          }
-        },
-        {
-          "code": -32000,
-          "message": "needs_update",
-          "data": {
-            "kind": "needs_update"
-          }
-        }
-      ]
-    },
-    {
       "name": "events.subscribe",
-      "description": "Snapshot of matching terminals, then every fact change in order (created, lost, restarted, keep, finished, removed, status, turn, title, labels, size, doc) as `event` notifications, `heartbeat` every 15 s, and `missed` + fresh snapshot for a subscriber that fell behind.",
+      "description": "Snapshot of matching terminals, then every fact change in order (created, finished, removed, status, turn, title, labels, size, foreground) as `event` notifications, `heartbeat` every 15 s, and `missed` + fresh snapshot for a subscriber that fell behind.",
       "paramStructure": "by-name",
       "params": [
         {
@@ -2876,23 +2637,11 @@
   ],
   "components": {
     "schemas": {
-      "KeysResult": {
-        "type": "object",
-        "properties": {
-          "status": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "turn": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "turn"
+      "Children": {
+        "type": "string",
+        "enum": [
+          "any",
+          "all"
         ]
       },
       "CoreInfo": {
@@ -3383,48 +3132,6 @@
           "cwd": {
             "type": "string"
           },
-          "keep": {
-            "type": "boolean",
-            "description": "Replace a lost program with this machine’s shell, in place. Exit with a code and kill remain final.",
-            "default": false
-          },
-          "first_message": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FirstMessage"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Template runs: whether the first message went in."
-          },
-          "submit": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Template overrides: the key that submits a message, the stop key, the pause\nbetween paste and submit."
-          },
-          "stop": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "paste_gap_ms": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint64",
-            "minimum": 0
-          },
-          "rm": {
-            "type": "boolean",
-            "description": "Removed right after it exits (once a waiting parent has the exit code).",
-            "default": false
-          },
           "state": {
             "type": "string",
             "description": "\"live\" or \"finished\"."
@@ -3456,7 +3163,7 @@
               "string",
               "null"
             ],
-            "description": "Why its program ended or is pending (`spawn_pending` means its initial\nspawn timed out, but the holder may still be starting it):\nexited, killed, server_stop, host_shutdown (the computer is shutting\ndown), signaled (a kept program\ndied by signal without an exit code), holder_lost (its holder\ndied), stopped_by_restart (nothing ran it any more after a restart)."
+            "description": "Why its program ended: exited, killed, server_stop, host_shutdown (the\ncomputer is shutting down), holder_lost (its holder died),\nstopped_by_restart (nothing ran it any more after a restart)."
           },
           "created_ms": {
             "type": "integer",
@@ -3545,21 +3252,6 @@
             },
             "description": "Notes held for this terminal (`deliver: next_turn`)."
           },
-          "template": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The template that started it.",
-            "default": null
-          },
-          "denied": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Programs this terminal may not run (`deny_programs`); its children inherit them."
-          },
           "foreground": {
             "anyOf": [
               {
@@ -3595,6 +3287,11 @@
           },
           "die_with_parent": {
             "type": "boolean",
+            "default": false
+          },
+          "rm": {
+            "type": "boolean",
+            "description": "Removed right after it exits (once a waiting parent has the exit code).",
             "default": false
           },
           "wait": {
@@ -3703,40 +3400,6 @@
           "since_ms"
         ]
       },
-      "FirstMessage": {
-        "type": "object",
-        "properties": {
-          "sent": {
-            "type": "boolean"
-          },
-          "started": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Whether the agent started working on it (see terminal.send)."
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why it was not sent."
-          },
-          "turn": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint64",
-            "minimum": 0,
-            "description": "The turn when it went in (see terminal.send)."
-          }
-        },
-        "required": [
-          "sent"
-        ]
-      },
       "Foreground": {
         "type": "object",
         "properties": {
@@ -3779,7 +3442,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "status, exit (including program loss in a kept terminal), output, timeout,\nor not_started (after a send: it did not start working; a plain wait\nstill follows that send's turn); with\n`children`: children; message (someone messaged the waiter, any\nwait); for each child in `children`: status, exit, or running (still\nworking)."
+            "description": "status, exit, output, timeout,\nor not_started (after a send: it did not start working; a plain wait\nstill follows that send's turn); with\n`children`: children; message (someone messaged the waiter, any\nwait); for each child in `children`: status, exit, or running (still\nworking)."
           },
           "status": {
             "type": [
@@ -3830,61 +3493,23 @@
           "children"
         ]
       },
-      "TemplatesResult": {
+      "KeysResult": {
         "type": "object",
         "properties": {
-          "templates": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/TemplateInfo"
-            }
-          }
-        },
-        "required": [
-          "templates"
-        ]
-      },
-      "TemplateInfo": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
-          },
-          "description": {
-            "type": "string"
-          },
-          "command": {
-            "type": "string"
-          },
-          "error": {
+          "status": {
             "type": [
               "string",
               "null"
-            ],
-            "description": "Set when the file can't be used."
-          }
-        },
-        "required": [
-          "name",
-          "description",
-          "command"
-        ]
-      },
-      "InterruptResult": {
-        "type": "object",
-        "properties": {
-          "outcome": {
-            "type": "string",
-            "description": "stopped (left working, or a shell got its prompt back), exited,\nstill_working (no change in time), or unknown (it doesn't report status)."
+            ]
           },
-          "key": {
-            "type": "string",
-            "description": "The key sent: esc for programs that report status, else ctrl+c."
+          "turn": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
           }
         },
         "required": [
-          "outcome",
-          "key"
+          "turn"
         ]
       },
       "ListResult": {
@@ -3893,7 +3518,16 @@
           "terminals": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Terminal"
+              "properties": {
+                "draft": {
+                  "description": "A person's unsent text is in the prompt, or a message is just going in.",
+                  "type": "boolean"
+                }
+              },
+              "$ref": "#/components/schemas/Terminal",
+              "required": [
+                "draft"
+              ]
             },
             "description": "This machine's terminals, then each connected machine's (`machine/t7`)."
           },
@@ -3945,48 +3579,6 @@
           "cwd": {
             "type": "string"
           },
-          "keep": {
-            "type": "boolean",
-            "description": "Replace a lost program with this machine’s shell, in place. Exit with a code and kill remain final.",
-            "default": false
-          },
-          "first_message": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FirstMessage"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "A template first message that was not sent; retained for later inspection."
-          },
-          "submit": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Template overrides: the key that submits a message, the stop key, the pause\nbetween paste and submit."
-          },
-          "stop": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "paste_gap_ms": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "uint64",
-            "minimum": 0
-          },
-          "rm": {
-            "type": "boolean",
-            "description": "Removed right after it exits (once a waiting parent has the exit code).",
-            "default": false
-          },
           "state": {
             "type": "string",
             "description": "\"live\" or \"finished\"."
@@ -4018,7 +3610,7 @@
               "string",
               "null"
             ],
-            "description": "Why its program ended or is pending (`spawn_pending` means its initial\nspawn timed out, but the holder may still be starting it):\nexited, killed, server_stop, host_shutdown (the computer is shutting\ndown), signaled (a kept program\ndied by signal without an exit code), holder_lost (its holder\ndied), stopped_by_restart (nothing ran it any more after a restart)."
+            "description": "Why its program ended: exited, killed, server_stop, host_shutdown (the\ncomputer is shutting down), holder_lost (its holder died),\nstopped_by_restart (nothing ran it any more after a restart)."
           },
           "created_ms": {
             "type": "integer",
@@ -4107,21 +3699,6 @@
             },
             "description": "Notes held for this terminal (`deliver: next_turn`)."
           },
-          "template": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The template that started it.",
-            "default": null
-          },
-          "denied": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Programs this terminal may not run (`deny_programs`); its children inherit them."
-          },
           "foreground": {
             "anyOf": [
               {
@@ -4157,6 +3734,11 @@
           },
           "die_with_parent": {
             "type": "boolean",
+            "default": false
+          },
+          "rm": {
+            "type": "boolean",
+            "description": "Removed right after it exits (once a waiting parent has the exit code).",
             "default": false
           }
         },
@@ -4289,6 +3871,20 @@
           "terminals"
         ]
       },
+      "PutPieceResult": {
+        "type": "object",
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "description": "Bytes received so far."
+          }
+        },
+        "required": [
+          "bytes"
+        ]
+      },
       "RemoveResult": {
         "type": "object",
         "properties": {
@@ -4300,67 +3896,37 @@
           "removed"
         ]
       },
-      "FileReadResult": {
+      "Edit": {
         "type": "object",
         "properties": {
-          "text": {
+          "old": {
             "type": "string",
-            "description": "The lines as they are in the file, line ends kept."
+            "description": "Exact text, found exactly once in the file as it was."
           },
-          "first": {
-            "type": "integer",
-            "format": "uint",
-            "minimum": 0,
-            "description": "The first and last line given (last < first: none)."
-          },
-          "last": {
-            "type": "integer",
-            "format": "uint",
-            "minimum": 0
-          },
-          "lines": {
-            "type": "integer",
-            "format": "uint",
-            "minimum": 0,
-            "description": "Lines in the file."
+          "new": {
+            "type": "string"
           }
         },
         "required": [
-          "text",
-          "first",
-          "last",
-          "lines"
+          "old",
+          "new"
         ]
       },
-      "DocSetResult": {
+      "InterruptResult": {
         "type": "object",
         "properties": {
-          "version": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "version"
-        ]
-      },
-      "PutResult": {
-        "type": "object",
-        "properties": {
-          "path": {
+          "outcome": {
             "type": "string",
-            "description": "Where it landed, as the terminal's machine sees it."
+            "description": "stopped (left working, or a shell got its prompt back), exited,\nstill_working (no change in time), or unknown (it doesn't report status)."
           },
-          "bytes": {
-            "type": "integer",
-            "format": "uint",
-            "minimum": 0
+          "key": {
+            "type": "string",
+            "description": "The key sent: esc for programs that report status, else ctrl+c."
           }
         },
         "required": [
-          "path",
-          "bytes"
+          "outcome",
+          "key"
         ]
       },
       "ReadResult": {
@@ -4391,20 +3957,22 @@
           "how"
         ]
       },
-      "DocGetResult": {
+      "FileResult": {
         "type": "object",
         "properties": {
-          "value": true,
-          "version": {
+          "path": {
+            "type": "string",
+            "description": "The file written, absolute."
+          },
+          "bytes": {
             "type": "integer",
-            "format": "uint64",
-            "minimum": 0,
-            "description": "Zero when never written. Deletions retain their version."
+            "format": "uint",
+            "minimum": 0
           }
         },
         "required": [
-          "value",
-          "version"
+          "path",
+          "bytes"
         ]
       },
       "AttachResult": {
@@ -4435,18 +4003,16 @@
           "automatic_input"
         ]
       },
-      "PutPieceResult": {
+      "PutBeginResult": {
         "type": "object",
         "properties": {
-          "bytes": {
-            "type": "integer",
-            "format": "uint",
-            "minimum": 0,
-            "description": "Bytes received so far."
+          "transfer": {
+            "type": "string",
+            "description": "The transfer, as begun."
           }
         },
         "required": [
-          "bytes"
+          "transfer"
         ]
       },
       "Deliver": {
@@ -4551,47 +4117,44 @@
         ],
         "description": "Where a person's text is after `deliver: set_aside`."
       },
-      "Edit": {
+      "FileReadResult": {
         "type": "object",
         "properties": {
-          "old": {
+          "text": {
             "type": "string",
-            "description": "Exact text, found exactly once in the file as it was."
+            "description": "The lines as they are in the file, line ends kept."
           },
-          "new": {
-            "type": "string"
+          "first": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "description": "The first and last line given (last < first: none)."
+          },
+          "last": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          },
+          "lines": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "description": "Lines in the file."
           }
         },
         "required": [
-          "old",
-          "new"
+          "text",
+          "first",
+          "last",
+          "lines"
         ]
       },
-      "PutBeginResult": {
-        "type": "object",
-        "properties": {
-          "transfer": {
-            "type": "string",
-            "description": "The transfer, as begun."
-          }
-        },
-        "required": [
-          "transfer"
-        ]
-      },
-      "Children": {
-        "type": "string",
-        "enum": [
-          "any",
-          "all"
-        ]
-      },
-      "FileResult": {
+      "PutResult": {
         "type": "object",
         "properties": {
           "path": {
             "type": "string",
-            "description": "The file written, absolute."
+            "description": "Where it landed, as the terminal's machine sees it."
           },
           "bytes": {
             "type": "integer",

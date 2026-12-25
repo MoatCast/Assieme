@@ -229,23 +229,40 @@ impl Signals {
         *next
     }
 
+    /// Settings › Privacy, "Delete logs…": the signal files alone, under the lock `add` writes with. The signals in
+    /// memory stay: the agents' live states are read from them.
+    pub fn clear(&self) -> Result<(), BrainError> {
+        let _writing = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(dir) = self.1.as_ref().and_then(|(file, _)| file.parent()) else { return Ok(()) };
+        for file in files(dir) {
+            std::fs::remove_file(file)
+                .map_err(|e| BrainError::new(format!("The agent logs couldn’t be deleted: {e}")))?;
+        }
+        Ok(())
+    }
+
     /// Signals with seq > after, oldest first, for one terminal or all.
     pub fn since(&self, after: u64, terminal: Option<&str>) -> Vec<Signal> {
         let guard = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.1.iter().filter(|s| s.seq > after && terminal.is_none_or(|t| s.terminal == t)).cloned().collect()
     }
 
-    /// `signals.add` (from `asm hook`) and `signals.list`.
+    /// `signals.add` (from `asm hook`), `signals.list` and `logs.clear`.
     pub fn handlers(this: Arc<Signals>) -> Handlers {
-        let table: [(&'static str, crate::server::Method<Signals>); 2] = [
+        let table: [(&'static str, crate::server::Method<Signals>); 3] = [
             ("signals.add", |me, p| {
                 if p.to_string().len() > HOOK_PAYLOAD_MAX {
                     return Err(BrainError::new("The signal is too large."));
+                }
+                if p["usage"].is_object() {
+                    crate::limits::note_claude(&p["usage"], Timestamp::now()); // `asm hook usage`: kept apart, no signal
+                    return Ok(serde_json::json!({"ok": true}));
                 }
                 let s = serde_json::from_value::<Signal>(p.clone())
                     .map_err(|e| BrainError::new(format!("Not a signal: {e}")))?;
                 Ok(serde_json::json!({"seq": me.add(s)}))
             }),
+            ("logs.clear", |me, _| me.clear().map(|()| serde_json::json!({"ok": true}))),
             ("signals.list", |me, p| {
                 let since = p["since"].as_u64().unwrap_or(0);
                 let signals = me.since(since, p["terminal"].as_str());
@@ -321,6 +338,58 @@ mod tests {
         assert_eq!(terminals(&older), ["t3", "t4"]); // the first rotation's file was replaced
         assert_eq!(terminals(&file), ["t5"]);
         assert_eq!(files(dir.path()), vec![older, file]); // oldest first
+    }
+
+    #[test]
+    fn clearing_logs_keeps_every_other_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let store = Arc::new(Signals::on_disk(at("signals.jsonl"), SIGNALS_FILE_MAX));
+        store.add(sig("t1"));
+        std::fs::write(at("signals.1.jsonl"), "{}\n").unwrap();
+        std::fs::write(at("shadow.jsonl"), b"{\"row\": 1}\n\xff").unwrap();
+        // it waits for the signal being written, so none goes to a file that is already deleted
+        let writing = store.0.lock().unwrap();
+        let clearing = std::thread::spawn({
+            let store = store.clone();
+            move || store.clear()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(files(dir.path()).len(), 2);
+        drop(writing);
+        clearing.join().unwrap().unwrap();
+        assert!(files(dir.path()).is_empty());
+        assert_eq!(std::fs::read(at("shadow.jsonl")).unwrap(), b"{\"row\": 1}\n\xff");
+        // added while it clears: each signal is in the new file, or was deleted with the ones before it
+        let adding = std::thread::spawn({
+            let store = store.clone();
+            move || {
+                for _ in 0..500 {
+                    store.add(sig("t2"));
+                }
+            }
+        });
+        store.clear().unwrap();
+        adding.join().unwrap();
+        let last = store.add(sig("t3"));
+        let seqs: Vec<u64> = kept(&at("signals.jsonl")).iter().map(|s| s.seq).collect();
+        assert_eq!(seqs, (seqs[0]..=last).collect::<Vec<_>>());
+        Signals::default().clear().unwrap(); // no file: nothing to delete
+    }
+
+    #[test]
+    fn a_log_that_cannot_be_deleted_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Signals::on_disk(dir.path().join("signals.jsonl"), SIGNALS_FILE_MAX);
+        store.add(sig("t1"));
+        let mode = |m| {
+            let m = std::os::unix::fs::PermissionsExt::from_mode(m);
+            std::fs::set_permissions(dir.path(), m).unwrap();
+        };
+        mode(0o500);
+        let said = store.clear();
+        mode(0o700);
+        assert!(said.unwrap_err().message.starts_with("The agent logs couldn’t be deleted: "));
     }
 
     #[test]

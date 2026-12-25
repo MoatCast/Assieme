@@ -42,14 +42,23 @@ impl SetupError {
 
 /// Where an agent program is installed, or None: this process's PATH, the login shell's, then ~/.local/bin.
 pub fn agent_path(name: &str) -> Option<PathBuf> {
+    agent_path_with(name, &kept_login_path)
+}
+
+/// `login_path`, read again only after `LOGIN_PATH_TTL`.
+fn kept_login_path() -> String {
     static LOGIN: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
-    agent_path_with(name, &|| {
-        let mut cache = lock(&LOGIN);
-        match &*cache {
-            Some((at, value)) if at.elapsed() < LOGIN_PATH_TTL => value.clone(),
-            _ => cache.insert((std::time::Instant::now(), login_path())).1.clone(),
-        }
-    })
+    let mut cache = lock(&LOGIN);
+    match &*cache {
+        Some((at, value)) if at.elapsed() < LOGIN_PATH_TTL => value.clone(),
+        _ => cache.insert((std::time::Instant::now(), login_path())).1.clone(),
+    }
+}
+
+/// The PATH for the person's own programs, such as a git hook's: this process's, then their login shell's.
+pub(crate) fn person_path() -> String {
+    let own = std::env::var("PATH").unwrap_or_default();
+    [own, kept_login_path()].iter().flat_map(|p| p.split(':')).filter(|d| !d.is_empty()).collect::<Vec<_>>().join(":")
 }
 
 /// How long the login shell's PATH is kept before it is read again.
@@ -75,7 +84,6 @@ const PATH_MARK: &str = "__assieme_path__=";
 
 /// The PATH the person's login shell has; an app opened from Finder only has the short system one.
 fn login_path() -> String {
-    use std::process::{Command, Stdio};
     // -i too: nvm, where npm puts Claude Code and Codex, loads in .zshrc.
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/zsh".into());
     let Ok(mut child) = Command::new(shell)
@@ -87,17 +95,17 @@ fn login_path() -> String {
     else {
         return String::new();
     };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let out = drain(child.stdout.take());
+    let deadline = Instant::now() + TIMEOUT;
     while child.try_wait().ok().flatten().is_none() {
-        if std::time::Instant::now() > deadline {
+        if Instant::now() > deadline {
             let _ = child.kill();
             let _ = child.wait();
             return String::new();
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(20));
     }
-    let Ok(out) = child.wait_with_output() else { return String::new() };
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let text = String::from_utf8_lossy(&drained(&out)).into_owned();
     let last = crate::util::lines(&text).into_iter().rev().find_map(|l| l.split_once(PATH_MARK));
     last.map_or(String::new(), |(_, path)| path.trim_matches(char::is_whitespace).to_string())
 }
@@ -129,12 +137,50 @@ pub(crate) const TIMEOUT: Duration = Duration::from_secs(5);
 
 use crate::quiet::expanduser;
 
+/// Reads a child's pipe to its end on a thread, piece by piece, so what has come can be taken before the end.
+fn drain(pipe: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (Some(mut p), mut buf) = (pipe, vec![0; 64 * 1024]) else { return };
+        loop {
+            match p.read(&mut buf) {
+                Ok(n) if n > 0 => drop(tx.send(buf[..n].to_vec())),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                _ => return,
+            }
+        }
+    });
+    rx
+}
+
+/// What an ended command wrote. A background child that kept the pipe open must not hold the answer back for long.
+fn drained(rx: &std::sync::mpsc::Receiver<Vec<u8>>) -> Vec<u8> {
+    let (mut all, until) = (vec![], Instant::now() + Duration::from_secs(2));
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        let Ok(piece) = rx.recv_timeout(left) else { break };
+        all.extend(piece);
+    }
+    all
+}
+
 /// Runs a command in a process group of its own; None when it ran past `timeout`, when the whole group is killed (a git
 /// hook's children would otherwise keep its pipes open).
 pub(crate) fn run(
+    cmd: Command,
+    stdin: Option<Vec<u8>>,
+    timeout: Duration,
+) -> std::io::Result<Option<std::process::Output>> {
+    run_until(cmd, stdin, timeout, None)
+}
+
+/// [`run`] that also ends, with None, once `stop` says so. With a `stop` the command first gets the interrupt Ctrl+C
+/// sends, and five seconds to end by itself: a hook tool that set the person's unstaged changes aside puts them back
+/// then. After that it is killed, with every process it started, also one in a group of its own.
+pub(crate) fn run_until(
     mut cmd: Command,
     stdin: Option<Vec<u8>>,
     timeout: Duration,
+    stop: Option<&dyn Fn() -> bool>,
 ) -> std::io::Result<Option<std::process::Output>> {
     use std::os::unix::process::CommandExt;
     cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -143,17 +189,8 @@ pub(crate) fn run(
     cmd.process_group(0);
     let mut child = cmd.spawn()?;
     let group = child.id() as i32;
-    let feed = child.stdin.take().zip(stdin).map(|(mut pipe, data)| std::thread::spawn(move || pipe.write_all(&data)));
-    fn drain(pipe: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut out = vec![];
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_end(&mut out);
-            }
-            let _ = tx.send(out);
-        });
-        rx
+    if let Some((mut pipe, data)) = child.stdin.take().zip(stdin) {
+        std::thread::spawn(move || pipe.write_all(&data)); // ends with the command, or with the last holder of its stdin
     }
     let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
     let deadline = Instant::now() + timeout;
@@ -161,7 +198,10 @@ pub(crate) fn run(
         if let Some(s) = child.try_wait()? {
             break Some(s);
         }
-        if Instant::now() >= deadline {
+        if Instant::now() >= deadline || stop.is_some_and(|s| s()) {
+            if stop.is_some() {
+                interrupt(&mut child);
+            }
             // SAFETY: killpg on the group this function started.
             unsafe { libc::killpg(group, libc::SIGKILL) };
             let _ = child.wait();
@@ -170,13 +210,50 @@ pub(crate) fn run(
         std::thread::sleep(Duration::from_millis(5));
     };
     let Some(status) = status else { return Ok(None) };
-    if let Some(f) = feed {
-        let _ = f.join();
-    }
-    // A background child that kept a pipe open must not hold the answer back.
-    let grace = Duration::from_secs(2);
-    let (stdout, stderr) = (out.recv_timeout(grace).unwrap_or_default(), err.recv_timeout(grace).unwrap_or_default());
+    let (stdout, stderr) = (drained(&out), drained(&err));
     Ok(Some(std::process::Output { status, stdout, stderr }))
+}
+
+/// The processes that `of` started, and theirs.
+fn started_by(of: &[i32]) -> Vec<i32> {
+    let mut ps = Command::new("ps");
+    ps.args(["-axo", "pid=,ppid="]);
+    let listed = run(ps, None, TIMEOUT).ok().flatten().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    let pairs: Vec<(i32, i32)> = listed
+        .iter()
+        .flat_map(|l| l.lines())
+        .filter_map(|l| {
+            let mut w = l.split_whitespace().map(|n| n.parse().ok());
+            Some((w.next()??, w.next()??))
+        })
+        .collect();
+    let mut all = of.to_vec();
+    while let Some(&(pid, _)) = pairs.iter().find(|(pid, parent)| all.contains(parent) && !all.contains(pid)) {
+        all.push(pid);
+    }
+    all.split_off(of.len())
+}
+
+/// Ctrl+C for a command that leads its own group, and for what it started outside that group. What is left after five
+/// seconds outside the group is killed here, the group itself by the caller.
+fn interrupt(child: &mut std::process::Child) {
+    let group = child.id() as i32;
+    // SAFETY: only processes this command started get a signal; signal 0 sends none.
+    let alive = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
+    let mut others = started_by(&[group]);
+    unsafe { libc::killpg(group, libc::SIGINT) };
+    for pid in others.iter().filter(|p| unsafe { libc::getpgid(**p) } != group) {
+        unsafe { libc::kill(*pid, libc::SIGINT) };
+    }
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until && (child.try_wait().is_ok_and(|s| s.is_none()) || others.iter().any(|p| alive(*p))) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    others.retain(|p| alive(*p));
+    others.extend(started_by(&others));
+    for pid in others {
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
 }
 
 fn is_exec(p: &Path) -> bool {
@@ -275,33 +352,37 @@ fn install_tools() -> Value {
 
 // --- turning a folder into a project ---------------------------------------------------------------------------------
 
-/// What Set up this folder leaves out of the first version, by name.
-const EXCLUDE: [&str; 14] = [
-    ".env",
-    ".env.*",
-    "*.pem",
-    "*.key",
-    "*.p12",
-    "id_rsa*",
-    "id_ed25519*",
-    "credentials*",
-    "secrets*",
-    "node_modules",
-    ".venv",
-    "venv",
-    "__pycache__",
-    ".DS_Store",
-];
+/// What a save leaves out because it looks private, by name. The person can tick these for the agents' copies.
+const PRIVATE: [&str; 9] =
+    [".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", "credentials*", "secrets*"];
+/// What a save leaves out because it was built, downloaded or made by the Mac.
+const BUILT: [&str; 5] = ["node_modules", ".venv", "venv", "__pycache__", ".DS_Store"];
+/// Folders of installed packages: a certificate or a test key in one came with the package.
+const PACKAGES: [&str; 2] = ["site-packages", "vendor"];
 const MAX_FILES: usize = 20000;
 const LIST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Add and commit may run the person's hooks; just under the app's own 120 s.
 const SAVE_TIMEOUT: Duration = Duration::from_secs(110);
 /// What git leaves in its folder while a merge or similar is unfinished.
-const UNFINISHED: [&str; 6] =
+pub(crate) const UNFINISHED: [&str; 6] =
     ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply"];
 const ASSIEME_DIR: &str = ".assieme";
 pub(crate) const FIRST_MESSAGE: &str = "First version, saved by Assieme";
 pub(crate) const BEFORE_TEAM_MESSAGE: &str = "Saved by Assieme before starting a team";
+
+fn exclude() -> impl Iterator<Item = &'static str> {
+    PRIVATE.into_iter().chain(BUILT)
+}
+
+/// Whether the file or folder at `path` has a private name, as git matches the patterns on a Mac: in any case.
+fn looks_private(path: &str) -> bool {
+    let name = crate::util::file_name(path).to_lowercase();
+    PRIVATE.iter().any(|p| match (p.strip_prefix('*'), p.strip_suffix('*')) {
+        (Some(end), _) => name.ends_with(end),
+        (_, Some(start)) => name.starts_with(start),
+        _ => name == *p,
+    })
+}
 
 fn real(path: &str) -> String {
     crate::quiet::real(&expanduser(path))
@@ -420,7 +501,7 @@ fn plan(project: &str) -> Result<Plan, SetupError> {
             )));
         }
     }
-    let exclude: Vec<&str> = EXCLUDE.iter().flat_map(|p| ["-x", p]).collect();
+    let exclude: Vec<&str> = exclude().flat_map(|p| ["-x", p]).collect();
     let scratch = tempfile::tempdir().map_err(|e| SetupError::failed(e.to_string()))?;
     let tmp = scratch.path().to_string_lossy().into_owned();
     let (where_, tracked): (Vec<String>, Vec<String>) = if in_repo {
@@ -451,35 +532,25 @@ fn plan(project: &str) -> Result<Plan, SetupError> {
 
 pub fn folder_preview(project: &str) -> Result<Value, SetupError> {
     let plan = plan(&expanduser(project))?;
+    let private: Vec<_> = plan
+        .left_out
+        .iter()
+        .filter(|p| looks_private(p) && !p.split('/').any(|folder| PACKAGES.contains(&folder)))
+        .collect();
     Ok(
         json!({"files": plan.files.len(), "sample": plan.files.iter().take(500).collect::<Vec<_>>(), "left_out": plan.left_out,
-              "empty": plan.files.is_empty(), "first": plan.first}),
+              "private": private, "empty": plan.files.is_empty(), "first": plan.first}),
     )
 }
 
-/// How many files differ from what new copies start from (`worktree::base`): what Save them first is offered for.
-pub fn uncommitted(project: &str) -> Result<usize, SetupError> {
-    let plan = plan(project)?;
-    if crate::worktree::base(project) != crate::worktree::START {
-        return Ok(plan.files.len());
-    }
-    // the save as an index of its own, outside the folder, compared with the files as they are now
-    let scratch = tempfile::tempdir().map_err(|e| SetupError::failed(e.to_string()))?;
-    let index = scratch.path().join("index").to_string_lossy().into_owned();
-    let env = [("GIT_INDEX_FILE", index.as_str())];
-    git_with(project, &["read-tree", crate::worktree::START], LIST_TIMEOUT, None, &env)?;
-    let mut args = vec!["ls-files", "-m", "-o", "--exclude-standard", "-x", ".assieme/", "-z"];
-    args.extend(EXCLUDE.iter().flat_map(|p| ["-x", p]));
-    Ok(names(&git_with(project, &args, LIST_TIMEOUT, None, &env)?.0).into_iter().collect::<BTreeSet<_>>().len())
-}
-
-fn add_exclusions(project: &str) -> Result<(), SetupError> {
+/// Keep what a save leaves out, and Assieme's own folder, out of git: lines in the repository's info/exclude.
+pub(crate) fn add_exclusions(project: &str) -> Result<(), SetupError> {
     let out = read(project, &["rev-parse", "--git-path", "info/exclude"])?.0;
     let path = String::from_utf8_lossy(&out).trim().to_string();
     let path = if Path::new(&path).is_absolute() { PathBuf::from(path) } else { Path::new(project).join(path) };
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let have: Vec<&str> = text.lines().collect();
-    let wanted = EXCLUDE.iter().copied().chain([".assieme/"]);
+    let wanted = exclude().chain([".assieme/"]);
     let missing: Vec<&str> = wanted.filter(|p| !have.contains(p)).collect();
     if !missing.is_empty() {
         let io = |e: std::io::Error| SetupError::failed(e.to_string());
@@ -524,8 +595,18 @@ pub(crate) fn configured(project: &str, key: &str) -> bool {
 /// `assieme/start` (21 Dec): the person's branch, index and files stay as they are, and new copies start from it
 /// (`worktree::base`). Safe to repeat after a failure.
 pub fn folder_save(project: &str) -> Result<Value, SetupError> {
+    folder_save_without(project, &[])
+}
+
+/// [`folder_save`] without these files; without any file left, as [`folder_leave_out`].
+pub fn folder_save_without(project: &str, without: &[String]) -> Result<Value, SetupError> {
     let project = expanduser(project);
-    let plan = plan(&project)?; // refuses a too-broad folder even if the app already checked
+    let mut plan = plan(&project)?; // refuses a too-broad folder even if the app already checked
+    let had = !plan.files.is_empty();
+    plan.files.retain(|f| !without.contains(f));
+    if had && plan.files.is_empty() {
+        return folder_leave_out(&project);
+    }
     if !plan.first && plan.files.is_empty() && crate::worktree::base(&project) != crate::worktree::START {
         return Ok(json!({"ok": true})); // nothing a save would commit, and no earlier save to replace
     }
@@ -568,6 +649,17 @@ pub fn folder_save(project: &str) -> Result<Value, SetupError> {
     Ok(json!({"ok": true, "branch": crate::worktree::START}))
 }
 
+/// New copies start from the last saved version, without the folder's unsaved files: an earlier save on `assieme/start`
+/// goes. Copies already made keep theirs, as their own branches hold it.
+pub fn folder_leave_out(project: &str) -> Result<Value, SetupError> {
+    let project = expanduser(project);
+    if !has_commits(&project)? {
+        return Err(SetupError::failed(crate::newteam::NEEDS_SAVE));
+    }
+    read(&project, &["update-ref", "-d", &format!("refs/heads/{}", crate::worktree::START)])?;
+    Ok(json!({"ok": true}))
+}
+
 fn folder_create(path: &str) -> Result<Value, SetupError> {
     let path = expanduser(path);
     if std::fs::symlink_metadata(&path).is_ok() {
@@ -596,7 +688,7 @@ fn agents() -> Value {
         "gemini": {"name": "Gemini CLI", "install": "npm install -g @google/gemini-cli", "signin": "gemini", "status": ""},
         "opencode": {"name": "OpenCode", "install": "npm install -g --allow-scripts=opencode-ai opencode-ai",
                      "signin": "opencode auth login", "status": "opencode auth list"},
-        "cursor": {"name": "Cursor", "install": "curl -fsS https://cursor.com/install | bash",
+        "cursor": {"name": "Grok Build", "install": "curl -fsS https://cursor.com/install | bash",
                    "signin": "cursor-agent login", "status": "cursor-agent status"},
         "antigravity": {"name": "Antigravity", "install": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
                         "signin": "agy", "status": ""},
@@ -811,7 +903,15 @@ pub fn handlers(rt: Runtime) -> Handlers {
         ("setup.signin_outcome", |r, p| Ok(signin_outcome(r, arg(p, "agent")?, arg(p, "address")?))),
         ("setup.install_tools", |_, _| Ok(install_tools())),
         ("setup.folder_preview", |_, p| Ok(folder_preview(arg(p, "project")?)?)),
-        ("setup.folder_save", |_, p| Ok(folder_save(arg(p, "project")?)?)),
+        ("setup.folder_save", |_, p| {
+            let project = arg(p, "project")?;
+            if p["leave_out"] == true {
+                return Ok(folder_leave_out(project)?);
+            }
+            let files = p["without"].as_array().into_iter().flatten();
+            let without: Vec<String> = files.filter_map(|f| f.as_str().map(String::from)).collect();
+            Ok(folder_save_without(project, &without)?)
+        }),
         ("setup.folder_create", |_, p| Ok(folder_create(arg(p, "path")?)?)),
         ("container.status", |_, p| Ok(container_status(arg(p, "agent")?)?)),
         ("container.build", |r, p| Ok(container_build(r, arg(p, "agent")?)?)),

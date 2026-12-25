@@ -63,6 +63,17 @@ pub fn stop_service(app: &tauri::AppHandle) -> Result<(), String> {
     assieme_service::remove(&layout, "launchctl")
 }
 
+/// Stops the service for a quit with no agents running, and whether the app may quit now. When it didn't stop, the
+/// panel opens and tries once more, as Quit Assieme… does, and shows why the app stays open.
+pub fn stop_or_ask(app: &tauri::AppHandle) -> bool {
+    let stopped = stop_service(app);
+    if let Err(e) = &stopped {
+        eprintln!("assieme: stopping the service at quit failed: {e}");
+        ask_first(app);
+    }
+    stopped.is_ok()
+}
+
 /// Agents run, or it can't tell: the panel shows "Stop agents and quit?".
 pub fn ask_first(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("menu") {
@@ -73,8 +84,9 @@ pub fn ask_first(app: &tauri::AppHandle) {
 
 /// A quit macOS asks for (the Dock, the app switcher, AppleScript, logout). tao answers none of these itself, so the
 /// app quits at once and leaves the service and its agents running; this answers `applicationShouldTerminate:` instead.
-/// With no agents running the service stops and the app quits, as ⌘Q does; otherwise, or when it can't tell, the quit
-/// is cancelled and the panel asks first, as Quit Assieme… does. The app's own exits stop tao's loop and never come here.
+/// With no agents running the service stops and the app quits, as ⌘Q does; otherwise, when it can't tell or when the
+/// service doesn't stop, the quit is cancelled and the panel asks first, as Quit Assieme… does. The app's own exits stop
+/// tao's loop and never come here.
 pub mod quit_hook {
     use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
     use std::sync::OnceLock;
@@ -86,10 +98,7 @@ pub mod quit_hook {
     extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
         let Some(app) = APP.get() else { return NOW };
         if super::live_agents().is_some_and(|a| a.is_empty()) {
-            if let Err(e) = super::stop_service(app) {
-                eprintln!("assieme: stopping the service at quit failed: {e}");
-            }
-            return NOW;
+            return if super::stop_or_ask(app) { NOW } else { CANCEL };
         }
         super::ask_first(app);
         CANCEL

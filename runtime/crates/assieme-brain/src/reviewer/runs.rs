@@ -242,6 +242,11 @@ pub fn counts(program: &str, output: &str) -> (i64, i64) {
         let found: Vec<i64> = pattern.captures_iter(text).filter_map(|c| c[1].parse().ok()).collect();
         if program == "cargo" { found.iter().sum() } else { found.last().copied().unwrap_or(0) }
     };
+    // nextest shows a failed test's own output indented, with a result line of its own
+    let nextest = program == "cargo" && output.lines().any(|l| l.trim_start().starts_with("Summary ["));
+    let own = |l: &&str| !(l.starts_with(' ') && l.trim_start().starts_with("test result:"));
+    let kept = nextest.then(|| output.lines().filter(own).collect::<Vec<_>>().join("\n"));
+    let output = kept.as_deref().unwrap_or(output);
     let results = |text: &str| (count("passed", text), count("failed", text));
     let Some((passed, failed)) = summary(output) else { return results(output) };
     // another runner's results add to Node's or Bun's, so neither hides the other's failures
@@ -388,6 +393,9 @@ mod tests {
     #[test]
     fn counts_sum_cargo_crates_and_take_the_last_total_elsewhere() {
         assert_eq!(counts("cargo", "test result: ok. 3 passed; 0 failed\ntest result: ok. 4 passed; 1 failed"), (7, 1));
+        // nextest prints a failed test's own output, with a result of its own
+        let inner = "    test result: FAILED. 0 passed; 1 failed; 0 ignored\n     Summary [ 0.009s] 3 tests run: 2 passed, 1 failed, 0 skipped\n";
+        assert_eq!(counts("cargo", inner), (2, 1));
         assert_eq!(counts("vitest", "Test Files 2 passed\nTests 40 passed"), (40, 0));
     }
 }

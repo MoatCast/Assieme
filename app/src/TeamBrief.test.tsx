@@ -72,3 +72,17 @@ test("a decision with options changes its answer in place; Save sends it with br
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
   expect(b.briefAnswer).toHaveBeenCalledWith("shop", "d1", "On main");
 });
+
+test("a click beside the panel closes it only while the brief is unchanged", async () => {
+  const close = await open();
+  const beside = () => fireEvent.click(document.querySelector(".ui-side-scrim")!);
+  fireEvent.change(screen.getByLabelText("Goal"), { target: { value: "Ship backoff" } });
+  beside();
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Goal"), { target: { value: "Ship retries" } });
+  beside();
+  expect(close).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Remove: Which Python?" }));
+  beside();
+  expect(close).toHaveBeenCalledTimes(1);
+});

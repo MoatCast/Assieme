@@ -150,6 +150,7 @@ test("Not now runs nothing, and the scripts are said to match main", async () =>
   fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
   await flush();
   expect(screen.getByRole("dialog").textContent).toContain("Scripts match main.");
+  expect(screen.getByRole("dialog").querySelector(".preview-small code")!.textContent).toBe("main");
   fireEvent.click(screen.getByRole("button", { name: "Not now" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(b.previewStart).toHaveBeenCalledTimes(1);
@@ -186,11 +187,33 @@ test("after See the changes, the same scripts' sheet says when they were opened 
   expect(sheet.getByRole("button", { name: "Start preview" })).toHaveClass("ui-key-primary");
   expect(sheet.getByRole("button", { name: "See the changes" })).toHaveClass("ui-key-secondary");
   expect(document.activeElement).toBe(sheet.getByRole("button", { name: "Start preview" }));
-  fireEvent.click(sheet.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(sheet.getByRole("button", { name: "Not now" }));
   // other scripts changed since: read them first again
   b.previewStart.mockResolvedValue({ ...confirm, fingerprint: "f2" });
   fireEvent.click(screen.getByRole("button", { name: "Start preview" }));
   await flush();
   expect(screen.queryByText(/^You opened/)).toBeNull();
   expect(within(screen.getByRole("dialog")).getByRole("button", { name: "See the changes" })).toHaveClass("ui-key-primary");
+});
+
+test("a starting preview says how long it has been starting, and counts on between polls", async () => {
+  b.previewList.mockResolvedValueOnce([P({ state: "starting", url: null, for_s: 14 })]);
+  b.previewList.mockReturnValue(new Promise(() => {}));
+  render(<Harness />);
+  await flush();
+  const line = () => document.querySelector(".preview-state")!.textContent;
+  expect(line()).toBe("Starting npm run dev… 14 s");
+  await act(async () => { vi.advanceTimersByTime(3000); });
+  expect(line()).toBe("Starting npm run dev… 17 s");
+});
+
+test("without for_s there are no seconds, and a running preview has a still done mark", async () => {
+  b.previewList.mockResolvedValue([P({ state: "starting", url: null })]);
+  render(<Harness />);
+  await flush();
+  expect(document.querySelector(".preview-state")!.textContent).toBe("Starting npm run dev…");
+  b.previewList.mockResolvedValue([P()]);
+  await act(async () => { vi.advanceTimersByTime(1000); });
+  expect(screen.getByRole("img", { name: "Running" })).toBeInTheDocument();
+  expect(document.querySelector(".preview-state .ui-spinner")).toBeNull();
 });

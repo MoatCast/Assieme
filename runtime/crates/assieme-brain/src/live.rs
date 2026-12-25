@@ -14,13 +14,20 @@ static LOG: Mutex<()> = Mutex::new(());
 
 /// Removes the Activity log's entries `gone` says, keeping lines it can't read.
 pub fn forget(path: Option<&Path>, gone: &dyn Fn(&Value) -> bool) {
+    rewrite(path, &|e| Some(e).filter(|e| !gone(e)));
+}
+
+/// Each entry of the Activity log becomes what `each` makes of it, None removes it; lines it can't read stay.
+pub fn rewrite(path: Option<&Path>, each: &dyn Fn(Value) -> Option<Value>) {
     let path = path.map(PathBuf::from).unwrap_or_else(log_path);
     let _one = crate::util::lock(&LOG);
     let Ok(text) = std::fs::read_to_string(&path) else { return };
     let kept: String = crate::adapters::text_lines(&text)
         .iter()
-        .filter(|l| !crate::adapters::loads(l).is_some_and(|e| e.is_object() && gone(&e)))
-        .map(|l| format!("{l}\n"))
+        .filter_map(|l| match crate::adapters::loads(l).filter(Value::is_object) {
+            Some(e) => each(e).map(|e| format!("{e}\n")),
+            None => Some(format!("{l}\n")),
+        })
         .collect();
     let tmp = path.with_extension("jsonl.tmp");
     if std::fs::write(&tmp, kept).is_ok() {
@@ -318,7 +325,7 @@ pub fn suggest(
     };
     for q in queue {
         let agent = crate::adapters::as_text(&q["agent"]);
-        let place = addr.get(&agent).map_or("its terminal".into(), |a| format!("hc attach {a}"));
+        let place = addr.get(&agent).map_or("its terminal".into(), |a| format!("asm attach {a}"));
         let waited = q["seconds"].as_f64().map_or(String::new(), |s| format!(", waiting {}", ago(s)));
         let blocks = names(&q["blocks"]);
         let held = if blocks.is_empty() { String::new() } else { format!("; holds up {}", blocks.join(", ")) };
@@ -378,19 +385,14 @@ pub fn suggest(
             ));
         }
     }
-    let warnings = crate::status::warnings(agents, now);
+    let warnings = crate::detect::live_findings(agents, now);
     for w in &warnings {
-        // F6, F7: told once per agent, after any refusal loop; F10 is the owner's to fix
+        // F6, F7: told once per agent, after any refusal loop
         let agent = w["agent"].as_str().unwrap_or("");
         let what = w["what"].as_str().unwrap_or("").to_string();
         if let Some(message) = w["message"].as_str().filter(|m| !m.is_empty()) {
             let mut s = suggestion(what, agent, addr.get(agent), Some("tell"), message);
             s.insert("label".into(), w["label"].clone());
-            add(s);
-        } else if w["kind"] == "box" {
-            let mut s = suggestion(what, agent, None, None, "");
-            s.insert("hint".into(), w["fix"].clone());
-            s.insert("yours".into(), json!(true));
             add(s);
         }
     }
@@ -456,6 +458,8 @@ pub fn record_delivery(notes: &[Value], why: &str, now: Option<Timestamp>) -> Op
     extra.insert("from".into(), Value::Object(senders));
     let reason = match why {
         "draft" => "It waited for your unsent text.".into(),
+        "question" => "It waited for your answer.".into(),
+        "brief" => "It waited until the agent had its brief.".into(),
         _ => format!("{} note(s) held for its next turn.", notes.len()),
     };
     Some(record(Record {
@@ -533,11 +537,7 @@ mod tests {
                 }
             }
             let dir = crate::quiet::state_dir();
-            let paths = [
-                (crate::adapters::box_path(), "boxes.jsonl"),
-                (crate::live::log_path(), "actions.jsonl"),
-                (crate::scripts::state_file(), "scripts-ok.json"),
-            ];
+            let paths = [(crate::live::log_path(), "actions.jsonl"), (crate::scripts::state_file(), "scripts-ok.json")];
             for (path, name) in paths {
                 assert_eq!(path, dir.join(name), "HOME {value:?}");
                 assert!(path.is_absolute(), "HOME {value:?}: {path:?}");

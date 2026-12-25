@@ -1,0 +1,2 @@
+/* The list of agents beside "Message an agent" is as wide as frame 10 draws it. */
+.new-instruction .ui-menu-pop.sub { width: 312px; }

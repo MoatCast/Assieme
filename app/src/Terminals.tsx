@@ -4,6 +4,7 @@ import { errorText } from "./format";
 import { HeldLine } from "./MessageWaiting";
 import { host, usePreviews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
+import { faced, takesDigits, useSettling } from "./FixButtons";
 import Terminal from "./Terminal";
 import "./Terminals.css";
 import "./WindowPanels.css";
@@ -22,12 +23,11 @@ const clock = (s: number) => new Date(Date.now() - s * 1000).toLocaleTimeString(
 const needsYou = (p: Pane) => p.state === "asking" || p.state === "stuck";
 
 /** All terminals: every agent of one Assieme team, live, with what needs you on its tile. A tile selects its agent. */
-export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam, onReview, onSelect, checking = {} }: {
-  team: string | null;
+export default function Terminals({ team, first = null, pollMs = 3000, onReview, onSelect, checking = {} }: {
+  team: string;
   /** What the window already knows of the team, shown until this view's own answer. */
   first?: TeamView | null;
   pollMs?: number;
-  onNewTeam: () => void;
   onReview: (team: string, role: string) => void;
   /** Selects the agent in the list: its panel takes typing. */
   onSelect: (role: string) => void;
@@ -46,7 +46,6 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
   const pv = usePreviews(pollMs, onReview);
 
   useEffect(() => {
-    if (!team) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let busy = false;
@@ -83,6 +82,21 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
     }
   }, pollMs, []);
 
+  // A note is about what the agent was doing then: a new state or question ends it, as it would hide finished work.
+  const was = useRef<Record<string, string>>({});
+  useEffect(() => {
+    const now = Object.fromEntries((view?.panes ?? []).map((p) => [p.role, `${p.state}/${p.fix?.id ?? ""}`]));
+    const before = was.current;
+    was.current = now;
+    setNotes((n) => (Object.keys(n).some((role) => before[role] !== now[role])
+      ? Object.fromEntries(Object.entries(n).filter(([role]) => before[role] === now[role])) : n));
+  }, [view]);
+
+  // Digits answer the first tile that asks; two tiles must not both take "1".
+  const asksFirst = view?.panes.find((p) => needsYou(p) && !(p.state === "stuck" && checking[p.role]) && takesDigits(p.fix));
+  const keyed = asksFirst?.role;
+  const settling = useSettling(asksFirst ? faced(asksFirst) : "");
+
   // Paper "Main window: no team running": the same list Window shows when no team is open.
   const waitingList = waiting.length > 0 && (
     <section className="panel-start-review waiting" aria-label="Ready to review from stopped teams">
@@ -95,14 +109,6 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
       ))}
     </section>
   );
-  if (!team)
-    return (
-      <div className="terminals empty">
-        <p>No team is running. Start one from New team.</p>
-        <Key kind="primary" onClick={onNewTeam}>New team</Key>
-        {waitingList}
-      </div>
-    );
   if (!view) return <div className="terminals">{offline && <Offline team />}</div>;
   if (!view.panes.length)
     return (
@@ -112,9 +118,10 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
       </div>
     );
 
+  const answeredFix = (p: Pane) => !!p.fix && pressed.has(p.fix.id) && !p.fix.failed; // one that never arrived can be given again
   const press = async (p: Pane, b: PaneButton) => {
     if (b.kind === "reply") return onSelect(p.role);
-    if (!p.fix || pressed.has(p.fix.id)) return;
+    if (!p.fix || answeredFix(p)) return;
     const fix = p.fix.id;
     setPending(p.role);
     try {
@@ -175,9 +182,6 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
     </div>
   );
 
-  // Digits answer the first tile that asks; two tiles must not both take "1".
-  const keyed = view.panes.find((p) => needsYou(p) && !(p.state === "stuck" && checking[p.role]) && p.fix?.buttons.some((b) => b.kind !== "reply"))?.role;
-
   const card = (p: Pane) => {
     const fixing = p.state === "stuck" ? checking[p.role] : undefined;
     const needs = needsYou(p) && !fixing;
@@ -185,9 +189,9 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
     const pr = pv.of(team, p.role);
     const answers = p.fix && !fixing ? p.fix.buttons.filter((b) => b.kind !== "reply") : [];
     const reply = p.fix && !fixing && p.fix.buttons.some((b) => b.kind === "reply");
-    const done = p.fix ? pressed.has(p.fix.id) : false;
-    const line = notes[p.role] || (p.fix ? "" : p.detail);
-    const words = w && !pr ? `${changes(w.ahead)} to review` : STATE[p.state];
+    const done = answeredFix(p);
+    const line = notes[p.role] || (p.fix ? p.fix.failed ?? "" : p.state === "working" ? "" : p.detail); // a working one has it in its header
+    const words = w && !pr ? `${changes(w.ahead)} to review` : p.state === "working" ? p.detail || "Working" : STATE[p.state];
     const time = p.state === "exited" ? "" : p.state === "idle" && p.since_s !== null ? `Finished ${clock(p.since_s)}` : since(p.since_s);
     return (
       <div key={p.role} data-testid={`pane-${p.role}`}
@@ -195,7 +199,7 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
         <div className="pane-head" onClick={() => onSelect(p.role)}>
           {needs && <span className="dot" aria-hidden="true" />}
           <button type="button" className="pane-name">{p.role}</button>
-          {fixing ? <><span className="pane-state" /><AssiemeBadge /><span className="pane-time">Assieme on it</span></>
+          {fixing ? <><span className="pane-state" /><AssiemeBadge /><span className="pane-time">Assieme is helping it</span></>
             : <><span className="pane-state">{words}</span><span className="pane-time">{time}</span></>}
         </div>
         <div className="pane-screen">
@@ -213,7 +217,7 @@ export default function Terminals({ team, first = null, pollMs = 3000, onNewTeam
         {!fixing && (answers.length > 0 || reply) && (
           <div className="foot">
             {answers.length > 0 && (
-              <AnswerKeys answers={answers.map((b) => b.label)} keys={p.role === keyed && !done} disabled={pending === p.role || done}
+              <AnswerKeys answers={answers.map((b) => b.label)} ask={p.fix?.ask} keys={p.role === keyed} disabled={pending === p.role || done || (p.role === keyed && settling)}
                 onAnswer={(i) => void press(p, answers[i])} />
             )}
             {reply && <TextAction onClick={() => onSelect(p.role)}>Write a reply</TextAction>}

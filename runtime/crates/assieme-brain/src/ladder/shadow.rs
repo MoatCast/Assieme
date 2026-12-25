@@ -5,7 +5,6 @@ use super::events::{self, Event, Kind};
 use super::evidence::{self, Verdict};
 use super::repos::{Normals, repo_id, root, salt};
 use super::stuck::{self, Stuck};
-use super::ticket;
 use crate::model::parse_ts;
 use crate::prelude::*;
 use crate::util::lock;
@@ -222,19 +221,12 @@ struct Watched {
     repo: Option<String>,
     /// Steps closed since the last fold, with when each closed.
     closed: Vec<(Timestamp, i64)>,
-    /// The pause rules' view of the agent.
-    pause: super::pauserules::Watch,
 }
 
 impl Watched {
     fn push(&mut self, e: Event) -> Vec<Alarm> {
         let alarms = self.counting.push(&e);
         let steps = self.counting.take_steps();
-        self.pause.event(&e);
-        self.pause.steps(steps.iter().copied());
-        if let Some(b) = alarms.iter().find_map(|a| ticket::blocker_of(a.detector)) {
-            self.pause.blocked(Some(b));
-        }
         self.closed.extend(steps.into_iter().map(|t| (e.at, t)));
         // the turn's end closes a stretch, as replay's does
         if matches!(e.kind, Kind::Prompt { .. } | Kind::Stop) {
@@ -288,8 +280,6 @@ pub struct Runner {
     pub(super) stuck: Stuck,
     /// Nudge decisions and their outcomes; none when the brain gives the ladder no gate.
     nudging: Option<Mutex<super::nudge::Tracker>>,
-    /// The pause rules' decisions, in shadow whether or not the brain can act on them.
-    pauses: Mutex<super::pauserules::Pauses>,
 }
 
 /// The rows from byte `start` and the offset just past the last whole line, as `events::tail_rows` gives them: a
@@ -320,14 +310,7 @@ impl Runner {
     pub fn new(th: Thresholds) -> Runner {
         // tests never read the person's own model
         let dir = if cfg!(test) { PathBuf::from("/nonexistent/assieme-stuck") } else { certify::default_dir() };
-        Runner {
-            th,
-            agents: Mutex::default(),
-            normals: Mutex::default(),
-            stuck: Stuck::new(dir),
-            nudging: None,
-            pauses: Mutex::default(),
-        }
+        Runner { th, agents: Mutex::default(), normals: Mutex::default(), stuck: Stuck::new(dir), nudging: None }
     }
 
     /// A Runner that also decides nudges, handing what to do to the brain through `outbox`.
@@ -349,8 +332,6 @@ impl Runner {
         let mut salted = None;
         let mut tracker = self.nudging.as_ref().map(|t| lock(t));
         let mut stages = None;
-        let mut pauses = lock(&self.pauses);
-        let mut settings = None;
         let mut closed = vec![]; // (closed at, repository, tokens, first sight), from every agent this tick
         let mut take = |w: &mut Watched, first: bool| match &w.repo {
             Some(r) => closed.extend(w.closed.drain(..).map(|(at, t)| (at, r.clone(), t, first))),
@@ -405,7 +386,6 @@ impl Runner {
                     seen: now,
                     repo,
                     closed: vec![],
-                    pause: Default::default(),
                 };
                 w.counting.set_repo_mean(w.repo.as_ref().and_then(|r| normals.0.get(r)?.usable()));
                 for e in stream.events {
@@ -466,7 +446,7 @@ impl Runner {
                             detector: a.detector,
                             at: a.at,
                             since: a.since,
-                            opens: opened == Some(i) || ticket::blocker_of(a.detector).is_some(),
+                            opens: opened == Some(i) || super::blockers::blocker_of(a.detector).is_some(),
                             polling: polling.contains(&a.detector),
                             calls,
                         };
@@ -475,39 +455,6 @@ impl Runner {
                         let mut rows = || rows.clone();
                         t.alarm(&seen, stages, &salt, &mut rows, now, &dir);
                     }
-                }
-                // the pause rules, on every new event; a nudging pattern again after its failed nudge is Keeps acting
-                let session = session_of(path, source);
-                let team = tracker.as_ref().and_then(|t| t.team_of(&session));
-                let normal = w.repo.as_ref().and_then(|r| normals.0.get(r)?.usable());
-                let stages = stages.get_or_insert_with(|| super::nudge::load_stages(&dir));
-                let mut fired = w.pause.check(&super::pauserules::Rules::load(stages), normal);
-                let again = team.as_ref().and_then(|(t, r)| {
-                    alarms.iter().find(|a| super::nudge::nudges(a.detector) && crate::fixes::nudged(t, r, a.detector))
-                });
-                if let Some(a) = again.filter(|_| w.pause.repeat_after_cap()) {
-                    fired.push(("keeps_acting", 0.0, serde_json::json!({"repeated": a.detector})));
-                }
-                for (rule, value, mut detail) in fired {
-                    let since = w.turn.first().map_or(at, |e| e.at);
-                    // the blocked command, for the card: read only when Keeps acting fires after a blocked call
-                    if let Some(b) = detail["blocker"].as_str().and_then(super::blockers::Blocker::of_name) {
-                        let kind = if source == "codex" { "codex" } else { "claude-code" };
-                        detail["command"] = super::nudge::evidence(&rows, kind, b.detector(), at).command.into();
-                    }
-                    let f = super::pauserules::Fired {
-                        rule,
-                        value,
-                        detail,
-                        agent: path,
-                        source,
-                        session: &session,
-                        at,
-                        since,
-                        team: team.clone(),
-                    };
-                    let settings = settings.get_or_insert_with(|| crate::settings::load(None));
-                    pauses.fire(&f, stages, settings, tracker.as_ref().map(|t| t.outbox.as_ref()), now, &dir);
                 }
                 if stopped && let Some(verdict) = evidence::verdict(&w.turn) {
                     let since = w.turn.first().map_or(at, |e| e.at);
@@ -538,23 +485,9 @@ impl Runner {
         if let Some(t) = tracker.as_mut() {
             t.tick(now, &dir, &mut read, &|p: &Path| watched.contains_key(p));
         }
-        pauses.tick(now, &dir, &mut read, &|p: &Path| watched.contains_key(p));
         out.retain(|d| record(d, file));
         for d in &stuck {
             stuck::record(d, &stuck::log_beside(file));
-        }
-        // a blocked alarm's text goes to its ticket, never to the shadow log
-        let tickets = ticket::tickets_path(file);
-        let mut read: BTreeMap<&str, Vec<_>> = BTreeMap::new();
-        for d in &out {
-            let (Some(blocker), Some(w)) = (ticket::blocker_of(&d.detector), watched.get(Path::new(&d.agent))) else {
-                continue;
-            };
-            let Some((path, source)) = agents.iter().find(|(p, _)| p.to_string_lossy() == d.agent) else { continue };
-            let rows =
-                read.entry(&d.agent).or_insert_with(|| events::tail_rows(path, source, Some(status::TAIL_BYTES)));
-            let t = ticket::build(rows, source, blocker, d.at, &d.agent, w.repo.as_deref().unwrap_or(""));
-            append_capped(&tickets, &t.to_string(), SHADOW_MAX_BYTES, true);
         }
         out
     }

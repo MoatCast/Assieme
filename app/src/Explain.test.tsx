@@ -12,8 +12,8 @@ test("opens the text for each term", () => {
     expect(screen.getByRole("note")).toHaveTextContent(EXPLAIN[term]);
     cleanup();
   }
-  render(<Explain term="copy" />);
-  screen.getByRole("button", { name: "What is a copy?" });
+  render(<Explain term="plan-limits" />);
+  screen.getByRole("button", { name: "What are plan limits?" });
 });
 
 test("escape closes and focus returns", () => {
@@ -28,14 +28,14 @@ test("escape closes and focus returns", () => {
 });
 
 test("a click outside closes it", () => {
-  render(<><p>Outside</p><Explain term="permissions" /></>);
-  fireEvent.click(screen.getByRole("button", { name: "What are permissions?" }));
+  render(<><p>Outside</p><Explain term="team-rules" /></>);
+  fireEvent.click(screen.getByRole("button", { name: "What are team rules?" }));
   fireEvent.mouseDown(screen.getByText("Outside"));
   expect(screen.queryByRole("note")).toBeNull();
 });
 
 test("no link out", () => {
-  render(<Explain term="sealed-off" />);
-  fireEvent.click(screen.getByRole("button", { name: "What does sealed off mean?" }));
+  render(<Explain term="plan-limits" />);
+  fireEvent.click(screen.getByRole("button", { name: "What are plan limits?" }));
   expect(screen.queryByRole("link")).toBeNull();
 });

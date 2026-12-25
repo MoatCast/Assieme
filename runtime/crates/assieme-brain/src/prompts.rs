@@ -25,9 +25,20 @@ static NO_DECISION: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+/// What was said or written elsewhere, told again: "a note saying it needs a decision" doesn't ask for one.
+static RETOLD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(saying|says|said)\b[^.!?;:]*?\bneeds? an? (decision|input|go-ahead|approval)\b").unwrap()
+});
 /// The team rule's own choice of words copied as a label, "done, blocked, or needs a decision: blocked": not a decision.
 static REPORT_LABEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bdone, blocked,? or needs a decision\b[*_]*\s*([:–—-]\s*)?").unwrap());
+/// A paragraph that only labels the reply, "**Status:** needs a decision.": what to decide is in the one above.
+static ONLY_LABEL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^[*_]*(status|state|result)?[*_]*\s*:?[*_]*\s*(done|blocked)?[,;:.]?\s*(this |it )?needs? (a|your) decision[*_.]*$").unwrap()
+});
+/// Markdown's bold, and a mark that opens a list item or a heading: a card shows its text as plain words.
+static BOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\*\*(\S(?:.*?\S)?)\*\*").unwrap());
+static OPENS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([-*•]|#+)\s+").unwrap());
 static BOX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([❯›]|─{3,})").unwrap());
 
 fn strip(s: &str) -> &str {
@@ -57,14 +68,20 @@ pub fn first_run_keys(screen: &str) -> Option<Vec<&'static str>> {
     .then(|| vec!["enter"])
 }
 
-/// Claude Code's sign-in, from choosing a login method to "Login successful": the person's, and anything typed into it
-/// is lost. Compared without spaces, as first_run_keys. Not the "Login successful" the conversation keeps afterwards.
+/// Claude Code's sign-in, from choosing a login method to "Login successful", and Codex's first screen without one: the
+/// person's, and anything typed into it is lost. Compared without spaces, as first_run_keys. Not the "Login successful" the conversation keeps afterwards.
 /// shortcut: "Login successful. Press Enter to continue" is from Claude Code's source, not seen live; recheck when it is.
 pub fn sign_in(screen: &str) -> bool {
     let flat: String = screen.chars().filter(|c| !c.is_whitespace()).collect();
-    ["Selectloginmethod:", "Openingbrowsertosignin", "Pastecodehereifprompted", "Loginsuccessful.PressEntertocontinue"]
-        .iter()
-        .any(|s| flat.contains(s))
+    [
+        "Selectloginmethod:",
+        "Openingbrowsertosignin",
+        "Pastecodehereifprompted",
+        "Loginsuccessful.PressEntertocontinue",
+        "SigninwithChatGPTtouseCodex",
+    ]
+    .iter()
+    .any(|s| flat.contains(s))
 }
 
 pub fn hook_review(screen: &str) -> bool {
@@ -77,6 +94,23 @@ pub fn hook_review(screen: &str) -> bool {
 pub fn resume_question(screen: &str) -> bool {
     tail(screen).iter().rev().take(8).any(|l| strip(l).ends_with("Resume full session as-is"))
 }
+
+/// Claude Code asks, before it starts, whether to use the MCP servers a project's `.mcp.json` names: the person's
+/// choice, as such a server runs programs. Its options carry no numbers. Seen live in 2.1.358 for one server; for
+/// several the words are from its source.
+pub fn server_question(screen: &str) -> bool {
+    let asks = |l: &&str| {
+        let l = strip(l);
+        l.starts_with("New MCP server found in this project:") || l.ends_with("new MCP servers found in this project")
+    };
+    !input_box_below(screen) && tail(screen).iter().any(asks)
+}
+
+/// The question of [`server_question`], as Claude Code 2.1.358 shows it.
+#[cfg(test)]
+pub(crate) const SERVERS: &str = " New MCP server found in this project: sample\n\n MCP servers may execute code or access \
+     system resources.\n\n ❯ Use this MCP server\n   Use this and all future MCP servers in this project\n   Continue \
+     without using this MCP server\n\n Enter to confirm · Esc to cancel";
 
 /// The last 40 lines that matter: runs of blank lines squeezed to one (a tall screen is mostly blank).
 fn tail(screen: &str) -> Vec<&str> {
@@ -116,7 +150,8 @@ fn block(screen: &str) -> (Vec<(u32, String)>, usize, Vec<&str>) {
     }
 }
 
-/// Codex's tool approval, whose last option can be below the fold.
+/// Codex's tool approval, all its options in order. It shows only the ones the server allows, always from "Allow" to
+/// "Cancel", and the last ones can be below the fold.
 const CODEX_TOOL_APPROVAL: [&str; 4] = ["Allow", "Allow for this session", "Always allow", "Cancel"];
 /// Codex's count under a list cut to fit: "option 1/4".
 static OF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*option \d+/(\d)\s*$").unwrap());
@@ -136,7 +171,8 @@ pub fn menu(screen: &str) -> Vec<(u32, String)> {
     if let Some(of) = of.filter(|of| *of > shown && shown > 0) {
         let codex = is_codex_approval(&items);
         for n in shown + 1..=of {
-            let known = CODEX_TOOL_APPROVAL.get(n as usize - 1).filter(|_| codex);
+            let known = if n == of { CODEX_TOOL_APPROVAL.last() } else { CODEX_TOOL_APPROVAL.get(n as usize - 1) };
+            let known = known.filter(|_| codex);
             items.push((n, known.map_or_else(|| format!("Option {n}"), |l| l.to_string())));
         }
     }
@@ -152,15 +188,17 @@ pub fn menu(screen: &str) -> Vec<(u32, String)> {
 
 /// Codex's own tool approval: its options as Codex names them.
 pub fn is_codex_approval(items: &[(u32, String)]) -> bool {
-    !items.is_empty() && items.iter().all(|(n, l)| CODEX_TOOL_APPROVAL.get(*n as usize - 1) == Some(&l.as_str()))
+    let mut known = CODEX_TOOL_APPROVAL.iter();
+    items.len() >= 2 && items[0].1 == CODEX_TOOL_APPROVAL[0] && items.iter().all(|(_, l)| known.any(|k| k == l))
 }
 
 /// The first line of a Codex permission prompt, at its own indent (Task 0 recorded each).
 static CODEX_FIRST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^  (Would you like to (run the following command|make the following edits)\?|Allow the .+ MCP server to run tool ".+"\?|Hooks need review)$"#).unwrap()
 });
-/// A prompt the CLI drew only in part: Claude Code's "↑ 46 more lines", Codex's "[… 67 lines] ⌃a view all".
-static CUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([↑↓] \d+ more lines?|\[… \d+ lines?\])").unwrap());
+/// A prompt the CLI drew only in part: Claude Code's "↑ 46 more lines" and "+2 more options", Codex's "[… 67 lines] ⌃a view all".
+static CUT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*([↑↓] \d+ more lines?|\+\d+ more options?|\[… \d+ lines?\])").unwrap());
 
 /// A menu the CLI drew only in part because the terminal is short ("❯ 1. Yes", then "↑ 5 more lines"): its other
 /// options, or what it asks about, can't be read from this screen.
@@ -190,7 +228,11 @@ fn input_box_below(screen: &str) -> bool {
 /// A menu, a folder-trust prompt, the hook review or the question about resuming a large conversation is showing.
 pub fn prompt_on_screen(screen: &str) -> bool {
     !input_box_below(screen)
-        && (!menu(screen).is_empty() || trust_keys(screen).is_some() || hook_review(screen) || resume_question(screen))
+        && (!menu(screen).is_empty()
+            || trust_keys(screen).is_some()
+            || hook_review(screen)
+            || resume_question(screen)
+            || server_question(screen))
 }
 
 /// A permission prompt's whole text above its menu, from its first line, or None when that line isn't on the screen,
@@ -228,6 +270,15 @@ fn barred<'a>(about: &[&'a str]) -> Vec<&'a str> {
     out
 }
 
+/// How many lines a question takes that fits its terminal's width: Claude Code draws no side bar then, only its header
+/// ("Ask · Import") under a rule. None for other prompts.
+fn unbarred(above: &[&str]) -> Option<usize> {
+    let top = above.iter().rposition(|l| rule(l))?;
+    let mut own = above[top + 1..].iter().map(|l| strip(l)).filter(|l| !l.is_empty());
+    own.next().filter(|l| l.starts_with("Ask "))?;
+    Some(own.count()).filter(|n| *n > 0)
+}
+
 /// What a menu asks, from the text above it: the question behind a side bar (else all of that text), its last line
 /// that is a question, else its last line (Codex sets a detail such as "App: Assieme" under its question).
 pub fn menu_question(about: &str) -> String {
@@ -256,6 +307,33 @@ pub fn permission_labels(items: &[(u32, String)]) -> BTreeMap<u32, &'static str>
     out
 }
 
+/// Whether the menu on the screen is Claude Code's question tool's: only that one adds choices of its own.
+pub fn question_menu(screen: &str) -> bool {
+    block(screen).0.iter().any(|(_, l)| META.contains(&l.split("  ").next().unwrap_or("")))
+}
+
+/// How many of the menu's items are the choices of one of the questions `asked` (from the agent's log), when an item of
+/// Claude Code's own follows them: "Type something else" becomes the text typed there. None for any other menu: without
+/// that item, a permission request's Yes and No could be a question's.
+pub fn own_choices(items: &[(u32, String)], asked: &[Vec<String>]) -> Option<usize> {
+    let flat = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    // the screen can cut or wrap a long label; a short one matches whole, as a permission menu's "Yes" starts many
+    let is = |label: &str, choice: &str| {
+        let (label, choice) = (flat(label.trim_end_matches('…')), flat(choice));
+        label == choice || (label.chars().count() >= 20 && choice.starts_with(&label))
+    };
+    let fits = |q: &&Vec<String>| {
+        items.iter().zip(1..).all(|((n, l), i)| *n == i && q.get(i as usize - 1).is_none_or(|c| is(l, c)))
+    };
+    asked.iter().filter(|q| !q.is_empty() && q.len() < items.len()).find(fits).map(Vec::len)
+}
+
+/// The number of the menu item the pointer is on.
+pub fn pointed(screen: &str) -> Option<u32> {
+    let (_, first, lines) = block(screen);
+    lines[first..].iter().filter_map(|l| ITEM.captures(l)).find(|m| m.get(1).is_some())?[2].parse().ok()
+}
+
 /// The text just above the menu (the question, the tool line): what the menu is about.
 pub fn menu_context(screen: &str) -> String {
     let (found, first, lines) = block(screen);
@@ -270,8 +348,11 @@ pub fn menu_context(screen: &str) -> String {
         .collect();
     // a question alone, without the lines above it: how many of those show changes with the terminal's height, and the
     // context is part of every button's id
-    let asked = barred(&above).len();
-    above[above.len().saturating_sub(if asked > 0 { asked } else { 8 })..].join("\n")
+    let asked = match barred(&above).len() {
+        0 => unbarred(&lines[..first]),
+        n => Some(n),
+    };
+    above[above.len().saturating_sub(asked.unwrap_or(8))..].join("\n")
 }
 
 /// The agent's last message, when its last paragraph is a question, as one line.
@@ -295,7 +376,25 @@ pub fn question(screen: &str) -> Option<String> {
         }
         body.push(strip(l).to_string());
     }
-    asked_in(&body.join("\n")).map(|q| q.chars().take(300).collect())
+    asked_in(&body.join("\n")).map(|q| short(&q))
+}
+
+/// What a card shows of [`asked_in`]: without markdown's marks and, when it is long, from the sentence that asks.
+pub fn short(q: &str) -> String {
+    const MAX: usize = 300;
+    let q = BOLD.replace_all(OPENS.replace(q, "").as_ref(), "$1").into_owned();
+    let fits = |s: &str| s.chars().count() <= MAX;
+    if fits(&q) {
+        return q;
+    }
+    if let Some(asks) = question_in(&q).filter(|a| fits(a)) {
+        return asks;
+    }
+    let decides = DECIDE.find(&q).map_or(0, |m| m.start());
+    let ends = q[..decides].rmatch_indices(['.', '!', '?', ':']).map(|(at, _)| at + 1);
+    let from = ends.into_iter().find(|&at| q[at..].starts_with(' ')).unwrap_or(0);
+    let asks = q[from..].trim_start();
+    asks.chars().take(MAX).collect()
 }
 
 /// The question a reply ends its turn on: its last paragraph when that ends in "?", else the last paragraph that is
@@ -320,11 +419,13 @@ pub fn asked_in(text: &str) -> Option<String> {
         .or_else(|| {
             let i = paragraphs.iter().rposition(|p| {
                 let p = said(p);
-                DECIDE.is_match(&p) && !NO_DECISION.is_match(&p)
+                DECIDE.is_match(&RETOLD.replace_all(&p, "")) && !NO_DECISION.is_match(&p)
             })?;
             // the question it asked beats a line that only leaves the decision (bug 47): that paragraph's, else the one above
             let asked = [Some(i), i.checked_sub(1)].into_iter().flatten().find_map(|k| question_in(paragraphs[k]));
-            Some(asked.unwrap_or_else(|| bare(&said(paragraphs[i]))))
+            let own = bare(&said(paragraphs[i]));
+            let above = || Some(bare(&said(paragraphs[i.checked_sub(1)?])));
+            Some(asked.or_else(|| above().filter(|a| ONLY_LABEL.is_match(&own) && !a.is_empty())).unwrap_or(own))
         })
 }
 
@@ -489,10 +590,14 @@ mod tests {
             "I don't need your approval for this.",
             "done, blocked, or needs a decision: **blocked**",
             "Done, blocked or needs a decision: done.",
+            "I recorded it with a note saying it needs a decision on the limit design, and asked no questions.",
+            "The reviewer said the limit needs a decision. I left it as it is.",
         ] {
             assert_eq!(asked_in(&format!("The tests pass.\n\n{none}")), None, "{none}");
         }
         assert!(asked_in("The tests pass.\n\nNeeds a decision: Redis or Postgres.").is_some());
+        assert!(asked_in("The tests pass.\n\nThe limit design needs a decision.").is_some());
+        assert!(asked_in("The reviewer said it needs a decision. The choice is your call.").is_some());
         let label = "The tests pass.\n\nDone, blocked, or needs a decision: needs a decision, Redis or Postgres.";
         assert_eq!(asked_in(label).as_deref(), Some("needs a decision, Redis or Postgres."));
     }
@@ -530,6 +635,22 @@ mod tests {
         );
     }
 
+    /// Codex leaves out the choices a server does not let it remember; "Cancel" is always the last.
+    #[test]
+    fn codex_tool_approvals_are_known_with_fewer_choices() {
+        let screen = recorded().into_iter().find(|r| r["what"] == "an MCP tool approval").unwrap();
+        assert!(is_codex_approval(&menu(screen["screen"].as_str().unwrap())));
+        let of = |labels: &[&str]| -> bool {
+            is_codex_approval(&labels.iter().zip(1..).map(|(l, n)| (n, l.to_string())).collect::<Vec<_>>())
+        };
+        assert!(of(&["Allow", "Allow for this session", "Cancel"]) && of(&["Allow", "Always allow", "Cancel"]));
+        assert!(!of(&["Allow", "Deny it"]) && !of(&["Cancel", "Allow"]) && !of(&[]));
+        let folded =
+            "  Allow the probe MCP server to run tool \"asks\"?\n\n  › 1. Allow\n    2. Always allow\n  option 1/3\n";
+        assert_eq!(menu(folded)[2], (3, "Cancel".to_string()));
+        assert!(is_codex_approval(&menu(folded)));
+    }
+
     /// An option below the fold of another Codex list is kept by its number.
     #[test]
     fn an_option_below_the_fold_is_kept() {
@@ -553,6 +674,11 @@ mod tests {
         assert!(!menu_cut(" Do you want to proceed?\n ❯ 1. Yes\n   2. No\n esc to cancel"));
         assert!(!menu_cut(&format!("{folded}\n\n────────\n❯ \n────────")), "an input box below: it is over");
         assert!(!menu_cut(" 1. First\n ↑ 5 more lines"), "a list, no pointer");
+        // Claude Code 2.1.357 counts the options instead (screen seen 23 Dec)
+        let counted = " Ask · Color\n\n Red or blue?\n ❯ 1. Red\n      Choose red\n +2 more options\n \
+            ↑/↓ to navigate · enter to select · esc to cancel";
+        assert!(menu_cut(counted) && menu(counted).is_empty());
+        assert!(menu_cut(&counted.replace("+2 more options", "+1 more option")));
     }
 
     /// An abbreviation followed by a capital doesn't start a sentence.
@@ -579,6 +705,25 @@ mod tests {
         ] {
             assert_eq!(asked_in(&format!("{above}\n\n{decide}")).as_deref(), Some(decide), "{above}");
         }
+    }
+
+    #[test]
+    fn a_card_shows_the_sentence_that_asks_without_marks() {
+        assert_eq!(short("- **Conflict:** keep `main` or **mine**?"), "Conflict: keep `main` or mine?");
+        assert_eq!(short("run f(**a, **b)?"), "run f(**a, **b)?");
+        let long = "The two files say different words. ".repeat(12);
+        assert_eq!(short(&format!("{long}Should I keep yours?")), "Should I keep yours?");
+        let asks = "If you want the word “total”, that is your call.";
+        assert_eq!(short(&format!("{long}{asks}")), asks);
+    }
+
+    #[test]
+    fn a_last_line_that_only_says_a_decision_is_needed_gives_what_to_decide() {
+        let asks = "Tell me if you want me to make the change and brief c2 and c3.";
+        for label in ["Status: needs a decision.", "**Status:** needs a decision", "Needs your decision."] {
+            assert_eq!(asked_in(&format!("The tests pass.\n\n{asks}\n\n{label}")).as_deref(), Some(asks), "{label}");
+        }
+        assert_eq!(asked_in("Needs a decision.").as_deref(), Some("Needs a decision."));
     }
 
     #[test]

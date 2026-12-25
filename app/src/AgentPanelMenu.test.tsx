@@ -20,14 +20,14 @@ test("••• menu: Stop agent asks first in a sheet, and only Stop calls agen
   fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
   expect(b.agentStop).not.toHaveBeenCalled();
   const sheet = screen.getByRole("dialog", { name: "Stop builder-3?" });
-  expect(sheet.textContent).toContain("Its question to you closes.");
+  expect(sheet.textContent).toContain("Its copy and changes stay, ready to review. Its question stays until you bring builder-3 back. The other agents keep working.");
   fireEvent.click(screen.getByRole("button", { name: "Keep it running" }));
   expect(b.agentStop).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "More for builder-3" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop builder-3" })); });
   expect(b.agentStop).toHaveBeenCalledWith("shop", "builder-3");
-  expect(props.onNote).toHaveBeenCalledWith({ text: "builder-3 stopped.", startAgain: true });
+  expect(props.onNote).toHaveBeenCalledWith("builder-3 stopped.");
   expect(props.onChanged).toHaveBeenCalled();
 });
 
@@ -35,10 +35,17 @@ test("••• menu: each action is one line, its note under it (the item is a 
   menu();
   const lines = [...document.querySelectorAll(".ui-menu-item .text")].map((item) => [...item.children].map((c) => c.textContent));
   expect(lines).toEqual([
-    ["Restart builder-3", "Stops the current task, then resumes with its memory"],
+    ["Restart builder-3", "Stops the current task and its background commands, then resumes with its memory"],
     ["Stop builder-3…", "Its copy and changes stay, ready to review"],
     ["Remove builder-3 from the team…", "Its copy and changes stay"],
   ]);
+});
+
+test("••• menu: an agent without a question stops with nothing said about one", () => {
+  menu({ holds: "Add retry metrics", only: true });
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
+  expect(screen.getByRole("dialog").textContent).toContain("Its copy and changes stay, ready to review.");
+  expect(screen.getByRole("dialog").textContent).not.toContain("other agents"); // the team's only agent
 });
 
 test("••• menu: a refused stop says why", async () => {
@@ -46,7 +53,7 @@ test("••• menu: a refused stop says why", async () => {
   const props = menu();
   fireEvent.click(screen.getByRole("menuitem", { name: /^Stop builder-3/ }));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop builder-3" })); });
-  expect(props.onNote).toHaveBeenCalledWith({ text: "Not available yet." });
+  expect(props.onNote).toHaveBeenCalledWith("Not available yet.");
 });
 
 test("an agent opens in its own window", () => {
@@ -67,5 +74,5 @@ test("in the agent's own window, neither full size nor its own window is offered
 
 test("Restart promises its memory only for the coding agents that can continue a conversation", () => {
   menu({ agent: "gemini" });
-  expect(screen.getByRole("menuitem", { name: /^Restart builder-3/ }).textContent).toBe("Restart builder-3 Stops the current task, then starts a new conversation in the same copy");
+  expect(screen.getByRole("menuitem", { name: /^Restart builder-3/ }).textContent).toBe("Restart builder-3 Stops the current task and its background commands, then starts a new conversation in the same copy");
 });

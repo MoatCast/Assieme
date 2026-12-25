@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { openLink, previewList, previewStart, previewStop, type Preview } from "./bridge";
-import { Key, Sheet, StatusMark, TextAction, TextField } from "./ui";
+import { Key, Sheet, StatusMark, TextAction, TextField, withCode } from "./ui";
 import "./Preview.css";
 import { andList, clock, errorText } from "./format";
 
@@ -10,19 +10,21 @@ export const host = (p: Preview) => (p.url ?? "").replace(/^https?:\/\//, "");
 
 type Asking = { team: string; role: string; project: string; command: string };
 type Confirming = Preview & { asked: { command: string | null; install: boolean } };
+/** `since`: when it began to start by this window's clock, to count on between two polls. */
+type Seen = Preview & { since?: number };
 
 /** One poller for every screen that shows previews (Review, Terminals and the Board can all be mounted): it runs while
  *  any of them is, and rests while the window is hidden. */
 const store = {
-  list: [] as Preview[],
+  list: [] as Seen[],
   renders: new Set<() => void>(),
   wants: new Map<symbol, number>(), // each screen's poll interval
   opening: new Set<string>(), // started from a screen: opened once, when it runs
   looked: new Map<string, { fingerprint: string | null; at: string }>(), // "See the changes" pressed, for these scripts, at this time
   timer: undefined as ReturnType<typeof setTimeout> | undefined,
 };
-const show = (list: Preview[]) => {
-  store.list = list;
+const show = (list: Seen[]) => {
+  store.list = list.map((p) => (p.for_s == null || p.since != null ? p : { ...p, since: Date.now() - p.for_s * 1000 }));
   for (const render of store.renders) render();
 };
 const wake = () => !document.hidden && void poll();
@@ -160,7 +162,7 @@ function ConfirmSheet({ p, looked, busy, problem, onCancel, onSee, onRun }: {
   return (
     <Sheet title={<>Start <code>{p.role}</code>’s preview?</>} onClose={onCancel}
       actions={<>
-        <TextAction size="sm" onClick={onCancel}>{what.length > 0 && looked ? "Cancel" : "Not now"}</TextAction>
+        <TextAction size="sm" onClick={onCancel}>Not now</TextAction>
         {what.length > 0 && looked ? <>
           <Key onClick={onSee}>See the changes</Key>
           <Key kind="primary" disabled={busy} onClick={onRun}>Start preview</Key>
@@ -197,7 +199,7 @@ function ConfirmSheet({ p, looked, busy, problem, onCancel, onSee, onRun }: {
             <StatusMark state="needs" />
             <p><code>{p.role}</code> changed {what.join(" and ")} in its copy. Read the changes before you run {many ? "them" : "it"}.</p>
           </div>
-        ) : <p className="preview-small">Scripts match main.</p>}
+        ) : <p className="preview-small mute">Scripts match <code>main</code>.</p>}
         {problem && <p className="preview-bad">{problem}</p>}
       </div>
     </Sheet>
@@ -236,6 +238,16 @@ function CommandSheet({ asking, busy, problem, onCancel, onStart }: {
   );
 }
 
+/** " 14 s": how long a dev server has been starting. */
+function Elapsed({ since }: { since: number }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return <> {Math.floor((Date.now() - since) / 1000)} s</>;
+}
+
 /** The Preview group in Review's summary, from Paper "Preview: states". */
 export function PreviewGroup({ team, role, pv }: { team: string; role: string; pv: Previews }) {
   const p = pv.of(team, role);
@@ -253,13 +265,13 @@ export function PreviewGroup({ team, role, pv }: { team: string; role: string; p
       )}
       {p?.state === "starting" && (
         <>
-          <div className="preview-state"><StatusMark state="checking" label="Starting" /><span>Starting <code>{p.command}</code>…</span></div>
+          <div className="preview-state"><StatusMark state="checking" label="Starting" /><span>Starting <code>{p.command}</code>…{p.since != null && <Elapsed since={p.since} />}</span></div>
           <div className="preview-buttons">{stop}</div>
         </>
       )}
       {p?.state === "running" && (
         <>
-          <div className="preview-state"><StatusMark state="checking" label="Running" /><span>Running at <code>{host(p)}</code></span></div>
+          <div className="preview-state"><StatusMark state="done" label="Running" /><span>Running at <code>{host(p)}</code></span></div>
           <div className="preview-sub"><code>{p.command}</code>, in <code>{role}</code>’s copy</div>
           <div className="preview-buttons">
             <Key size="sm" onClick={() => p.url && openLink(p.url)}>Open preview</Key>
@@ -270,7 +282,7 @@ export function PreviewGroup({ team, role, pv }: { team: string; role: string; p
       {p?.state === "failed" && (
         <>
           <div className="preview-state bad"><StatusMark state="failed" /><span>The preview didn’t start</span></div>
-          <div className="preview-sub">{p.reason}</div>
+          <div className="preview-sub">{withCode(p.reason ?? "")}</div>
           {p.output && <pre className="preview-out">{p.output}</pre>}
           <div className="preview-buttons">
             <Key size="sm" disabled={pv.busy} onClick={() => pv.start(team, role, null, p.fix === "install")}>

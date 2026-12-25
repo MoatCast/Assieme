@@ -5,25 +5,45 @@ use crate::common;
 use common::*;
 use std::os::unix::process::CommandExt;
 
-#[test]
-fn low_nofile_startup_can_hold_one_hundred_terminals() {
-    let s = Session::new();
+/// `server status` run, and so its core started, with these limits on open files.
+fn status_with_limits(s: &Session, soft: libc::rlim_t, hard: Option<libc::rlim_t>) -> std::process::Output {
     let mut cmd = s.cmd();
     cmd.args(["server", "status"]);
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
             if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
-            limit.rlim_cur = 256;
+            limit.rlim_cur = soft;
+            limit.rlim_max = hard.unwrap_or(limit.rlim_max);
             if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(())
         });
     }
-    let out = cmd.output().unwrap();
+    cmd.output().unwrap()
+}
+
+#[test]
+fn running_out_of_open_files_does_not_end_the_core() {
+    let s = Session::new();
+    let out = status_with_limits(&s, 64, Some(64));
+    assert!(out.status.success(), "{out:?}");
+    let pid = serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["pid"].clone();
+    let full: Vec<_> = (0..100).map_while(|_| std::os::unix::net::UnixStream::connect(s.socket()).ok()).collect();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let log = std::fs::read_to_string(s.root.join("state/assieme-core/test/core.log")).unwrap_or_default();
+    drop(full);
+    assert_eq!(s.json(&["server", "status"])["pid"], pid, "the same core answers once there is room: {log}");
+    assert_eq!(log.matches("cannot take a connection").count(), 1, "it says so once: {log}");
+}
+
+#[test]
+fn low_nofile_startup_can_hold_one_hundred_terminals() {
+    let s = Session::new();
+    let out = status_with_limits(&s, 256, None);
     if !out.status.success() {
         eprintln!("core log: {:?}", std::fs::read_to_string(s.root.join("state/assieme-core/test/core.log")));
     }

@@ -10,7 +10,7 @@ pub struct Peer {
     pub name: String,
     /// What it calls this core: terminals here are `calls_me/t7` there.
     pub calls_me: String,
-    /// What it must hear and couldn't yet (notes for its terminals), oldest first.
+    /// What it must hear and hasn't said it has (notes for its terminals), oldest first.
     #[serde(default)]
     pub outbox: Vec<Value>,
 }
@@ -23,7 +23,7 @@ fn save_peers(core: &Core, st: &State) {
 }
 
 /// A core dialed in on `conn`: calls to it go out on the same connection,
-/// and whatever waited in its outbox goes now.
+/// and whatever waited in its outbox goes now: again, if only its answer got lost.
 pub fn peer_joined(core: &Arc<Core>, conn: &Arc<Conn>, hello: &Value) {
     let (Some(id), Some(name)) = (hello["core"]["id"].as_str(), hello["core"]["name"].as_str()) else { return };
     let (frames, mut out) = mpsc::unbounded_channel::<Vec<u8>>();
@@ -43,13 +43,19 @@ pub fn peer_joined(core: &Arc<Core>, conn: &Arc<Conn>, hello: &Value) {
     let peer = st.peers.entry(id.into()).or_default();
     peer.name = if taken { id.into() } else { name };
     peer.calls_me = hello["calls_you"].as_str().unwrap_or(&core.info.name).into();
-    for message in std::mem::take(&mut peer.outbox) {
-        line.message(&message);
+    for message in &peer.outbox {
+        line.message(message);
     }
+    peer.outbox.retain(|message| acknowledges(&line) && message["id"].is_string());
     if let Some((_, old)) = st.peer_lines.insert(id.into(), (conn_key(conn), line)) {
         old.close();
     }
     save_peers(core, &st);
+}
+
+/// Whether the core there answers a note once it has it. An older one never does: it gets each once.
+fn acknowledges(line: &Line) -> bool {
+    line.features.iter().any(|f| f == "notes_ack")
 }
 
 /// A call from a peer: its callers (`<its id>/t3`) as this core calls them.
@@ -83,26 +89,44 @@ pub fn peer_left(core: &Core, conn: &Arc<Conn>) {
     });
 }
 
-/// A reply from a peer to one of our calls. False: not a peer's connection.
+/// A reply from a peer to one of our calls, or to a note (its id is text). False: not a peer's connection.
 pub fn reply_in(core: &Core, conn: &Arc<Conn>, reply: Value) -> bool {
     let key = conn_key(conn);
-    let line = core.lock().peer_lines.values().find(|(k, _)| *k == key).map(|(_, l)| l.clone());
-    line.map(|l| l.take_reply(reply)).is_some()
+    let mut st = core.lock();
+    let Some((id, line)) =
+        st.peer_lines.iter().find(|(_, (k, _))| *k == key).map(|(id, (_, l))| (id.clone(), l.clone()))
+    else {
+        return false;
+    };
+    if reply["id"].is_string() {
+        if let Some(peer) = st.peers.get_mut(&id) {
+            peer.outbox.retain(|note| note["id"] != reply["id"]);
+            save_peers(core, &st);
+        }
+        return true;
+    }
+    drop(st);
+    line.take_reply(reply);
+    true
 }
 
-/// Notes for a parent on a peer: over its line now, else kept until it is back.
+/// Notes for a parent on a peer: over its line now, and kept until it says it has them, as a line can be dead before
+/// anyone notices.
 pub fn tell_peer(core: &Core, st: &mut State, parent: &str, notes: &[String]) {
     let Some((prefix, local)) = parent.split_once('/') else { return };
     let Some(id) = st.peers.iter().find(|(id, p)| *id == prefix || p.name == prefix).map(|(id, _)| id.clone()) else {
         return;
     };
-    let message = json!({"jsonrpc": "2.0", "method": "notes", "params": {"parent": local, "text": notes.join("\n")}});
-    match st.peer_lines.get(&id) {
-        Some((_, line)) => line.message(&message),
-        None => {
-            st.peers.get_mut(&id).expect("found").outbox.push(message);
-            save_peers(core, st);
-        }
+    let note = crate::platform::random_hex();
+    let message =
+        json!({"jsonrpc": "2.0", "id": note, "method": "notes", "params": {"parent": local, "text": notes.join("\n")}});
+    let line = st.peer_lines.get(&id).map(|(_, line)| line);
+    if let Some(line) = line {
+        line.message(&message);
+    }
+    if line.is_none_or(|line| acknowledges(line)) {
+        st.peers.get_mut(&id).expect("found").outbox.push(message);
+        save_peers(core, st);
     }
 }
 

@@ -58,6 +58,7 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
   const readyNames = AGENT_KINDS.filter((a) => ready(a.id)).map((a) => a.name);
   const rows = AGENT_KINDS.filter((a) => installed(a.id));
   const none = !!status && !rows.length; // no coding agent on this Mac: Continue waits for one
+  const signedOut = !!status && !none && !readyNames.length; // Sign in is then the ivory key, and Continue still goes on
 
   const openTools = () => {
     setToolsError("");
@@ -75,11 +76,11 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
 
   return (
     <>
-      <SetupPage stage={{ step: "ready", git: !!git, tools: stageTools(status, sheet?.kind === "flow" ? sheet.agent : null) }} onBack={onBack} onCancel={onCancel}
-        position="2 of 3 · This Mac" bodyClass="setup-body" inert={!!sheet} refocus={status ? (none ? "choose" : "continue") : "loading"}
+      <SetupPage stage={{ step: "ready", tools: stageTools(status, sheet?.kind === "flow" ? sheet.agent : null) }} onBack={onBack} onCancel={onCancel}
+        position="2 of 4 · This Mac" bodyClass="setup-body" inert={!!sheet} refocus={status ? (none ? "choose" : signedOut ? "signin" : "continue") : "loading"}
         footer={<>
           {none && <p className="reason">Continue needs a coding agent. Choose one above; Assieme installs it only when you say so.</p>}
-          <div className="keys" style={{ marginLeft: "auto" }}><Key kind={none ? "secondary" : "primary"} disabled={none} onClick={onContinue}>Continue</Key></div>
+          <div className="keys" style={{ marginLeft: "auto" }}><Key kind={none || signedOut ? "secondary" : "primary"} disabled={none} onClick={onContinue}>Continue</Key></div>
         </>}>
         <div className="setup-head ready-head">
           <h1 className="setup-title">What Assieme found on this Mac</h1>
@@ -97,12 +98,13 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
             {none && row("agent", "warn", "Coding agent", "None installed. A team needs one, such as Claude Code or Codex.",
               <Key kind="primary" size="sm" onClick={choose}>Choose a coding agent…</Key>)}
             {rows.map((a) => {
-              const other = readyNames.filter((n) => n !== a.name)[0];
+              // Antigravity can't be asked whether it is signed in, so it is no reason to skip another sign-in
+              const other = readyNames.filter((n) => n !== a.name && n !== kindName("antigravity"))[0];
               const detail = ready(a.id) ? "Installed and signed in"
                 : other ? `Installed, not signed in. Optional: ${other} is enough to start.`
                 : "Installed, sign-in needed";
               return row(a.id, ready(a.id) ? "done" : other ? "pending" : "warn", a.name, detail,
-                !ready(a.id) && <Key size="sm" onClick={() => setSheet({ kind: "flow", agent: a.id, start: "signin" })}>Sign in</Key>);
+                !ready(a.id) && <Key size="sm" kind={signedOut && a === rows[0] ? "primary" : "secondary"} onClick={() => setSheet({ kind: "flow", agent: a.id, start: "signin" })}>Sign in</Key>);
             })}
             {row("projects", projects?.length ? "done" : "pending",
               projects?.length ? `${projects.length} git project${projects.length > 1 ? "s" : ""}` : "A project",
@@ -113,7 +115,8 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
         {toolsError && <p className="ready-error" role="alert">{toolsError}</p>}
       </SetupPage>
       {sheet?.kind === "choose" && (
-        <ChooseAgent initial={sheet.initial} onClose={() => setSheet(null)}
+        <ChooseAgent initial={sheet.initial} onClose={() => setSheet(null)} signin={(k) => installed(k) && !ready(k)}
+          onSignIn={(agent) => setSheet({ kind: "flow", agent, start: "signin" })}
           onInstall={(agent) => setSheet({ kind: "flow", agent, start: "install", confirmed: true })} />
       )}
       {sheet?.kind === "flow" && (

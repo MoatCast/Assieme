@@ -20,7 +20,8 @@ fn start(methods: Methods) -> (testkit::Temp, std::path::PathBuf) {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async move {
             let listener = tokio::net::UnixListener::from_std(listener).unwrap();
-            serve(listener, Arc::new(methods)).await;
+            let core = assieme_brain::runtime::Runtime::new("t", Some("/nowhere/core.sock".into()));
+            serve(listener, Arc::new(methods), core).await;
         });
     });
     (dir, path)

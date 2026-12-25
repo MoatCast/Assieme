@@ -6,7 +6,7 @@ html.menu-window, html.menu-window body { background: transparent; overflow: hid
 .mb-panel > * { flex-shrink: 0; }
 .mb-code { font-family: var(--font-code); color: var(--color-text); }
 .mb-grow { flex: 1 1 0; min-width: 0; }
-.mb-mute { color: var(--color-text-mute); }
+.mb-mute, .mb-mute .mb-code { color: var(--color-text-mute); }
 .mb-assieme { display: inline-flex; align-items: center; gap: var(--spacing-2); color: var(--color-assieme); }
 .mb-head { display: flex; align-items: baseline; gap: var(--spacing-2); padding: var(--spacing-2) var(--spacing-3); }
 .mb-head .mb-code { font-weight: 500; }
@@ -29,7 +29,7 @@ html.menu-window, html.menu-window body { background: transparent; overflow: hid
 .mb-service { color: var(--color-note-text); }
 /* The quit sheet is drawn in the panel's own window, which Rust has made as big as the sheet and centred; no scrim over a see-through window. */
 .menu-window .ui-scrim { background: transparent; }
-.mb-quit { display: flex; flex-direction: column; gap: var(--spacing-3_5); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.mb-quit { display: flex; flex-direction: column; gap: var(--spacing-3); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .mb-quit p { margin: 0; }
 .mb-update { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-2) var(--spacing-3); }
 .mb-update-text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }

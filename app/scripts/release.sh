@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build a signed, notarised Assieme into app/release/<version>/: the .dmg people download, and the updater's
 # Assieme.app.tar.gz, its .sig and latest.json. Publishing them is a separate, deliberate step.
+# Needs the release notes in docs/releases/<version>.md: the app shows them for an update that waits to install.
 # Needs on this Mac: a "Developer ID Application" certificate in the keychain, the notarytool profile
 # "assieme-notary" and the updater key at ~/.tauri/assieme-updater.key. This script names them; it never reads them.
 set -eu
@@ -15,6 +16,8 @@ version=$(/usr/bin/python3 -c 'import json,sys; print(json.load(open(sys.argv[1]
 identity=$(security find-identity -v -p codesigning | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Developer ID Application: .*/\1/p' | head -1)
 [ -n "$identity" ] || { echo "No Developer ID Application certificate in the keychain"; exit 1; }
 [ -f "$key" ] || { echo "No updater key at $key"; exit 1; }
+notes="$app/../docs/releases/$version.md"
+[ -s "$notes" ] || { echo "No release notes at $notes"; exit 1; }
 out="$app/release/$version"
 # Shipped builds: the smallest binaries, slower to build. Overrides [profile.release] in both Cargo.toml files.
 export CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 CARGO_PROFILE_RELEASE_INCREMENTAL=false
@@ -55,10 +58,10 @@ spctl -a -vv "$built"
 echo "== Update archive"
 COPYFILE_DISABLE=1 tar -C "$(dirname "$built")" -czf "$out/Assieme.app.tar.gz" Assieme.app
 (cd "$app" && npx tauri signer sign -f "$key" -p "" "$out/Assieme.app.tar.gz" > /dev/null)
-/usr/bin/python3 - "$out" "$version" <<'EOF'
+/usr/bin/python3 - "$out" "$version" "$notes" <<'EOF'
 import datetime, json, sys
-out, version = sys.argv[1:]
-json.dump({'version': version, 'notes': f'Assieme {version}',
+out, version, notes = sys.argv[1:]
+json.dump({'version': version, 'notes': open(notes, encoding='utf-8').read(),
            'pub_date': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
            'platforms': {'darwin-aarch64': {
                'signature': open(f'{out}/Assieme.app.tar.gz.sig').read(),

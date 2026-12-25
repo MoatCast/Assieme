@@ -30,6 +30,16 @@ test("no notice until an update is downloaded; then a menu with Restart to updat
   expect(calls()).toContain("update_restart");
 });
 
+test("an update that didn't install says so, and why, until it is tried again", async () => {
+  answers({ state: state({ state: "ready", version: "0.5.0", error: "Couldn’t install Assieme 0.5.0: no space left" }) });
+  render(<UpdateNotice />);
+  const notice = await screen.findByRole("button", { name: "Assieme 0.5.0 wasn’t installed" });
+  await act(async () => { fireEvent.click(notice); });
+  expect(screen.getByText("Couldn’t install Assieme 0.5.0: no space left")).toBeInTheDocument();
+  await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /Restart to update/ })); });
+  expect(calls()).toContain("update_restart");
+});
+
 test("Updated to: What's new and × each end it for good; nothing opens by itself", async () => {
   answers({ state: state({ current: "0.5.0", updated: "0.5.0" }) });
   const whats = vi.fn();

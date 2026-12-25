@@ -56,7 +56,8 @@ pub fn kind_of(key: &str) -> &'static str {
         (Some("need"), _) => "waiting",
         (Some("budget"), _) => "paused", // "Paused at today's limit": a pause
         (Some("budget-told" | "limit"), _) => "limit",
-        (Some("stop" | "ready"), _) => "finished",
+        (Some("stop" | "sched"), _) => "waiting", // an agent that stopped, a scheduled run that didn't start
+        (Some("ready"), _) => "finished",
         (Some("stall"), _) => "stall",
         (Some("tail"), _) => "progress",
         _ => "finished",

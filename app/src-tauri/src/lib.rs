@@ -497,6 +497,16 @@ async fn notification_settings_open() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// macOS's page of apps allowed to run in the background.
+#[tauri::command]
+async fn login_items_open() -> Result<(), String> {
+    std::process::Command::new("open")
+        .arg("x-apple.systempreferences:com.apple.LoginItems-Settings.extension")
+        .status()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// The Mac's standard menu, plus Settings… (⌘,) under About, New Team (⌘N), Stop Team… (⌘.) and Stop All Teams… at the top
 /// of File, where Mac apps keep them, and Command Palette… (⌘K) at the top of View. The window's other keys (⌘1–⌘9, ⌘J) stay in the page: as menu keys
 /// they would fire while a text field or a terminal has focus.
@@ -608,7 +618,6 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         .manage(Streams::default())
         .manage(menubar::LastHidden::default())
         .manage(windows::Windows::default())
@@ -664,10 +673,9 @@ pub fn run() {
                 if quit::live_agents().is_some_and(|a| a.is_empty()) {
                     let app = app.clone();
                     std::thread::spawn(move || {
-                        if let Err(e) = quit::stop_service(&app) {
-                            eprintln!("assieme: stopping the service at quit failed: {e}");
+                        if quit::stop_or_ask(&app) {
+                            app.exit(0);
                         }
-                        app.exit(0);
                     });
                 } else {
                     quit::ask_first(app);
@@ -697,7 +705,7 @@ pub fn run() {
                 "stop-all" => "assieme-stop-all",
                 _ => return,
             };
-            windows::send_to_team_window(app, to);
+            windows::send_to_team_window(app, to, ());
         })
         .on_window_event(menubar::window_event)
         // The main window starts hidden (tauri.conf.json) so it never shows a frame in the wrong theme. Once its page
@@ -737,6 +745,7 @@ pub fn run() {
             windows::agent_drop,
             notifications_off,
             notification_settings_open,
+            login_items_open,
             cli_status,
             cli_install,
             cli_remove,

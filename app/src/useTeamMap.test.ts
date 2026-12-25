@@ -26,3 +26,19 @@ test("work waiting for review stays listed when only that call fails", async () 
   await act(async () => result.current.refresh());
   expect(result.current.waiting).toEqual([item]);
 });
+
+test("why a team can't be read is kept until a map arrives, and never shown for another team", async () => {
+  b.reviewWaiting.mockResolvedValue([]);
+  b.teamMap.mockRejectedValueOnce(new Error("The team file is damaged.")).mockResolvedValue({ team: "shop", panes: [] });
+  const { result, rerender } = renderHook(({ team }) => useTeamMap(team, 100000), { initialProps: { team: "shop" } });
+  await act(async () => {});
+  expect(result.current.error).toBe("The team file is damaged.");
+  await act(async () => result.current.refresh());
+  expect(result.current.error).toBe("");
+  b.teamMap.mockRejectedValueOnce(new Error("The team file is damaged."));
+  await act(async () => result.current.refresh());
+  expect(result.current.map).not.toBeNull(); // the last map stays, and with it the screen
+  b.teamMap.mockReturnValue(new Promise(() => {}));
+  rerender({ team: "website" });
+  expect(result.current.error).toBe("");
+});

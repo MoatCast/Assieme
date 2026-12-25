@@ -38,7 +38,7 @@ type Props = { items: ToolItem[]; value: ToolChoice; suggested: string[]; roleNa
   kindName: string; onDone: (v: ToolChoice) => void; onClose: () => void };
 
 /** Step 32: which skills, plugins and MCP servers one agent gets (Paper "v2 — Tools: picker for a reviewer", "… builder,
- *  changed and searched", "… Cursor in the shared folder"). Nothing is saved until Done. */
+ *  changed and searched", "… Grok Build in the shared folder"). Nothing is saved until Done. */
 export default function ToolPicker({ items, value, suggested, roleName, roleKind, kindName, onDone, onClose }: Props) {
   const [off, setOff] = useState<string[]>(value.tools_off);
   const [fresh, setFresh] = useState(value.tools_new);
@@ -130,7 +130,7 @@ export const toolsOn = (items: ToolItem[], r: Pick<RoleDraft, "tools_off">) => c
 /** Team and start's tools menu (Paper 5a, the fourth menu): servers one by one, plugins through the picker, skills
  *  together, and whether tools installed later start on. Each switch applies at once. */
 export function ToolsMenu({ items, role, onChange, onChoose }: {
-  items: ToolItem[]; role: Pick<RoleDraft, "tools_off" | "tools_new">; onChange: (c: ToolChoice) => void; onChoose: () => void;
+  items: ToolItem[]; role: Pick<RoleDraft, "name" | "tools_off" | "tools_new">; onChange: (c: ToolChoice) => void; onChoose: () => void;
 }) {
   const [query, setQuery] = useState("");
   const off = role.tools_off ?? [];
@@ -158,7 +158,7 @@ export function ToolsMenu({ items, role, onChange, onChoose }: {
           </div>
         ))}
       </>}
-      {(plugins.length > 0 || skills.length > 0) && <MenuHeading>Tools: servers, plugins and skills</MenuHeading>}
+      {(plugins.length > 0 || skills.length > 0) && <MenuHeading>Plugins and skills</MenuHeading>}
       {plugins.length > 0 && (
         <MenuItem hint="Choose…" onSelect={onChoose}>{`Plugins: ${onCount(plugins)} of ${plugins.length} on`}</MenuItem>
       )}
@@ -172,7 +172,7 @@ export function ToolsMenu({ items, role, onChange, onChoose }: {
       <div className="tools-note"><AssiemeBadge /><span>Assieme’s team tools are always on.</span></div>
       <MenuDivider />
       <div className="tools-row">
-        <span>Turn on tools I install later</span>
+        <span className="tools-two"><span>Turn on tools I install later</span><small>For <code>{role.name}</code> on this team</small></span>
         <Toggle label="Turn on tools I install later" checked={fresh} onChange={(on) => onChange({ tools_off: off, tools_new: on })} />
       </div>
     </div>

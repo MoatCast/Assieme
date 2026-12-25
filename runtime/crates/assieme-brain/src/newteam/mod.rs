@@ -18,6 +18,7 @@ mod waiting;
 use draft::*;
 pub use draft::{edit_draft, improve_brief, rule_draft, suggest};
 use save::*;
+pub(crate) use save::{Changed, changed, set_changed};
 pub use save::{clear_resume, clear_worktree, forget_role, rewrite_role, save, team_folder};
 #[cfg(test)]
 use start::*;
@@ -62,7 +63,7 @@ const EMBEDDED: &[(&str, &str)] = &[
 pub const TOOL_ID: &str = r"^(server|plugin|skill|extension):[^\x00-\x1f\x7f]{1,200}$";
 
 /// A role's keys in team.toml, besides its brief (a file of its own).
-const ROLE_KEYS: [&str; 21] = [
+const ROLE_KEYS: [&str; 22] = [
     "name",
     "agent",
     "job",
@@ -82,11 +83,12 @@ const ROLE_KEYS: [&str; 21] = [
     "tools_new",
     "tools_off",
     "tools_known",
+    "private_files",
     "owns",
     "rules",
 ];
 
-const NEEDS_SAVE: &str =
+pub(crate) const NEEDS_SAVE: &str =
     "This folder has no saved version yet. Agents work from a saved version of your project, so it needs one.";
 
 const TOO_LARGE: &str = "This folder is very large. Choose the folder for just this project.";
@@ -180,7 +182,7 @@ pub fn role_dict(r: &Role) -> Value {
             m[k] = json!(v);
         }
     }
-    for (k, v) in [("tools_off", &r.tools_off), ("tools_known", &r.tools_known)] {
+    for (k, v) in [("tools_off", &r.tools_off), ("tools_known", &r.tools_known), ("private_files", &r.private_files)] {
         if !v.is_empty() {
             m[k] = json!(v);
         }
@@ -318,7 +320,7 @@ pub fn model_options_at(cache: &Path) -> Value {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|m| model_re.is_match(m["slug"].as_str().unwrap_or("")))
+        .filter(|m| model_re.is_match(m["slug"].as_str().unwrap_or("")) && m["visibility"] != "hide") // as in its own menu
         .map(|m| {
             let levels: Vec<&str> = m["supported_reasoning_levels"].as_array().into_iter().flatten().filter_map(|x| x["effort"].as_str()).collect();
             let efforts: Vec<&str> = all.iter().copied().filter(|e| levels.contains(e)).collect();
@@ -372,12 +374,23 @@ pub fn project_check(path: &str) -> Value {
             _ => json!({"ok": false, "reason": NEEDS_SAVE, "setup": true}),
         };
     }
-    match setup::uncommitted(&path) {
+    match setup::folder_preview(&path) {
         Err(SetupError::TooLarge(_)) => too_large,
         // shown as the folder's problem; nothing is offered to save
         Err(SetupError::Unfinished(u)) => json!({"ok": false, "reason": u.0}),
-        Err(SetupError::Failed(_)) | Ok(0) => json!({"ok": true}),
-        Ok(n) => json!({"ok": true, "uncommitted": n}),
+        Err(SetupError::Failed(_)) => json!({"ok": true}),
+        Ok(p) => {
+            let mut out = json!({"ok": true});
+            // every unsaved file, also one saved for an earlier team: each start includes them again
+            if p["files"] != 0 {
+                out["uncommitted"] = p["files"].clone();
+            }
+            let private = p["private"].as_array().map_or(0, Vec::len);
+            if private > 0 {
+                out["private"] = json!(private);
+            }
+            out
+        }
     }
 }
 
@@ -432,7 +445,7 @@ pub fn validate(roles: &[Value]) -> Result<(), NewTeamError> {
         } else if get("parent").is_some_and(|p| !names.contains(&p)) {
             Some(format!("Reports to '{}', which isn't in this team.", get("parent").unwrap_or("")))
         } else if str_of(r, "brief").is_none_or(|b| b.trim().is_empty()) {
-            Some("Every agent needs a brief.".into())
+            Some("Every agent needs instructions.".into())
         } else {
             let owns: Vec<String> =
                 r["owns"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
@@ -472,6 +485,19 @@ pub fn team_name(project: &str, taken: &BTreeSet<String>) -> String {
         name = format!("{base}-{n}");
     }
     name
+}
+
+/// The saved teams of other projects than `project`: a new team never takes the name, and so the folder, of one.
+pub fn saved_elsewhere(teams: &Path, project: &str) -> BTreeSet<String> {
+    let real = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| p.into());
+    let project = real(project);
+    std::fs::read_dir(teams)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| load_saved(n, Some(teams), false).is_ok_and(|t| real(&t.project) != project))
+        .collect()
 }
 
 /// A role as team.toml holds it: what is empty or default is left out.
@@ -519,11 +545,16 @@ fn load_saved(name: &str, teams: Option<&Path>, practices: bool) -> Result<Team,
     preset::load(&folder, practices)
 }
 
-/// {role: {job, group, parent}}; {} for a team started from the command line.
+/// {role: {job, group, parent, agent, kind, edits}}; {} for a team started from the command line.
 pub fn roster(name: &str, teams: Option<&Path>) -> BTreeMap<String, Value> {
     // with the roles bigger-team presets add
     let roles = load_saved(name, teams, true).map(|t| t.roles).unwrap_or_default();
-    roles.into_iter().map(|r| (r.name, json!({"job": r.job, "group": r.group, "parent": r.parent}))).collect()
+    let one = |r: Role| {
+        let edits = !crate::permissions::read_only(&r);
+        let of = json!({"job": r.job, "group": r.group, "parent": r.parent, "agent": r.agent, "kind": r.kind, "edits": edits});
+        (r.name, of)
+    };
+    roles.into_iter().map(one).collect()
 }
 
 /// Step 31: each role's instrument and colours, for the app to draw. {} for a team with no saved folder.

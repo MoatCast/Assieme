@@ -27,7 +27,7 @@ codegen-units = 16
 incremental = true
 strip = true
 
-# On top of clippy's defaults (CI denies warnings).
+# On top of clippy's defaults (`just check` denies warnings).
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"

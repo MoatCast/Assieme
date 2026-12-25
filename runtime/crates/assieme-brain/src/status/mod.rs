@@ -51,6 +51,10 @@ pub struct Agent {
     /// The calls still open, in the order they started, by tool id. A missing id or name is "", a missing label "?".
     pub pending: Vec<(String, Call)>,
     pub cmds: Vec<String>,
+    /// When the first of the same commands in a row at the end of `cmds` ran.
+    // shortcut: only in the part of the log read, so a longer run seems to start later at each look; keep the earlier
+    // start in `kept`, as for `progress`, if that proves common
+    pub repeats_since: Option<Timestamp>,
     /// (time, target) messages this agent sent
     pub sends: Vec<(Timestamp, String)>,
     pub sent_at: Option<Timestamp>,
@@ -68,10 +72,14 @@ pub struct Agent {
     pub started_in: Option<String>,
     /// The question its last reply ends with. In memory only: the person's card shows it.
     pub asked: Option<String>,
+    /// The choices of each question in its last call of Claude Code's question tool. In memory only, as `asked`.
+    pub choices: Vec<Vec<String>>,
     /// Who started its turn: "subagent" when its own background job ended.
     pub turn_by: Option<String>,
     /// Who gave it the work it is on: its question at the end of a turn is for them.
     pub work_for: Option<String>,
+    /// When the person last wrote to it.
+    pub person_at: Option<Timestamp>,
     pub ask_kind: String,
     pub ask_since: Option<Timestamp>,
     pub context: i64,
@@ -86,9 +94,18 @@ pub struct Agent {
     /// When the log showed its turn end (Claude Code's end_turn or an Esc, Codex's task_complete or turn_aborted);
     /// None while a turn runs, and when the end isn't in the part of the log read (a long Codex turn's start is not).
     pub ended: Option<Timestamp>,
+    /// Codex's own words when an error ended its last turn (a model it can't use); a plan's limit is told elsewhere.
+    pub error: Option<String>,
     pub progress: Option<crate::ladder::events::Progress>,
-    /// Set by `no_progress`: how long it has gone without progress counts from here.
+    /// Where being stuck counts from while its calls go on: its first repeated command, or its last progress.
     pub stalled: Option<Timestamp>,
+}
+
+impl Agent {
+    /// The folder its program was started in: its terminal's, wherever its shell went since.
+    pub fn home(&self) -> Option<&str> {
+        self.started_in.as_deref().or(self.cwd.as_deref()).filter(|c| !c.is_empty())
+    }
 }
 
 /// A tool call still open: the tool's name, its label and its command.
@@ -172,6 +189,16 @@ impl Agent {
         Agent { name: name.into(), source: source.into(), path: path.into(), state: IDLE.into(), ..Agent::default() }
     }
 
+    /// It ran `cmds` at `ts`.
+    fn ran(&mut self, ts: Timestamp, cmds: Vec<String>) {
+        for cmd in cmds {
+            if self.cmds.last() != Some(&cmd) {
+                self.repeats_since = Some(ts);
+            }
+            self.cmds.push(cmd);
+        }
+    }
+
     /// The first call still open.
     fn tool(&self) -> Option<&Call> {
         self.pending.first().map(|(_, t)| t)
@@ -202,13 +229,16 @@ pub(crate) fn ago(seconds: f64) -> String {
     if m < 120 { format!("{m} min") } else { format!("{} h", m.div_euclid(60)) }
 }
 
-/// Turn raw turn state into the health state the owner reads.
+/// Turn raw turn state into the health state the owner reads. An agent's subagents are finished before it.
 fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
     static WAIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:asm|hc)\s+wait\b").unwrap());
     if agent.state != WORKING {
         return;
     }
     let age = agent.last.map_or(0.0, |l| secs(now, l));
+    // a helper at work writes to its own log, and its agent's stays silent meanwhile
+    let helper = agent.children.iter().filter(|c| c.state == WORKING).filter_map(|c| c.last).max();
+    let silent = helper.map_or(age, |h| age.min(secs(now, h)));
     let tool = agent.tool().cloned();
     match &tool {
         Some(Call { name, label, .. }) if ASK_TOOLS.contains(&name.as_str()) || label == "approval" => {
@@ -223,7 +253,7 @@ fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
             agent.ask_since = agent.last;
         }
         Some(Call { command, .. }) if WAIT.is_match(command) => agent.detail = "waiting".into(), // never "stuck" by silence
-        _ if age > stuck_after => {
+        _ if silent > stuck_after => {
             agent.state = STUCK.into();
             agent.detail = match &tool {
                 Some(Call { label, .. }) => format!("silent {}, last {label}", ago(age)),
@@ -233,7 +263,7 @@ fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
         _ if agent.cmds.len() >= REPEATS
             && agent.cmds[agent.cmds.len() - REPEATS..].iter().all(|c| *c == agent.cmds[agent.cmds.len() - 1]) =>
         {
-            agent.state = STUCK.into();
+            (agent.state, agent.stalled) = (STUCK.into(), agent.repeats_since);
             agent.detail = format!("same command x{REPEATS}: {}", tool.map_or("Bash".into(), |t| t.label));
         }
         Some(Call { label, .. }) => agent.detail = format!("running {label}"),
@@ -255,7 +285,7 @@ pub fn no_progress(a: &mut Agent, start: Timestamp, quiet: f64) {
     let long = secs(p.called, since) >= quiet;
     let repeats = a.state == STUCK && a.detail.starts_with("same command");
     if repeats && !long {
-        a.state = WORKING.into();
+        (a.state, a.stalled) = (WORKING.into(), None);
         a.detail = a.tool().map_or("thinking".into(), |t| format!("running {}", t.label));
     } else if long && (repeats || (a.state == WORKING && a.detail != "waiting")) {
         if !repeats {
@@ -408,10 +438,10 @@ pub fn collect(
 
     let stuck_after = crate::settings::threshold("quiet_minutes") * 60.0;
     for a in agents.iter_mut() {
-        finish(a, now, stuck_after);
         for c in a.children.iter_mut() {
             finish(c, now, stuck_after);
         }
+        finish(a, now, stuck_after);
     }
     for a in agents.iter_mut() {
         let busy = a.children.iter().filter(|c| c.state == WORKING || c.state == WAITING_ON_YOU).count();
@@ -426,13 +456,11 @@ pub fn collect(
     }
 
     if let Some(running) = running {
-        // a folder with no Claude or Codex process: the session was closed
+        // no Claude or Codex process in the folder it started in, nor where its shell is: the session was closed
         for a in agents.iter_mut() {
             let quiet = a.last.is_some_and(|l| secs(now, l) > EXIT_GRACE);
-            if a.cwd.as_ref().is_some_and(|c| !c.is_empty() && !running.contains(c))
-                && quiet
-                && matches!(a.state.as_str(), IDLE | STUCK | WORK_WAITING)
-            {
+            let open = [a.home(), a.cwd.as_deref()].into_iter().flatten().any(|c| running.contains(c));
+            if a.home().is_some() && !open && quiet && matches!(a.state.as_str(), IDLE | STUCK | WORK_WAITING) {
                 a.state = EXITED.into();
                 a.detail = String::new();
             }
@@ -584,20 +612,11 @@ pub fn summary(agents: &[Agent]) -> (String, Vec<String>) {
     (head, alerts)
 }
 
-/// F5, F6, F7 and F10 as they stand right now: each one says what, why and the fix.
-pub(crate) fn warnings(agents: &[Agent], now: Timestamp) -> Vec<Value> {
-    let since = now - jiff::SignedDuration::from_hours(detect::BOX_LIVE_HOURS);
-    let boxes = crate::adapters::box_metrics(&crate::adapters::box_path(), since);
-    let mut out = detect::live_findings(agents, now);
-    out.extend(detect::box_findings(&boxes));
-    out
-}
-
 pub fn to_json(agents: &[Agent], now: Timestamp) -> String {
     let (head, alerts) = summary(agents);
     let out = json!({"at": crate::quiet::stamp(now), "summary": head, "alerts": alerts,
                      "queue": owner_queue(agents, now), "stalls": stalls(agents, now),
-                     "warnings": warnings(agents, now),
+                     "warnings": detect::live_findings(agents, now),
                      "agents": agents.iter().map(|a| a.as_dict(now)).collect::<Vec<_>>()});
     serde_json::to_string_pretty(&out).unwrap_or_default()
 }
@@ -608,7 +627,8 @@ pub fn to_text(agents: &[Agent], now: Timestamp) -> String {
     let mut lines = vec![format!("assieme status  {at}  {head}")];
     lines.extend(stalls(agents, now).iter().map(|s| format!("  !! {}", s["text"].as_str().unwrap_or(""))));
     lines.extend(alerts.iter().map(|x| format!("  ! {x}")));
-    lines.extend(warnings(agents, now).iter().map(|w| format!("  ! {}", w["line"].as_str().unwrap_or(""))));
+    lines
+        .extend(detect::live_findings(agents, now).iter().map(|w| format!("  ! {}", w["line"].as_str().unwrap_or(""))));
     lines.push(String::new());
     lines.extend(table(agents, now));
     lines.join("\n") + "\n"
@@ -725,6 +745,24 @@ mod collect_cache_tests {
         assert_eq!(a.started_in.as_deref(), start.to_str());
     }
 
+    /// Its shell moved into a folder of the project (`cd app`): its program still runs in the folder it started in.
+    #[test]
+    fn an_agent_whose_shell_moved_still_asks_its_question() {
+        let d = tempfile::tempdir().unwrap();
+        let (start, app) = (d.path().join("work"), d.path().join("work/app"));
+        let mut asks = done();
+        asks["message"]["content"][0]["text"] = json!("The folder has one file. Should I also list the main folder?");
+        write(&d.path().join("claude/-a-one/s1.jsonl"), &[user(&start), user(&app), asks]);
+        let state = |running: &[&Path]| {
+            let running = running.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+            let (claude, codex) = (d.path().join("claude"), d.path().join("codex"));
+            collect(&claude, &codex, now_utc(), 12.0, false, Some(&running), None)[0].state.clone()
+        };
+        assert_eq!(state(&[&start]), WAITING_ON_YOU);
+        assert_eq!(state(&[&app]), WAITING_ON_YOU, "a program that moved with its shell");
+        assert_eq!(state(&[]), EXITED);
+    }
+
     fn claude(root: &Path, project: &str, cwd: &Path) -> PathBuf {
         let p = root.join("claude").join(project).join("s1.jsonl");
         write(&p, &[user(cwd), done()]);
@@ -738,6 +776,28 @@ mod collect_cache_tests {
         let row = |m, t: &str| json!({"timestamp": at(m), "type": "event_msg", "payload": {"type": t}});
         write(&p, &[meta, row(7, "task_started"), row(6, "task_complete")]);
         p
+    }
+
+    #[test]
+    fn an_error_that_ended_a_codex_turn_is_kept_until_the_next_one() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().join("p");
+        std::fs::create_dir_all(&cwd).unwrap();
+        let p = codex(d.path(), "rollout-a.jsonl", &cwd, "a", json!("cli"));
+        let first = std::fs::read_to_string(&p).unwrap();
+        let end = |m, info: &str| {
+            json!({"timestamp": at(m), "type": "event_msg", "payload":
+                {"type": "task_complete", "error": {"message": "no such model", "codex_error_info": info}}})
+        };
+        let error = |rows: &[Value]| {
+            let more: String = rows.iter().map(|r| format!("{r}\n")).collect();
+            std::fs::write(&p, format!("{}\n{more}", first.trim_end())).unwrap();
+            run(d.path(), None)[0].error.clone()
+        };
+        assert_eq!(error(&[end(5, "model_not_found")]).as_deref(), Some("no such model"));
+        assert_eq!(error(&[end(5, "usage_limit_exceeded")]), None, "the plan's limit has its own line");
+        let next = json!({"timestamp": at(4), "type": "event_msg", "payload": {"type": "task_started"}});
+        assert_eq!(error(&[end(5, "model_not_found"), next]), None);
     }
 
     fn run(root: &Path, rules: Option<&RulesFor>) -> Vec<Agent> {
@@ -775,6 +835,29 @@ mod collect_cache_tests {
         codex(root, "rollout-1.jsonl", &cwd, "th1", json!("cli"));
         let spawn = json!({"subagent": {"thread_spawn": {"parent_thread_id": "th1"}}});
         codex(root, "rollout-2.jsonl", &cwd, "th2", spawn);
+    }
+
+    /// Its helper runs in the foreground: its own log is silent until the helper is done.
+    #[test]
+    fn an_agent_waiting_for_a_working_helper_is_not_stuck() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().join("work");
+        let call = |min_ago: i64, name: &str| {
+            json!({"type": "assistant", "timestamp": at(min_ago), "message": {"content": [{"type": "tool_use",
+                   "id": "t1", "name": name, "input": {}}], "stop_reason": "tool_use"}})
+        };
+        let state = |helper: Value| {
+            write(&d.path().join("claude/-a-one/s1.jsonl"), &[user(&cwd), call(25, "Task")]);
+            write(&d.path().join("claude/-a-one/s1/subagents/agent-a.jsonl"), &[user(&cwd), helper]);
+            let a = run(d.path(), None).remove(0);
+            (a.state, a.detail)
+        };
+        assert_eq!(state(call(2, "Read")), (WORKING.into(), "running Task".into()));
+        let stuck = (STUCK.to_string(), "silent 25 min, last Task".to_string());
+        assert_eq!(state(call(15, "Read")), stuck, "the helper is silent too");
+        let mut ended = done();
+        ended["timestamp"] = json!(at(2));
+        assert_eq!(state(ended), stuck, "the helper is done, and the agent did not go on");
     }
 
     #[test]
@@ -1061,6 +1144,26 @@ mod reader_tests {
         let stop = json!({"type": "assistant", "timestamp": "2026-12-08T22:38:51Z", "message": {"stop_reason": "tool_use",
             "content": [{"type": "tool_use", "id": "u2", "name": "TaskStop", "input": {"task_id": "bjg"}}]}});
         assert_eq!(claude(&[moved("2026-12-08T21:41:48Z", "bjg").as_slice(), &[stop]].concat()).background, vec![]);
+    }
+
+    #[test]
+    fn a_compaction_or_a_command_claude_code_runs_itself_starts_no_turn() {
+        let user = |s: i64, text: &str| json!({"type": "user", "timestamp": format!("2026-12-22T12:0{s}:00Z"), "message": {"content": text}});
+        let ended = [
+            user(0, "Add the parser."),
+            json!({"type": "assistant", "timestamp": "2026-12-22T12:01:00Z", "message": {"stop_reason": "end_turn",
+                "content": [{"type": "text", "text": "The parser is in."}]}}),
+        ];
+        let mut summary = user(2, "This session is being continued from a previous conversation.");
+        summary["isCompactSummary"] = json!(true);
+        let command = user(3, "<command-name>/compact</command-name>\n<command-message>compact</command-message>");
+        let printed = user(4, "<local-command-stdout>Compacted</local-command-stdout>");
+        let a = claude(&[ended.as_slice(), &[summary, command, printed]].concat());
+        assert_eq!((a.state.as_str(), a.turn_start, a.ended.is_some()), ("idle", claude(&ended).turn_start, true));
+        // a command that is a prompt for the agent names its message first
+        let review = user(5, "<command-message>review</command-message>\n<command-name>/review</command-name>");
+        let a = claude(&[ended.as_slice(), &[review]].concat());
+        assert_eq!((a.state.as_str(), a.turn_start), ("working", a.last));
     }
 
     #[test]

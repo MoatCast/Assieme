@@ -39,6 +39,11 @@ test("shows plan use, saves \"Tell me at\", and warns when a limit is below toda
   b.budgetWarnAt.mockResolvedValue({});
   render(<DailyLimits team="shop" budget={{ ...BUDGET, limit: 10e6, warn_at: 80 }} onClose={vi.fn()} />);
   await act(async () => {});
+  screen.getByText("The team limit pauses every agent");
+  screen.getByRole("radio", { name: "Pause and ask me" });
+  fireEvent.click(screen.getByRole("radio", { name: "Keep going and tell me" }));
+  expect(screen.queryByText("The team limit pauses every agent")).toBeNull(); // it only tells then
+  fireEvent.click(screen.getByRole("radio", { name: "Pause and ask me" }));
   screen.getByText("Claude plan");
   screen.getByText("72% used");
   screen.getByText("41% used");
@@ -55,6 +60,15 @@ test("shows plan use, saves \"Tell me at\", and warns when a limit is below toda
   await act(async () => {});
   expect(b.budgetSet).toHaveBeenCalledWith("shop", { "*": 10e6, a: 1e6 }, "pause");
   expect(b.budgetWarnAt).toHaveBeenCalledWith("shop", 90);
+});
+
+test("an agent on Grok Build says its tokens aren't counted instead of 0 today", async () => {
+  b.teamMap.mockResolvedValue({ panes: [{ role: "a", agent: "claude" }, { role: "c", agent: "cursor" }] });
+  render(<DailyLimits team="shop" budget={{ ...BUDGET, agents: [BUDGET.agents[0], { role: "c", used: 0, limit: null }] }} onClose={vi.fn()} />);
+  await act(async () => {});
+  screen.getByText("Not counted: Grok Build doesn’t record its tokens");
+  screen.getByText("3M today");
+  expect(screen.queryByText("0 today")).toBeNull();
 });
 
 test("each field shows its own error and holds Save back; Return in a field moves focus to the first error", async () => {
@@ -100,3 +114,15 @@ test("the early warning line appears from the chosen share of the limit", () => 
   expect(earlyWarning("shop", 9e6, 10e6, null)).toBeNull();
 });
 
+
+test("a click beside the panel closes it only while the limits are unchanged", async () => {
+  const onClose = vi.fn();
+  render(<DailyLimits team="shop" budget={BUDGET} onClose={onClose} />);
+  await act(async () => {});
+  const beside = () => fireEvent.click(document.querySelector(".ui-side-scrim")!);
+  beside();
+  expect(onClose).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByLabelText("Tell me at"), { target: { value: "80" } });
+  beside();
+  expect(onClose).toHaveBeenCalledTimes(1);
+});

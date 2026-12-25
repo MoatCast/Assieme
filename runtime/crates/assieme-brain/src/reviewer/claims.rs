@@ -73,13 +73,10 @@ static SCHEMA: LazyLock<Value> = LazyLock::new(|| {
     })
 });
 
-/// The last non-empty assistant text at or after the turn's first row.
-pub fn closing_message(turn: &Turn) -> String {
+/// The last non-empty assistant text at or after the turn's first row, with its row.
+pub fn closing_message(turn: &Turn) -> Option<(usize, String)> {
     let says = turn::raw(&turn.rows).says;
-    says.into_iter()
-        .rfind(|(row, text)| *row >= turn.start && !text.trim().is_empty())
-        .map(|(_, t)| t)
-        .unwrap_or_default()
+    says.into_iter().rfind(|(row, text)| *row >= turn.start && !text.trim().is_empty())
 }
 
 /// Sentences end at `.`, `!` or `?` before whitespace, or at a newline; the first 4,000 characters, 40 sentences.

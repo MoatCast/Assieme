@@ -122,9 +122,13 @@ fn another_teams_copy_of_the_same_role_is_never_reused() {
     let (_d, p) = repo();
     let path = ensure(&team(&p), &role("builder")).unwrap();
     let other = Team { name: "t2".into(), ..team(&p) };
-    let e = ensure(&other, &role("builder")).unwrap_err();
-    assert!(e.message.contains("is on assieme/t/builder, another team's work"), "{e}");
+    let own = ensure(&other, &role("builder")).unwrap();
+    assert_ne!(own, path, "a copy of its own");
+    assert_eq!(run(&own, &["branch", "--show-current"]).out, "assieme/t2/builder");
     assert_eq!(run(&path, &["branch", "--show-current"]).out, "assieme/t/builder", "left as it was");
+    assert_eq!(ensure(&team(&p), &role("builder")).unwrap(), path);
+    assert!(run(&p, &["worktree", "remove", "--force", &path]).ok);
+    assert_eq!(ensure(&other, &role("builder")).unwrap(), own, "still its own once the other copy has gone");
 }
 
 #[test]
@@ -143,6 +147,59 @@ fn a_read_only_role_is_detached_and_has_no_branch() {
     let path = ensure(&team(&p), &r).unwrap();
     assert_eq!(run(&path, &["branch", "--show-current"]).out, "");
     assert!(!run(&p, &["rev-parse", "--verify", "--quiet", "refs/heads/assieme/t/reviewer"]).ok);
+}
+
+/// F161: a reviewer that starts again reads the project as it is now, not as it was at its first start.
+#[test]
+fn a_clean_read_only_copy_moves_to_the_current_version() {
+    let (_d, p) = repo();
+    let tm = team(&p);
+    let reviewer = Role { checkout: "read-only".into(), ..role("reviewer") };
+    let returning = Role { keep_changes: true, ..reviewer.clone() };
+    let path = ensure(&tm, &reviewer).unwrap();
+    let head = |of: &str| run(of, &["rev-parse", "HEAD"]).out;
+    let commit = |text: &str| {
+        std::fs::write(format!("{p}/a.txt"), text).unwrap();
+        assert!(run(&p, &["commit", "-qam", text]).ok);
+    };
+    commit("two");
+    ensure(&tm, &reviewer).unwrap();
+    assert_eq!((head(&path), std::fs::read_to_string(format!("{path}/a.txt")).unwrap()), (head(&p), "two".into()));
+    // back in its conversation: forward to the current version, but never off other work it was reading
+    commit("three");
+    ensure(&tm, &returning).unwrap();
+    assert_eq!(head(&path), head(&p));
+    assert!(run(&path, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "b"]).ok);
+    let other = head(&path);
+    ensure(&tm, &returning).unwrap();
+    assert_eq!(head(&path), other);
+    // another team's agent still runs in it
+    let mut agent = std::process::Command::new("bash");
+    let mut agent = agent.args(["-c", "exec -a claude sleep 30"]).current_dir(&path).spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let got = ensure(&tm, &reviewer);
+    let _ = agent.kill().and_then(|()| agent.wait());
+    assert_eq!((got.unwrap(), head(&path)), (path.clone(), other));
+    ensure(&tm, &reviewer).unwrap();
+    assert_eq!(head(&path), head(&p), "once it has stopped");
+}
+
+#[test]
+fn a_moved_read_only_copy_has_the_current_submodule() {
+    let (_d, p) = repo();
+    let (_s, lib) = repo();
+    let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q", &lib, "lib"];
+    assert!(run(&p, &add).ok && run(&p, &["commit", "-qm", "lib"]).ok);
+    let reviewer = Role { checkout: "read-only".into(), ..role("reviewer") };
+    let path = ensure(&team(&p), &reviewer).unwrap();
+    let own = format!("{p}/lib");
+    std::fs::write(format!("{own}/a.txt"), "newer").unwrap();
+    assert!(run(&own, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "newer"]).ok);
+    assert!(run(&p, &["commit", "-qam", "newer lib"]).ok);
+    for _ in 0..2 {
+        ensure(&team(&p), &reviewer).unwrap(); // left clean, so the next start isn't refused
+        assert_eq!(std::fs::read_to_string(format!("{path}/lib/a.txt")).unwrap(), "newer");
+    }
 }
 
 #[test]
@@ -461,4 +518,125 @@ fn names_the_tool_a_folder_came_from() {
     assert_eq!(tool_name("/Users/x/.claude-squad/worktrees/a"), Some("Claude Squad"));
     assert_eq!(tool_name("/Users/x/.vibe-kanban-workspaces"), Some("Vibe Kanban"));
     assert_eq!(tool_name("/Users/x/project"), None);
+}
+
+/// A private file the person ticked is in every new copy, and `git add` there never takes it.
+#[test]
+fn private_files_reach_the_copy_and_never_git() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_d, p) = repo();
+    std::fs::create_dir_all(format!("{p}/secrets/deep")).unwrap();
+    std::fs::write(format!("{p}/.env"), b"KEY=\xff1\n").unwrap();
+    std::fs::set_permissions(format!("{p}/.env"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(format!("{p}/secrets/deep/key"), "s").unwrap();
+    crate::setup::folder_save(&p).unwrap();
+    let files = [".env", "secrets", "gone.pem"].map(String::from).to_vec();
+    for (name, checkout, container) in
+        [("builder", "branch", false), ("reviewer", "read-only", false), ("boxed", "branch", true)]
+    {
+        let r = Role { checkout: checkout.into(), container, private_files: files.clone(), ..role(name) };
+        let tm = Team { roles: vec![r.clone()], ..team(&p) };
+        let path = ensure(&tm, &r).unwrap_or_else(|e| panic!("{name}: {e}: {}", e.detail));
+        assert_eq!(std::fs::read(format!("{path}/.env")).unwrap(), b"KEY=\xff1\n", "{name}");
+        assert_eq!(std::fs::metadata(format!("{path}/.env")).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(format!("{path}/secrets/deep/key")).unwrap(), "s", "{name}");
+        inside(&path, &["add", "-A"]);
+        assert_eq!(inside(&path, &["status", "--porcelain"]), "", "{name}");
+    }
+    assert!(!run(&p, &["ls-tree", "-r", "--name-only", START]).out.contains("env"));
+
+    // an agent's own version stays, also when it starts again
+    let r = Role { private_files: files, ..role("builder") };
+    let tm = Team { roles: vec![r.clone()], ..team(&p) };
+    let path = ensure(&tm, &r).unwrap();
+    std::fs::write(format!("{path}/.env"), "mine").unwrap();
+    ensure(&tm, &r).unwrap();
+    assert_eq!(std::fs::read_to_string(format!("{path}/.env")).unwrap(), "mine");
+}
+
+/// A copy that is there already, from an earlier team, gets the files ticked for this start too.
+#[test]
+fn private_files_ticked_later_reach_a_copy_that_is_reused() {
+    let (_d, p) = repo();
+    std::fs::write(format!("{p}/.env"), "KEY=1").unwrap();
+    let path = ensure(&team(&p), &role("builder")).unwrap();
+    assert!(!Path::new(&path).join(".env").exists());
+    let r = Role { private_files: vec![".env".into()], ..role("builder") };
+    assert_eq!(ensure(&Team { roles: vec![r.clone()], ..team(&p) }, &r).unwrap(), path);
+    assert_eq!(std::fs::read_to_string(format!("{path}/.env")).unwrap(), "KEY=1");
+}
+
+/// Refused, with no copy left behind: a path or link out of the project, a pipe, and a file git would take.
+#[test]
+fn a_private_file_that_cannot_stay_private_stops_the_start() {
+    let (d, p) = repo();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("key"), "s").unwrap();
+    std::fs::write(d.path().join("open.txt"), "s").unwrap(); // no pattern hides it
+    std::os::unix::fs::symlink(outside.path().join("key"), d.path().join(".env")).unwrap();
+    std::os::unix::fs::symlink(outside.path(), d.path().join("secrets")).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(d.path().join(".env.pipe")).status().unwrap().success());
+    for file in ["../outside", "/etc/hosts", ".env", "secrets/key", ".env.pipe", "open.txt"] {
+        for container in [false, true] {
+            let r = Role { private_files: vec![file.into()], container, ..role("builder") };
+            let e = ensure(&Team { roles: vec![r.clone()], ..team(&p) }, &r).unwrap_err();
+            assert!(e.message.contains(file), "{file}: {e}");
+            assert!(!Path::new(&folder(&team(&p), &r)).exists(), "{file}: no copy without it");
+            assert!(!run(&p, &["rev-parse", "--verify", "--quiet", "refs/heads/assieme/t/builder"]).ok, "{file}");
+        }
+    }
+}
+
+/// A copy Assieme prepared for an agent's first task is no one's unsaved work, until that task was handed out or
+/// anyone changed a file in it.
+#[test]
+fn a_prepared_copy_is_used_again_only_as_it_was_left() {
+    let (_d, p) = repo();
+    std::fs::write(format!("{p}/f"), "one\n").unwrap();
+    inside(&p, &["add", "f"]);
+    inside(&p, &["commit", "-q", "-m", "f"]);
+    let told = role("builder");
+    let waits = Role { brief: format!("Build.\n\n{}Go on.", crate::team::FIRST_TASK), ..told.clone() };
+    let tm = Team { roles: vec![waits.clone()], ..team(&p) };
+    ensure_prepared(&tm, &waits, &|copy| {
+        std::fs::write(format!("{copy}/f"), "two\n").unwrap();
+        inside(copy, &["add", "f"]);
+        std::fs::write(format!("{copy}/new"), "half\n").unwrap();
+        Ok(())
+    })
+    .unwrap();
+    let copy = folder(&tm, &waits);
+    let refused = |r: &Role| ensure(&tm, r).err().is_some_and(|e| e.message.contains("aren't saved yet"));
+    assert_eq!(ensure(&tm, &waits).unwrap(), copy);
+    assert!(refused(&told), "its task was handed out: the changes may be its own");
+    for (file, text) in [("f", "three\n"), ("new", "whole\n"), ("more", "x\n")] {
+        let was = std::fs::read(format!("{copy}/{file}")).ok();
+        std::fs::write(format!("{copy}/{file}"), text).unwrap();
+        assert!(refused(&waits), "{file}");
+        match was {
+            Some(was) => std::fs::write(format!("{copy}/{file}"), was).unwrap(),
+            None => std::fs::remove_file(format!("{copy}/{file}")).unwrap(),
+        }
+        assert!(!refused(&waits), "{file} is as it was");
+    }
+    inside(&copy, &["add", "new"]);
+    assert!(refused(&waits), "staged");
+    inside(&copy, &["reset", "-q", "--", "new"]);
+    assert!(!refused(&waits));
+    inside(&copy, &["commit", "-q", "-m", "work"]);
+    assert!(refused(&waits), "committed, with `new` left");
+}
+
+/// A ticked folder is copied file by file: a link in it that leads out of the project stops the start.
+#[test]
+fn a_link_out_of_the_project_in_a_ticked_folder_is_refused() {
+    let (d, p) = repo();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("id"), "s").unwrap();
+    std::fs::create_dir(d.path().join("secrets")).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("id"), d.path().join("secrets/id")).unwrap();
+    let r = Role { private_files: vec!["secrets".into()], ..role("builder") };
+    let e = ensure(&Team { roles: vec![r.clone()], ..team(&p) }, &r).unwrap_err();
+    assert!(e.message.starts_with("secrets/id leads out of this project"), "{e}");
+    assert!(!Path::new(&folder(&team(&p), &r)).exists());
 }

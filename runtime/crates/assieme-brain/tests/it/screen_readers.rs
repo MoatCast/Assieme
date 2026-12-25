@@ -33,8 +33,8 @@ fn activity_rows_match_the_recorded_answers() {
         assert_eq!(got.len(), want.len(), "{case}");
         for (g, w) in got.iter().zip(want) {
             let (mut g, mut w) = (g.clone(), w.clone());
-            // Fields added after the answers were recorded (the UI rebuild's `team` and `held_for`) have none.
-            for k in ["team", "held_for"] {
+            // Fields added after the answers were recorded (the UI rebuild's `team` and `held_for`, `held_until`) have none.
+            for k in ["team", "held_for", "held_until"] {
                 if w.get(k).is_none() {
                     g.as_object_mut().unwrap().remove(k);
                 }

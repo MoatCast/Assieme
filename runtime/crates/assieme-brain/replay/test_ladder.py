@@ -352,6 +352,8 @@ def test_public_moments_train_or_get_their_own_test_slice_never_calibrate(tmp_pa
     assert texts('test-public') == ['public 4']  # the newest public sessions, apart from the owner's test
     assert texts('train') == ['own 0', 'own 1', 'own 2', 'public 0', 'public 1', 'public 2', 'public 3']
     assert texts('calibrate') == ['own 3'] and texts('test') == ['own 4']  # the owner's split does not move
+    inputs = json.loads((tmp_path / 'set' / 'manifest.json').read_text())['inputs']
+    assert inputs[str(tmp_path / 'p.jsonl')] == ladder.sha256(str(tmp_path / 'p.jsonl'))
 
 
 def test_an_unscored_loop_trains_through_its_candidates_and_never_calibrates_or_tests(tmp_path):

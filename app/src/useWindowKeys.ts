@@ -28,7 +28,10 @@ export function useWindowKeys({ team, model, sel, select, leaveFull, enabled, ..
   };
   const nextNeeds = () => {
     const needs = model?.needs ?? [];
-    if (!needs.length) return;
+    if (!needs.length) { // a pause of the whole team has its question on Team overview
+      if (model?.paused.some((r) => r.asks)) goView("overview");
+      return;
+    }
     const i = needs.findIndex((r) => sel?.kind === "agent" && r.role === sel.role);
     goAgent(needs[(i + 1) % needs.length].role);
   };
@@ -41,23 +44,25 @@ export function useWindowKeys({ team, model, sel, select, leaveFull, enabled, ..
 
   // ⌘1–⌘9 in list order, ⌘J the next agent that needs you (wrapping), ⌘⌥1–4 the views, ⌘⌥R review, ⌘⇧M send held
   // messages, ⌘⇧L the follow-up mark, ⌘N, ⌘, ⌘L back to the list and ⌘K for the palette.
+  const covered = () => !!list.current?.closest("[inert]"); // Settings or a panel is open over the window: a choice would not show
   useShortcuts({
     ...handlers,
     list: () => { leaveFull(); setToList((n) => n + 1); },
-    agent: (i) => { if (listed[i]) goAgent(listed[i].role); },
-    needsYou: nextNeeds,
-    view: team ? (i) => goView(VIEWS[i].view) : undefined,
+    agent: (i) => { if (listed[i] && !covered()) goAgent(listed[i].role); },
+    needsYou: () => { if (!covered()) nextNeeds(); },
+    view: team ? (i) => { if (!covered()) goView(VIEWS[i].view); } : undefined,
   }, enabled);
 
   useEffect(() => {
     if (toList) list.current?.querySelector<HTMLElement>("[aria-current='true']")?.focus();
   }, [toList]);
 
-  // Return: the card's first button when the panel has a card, else the terminal.
+  // Return: the card's first answer, or its first button, when the panel has a card, else the terminal. An agent's own card
+  // comes before the plan warning above it.
   useEffect(() => {
     if (!intoPanel) return;
     const p = panel.current;
-    (p?.querySelector<HTMLElement>("[data-card] button") ?? p?.querySelector<HTMLElement>("[data-terminal]"))?.focus();
+    (p?.querySelector<HTMLElement>(".agent-panel > [data-card] .ui-card-actions button") ?? p?.querySelector<HTMLElement>(".agent-panel > [data-card] button") ?? p?.querySelector<HTMLElement>("[data-card] .ui-card-actions button") ?? p?.querySelector<HTMLElement>("[data-card] button") ?? p?.querySelector<HTMLElement>("[data-terminal]"))?.focus();
   }, [intoPanel]);
 
   const onListKey = (e: React.KeyboardEvent) => {

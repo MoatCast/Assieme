@@ -119,7 +119,8 @@ test("Welcome, Ready check, then New team: Back goes one page back", async () =>
   b.snapshot.mockResolvedValue(SNAP);
   render(<FirstRun pollMs={5000} />);
   await flush();
-  screen.getByText("Setup takes three short pages: this one, what’s on this Mac, and the task and team.");
+  screen.getByText("1 of 4 · Welcome");
+  screen.getByText("Setup takes four short pages: this one, what’s on this Mac, the task and the team.");
   fireEvent.click(button("Continue"));
   screen.getByText("ready check");
   fireEvent.click(button("back"));

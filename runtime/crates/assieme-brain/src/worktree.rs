@@ -394,7 +394,29 @@ fn note_start(project: &str, branch: &str) {
 
 /// Where the role works.
 pub fn folder(team: &Team, role: &Role) -> String {
-    format!("{}/.assieme/worktrees/{}", team.project, role.name)
+    let path = format!("{}/.assieme/worktrees/{}", team.project, role.name);
+    if role.checkout == "read-only" { path } else { own_folder(path, &team.name) }
+}
+
+/// `path`, an agent's copy, or one with the team in its name while another team's agent of this name has that one. Once
+/// made it stays this agent's, also after the other copy has gone.
+pub fn own_folder(path: String, team_name: &str) -> String {
+    let own = format!("{path}@{team_name}");
+    let head = |p: &str| {
+        let git = Path::new(p).join(".git");
+        let dir = match std::fs::read_to_string(&git) {
+            Ok(link) => PathBuf::from(link.trim().strip_prefix("gitdir: ")?), // a worktree; a container's copy has a folder
+            Err(_) => git,
+        };
+        std::fs::read_to_string(dir.join("HEAD")).ok()
+    };
+    let others = |h: String| {
+        h.trim()
+            .strip_prefix("ref: refs/heads/assieme/")
+            .and_then(|b| b.split_once('/'))
+            .is_some_and(|(team, _)| team != team_name)
+    };
+    if Path::new(&own).is_dir() || head(&path).is_some_and(others) { own } else { path }
 }
 
 /// A brought-over role's own folder (step 30), while it is still there.
@@ -441,6 +463,67 @@ fn failed(name: &str, args: &[&str], r: &Git) -> WorktreeError {
     WorktreeError::new(format!("Assieme couldn't make {name}'s copy."), format!("git {}\n{}", args.join(" "), r.err))
 }
 
+/// Copies the private files the person ticked at setup from `project` into an agent's copy, where git must ignore them:
+/// then no agent's `git add` takes one. A folder brings the files in it. A file that is in the copy already stays as it
+/// is, and one gone from the project is passed over. For a copy no container has run in: it reads the copy's settings.
+pub fn copy_private(project: &str, copy: &str, files: &[String]) -> Result<(), WorktreeError> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let refused = |file: &str, why: &str| WorktreeError::new(format!("{file} {why}"), "");
+    let away = "leads out of this project, so it can't be copied for the agents. Leave it out, then start again.";
+    let odd = "isn't a plain file, so it can't be copied for the agents. Leave it out, then start again.";
+    let inside = |f: &&String| Path::new(f).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+    if let Some(f) = files.iter().find(|f| !inside(f)) {
+        return Err(refused(f, away));
+    }
+    crate::setup::add_exclusions(copy).map_err(|e| WorktreeError::new(BrainError::from(e).message, ""))?;
+    let top = real(project);
+    let prefix = run(project, &["rev-parse", "--show-prefix"]).out; // the project may be a folder in its repository
+    for ticked in files {
+        let Ok(real) = std::fs::canonicalize(top.join(ticked)) else { continue };
+        if !real.starts_with(&top) {
+            return Err(refused(ticked, away));
+        }
+        if !real.is_file() && !real.is_dir() {
+            return Err(refused(ticked, odd)); // a pipe, which git doesn't list and a copy would wait on for ever
+        }
+        // the files themselves, also for a folder; a tracked one is in the copy already
+        let listed = run(project, &["--literal-pathspecs", "ls-files", "-o", "-z", "--", ticked]);
+        if !listed.ok {
+            return Err(refused(ticked, away)); // behind a link
+        }
+        for file in listed.out.split('\0').filter(|f| !f.is_empty()) {
+            let Ok(from) = std::fs::canonicalize(top.join(file)) else { continue };
+            if !from.starts_with(&top) {
+                return Err(refused(file, away));
+            }
+            let in_repo = format!("{prefix}{file}");
+            let to = Path::new(copy).join(&in_repo);
+            if std::fs::symlink_metadata(&to).is_ok() {
+                continue;
+            }
+            if !from.is_file() {
+                return Err(refused(file, odd));
+            }
+            // `./`, as a name can start with `:`
+            let args = ["-C", copy, "check-ignore", "-q", "--", &format!("./{in_repo}")];
+            let ignored = std::process::Command::new("git").args(args).stdin(std::process::Stdio::null()).status();
+            if !ignored.is_ok_and(|s| s.success()) {
+                let why = "isn't ignored by git in this project, so an agent could commit it. Add it to .gitignore, or \
+                           leave it out, then start again.";
+                return Err(refused(file, why));
+            }
+            let made = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::copy(&from, &to));
+            if let Err(e) = made {
+                let _ = std::fs::remove_file(&to); // half a file would count as there already
+                return Err(WorktreeError::new(format!("{file} couldn't be copied for the agents."), e.to_string()));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The role's worktree path: created on first use, reused while clean, never reset. A brought-over role works in
 /// its own folder as it is, uncommitted work included; when that folder has gone, it gets an Assieme copy that
 /// starts from its branch.
@@ -474,6 +557,7 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
         Some(b) if !b.is_empty() && !Path::new(&path).is_dir() && exists(b) => b.as_str(),
         _ => base(&team.project),
     };
+    let private = team.private_files();
     exclude(&team.project, ".assieme/");
     if Path::new(&path).is_dir() {
         let top = run(&path, &["rev-parse", "--show-toplevel"]);
@@ -484,7 +568,7 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
             ));
         }
         let st = run(&path, &["status", "--porcelain"]);
-        if !st.ok || (!st.out.is_empty() && !role.keep_changes) {
+        if !st.ok || (!st.out.is_empty() && !role.keep_changes && !as_prepared(role, &path)) {
             return Err(WorktreeError::new(
                 format!(
                     "{}'s copy has changes that aren't saved yet. Save or remove them, then start again.",
@@ -505,12 +589,29 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
                 path,
             ));
         }
+        // shortcut: a container's read-only copy stays at its first version, upgrade by fetching into the clone safely
+        if role.checkout == "read-only" && !role.container && st.out.is_empty() {
+            bring_up_to_date(team, role, &path)?;
+        }
         fill_submodules(&team.project, &path); // a copy made before submodules were filled
+        if !role.container {
+            copy_private(&team.project, &path, &private)?; // ticked for this start, while the copy is from an earlier one
+        }
         return Ok(path);
     }
     let read_only = role.checkout == "read-only";
     if role.container {
-        return clone(&team.project, &path, &branch, read_only, &role.name);
+        let had = exists(&branch);
+        let path = clone(&team.project, &path, &branch, read_only, &role.name)?;
+        if let Err(e) = copy_private(&team.project, &path, &private) {
+            // the next start makes a new one: this one would look ready without them
+            let _ = std::fs::remove_dir_all(&path);
+            if !read_only && !had {
+                run(&team.project, &["branch", "-D", &branch]);
+            }
+            return Err(e);
+        }
+        return Ok(path);
     }
     let args: Vec<&str> = if read_only {
         vec!["worktree", "add", "--detach", &path, base(&team.project)]
@@ -533,7 +634,119 @@ pub fn ensure(team: &Team, role: &Role) -> Result<String, WorktreeError> {
         note_start(&team.project, &branch);
     }
     fill_submodules(&team.project, &path);
+    if let Err(e) = copy_private(&team.project, &path, &private) {
+        // made a moment ago: a new start makes it again, with the team's setup script
+        unmake(&team.project, &path, (!read_only).then_some(&branch));
+        return Err(e);
+    }
     Ok(path)
+}
+
+/// Takes a copy made a moment ago, before any agent worked in it, away again with its branch.
+fn unmake(project: &str, path: &str, branch: Option<&String>) {
+    run(project, &["worktree", "remove", "--force", path]);
+    if let Some(branch) = branch {
+        run(project, &["branch", "-D", branch]);
+    }
+}
+
+/// The note in a copy's git folder of what `ensure_prepared` left changed in it.
+fn prepared_note(copy: &str) -> Option<PathBuf> {
+    let dir = run(copy, &["rev-parse", "--absolute-git-dir"]);
+    dir.ok.then(|| Path::new(&dir.out).join("assieme-prepared"))
+}
+
+/// The commit a copy is at, what is staged in it, and the content of each changed file and each new one, as one hash.
+fn changes_in(copy: &str) -> Option<String> {
+    use sha1::{Digest, Sha1};
+    // `--branch`: its line comes first, so no file's line loses its leading space
+    let status = ["status", "--porcelain=v1", "-z", "--branch", "--no-renames", "--untracked-files=all"];
+    let (status, index, head) = (run(copy, &status), run(copy, &["ls-files", "-s"]), run(copy, &["rev-parse", "HEAD"]));
+    if ![&status, &index, &head].iter().all(|r| r.ok) {
+        return None;
+    }
+    let reverting = run(copy, &["rev-parse", "--verify", "--quiet", "REVERT_HEAD"]).out;
+    let mut all = Sha1::new();
+    for part in [&head.out, &reverting, &index.out] {
+        all.update(format!("{part}\0"));
+    }
+    for line in status.out.split('\0').skip(1).filter(|l| !l.is_empty()) {
+        let path = Path::new(copy).join(line.get(3..)?);
+        let held = match std::fs::symlink_metadata(&path) {
+            Err(_) => "gone".into(),
+            Ok(m) if m.is_symlink() => std::fs::read_link(&path).ok()?.to_string_lossy().into_owned().into_bytes(),
+            Ok(m) if m.is_dir() => return None, // a repository of its own: what is in it can't be told
+            Ok(_) => std::fs::read(&path).ok()?,
+        };
+        all.update(format!("{line}\0{}\0", held.len()));
+        all.update(held);
+    }
+    Some(util::hex(&all.finalize()))
+}
+
+/// Whether the changes in a copy are only what `ensure_prepared` left for the agent's first task, and no agent was
+/// handed that task yet (its brief drops it then).
+fn as_prepared(role: &Role, copy: &str) -> bool {
+    let noted = || std::fs::read_to_string(prepared_note(copy)?).ok();
+    !role.container
+        && role.brief.contains(crate::team::FIRST_TASK)
+        && noted().is_some_and(|n| changes_in(copy).as_ref() == Some(&n))
+}
+
+/// `ensure` for an agent added to the team, then `prepare` in its copy: when that fails, a copy made here goes again.
+/// What it leaves changed there is noted, so that a start that fails can be tried again.
+pub(crate) fn ensure_prepared(
+    team: &Team,
+    role: &Role,
+    prepare: &dyn Fn(&str) -> Result<(), BrainError>,
+) -> Result<(), BrainError> {
+    let made = !Path::new(&folder(team, role)).is_dir() && role.checkout != "read-only" && !role.container;
+    let path = ensure(team, role)?;
+    prepare(&path).inspect_err(|_| {
+        if made {
+            unmake(&team.project, &path, Some(&format!("assieme/{}/{}", team.name, role.name)));
+        }
+    })?;
+    if !role.container
+        && !run(&path, &["status", "--porcelain"]).out.is_empty()
+        && let (Some(note), Some(changes)) = (prepared_note(&path), changes_in(&path))
+    {
+        let _ = std::fs::write(note, changes); // without it the next start refuses the copy, as any with changes
+    }
+    Ok(())
+}
+
+/// Whether a copy or branch of this name is left from an agent that was removed: a new agent would go on in it.
+pub(crate) fn left_over(team: &Team, name: &str) -> bool {
+    let role = Role { name: name.into(), ..Role::default() };
+    let branch = format!("refs/heads/assieme/{}/{name}", team.name);
+    Path::new(&folder(team, &role)).exists() || run(&team.project, &["rev-parse", "--verify", "--quiet", &branch]).ok
+}
+
+/// Moves a clean read-only copy to the version a new one would start from. One an agent runs in stays as it is, and an
+/// agent back in its conversation only moves forward, never off other work it was reading.
+fn bring_up_to_date(team: &Team, role: &Role, path: &str) -> Result<(), WorktreeError> {
+    let want = run(&team.project, &["rev-parse", "--verify", &format!("{}^{{commit}}", base(&team.project))]).out;
+    if want.is_empty() || run(path, &["rev-parse", "HEAD"]).out == want {
+        return Ok(());
+    }
+    if role.keep_changes && !run(path, &["merge-base", "--is-ancestor", "HEAD", &want]).ok {
+        return Ok(());
+    }
+    // when that can't be told, the copy counts as in use
+    let here = real(path);
+    if crate::status::running_cwds().is_none_or(|all| all.iter().any(|c| real(c).starts_with(&here))) {
+        return Ok(());
+    }
+    let r = run(path, &["checkout", "--quiet", "--detach", &want]);
+    if !r.ok {
+        return Err(WorktreeError::new(
+            format!("Assieme couldn't bring {}'s copy up to the project's current version.", role.name),
+            r.err,
+        ));
+    }
+    update_submodules(&team.project, path, true);
+    Ok(())
 }
 
 /// A new copy for an agent whose copy is gone, on its own branch when that is still there. Its path.
@@ -555,18 +768,24 @@ pub fn check_out_again(team: &Team, role: &Role) -> Result<String, WorktreeError
         return Err(failed(&role.name, &args, &r));
     }
     fill_submodules(&team.project, &path);
+    copy_private(&team.project, &path, &team.private_files())?;
     Ok(path)
 }
 
 /// Each submodule the project has checked out is filled from that copy, never downloaded: a new worktree has them
 /// empty, and a build that needs one fails. The project's own settings are left as they are.
 fn fill_submodules(project: &str, path: &str) {
+    update_submodules(project, path, false);
+}
+
+/// `moved`: the copy is at another version now, so the ones it already has are brought to that version too.
+fn update_submodules(project: &str, path: &str, moved: bool) {
     let listed = run(path, &["config", "-f", ".gitmodules", "--get-regexp", r"^submodule\..*\.path$"]);
     for line in listed.out.lines() {
         let Some((key, sub)) = line.split_once(' ') else { continue };
         let Some(name) = key.strip_prefix("submodule.").and_then(|k| k.strip_suffix(".path")) else { continue };
         let own = format!("{project}/{sub}");
-        if !Path::new(&own).join(".git").exists() || Path::new(path).join(sub).join(".git").exists() {
+        if !Path::new(&own).join(".git").exists() || (!moved && Path::new(path).join(sub).join(".git").exists()) {
             continue; // the project hasn't checked it out either, or this copy already has it
         }
         let url = format!("submodule.{name}.url={own}");

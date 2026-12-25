@@ -27,7 +27,7 @@
 :root {
   color-scheme: dark;
 
-  /* Paper tokens, look A (get_tokens, token hash 771b9157, 21 Dec 2026) */
+  /* Paper tokens, look A (get_tokens, token hash 4f698b7c, 24 Dec 2026) */
   --color-ground: #17130F;
   --color-surface: #211B16;
   --color-raised: #2D251E;
@@ -72,12 +72,14 @@
   --text-sm: 14px;
   --text-lg: 18px;
   --text-xl: 22px;
+  --text-display: 34px;
 
   --leading-xs: 16px;      /* 12 px labels, group labels, menu headings */
   --leading-body: 20px;    /* 14 px text: rows, menus, keys, body */
   --leading-lg: 24px;      /* 18 px titles */
   --leading-heading: 28px; /* 22 px headings and questions */
   --leading-code: 18px;    /* terminal lines only */
+  --leading-display: 38px; /* the one 34 px title, on Welcome */
 
   --spacing-0_5: 2px;
   --spacing-1: 4px;
@@ -85,9 +87,7 @@
   --spacing-2: 8px;
   --spacing-2_5: 10px;
   --spacing-3: 12px;
-  --spacing-3_5: 14px;
   --spacing-4: 16px;
-  --spacing-4_5: 18px;
   --spacing-5: 20px;
   --spacing-6: 24px;
   --spacing-7: 28px;
@@ -103,7 +103,6 @@
 
   --radius-xs: 4px;
   --radius-sm: 6px;
-  --radius-key-sm: 7px;
   --radius-row: 8px;
   --radius-key: 8px;
   --radius-md: 10px;

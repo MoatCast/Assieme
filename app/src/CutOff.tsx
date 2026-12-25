@@ -2,20 +2,22 @@
 import { useEffect, useState } from "react";
 import { agentStartFresh, teamBringBack, teamLeaveStopped, teamStartAgain, type CutOffAgent, type CutOffTeam } from "./bridge";
 import { agentsCount, errorText } from "./format";
+import { MoreMenu, StartFresh } from "./AgentPanelMenu";
 import { Key, TextAction } from "./ui";
 import "./CutOff.css";
 
-const CAUSE = { mac_restart: "stopped when your Mac restarted.", quit: "stopped when you quit Assieme.", unexpected: "stopped unexpectedly." };
+const CAUSE = { mac_restart: "stopped when your Mac restarted.", quit: "stopped when you quit Assieme.", unexpected: "stopped unexpectedly.",
+  stopped: "didn’t come back." };
 const WAS = { asking: "Was asking you", working: "Was working", waiting: "Was waiting for work", paused: "Was paused" };
 
 function will({ was, then, unsaved }: CutOffAgent) {
   const next = then === "brief" ? "Will start with its brief" : then === "wait" ? (was === "paused" ? "Will stay paused" : "Will wait")
     : was === "asking" ? "Will ask again" : "Will carry on";
-  return unsaved ? `${next}. Has uncommitted changes` : next;
+  return unsaved ? `${next}. Has edits` : next;
 }
 
 /** Why this agent can't return, or that it can, always naming it. */
-export function reason({ role, problem }: CutOffAgent) {
+export function reason({ role, problem }: Pick<CutOffAgent, "role" | "problem">) {
   const why = problem?.text ?? `${role} stopped, and can go back to its conversation.`;
   return why.startsWith(role) ? why : `${role}: ${why}`;
 }
@@ -43,7 +45,8 @@ function Offer({ cut, full, several, onStarted }: { cut: CutOffTeam; full: boole
     setError("");
     setSaid(doing);
     try {
-      await call();
+      const got = await call();
+      if ((got as { stays?: unknown } | null)?.stays) return setSaid(""); // no agent returns: the rows say why
       setSaid(done);
       if (starts) onStarted(team);
     } catch (e) {
@@ -84,7 +87,7 @@ function Offer({ cut, full, several, onStarted }: { cut: CutOffTeam; full: boole
     <p className="cut-off-said" role="status">{said}</p>
   </>;
   const primary = <Key kind="primary" aria-label={named("Bring the team back")} disabled={busy} onClick={() => void bringBack()}>Bring the team back</Key>;
-  const fresh = <Key aria-label={named("Start fresh")} disabled={busy} onClick={() => void startFresh()}>Start fresh</Key>;
+  const more = <MoreMenu label={`More for ${team}`} disabled={busy}><StartFresh onSelect={() => void startFresh()} /></MoreMenu>;
   const leaveAll = <TextAction aria-label={named("Leave it stopped")} disabled={busy} onClick={() => void leave()}>Leave it stopped</TextAction>;
 
   if (live) return (
@@ -104,10 +107,9 @@ function Offer({ cut, full, several, onStarted }: { cut: CutOffTeam; full: boole
     <section className="cut-off-team">
       {title}
       <p>{agents.length === 1 ? "1 agent was running." : `${agents.length} agents were running.`}{" "}
-        {able < agents.length ? can : `${able === 1 ? "It" : "Each"} can go back to its own conversation, with its changes.`}</p>
+        {able < agents.length ? can : `${able === 1 ? "It" : "Each"} can go back to its own conversation, with its edits.`}</p>
       {rows}
-      <div className="cut-off-keys">{primary}{fresh}{leaveAll}</div>
-      <p className="cut-off-note">Start fresh gives each agent a new conversation on the same copy. Uncommitted changes stay.</p>
+      <div className="cut-off-keys">{primary}{leaveAll}{more}</div>
       {outcome}
     </section>
   );
@@ -120,9 +122,9 @@ function Offer({ cut, full, several, onStarted }: { cut: CutOffTeam; full: boole
           <p>{can} <button type="button" className="cut-off-toggle" aria-label={named(open ? "Hide agents" : "Show agents")} aria-expanded={open} onClick={() => setToggled(!open)}>
             {open ? "Hide agents" : "Show agents"} <span aria-hidden="true">{open ? "⌃" : "⌄"}</span></button></p>
         </div>
-        <div className="cut-off-keys">{leaveAll}{primary}</div>
+        <div className="cut-off-keys">{leaveAll}{primary}{more}</div>
       </div>
-      {open && <>{rows}<div>{fresh}</div></>}
+      {open && rows}
       {outcome}
     </section>
   );

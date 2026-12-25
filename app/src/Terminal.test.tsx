@@ -504,3 +504,24 @@ describe("one terminal, one window", () => {
     expect(onElsewhere).toHaveBeenLastCalledWith(false);
   });
 });
+
+test("a read-only terminal that can't be read says so", async () => {
+  b.readTerminal.mockRejectedValueOnce(new Error("no such terminal"));
+  const { rerender } = render(<Terminal session="default" address="t1" />);
+  await flush();
+  expect(screen.getByText("This terminal’s output could not be read.")).toBeInTheDocument();
+  rerender(<Terminal session="default" address="t2" />);
+  await flush();
+  expect(screen.queryByText("This terminal’s output could not be read.")).toBeNull();
+});
+
+test("a press on the terminal's edge goes to the terminal", async () => {
+  await act(async () => { render(<Terminal session="assieme" address="t1" own />); });
+  const frame = document.querySelector<HTMLElement>(".terminal:not(.xterm)")!;
+  const [term] = xterms.slice(-1);
+  term.focus.mockClear();
+  fireEvent.mouseDown(frame.querySelector(".xterm")!); // xterm's own press
+  expect(term.focus).not.toHaveBeenCalled();
+  fireEvent.mouseDown(frame);
+  expect(term.focus).toHaveBeenCalledTimes(1);
+});

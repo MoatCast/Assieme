@@ -4,14 +4,13 @@
 Core runs commands with your account's access. It is not a sandbox or a permission broker for agents.
 Anyone who can connect to its API can run commands, read and change files, and control its terminals with that access.
 
-[Back to the README](../README.md) · [API](../schema/README.md) · [Report a vulnerability](../SECURITY.md)
+[Back to the README](../README.md) · [API](../schema/README.md) · [Report a vulnerability](../../SECURITY.md)
 
 ## What runs
 
 The CLI starts a background core when it needs one.
 Holder processes own the terminals so a core restart or update can leave programs running.
 Programs run as the account that runs core, with its filesystem and network access.
-Templates are shell commands and opening instructions, not isolation rules.
 
 Do not run core as root or as an administrator unless you intend to give its clients that access.
 A status of blocked can prevent a normal send, but it is not an access boundary against another client.
@@ -38,7 +37,7 @@ ASM_SESSION=scratch asm ls
 
 Sessions are useful for tests and separate sets of work.
 They are not security boundaries: another process under the same account can select the same session.
-Config and templates are shared across sessions in the same config home.
+Config is shared across sessions in the same config home.
 Tests should also use scratch XDG directories so they do not touch your real state or config.
 
 ## Remote trust
@@ -59,7 +58,6 @@ See [machines](machines.md).
 | --- | --- |
 | State | `~/.local/state/assieme-core/<session>/` |
 | Config | `~/.config/assieme-core/config.toml` |
-| Templates | A templates directory beside the config file |
 
 `XDG_STATE_HOME` and `XDG_CONFIG_HOME` override the state and config homes.
 Sockets live under `$XDG_RUNTIME_DIR/assieme-core/` when set.
@@ -70,7 +68,7 @@ The client socket is named `<session>.sock`; holder sockets sit beside it.
 A custom endpoint does not move the state directory.
 Keep Unix socket paths short; the OS limits their length.
 
-State includes terminal records, saved screens and history, machine connections, peer records, and API documents.
+State includes terminal records, saved screens and history, machine connections, and peer records.
 Core and holder logs also live there. Treat the whole directory as private: terminal output and saved screens may contain secrets.
 State is not encrypted by core. Removing state is destructive, not a way to stop running programs safely.
 

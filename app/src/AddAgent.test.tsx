@@ -54,8 +54,16 @@ test("installed agents can be chosen; the others offer Install…", async () => 
   expect(screen.getByRole("menuitemradio", { name: /Claude Code/ }).getAttribute("aria-checked")).toBe("true");
   expect(screen.queryByRole("menuitemradio", { name: /Codex/ })).toBeNull();
   expect(screen.getByText("Not on this Mac yet")).toBeInTheDocument();
-  for (const name of ["Codex", "Gemini CLI", "OpenCode", "Cursor"])
+  for (const name of ["Codex", "Gemini CLI", "OpenCode", "Grok Build"])
     expect(screen.getByRole("menuitem", { name: new RegExp(`${name}.*Install…`) })).toBeInTheDocument();
+});
+
+test("a coding agent Assieme can't watch says so under its field", async () => {
+  await open({ claude: true, gemini: true });
+  expect(screen.queryByText(/can’t tell when/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /Gemini CLI/ }));
+  screen.getByText("Assieme can’t tell when Gemini CLI is stuck.");
 });
 
 test("a container agent says what it sees, and Add waits for the container", async () => {
@@ -72,15 +80,17 @@ test("a container agent says what it sees, and Add waits for the container", asy
   expect(screen.getByText("On: it can read your Gemini sign-in file, read-only, and no other file of yours.")).toBeInTheDocument();
 });
 
-test("Cursor keeps its sign-in in the Keychain, so sharing isn't offered; no Docker says so", async () => {
+test("Grok Build keeps its sign-in in the Keychain, so sharing isn't offered; no Docker says so", async () => {
   b.containerStatus.mockResolvedValue({ tool: null, running: false, image_ready: false });
   await open({ claude: true, cursor: true });
   fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
-  fireEvent.click(screen.getByRole("menuitemradio", { name: /Cursor/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /Grok Build/ }));
   fireEvent.click(screen.getByRole("switch", { name: "Run in a container" }));
   await act(async () => {});
   expect(screen.queryByRole("switch", { name: /sign-in/ })).toBeNull();
-  expect(screen.getByText(/Containers need Docker, and it isn’t on this Mac\./)).toBeInTheDocument();
+  const line = screen.getByText(/^Containers need Docker Desktop/);
+  expect(line.textContent).toBe("Containers need Docker Desktop, and it isn’t installed on this Mac. Turn off the container · Install Docker Desktop…");
+  screen.getByText("Your choices stay for the next Add agent in this team.");
 });
 
 test("Claude Code in a container is never offered a shared sign-in", async () => {
@@ -214,6 +224,17 @@ test("a count adds several with the same choices, named in turn", async () => { 
   expect(close).toHaveBeenCalledTimes(1);
 });
 
+test("an added agent whose task isn't on the board says so, and stays added", async () => {
+  const note = "builder-4 has been added, but its task isn't on the board: This board is full. Remove some finished cards first.";
+  b.addAgentWith.mockResolvedValue({ team: "shop", note });
+  const close = await open();
+  fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+  await act(async () => {});
+  expect(screen.getByRole("alert").textContent).toBe(note);
+  expect(close).not.toHaveBeenCalled();
+  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("builder-5"); // builder-4 is taken now
+});
+
 test("when one of several can't be added, the rest start, the sheet says which, and Add tries only that one", async () => {
   b.addAgentWith.mockImplementation((_team: string, role: { name: string }) =>
     role.name === "builder-6" ? Promise.reject(new Error("No room for its copy.")) : Promise.resolve({ team: "shop" }));
@@ -245,4 +266,69 @@ test("Antigravity can't run in a container: no switch, and switching to it turns
   fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
   await act(async () => {});
   expect(b.addAgentWith).toHaveBeenCalledWith("shop", expect.objectContaining({ agent: "antigravity", container: false }), null, null);
+});
+
+const NOTE = "It has no branch, so its edits couldn’t be reviewed or merged. Add a builder to make changes.";
+const chooseIn = async (menu: RegExp, option: string) => {
+  fireEvent.click(screen.getByRole("button", { name: menu }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: option }));
+  await act(async () => {});
+};
+const offered = () => {
+  fireEvent.click(screen.getByRole("button", { name: /^Permissions / }));
+  const got = screen.getAllByRole("menuitemradio").map((i) => i.textContent);
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  return got;
+};
+/** The level the next Add asks for. */
+const sent = async () => {
+  fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+  await act(async () => {});
+  return b.addAgentWith.mock.calls[b.addAgentWith.mock.calls.length - 1][1].level;
+};
+
+test.each(["Planner", "Reviewer"])("a %s has no branch: only Read only, and why", async (kind) => {
+  await open();
+  await chooseIn(/^Role /, kind);
+  expect(offered()).toEqual(["Read-only"]);
+  screen.getByText(NOTE);
+  expect(screen.queryByText("Reads and runs tests; never edits.")).toBeNull(); // the note says it
+  expect(await sent()).toBe("read-only");
+});
+
+test.each(["Builder", "Tester"])("a %s keeps all three levels", async (kind) => {
+  await open();
+  await chooseIn(/^Role /, kind);
+  expect(offered()).toEqual(["Safe", "Read-only", "Trusted"]);
+  expect(screen.queryByText(NOTE)).toBeNull();
+  await chooseIn(/^Permissions /, "Read-only");
+  screen.getByText("Reads and runs tests; never edits."); // with a branch, Read only is a choice and says what it does
+  expect(screen.queryByText(NOTE)).toBeNull();
+  expect(await sent()).toBe("read-only");
+});
+
+test("a builder at Trusted turned reviewer is left neither Trusted nor Safe", async () => {
+  b.teamPresets.mockResolvedValue({ models: MODELS, kinds: { reviewer: { brief: "", job: "", checkout: "read-only" } } });
+  await open();
+  await chooseIn(/^Permissions /, "Trusted");
+  await chooseIn(/^Role /, "Reviewer");
+  expect(screen.getByRole("button", { name: /^Permissions / })).toHaveTextContent("Read-only");
+  expect(offered()).toEqual(["Read-only"]);
+  await chooseIn(/^Role /, "Builder");
+  expect(offered()).toEqual(["Safe", "Read-only", "Trusted"]);
+  await chooseIn(/^Role /, "Reviewer");
+  expect(await sent()).toBe("read-only");
+});
+
+test("closing says which agents were added, so what opened it can choose them", async () => {
+  const close = await open();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(close).toHaveBeenLastCalledWith([]);
+  fireEvent.click(screen.getByRole("button", { name: "One more" }));
+  b.addAgentWith.mockResolvedValueOnce({ team: "shop" }).mockRejectedValueOnce(new Error("No room."));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add 2 agents" })); });
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(close).toHaveBeenLastCalledWith(["builder-4"]);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Add agent" })); });
+  expect(close).toHaveBeenLastCalledWith(["builder-4", "builder-5"]);
 });

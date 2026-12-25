@@ -10,35 +10,10 @@ pub const CHECK_S: i64 = 600;
 const RESUME: &str = "assieme: the person has let you carry on. Assieme paused you because the same problem continued after its suggestion; try a different approach.";
 const PAUSED: &str = "No progress for 10 min after Assieme asked it to try another way.";
 const GONE: &str = "This has already carried on.";
-const HIGH_TOKENS: &str = "Paused by the High token use rule.";
-const KEEPS_ACTING: &str = "Paused by the Keeps acting when blocked rule.";
 /// A queued pause is pressed at the agent's next tool boundary, or this long after it was queued.
 pub const BOUNDARY_WAIT_S: i64 = 120;
 /// A queued pause whose team has had no view for this long is dropped: its team stopped or is no longer built.
 pub const STALE_QUEUE_S: i64 = 5 * BOUNDARY_WAIT_S;
-
-/// Why an agent is paused. Every pause, from a failed nudge or a rule, goes through [`request_pause`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Reason {
-    Nudge,
-    HighTokens,
-    KeepsActing,
-}
-
-impl Reason {
-    fn text(self) -> &'static str {
-        match self {
-            Reason::Nudge => PAUSED,
-            Reason::HighTokens => HIGH_TOKENS,
-            Reason::KeepsActing => KEEPS_ACTING,
-        }
-    }
-
-    fn of(v: &Value) -> Reason {
-        serde_json::from_value(v.clone()).unwrap_or(Reason::Nudge) // an entry from before reasons was a nudge's
-    }
-}
 
 /// One fix decision at a time across the brain.
 pub static LOCK: Mutex<()> = Mutex::new(());
@@ -66,7 +41,7 @@ fn paused(state: &mut Value) -> &mut Map<String, Value> {
     state["paused"].as_object_mut().expect("set above")
 }
 
-/// team/role -> {at, of, address, session, reason, measured}: pauses waiting for the agent's tool boundary.
+/// team/role -> {at, of, address, session, measured}: pauses waiting for the agent's tool boundary.
 fn pending(state: &mut Value) -> &mut Map<String, Value> {
     if !state["pending_pauses"].is_object() {
         state["pending_pauses"] = json!({});
@@ -86,7 +61,6 @@ fn pause(
     team: &str,
     role: &str,
     x: (&str, &str, &Value, bool),
-    reason: Reason,
     rt: &Runtime,
     now: Timestamp,
     log: Option<&Path>,
@@ -98,13 +72,12 @@ fn pause(
     let stopped = press && rt.interrupt(address, 3.0).is_ok(); // not retried: Resume, or the person typing in its terminal, ends the pause
     p.insert(
         format!("{team}/{role}"),
-        json!({"at": stamp(now), "of": of, "address": address, "stopped": stopped, "notes": [], "measured": measured,
-               "reason": reason}),
+        json!({"at": stamp(now), "of": of, "address": address, "stopped": stopped, "notes": [], "measured": measured}),
     );
     live::record(Record {
         action: "fix_pause",
         agent: role,
-        reason: reason.text(),
+        reason: PAUSED,
         team: Some(team),
         by: "auto",
         address: Some(address),
@@ -175,7 +148,6 @@ pub fn request_pause(
     role: &str,
     address: &str,
     session: Option<&str>,
-    reason: Reason,
     of: &str,
     measured: &Value,
     now: Timestamp,
@@ -183,19 +155,19 @@ pub fn request_pause(
 ) -> bool {
     let _one = lock(&LOCK);
     let mut st = state();
-    let queued = queue(&mut st, team, role, address, session, reason, of, measured, now);
+    let queued = queue(&mut st, team, role, address, session, of, measured, now);
     if queued {
         let _ = save(&st);
         live::record(Record {
             action: "fix_pause_queued",
             agent: role,
-            reason: reason.text(),
+            reason: PAUSED,
             team: Some(team),
             by: "auto",
             address: Some(address),
             log,
             now: Some(now),
-            extra: obj(json!({"of": of, "pause_reason": reason})),
+            extra: obj(json!({"of": of})),
             ..Default::default()
         });
     }
@@ -209,7 +181,6 @@ fn queue(
     role: &str,
     address: &str,
     session: Option<&str>,
-    reason: Reason,
     of: &str,
     measured: &Value,
     now: Timestamp,
@@ -218,10 +189,8 @@ fn queue(
     if paused(st).contains_key(&k) || pending(st).contains_key(&k) {
         return false;
     }
-    pending(st).insert(
-        k,
-        json!({"at": stamp(now), "of": of, "address": address, "session": session, "reason": reason, "measured": measured}),
-    );
+    pending(st)
+        .insert(k, json!({"at": stamp(now), "of": of, "address": address, "session": session, "measured": measured}));
     true
 }
 
@@ -256,6 +225,11 @@ pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<
             drop_queued(&mut st, &k, &x, "person_took_over", now, log);
             continue;
         }
+        // the nudge helped after all; one that failed by the agent's own log (it has a session) isn't judged by its state
+        if x["session"].is_null() && q["state"] == crate::panes::WORKING {
+            drop_queued(&mut st, &k, &x, "working_again", now, log);
+            continue;
+        }
         let busy = match x["session"].as_str() {
             Some(id) => view["open_calls"].as_array().is_some_and(|o| o.iter().any(|s| s == id)),
             None => q["pending_call"] == true,
@@ -268,16 +242,7 @@ pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<
         pending(&mut st).remove(&k);
         let address = x["address"].as_str().unwrap_or("");
         let of = x["of"].as_str().unwrap_or("");
-        pause(
-            paused(&mut st),
-            team,
-            role,
-            (address, of, &x["measured"], !asking),
-            Reason::of(&x["reason"]),
-            rt,
-            now,
-            log,
-        );
+        pause(paused(&mut st), team, role, (address, of, &x["measured"], !asking), rt, now, log);
     }
     if st != before {
         let _ = save(&st);
@@ -288,23 +253,49 @@ pub fn press_pending(views: &[Value], rt: &Runtime, now: Timestamp, log: Option<
 fn drop_queued(st: &mut Value, k: &str, x: &Value, why: &str, now: Timestamp, log: Option<&Path>) {
     pending(st).remove(k);
     let (team, role) = k.split_once('/').unwrap_or((k, ""));
-    let reason = Reason::of(&x["reason"]);
     live::record(Record {
         action: "fix_pause_dropped",
         agent: role,
-        reason: reason.text(),
+        reason: PAUSED,
         team: Some(team),
         by: "auto",
         address: x["address"].as_str(),
         log,
         now: Some(now),
-        extra: obj(json!({"of": x["of"], "pause_reason": reason, "result": why})),
+        extra: obj(json!({"of": x["of"], "result": why})),
         ..Default::default()
     });
 }
 
+/// Records in Activity that the `n` messages a pause kept went with their agent.
+pub(crate) fn dropped(team: &str, role: &str, n: usize, now: Timestamp, log: Option<&Path>) -> Value {
+    live::record(Record {
+        action: "fix_dropped",
+        agent: role,
+        reason: "It stopped while paused.",
+        team: Some(team),
+        by: "auto",
+        log,
+        now: Some(now),
+        extra: obj(json!({"title": format!("Did not deliver {n} message{} to {role}", if n == 1 { "" } else { "s" })})),
+        ..Default::default()
+    })
+}
+
 /// Keep a message for an agent paused after a fix. False when it isn't paused; an error when it can't be kept.
 pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> std::io::Result<bool> {
+    hold_task(team, role, sender, text, &[], "")
+}
+
+/// [`hold`] for a message about these cards of the team's board, or that was the held note `id`.
+pub fn hold_task(
+    team: &str,
+    role: &str,
+    sender: &str,
+    text: &str,
+    cards: &[String],
+    id: &str,
+) -> std::io::Result<bool> {
     let _one = lock(&LOCK);
     let mut st = state();
     let Some(x) = paused(&mut st).get_mut(&format!("{team}/{role}")).filter(|x| x.is_object()) else {
@@ -313,8 +304,49 @@ pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> std::io::Result
     if !x["notes"].is_array() {
         x["notes"] = json!([]);
     }
-    x["notes"].as_array_mut().expect("set above").push(json!({"from": sender, "text": text}));
+    let mut note = quiet::about(json!({"from": sender, "text": text}), cards);
+    if !id.is_empty() {
+        note["id"] = json!(id);
+    }
+    x["notes"].as_array_mut().expect("set above").push(note);
     save(&st).map(|()| true)
+}
+
+/// Whether the message about this card waits in a pause.
+pub fn keeps_card(team: &str, role: &str, card: &str) -> bool {
+    let notes = state()["paused"][format!("{team}/{role}")]["notes"].take();
+    notes.as_array().into_iter().flatten().any(|n| quiet::cards_of(n).iter().any(|c| c == card))
+}
+
+/// Takes back the message about this card of the team's board, or about any (None). False when none waits here.
+pub fn take_card(team: &str, card: Option<&str>) -> bool {
+    take(|t, n| t == team && quiet::cards_of(n).iter().any(|c| card.is_none_or(|card| card == c)))
+}
+
+/// Whether what was the held note `id` waits in a pause.
+pub fn keeps_note(id: &str) -> bool {
+    let st = state();
+    let pauses = st["paused"].as_object().into_iter().flat_map(Map::values);
+    pauses.flat_map(|x| x["notes"].as_array().into_iter().flatten()).any(|n| n["id"] == id)
+}
+
+/// Takes back what was the held note `id`. False when it doesn't wait here.
+pub fn take_note(id: &str) -> bool {
+    take(|_, n| n["id"] == id)
+}
+
+/// `its`: whether a message of this team is to go.
+fn take(its: impl Fn(&str, &Value) -> bool) -> bool {
+    let _one = lock(&LOCK);
+    let mut st = state();
+    let before = paused(&mut st).clone();
+    for (k, x) in paused(&mut st).iter_mut() {
+        let team = k.split_once('/').map_or("", |(t, _)| t);
+        if let Some(notes) = x["notes"].as_array_mut() {
+            notes.retain(|n| !its(team, n));
+        }
+    }
+    *paused(&mut st) != before && save(&st).is_ok()
 }
 
 /// The messages that waited, as one text to send, or none.
@@ -338,10 +370,14 @@ fn held(x: &Value) -> Vec<String> {
     }
 }
 
-fn send_all(rt: &Runtime, x: &Value, texts: &[String]) -> (bool, String) {
+/// Sends `first`, then the messages that waited in the pause `x`.
+fn send_all(rt: &Runtime, team: &str, x: &Value, first: Option<&str>) -> (bool, String) {
     let address = x["address"].as_str().unwrap_or("");
-    let from = crate::quiet::Sender { name: "Assieme", caller: None };
-    match texts.iter().try_for_each(|t| crate::quiet::send_or_hold(rt, address, t, &from).map(drop)) {
+    let from = quiet::Sender { name: quiet::JOINED, caller: None };
+    let cards: Vec<String> = x["notes"].as_array().into_iter().flatten().flat_map(quiet::cards_of).collect();
+    let send = |text: &str, cards: &[String]| quiet::send_task(rt, address, text, &from, team, cards).map(drop);
+    let sent = first.map_or(Ok(()), |t| send(t, &[])).and_then(|()| held(x).iter().try_for_each(|t| send(t, &cards)));
+    match sent {
         Ok(()) => (true, String::new()),
         Err(e) => (false, e.to_string().chars().take(120).collect()),
     }
@@ -368,7 +404,7 @@ pub fn resume(team: &str, role: &str, rt: &Runtime, log: Option<&Path>, now: Opt
         let _ = save(&st);
         x
     };
-    let (ok, mut detail) = send_all(rt, &x, &[vec![RESUME.to_string()], held(&x)].concat());
+    let (ok, mut detail) = send_all(rt, team, &x, Some(RESUME));
     if !ok {
         put_back(team, role, &x);
         detail = format!("{role} didn't get the message, so it stays paused: {detail}");
@@ -395,77 +431,25 @@ pub fn pane_fix(team: &str, role: &str, _now: Timestamp) -> Option<Value> {
     let x = st["paused"].get(format!("{team}/{role}")).filter(|x| x.is_object())?;
     let at =
         parse_ts(&x["at"]).map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string());
-    let reason = Reason::of(&x["reason"]);
     let m = &x["measured"];
-    let (text, detail) = match reason {
-        Reason::Nudge => (reason.text().to_string(), nudge_detail(m)),
-        _ => rule_card(reason, role, m),
-    };
-    Some(
-        json!({"id": format!("fixpause:{team}/{role}"), "pause": {"at": at.unwrap_or_default(), "of": x["of"], "reason": reason}, "text": text, "reason": reason,
-        "detail": detail, "question": null,
-        "buttons": [{"id": "hint", "label": "Give it a hint", "kind": "reply"}, {"id": "resume", "label": "Resume without a hint", "kind": "action"}]}),
-    )
+    let mut card = json!({"id": format!("fixpause:{team}/{role}"), "pause": {"at": at.unwrap_or_default(), "of": x["of"]}, "text": PAUSED,
+        "detail": nudge_detail(role, m), "question": null,
+        "buttons": [{"id": "hint", "label": "Give it a hint", "kind": "reply"}, {"id": "resume", "label": "Resume without a hint", "kind": "action"}]});
+    if let Some(what) = m["what"].as_str().filter(|w| !w.is_empty()) {
+        card["why"] = json!(what); // what still fails after Assieme's fix
+    }
+    Some(card)
 }
 
-/// A pause rule's card: what it measured, then what Resume and a hint do (Paper "pause card"). Without a measurement,
-/// the rule's own line; a repeat after a failed nudge names its pattern. Never a nudge's detail.
-fn rule_card(reason: Reason, role: &str, m: &Value) -> (String, String) {
-    let try_another = "Give it a hint, or resume it to let it try another way.";
-    if reason == Reason::HighTokens {
-        let used = m["tokens"].as_i64().filter(|t| *t > 0).zip(m["value"].as_f64()).map(|(tokens, times)| {
-            format!(
-                "Used {} tokens over its last 20 steps, {times:.1} times this repository’s usual rate.",
-                crate::budget::words(tokens)
-            )
-        });
-        let detail = format!(
-            "No progress was lost. Resume lets {role} carry on as it was; a hint tells it what to change first."
-        );
-        return (used.unwrap_or_else(|| reason.text().to_string()), detail);
-    }
-    if let Some(d) = m["repeated"].as_str() {
-        let what = crate::ladder::nudge::reason(d).trim_end_matches('.');
-        return (
-            format!("{what}, after its one suggestion did not help."),
-            format!("{role} kept to the same approach after Assieme’s suggestion. {try_another}"),
-        );
-    }
-    let blocked = m["command"]
-        .as_str()
-        .filter(|c| !c.is_empty())
-        .zip(m["blocker"].as_str().and_then(crate::ladder::blockers::Blocker::of_name))
-        .zip(m["value"].as_f64());
-    match blocked {
-        Some(((command, blocker), n)) => (
-            format!("{} more commands after `{command}` failed: {}.", n as i64, blocker.class()),
-            format!(
-                "{role} cannot fix this on its own. Give it a hint {}, or resume it to let it try another way.",
-                blocker.once()
-            ),
-        ),
-        None => (
-            reason.text().to_string(),
-            format!("{role} kept running commands after a command failed in a way it cannot fix. {try_another}"),
-        ),
-    }
-}
-
-/// The detail under a nudge's pause: what the agent was doing before the fix, and the tokens it used on it.
-fn nudge_detail(m: &Value) -> String {
-    if m.is_object() {
-        let what = m["what"]
-            .as_str()
-            .filter(|w| !w.is_empty())
-            .map_or_else(|| format!("no progress for {} min", m["minutes"]), String::from);
-        let tokens = m["tokens"]
-            .as_i64()
-            .filter(|t| *t != 0)
-            .map(|t| format!(" {} tokens used on it.", crate::budget::words(t)));
-        format!("Before the fix: {what}.{}", tokens.unwrap_or_default())
-    } else {
-        String::new()
-    }
+/// The detail under a nudge's pause: what the agent was doing before the fix, the tokens it used on it, and what Resume
+/// does. The ladder's own nudge measures neither, so it has only the last.
+fn nudge_detail(role: &str, m: &Value) -> String {
+    let what = m["what"].as_str().filter(|w| !w.is_empty()).map(String::from);
+    let what = what.or_else(|| m["minutes"].as_i64().map(|n| format!("no progress for {n} min")));
+    let tokens = m["tokens"].as_i64().filter(|t| *t != 0);
+    let tokens = tokens.map(|t| format!("{} tokens used on it. ", crate::budget::words(t))).unwrap_or_default();
+    let before = what.map(|w| format!("Before the fix: {w}. {tokens}")).unwrap_or_default();
+    format!("{before}Resume lets {role} try again. Assieme keeps watching.")
 }
 
 /// Minute precision, so every poll of one problem agrees.
@@ -626,19 +610,7 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
                     p.remove(&k); // it exited, or a new agent has its name
                     let n = x["notes"].as_array().map_or(0, Vec::len);
                     if n > 0 {
-                        live::record(Record {
-                            action: "fix_dropped",
-                            agent: role,
-                            reason: "It stopped while paused.",
-                            team: Some(team),
-                            by: "auto",
-                            log,
-                            now: Some(now),
-                            extra: obj(
-                                json!({"title": format!("Did not deliver {n} message{} to {role}", if n == 1 { "" } else { "s" })}),
-                            ),
-                            ..Default::default()
-                        });
+                        dropped(team, role, n, now, log);
                     }
                 }
                 Some(q) if carried_on(q, &x) => {
@@ -649,7 +621,7 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
             }
         }
         for (team, agent, address, id, measured) in &failed {
-            queue(&mut st, team, agent, address, None, Reason::Nudge, id, measured, now);
+            queue(&mut st, team, agent, address, None, id, measured, now);
         }
         if st != before {
             let _ = save(&st);
@@ -657,7 +629,7 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
     }
     for (team, role, x) in carried {
         // sent after the lock, as resume does
-        let (ok, detail) = send_all(rt, &x, &held(&x));
+        let (ok, detail) = send_all(rt, &team, &x, None);
         if !ok {
             put_back(&team, &role, &x); // the next look tries again, or logs that they were not delivered
             continue;
@@ -681,10 +653,16 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
 
 /// The command a refusal-loop tell is about; None for any other tell.
 pub fn refused_command(send: &str) -> Option<String> {
-    static RE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^assieme: `(.+)` has been refused \d+ times").expect("fixed pattern"));
-    RE.captures(send).map(|m| m[1].to_string())
+    REFUSED.captures(send).map(|m| m[1].to_string())
 }
+
+/// How often the command of a refusal-loop tell was refused; None for any other tell.
+pub fn refused_times(send: &str) -> Option<i64> {
+    REFUSED.captures(send).and_then(|m| m[2].parse().ok())
+}
+
+static REFUSED: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"^assieme: `(.+)` has been refused (\d+) times").expect("fixed pattern"));
 
 #[cfg(test)]
 mod stop_tests {

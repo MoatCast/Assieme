@@ -1,6 +1,6 @@
 // Remote machines (step 15): the brain's machine methods, and the New team and setup calls aimed at another machine.
 // The brain sends a call with `machine` to the brain there, over the core's machine line; this Mac's calls stay in bridge.ts.
-import { call, type AgentKind, FolderPreview, ProjectCheck, Suggestion, SetupStatus, TeamForm } from "./bridge";
+import { call, saveParams, type AgentKind, type FolderSaveHow, FolderPreview, ProjectCheck, Suggestion, SetupStatus, TeamForm } from "./bridge";
 
 /** A machine's line, as the core reports it. since_ms: when it went down. */
 export type Machine = {
@@ -28,8 +28,6 @@ export type TestResult = Partial<MachineCheck> & {
 export const remoteHosts = () => call<{ ssh: Host[]; tailscale: Host[]; machines: Machine[] }>("remote.hosts");
 export const remoteMachines = () => call<Machine[]>("remote.machines");
 export const remoteCheck = (machine: string) => call<MachineCheck>("remote.check", { machine }, 40);
-/** Dialling a machine waits for ssh's own timeout (10 s) at most. */
-export const remoteTest = (target: string) => call<TestResult>("remote.test", { target }, 60);
 export const remoteSetup = (target: string) => call<{ job: SetupJob }>("remote.setup", { target });
 export const remoteJob = (target: string) => call<{ job: SetupJob | null }>("remote.job", { target });
 export const remoteConnect = (machine: string) => call<Machine>("remote.connect", { machine }, 30);
@@ -49,7 +47,8 @@ export const setupStatusOn = (machine: string) => call<SetupStatus>("setup.statu
 export const installAgentOn = (agent: AgentKind, machine: string) => call<{ address: string }>("setup.install_agent", { agent, machine });
 export const signinAgentOn = (agent: AgentKind, machine: string) => call<{ address: string }>("setup.signin_agent", { agent, machine });
 export const folderPreviewOn = (path: string, machine: string) => call<FolderPreview>("setup.folder_preview", { project: path, machine }, 120);
-export const folderSaveOn = (path: string, machine: string) => call<{ ok: boolean }>("setup.folder_save", { project: path, machine }, 120);
+export const folderSaveOn = (path: string, machine: string, how?: FolderSaveHow) =>
+  call<{ ok: boolean }>("setup.folder_save", { project: path, machine, ...saveParams(how) }, 120);
 
 /** "14:02": when a machine was last reached. */
 export const since = (ms?: number | null) =>

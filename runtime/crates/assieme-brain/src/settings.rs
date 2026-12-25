@@ -53,8 +53,6 @@ fn reviewer_ok(v: &Value) -> bool {
 
 /// The ladder's rules that have a switch back to today's: `"ladder"` (default) or `"today"`.
 const LADDER: [&str; 2] = ["nudges", "attention"];
-/// The ladder's pause rules, each off until switched on.
-const PAUSE_RULES: [&str; 2] = ["high_tokens", "keeps_acting"];
 
 /// Whether the ladder's `rule` acts, rather than today's rule.
 pub fn ladder_on(st: &Value, rule: &str) -> bool {
@@ -63,7 +61,7 @@ pub fn ladder_on(st: &Value, rule: &str) -> bool {
 
 pub fn defaults() -> Value {
     json!({"fixes": {"nudge": "auto", "compact": "auto", "tell": "auto", "quiet": "auto"},
-           "fixes_notice": false, "fixes_version": 2, "run_found": {},
+           "run_found": {},
            "practices": {},
            "notify": {"needs_you": true, "stalls": true, "finished": true},
            "notify_paused_until": null,
@@ -72,10 +70,10 @@ pub fn defaults() -> Value {
            "groups": {},
            "first_run_done": false,
            "getting_started_done": [], "getting_started_hidden": false,
+           "fixes_notice": true,
            "reviewer": {"source": {"kind": "none"}, "plan_cap": PLAN_CAP},
            "thresholds": {"quiet_minutes": 10, "memory_full": 0.75},
-           "ladder": {"nudges": "ladder", "attention": "ladder"},
-           "pause_rules": {"high_tokens": false, "keeps_acting": false}})
+           "ladder": {"nudges": "ladder", "attention": "ladder"}})
 }
 
 pub fn path() -> PathBuf {
@@ -121,8 +119,7 @@ fn clean(raw: &Map<String, Value>) -> Value {
     s["first_run_done"] = is_true("first_run_done");
     s["getting_started_done"] = json!(getting_started(raw.get("getting_started_done")));
     s["getting_started_hidden"] = is_true("getting_started_hidden");
-    s["fixes_notice"] = is_true("fixes_notice");
-    s["fixes_version"] = int(raw.get("fixes_version")).unwrap_or(json!(1)); // a file without it is from before 2
+    s["fixes_notice"] = json!(raw.get("fixes_notice") != Some(&Value::Bool(false))); // until the person closes it
     s["run_found"] = dict(raw, "run_found").into_iter().filter(|(_, v)| *v == Value::Bool(true)).collect();
     // Keep Mac awake and Defaults for new teams: only once set, so older files read as before
     if let Some(ms) = int(raw.get("recent_cleared_ms")) {
@@ -147,11 +144,6 @@ fn clean(raw: &Map<String, Value>) -> Value {
     // only once set, so older files read as before
     if let Some(until) = reviewer.get("not_now_until").filter(|v| v.is_string() && not_now_ok(v)) {
         s["reviewer"]["not_now_until"] = until.clone();
-    }
-    // the pause rules are off until switched on
-    let pause_rules = dict(raw, "pause_rules");
-    for k in PAUSE_RULES {
-        s["pause_rules"][k] = json!(pause_rules.get(k) == Some(&Value::Bool(true)));
     }
     // the switch back to today's rule, per ladder rule
     let ladder = dict(raw, "ladder");
@@ -290,7 +282,7 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
         "getting_started_done" => {
             sub.is_empty() && value.as_array().is_some_and(|a| a.len() == getting_started(Some(value)).len())
         }
-        "show_commands" | "show_found_teams" | "fixes_notice" | "first_run_done" | "getting_started_hidden" => {
+        "show_commands" | "show_found_teams" | "first_run_done" | "getting_started_hidden" | "fixes_notice" => {
             sub.is_empty() && value.is_boolean()
         }
         "notify_paused_until" => sub.is_empty() && (value.is_null() || value.is_string()),
@@ -304,7 +296,6 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
         },
         "thresholds" => BOUNDS.iter().any(|b| b.0 == sub),
         "ladder" => LADDER.contains(&sub) && (value == "ladder" || value == "today"),
-        "pause_rules" => PAUSE_RULES.contains(&sub) && value.is_boolean(),
         _ => false,
     };
     if !good {
@@ -327,22 +318,6 @@ pub fn load(file: Option<&Path>) -> Value {
         Ok(None) => defaults(),
         Err(()) => last.get(&file).cloned().unwrap_or_else(cautious),
     }
-}
-
-/// Once, for an install from before fixes ran themselves: switch every fix to automatic and owe the notice.
-pub fn migrate(file: Option<&Path>) -> bool {
-    let _write = util::lock(&WRITE);
-    let file = file.map_or_else(path, Path::to_path_buf);
-    let Ok(Some(raw)) = read(&file) else { return false };
-    let mut s = clean(&raw);
-    if s["fixes_version"].as_f64().unwrap_or(0.0) >= 2.0 {
-        return false;
-    }
-    s["fixes"] = FIXES.iter().map(|&k| (k.to_string(), json!("auto"))).collect();
-    s["fixes_notice"] = json!(true);
-    s["fixes_version"] = json!(2);
-    // A failed write is a no.
-    crate::quiet::write_json(&file, &s).is_ok()
 }
 
 pub fn set_value(key: &str, value: &Value, file: Option<&Path>) -> Result<Value, BrainError> {

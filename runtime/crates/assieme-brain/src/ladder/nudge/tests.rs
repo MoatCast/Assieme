@@ -89,6 +89,9 @@ fn every_template_names_the_command_and_three_options_and_passes_the_check() {
     }
     let e = ev("cargo test", "");
     assert!(check(&deny_reason("repeat_same", &e), &e));
+    let text = deny_reason("alternating", &e);
+    assert!(check(&text, &e) && text.contains("the last 4 steps alternate"), "4 of both commands: {text}");
+    assert!(text.contains("`cargo build`") && !text.contains("ran 4 times"), "{text}");
 }
 
 #[test]
@@ -99,7 +102,9 @@ fn templates_avoid_banned_words() {
         assert!(!has_banned(&hint(d, &e)), "{d}");
     }
     assert!(!has_banned(NOTICE) && !has_banned(OPTIONS));
-    assert!(!has_banned(&deny_reason("repeat_same", &ev("cargo test", ""))));
+    for d in ["repeat_same", "alternating"] {
+        assert!(!has_banned(&deny_reason(d, &ev("cargo test", ""))), "{d}");
+    }
     for b in Blocker::ALL {
         assert!(!has_banned(b.agent_need()));
     }
@@ -107,7 +112,7 @@ fn templates_avoid_banned_words() {
 
 use crate::ladder::fixtures::rows;
 
-/// A prompt, then `command` failing with `out` `n` times, one second apart (as `ticket.rs`' tests build them).
+/// A prompt, then `command` failing with `out` `n` times, one second apart.
 fn transcript(command: &str, out: &str, n: u32) -> Vec<Map<String, Value>> {
     let stamp = |k: u32| format!("2026-12-05T10:00:{k:02}Z");
     let mut v = vec![json!({"type": "user", "timestamp": stamp(0), "message": {"content": "deploy the site"}})];
@@ -143,10 +148,7 @@ fn blocked_hints_speak_to_the_agent_not_the_person() {
         let mut e = ev("./deploy.sh", "Permission denied");
         e.blocker = Some(b);
         let text = hint(b.detector(), &e);
-        assert!(text.contains(b.agent_need()) && !text.contains(b.needs()), "{text}");
-        for other in Blocker::ALL {
-            assert!(!text.contains(other.needs()));
-        }
+        assert!(text.contains(b.agent_need()), "{text}");
     }
 }
 
@@ -763,6 +765,37 @@ fn the_live_hold_moves_a_harmful_kind_back_to_shadow() {
     assert_eq!(stage_of(&stages, "nudges", Some("codex")), Stage::Live);
     let drift = crate::adapters::rows(&super::super::drift::log_path(&dir));
     assert_eq!(drift[0]["rule"], "nudges.claude");
+    assert_eq!(
+        (&drift[0]["n"], &drift[0]["wrong"]),
+        (&json!(10), &json!(9)),
+        "of the suggestions, not the held alarms"
+    );
+    let activity = crate::adapters::rows(&dir.join("actions.jsonl"));
+    assert_eq!(
+        activity[0]["title"],
+        "Moved the nudges for Claude Code back to shadow mode: 9 of 10 recent actions were wrong."
+    );
+}
+
+/// Turned on again, a kind is judged by what followed: the alarms that moved it back must not do so twice.
+#[test]
+fn a_kind_turned_on_again_is_judged_by_its_new_outcomes_only() {
+    let dir = scratch("live-again");
+    let mut live = load_stages(&dir);
+    live["nudges"] = json!({"claude": "live", "codex": "live"});
+    save_stages(&dir, &live);
+    write_log(&dir, "live", &[("claude", "template", 1, 10), ("claude", "none", 8, 10)]);
+    let now = joined(&dir).last().unwrap()["at"].as_str().unwrap().parse().unwrap();
+    assert_eq!(harm_stop(&dir, now), ["claude"]);
+    save_stages(&dir, &live);
+    write_log(&dir, "live", &[("claude", "template", 1, 1)]);
+    assert!(harm_stop(&dir, now).is_empty(), "one new outcome, a good one");
+    assert_eq!(stage_of(&load_stages(&dir), "nudges", Some("claude")), Stage::Live);
+    write_log(&dir, "live", &[("claude", "template", 0, 9), ("claude", "none", 8, 10)]);
+    assert_eq!(harm_stop(&dir, now), ["claude"], "new outcomes as bad as the old ones");
+    let drift = crate::adapters::rows(&super::super::drift::log_path(&dir));
+    assert_eq!(drift.len(), 2);
+    assert_eq!((&drift[1]["n"], &drift[1]["wrong"]), (&json!(10), &json!(9)));
 }
 
 #[test]

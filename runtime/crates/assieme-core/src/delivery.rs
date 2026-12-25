@@ -99,7 +99,9 @@ impl Core {
     pub(crate) async fn deliver_held(self: Arc<Self>, id: u32) {
         loop {
             let ready = |st: &State| {
-                st.reg.terminals.get(&id).is_none_or(|t| !t.is_live() || t.held.is_empty() || due(t, now_ms()))
+                st.reg.terminals.get(&id).is_none_or(|t| {
+                    !t.is_live() || t.held.is_empty() || (due(t, now_ms()) && st.check_reach(t).is_ok())
+                })
             };
             // The hold running out changes no state, so look again every second.
             if !self.wait_for(Duration::from_secs(1), ready).await {

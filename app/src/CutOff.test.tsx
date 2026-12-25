@@ -19,6 +19,11 @@ const show = (teams: CutOffTeam[], full = true) => {
   return { onStarted, ...render(<CutOff teams={teams} full={full} onStarted={onStarted} />) };
 };
 const press = (name: string) => act(async () => { fireEvent.click(button(name)); });
+/** Start fresh is in the offer's ··· menu. */
+const startFresh = async () => {
+  await press("More for proj");
+  await act(async () => { fireEvent.click(screen.getByRole("menuitem", { name: /^Start fresh/ })); });
+};
 const row = (role: string) => screen.getByText(role, { selector: "li code" }).closest("li")!;
 
 beforeEach(() => {
@@ -34,9 +39,9 @@ test.each([
 ] as const)("says why the team stopped and what each agent will do: %s", (cause, line) => {
   show([TEAM({ cause })]);
   expect(screen.getByRole("heading", { name: line })).toBeInTheDocument();
-  expect(screen.getByText("3 agents were running. Each can go back to its own conversation, with its changes.")).toBeInTheDocument();
+  expect(screen.getByText("3 agents were running. Each can go back to its own conversation, with its edits.")).toBeInTheDocument();
   expect(row("lead").textContent).toBe("leadWas asking youWill ask again");
-  expect(row("builder").textContent).toBe("builderWas workingWill carry on. Has uncommitted changes");
+  expect(row("builder").textContent).toBe("builderWas workingWill carry on. Has edits");
   expect(row("reviewer").textContent).toBe("reviewerWas waiting for workWill wait");
 });
 
@@ -48,7 +53,7 @@ test("a paused agent returns paused, and one without its brief starts with it", 
 
 test("one agent is spoken of as one", () => {
   const { rerender } = show([TEAM({ agents: [agent("lead")] })]);
-  expect(screen.getByText("1 agent was running. It can go back to its own conversation, with its changes.")).toBeInTheDocument();
+  expect(screen.getByText("1 agent was running. It can go back to its own conversation, with its edits.")).toBeInTheDocument();
   rerender(<CutOff teams={[TEAM({ agents: [agent("lead")] })]} full={false} onStarted={() => {}} />);
   expect(screen.getByText(/^1 agent can go back to its conversation\./)).toBeInTheDocument();
   rerender(<CutOff teams={[TEAM({ live: 2, agents: [LOST] })]} full={false} onStarted={() => {}} />);
@@ -63,7 +68,7 @@ test("two clicks call the service once, and every button of the team waits for i
   fireEvent.click(button("Bring the team back"));
   fireEvent.click(button("Bring the team back"));
   expect(b.teamBringBack).toHaveBeenCalledExactlyOnceWith("proj");
-  for (const name of ["Bring the team back", "Start fresh", "Leave it stopped"]) expect(button(name)).toBeDisabled();
+  for (const name of ["Bring the team back", "More for proj", "Leave it stopped"]) expect(button(name)).toBeDisabled();
   expect(screen.getByRole("status").textContent).toBe("Bringing proj back…");
   expect(onStarted).not.toHaveBeenCalled();
   await act(async () => answer({ team: "proj" }));
@@ -75,7 +80,7 @@ test("two clicks call the service once, and every button of the team waits for i
 test("a refused Start fresh shows its reason and keeps the offer", async () => {
   b.teamStartAgain.mockRejectedValue(new Error("builder's copy has changes that aren't saved yet."));
   const { onStarted } = show([TEAM()]);
-  await press("Start fresh");
+  await startFresh();
   expect(b.teamStartAgain).toHaveBeenCalledWith("proj");
   expect(screen.getByRole("alert").textContent).toBe("builder's copy has changes that aren't saved yet.");
   expect(screen.getByRole("status").textContent).toBe("");
@@ -112,7 +117,7 @@ test("with agents running, only the rows show", () => {
   expect(screen.getByRole("heading", { name: "2 agents in proj didn’t come back." })).toBeInTheDocument();
   expect(screen.getByText("1 agent is running again. The others wait for you.")).toBeInTheDocument();
   expect(screen.getAllByRole("listitem")).toHaveLength(2);
-  for (const name of ["Bring the team back", "Start fresh", /agents/]) expect(screen.queryByRole("button", { name })).toBeNull();
+  for (const name of ["Bring the team back", "More for proj", /agents/]) expect(screen.queryByRole("button", { name })).toBeNull();
 });
 
 test("an agent cut off while the others kept running can be brought back", async () => {
@@ -122,17 +127,18 @@ test("an agent cut off while the others kept running can be brought back", async
   expect(b.teamBringBack).toHaveBeenCalledWith("proj");
 });
 
-test("the strip keeps its agents and Start fresh behind Show agents", () => {
+test("the strip keeps its agents behind Show agents, and Start fresh in its ··· menu", () => {
   show([TEAM()], false);
   expect(screen.getByRole("heading", { name: "proj stopped when your Mac restarted." })).toBeInTheDocument();
   expect(screen.getByText(/^3 agents can go back to their conversations\./)).toBeInTheDocument();
   expect(button("Bring the team back")).toBeEnabled();
   expect(screen.queryAllByRole("listitem")).toHaveLength(0);
-  expect(screen.queryByRole("button", { name: "Start fresh" })).toBeNull();
+  fireEvent.click(button("More for proj"));
+  expect(screen.getByRole("menuitem").textContent).toContain("Start fresh The same team and task, with new conversations");
+  fireEvent.click(button("More for proj"));
   expect(button("Show agents")).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(button("Show agents"));
   expect(screen.getAllByRole("listitem")).toHaveLength(3);
-  expect(button("Start fresh")).toBeEnabled();
   fireEvent.click(button("Hide agents"));
   expect(screen.queryAllByRole("listitem")).toHaveLength(0);
 });
@@ -159,7 +165,7 @@ test("with several teams, VoiceOver hears which agent and team each button acts 
   expect(screen.getAllByRole("button").map(names)).toEqual([
     ["Leave it stopped", "Leave it stopped, reviewer in proj"], ["Start it fresh", "Start it fresh, reviewer in proj"],
     ["Leave it stopped", "Leave it stopped, builder in proj"], ["Try again", "Try again, builder in proj"],
-    ["Show agents", "Show agents, docs"], ["Leave it stopped", "Leave it stopped, docs"], ["Bring the team back", "Bring the team back, docs"]]);
+    ["Show agents", "Show agents, docs"], ["Leave it stopped", "Leave it stopped, docs"], ["Bring the team back", "Bring the team back, docs"], ["", "More for docs"]]);
 });
 
 test("no team was cut off: no offer", () => {

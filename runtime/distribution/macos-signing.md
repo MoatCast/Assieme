@@ -1,19 +1,8 @@
 <!-- Changed by Assieme: renamed and adapted from herdr-core v0.1.19; see NOTICE. -->
 # macOS release signing and notarization
 
-In assieme-core's GitHub **release** environment, add these secrets with the
-**same values as assieme-app's release environment**:
-
-- `APPLE_CERTIFICATE_P12`: base64-encoded Developer ID Application certificate
-  exported as a `.p12`, including its private key.
-- `APPLE_CERTIFICATE_PASSWORD`: the password for that `.p12`.
-- `APPLE_API_KEY`: App Store Connect API private key (the contents of the `.p8`).
-- `APPLE_API_KEY_ID`: that API key's ID.
-- `APPLE_API_ISSUER`: that API key's issuer ID.
-
-Tag pushes require all five secrets. Both macOS architectures are signed with
-hardened runtime and notarized before packaging; rejection fails the release.
-Manual/untagged release builds use ad-hoc signing without production credentials.
+`app/scripts/release.sh` signs and notarises the runtime with the rest of the app, on the Mac that makes the release.
+Its header lists the certificate, notarytool profile and updater key it needs. Local builds use ad-hoc signing.
 
 The signature uses the stable identifier `dev.assieme.core`. The executable has
 a bound Info.plist naming **Assieme Core** and explaining privacy requests made
@@ -31,11 +20,7 @@ entitlements permit user-approved terminal workloads; they do not grant access
 without consent. There is no App Sandbox.
 
 `scripts/mac-bundle` assembles **Assieme Core.app** with the same Info.plist as
-its executable. `scripts/mac-sign` signs the executable and then the bundle.
-`scripts/mac-notarize` submits the bundle zip, waits for acceptance, and staples
-and validates its ticket. The existing macOS archive names contain the complete
-bundle plus a root executable for released updaters. The root and bundled
-executables are independently signed and notarized.
+its executable.
 
 The installer and new `asm update` stage and verify the complete bundle, check
 that it runs, then atomically exchange it with the installed bundle. They do
@@ -44,9 +29,8 @@ not re-sign, strip, or add quarantine. Entry points in `ASM_INSTALL_DIR` (defaul
 `~/.local/share/assieme-core/active/Assieme Core.app`, via the `current` symlink.
 Previous bundles are kept aside while their cores or holders run; later installs
 reclaim unused previous bundles.
-Old updaters that copy only the executable remain compatible. Run `asm update`
-to complete a bare install with the bundle, even if the version is already
-current; the app completes this during its update. Startup never downloads
+Run `asm update` to complete a bare install with the bundle, even if the version
+is already current; the app completes this during its update. Startup never downloads
 updates. Updates keep running terminals.
 
 After launchd detachment the core uses a SETEXEC responsibility disclaimer;
@@ -58,9 +42,7 @@ if privacy access is broken. Updates never kill them automatically.
 
 ## Verification
 
-The tag release is the Developer ID/notarization check. If signing,
-notarization or Gatekeeper assessment fails, the build fails and nothing
-publishes. No separate manual workflow receives Apple credentials.
+`release.sh` stops when signing or notarization fails.
 
 For native scratch checks, `tests/it/macos.rs` verifies launchd isolation and the
 embedded identity. Compile `crates/assieme-core/tests/macos-dyld.c` with `cc`
@@ -72,5 +54,5 @@ ASM_SESSION, set that DYLD value on startup, then run the probe using both
 `launchd startup failed`, even if child commands succeed.
 
 These checks do not attempt LAN access or trigger privacy prompts. A GUI Mac
-still needs a separately approved Local Network test; CI success cannot prove
+still needs a separately approved Local Network test; these checks cannot prove
 prompt wording, System Settings visibility or user-grant persistence.

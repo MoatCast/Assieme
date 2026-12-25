@@ -49,6 +49,9 @@ struct Extra {
 struct Pause {
     at: String,
     roles: BTreeMap<String, Held>,
+    /// The person chose to keep it paused: it asks them no more. A pause renewed on a later day asks again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    kept: bool,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
@@ -56,6 +59,9 @@ struct Pause {
 struct Held {
     address: String,
     stopped: bool,
+    /// It was between turns when it was paused: it has no work to carry on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    idle: Option<bool>,
     notes: Vec<Note>,
     /// The day its message to carry on failed: that day the person decides.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -67,6 +73,12 @@ struct Held {
 struct Note {
     from: String,
     text: String,
+    /// The Board cards it is about.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    cards: Vec<String>,
+    /// The held note it was, which Undo takes back.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    id: String,
 }
 
 fn all() -> BTreeMap<String, Value> {
@@ -158,13 +170,14 @@ pub fn view(team: &str, used: &BTreeMap<String, i64>, total: i64, now: Timestamp
             } else {
                 format!("{who} was paused at {its} limit, which no longer applies. ")
             };
-            json!({"scope": scope, "who": who,
+            json!({"scope": scope, "who": who, "limit": over.then_some(allowed),
                "roles": entry.roles.iter().filter(|(_, x)| x.stopped).map(|(r, _)| r).collect::<Vec<_>>(),
                "title": format!("{who} is paused at today’s limit"),
-               "text": if over { format!("{who} reached its {} limit for today.", words(allowed)) } else { "Carry on?".into() },
-               "detail": detail + "Messages to it wait until you decide.",
+               "text": if over { format!("`{who}` reached its {} limit for today.", words(allowed)) } else { "Carry on?".into() },
+               "detail": detail + if entry.kept { "Messages to it wait until it carries on." } else { "Messages to it wait until you decide." },
+               "kept": entry.kept,
                "label": if over { format!("Allow {} more", words(step)) } else { "Carry on".into() },
-               "keep": if scope == TEAM { "Keep the team paused until midnight" } else { "Keep it paused until midnight" },
+               "keep": if scope == TEAM { "Keep paused" } else { "Keep it paused until midnight" },
                "add": add,
                "since_s": parse_ts(&json!(entry.at)).map(|at| (now - at).as_secs().max(0))})
         })
@@ -227,13 +240,13 @@ fn new_day(
     let old: Vec<String> =
         b.paused.iter().filter(|(s, p)| of_earlier_day(p, &today) && under(b, s)).map(|(s, _)| s.clone()).collect();
     for scope in old {
-        let Some(Pause { at, roles }) = b.paused.remove(&scope) else { continue };
+        let Some(Pause { at, roles, kept }) = b.paused.remove(&scope) else { continue };
         let (go, mut wait): (BTreeMap<_, _>, BTreeMap<_, _>) = roles.into_iter().partition(|(r, x)| {
             here.get(r.as_str()).is_some_and(|p| p["state"] != crate::panes::ASKING)
                 && x.tried.as_deref() != Some(&today)
         });
         if !go.is_empty() {
-            b.paused.insert(scope.clone(), Pause { at: at.clone(), roles: go });
+            b.paused.insert(scope.clone(), Pause { at: at.clone(), roles: go, kept });
             carry_on(team, b, &scope, 0, rt, now, "auto", "The day’s count started again.", log);
             for (role, mut x) in b.paused.remove(&scope).unwrap_or_default().roles {
                 x.tried = Some(today.clone());
@@ -241,7 +254,7 @@ fn new_day(
             }
         }
         if !wait.is_empty() {
-            b.paused.insert(scope, Pause { at, roles: wait });
+            b.paused.insert(scope, Pause { at, roles: wait, kept: false });
         }
     }
 }
@@ -275,6 +288,23 @@ pub fn check(
         .filter_map(|p| Some((p["role"].as_str()?, p)))
         .collect();
     let mut out = vec![];
+    let _one = lock(&LOCK);
+    let mut b = get(team);
+    let before = b.clone();
+    // A live team always has panes, so none means the view could not be built: keep the pauses.
+    if !here.is_empty() {
+        b.paused.retain(|_, e| {
+            // an agent that has gone is no longer paused, unless it may return
+            e.roles.retain(|r, x| {
+                let stays = here.contains_key(r.as_str()) || crate::comeback::holds(team, r, now.as_millisecond());
+                if !stays && !x.notes.is_empty() {
+                    out.push(crate::fixes::dropped(team, r, x.notes.len(), now, log));
+                }
+                stays
+            });
+            !e.roles.is_empty()
+        });
+    }
     let mut say = |action: &str, who: &str, title: &str, reason: &str| {
         out.push(live::record(Record {
             action,
@@ -289,18 +319,6 @@ pub fn check(
         }));
         announce.iter().for_each(|f| f(title, reason));
     };
-    let _one = lock(&LOCK);
-    let mut b = get(team);
-    let before = b.clone();
-    // A live team always has panes, so none means the view could not be built: keep the pauses.
-    if !here.is_empty() {
-        b.paused.retain(|_, e| {
-            // an agent that has gone is no longer paused, unless it may return
-            e.roles
-                .retain(|r, _| here.contains_key(r.as_str()) || crate::comeback::holds(team, r, now.as_millisecond()));
-            !e.roles.is_empty()
-        });
-    }
     let under = |b: &Rec, s: &str| b.allowed(s, &today).is_none_or(|a| used_by(s, &used, total) < a);
     new_day(team, &mut b, &here, &under, rt, now, log);
     for (kind, lim) in built["limits"].as_object().into_iter().flatten() {
@@ -357,7 +375,7 @@ pub fn check(
                 ..Default::default()
             });
         }
-        b.paused.insert(scope, Pause { at: stamp(now), roles: held });
+        b.paused.insert(scope, Pause { at: stamp(now), roles: held, kept: false });
         say(
             "budget_pause",
             &who,
@@ -382,6 +400,9 @@ pub fn check(
             {
                 continue; // tried again at the next tick
             }
+            // one restarted while paused looks idle, and may still have been stopped in its work
+            x.idle =
+                Some(p["state"] == crate::panes::IDLE && !crate::util::is_set(&p["busy"]) && x.idle != Some(false));
             x.stopped = true;
         }
     }
@@ -394,11 +415,53 @@ pub fn check(
 /// Keep a message for a paused agent. False when it isn't paused, so the caller sends it as usual; an error when the
 /// message can't be kept.
 pub fn hold(team: &str, role: &str, sender: &str, text: &str) -> std::io::Result<bool> {
+    hold_task(team, role, sender, text, &[], "")
+}
+
+/// [`hold`] for a message about these cards of the team's board, or that was the held note `id`.
+pub fn hold_task(
+    team: &str,
+    role: &str,
+    sender: &str,
+    text: &str,
+    cards: &[String],
+    id: &str,
+) -> std::io::Result<bool> {
     let _one = lock(&LOCK);
     let mut b = get(team);
     let Some(x) = b.paused.values_mut().find_map(|e| e.roles.get_mut(role)) else { return Ok(false) };
-    x.notes.push(Note { from: sender.into(), text: text.into() });
+    x.notes.push(Note { from: sender.into(), text: text.into(), cards: cards.into(), id: id.into() });
     save(team, &b).map(|()| true)
+}
+
+/// Whether the message about this card waits in a pause.
+pub fn keeps_card(team: &str, card: &str) -> bool {
+    let b = get(team);
+    b.paused.values().flat_map(|p| p.roles.values()).flat_map(|x| &x.notes).any(|n| n.cards.iter().any(|c| c == card))
+}
+
+/// Takes back the message about this card of the team's board, or about any (None). False when none waits here.
+pub fn take_card(team: &str, card: Option<&str>) -> bool {
+    take(team, |n| n.cards.iter().any(|c| card.is_none_or(|card| card == c)))
+}
+
+/// Whether what was the held note `id` waits in a pause.
+pub fn keeps_note(id: &str) -> bool {
+    let of = |team: &String| get(team).paused.into_values().flat_map(|p| p.roles.into_values()).flat_map(|x| x.notes);
+    all().keys().flat_map(of).any(|n| n.id == id)
+}
+
+/// Takes back what was the held note `id`. False when it doesn't wait here.
+pub fn take_note(id: &str) -> bool {
+    all().keys().any(|team| take(team, |n| n.id == id))
+}
+
+fn take(team: &str, its: impl Fn(&Note) -> bool) -> bool {
+    let _one = lock(&LOCK);
+    let mut b = get(team);
+    let before = b.clone();
+    b.paused.values_mut().flat_map(|p| p.roles.values_mut()).for_each(|x| x.notes.retain(|n| !its(n)));
+    b != before && save(team, &b).is_ok()
 }
 
 /// Under the lock. Tells each agent of this pause to carry on, unless another limit still holds it.
@@ -429,6 +492,9 @@ fn carry_on(
             other.notes.extend(x.notes); // its own limit, or the team's, still holds it: its messages wait there
             continue;
         }
+        if x.idle == Some(true) && x.notes.is_empty() {
+            continue; // a message would start a turn, and spend tokens, for no work
+        }
         let mut text = if by == "auto" { NEW_DAY } else { RESUME }.to_string();
         if !x.notes.is_empty() {
             text += "\n\nMessages that arrived while you were paused:\n";
@@ -439,8 +505,9 @@ fn carry_on(
                 .collect::<Vec<_>>()
                 .join("\n");
         }
-        let from = crate::quiet::Sender { name: "Assieme", caller: None };
-        if let Err(e) = crate::quiet::send_or_hold(rt, &x.address, &text, &from) {
+        let from = crate::quiet::Sender { name: crate::quiet::JOINED, caller: None };
+        let cards: Vec<String> = x.notes.iter().flat_map(|n| n.cards.clone()).collect();
+        if let Err(e) = crate::quiet::send_task(rt, &x.address, &text, &from, team, &cards) {
             // the message did not arrive: it stays paused, with its notes, under the same scope
             failed.push(format!(
                 "{role} didn't get the message, so it stays paused: {}",
@@ -450,13 +517,15 @@ fn carry_on(
         }
     }
     if !kept.is_empty() {
-        b.paused.insert(scope.into(), Pause { at: entry.at, roles: kept });
+        b.paused.insert(scope.into(), Pause { at: entry.at, roles: kept, kept: false });
     }
     let _ = save(team, b);
     let who = who(team, scope);
     let detail = failed.join("; ");
+    // as its key says: `add` also covers what was used past the limit
+    let more = step(b.limits.get(scope).copied().unwrap_or(add)).min(add);
     let reason =
-        why.to_string() + &if add > 0 { format!(" Added {} tokens for today.", words(add)) } else { String::new() };
+        why.to_string() + &if add > 0 { format!(" Added {} tokens for today.", words(more)) } else { String::new() };
     live::record(Record {
         action: "budget_resume",
         agent: who,
@@ -471,6 +540,18 @@ fn carry_on(
         ..Default::default()
     });
     json!({"ok": failed.is_empty(), "detail": detail})
+}
+
+/// The person's "Keep it paused until midnight" (or "Keep paused", for the team).
+pub fn keep(team: &str, scope: &str) -> Value {
+    let _one = lock(&LOCK);
+    let mut b = get(team);
+    let Some(p) = b.paused.get_mut(scope) else { return json!({"ok": false, "detail": GONE}) };
+    p.kept = true;
+    match save(team, &b) {
+        Ok(()) => json!({"ok": true, "detail": ""}),
+        Err(e) => json!({"ok": false, "detail": format!("This could not be saved: {e}")}),
+    }
 }
 
 pub fn resume(

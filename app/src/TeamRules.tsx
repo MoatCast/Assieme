@@ -12,11 +12,11 @@ export const rulesOn = (practices: Practices, value: Choice) =>
 export const changeable = (practices: Practices) => practices.groups.reduce((n, g) => n + g.rules.length, 0);
 
 /** Team rules (Paper 5f), opened from Team and start: the rules that can change, in groups, one group open at a
- *  time, and the rules that are always on. Changes apply to this team; Cancel (or Escape) puts back what was there, Done keeps
- *  them. */
+ *  time, and the rules that are always on. Changes apply to this team; Done and Back to team keep them, Discard
+ *  rule changes (or Escape) puts back what was there. */
 export default function TeamRules({ practices, value, onChange, onDone }: {
   practices: Practices; value: Choice; onChange: (v: Choice) => void;
-  /** `kept` false: Cancel, after the switches went back to what they were. */
+  /** `kept` false: Discard rule changes, after the switches went back to what they were. */
   onDone: (kept: boolean) => void;
 }) {
   const [open, setOpen] = useState<string | null>(practices.groups[0]?.id ?? null);
@@ -24,7 +24,8 @@ export default function TeamRules({ practices, value, onChange, onDone }: {
   const set = (key: string, on: boolean) => onChange({ ...value, [key]: on });
   const total = changeable(practices);
   return (
-    <SetupPage className="rules-page" onCancel={() => { onChange(was); onDone(false); }}
+    <SetupPage className="rules-page" backLabel="‹ Back to team" onBack={() => onDone(true)}
+      cancelLabel="Discard rule changes" onCancel={() => { onChange(was); onDone(false); }}
       footer={<><span /><Key kind="primary" onClick={() => onDone(true)}>Done</Key></>}>
       <div className="setup-body">
         <div className="setup-head wide">
@@ -39,7 +40,7 @@ export default function TeamRules({ practices, value, onChange, onDone }: {
                   <span className="rules-text">
                     {open === g.id ? <b>{g.title}</b> : (
                       <button type="button" className="rules-open" aria-expanded={false} onClick={() => setOpen(g.id)}>
-                        <b>{g.title}</b>{"  "}<span className="rules-count">{`${ruleCount(g.rules.length)} ›`}</span>
+                        <b>{g.title}</b>{"  "}<span className="rules-count">{`Show ${ruleCount(g.rules.length)}`}</span>
                       </button>
                     )}
                     <span>{open === g.id ? g.detail : g.summary}</span>

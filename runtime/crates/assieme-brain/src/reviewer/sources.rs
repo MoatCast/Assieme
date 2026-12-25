@@ -80,24 +80,31 @@ fn pair_path() -> PathBuf {
     crate::quiet::state_dir().join(PAIR_FILE)
 }
 
-/// Check the address rules, resolve and pin, check `/v1/models` with the key, then save `reviewer-pair.json` (0600).
-pub fn pair(address: &str, key: &str) -> Result<Vec<String>, NetError> {
+/// Check the address rules, resolve and pin, and list `/v1/models` with the key. `keep` also saves
+/// `reviewer-pair.json` (0600), which every later check uses: only once the person chose a model there.
+pub fn pair(address: &str, key: &str, keep: bool) -> Result<(Endpoint, Vec<String>), NetError> {
     let file = pair_path();
     // agents are denied the key only at the default place (`permissions::SECRET_PATHS`): XDG_STATE_HOME moves it
     if file != PathBuf::from(crate::rules::home()).join(".local/state/assieme").join(PAIR_FILE) {
         return Err(NetError::NotAllowed("pairing needs the default state folder; unset XDG_STATE_HOME"));
     }
-    pair_at(&file, address, key)
+    pair_at(&file, address, key, keep)
 }
 
-fn pair_at(file: &Path, address: &str, key: &str) -> Result<Vec<String>, NetError> {
+fn pair_at(file: &Path, address: &str, key: &str, keep: bool) -> Result<(Endpoint, Vec<String>), NetError> {
     let address = address.trim().trim_end_matches('/');
     let base = if address.contains("://") { address.to_string() } else { format!("http://{address}") };
     let key = Some(key.trim().to_string()).filter(|k| !k.is_empty());
+    // an HTTP header can't hold it, and the call would fail as if the computer were away
+    if key.as_deref().is_some_and(|k| !k.bytes().all(|b| b.is_ascii_graphic())) {
+        return Err(NetError::NotAllowed("the key can hold only letters, digits and symbols, without spaces"));
+    }
     let e = pinned(Endpoint { base, pin: None, key })?;
     let served = net::models(&e, NETWORK_MS)?;
-    save(file, &e).map_err(|_| NetError::Bad(SAVE_FAILED.into()))?;
-    Ok(served)
+    if keep {
+        save(file, &e).map_err(|_| NetError::Bad(SAVE_FAILED.into()))?;
+    }
+    Ok((e, served))
 }
 
 const SAVE_FAILED: &str = "the pairing could not be saved";
@@ -171,10 +178,16 @@ fn answers(source: &Source) -> bool {
 pub fn handlers(this: Arc<Reviewer>) -> Handlers {
     let sources: Handler = Box::new(|_, _| Ok(json!({"sources": discover()})));
     let pair: Handler = Box::new(|p, _| {
-        let served = self::pair(p["address"].as_str().unwrap_or(""), p["key"].as_str().unwrap_or(""));
-        let models = served.map_err(|e| BrainError::new(words(e)))?;
+        let text = |k: &str| p[k].as_str().unwrap_or("");
+        // Without a model it only looks: a computer paired before stays in use until the person chooses this one.
+        let model = p["model"].as_str();
+        let (e, models) =
+            self::pair(text("address"), text("key"), model.is_some()).map_err(|e| BrainError::new(words(e)))?;
+        if let Some(model) = model {
+            crate::settings::set_value("reviewer.source", &json!({"kind": "paired", "model": model}), None)?;
+        }
         // allowed, but the person is told: plain HTTP on a home network is readable by its other devices
-        let warning = paired().filter(|e| net::readable_on_network(&e.base)).map(|_| UNENCRYPTED);
+        let warning = net::readable_on_network(&e.base).then_some(UNENCRYPTED);
         Ok(json!({"models": models, "warning": warning}))
     });
     let choose: Handler = Box::new(|p, _| {
@@ -228,9 +241,11 @@ mod tests {
     fn pairing_keeps_the_key_private_and_pinned() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("state/reviewer-pair.json");
-        let (port, _) = serve(vec![models_reply(&["gemma", "qwen3"])]);
-        let served = pair_at(&file, &format!("localhost:{port}"), "secret-key").unwrap();
-        assert_eq!(served, vec!["gemma", "qwen3"]);
+        let (port, _) = serve(vec![models_reply(&["gemma", "qwen3"]), models_reply(&["gemma", "qwen3"])]);
+        let address = format!("localhost:{port}");
+        assert_eq!(pair_at(&file, &address, "secret-key", false).unwrap().1, vec!["gemma", "qwen3"]);
+        assert!(!file.exists(), "looking saves nothing");
+        pair_at(&file, &address, "secret-key", true).unwrap();
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         let e = paired_at(&file).unwrap();
         assert_eq!(e.base, format!("http://localhost:{port}"));
@@ -243,7 +258,7 @@ mod tests {
     fn pairing_over_https_is_refused_for_now() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("reviewer-pair.json");
-        assert!(matches!(pair_at(&file, "https://studio.example:8443", "k"), Err(NetError::NotAllowed(_))));
+        assert!(matches!(pair_at(&file, "https://studio.example:8443", "k", true), Err(NetError::NotAllowed(_))));
         assert!(!file.exists());
         // A file with no pin is not a pairing.
         std::fs::write(&file, r#"{"base": "http://192.168.1.20:1234", "pin": null, "key": "k"}"#).unwrap();
@@ -264,9 +279,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("reviewer-pair.json");
         for address in ["http://8.8.8.8:1234", "8.8.8.8:1234", "example.com:1234"] {
-            assert!(matches!(pair_at(&file, address, "k"), Err(NetError::NotAllowed(_))), "{address}");
+            assert!(matches!(pair_at(&file, address, "k", true), Err(NetError::NotAllowed(_))), "{address}");
         }
-        assert!(matches!(pair_at(&file, "192.168.1.20:1234", ""), Err(NetError::NotAllowed(_))), "no key");
+        assert!(matches!(pair_at(&file, "192.168.1.20:1234", "", true), Err(NetError::NotAllowed(_))), "no key");
+        assert!(matches!(pair_at(&file, "192.168.1.20:1234", "two words", true), Err(NetError::NotAllowed(_))));
         assert!(!file.exists());
         assert_eq!(paired_at(&file), None);
     }

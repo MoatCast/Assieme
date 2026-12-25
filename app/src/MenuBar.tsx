@@ -9,7 +9,7 @@ import { HeldLine } from "./MessageWaiting";
 import Musician from "./Musician";
 import StopTeamSheet, { assiemeTeams, StopAllSheet } from "./StopTeamSheet";
 import { useUpdateState, updateCheck, updateRestart, whatsNewInMain } from "./updates";
-import { Key, MenuDivider, MenuItem, MenuNote, Sheet, StatusMark, TextAction } from "./ui";
+import { Key, MenuDivider, MenuItem, MenuNote, Sheet, StatusMark, TextAction, withCode } from "./ui";
 import "./tokens.css";
 import "./MenuBar.css";
 import { clock, errorText, tokens } from "./format";
@@ -20,7 +20,7 @@ const Code = ({ children }: { children: ReactNode }) => <span className="mb-code
 
 function Face({ team, role, state }: { team: string; role: string; state: string }) {
   const seat = useBand(team)[role] ?? guessSeat(role);
-  return <span className="mb-face"><Musician instrument={seat.musician} state={state} role={role} scale={1} noDot /></span>;
+  return <span className="mb-face"><Musician instrument={seat.musician} state={state} role={role} noDot /></span>;
 }
 
 const clockAgo = (secondsAgo: number | null) => (secondsAgo === null ? "" : clock(new Date(Date.now() - secondsAgo * 1000)));
@@ -35,6 +35,7 @@ function Item({ team, item, press }: { team: string; item: MenuItemData; press: 
         <Face team={team} role={item.role} state={item.state} />
         <div className="mb-card-body">
           <div className="mb-label"><StatusMark state="needs" /><span><Code>{item.role}</Code> paused{item.since_s !== null && ` at ${clockAgo(item.since_s)}`}</span></div>
+          {item.text && <div>{withCode(item.text)}</div>}
           <div>{buttons.map((b) => <TextAction key={b.id} size="sm" onClick={() => press(team, item, b)}>{b.label}{b.id === "hint" && " ›"}</TextAction>)}</div>
         </div>
       </div>
@@ -47,6 +48,7 @@ function Item({ team, item, press }: { team: string; item: MenuItemData; press: 
         {item.state === "asking"
           ? <><div className="mb-label"><StatusMark state="needs" /><span><Code>{item.role}</Code> asks</span></div><div>“{item.text}”</div></>
           : <div className="mb-label"><StatusMark state="needs" /><span><Code>{item.role}</Code> {item.says}</span></div>}
+        {item.failed && <div className="mb-note" role="alert">{item.failed}</div>}
         <div className="mb-buttons">
           {buttons.map((b) => <Key key={b.id} size="sm" kind="secondary" onClick={() => press(team, item, b)}>{b.label}</Key>)}
         </div>
@@ -61,7 +63,7 @@ function Team({ team, press }: { team: MenuTeam; press: Press }) {
     <>
       <div className="mb-head">
         <Code>{team.name}</Code>
-        <span className="mb-mute mb-grow">{team.where}</span>
+        <span className="mb-mute mb-grow">{team.where !== "This Mac" && team.where}</span>
         <span className="mb-need">{team.need} need{team.need === 1 ? "s" : ""} you</span>
       </div>
       {team.items.map((i) => <Item key={i.role} team={team.name} item={i} press={press} />)}
@@ -71,7 +73,7 @@ function Team({ team, press }: { team: MenuTeam; press: Press }) {
 
 /** A team nobody waits on: a row with its name in code and what it is doing; `where` under it for another machine. */
 function QuietTeam({ team, agents }: { team: MenuTeam; agents: number | undefined }) {
-  const hint = team.review ? `${team.review} to review` : agents !== undefined ? `${agents} agent${agents === 1 ? "" : "s"} working` : "all quiet";
+  const hint = team.review ? `${team.review} change${team.review === 1 ? "" : "s"} to review` : agents !== undefined ? `${agents} agent${agents === 1 ? "" : "s"} working` : "all quiet";
   const away = team.where !== "This Mac";
   return <MenuItem mono hint={hint} detail={away ? `On ${team.where}` : undefined} onSelect={() => void windowOpen({ team: team.name })}>{team.name}</MenuItem>;
 }
@@ -116,6 +118,8 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const [quitting, setQuitting] = useState<string[] | null>(null);
   const [starting, setStarting] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [quitError, setQuitError] = useState(""); // why "Stop agents and quit" failed, on its sheet
+  const [unsure, setUnsure] = useState(""); // why it can't tell whether agents run, or the service didn't stop: Quit anyway is offered beside it
   const [sent, setSent] = useState<HeldAnswer | null>(null); // the answer just sent from the panel, until Undo or the panel hides
   const [asked, setAsked] = useState(false); // Check for updates… was pressed: its answer stays until the panel closes
   const update = useUpdateState();
@@ -135,7 +139,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   useEffect(() => {
     document.documentElement.classList.add("menu-window");
     refresh();
-    const stop = onMenuOpened(() => { opened.current = false; setNote(""); setHeld(false); setSent(null); setAsked(false); setQuitting(null); setEnding(null); setEndingAll(null); refresh(); }); // a sheet left up when the panel hid
+    const stop = onMenuOpened(() => { opened.current = false; setNote(""); setUnsure(""); setHeld(false); setSent(null); setAsked(false); setQuitting(null); setEnding(null); setEndingAll(null); refresh(); }); // a sheet left up when the panel hid
     const pushed = onMenuState((got) => { if (got) { setM(got); setOff(false); } });
     const t = setInterval(() => { if (document.hasFocus()) refresh(); }, pollMs);
     return () => { clearInterval(t); void stop.then((f) => f()); void pushed.then((f) => f()); };
@@ -190,15 +194,28 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
 
   /** Quit Assieme…: asks first while agents run on this Mac, because quitting then stops them. */
   const quit = async () => {
+    setNote("");
+    setUnsure("");
+    setQuitError("");
+    let agents: string[];
     try {
-      const agents = await quitCheck();
+      agents = await quitCheck();
       if (!agents.length) return await quitApp(true); // nothing to keep running: the service stops too
+    } catch (e) { // its answer is on the panel: an open sheet would hide it
+      setQuitting(null);
+      setEnding(null);
+      setEndingAll(null);
+      return setUnsure(errorText(e));
+    }
+    try {
       await quitSheet(true);
       setQuitting(agents);
     } catch (e) {
       setNote(errorText(e));
     }
   };
+  /** Only the app closes: the service and any agents are left as they are. */
+  const quitAnyway = () => void quitApp(false).catch((e) => setNote(errorText(e)));
   // A quit from the Dock or the app switcher arrives here, so it asks first too.
   const quitRef = useRef(quit);
   quitRef.current = quit;
@@ -210,7 +227,8 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const stopAndQuit = async () => {
     if (stopping) return;
     setStopping(true);
-    try { await quitApp(true); } catch (e) { setStopping(false); keepRunning(); setNote(errorText(e)); }
+    setQuitError("");
+    try { await quitApp(true); } catch (e) { setStopping(false); setQuitError(errorText(e)); }
   };
   /** Stop team…: the window's question, from the service's own list. */
   const askStop = async (team: string) => {
@@ -300,6 +318,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
         <Sheet title="Stop agents and quit?" onClose={keepRunning}
           actions={<><Key disabled={stopping} onClick={() => void stopAndQuit()}>Stop agents and quit</Key><Key kind="primary" disabled={stopping} onClick={keepRunning}>Don’t quit</Key></>}>
           <div className="mb-quit"><QuitText agents={quitting} teams={m?.teams ?? []} /></div>
+          {quitError && <p className="error" role="alert">{quitError}</p>}
         </Sheet>
       </div>
     );
@@ -328,13 +347,13 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
           <MenuDivider />
         </>
       )}
-      {sent && (
+      {sent && !m?.teams.some((t) => t.items.some((i) => i.role === sent.role && i.failed)) && (
         <>
           <div className="mb-sent">
             <StatusMark state="done" />
             <div className="mb-grow">
-              <div>Sent to {sent.role}: “{sent.text}”</div>
-              <div className="mb-mute">Undo until {sent.role} reads it</div>
+              <div>Sent to <Code>{sent.role}</Code>: “{sent.text}”</div>
+              <div className="mb-mute">Undo until <Code>{sent.role}</Code> reads it</div>
             </div>
             <TextAction size="sm" onClick={() => void undoSent()}>Undo</TextAction>
           </div>
@@ -348,12 +367,13 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
           <Key size="sm" disabled={starting} onClick={() => void startService()}>Start the service</Key>
         </div>
       )}
+      {off && <MenuNote>Your agents keep running, but no fixes or notifications reach you until it starts.</MenuNote>}
       {needy.map((t) => <Team key={t.name} team={t} press={press} />)}
       {checking.map((r) => (
         <div className="mb-checking" key={r.id ?? r.agent}>
           {r.team && <Face team={r.team} role={r.agent!} state="checking" />}
           <Code>{r.agent}</Code>
-          <span className="mb-assieme"><StatusMark state="checking" /> Assieme is checking</span>
+          <span className="mb-assieme"><StatusMark state="checking" /> Assieme is helping it</span>
         </div>
       ))}
       {topGroup && teamsGroup && <MenuDivider />}
@@ -361,10 +381,17 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       {(quiet.length > 0 || elsewhere.length > 0) && (
         <div className="mb-menu" role="menu" aria-label="Teams">
           {quiet.map((t) => <QuietTeam key={t.name} team={t} agents={agentsOf(t.name)} />)}
-          {elsewhere.map((t) => <MenuItem key={t.name} mono hint={`${t.agents} agent${t.agents === 1 ? "" : "s"} working`} detail={`On ${t.label}`}>{t.name}</MenuItem>)}
+          {elsewhere.map((t) => <MenuItem key={t.name} mono hint={`${t.agents} agent${t.agents === 1 ? "" : "s"} working`} detail={`On ${t.label}`}
+            onSelect={() => void windowOpen({ team: t.name })}>{t.name}</MenuItem>)}
         </div>
       )}
       {note && <div className="mb-row mb-note" role="alert">{note}</div>}
+      {unsure && (
+        <div className="mb-row">
+          <span className="mb-grow mb-note" role="alert">{unsure} If you quit anyway, any running agents keep running.</span>
+          <Key size="sm" onClick={quitAnyway}>Quit anyway</Key>
+        </div>
+      )}
       {held && <div className="mb-row"><HeldLine /></div>}
       {(topGroup || teamsGroup) && <MenuDivider />}
       {!off && muted && (
@@ -390,6 +417,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
           <MenuDivider />
           {update?.state === "checking"
             ? <MenuItem disabled>Checking for updates…</MenuItem>
+            : update?.state === "downloading" ? <MenuItem disabled>Downloading {update.version}…</MenuItem>
             : <MenuItem hint={asked && update?.state === "latest" ? `${update.current} is the latest` : asked && update?.state === "failed" ? "Couldn’t reach GitHub" : undefined}
               onSelect={checkUpdates}>Check for updates…</MenuItem>}
         </>

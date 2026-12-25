@@ -66,6 +66,9 @@ pub struct Role {
     #[serde(default = "yes")]
     pub tools_new: bool,
     pub tools_known: Vec<String>,
+    /// Private files of the project the person ticked at setup: copied into every agent's copy, never into git. The
+    /// same on each role of a team, which is what keeps them when the team is saved again.
+    pub private_files: Vec<String>,
     pub musician: Option<String>,
     /// Never saved: this start picks up the agent's last conversation (Restart with these).
     #[serde(skip)]
@@ -96,6 +99,13 @@ pub struct Team {
     pub practices: Map<String, Value>,
     pub roles: Vec<Role>,
     pub scripts: BTreeMap<String, String>,
+}
+
+impl Team {
+    /// The private files its agents' copies get.
+    pub fn private_files(&self) -> Vec<String> {
+        self.roles.iter().flat_map(|r| &r.private_files).cloned().collect::<BTreeSet<_>>().into_iter().collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -195,6 +205,11 @@ fn on(chosen: &Map<String, Value>, id: &str) -> bool {
 pub fn rules_on(chosen: &Map<String, Value>) -> Vec<Value> {
     let groups = arr(&DEFAULT_PRACTICES, "groups").filter(|g| on(chosen, id_of(g)));
     groups.flat_map(|g| arr(g, "rules")).filter(|r| on(chosen, id_of(r))).cloned().collect()
+}
+
+/// How many rules a team follows: those on, and the basics that are always on. The number New team shows.
+pub fn rule_total(chosen: &Map<String, Value>) -> usize {
+    rules_on(chosen).len() + arr(&DEFAULT_PRACTICES, "basics").count()
 }
 
 pub fn rule_on(chosen: &Map<String, Value>, rule_id: &str) -> bool {

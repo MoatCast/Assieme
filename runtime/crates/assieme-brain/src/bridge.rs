@@ -1,12 +1,12 @@
 //! The team tools' way in for agents in containers. A container on a Mac can't open the brain's Unix socket, so the
-//! brain also listens on 127.0.0.1 for the eight calls an agent's tools make. Each container agent gets its own ticket,
+//! brain also listens on 127.0.0.1 for the eleven calls an agent's tools make. Each container agent gets its own ticket,
 //! which stands for its terminal: the call is made as that agent, whatever address it sends.
 use crate::prelude::*;
 use crate::util::lock;
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
 
-pub const METHODS: [&str; 8] = [
+pub const METHODS: [&str; 11] = [
     "mcp.teammates",
     "mcp.message",
     "mcp.report",
@@ -15,6 +15,9 @@ pub const METHODS: [&str; 8] = [
     "mcp.tasks",
     "mcp.task_add",
     "mcp.task_set",
+    "mcp.finding_report",
+    "mcp.findings",
+    "mcp.finding_check",
 ];
 static LOCK: Mutex<()> = Mutex::new(());
 
@@ -84,12 +87,17 @@ fn handle(line: &[u8], methods: &Methods) -> Value {
         _ => Map::new(),
     };
     params.insert("address".into(), json!(address));
+    params.remove("machine"); // an agent's calls act on this machine
     methods.reply(json!({"id": request.get("id"), "method": method, "params": params}).to_string().as_bytes())
 }
 
-/// Listen on a free port in the background and write it down for `launch`. Returns the port.
+/// Listen in the background and write the port down for `launch`. Returns the port: the last one while no other program
+/// answers there, as running containers keep the one they were started with, else a free one.
 pub fn start(handlers: Arc<Methods>, host: &str) -> u16 {
-    let listener = std::net::TcpListener::bind((host, 0)).expect("a free port on the loopback address");
+    let last = port().filter(|p| std::net::TcpStream::connect((host, *p)).is_err());
+    let listener = last
+        .and_then(|p| std::net::TcpListener::bind((host, p)).ok())
+        .unwrap_or_else(|| std::net::TcpListener::bind((host, 0)).expect("a free port on the loopback address"));
     let port = listener.local_addr().map_or(0, |a| a.port());
     let _ = std::fs::create_dir_all(crate::quiet::state_dir());
     let _ = std::fs::write(crate::quiet::state_dir().join("bridge.port"), port.to_string());

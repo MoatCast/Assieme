@@ -25,7 +25,8 @@ const BRAIN: &str = "brain";
 const BRAIN_NAME: &str = "assieme-brain";
 const ASSIEME: &str = "\"$HOME/.local/bin/assieme\""; // the launcher `install_launcher` writes
 const CALL_S: f64 = 18.0; // under the app's own 20 s, so its error is ours, not a timeout
-const KEPT: [&str; 5] = ["team.map", "team.view", "agent.detail", "board.get", "brief.get"]; // shown from their last answer while away
+// shown from their last answer while away
+const KEPT: [&str; 6] = ["team.map", "team.view", "agent.detail", "board.get", "brief.get", "findings.list"];
 const LIST_S: f64 = 8.0; // a remote that lists slower than this is shown from its last answer
 const BRAIN_WAIT: Duration = Duration::from_secs(30);
 const REVIVE: Duration = Duration::from_secs(120); // after a brain there wouldn't start, wait this long before the next try
@@ -42,9 +43,14 @@ const HOST_HELP: &str = "Type a host from your SSH config, or user@address.";
 /// Under the app's own 20 s, except what is slow by nature.
 fn call_seconds(method: &str) -> f64 {
     match method {
-        "team.start" | "team.add_agent" => 115.0,
-        "team.suggest" => 175.0,
-        "review.get" | "review.merge" | "review.undo" | "review.discard" => 55.0,
+        "team.start" | "team.add_agent" | "team.bring_back" | "team.switch_back" | "agent.start_fresh"
+        | "review.remove" => 115.0,
+        "team.suggest" | "agent.bring_in" | "team.bring_in" => 175.0,
+        "review.get" | "review.undo" | "review.discard" | "review.commit_unsaved" | "activity.undo" => 55.0,
+        // the person's own hooks may take 15 minutes for the commit of their edits and again for the merge, after another
+        // agent's merge that takes as long
+        "review.merge" => 5500.0,
+        "review.merge_stop" => 25.0,
         "review.pull_request" => 255.0,
         "review.ask" | "review.note" => 85.0,
         _ => CALL_S,
@@ -68,6 +74,22 @@ fn run(program: &str, args: &[&str], seconds: u64) -> Option<std::process::Outpu
     let mut cmd = std::process::Command::new(program);
     cmd.args(args);
     crate::setup::run(cmd, None, Duration::from_secs(seconds)).ok().flatten()
+}
+
+/// A shell line on a machine the core may not know yet, whatever the login shell there. `line` has no single quote.
+fn ssh_line(target: &str, line: &str) -> Option<std::process::Output> {
+    run("ssh", &["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", target, &format!("sh -c '{line}'")], 30)
+}
+
+/// The machine answered that it has no Assieme, not even a broken link to one. No clear answer is a no.
+fn no_assieme_there(target: &str) -> bool {
+    let look = concat!(
+        r#"d="$HOME/.local/bin"; command -v assieme-core >/dev/null && exit; "#,
+        r#"for f in "$d/assieme-core" "$d/assieme"; do [ -e "$f" ] || [ -L "$f" ] && exit; done; echo no-assieme"#
+    );
+    ssh_line(target, look).is_some_and(|o| {
+        o.status.success() && String::from_utf8_lossy(&o.stdout).lines().any(|l| l.trim() == "no-assieme")
+    })
 }
 
 /// `ssh-keyscan` lines' fingerprints: (type, fingerprint) from `ssh-keygen -lf -` lines such as
@@ -127,6 +149,19 @@ fn known_already(host: &str, port: &str, file: &Path) -> bool {
     run("ssh-keygen", &["-F", &name, "-f", &file], 5).is_some_and(|o| o.status.success() && !o.stdout.is_empty())
 }
 
+/// Adds `keys`, whole lines, to the end of `file` (a known_hosts).
+fn add_keys(file: &Path, keys: &str) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom, Write};
+    let mut f = std::fs::OpenOptions::new().create(true).read(true).append(true).open(file)?;
+    let mut last = *b"\n";
+    if f.metadata()?.len() > 0 {
+        f.seek(SeekFrom::End(-1))?;
+        f.read_exact(&mut last)?;
+    }
+    let gap = if &last == b"\n" { "" } else { "\n" }; // else the first key would join the line before it
+    f.write_all(format!("{gap}{keys}").as_bytes())
+}
+
 /// "Trust and connect": saves the machine's keys in ~/.ssh/known_hosts, only while it still offers `fingerprint`, and
 /// never beside a key ssh has for it already: a second key would let ssh accept a machine whose key changed.
 fn trust_host(target: &str, fingerprint: &str) -> Result<Value, RemoteError> {
@@ -149,9 +184,7 @@ fn trust_host(target: &str, fingerprint: &str) -> Result<Value, RemoteError> {
     }
     let keep: String =
         lines.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(|l| format!("{l}\n")).collect();
-    let saved = std::fs::create_dir_all(&dir)
-        .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).open(&file))
-        .and_then(|mut f| std::io::Write::write_all(&mut f, keep.as_bytes()));
+    let saved = std::fs::create_dir_all(&dir).and_then(|_| add_keys(&file, &keep));
     saved.map_err(|e| err(format!("Couldn't save the key in ~/.ssh/known_hosts: {e}")))?;
     Ok(json!({"ok": true}))
 }
@@ -164,6 +197,8 @@ fn quote(s: &str) -> String {
 pub struct RemoteError {
     pub message: String,
     pub detail: String,
+    /// The service there answered with this error: the machine is not away.
+    answered: bool,
 }
 
 impl From<RemoteError> for BrainError {
@@ -173,7 +208,7 @@ impl From<RemoteError> for BrainError {
 }
 
 fn err(message: impl Into<String>) -> RemoteError {
-    RemoteError { message: message.into(), detail: String::new() }
+    RemoteError { message: message.into(), detail: String::new(), answered: false }
 }
 
 // --- hosts the person already has ---
@@ -286,27 +321,45 @@ fn prefix(v: &Value, m: &str) -> Value {
     }
 }
 
-fn strip(v: &Value, m: &str) -> Value {
-    match v {
-        Value::String(s) => json!(s.strip_prefix(&format!("{m}/")).unwrap_or(s)),
-        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), strip(x, m))).collect()),
-        Value::Array(a) => Value::Array(a.iter().map(|x| strip(x, m)).collect()),
-        _ => v.clone(),
+/// The parameters of `method` that can name a machine (`gpu-box/t7`): an address, and the id an Undo or a removal sends
+/// back. Any other is text or a path, which may only begin like one.
+fn addresses(method: &str) -> &'static [&'static str] {
+    if method.ends_with(".undo") || method == "review.remove" {
+        &["address", "terminal", "id"]
+    } else {
+        &["address", "terminal"]
     }
+}
+
+/// The parameters as `m` knows them: its addresses and ids without its name.
+fn strip(method: &str, params: &Value, m: &str) -> Value {
+    let mut out = params.clone();
+    for key in addresses(method) {
+        if let Some(there) = params[key].as_str().and_then(|s| s.strip_prefix(m)?.strip_prefix('/')) {
+            out[key] = json!(there);
+        }
+    }
+    out
 }
 
 /// What Test connection says when the machine can't be added. `result` is what the app shows.
 fn failure(target: &str, e: &RuntimeError) -> Value {
+    // core puts what ssh said after the first ": "
+    let why = e.message.split_once(": ").map(|x| x.1);
     let result = match e.kind.as_str() {
         "asm_missing" | "incompatible" | "needs_update" => "not_set_up",
         "needs_login" => "needs_login",
         _ if e.message.contains("IDENTIFICATION HAS CHANGED") => "host_key_changed",
         _ if e.message.contains("Host key verification failed") => "new_host_key",
         _ => {
-            return json!({"result": "unreachable", "target": target, "why": e.message.split_once(": ").map_or(&*e.message, |x| x.1)});
+            return json!({"result": "unreachable", "target": target, "why": why.unwrap_or(&e.message)});
         }
     };
-    json!({"result": result, "target": target})
+    let mut out = json!({"result": result, "target": target});
+    if let (Some(why), "needs_login") = (why, result) {
+        out["why"] = json!(why);
+    }
+    out
 }
 
 fn merged(a: &Value, b: Value) -> Value {
@@ -330,6 +383,7 @@ struct Inner {
     starts: BTreeSet<String>,
     rows: BTreeMap<String, Vec<Value>>, // machine -> its team rows
     set_up: BTreeSet<String>,
+    settings_sent: BTreeMap<String, Value>, // machine -> the settings its brain has from here
 }
 
 /// Other machines: their brains, their teams, and calls routed to them.
@@ -339,6 +393,19 @@ pub struct Remotes {
     store: PathBuf,
     inner: Arc<Mutex<Inner>>,
     tunnels: Arc<Mutex<BTreeMap<PreviewKey, Tunnel>>>,
+}
+
+/// The settings that also act on a team on another machine, where that machine's own brain runs it: the fixes, what they
+/// act on, and a new team's daily limit.
+fn team_settings(st: &Value) -> Value {
+    let mut out = Map::new();
+    for top in ["fixes", "thresholds"] {
+        for (sub, value) in st[top].as_object().into_iter().flatten() {
+            out.insert(format!("{top}.{sub}"), value.clone());
+        }
+    }
+    out.insert("defaults.daily_limit".into(), st["defaults"]["daily_limit"].clone());
+    Value::Object(out)
 }
 
 /// Machine, team and agent.
@@ -575,7 +642,7 @@ impl Remotes {
         timeout_s: Option<f64>,
     ) -> Result<Value, RemoteError> {
         let timeout = timeout_s.filter(|t| *t != 0.0).unwrap_or_else(|| call_seconds(method));
-        let params = strip(params.unwrap_or(&json!({})), machine).to_string();
+        let params = strip(method, params.unwrap_or(&json!({})), machine).to_string();
         let line = format!("exec {ASSIEME} call {}", quote(method));
         let (_, out, stderr) = self.exec(machine, &line, timeout, params.as_bytes())?;
         let Ok(reply) = out.trim().lines().next_back().map_or(Err(String::new()), crate::util::parse_json) else {
@@ -586,18 +653,28 @@ impl Remotes {
             )));
         };
         if let Some(e) = reply.get("error") {
-            return Err(err(e["message"].as_str().filter(|m| !m.is_empty()).unwrap_or("failed")));
+            let message = e["message"].as_str().filter(|m| !m.is_empty()).unwrap_or("failed");
+            // `call_main` there writes an error without a code when its service doesn't run
+            return Err(RemoteError { answered: e["code"].is_i64(), ..err(message) });
         }
         Ok(prefix(&reply["result"], machine))
     }
 
-    /// (machine, answer, reachable) from every machine with a team, side by side; one that can't answer gives its last.
+    /// (machine, answer, reachable) from every machine with a team, side by side. One that is away gives its last; one
+    /// that answers with an error gives none.
     fn ask_every_machine(&self, method: &str, params: Option<&Value>) -> Vec<(String, Value, bool)> {
         let names: Vec<String> = self.remote_rows().into_iter().filter(|r| !r.1.is_empty()).map(|r| r.0).collect();
         let one = |m: &String| match self.call(m, method, params, Some(LIST_S)) {
             Ok(got) => {
                 self.state().last.insert(format!("{m}|{method}"), got.clone());
                 Some((m.clone(), got, true))
+            }
+            Err(e) if e.answered => {
+                // only the first in a row: the lists are read every few seconds
+                if self.state().last.remove(&format!("{m}|{method}")).is_some() {
+                    eprintln!("brain: {method} on {m}: {}", e.message);
+                }
+                None
             }
             Err(_) => self.state().last.get(&format!("{m}|{method}")).map(|got| (m.clone(), got.clone(), false)),
         };
@@ -610,7 +687,7 @@ impl Remotes {
     // --- routing the app's calls ---
 
     /// The machine a call is for, or None for this Mac. `machine` says so; a team or an address shows it.
-    fn machine_for(&self, params: &mut Map<String, Value>) -> Option<String> {
+    fn machine_for(&self, method: &str, params: &mut Map<String, Value>) -> Option<String> {
         if let Some(m) = params.remove("machine").as_ref().and_then(Value::as_str).filter(|m| !m.is_empty()) {
             return Some(m.into());
         }
@@ -625,8 +702,8 @@ impl Remotes {
             return Some(w.clone());
         }
         let known: BTreeSet<&str> = known.iter().filter_map(|m| m["name"].as_str()).collect();
-        let heads = params.values().filter_map(Value::as_str).filter(|v| v.contains('/') && !v.starts_with('/'));
-        heads.filter_map(|v| v.split('/').next()).find(|h| known.contains(h)).map(String::from)
+        let sent = addresses(method).iter().filter_map(|k| params.get(*k)?.as_str()?.split_once('/'));
+        sent.map(|(head, _)| head).find(|h| known.contains(h)).map(String::from)
     }
 
     /// A team of that name runs on this Mac: it wins over one elsewhere.
@@ -634,32 +711,37 @@ impl Remotes {
         crate::team::status(&self.rt, Some(name)).is_ok_and(|rows| rows.iter().any(|r| r["team"] == name))
     }
 
-    /// One name across every machine: a team is found by its name.
-    fn team_name(&self, params: &Map<String, Value>) -> String {
+    /// One name across every machine: a team is found by its name. `here`: it starts on this Mac.
+    fn team_name(&self, params: &Map<String, Value>, here: bool) -> String {
         let live = crate::team::status(&self.rt, None).unwrap_or_default();
+        let project = params.get("project").and_then(Value::as_str).filter(|p| !p.is_empty()).unwrap_or("team");
         let mut taken: BTreeSet<String> = self.teams().into_keys().collect();
         taken.extend(live.iter().filter(|r| r["state"] == "live").filter_map(|r| r["team"].as_str().map(String::from)));
-        crate::newteam::team_name(
-            params.get("project").and_then(Value::as_str).filter(|p| !p.is_empty()).unwrap_or("team"),
-            &taken,
-        )
+        if here {
+            // another machine checks its own saved teams when it starts the team
+            taken.extend(crate::newteam::saved_elsewhere(
+                &crate::newteam::teams_dir(),
+                &crate::quiet::expanduser(project),
+            ));
+        }
+        crate::newteam::team_name(project, &taken)
     }
 
     fn routed(&self, name: &'static str, inner: Handler) -> Handler {
         let me = self.clone();
         Box::new(move |params, call| {
             let mut p = params.as_object().cloned().unwrap_or_default();
-            let machine = me.machine_for(&mut p);
+            let machine = me.machine_for(name, &mut p);
             let unnamed = name == "team.start" && !p.get("name").is_some_and(is_set);
             let Some(m) = machine else {
                 if unnamed && !me.teams().is_empty() {
-                    p.insert("name".into(), json!(me.team_name(&p)));
+                    p.insert("name".into(), json!(me.team_name(&p, true)));
                 }
                 return inner(Value::Object(p), call);
             };
             if name == "team.start" {
                 if unnamed {
-                    p.insert("name".into(), json!(me.team_name(&p)));
+                    p.insert("name".into(), json!(me.team_name(&p, false)));
                 }
                 me.state().starts.insert(m.clone()); // its progress shows from that brain's records
             }
@@ -679,6 +761,7 @@ impl Remotes {
                     }
                     Ok(got)
                 }
+                Err(e) if e.answered => Err(e.into()),
                 Err(e) => {
                     let Some(last) = me.state().last.get(&key).cloned() else { return Err(e.into()) };
                     let line = me.machines().into_iter().find(|x| x["name"] == m.as_str());
@@ -852,10 +935,16 @@ impl Remotes {
         tunnels.retain(|k, _| kept.contains(k));
     }
 
-    /// The brain's handlers, each going where its team lives, plus the machine handlers. Lists add remote rows.
-    pub fn wrap(this: Arc<Remotes>, handlers: Handlers) -> Handlers {
+    /// The brain's handlers, each going where its team lives, plus the machine handlers. Lists add remote rows. An
+    /// agent's own calls stay here: it is on this machine, and must not reach another.
+    pub fn wrap(this: Arc<Remotes>, mut handlers: Handlers) -> Handlers {
         let mut out: Handlers = vec![];
+        handlers.push(("remote.repos", Box::new(|_, _| Ok(json!(repos())))));
         for (name, h) in handlers {
+            if crate::bridge::METHODS.contains(&name) {
+                out.push((name, h));
+                continue;
+            }
             let (routed, me) = (this.routed(name, h), (*this).clone());
             let merges = [
                 "brain.snapshot",
@@ -986,15 +1075,16 @@ impl Remotes {
         json!({"done": done, "total": steps.len(), "eta_s": null})
     }
 
-    /// "Stop and remove the install": the install stops before its next step, then what it copied to a machine it
-    /// added for the first time goes (assieme-core, its asm link and the assieme launcher in ~/.local/bin) and the
-    /// machine is forgotten here. A machine that had Assieme before keeps it.
+    /// "Stop and remove the install": the install stops before its next step, then what it copied to a machine that
+    /// had no Assieme goes (assieme-core, its asm link and the assieme launcher in ~/.local/bin) and the machine is
+    /// forgotten here. A machine that had Assieme before keeps it, and so does one whose install has finished.
     fn install_stop(&self, target: &str) -> Result<Value, RemoteError> {
         let target = target.trim().to_string();
-        if self.job(&target).is_null() {
-            return Err(err(format!("Assieme isn't installing on {target}.")));
+        match self.state().jobs.get_mut(&target).filter(|j| j["done"] == false) {
+            None => return Err(err(format!("Assieme isn't installing on {target}."))),
+            Some(j) if j["stop"] == true => return Ok(json!({"ok": true})),
+            Some(j) => j["stop"] = json!(true),
         }
-        self.job_edit(&target, |j| j["stop"] = json!(true));
         self.spawn(move |me| {
             // shortcut: a step already running finishes first (a copy can take minutes); kill it if that matters
             for _ in 0..600 {
@@ -1004,15 +1094,21 @@ impl Remotes {
                 std::thread::sleep(Duration::from_secs(1));
             }
             let job = me.job(&target);
-            if job["fresh"] != true {
-                return;
+            if [&job["done"], &job["stop"], &job["fresh"]].iter().any(|v| **v != true) {
+                return; // still installing, started again since, or Assieme was there before
             }
             let remove = concat!(
-                r#"d="$HOME/.local/bin"; pkill -f "$d/assieme-core" 2>/dev/null; "#,
-                r#"[ "$(readlink "$d/asm")" = assieme-core ] && rm -f "$d/asm"; rm -f "$d/assieme" "$d/assieme-core""#
+                r#"d="$HOME/.local/bin"; s="$HOME/.local/share/assieme-core"; "#,
+                r#"[ "$(readlink "$d/asm")" = assieme-core ] && rm -f "$d/asm"; rm -f "$d/assieme" "$d/assieme-core"; "#,
+                r#"rm -rf "$s"; pkill -f "$d/assieme-core" 2>/dev/null; pkill -f "$s/" 2>/dev/null; :"#
             );
-            let _ = run("ssh", &["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", &target, remove], 30);
-            if let Some(machine) = job["machine"].as_str().filter(|m| !m.is_empty()) {
+            let machine = job["machine"].as_str().filter(|m| !m.is_empty());
+            // over the core's own line first: ssh from here can't answer a machine that asks for a password
+            if let Some(m) = machine {
+                let _ = me.exec(m, remove, CALL_S, b"");
+            }
+            let _ = ssh_line(&target, remove);
+            if let Some(machine) = machine {
                 let _ = me.forget(machine); // it may be gone already
             }
         });
@@ -1130,8 +1226,9 @@ impl Remotes {
                 self.connect(name)?; // the update restarted asm there: the next steps need its line back
             }
             None => {
+                let fresh = no_assieme_there(target); // before the copy: after it, an older install can't be told apart
+                self.job_edit(target, |j| j["fresh"] = json!(fresh)); // Stop may remove it
                 known = Some(self.asm_cli(&["machine", "add", target, "--session", SESSION, "--install"])?);
-                self.job_edit(target, |j| j["fresh"] = json!(true)); // Assieme wasn't there: Stop may remove it
             }
             _ => {}
         }
@@ -1270,6 +1367,7 @@ impl Remotes {
         let slept = self.state().last_tick.is_some_and(|t| now - t > WOKE);
         self.state().last_tick = Some(now);
         self.forget_unknown();
+        let settings = team_settings(&crate::settings::load(None));
         for m in self.machines() {
             let name = m["name"].as_str().unwrap_or_default().to_string();
             if m["state"] != "connected" {
@@ -1285,9 +1383,16 @@ impl Remotes {
                     && st.revive_after.get(&name).is_none_or(|t| now >= *t)
                     && st.set_up.contains(&name)
             };
-            if due && !busy && self.brains(&name).is_empty() {
+            if !due || busy {
+                continue;
+            }
+            if self.brains(&name).is_empty() {
                 self.state().reviving.insert(name.clone());
                 self.spawn(move |me| me.revive(&name));
+            } else if self.state().settings_sent.get(&name) != Some(&settings) {
+                self.state().reviving.insert(name.clone());
+                let settings = settings.clone();
+                self.spawn(move |me| me.send_settings(&name, settings));
             }
         }
         if !watching {
@@ -1319,6 +1424,37 @@ impl Remotes {
         let failed = self.start_brain(name, false).is_err();
         let mut st = self.state();
         if failed {
+            st.revive_after.insert(name.into(), Instant::now() + REVIVE);
+        }
+        st.reviving.remove(name);
+    }
+
+    /// Gives the brain there this Mac's settings for teams. After a failure the next try waits. Never on the tick's own
+    /// thread.
+    fn send_settings(&self, name: &str, settings: Value) {
+        let send = || -> Result<(), RemoteError> {
+            let there = self.call(name, "settings.get", None, None)?;
+            for (key, value) in settings.as_object().into_iter().flatten() {
+                let (top, sub) = key.split_once('.').unwrap_or((key, ""));
+                if there[top][sub] == *value {
+                    continue;
+                }
+                let change = if top == "defaults" {
+                    let mut all = there[top].as_object().cloned().unwrap_or_default();
+                    all.insert(sub.into(), value.clone());
+                    json!({"key": top, "value": all})
+                } else {
+                    json!({"key": key, "value": value})
+                };
+                self.call(name, "settings.set", Some(&change), None)?;
+            }
+            Ok(())
+        };
+        let sent = send().is_ok();
+        let mut st = self.state();
+        if sent {
+            st.settings_sent.insert(name.into(), settings);
+        } else {
             st.revive_after.insert(name.into(), Instant::now() + REVIVE);
         }
         st.reviving.remove(name);
@@ -1375,9 +1511,9 @@ fn repos() -> Vec<String> {
     out
 }
 
-/// `remote.version` and `remote.repos`.
+/// `remote.version`.
 pub fn remote_handlers() -> Handlers {
-    vec![("remote.version", Box::new(|_, _| Ok(json!(VERSION)))), ("remote.repos", Box::new(|_, _| Ok(json!(repos()))))]
+    vec![("remote.version", Box::new(|_, _| Ok(json!(VERSION))))]
 }
 
 /// `assieme call <method>`: one request to this machine's brain, the parameters as JSON on stdin, the reply on
@@ -1411,6 +1547,37 @@ pub fn call_main(method: &str, sock: Option<&Path>) -> i32 {
 mod tests {
     use super::*;
 
+    /// The machine keeps its own ids: what its Activity row is called here has the machine's name in front.
+    #[test]
+    fn an_id_goes_to_its_machine_without_the_name() {
+        for method in ["review.remove", "activity.undo"] {
+            assert_eq!(strip(method, &json!({"id": "mini/a1", "team": "mini/x"}), "mini")["id"], "a1", "{method}");
+        }
+        assert_eq!(strip("review.get", &json!({"id": "mini/a1"}), "mini")["id"], "mini/a1");
+    }
+
+    /// Core refuses a command that asks for more time than it gives, and then the call never reaches the machine.
+    #[test]
+    fn no_call_asks_for_more_time_than_the_runtime_gives() {
+        for method in crate::method_names::METHOD_NAMES {
+            assert!(assieme_core::exec::timeout(Some(call_seconds(method))).is_ok(), "{method}");
+        }
+        // it may wait for another agent's merge, then runs the person's hooks twice
+        assert!(call_seconds("review.merge") > 4.0 * 900.0);
+        assert!(call_seconds("review.merge_stop") > CALL_S);
+    }
+
+    /// Core puts what ssh said after the first ": "; Test connection passes it on.
+    #[test]
+    fn a_refused_login_says_why() {
+        let said = "dev@box wants a login typed by a person (a password or a code): Permission denied (publickey).";
+        let e = RuntimeError::new("needs_login", said, "");
+        let want = json!({"result": "needs_login", "target": "dev@box", "why": "Permission denied (publickey)."});
+        assert_eq!(failure("dev@box", &e), want);
+        let bare = RuntimeError::new("needs_login", "logging in to dev@box failed", "");
+        assert_eq!(failure("dev@box", &bare), json!({"result": "needs_login", "target": "dev@box"}));
+    }
+
     /// `parse_ssh` on the recorded cases in `tests/data/ssh_hosts.json`.
     #[test]
     fn ssh_hosts_as_recorded() {
@@ -1443,5 +1610,22 @@ mod tests {
         assert!(known_already("box", "2222", &file));
         assert!(!known_already("box", "22", &file), "another port is another entry");
         assert!(!known_already("other", "22", &file));
+    }
+
+    /// A known_hosts whose last line has no line break keeps that line, and the new key gets a line of its own.
+    #[test]
+    fn a_key_is_added_on_a_line_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("known_hosts");
+        let after = |before: &str| {
+            std::fs::write(&file, before).unwrap();
+            add_keys(&file, "new ssh-ed25519 B\n").unwrap();
+            std::fs::read_to_string(&file).unwrap()
+        };
+        assert_eq!(after("old ssh-ed25519 A"), "old ssh-ed25519 A\nnew ssh-ed25519 B\n");
+        assert_eq!(after("old ssh-ed25519 A\n"), "old ssh-ed25519 A\nnew ssh-ed25519 B\n");
+        std::fs::remove_file(&file).unwrap();
+        add_keys(&file, "new ssh-ed25519 B\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new ssh-ed25519 B\n", "a new file");
     }
 }

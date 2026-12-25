@@ -127,7 +127,7 @@ fn a_refused_key_does_not_stop_a_returning_agent() {
     let tm = load(&k.teams);
     let back =
         team::Back { role: tm.roles[0].clone(), cwd: tm.project.clone(), first: team::First::Say("Carry on.".into()) };
-    let got = team::start_back(&tm, &rt, "1", &[back], &|_| {});
+    let got = team::start_back(&tm, &rt, "1", 0, &[back], &|_| {});
     waits_for_text(&core, &rt, "t-new", &got);
     assert!(team::owes_message(&rt, "t-new"));
 }
@@ -228,6 +228,35 @@ fn reports_to_nobody_saves_no_parent_and_a_taken_name_is_refused() {
     wait_done(&starter);
 }
 
+/// `add_agent_with`: what it prepares in the new copy is there when the agent starts; an error leaves no agent.
+#[test]
+fn an_agent_starts_with_what_was_prepared_in_its_copy() {
+    let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    let starter = Starter::new(rt, k.teams.clone(), Box::new(BTreeSet::new));
+    let role = json!({"name": "builder-3", "agent": "claude", "kind": "builder"});
+    let copy = k.t.0.join("proj/.assieme/worktrees/builder-3");
+    let no = starter.add_agent_with("shop", &role, &|path| {
+        assert!(Path::new(path).join(".git").exists());
+        std::fs::write(Path::new(path).join("half.txt"), "x").unwrap();
+        let detail = Some("git revert\nfatal: x".into());
+        Err(assieme_brain::server::BrainError { message: "Not now.".into(), detail })
+    });
+    let no = no.unwrap_err();
+    assert_eq!((&*no.message, &*no.detail), ("Not now.", "git revert\nfatal: x"), "git's own words stay");
+    assert!(!copy.exists() && load(&k.teams).roles.iter().all(|r| r.name != "builder-3"));
+    assert!(core.calls("terminal.run").is_empty());
+    starter
+        .add_agent_with("shop", &role, &|path| {
+            std::fs::write(Path::new(path).join("half.txt"), "x")
+                .map_err(|e| assieme_brain::server::BrainError::new(e.to_string()))
+        })
+        .unwrap();
+    wait_done(&starter);
+    assert_eq!(starter.records()[0]["roles"][0]["state"], "running", "{:?}", starter.records());
+    assert!(copy.join("half.txt").is_file());
+}
+
 pub(crate) fn wait_done(starter: &Starter) {
     testkit::wait_until("the start", Duration::from_secs(10), || starter.records().iter().all(|r| r["done"] == true));
 }
@@ -265,13 +294,15 @@ fn dirty_copy(k: &Kit) {
 fn restart_resumes_an_agent_whose_copy_has_unsaved_changes() {
     let k = kit(LEAD_AND_ADDED, &[("builder", "Build."), ("builder-2", "Build.")]);
     dirty_copy(&k);
-    let (core, rt) = core(&k, vec![live("builder-2", "t-old", true)], "");
+    let mut old = live("builder-2", "t-old", true);
+    old["parent"] = json!("t-lead");
+    let (core, rt) = core(&k, vec![old], "");
     let tm = load(&k.teams);
     let mut role = tm.roles.iter().find(|r| r.name == "builder-2").unwrap().clone();
     (role.cont, role.keep_changes) = (true, true);
     assert!(worktree::ensure(&tm, &role).is_ok(), "a resuming agent's copy is used as it is");
     assert_eq!(agenttools::restart(&k.teams, &rt, "shop", "builder-2").unwrap()["ok"], true);
-    assert_eq!(core.calls("terminal.kill"), vec![json!({"terminal": "t-old"})]);
+    assert_eq!(core.calls("terminal.kill"), vec![json!({"terminal": "t-old", "caller": "t-lead", "detached": true})]);
     restarted(&core);
 }
 
@@ -601,11 +632,37 @@ fn moving_codex_work_to_claude_code_restarts_only_the_codex_agents() {
     let k = kit(roles, &[("builder", "Build."), ("codex-1", "Build.")]);
     let (core, rt) = core(&k, vec![live("builder", "t-lead", true), live("codex-1", "t-codex", true)], "");
     assert_eq!(agenttools::move_kind(&k.teams, &rt, "shop", "codex").unwrap()["ok"], true);
-    assert_eq!(core.calls("terminal.kill"), vec![json!({"terminal": "t-codex"})]);
+    assert_eq!(core.calls("terminal.kill"), vec![json!({"terminal": "t-codex", "detached": true})]);
     let moved = load(&k.teams).roles.into_iter().find(|r| r.name == "codex-1").unwrap();
     assert_eq!((moved.agent.as_str(), moved.model), ("claude", None));
     restarted(&core);
     assert_eq!(agenttools::move_kind(&k.teams, &rt, "shop", "gemini").unwrap()["ok"], false, "none of that kind runs");
+}
+
+/// F83: the new agent carries on with unsaved changes, and one whose copy can't be used stops nobody.
+#[test]
+fn moving_work_keeps_unsaved_changes_and_refuses_before_stopping() {
+    let roles = "[[role]]\nname = \"builder\"\nagent = \"claude\"\njob = \"builds\"\n\n\
+                 [[role]]\nname = \"builder-2\"\nagent = \"codex\"\njob = \"builds\"\nparent = \"builder\"\n";
+    let k = kit(roles, &[("builder", "Build."), ("builder-2", "Build.")]);
+    dirty_copy(&k);
+    let (core, rt) = core(&k, vec![live("builder", "t-lead", true), live("builder-2", "t-codex", true)], "");
+    let copy = worktree::folder(&load(&k.teams), &load(&k.teams).roles[1]);
+    let git = |args: &[&str]| assert!(worktree::run(&copy, args).ok, "{args:?}");
+    git(&["switch", "-qc", "elsewhere"]); // its copy is on other work: no start can use it
+    let err = agenttools::move_kind(&k.teams, &rt, "shop", "codex").unwrap_err();
+    assert!(err.message.contains("builder-2's copy is on elsewhere"), "{err:?}");
+    assert_eq!(core.calls("terminal.kill"), Vec::<Value>::new());
+    assert_eq!(load(&k.teams).roles[1].agent, "codex");
+    git(&["switch", "-q", "assieme/shop/builder-2"]);
+    // it is gone from the list once it has been stopped
+    core.answer_each("terminal.list", |n, _| {
+        let codex = (n == 1).then(|| live("builder-2", "t-codex", true));
+        json!({"terminals": codex.into_iter().chain([live("builder", "t-lead", true)]).collect::<Vec<_>>()})
+    });
+    assert_eq!(agenttools::move_kind(&k.teams, &rt, "shop", "codex").unwrap()["ok"], true);
+    testkit::wait_until("it starts as Claude Code", Duration::from_secs(5), || core.calls("terminal.run").len() == 1);
+    assert!(Path::new(&copy).join("half-done.txt").exists());
 }
 
 /// Row 80: an agent whose program was away for a moment (Claude Code replacing itself) is started once more; one that
@@ -635,4 +692,94 @@ fn activity_offers_stop_only_on_an_added_agent_that_still_runs() {
     assert!(got["rows"][1]["undo"].is_null(), "{got}");
     let gone = Runtime::new("t", Some(k.t.0.join("gone.sock")));
     assert_eq!(assieme_brain::activity::without_stopped(rows.clone(), &gone), rows, "no answer changes no row");
+}
+
+/// "Gave 2 agents their own copy", "Added the 24 team rules": the rows keep the numbers.
+#[test]
+fn a_start_keeps_how_many_agents_and_rules_it_was_about() {
+    let k = kit("", &[]);
+    let (_core, rt) = core(&k, vec![], "");
+    let starter = Starter::new(rt, k.teams.clone(), Box::new(BTreeSet::new));
+    let role = |name: &str| json!({"name": name, "agent": "claude", "job": "builds", "brief": "Build."});
+    let project = k.t.0.join("proj");
+    let practices = json!({"messages": true});
+    let roles = [role("builder"), role("builder-2")];
+    starter.start(project.to_str().unwrap(), "", &roles, &practices, Some("fresh"), None, &[]).unwrap();
+    testkit::wait_until("the start", Duration::from_secs(20), || starter.records()[0]["done"] == true);
+    let rows = assieme_brain::activity::list_rows(Some("fresh"), "auto", None, None);
+    let count = |action: &str| {
+        rows["rows"].as_array().unwrap().iter().find(|r| r["action"] == action).map(|r| r["count"].clone())
+    };
+    assert_eq!(count("start_copies"), Some(json!(2)), "{rows}");
+    let rules = assieme_brain::preset::rule_total(practices.as_object().unwrap());
+    assert_eq!(count("start_rules"), Some(json!(rules)), "{rows}");
+}
+
+/// What the team's setup script writes in the copies this start made doesn't stop the start; the same files found in
+/// a copy at a later start could be anyone's, so that start is refused.
+#[test]
+fn a_setup_script_that_writes_a_file_does_not_stop_the_start() {
+    let k = kit("", &[]);
+    let (core, rt) = core(&k, vec![], "");
+    let starter = Starter::new(rt, k.teams.clone(), Box::new(BTreeSet::new));
+    let project = k.t.0.join("proj");
+    let roles = [json!({"name": "builder", "agent": "claude", "job": "builds", "brief": "Build."})];
+    let scripts = [("setup".to_string(), "echo made > made.txt".to_string())].into();
+    let start = || {
+        let project = project.to_str().unwrap();
+        starter.start(project, "", &roles, &json!({}), Some("fresh"), Some(&scripts), &["setup".into()])
+    };
+    start().unwrap();
+    testkit::wait_until("the start", Duration::from_secs(20), || starter.records()[0]["done"] == true);
+    let rec = starter.records()[0].clone();
+    assert_eq!((&rec["error"], core.calls("terminal.run").len()), (&Value::Null, 1), "{rec}");
+    assert!(project.join(".assieme/worktrees/builder/made.txt").is_file());
+    let again = start().unwrap_err();
+    assert!(again.message.contains("builder's copy has changes that aren't saved yet"), "{}", again.message);
+}
+
+/// The private files the person ticked are kept with the team: an agent added later and the next start get them. Any
+/// other way to start a team brings none, whatever its agents say.
+#[test]
+fn ticked_private_files_stay_with_the_team() {
+    let k = kit("", &[]);
+    let (_core, rt) = core(&k, vec![], "");
+    let starter = Starter::new(rt, k.teams.clone(), Box::new(BTreeSet::new));
+    let project = k.t.0.join("proj");
+    std::fs::write(project.join(".env"), "KEY=1").unwrap();
+    let roles = [json!({"name": "lead", "agent": "claude", "job": "", "brief": "Build.", "private_files": ["a.txt"]})];
+    let done = |team: &str| {
+        testkit::wait_until("the start", Duration::from_secs(20), || {
+            starter.records().iter().any(|r| r["team"] == team && r["done"] == true)
+        });
+        let tm = assieme_brain::preset::load(&k.teams.join(team), true).unwrap();
+        tm.roles.iter().map(|r| r.private_files.clone()).collect::<Vec<_>>()
+    };
+    let p = project.to_str().unwrap();
+    starter.start(p, "", &roles, &json!({}), Some("crew"), None, &[]).unwrap();
+    assert_eq!(done("crew"), [vec![] as Vec<String>], "only the person's tick counts");
+    let env = [".env".to_string()];
+    starter.start_with_private(p, "", &roles, &json!({}), Some("crew"), None, &[], &env).unwrap();
+    assert_eq!(done("crew"), [env.to_vec()]);
+    assert_eq!(std::fs::read_to_string(project.join(".assieme/worktrees/lead/.env")).unwrap(), "KEY=1");
+    starter.start_again("crew", "").unwrap();
+    assert_eq!(done("crew"), [env.to_vec()]);
+}
+
+#[test]
+fn an_agent_added_later_gets_the_teams_private_files_and_no_others() {
+    let roles = LEAD_AND_ADDED.replacen("job =", "private_files = [\".env\"]\njob =", 1);
+    let k = kit(&roles, &[("builder", "Build."), ("builder-2", "Build.")]);
+    let (_core, rt) = core(&k, vec![live("builder", "t-lead", true)], "");
+    let starter = Starter::new(rt, k.teams.clone(), Box::new(BTreeSet::new));
+    let project = k.t.0.join("proj");
+    std::fs::write(project.join(".env"), "KEY=1").unwrap();
+    std::fs::write(project.join("id_rsa"), "key").unwrap();
+    let asked = json!({"name": "builder-3", "agent": "claude", "kind": "builder", "private_files": ["id_rsa"]});
+    starter.add_agent("shop", &asked).unwrap();
+    wait_done(&starter);
+    let copy = project.join(".assieme/worktrees/builder-3");
+    assert_eq!((copy.join(".env").exists(), copy.join("id_rsa").exists()), (true, false));
+    let of = |name: &str| load(&k.teams).roles.into_iter().find(|r| r.name == name).unwrap().private_files;
+    assert_eq!(of("builder-3"), [".env"]);
 }

@@ -5,9 +5,7 @@ use crate::prelude::*;
 use crate::serve::tracked;
 use crate::server::{Handler, Loop, typed};
 use crate::util::lock;
-use crate::{
-    actions, activity, bridge, bringover, connect, live, machine, menubar, newteam, preview, quiet, remote, review,
-};
+use crate::{actions, activity, bridge, bringover, connect, live, menubar, newteam, preview, quiet, remote, review};
 use crate::{schedule, scripts, serve, settings, setup, status, tasks, team, teammap};
 use serde::Deserialize;
 use serde_json::json;
@@ -31,6 +29,9 @@ struct StartTeam {
     scripts: Option<BTreeMap<String, String>>,
     #[serde(default)]
     allow_scripts: Vec<String>,
+    /// Private files the person ticked, for the agents' copies only.
+    #[serde(default)]
+    private_files: Vec<String>,
     #[serde(default)]
     cards: Vec<Value>,
     origin: Option<Origin>,
@@ -59,6 +60,9 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
         crate::comeback::withdraw(team, Some(role));
         stopper.stop(team, role)
     }));
+    let reads = brain.clone();
+    // a view: the sessions are read once in 5 s, not at every look at a review
+    reviews.set_reading(Box::new(move |team, role| reads.one_view(|| reads.reviewer_reading(team, role))));
     let menu = Arc::new(menubar::Menubar::new(brain.clone(), reviews.clone()));
     let watching = {
         let menu = menu.clone();
@@ -84,6 +88,8 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let board = Arc::new(tasks::Board::new(brain.clone(), reviews.clone(), Box::new(move |a| me.me(a).ok())));
     let remotes = Arc::new(remote::Remotes::new(rt.clone()));
     crate::teammap::guard_folders(); // before the first handler or step reads a log
+    let tidying = reviews.clone();
+    std::thread::spawn(move || tidying.tidy()); // git and lsof can take seconds
 
     let mut table: Handlers = vec![];
     let snapshot = {
@@ -94,6 +100,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
             let mut out = serve::snapshot(&claude, &codex, now, &rt, starter.records())?;
             out["draft"] = json!(tools.draft_next());
             out["scheduled_teams"] = json!(sched.run_teams());
+            out["failed_schedules"] = json!(schedule::Scheduler::failed_unseen());
             out["cut_off"] = json!(starter.cut_off());
             Ok(out)
         }
@@ -115,6 +122,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     table.push(("projects.list", Box::new(|_, _| Ok(newteam::projects_list(None, &crate::adapters::home())))));
     let moved = starter.clone();
     let waiter = starter.clone();
+    let starts = starter.clone();
     table.push((
         "team.set_project",
         typed(move |p: BTreeMap<String, String>| {
@@ -131,7 +139,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
                 (roles, skipped) = bringover::not_running(&roles, &o.tool);
             }
             let scripts = p.scripts.unwrap_or_default();
-            let mut got = starter.start(
+            let mut got = starter.start_with_private(
                 &p.project,
                 &p.task,
                 &newteam::one_lead(&roles),
@@ -139,17 +147,17 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
                 p.name.as_deref(),
                 Some(&scripts),
                 &p.allow_scripts,
+                &p.private_files,
             )?;
             let team_name = got["team"].as_str().unwrap_or("").to_string();
             crate::budget::apply_default(&team_name, &budget_rt);
             tasks::fresh(&team_name, &p.task); // a new team, a new board; restarting a saved team keeps its cards
+            crate::findings::fresh(&team_name); // and its findings
             if !p.task.trim().is_empty() {
                 // its task as the first card, for its lead to move (start added one; the fresh board dropped it)
-                let lead = roles
-                    .iter()
-                    .find(|r| r["parent"].as_str().is_none_or(str::is_empty))
-                    .and_then(|r| r["name"].as_str());
-                let _ = tasks::add_once(&team_name, p.task.trim(), lead);
+                let lead = roles.iter().find(|r| r["parent"].as_str().is_none_or(str::is_empty));
+                let starts = lead.is_some_and(|r| !r["wait_for"].is_object());
+                let _ = tasks::add_once(&team_name, p.task.trim(), lead.and_then(|r| r["name"].as_str()), starts);
             }
             if let Some(o) = &p.origin {
                 let origin = json!({"tool": o.tool, "label": o.label});
@@ -227,7 +235,27 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     ));
     table.extend(teammap::Brain::handlers(brain.clone()));
     let note_reviews = reviews.clone();
-    table.extend(review::Review::handlers(reviews));
+    let removes = reviews.clone();
+    table.push((
+        "review.remove",
+        typed(move |p: BTreeMap<String, String>| removes.remove(p.get("id").map_or("", String::as_str), &starts)),
+    ));
+    let counts = brain.clone();
+    table.extend(review::Review::handlers(reviews).into_iter().map(|(name, h)| {
+        if name != "review.waiting" {
+            return (name, h);
+        }
+        let counts = counts.clone();
+        let noted: Handler = Box::new(move |p, c| {
+            let got = h(p, c)?;
+            counts.note_to_review(got.as_array().map_or(&[], Vec::as_slice)); // `teams.list` counts from it
+            Ok(got)
+        });
+        (name, noted)
+    }));
+    table.extend(crate::reviewer::sources::handlers(Arc::new(crate::reviewer::sources::Reviewer {
+        reviews: note_reviews,
+    })));
     table.extend(crate::mcptools::Tools::handlers(tools));
     table.extend(tasks::Board::handlers(board));
     table.extend(schedule::Scheduler::handlers(sched.clone()));
@@ -235,7 +263,6 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     table.extend(menubar::Menubar::handlers(menu));
     table.extend(setup::handlers(rt.clone()));
     table.extend(preview::Previews::handlers(previews.clone()));
-    table.extend(remote::Remotes::handlers(remotes.clone()));
     let mut table = remote::Remotes::wrap(remotes.clone(), table);
     table.extend(remote::remote_handlers()); // what a Mac's brain asks of this one
     // hook signals, never routed to another machine: `wrap` would look up the machines on every hook
@@ -246,9 +273,6 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     table.extend(crate::gate::Gate::handlers(gate.clone()));
     // a session's requests to the app on this Mac: never routed, so a team on another machine keeps its full name
     table.extend(crate::appwindow::handlers(Arc::new(crate::appwindow::Requests::default()), rt.clone()));
-    table.extend(crate::reviewer::sources::handlers(Arc::new(crate::reviewer::sources::Reviewer {
-        reviews: note_reviews,
-    })));
 
     // step 18a: assistants reach the same actions, routed the same way. The actions see the table without themselves.
     let shared: Vec<(&'static str, Arc<Handler>)> = table.into_iter().map(|(n, h)| (n, Arc::new(tracked(h)))).collect();
@@ -263,7 +287,6 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     };
     let methods = fill(actions::handlers(fill(vec![])));
     bridge::start(methods.clone(), "127.0.0.1"); // container agents' team tools
-    let _ = settings::migrate(None); // a settings problem must not stop the brain
     crate::comeback::forget_look(); // its first look settles what was cut off meanwhile
     crate::panes::lost_answers(); // answers held when the brain last stopped never went
 
@@ -278,15 +301,10 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let (shadow_claude, shadow_codex) = (claude.clone(), codex.clone());
     let (c, x, w) = (claude, codex, watching.clone());
     steps.step("watch", Box::new(move || notify_and_deliver(&c, &x, !w())));
+    let changer = brain.clone();
     let (b, w) = (brain, watching.clone());
     steps.step("brain", Box::new(move || drop(b.tick(None, (!w()).then_some(&live::notify as &Notify)))));
-    steps.step(
-        "machine",
-        Box::new(|| {
-            let _ = machine::tick(status::now_utc(), None);
-        }),
-    );
-    // The intelligence ladder acts on no agent, so it gets its own loop: its log reads and tree hashes never delay
+    // The intelligence ladder gets its own loop: its log reads and tree hashes never delay
     // notifications or the steps below.
     let shadow = shadow::Runner::with_nudges(Thresholds::default(), gate, outbox);
     let mut ladder = Loop::default();
@@ -314,6 +332,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
             }
         }),
     );
+    steps.step("settings", Box::new(move || changer.give_settings_aside()));
     steps.step("previews", Box::new(move || previews.sweep()));
     let w = watching;
     steps.step("remotes", Box::new(move || remotes.tick(w())));

@@ -19,6 +19,17 @@ fn agent(s: &Session, body: &str) -> String {
     s.json(&["run", "--bg", "sh", "-c", &script(s, body)])["address"].as_str().unwrap().to_string()
 }
 
+fn wait_children(s: &Session, parent: &str, mode: &str, timeout: &str) -> Value {
+    let out = s
+        .cmd()
+        .env("ASM_TERMINAL_ID", parent)
+        .args(["--json", "wait", "--children", mode, "--timeout", timeout])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
 fn state(s: &Session, t: &str) -> Value {
     s.json(&["get", t])["status"]["state"].clone()
 }
@@ -270,7 +281,7 @@ fn disconnected_send_wait_delivers_input_and_leaves_the_next_message() {
     let sent = s.cmd().env("ASM_TERMINAL_ID", child).args(["send", &parent, "still listening?"]).output().unwrap();
     assert!(sent.status.success(), "{sent:?}");
     assert_eq!(serde_json::from_slice::<Value>(&sent.stdout).unwrap()["status"], "working");
-    let result = crate::first_task::wait_children(&s, &parent, "any", "1");
+    let result = wait_children(&s, &parent, "any", "1");
     assert_eq!(result["reason"], "message", "{result}");
     assert_eq!(result["from"], child, "{result}");
 }

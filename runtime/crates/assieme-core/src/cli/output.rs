@@ -82,36 +82,30 @@ pub(super) fn place(t: &Value) -> Option<String> {
 }
 
 /// One row per terminal, children under their parent: a status dot, the
-/// address, then name, agent, template and where (else folder) lined up, and
+/// address, then name, agent and where (else folder) lined up, and
 /// the status. With `header`, a dim title row goes first (for `asm ls`; the
 /// picker's rows speak for themselves).
 pub(super) fn items(terminals: &[Value], header: bool) -> Vec<picker::Item> {
-    const TITLES: [&str; 4] = ["NAME", "AGENT", "TEMPLATE", "WHERE"];
-    let cells: Vec<[String; 4]> = terminals
+    const TITLES: [&str; 3] = ["NAME", "AGENT", "WHERE"];
+    let cells: Vec<[String; 3]> = terminals
         .iter()
         .map(|t| {
             let place = place(t).unwrap_or_else(|| folder(t));
-            [
-                t["name"].as_str().unwrap_or_default().into(),
-                agent(t),
-                t["template"].as_str().unwrap_or_default().into(),
-                place,
-            ]
+            [t["name"].as_str().unwrap_or_default().into(), agent(t), place]
         })
         .collect();
-    let widths: Vec<usize> = (0..4)
+    let widths: Vec<usize> = (0..3)
         .map(|c| match cells.iter().map(|row| row[c].chars().count()).max().unwrap_or(0) {
             0 => 0,
             w if header => w.max(TITLES[c].len()),
             w => w,
         })
         .collect();
-    // Template and folder are context: dimmed.
-    let line = |row: &[String], dim: [bool; 4], last: &str| {
+    let line = |row: &[String], dim: bool, last: &str| {
         let mut rest = String::new();
         for (c, cell) in row.iter().enumerate().filter(|(c, _)| widths[*c] > 0) {
             let pad = " ".repeat(widths[c] - cell.chars().count());
-            let (on, off) = if dim[c] { ("\x1b[2m", "\x1b[22m") } else { ("", "") };
+            let (on, off) = if dim { ("\x1b[2m", "\x1b[22m") } else { ("", "") };
             rest.push_str(&format!("{on}{cell}{off}{pad}  "));
         }
         rest + &format!("\x1b[2m{last}\x1b[22m")
@@ -121,21 +115,21 @@ pub(super) fn items(terminals: &[Value], header: bool) -> Vec<picker::Item> {
         value: String::new(),
         mark: " ".into(),
         head: String::new(),
-        rest: line(&TITLES.map(String::from), [true; 4], "STATUS"),
+        rest: line(&TITLES.map(String::from), true, "STATUS"),
         short: String::new(),
         tail: "\x1b[2mSTATUS\x1b[22m".into(),
         parent: None,
     });
     let rows = terminals.iter().zip(cells).map(|(t, row)| {
         let (word, dot) = status(t);
-        let place = place(t).unwrap_or_else(|| format!("{} \u{b7} {}", row[1], row[3]));
+        let place = place(t).unwrap_or_else(|| format!("{} \u{b7} {}", row[1], row[2]));
         let short =
             [row[0].as_str(), &place].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
         picker::Item {
             value: t["address"].as_str().unwrap_or_default().into(),
             mark: dot.into(),
             head: t["address"].as_str().unwrap_or("?").into(),
-            rest: line(&row, [false, false, true, false], &word),
+            rest: line(&row, false, &word),
             short,
             tail: format!("\x1b[2m{word}\x1b[22m"),
             parent: t["parent"].as_str().map(Into::into),
@@ -146,7 +140,7 @@ pub(super) fn items(terminals: &[Value], header: bool) -> Vec<picker::Item> {
 
 /// The facts an agent acts on; `asm get` has the full record.
 pub(super) fn short(t: &Value) -> Value {
-    let keep = ["address", "name", "template", "parent", "state", "turn", "exit_code", "signal", "reason", "cwd"];
+    let keep = ["address", "name", "parent", "state", "turn", "exit_code", "signal", "reason", "cwd"];
     let mut out: serde_json::Map<String, Value> =
         keep.iter().filter_map(|k| t.get(*k).filter(|v| !v.is_null()).map(|v| (k.to_string(), v.clone()))).collect();
     if let Some(word) = t["status"]["state"].as_str() {
@@ -179,7 +173,7 @@ pub(super) fn describe_wait(r: &Value) -> String {
     }
     let word = r["status"].as_str().unwrap_or("no status");
     match r["reason"].as_str() {
-        Some("exit") => format!("{t} exited (exit {}, turn {})", r["exit_code"], r["turn"]),
+        Some("exit") => format!("{t} exited ({}, turn {})", status(r).0, r["turn"]),
         Some("timeout") => format!("{t} still running: {word}, turn {} (wait again to keep waiting)", r["turn"]),
         Some("output") => format!("{t} printed it ({word}, turn {})", r["turn"]),
         Some("not_started") => format!("{t} hasn't started on it ({word}): asm read {t}, then asm wait {t}"),
@@ -262,7 +256,7 @@ pub(super) fn describe(t: &Value) -> String {
         .flatten()
         .map(|(k, v)| format!("{k}={}", v.as_str().unwrap_or_default()))
         .collect();
-    let mut description = format!(
+    format!(
         "{} {}\n  name: {}\n  parent: {}\n  command: {}\n  cwd: {}\n  pid: {}\n  labels: {}",
         t["address"].as_str().unwrap_or("?"),
         summary(t),
@@ -272,11 +266,7 @@ pub(super) fn describe(t: &Value) -> String {
         cwd(t).unwrap_or("-"),
         t["pid"],
         if labels.is_empty() { "-".into() } else { labels.join(" ") },
-    );
-    if let Some(first) = t.get("first_message").filter(|f| f["sent"] == false) {
-        description.push_str(&format!("\n  first message NOT sent: {}", first["reason"].as_str().unwrap_or("?")));
-    }
-    description
+    )
 }
 
 /// An exec's output as the program wrote it, then its exit code as ours.

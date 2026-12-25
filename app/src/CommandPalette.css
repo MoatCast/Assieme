@@ -1,8 +1,8 @@
 .palette-scrim { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding-top: 48px;
   background: var(--color-scrim); }
-.palette { display: flex; flex-direction: column; width: 560px; max-width: calc(100% - 32px); max-height: 720px; overflow: clip;
+.palette { display: flex; flex-direction: column; width: 560px; max-width: calc(100% - 32px); max-height: min(720px, 100vh - 96px); overflow: clip;
   border-radius: var(--radius-panel); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset, var(--color-scrim) 0 24px 60px; }
-.palette-search { display: flex; align-items: center; gap: var(--spacing-2_5); padding: var(--spacing-3_5) var(--spacing-4_5); border-bottom: 1px solid var(--color-border); }
+.palette-search { display: flex; align-items: center; gap: var(--spacing-2_5); padding: var(--spacing-3) var(--spacing-4); border-bottom: 1px solid var(--color-border); }
 .palette-search svg { flex-shrink: 0; }
 .palette-search input { flex-grow: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--color-text);
   font: inherit; font-size: var(--text-sm); line-height: var(--leading-body); }
@@ -12,13 +12,16 @@
 .palette-label { padding: var(--spacing-2) var(--spacing-2_5) var(--spacing-1); color: var(--color-text-mute); font-size: var(--text-xs); font-weight: 600; line-height: var(--leading-xs); }
 .palette-empty { padding: var(--spacing-2) var(--spacing-2_5); color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .palette-label:not(:first-child) { padding-top: var(--spacing-3); }
+.palette-asks { padding: 0 var(--spacing-2_5) var(--spacing-1_5); color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); overflow-wrap: anywhere; flex-shrink: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.palette-asks:not(.palette-label + *) { padding-top: var(--spacing-1_5); }
+.palette-asks code, .palette-action code { font-family: var(--font-code); }
 .palette-row { display: flex; align-items: center; gap: var(--spacing-2_5); flex-shrink: 0; height: 30px; padding: 0 var(--spacing-2_5);
   border-radius: var(--radius-row); cursor: default; }
 .palette-row.on { background: var(--color-raised); }
-.palette-name { flex-grow: 1; color: var(--color-text); font-family: var(--font-code); font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); }
-.palette-line { color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
+.palette-name { flex: 1 0 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font-family: var(--font-code); font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); }
+.palette-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .palette-line.assieme { color: var(--color-assieme); }
 .palette-action { flex-grow: 1; color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 .palette-hint { color: var(--color-text-mute); font-family: var(--font-code); font-size: var(--text-xs); line-height: var(--leading-xs); }
-.palette-foot { display: flex; gap: var(--spacing-5); padding: var(--spacing-2_5) var(--spacing-4_5); border-top: 1px solid var(--color-border);
+.palette-foot { display: flex; gap: var(--spacing-5); padding: var(--spacing-2_5) var(--spacing-4); border-top: 1px solid var(--color-border);
   color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }

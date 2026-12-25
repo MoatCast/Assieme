@@ -17,6 +17,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(90);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
 const LOST_TIMEOUT: Duration = Duration::from_secs(10); // a running server with no port this long has stopped serving
 const TAIL: usize = 12;
+const FILE: &str = "previews.json";
 const SCRIPTS: [&str; 3] = ["dev", "start", "serve"];
 const INSTALL_SCRIPTS: [&str; 4] = ["preinstall", "install", "postinstall", "prepare"]; // what a package install runs
 
@@ -118,14 +119,18 @@ fn why(
     let found = MISSING.captures(output);
     if found.is_some() || rc == Some(127) || needs_install(path) {
         let what = found.and_then(|c| c.iter().skip(1).flatten().next().map(|m| m.as_str().to_string()));
-        let thing = what.map_or("something it needs isn't installed".into(), |w| format!("{w} isn't installed"));
+        let missing = match what {
+            Some(w) => format!("{w} isn't installed"),
+            None if needs_install(path) => "the project's packages aren't installed".into(),
+            None => "a command it runs isn't installed".into(),
+        };
         if installed || install_command(path).is_none() {
-            return (format!("{command} stopped: {thing} in {role}'s copy. Check the start command."), "command");
+            return (format!("{command} stopped: {missing} in {role}'s copy. Check the start command."), "command");
         }
         let fix = "Install the project's packages there, then try again.";
-        return (format!("{command} stopped: {thing} in {role}'s copy. {fix}"), "install");
+        return (format!("{command} stopped: {missing} in {role}'s copy. {fix}"), "install");
     }
-    (format!("{command} stopped before it opened a port."), "command")
+    (format!("`{command}` stopped before it opened a port."), "command")
 }
 
 fn run(program: &str, args: &[&str]) -> String {
@@ -152,8 +157,10 @@ fn kill(pgid: i32, mut child: Option<&mut Child>) {
         return;
     }
     for _ in 0..30 {
-        if let Some(c) = child.as_deref_mut() {
-            let _ = c.try_wait(); // reap the shell, or it counts as alive
+        // reap the shell, or it counts as alive; one stopped by its saved group may be this process's child too
+        match child.as_deref_mut() {
+            Some(c) => drop(c.try_wait()),
+            None => drop(unsafe { libc::waitpid(pgid, std::ptr::null_mut(), libc::WNOHANG) }),
         }
         if gone() {
             return;
@@ -179,6 +186,21 @@ fn stop_saved(running: &Map<String, Value>) {
             kill(pgid as i32, None);
         }
     }
+}
+
+/// As the brain exits: stops the previews running now, all at once, and waits at most 4 seconds for them.
+pub fn stop_all() {
+    let saved = crate::quiet::read_json(&crate::quiet::state_dir().join(FILE), Value::Null);
+    let (stopping, stopped) = std::sync::mpsc::channel::<()>();
+    for (name, group) in saved["running"].as_object().into_iter().flatten() {
+        let (one, stopping) = (Map::from_iter([(name.clone(), group.clone())]), stopping.clone());
+        std::thread::spawn(move || {
+            stop_saved(&one);
+            drop(stopping);
+        });
+    }
+    drop(stopping);
+    let _ = stopped.recv_timeout(Duration::from_secs(4)); // answers once every thread has dropped its end
 }
 
 struct Item {
@@ -209,7 +231,7 @@ impl Item {
         let project = Path::new(&self.project).file_name().map(|n| n.to_string_lossy().into_owned());
         json!({"team": self.team, "role": self.role, "project": project, "state": self.state,
                "command": self.command, "url": self.url, "port": self.shown_port, "reason": self.reason,
-               "output": self.output, "fix": self.fix,
+               "output": self.output, "fix": self.fix, "for_s": self.started.elapsed().as_secs(),
                "install": if self.fix == Some("install") { install_command(&self.path) } else { None }})
     }
 }
@@ -235,7 +257,7 @@ pub struct Previews {
 impl Previews {
     pub fn new(reviews: Arc<Review>) -> Previews {
         let dir = crate::quiet::state_dir();
-        Previews { reviews, file: dir.join("previews.json"), logs: dir.join("previews"), state: Mutex::default() }
+        Previews { reviews, file: dir.join(FILE), logs: dir.join("previews"), state: Mutex::default() }
     }
 
     // --- saved state: the start command per project, and the process groups running now
@@ -446,7 +468,7 @@ impl Previews {
             output: String::new(),
             fix: None,
             lost: None,
-            team_live: self.reviews.team_live(team), // a stopped team's branch can be previewed too
+            team_live: self.reviews.team_live(team).unwrap_or(false), // a stopped team's branch can be previewed too
         };
         let item = Arc::new(Mutex::new(item));
         let mut st = lock(&self.state);
@@ -473,7 +495,7 @@ impl Previews {
                 let i = lock(&item);
                 (!Path::new(&i.path).is_dir(), i.team_live)
             };
-            if gone || (was_live && !self.reviews.team_live(&key.0)) {
+            if gone || (was_live && self.reviews.team_live(&key.0) == Ok(false)) {
                 self.stop(&key.0, &key.1);
             }
         }
@@ -600,7 +622,7 @@ mod tests {
             child,
             pgid: Some(pgid),
             log: "/var/tmp/no-such-log".into(),
-            started: Instant::now(),
+            started: Instant::now() - Duration::from_secs(14),
             installed: false,
             timeout: Duration::ZERO,
             state: "starting",
@@ -612,7 +634,7 @@ mod tests {
             lost: None,
             team_live: false,
         };
-        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(item.view()["for_s"], 14, "how long it has been starting");
         assert!(Previews::update(&mut item));
         assert_eq!((item.state, item.fix, item.pgid), ("failed", Some("command"), None));
         assert!(item.reason.contains("didn't open a port"), "{}", item.reason);

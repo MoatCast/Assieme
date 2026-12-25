@@ -33,7 +33,7 @@ text = "End every report with one line: done, blocked, or needs a decision."
 [[group]]
 id = "safety"
 title = "Safe by default"
-summary = "One command at a time, no pushes or downloads, blocks programs by name, not by wording."
+summary = "One command at a time, no downloads, blocks programs by name, not by wording."
 detail = "An agent does only what its rules allow, and a refusal is reported, never worked around."
 
 [[group.rule]]
@@ -107,7 +107,7 @@ text = "Begin every stop report with the word \"Stopped:\" and the reason, so yo
 [[group]]
 id = "machine"
 title = "Mac resources"
-summary = "Leave 2 cores free, installs only what is already downloaded, only the relevant tests until the end."
+summary = "Leave 2 cores free, only the relevant tests until the end."
 detail = "Agents share your Mac with you. These keep it usable while they work."
 
 [[group.rule]]
@@ -123,7 +123,7 @@ detail = "While iterating, only the tests for what changed; the full set once, o
 text = "While iterating, run only the relevant tests; run the full set once, on the final version, as the evidence."
 
 [[basic]]
-title = "No agent pushes; you merge"
+title = "Assieme merges an agent’s work only when you say so"
 detail = "Builders save versions on their own copy, and reviewers only read. You decide what gets merged."
 
 [[basic]]
@@ -143,7 +143,7 @@ title = "Waiting agents react to a change, not to a timer"
 detail = "Assieme checks every 5 minutes and tells the agent whether the change came, the wait ran out, or it failed."
 
 [[basic]]
-title = "Read an agent’s latest output before acting"
+title = "Assieme reads an agent’s latest output before it acts"
 detail = "On every wake its state and recent output come first; a brief is never resent unread."
 
 [[basic]]
@@ -155,7 +155,7 @@ title = "A lost terminal comes back as a plain terminal, never as an agent witho
 detail = "Assieme brings the terminal back as a shell, and brings an agent back only with its full instructions."
 
 [[basic]]
-title = "Never answer an agent’s permission prompt for it"
+title = "Assieme never answers a permission request for you"
 detail = "Trust is yours to give, and Assieme only removes terminals it started."
 
 [[basic]]

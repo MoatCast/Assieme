@@ -38,7 +38,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Start a program, or a template by name with its task: asm run reviewer "review src/x.rs".
+    /// Start a program: asm run --bg claude.
     Run(RunParams),
     /// List live terminals.
     Ls(ListParams),
@@ -50,8 +50,6 @@ enum Cmd {
     Rm(TerminalParams),
     /// Set labels (key=value; key= removes).
     Label(LabelParams),
-    /// Keep a live terminal after loss (--off disables).
-    Keep(crate::api::KeepParams),
     /// Paste text into a terminal and press Enter (refused while a person's unsent text is in the prompt).
     Send(SendParams),
     /// Wait for your children (--children any) or one terminal; a message to you also ends it.
@@ -85,8 +83,6 @@ enum Cmd {
     },
     /// Follow fact changes as they happen (one JSON line each when piped).
     Events(SubscribeParams),
-    /// Templates you can run by name (~/.config/assieme-core/templates).
-    Templates,
     /// Swap this asm for another build and restart (terminals keep running).
     Update {
         /// The assieme-core binary to use: the app hands over the one it bundles.
@@ -153,16 +149,9 @@ pub fn main() -> i32 {
         Err(e) if !e.use_stderr() || !(piped || args.iter().any(|a| a == "--json")) => e.exit(),
         Err(e) => return fail(&RpcError::new("usage", usage_message(&e), "see `asm --help`"), true),
     };
-    // A template's trailing flags may include --json: parse them before choosing how to print.
-    let (cmd, asked) = match cli.cmd {
-        Some(Cmd::Run(p)) => match Paths::from_env().and_then(|paths| flags_after_task(&paths, p)) {
-            Ok((p, trailing)) => (Some(Cmd::Run(p)), cli.json || trailing),
-            Err(err) => return fail(&err, cli.json || piped),
-        },
-        cmd => (cmd, cli.json),
-    };
+    let asked = cli.json;
     let json = asked || piped;
-    match run(cmd, json, asked) {
+    match run(cli.cmd, json, asked) {
         Ok(Some(out)) => {
             print(&out, json);
             0
@@ -313,9 +302,6 @@ fn bare(paths: &Paths, json: bool) -> Result<Option<Out>, RpcError> {
 /// program's argument that happens to read `--json`.
 fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcError> {
     let paths = Paths::from_env()?;
-    if !matches!(&cmd, Some(Cmd::Serve | Cmd::Hold { .. } | Cmd::Connect { .. })) {
-        crate::platform::legacy_bundle_notice(&paths.state);
-    }
     let Some(cmd) = cmd else {
         return bare(&paths, json);
     };
@@ -383,22 +369,14 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
                 (p.line, p.argv) = (Some(line), Vec::new());
             }
             p.wait = !p.bg;
-            p.die_with_parent = !p.outlive_parent; // what an older core reads
             let r = call("terminal.run", to(&p))?;
             if p.wait && !asked {
                 return ran(&r);
             }
             let address = r["address"].as_str().unwrap_or("?");
-            let mut human = format!("{address} started");
-            if let Some(first) = r.get("first_message") {
-                match first["sent"].as_bool() {
-                    Some(true) => human.push_str("; first message sent"),
-                    _ => human
-                        .push_str(&format!("; first message NOT sent: {}", first["reason"].as_str().unwrap_or("?"))),
-                }
-            }
+            let human = format!("{address} started");
             let mut json = short(&r);
-            for key in ["first_message", "wait", "output"] {
+            for key in ["wait", "output"] {
                 if let Some(v) = r.get(key) {
                     json[key] = v.clone();
                 }
@@ -438,11 +416,6 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
             p.terminal = pick_finished(p.terminal)?;
             let r = call("terminal.rm", to(&p))?;
             let human = format!("removed {}", r["removed"].as_str().unwrap_or("?"));
-            Out { json: r, human }
-        }
-        Cmd::Keep(p) => {
-            let r = call("terminal.keep", to(&p))?;
-            let human = describe(&r);
             Out { json: r, human }
         }
         Cmd::Label(p) => {
@@ -510,26 +483,6 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
         Cmd::Events(p) => {
             follow_events(&paths, to(&p), json)?;
             return Ok(None);
-        }
-        Cmd::Templates => {
-            let r = call("templates.list", json!({}))?;
-            let rows: Vec<String> = r["templates"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|t| match t["error"].as_str() {
-                    Some(e) => format!("{:<16} (broken: {e})", t["name"].as_str().unwrap_or("?")),
-                    None => {
-                        format!("{:<16} {}", t["name"].as_str().unwrap_or("?"), t["description"].as_str().unwrap_or(""))
-                    }
-                })
-                .collect();
-            let human = if rows.is_empty() {
-                format!("no templates yet: add markdown files to {}", crate::templates::dir(&paths).display())
-            } else {
-                rows.join("\n")
-            };
-            Out { json: r, human }
         }
         Cmd::Schema => {
             let r = call("rpc.discover", json!({}))?;
@@ -601,13 +554,14 @@ fn caller() -> String {
 fn follow_events(paths: &Paths, params: Value, json: bool) -> Result<(), RpcError> {
     use std::io::BufRead;
     let stream = client::connect_or_start(paths)?;
-    let snapshot = client::call(&stream, "events.subscribe", params)?;
+    let mut reader = std::io::BufReader::new(&stream);
+    let snapshot = client::call_and_keep(&stream, &mut reader, "events.subscribe", params)?;
     if json {
         println!("{snapshot}");
     } else {
         println!("{}", table(&json!({"terminals": snapshot["terminals"]})));
     }
-    for line in std::io::BufReader::new(&stream).lines() {
+    for line in reader.lines() {
         let Ok(line) = line else { break };
         if json {
             println!("{line}");
@@ -616,11 +570,6 @@ fn follow_events(paths: &Paths, params: Value, json: bool) -> Result<(), RpcErro
         let msg: Value = serde_json::from_str(&line).unwrap_or_default();
         let p = &msg["params"];
         match msg["method"].as_str() {
-            Some("event") if p["type"] == "doc" => {
-                let name = p["data"]["name"].as_str().unwrap_or("?");
-                let machine = p["machine"].as_str().map(|m| format!("{m}/")).unwrap_or_default();
-                println!("{machine}{name}  doc  version {}", p["data"]["version"]);
-            }
             Some("event") => println!(
                 "{:<6} {:<10} {}",
                 p["terminal"].as_str().unwrap_or("?"),
@@ -666,7 +615,6 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("kill", "terminal.kill"),
     ("rm", "terminal.rm"),
     ("label", "terminal.label"),
-    ("keep", "terminal.keep"),
     ("send", "terminal.send"),
     ("wait", "terminal.wait"),
     ("keys", "terminal.keys"),
@@ -679,7 +627,6 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("file write", "file.write"),
     ("file edit", "file.edit"),
     ("events", "events.subscribe"),
-    ("templates", "templates.list"),
     ("schema", "rpc.discover"),
     ("server start", "server.status"),
     ("server status", "server.status"),
@@ -691,13 +638,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("machine rename", "machine.rename"),
     ("machine rm", "machine.rm"),
 ];
-/// Methods without a command: the client's own (handshake, opaque document
-/// storage, the app's brain restart), and the pieces of a put between cores.
+/// Methods without a command: the client's own (handshake, the app's brain
+/// restart), and the pieces of a put between cores.
 pub const API_ONLY: &[&str] = &[
     "terminal.status.set",
     "hello",
-    "doc.get",
-    "doc.set",
     "brain.restart",
     "terminal.put_begin",
     "terminal.put_chunk",
