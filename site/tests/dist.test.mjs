@@ -1,6 +1,7 @@
 // Checks of the built page: npm test builds first.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { sidebar } from '../src/data/docs.mjs';
 
@@ -122,4 +123,14 @@ test('AI agents: each page has a Markdown version, and the start page states the
 test('the IndexNow key has its file', () => {
   const key = /const key = '(\w+)'/.exec(readFileSync(new URL('../scripts/indexnow.mjs', import.meta.url), 'utf8'))[1];
   assert.equal(readFileSync(`${dist}${key}.txt`, 'utf8'), key);
+});
+test('AI agents: the install instructions are the repository’s, and their skill matches its digest', () => {
+  const install = readFileSync(new URL('../../install.md', import.meta.url), 'utf8');
+  assert.equal(readFileSync(`${dist}install.md`, 'utf8'), install);
+  assert.ok(readFileSync(`${dist}llms.txt`, 'utf8').includes('https://assieme.dev/install.md'));
+  const folder = `${dist}.well-known/agent-skills/`;
+  const [entry] = JSON.parse(readFileSync(`${folder}index.json`, 'utf8')).skills;
+  const skill = readFileSync(folder + entry.url, 'utf8');
+  assert.equal(entry.digest, `sha256:${createHash('sha256').update(skill).digest('hex')}`);
+  assert.ok(skill.startsWith(`---\nname: ${entry.name}\ndescription: ${entry.description}\n---\n`) && skill.endsWith(install));
 });

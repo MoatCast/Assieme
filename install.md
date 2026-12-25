@@ -1,8 +1,13 @@
 # Install Assieme (for coding agents)
 
-You are a coding agent, and the person you work for asked you to install Assieme on their Mac. Follow these steps in
-order. Use no `sudo`, change no system or security setting, and do not answer macOS prompts for them. If a step fails,
-stop and tell them what it printed.
+Follow these steps only if the person you work for asked you to install Assieme on their Mac. If they only asked about
+it, tell them what it does and ask first.
+
+Go in order. Use no `sudo`, change no system or security setting, and do not answer macOS prompts for them. If a step
+fails, stop and tell them what it printed.
+
+The steps add the app to Applications, open it, which starts its background service, and add its plugin to the coding
+agent you are.
 
 Installing needs the network and the Applications folder. If your own sandbox blocks a command ("Operation not
 permitted"), say which command and why it is needed, and let the person decide whether to allow it.
@@ -63,8 +68,34 @@ It must print `accepted` and `source=Notarized Developer ID`. If it does not, do
 open /Applications/Assieme.app
 ```
 
-Then tell the person:
+If macOS asks whether to open an app from the internet, the person chooses Open. Wait for them.
 
-- Assieme is installed and open. If macOS asks whether to open an app from the internet, choosing Open is up to them.
+## 5. Add the plugin
+
+With the plugin, the person can start teams, answer agents and merge their work from a session with you. It exists for
+Claude Code and for Codex. If you are another agent, skip this step. If the person did not ask for the plugin, ask them
+first.
+
+Set `app` to `claude-code` if you are Claude Code, or to `codex` if you are Codex. Then run this as one script. It waits
+up to a minute for Assieme to start:
+
+```sh
+app=claude-code
+core=/Applications/Assieme.app/Contents/Resources/asm-bin/assieme-core
+for i in $(seq 30); do
+  echo '{}' | "$core" cli call assistants.status | grep -q '"apps"' && break
+  sleep 2
+done
+echo "{\"app\": \"$app\"}" | "$core" cli call assistants.install
+```
+
+It worked if the reply shows `"installed":true` for your app and no `problem`. If it did not, tell the person what the
+reply says. They can also add the plugin in Assieme: **Settings › General › Use Assieme from other apps › Install**.
+
+## 6. Tell the person
+
+- Assieme is installed and open.
+- If you added the plugin: it works in a new session, where they can ask, for example, "What needs me?" They can remove
+  it in the same place in Settings.
 - Assieme finds the coding agents already on this Mac, with their own sign-ins and plans.
 - Next, they choose a project, describe the task and start the team. Leave that to them.

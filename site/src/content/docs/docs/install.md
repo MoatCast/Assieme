@@ -47,10 +47,12 @@ brew install --cask moatcast/assieme/assieme
 Paste this into Claude Code or Codex:
 
 ```text
-Install Assieme on this Mac. Follow https://raw.githubusercontent.com/MoatCast/assieme/main/install.md
+Install Assieme and its plugin on this Mac. Follow https://assieme.dev/install.md
 ```
 
-The agent checks your Mac, installs the app, verifies its signature and opens it.
+The agent checks your Mac, installs the app, verifies its signature and opens it. Then it adds the
+[plugin](./control-from-claude-code-or-codex.md), so you can control Assieme from a session. You can [read the
+instructions](https://assieme.dev/install.md) first.
 
 ## Open it for the first time
 

@@ -8,7 +8,9 @@
   Cache-Control: public, max-age=31536000, immutable
 # For AI agents: a page also has a Markdown version, which a Cloudflare rule serves when an agent asks for Markdown
 /
-  Link: </index.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"; type="text/plain", </docs/>; rel="service-doc"
+  Link: </index.md>; rel="alternate"; type="text/markdown", </llms.txt>; rel="describedby"; type="text/plain", </docs/>; rel="service-doc", </.well-known/agent-skills/index.json>; rel="agent-skills"; type="application/json"
   Vary: Accept
 /docs/*
   Vary: Accept
+/.well-known/agent-skills/*
+  Access-Control-Allow-Origin: *

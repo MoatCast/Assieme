@@ -117,7 +117,7 @@ Build (formerly Cursor) or Antigravity. Claude Code and Codex have the most comp
 Or paste this into Claude Code or Codex:
 
 ```text
-Install Assieme on this Mac. Follow https://raw.githubusercontent.com/MoatCast/assieme/main/install.md
+Install Assieme and its plugin on this Mac. Follow https://assieme.dev/install.md
 ```
 
 <details>
