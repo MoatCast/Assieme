@@ -212,6 +212,19 @@ fn the_next_start_does_not_sweep_after_a_normal_stop() {
     assert!(survivors.0.iter().all(|p| running(*p)), "the next start killed a detached program");
 }
 
+/// An agent's restart: the commands it left running end with it, and another terminal's stay.
+#[test]
+fn a_kill_that_asks_for_it_ends_detached_programs_too() {
+    let s = Session::new();
+    let t = run(&s, &format!("{} sleep 300", stubborn(&s, "detached", true)));
+    run(&s, &format!("{} sleep 300", stubborn(&s, "neighbour", true)));
+    let pids = Survivors(started(&s, &["detached", "neighbour"]));
+    let killed = s.connect().call(1, "terminal.kill", serde_json::json!({"terminal": t, "detached": true}));
+    assert_eq!(killed["result"]["state"], "finished", "{killed}");
+    assert!(!running(pids.0[0]), "its detached program is alive");
+    assert!(running(pids.0[1]), "another terminal's program was ended");
+}
+
 /// "Stop agents and quit": Codex runs each command in a session of its own, so a normal stop spares it.
 #[test]
 fn a_stop_that_asks_for_it_ends_detached_programs_too() {

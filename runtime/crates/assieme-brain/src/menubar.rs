@@ -260,7 +260,7 @@ fn asks(built: &Value) -> Vec<&Value> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|a| !a["fix"].is_null() && !listed.contains(text(a, "role")))
+        .filter(|a| a["kept"] != true && !a["fix"].is_null() && !listed.contains(text(a, "role")))
         .collect()
 }
 

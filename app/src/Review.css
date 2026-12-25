@@ -67,6 +67,8 @@
 .review .test-question-input:focus { box-shadow: inset 0 0 0 1.5px var(--color-focus); }
 .review .check-detail { margin: 0 0 0 22px; padding: var(--spacing-2); max-height: 160px; overflow: auto; border-radius: var(--radius-row); background: var(--color-terminal);
   font: var(--text-xs)/var(--leading-code) var(--font-code); color: var(--color-terminal-text); white-space: pre-wrap; }
+.review .check-detail.folded { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review .check-more { align-self: flex-start; margin-left: calc(22px - var(--spacing-2)); } /* its words under the detail */
 
 /* Files: the chosen one raised. */
 .review .side-group.files { gap: var(--spacing-0_5); }

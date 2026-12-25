@@ -443,22 +443,19 @@ test("suggested answers that join an answered question don't bring it back", asy
   expect(cardLabel()).toBeUndefined();
 });
 
-test("Keep paused for the whole team leaves the place to the next agent that waits, until midnight", async () => {
-  const at = new Date(2026, 11, 23, 14, 31).getTime();
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(at);
-  const limit = (r: string) => pane(r, { state: "idle", since_s: 900, fix: { id: `l-${r}`, text: "Paused", budget: "*", limit: 2_000_000, buttons: [{ id: "more", label: "Allow 2M more", kind: "budget" }, { id: "keep", label: "Keep paused", kind: "keep" }] } });
-  const map = MAP({ panes: [limit("a"), limit("b"), asking("planner", 60)] });
-  const { view, ...props } = await show(map);
+test("Keep paused for the whole team leaves the place to the next agent that waits, for as long as the service keeps it", async () => {
+  const limit = (r: string, kept = false) => pane(r, { state: "idle", since_s: 900, fix: { id: `l-${r}`, text: "Paused", budget: "*", kept, limit: 2_000_000, buttons: [{ id: "more", label: "Allow 2M more", kind: "budget" }, { id: "keep", label: "Keep paused", kind: "keep" }] } });
+  const map = (kept: boolean) => MAP({ panes: [limit("a", kept), limit("b", kept), asking("planner", 60)] });
+  await show(map(false));
+  expect(next()).not.toBeNull(); // the pause waits for an answer too, after the agent that needs the person
+  fireEvent.click(next()!);
+  await tick(650);
   await answer("Keep paused");
   expect(cardLabel()).toBe("planner is waiting for you");
-  vi.setSystemTime(at + 3_600_000);
-  view.rerender(<TeamOverview {...props} map={{ ...map }} />);
+  cleanup();
+  await show(map(true)); // another window, or after a restart
   expect(cardLabel()).toBe("planner is waiting for you");
   expect(next()).toBeNull();
-  vi.setSystemTime(at + 24 * 3_600_000); // the next day's pause is another one
-  view.rerender(<TeamOverview {...props} map={{ ...map }} />);
-  expect(next()).not.toBeNull();
 });
 
 test("no digit answers in the first moment after Team overview opens", async () => {

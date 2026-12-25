@@ -58,6 +58,21 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
     assert_eq!(team["roles"], json!(["dev"]));
     assert_eq!(team["detail"], "t used 1K of the team’s 1K tokens. Messages to it wait until you decide.");
 
+    // "Keep paused" is kept, by the service: the pause stays and asks no more
+    let kept = || {
+        budget::view("t", &used, 1200, now)["asks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["kept"] == true)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kept(), [false, false]);
+    assert_eq!(budget::keep("t", "*")["ok"], true);
+    assert_eq!(kept(), [true, false], "the team's, not dev's own");
+    assert!(budget::check("t", &built, &rt, now, None, Some(&log)).is_empty(), "still one pause");
+    assert_eq!(budget::keep("t", "nobody"), json!({"ok": false, "detail": "This has already carried on."}));
+
     budget::resume("t", "*", 450, &rt, Some(now), "you", Some(&log));
     let rows = || -> Vec<serde_json::Value> {
         std::fs::read_to_string(&log).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()

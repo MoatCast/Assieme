@@ -103,9 +103,11 @@ test("an agent that needs you without a question says how long it made no progre
 });
 
 test("an agent paused after a fix, or at its daily limit, waits for you", () => {
-  const paused = { id: "f", text: "Paused", buttons: [], budget: "*" };
-  const m = score({ panes: [idle("a", { paused_by_fix: true, since_s: 300 }), idle("b", { fix: paused, since_s: 20 })] }, line({ a: [busy("13:00", "14:00")], b: [] }));
-  expect(m.rows.map((r) => r.state.words)).toEqual(["Waiting for you, 5 min", "Waiting for you"]);
+  const paused = { id: "f", text: "Paused", buttons: [], budget: "b" };
+  const m = score({ panes: [idle("a", { paused_by_fix: true, since_s: 300 }), idle("b", { fix: paused, since_s: 20 }),
+    idle("c", { fix: { ...paused, budget: "c", kept: true } }), idle("d", { fix: { ...paused, budget: "*" } })] }, line({ a: [busy("13:00", "14:00")], b: [], c: [busy("13:00", "14:00")] }));
+  expect(m.rows.map((r) => [r.state.mark, r.state.words])).toEqual([["needs", "Waiting for you, 5 min"], ["needs", "Waiting for you"],
+    ["note", "Paused until midnight"], ["note", "Paused until midnight"]]);
 });
 
 test("agents that never worked, wait for another agent, or stopped are not called finished", () => {
@@ -115,6 +117,15 @@ test("agents that never worked, wait for another agent, or stopped are not calle
   }, line({ planner: [busy("13:00", null)], tester: [busy("13:00", "13:10")] }));
   expect(m.rows.map((r) => [r.state.mark, r.state.words])).toEqual([
     [null, "Working since 13:00"], [null, "Waiting for planner"], [null, "No activity recorded"], [null, "Stopped"], ["note", "Waiting for a limit"]]);
+});
+
+test("an agent that worked and waits for its parent again is not called finished, until it has reported", () => {
+  const at = (reported: number) => score({
+    panes: [pane("planner"), idle("reviewer", { since_s: 60 })],
+    nodes: [{ role: "reviewer", state: "idle", since_s: 60, agent: "claude", parent: "planner", group: null }],
+    edges: [{ from: "reviewer", to: "planner", wakes: reported }] as TeamMap["edges"],
+  }, line({ planner: [busy("13:00", null)], reviewer: [busy("13:00", "13:20")] })).rows[1].state.words;
+  expect([at(0), at(1)]).toEqual(["Waiting for planner", "Finished at 13:20"]);
 });
 
 test("no progress: a stuck agent now, and an earlier fix with its minutes, ending when Assieme helped", () => {
@@ -355,7 +366,8 @@ test("a note says why and what: full memory, with its share when it is known", (
 test("a note says why and what: no progress, and a hint before a step", () => {
   expect(noted(fix("tester", "checking", "14:22", { measured: measured({ minutes: 10 }) }))[0]).toMatchObject({
     text: "It made no progress for 10 min, so it was asked to try another way", result: "checking", until: "14:32" });
-  expect(noted(fix("tester", "still_stuck", "14:22"))[0].result).toBe("stuck");
+  const stuck = (state: Pane["state"]) => fixNotes(MAP({ panes: [pane("tester", { state })], done: [fix("tester", "still_stuck", "14:22")] }), t("14:32"))[0].result;
+  expect([stuck("stuck"), stuck("working")]).toEqual(["stuck", null]); // it has gone on since
   expect(noted(fixRow("tester", null, "14:22", { day: DAY, measured: null }))[0]).toMatchObject({ text: "Assieme gave it a hint before its next step", result: null });
 });
 

@@ -14,6 +14,7 @@ import { useSetupStatus } from "./useSetupStatus";
 import { Dropdown, DropdownLabel, Key, MenuButton, MenuHeading, MenuItem, MenuNote, Sheet, SidePanel, StatusMark, TextAction, TextField } from "./ui";
 import type { Instrument } from "./instruments";
 import { errorText } from "./format";
+import { useKept } from "./useKept";
 import { usePoll } from "./usePoll";
 import "./AgentDetail.css";
 
@@ -133,7 +134,7 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
   onClose: () => void;
   onChanged: () => void;
 }) {
-  const [d, setD] = useState<Detail | null>(null);
+  const [d, setD] = useKept<Detail | null>(`agent/${team}/${role}`);
   const [draft, setDraft] = useState<RoleChange>({}); // only what differs; a poll never touches it
   const [tools, setTools] = useState<AgentTools | null>(null);
   const [presets, setPresets] = useState<Presets | null>(null);

@@ -21,6 +21,7 @@ export type Row = {
   share?: string;            // Done: "shares `launch.rs`", after the line in the note colour
   findings?: string;         // Done: the line is about open findings and opens them; its button's name
   at?: number;               // Done: when its last change was made, for the finish order
+  asks?: boolean;            // Paused: the question about its limit is still open
 };
 export type Group = { name: string; summary: string; fixing: number; open: boolean; rows: Row[] };
 export type ListModel = {
@@ -28,6 +29,8 @@ export type ListModel = {
   startingCount: number;     // how many start: none that has merged or stopped earlier
   stopped: boolean;          // no agent runs and none is starting
   needs: Row[]; working: (Row | Group)[]; done: (Row | Group)[];
+  /** Paused until midnight, by the team's daily limit or by the person's own choice; `asks`: the limit's question is open. */
+  paused: Row[];
   stale: boolean;
   toReview: number;          // "To review · 4"
   /** The whole team didn't start (Paper "whole team failed to start"): its agents are listed under Not started and the
@@ -91,9 +94,21 @@ export function stateWord(p: Pane, helping: boolean, review: boolean): string {
   return p.briefed === false ? "Hasn’t had its brief" : "Finished";
 }
 
+/** Paused at a daily limit with no coral row: the whole team is, or the person keeps this agent paused. */
+export const quietPause = (p: Pane) => !!p.fix?.budget && (p.fix.budget === "*" || !!p.fix.kept);
+
+/** Idle while its parent still works: it waits for work from it, it hasn't finished (a reviewer before the first commit). */
+export function waitsForParent(p: Pane, map: TeamMap): string | null {
+  const parent = map.nodes.find((x) => x.role === p.role)?.parent ?? null;
+  const busy = map.panes.some((x) => x.role === parent && ["working", "asking", "stuck"].includes(x.state));
+  const reported = map.edges.some((e) => e.from === p.role && e.to === parent && e.wakes > 0); // it sent its parent a result
+  return busy && !reported ? parent : null;
+}
+
 /** `review`: commits waiting for the person's review; that work stays under Done (decision D2). */
 function needsLine(p: Pane, review: boolean): string | null {
-  if (p.fix?.budget) return p.fix.budget === "*" ? "Paused at the team’s limit" : p.fix.limit ? `Paused at its ${tokens(p.fix.limit)} limit` : "Paused at its daily limit";
+  if (p.signed_out) return p.briefed === false ? didntStart(`${kindName(p.agent)} isn’t signed in`) : `${kindName(p.agent)} isn’t signed in`;
+  if (p.fix?.budget) return p.fix.limit ? `Paused at its ${tokens(p.fix.limit)} limit` : "Paused at its daily limit";
   if (p.paused_by_fix || p.fix?.pause) return "Paused: Assieme’s fix didn’t work";
   if (p.state === "asking") return p.fix ? `Asking: ${lowerFirst(short(p.fix.text))}` : "Asking you";
   if (p.state === "stuck") return plain(p.fix?.text || p.detail || "Seems stuck");
@@ -123,7 +138,7 @@ const finishedRows = (done: (Row | Group)[]) => done.flatMap((x) => (isGroup(x) 
 export const agentFinished = (m: ListModel, role: string) => finishedRows(m.done).some((r) => r.role === role);
 
 /** At least one agent has finished, and none works, needs you, starts or waits. */
-export const teamFinished = (m: ListModel) => !m.stopped && !m.starting && !m.failed && !m.needs.length && !m.working.length && finishedRows(m.done).length > 0;
+export const teamFinished = (m: ListModel) => !m.stopped && !m.starting && !m.failed && !m.needs.length && !m.paused.length && !m.working.length && finishedRows(m.done).length > 0;
 
 export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Starting[], fixedRecently: Record<string, string>,
   now: Date = new Date(), findings: TeamFinding[] = [], narrow = false, cut?: CutOffTeam,
@@ -165,7 +180,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     return r;
   };
 
-  const needs: Row[] = [], working: Row[] = [], done: Row[] = [];
+  const needs: Row[] = [], working: Row[] = [], paused: Row[] = [], done: Row[] = [];
   const gone = missing(cut, map.panes);
   const isGone = (role: string) => gone.some((a) => a.role === role);
   const here = starting.filter((s) => s.team === map.team);
@@ -214,6 +229,11 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
       working.push(row(p.role, "assieme", "Assieme is helping it", "assieme", "working", { spinner: true }));
       continue;
     }
+    if (quietPause(p)) {
+      const whose = p.fix!.budget === "*" ? "the team’s limit" : p.fix!.limit ? `its ${tokens(p.fix!.limit)} limit` : "its daily limit";
+      paused.push(row(p.role, "done", `Until midnight, at ${whose}`, "mute", "paused", { asks: !p.fix!.kept }));
+      continue;
+    }
     const need = needsLine(p, review.has(p.role));
     if (need) {
       needs.push(row(p.role, "needs", need, "needs", "needs you", { right: minutes(p.since_s), waited: p.since_s ?? 0 }));
@@ -240,11 +260,8 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
         continue;
       }
       const n = review.get(p.role) ?? null;
-      // idle while its parent still works: it waits for work from it, it hasn't finished (a reviewer before the first commit)
-      const parent = map.nodes.find((x) => x.role === p.role)?.parent ?? null;
-      const busy = map.panes.find((x) => x.role === parent && ["working", "asking", "stuck"].includes(x.state));
-      const reported = map.edges.some((e) => e.from === p.role && e.to === parent && e.wakes > 0); // it sent its parent a result
-      if (!n && !fixed && busy && !reported) {
+      const parent = waitsForParent(p, map);
+      if (!n && !fixed && parent) {
         working.push(row(p.role, "working", lead?.line ?? `Waiting for ${parent}`, lead?.tone ?? "mute", "working", { pose: "idle", spinner: false }));
         continue;
       }
@@ -273,7 +290,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const startingNow = here.some((s) => !s.done && !s.error) && map.panes.every((p) => p.state === "exited" || startingRoles.has(p.role));
   const listed = new Set(finished.map((r) => r.role));
   const order = mergeOrder(changes.filter((c) => listed.has(c.role)));
-  return { starting: startingNow, startingCount: startingRoles.size, stopped, needs, working: grouped(map, working, "working"),
+  return { starting: startingNow, startingCount: startingRoles.size, stopped, needs, paused, working: grouped(map, working, "working"),
     done: grouped(map, done, "done"), stale, toReview, order, failed: teamFailed, notStarted };
 }
 
@@ -290,12 +307,15 @@ function grouped(map: TeamMap, rows: Row[], section: "working" | "done"): (Row |
     mine.forEach((r) => taken.add(r.role));
     // the lead's own row first: the one the group is named after, else one the others in it report to
     const rank = (r: Row) => (r.role === g.name ? 0 : map.nodes.some((n) => n.parent === r.role && g.roles.includes(n.role)) ? 1 : 2);
-    mine.sort((a, b) => rank(a) - rank(b));
+    const first = (r: Row) => (r.review ? 0 : 1); // changes to review before the lead
+    mine.sort((a, b) => first(a) - first(b) || rank(a) - rank(b));
     const fixing = mine.filter((r) => r.spinner).length;
     const review = mine.filter((r) => r.review).length;
     const rest = section === "working" ? mine.length > fixing && `${mine.length - fixing} working`
       : [review && `${review} to review`, mine.length - review && `${mine.length - review} done`].filter(Boolean).join(" · ");
     out.push({ name: g.name, summary: [rest, fixing && `${fixing} being helped`].filter(Boolean).join(" · "), fixing, open: fixing > 0, rows: mine });
   }
-  return [...out, ...rows.filter((r) => !taken.has(r.role))];
+  const all = [...out, ...rows.filter((r) => !taken.has(r.role))];
+  const waits = (x: Row | Group) => (isGroup(x) ? x.rows.some((r) => r.review) : !!x.review);
+  return [...all.filter(waits), ...all.filter((x) => !waits(x))];
 }

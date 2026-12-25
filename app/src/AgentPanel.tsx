@@ -23,6 +23,7 @@ import "./AgentPanel.css";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
 import { clock, errorText } from "./format";
+import { useKept } from "./useKept";
 import { usePoll } from "./usePoll";
 
 /** Sign in for a failed start (Paper "action results": Sign in to Codex). It starts by itself once signed in. */
@@ -212,7 +213,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   /** What stays to be said once this panel has gone. */
   onNotice?: (notice: ReactNode) => void;
 }) {
-  const [d, setD] = useState<Detail | null | undefined>(undefined); // undefined: not answered yet
+  const [d, setD] = useKept<Detail | null>(`agent/${team}/${pane.role}`); // undefined: not answered yet; null: the first answer failed
   const [work, setWork] = useState<AgentWork | null>(null);
   const [details, setDetails] = useState(false);
   const [sent, setSent] = useState<{ label: string; at: string; held: HeldAnswer | null; was: string } | null>(() =>
@@ -236,11 +237,13 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const pv = usePreviews(3000, onReview);
   const role = pane.role;
 
+  const known = useRef(d);
+  known.current = d;
   usePoll(async (live) => {
     // each shows as soon as it answers: a slow agent.work held the list back for seconds (bug 49)
     await Promise.all([
       // a failed poll leaves the last answer; the list says when the brain is away
-      agentDetail(team, role).then((got) => { if (live()) setD(got ?? null); }, () => { if (live()) setD((was) => was ?? null); }),
+      agentDetail(team, role).then((got) => { if (live()) setD(got ?? null); }, () => { if (live()) setD(known.current ?? null); }),
       agentWork(team, role).catch(() => null).then((w) => { if (live()) setWork(w); }),
     ]);
   }, 5000, [team, role]);

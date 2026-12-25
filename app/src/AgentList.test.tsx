@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import AgentList, { HOLD_MS, type Selection } from "./AgentList";
+import AgentList, { type Selection } from "./AgentList";
 import type { TeamMap } from "./bridge";
 import { listModel } from "./listModel";
 import { FOUR } from "./test/fixtures/findings";
@@ -71,25 +71,33 @@ test("only the chevron folds a group, not its name", () => { // suggestion §23
   expect(screen.getByRole("button", { name: /f1, working/ })).toBeInTheDocument();
 });
 
-test("rows keep their places while the pointer moves over them, so a click opens the agent it aimed at", () => { // bug 20
+test("rows keep their places and show what is new while the pointer is over the list", () => { // bug 20
   vi.useFakeTimers();
-  const at = (working: string[]) => listModel(MAP({ panes: [...working.filter((r) => r !== "builder-4").map((r) => pane(r)), pane("builder-4", { state: working.includes("builder-4") ? "working" : "asking", fix: Q("Which file?") })] }),
+  const at = (asks: boolean, more: string[] = []) => listModel(MAP({ panes: [...["builder-1", ...more].map((r) => pane(r)), pane("builder-4", { state: asks ? "asking" : "working", fix: asks ? Q("Which file?") : null })] }),
     [], [], {}, new Date(2026, 10, 20, 14, 26));
-  const onSelect = vi.fn();
-  const before = at(["builder-1", "builder-4"]);
-  const { rerender } = render(<AgentList model={before} selected={{ kind: "view", view: "overview" }} onSelect={onSelect} />);
+  const list = (model: ReturnType<typeof at>) => <AgentList model={model} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()} />;
+  const { rerender } = render(list(at(false)));
   const order = () => screen.getAllByRole("button", { name: /^builder/ }).map((b) => b.getAttribute("data-entry"));
   const was = order();
   fireEvent.pointerMove(screen.getByTestId("agent-sections"));
-  rerender(<AgentList model={at(["builder-1"])} selected={{ kind: "view", view: "overview" }} onSelect={onSelect} />); // builder-4 now asks
+  rerender(list(at(true))); // builder-4 now asks
   expect(order()).toEqual(was);
-  act(() => { vi.advanceTimersByTime(HOLD_MS + 10); });
-  expect(order()).not.toEqual(was); // a resting pointer lets the change through
-  fireEvent.pointerMove(screen.getByTestId("agent-sections"));
-  rerender(<AgentList model={before} selected={{ kind: "view", view: "overview" }} onSelect={onSelect} />);
-  expect(order()).not.toEqual(was);
+  expect(screen.getByText("Asking: which file?")).toBeInTheDocument(); // in its old place, with its new line
+  act(() => { vi.advanceTimersByTime(9_000); });
+  expect(order()).toEqual(was); // also under a resting pointer
+  rerender(list(at(true, ["builder-2"]))); // an agent that joins goes last
+  expect(order()).toEqual([...was, "agent:builder-2"]);
   fireEvent.pointerLeave(screen.getByTestId("agent-sections"));
-  expect(order()).toEqual(was); // leaving the list lets it through at once
+  expect(order()).toEqual(["agent:builder-4", "agent:builder-1", "agent:builder-2"]);
+  fireEvent.pointerMove(screen.getByTestId("agent-sections"));
+  rerender(list(at(false)));
+  fireEvent.blur(window); // another app in front: no pointer event may tell that it left
+  expect(order()).toEqual(was);
+  fireEvent.pointerMove(screen.getByTestId("agent-sections"));
+  rerender(list(at(true)));
+  expect(order()).toEqual(was);
+  act(() => { vi.advanceTimersByTime(10_000); }); // left lying there: no heading may go on saying what is over
+  expect(order()).toEqual(["agent:builder-4", "agent:builder-1"]);
   vi.useRealTimers();
 });
 
@@ -198,4 +206,13 @@ test("a name in a row's line is in the code font, and a plan's limit has its mar
   show({ kind: "view", view: "overview" }, listModel(MAP({ panes: [pane("reviewer", { reading: "tester" }), pane("b", { state: "at-limit", detail: "Codex limit" })] }), [], [], {}));
   expect(screen.getByText("tester", { selector: ".row-line code" }).parentElement!.textContent).toBe("Reading tester’s changes");
   expect(screen.getByText("Codex limit").querySelector(".ui-mark")).not.toBeNull();
+});
+
+test("paused agents stand between Working and Done, and Needs you stays in view", () => {
+  const paused = pane("p", { state: "idle", fix: { id: "b", text: "Paused", buttons: [], budget: "p", kept: true, limit: 3_000_000 } });
+  show({ kind: "view", view: "overview" }, listModel(MAP({ panes: [pane("d", { state: "idle" }), paused, pane("w"), pane("n", { state: "asking", fix: Q("Go?") })] }), [], [], {}));
+  expect([...document.querySelectorAll(".list-label")].map((x) => x.textContent)).toEqual(["Needs you", "Working", "Paused", "Done"]);
+  const scroller = document.querySelector<HTMLElement>(".agent-scroll")!;
+  expect(scroller.textContent).toContain("Working");
+  expect(scroller.textContent).not.toContain("Needs you");
 });

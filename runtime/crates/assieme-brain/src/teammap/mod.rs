@@ -42,10 +42,10 @@ pub fn needs_you(p: &Value) -> bool {
     NEEDS_YOU.iter().any(|s| p["state"] == *s) || p["paused_by_fix"] == true || p["asks_fix"] == true
 }
 
-/// `needs_you`, or stopped at a daily limit: every agent the window lists under "Needs you". The menu bar counts a
-/// limit's pause once, from the budget's own question, and so asks `needs_you`.
+/// `needs_you`, or the first agent of a pause at a daily limit that still asks the person. The menu bar counts that pause
+/// from the budget's own question, and so asks `needs_you`.
 pub fn waits_for_you(p: &Value) -> bool {
-    needs_you(p) || !p["fix"]["budget"].is_null()
+    needs_you(p) || (!p["fix"]["budget"].is_null() && p["fix"]["asks"] == true)
 }
 
 /// Whose work an agent is reading: a reviewer at work, in a turn that agent's message started.
@@ -247,6 +247,29 @@ fn end_all(pids: &BTreeSet<i32>) -> bool {
     }
 }
 
+/// The person's own agents usually share their folder's name with Assieme's team there. While that team is stopped both
+/// are listed, so theirs gets another name.
+fn beside_stopped<T>(groups: &mut [(String, T)], rows: &[Value]) {
+    for (name, _) in groups {
+        let mut ours = rows.iter().filter(|r| r["labels"][team::TEAM] == name.as_str()).peekable();
+        if ours.peek().is_some() && ours.all(|r| r["state"] != "live") {
+            name.push_str("-outside");
+        }
+    }
+}
+
+/// How the Activity row of a removal begins.
+pub(crate) const REMOVED: &str = "You removed it from the team.";
+
+/// When each name was last freed today, by its agent's removal: what was done before is another agent's.
+fn freed(team_name: &str) -> BTreeMap<String, i64> {
+    let gone =
+        |e: &Value| e["action"] == "stop_agent" && e["team"] == team_name && text(e, "reason").starts_with(REMOVED);
+    let all = activity::entries(None, None); // oldest first
+    let at = |e: &Value| Some((text(e, "agent").to_string(), status::parse_ts(&e["at"])?.as_millisecond()));
+    all.iter().filter(|e| gone(e)).filter_map(at).collect()
+}
+
 /// Remove Agent on a start that failed: stop its terminal if one runs and take it out of the saved team.
 fn remove_agent(rt: &Runtime, team_name: &str, role: &str) -> Result<Value, BrainError> {
     let rows = rt.list(&BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]), false).map_err(|_| {
@@ -260,7 +283,7 @@ fn remove_agent(rt: &Runtime, team_name: &str, role: &str) -> Result<Value, Brai
         let _ = newteam::forget_role(&folder, role);
     }
     comeback::withdraw(team_name, Some(role));
-    let reason = "You removed it from the team. Its branch and files stay.";
+    let reason = &format!("{REMOVED} Its branch and files stay.");
     live::record(live::Record {
         action: "stop_agent",
         agent: role,
@@ -404,7 +427,8 @@ impl Brain {
         if st["show_found_teams"] != true {
             return (agents, vec![]); // Settings › Teams: agents started outside Assieme are not teams
         }
-        let groups = found_groups(&agents, st["groups"].as_object().unwrap_or(&Map::new()), &taken);
+        let mut groups = found_groups(&agents, st["groups"].as_object().unwrap_or(&Map::new()), &taken);
+        beside_stopped(&mut groups, &self.assieme_rows(None));
         (agents, groups)
     }
 
@@ -414,7 +438,6 @@ impl Brain {
         if rows.iter().any(|r| r["state"] == "live") {
             return (rows, self.collect(now), false);
         }
-        // A stopped team and the person's own agents in that folder usually share a name: the running ones win.
         let (agents, groups) = self.found(now);
         match groups.into_iter().find(|g| g.0 == name) {
             None => (rows, agents, false),
@@ -723,10 +746,18 @@ impl Brain {
         let now = status::now_utc();
         let built = self.map(team_name)?;
         let rows = self.assieme_rows(Some(team_name));
+        let freed = freed(team_name);
+        // a new run of the team begins without the last one's work
+        let run = rows.iter().filter_map(|r| r["labels"][team::RUN].as_str()?.parse().ok()).max();
+        let since = |role: &str| {
+            let from = freed.get(role).copied().max(run).and_then(|ms| Timestamp::from_millisecond(ms).ok());
+            from.map_or(midnight(now), |t| t.max(midnight(now)))
+        };
         let began = |p: &Value| turn_began(rows.iter().find(|r| r["address"] == p["address"])?);
         let busy_of = |sessions: &[Session], p: &Value| {
             let mine: Vec<&Session> = sessions.iter().filter(|x| x.agent == text(p, "role")).collect();
-            busy_spans(&mine, midnight(now))
+            let since = since(text(p, "role"));
+            busy_spans(&mine, since)
         };
         let (mut sessions, mut read_at, mut ready) = self.today.last();
         let mut mine = sessions_of(&rows, &sessions);
@@ -738,7 +769,7 @@ impl Brain {
         let iso = |ms: i64| Timestamp::from_millisecond(ms).map_or(Value::Null, |t| json!(t.to_string()));
         let roles: Vec<String> = objects(&built, "panes").iter().map(|p| text(p, "role").to_string()).collect();
         let mut handed = handovers(&mine, &roles.iter().cloned().collect());
-        handed.retain(|h| h.2 >= midnight(now)); // the logs last read may still be yesterday's
+        handed.retain(|h| h.2 >= since(&h.0).max(since(&h.1))); // the logs last read may still be yesterday's
         let steps = steps(&handed, &roles);
         let out: Vec<Value> = objects(&built, "panes")
             .iter()
@@ -1322,8 +1353,7 @@ impl Brain {
         }
         for (name, agents) in &groups {
             match out.iter_mut().find(|t| t["name"] == name.as_str()) {
-                Some(t) if t["agents"] != 0 => {}
-                Some(t) => *t = json!({"name": name, "kind": "found", "agents": agents.len()}),
+                Some(_) => {} // a team that runs under the same name
                 None => out.push(json!({"name": name, "kind": "found", "agents": agents.len()})),
             }
         }
@@ -2078,13 +2108,17 @@ mod headline_tests {
     fn the_title_counts_an_agent_paused_at_its_limit() {
         let pane = |role: &str, state: &str| json!({"role": role, "state": state});
         let mut paused = pane("tester", panes::IDLE);
-        paused["fix"] = json!({"budget": "tester"});
+        paused["fix"] = json!({"budget": "tester", "asks": true});
         let bud = json!({"asks": [{"who": "tester", "scope": "tester", "roles": ["tester"]}]});
         let all = [pane("dev", panes::ASKING), paused.clone(), pane("lead", panes::IDLE)];
         let (title, sub) = view::headline(&all, &None, &bud);
         assert_eq!((title.as_str(), sub.as_str()), ("Two agents need you", "The other one is working or done."));
-        let (title, _) = view::headline(&[paused, pane("lead", panes::IDLE)], &None, &bud);
+        let (title, _) = view::headline(&[paused.clone(), pane("lead", panes::IDLE)], &None, &bud);
         assert_eq!(title, "Paused at today’s limit");
+        // kept paused: the person has answered
+        paused["fix"]["asks"] = json!(false);
+        let (title, _) = view::headline(&[pane("dev", panes::ASKING), paused, pane("lead", panes::IDLE)], &None, &bud);
+        assert_eq!(title, "One agent needs you");
     }
 }
 
@@ -2192,6 +2226,15 @@ mod saved_team_tests {
     }
 
     #[test]
+    fn an_outside_session_leaves_a_stopped_teams_name() {
+        let row = |team: &str, state: &str| json!({"state": state, "labels": {team::TEAM: team}});
+        let rows = [row("shop", "finished"), row("api", "finished"), row("api", "live")];
+        let mut groups = ["shop", "api", "docs"].map(|n| (n.to_string(), ()));
+        beside_stopped(&mut groups, &rows);
+        assert_eq!(groups.map(|g| g.0), ["shop-outside", "api", "docs"]);
+    }
+
+    #[test]
     fn the_timeline_has_todays_handovers_and_each_agents_step() {
         let _env = lock(&ENV);
         let (brain, _core, tmp) = saved(&[("planner", "live"), ("builder", "live")]);
@@ -2214,6 +2257,18 @@ mod saved_team_tests {
         assert_eq!(got["handovers"], json!([{"from": "builder", "to": "planner", "at": asked.to_string()}]), "{got}");
         let step = |role: &str| objects(&got, "roles").iter().find(|r| r["role"] == role).unwrap()["step"].clone();
         assert_eq!((step("builder"), step("planner")), (json!(1), json!(2)), "{got}");
+        let spans = |t: &Value| objects(t, "roles").iter().find(|r| r["role"] == "planner").unwrap()["spans"].clone();
+        assert_ne!(spans(&got), json!([]), "{got}");
+        // a new agent under a removed one's name starts with an empty line
+        live::record(live::Record {
+            action: "stop_agent",
+            agent: "planner",
+            reason: REMOVED,
+            team: Some("crew"),
+            ..Default::default()
+        });
+        let got = brain.timeline("crew").unwrap();
+        assert_eq!((spans(&got), &got["handovers"]), (json!([]), &json!([])), "{got}");
     }
 
     #[test]

@@ -121,7 +121,7 @@ export default function Findings({ team, data, waiting, open, narrow, onOpen, on
       onRemoved(
         <Notice key={Date.now()} ms={UNDO_MS} onDone={() => onRemoved(null)} action={<TextAction size="sm" onClick={undo}>{stopped ? "Put it back" : "Undo"}</TextAction>}>
           {stopped
-            ? <>Removed “{title}”. <code>{task.role}</code> stopped this task and stays stopped. Its edits stay in its copy.</>
+            ? <>Removed “{title}”. <code>{task.role}</code> stopped this task. Its edits stay in its copy.</>
             : `Removed “${title}”.`}
         </Notice>);
       refreshFindings();

@@ -5,6 +5,7 @@ import { clock, dayKey, errorText, tokens, upperFirst } from "./format";
 import { UndoButton } from "./UndoButton";
 import { AssiemeBadge, Key, MenuButton, MenuHeading, MenuItem, Segmented, Sheet, StatusMark, TextAction, withCode } from "./ui";
 import "./Activity.css";
+import { useKept } from "./useKept";
 import { usePoll } from "./usePoll";
 
 const CHEVRON = <svg className="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5"
@@ -139,7 +140,7 @@ function Lines({ row }: { row: ActivityRow }) {
 export default function Activity({ team, pollMs = 10000, roles: given }: { team: string | null; pollMs?: number; roles?: string[] }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [agent, setAgent] = useState<string | null>(null);
-  const [rows, setRows] = useState<ActivityRow[] | null>(null);
+  const [rows, setRows] = useKept<ActivityRow[]>(JSON.stringify(["activity", team, filter, agent]));
   const [failed, setFailed] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [tick, setTick] = useState(0);
@@ -201,8 +202,8 @@ export default function Activity({ team, pollMs = 10000, roles: given }: { team:
         </div>
       </div>
       <div className="activity-body">
-        {rows === null && !failed && <p className="activity-empty">Loading activity…</p>}
-        {rows === null && failed && <p className="activity-error" role="alert">Activity can’t be read. Assieme’s background service isn’t answering.</p>}
+        {!rows && !failed && <p className="activity-empty">Loading activity…</p>}
+        {!rows && failed && <p className="activity-error" role="alert">Activity can’t be read. Assieme’s background service isn’t answering.</p>}
         {rows && shown.length === 0 && <p className="activity-empty">No activity yet.</p>}
         {[...days].map(([day, list]) => (
           <Fragment key={day}>

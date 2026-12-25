@@ -313,6 +313,18 @@ pub struct TerminalParams {
     pub caller: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+pub struct KillParams {
+    /// The terminal: `t7`, a name, or `machine/t7`.
+    pub terminal: String,
+    /// Who is calling; a parent looking at its child has seen its news.
+    pub caller: Option<String>,
+    /// Also end programs that left the terminal's session, such as a command an
+    /// agent runs in the background. By default they survive.
+    #[serde(default)]
+    pub detached: bool,
+}
+
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct ListParams {
     /// Include finished terminals.

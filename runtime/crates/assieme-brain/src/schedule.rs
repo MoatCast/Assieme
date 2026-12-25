@@ -245,7 +245,7 @@ fn who(roles: &[crate::preset::Role]) -> String {
     format!("{}, {}", join(agents), join(models))
 }
 
-/// A schedule's own one-agent team (21 Dec): `{role, agent, model, level, daily_limit}`, checked as New team would.
+/// A schedule's own one-agent team (21 Dec): `{role, agent, model, level, daily_limit, container?}`, checked as New team would.
 fn check_inline(i: &Value) -> Result<(), ScheduleError> {
     let role = text(i, "role");
     let named = !role.is_empty()
@@ -475,6 +475,9 @@ impl Scheduler {
                                "brief": crate::newteam::kind_brief(kind), "kind": kind, "level": inline["level"]});
             if inline["model"].is_string() {
                 d["model"] = inline["model"].clone();
+            }
+            if inline["container"] == true {
+                d["container"] = true.into();
             }
             return Ok((vec![d], crate::settings::load(None)["practices"].clone()));
         }

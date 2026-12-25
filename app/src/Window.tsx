@@ -285,7 +285,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   // Keyed, and in every state: VoiceOver speaks only a line that was there before its words.
   const spoken = <div key="said" role="status" aria-live="polite" className="sr-only">{said}</div>;
   if (!team && !opening) {
-    const empty: ListModel = { starting: false, startingCount: 0, stopped: true, needs: [], working: [], done: [], stale: false, toReview: 0, order: [], failed: null, notStarted: [] };
+    const empty: ListModel = { starting: false, startingCount: 0, stopped: true, needs: [], working: [], paused: [], done: [], stale: false, toReview: 0, order: [], failed: null, notStarted: [] };
     // Keyed so it's read again when an offer goes: Leave it stopped moves the team there.
     const recent = <RecentTeams key={cutOff.map((t) => t.team).join("\n")} starting={starting} onStarted={onCutOffStarted} />;
     return (

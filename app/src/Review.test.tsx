@@ -186,6 +186,11 @@ test("conflicts and uncommitted changes turn Merge off", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ checks: [...OK, { id: "uncommitted", state: "bad", text: "builder-1 has uncommitted edits in its copy", detail: "" }] as ReviewData["checks"] }));
   await open();
   expect(screen.getByRole("button", { name: "Merge into main" })).toBeDisabled();
+  cleanup();
+  b.reviewGet.mockResolvedValue(withChecks({ copy_on: "side", checks: [...OK, { id: "uncommitted", state: "bad", text: "builder-1 has uncommitted edits in its copy", detail: "" }] as ReviewData["checks"] }));
+  await open();
+  expect(screen.getByRole("button", { name: "Merge into main" })).toBeDisabled();
+  expect(document.body.textContent).toContain("builder-1’s copy is on the branch side, with uncommitted edits. Switch it back to its own branch to merge.");
 });
 
 test("a refused merge shows the brain's words and keeps the screen", async () => {
@@ -1198,4 +1203,15 @@ test("a request or a note behind unsent text says it is held, not sent", async (
   await click("Ask builder-1 to fix 2 comments");
   expect(screen.getByRole("status").textContent).toBe(HELD);
   expect(screen.queryByText(/^Sent/)).toBeNull();
+});
+
+test("a long error is one line until its details are shown", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [{ id: "tests", state: "bad", text: "3 of 212 tests fail", detail: "E boom\n  at retry.py:12" }, OK[1], OK[2]] as ReviewData["checks"] }));
+  await open();
+  const shown = () => document.querySelector(".check-detail")!.textContent;
+  expect(shown()).toBe("E boom");
+  await click("Show details");
+  expect(shown()).toBe("E boom\n  at retry.py:12");
+  await click("Hide details");
+  expect(shown()).toBe("E boom");
 });

@@ -125,7 +125,29 @@ test("an agent paused at a daily limit needs you, and says whose limit", () => {
   const line = (over: object) => model(MAP({ panes: [pane("a", { state: "working", fix: { id: "b", text: "Paused", buttons: [], ...over } })] }), [], [], {}).needs[0].line;
   expect(line({ budget: "a", limit: 3_000_000 })).toBe("Paused at its 3M limit");
   expect(line({ budget: "a" })).toBe("Paused at its daily limit"); // an older service doesn't name it
-  expect(line({ budget: "*", limit: 10_000_000 })).toBe("Paused at the team’s limit");
+});
+
+test("agents the person keeps paused, or that the team's limit paused, have a quiet group of their own", () => {
+  const at = (role: string, over: object) => pane(role, { state: "idle", since_s: 600, fix: { id: "b", text: "Paused", buttons: [], limit: 3_000_000, ...over } });
+  const m = model(MAP({ panes: [at("a", { budget: "a", kept: true }), at("b", { budget: "*" }), at("c", { budget: "*", kept: true }), pane("d", { state: "idle" })] }), [], [], {});
+  expect(m.needs).toEqual([]);
+  expect(m.paused.map((r) => [r.role, r.line, r.tone, r.right])).toEqual([
+    ["a", "Until midnight, at its 3M limit", "mute", ""], ["b", "Until midnight, at the team’s limit", "mute", ""], ["c", "Until midnight, at the team’s limit", "mute", ""]]);
+  expect(m.paused[0].spoken).toBe("a, paused, until midnight, at its 3M limit");
+  expect(teamFinished(m)).toBe(false);
+});
+
+test("an agent whose coding agent isn't signed in needs you, and says why", () => {
+  const out = (over: object) => model(MAP({ panes: [pane("a", { agent: "codex", state: "asking", signed_out: true, fix: Q("Sign in"), ...over })] }), [], [], {}).needs[0].line;
+  expect(out({ briefed: false })).toBe("Didn’t start: Codex isn’t signed in");
+  expect(out({})).toBe("Codex isn’t signed in");
+});
+
+test("with folded groups, the group with changes to review comes first, and in it the agent that has them", () => {
+  const group = (name: string, roles: string[]) => ({ name, roles, states: {}, need_you: 0, edges: [] });
+  const m = model(MAP({ groups: [group("api", ["api", "routes"]), group("web", ["web", "forms"])],
+    panes: ["api", "routes", "web", "forms", "docs"].map((r) => pane(r, { state: "idle" })) }), [waitingFor("forms", 1), waitingFor("docs", 1)], [], {});
+  expect(m.done.map((x) => ("rows" in x ? [x.name, ...x.rows.map((r) => r.role)] : x.role))).toEqual([["web", "forms", "web"], "docs", ["api", "api", "routes"]]);
 });
 
 test("a start that failed says since when, and names the coding agent as it is written", () => {

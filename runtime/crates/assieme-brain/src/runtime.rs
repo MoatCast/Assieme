@@ -281,7 +281,8 @@ impl Runtime {
     pub fn replace(&self, row: &Value) -> Result<(), RuntimeError> {
         let t = row["address"].as_str().unwrap_or("");
         let _stopping = crate::comeback::stopping(t);
-        let mut p = json!({"terminal": t});
+        // with the commands it left running: no agent would list or stop those any more
+        let mut p = json!({"terminal": t, "detached": true});
         if row["parent"].is_string() {
             p["caller"] = row["parent"].clone(); // as if its lead stopped it: that is no news to the lead
         }

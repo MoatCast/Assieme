@@ -580,6 +580,16 @@
             "description": "Who is calling; a parent looking at its child has seen its news."
           },
           "description": "Who is calling; a parent looking at its child has seen its news."
+        },
+        {
+          "name": "detached",
+          "required": false,
+          "schema": {
+            "type": "boolean",
+            "description": "Also end programs that left the terminal's session, such as a command an\nagent runs in the background. By default they survive.",
+            "default": false
+          },
+          "description": "Also end programs that left the terminal's session, such as a command an\nagent runs in the background. By default they survive."
         }
       ],
       "result": {
@@ -2627,18 +2637,11 @@
   ],
   "components": {
     "schemas": {
-      "PutPieceResult": {
-        "type": "object",
-        "properties": {
-          "bytes": {
-            "type": "integer",
-            "format": "uint",
-            "minimum": 0,
-            "description": "Bytes received so far."
-          }
-        },
-        "required": [
-          "bytes"
+      "Children": {
+        "type": "string",
+        "enum": [
+          "any",
+          "all"
         ]
       },
       "CoreInfo": {
@@ -2897,23 +2900,54 @@
         ],
         "description": "`server.status.brain`. The state is a plain string so a new one never breaks a client."
       },
-      "KeysResult": {
+      "ExecResult": {
         "type": "object",
         "properties": {
-          "status": {
+          "code": {
             "type": [
-              "string",
+              "integer",
               "null"
-            ]
+            ],
+            "format": "int32",
+            "description": "Its exit code; null when a signal ended it."
           },
-          "turn": {
+          "signal": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The signal that ended it (Unix)."
+          },
+          "stdout": {
+            "type": "string",
+            "description": "What it wrote, base64: the first 8 MB."
+          },
+          "stderr": {
+            "type": "string",
+            "description": "What it wrote, base64: the first 1 MB."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "It wrote more than was kept (it still ran to its end)."
+          },
+          "timed_out": {
+            "type": "boolean",
+            "description": "It ran out of time and was ended: the output is what came so far."
+          },
+          "ms": {
             "type": "integer",
             "format": "uint64",
-            "minimum": 0
+            "minimum": 0,
+            "description": "How long it ran, in milliseconds."
           }
         },
         "required": [
-          "turn"
+          "stdout",
+          "stderr",
+          "truncated",
+          "timed_out",
+          "ms"
         ]
       },
       "StopResult": {
@@ -3459,54 +3493,23 @@
           "children"
         ]
       },
-      "ExecResult": {
+      "KeysResult": {
         "type": "object",
         "properties": {
-          "code": {
+          "status": {
             "type": [
-              "integer",
+              "string",
               "null"
-            ],
-            "format": "int32",
-            "description": "Its exit code; null when a signal ended it."
+            ]
           },
-          "signal": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "format": "int32",
-            "description": "The signal that ended it (Unix)."
-          },
-          "stdout": {
-            "type": "string",
-            "description": "What it wrote, base64: the first 8 MB."
-          },
-          "stderr": {
-            "type": "string",
-            "description": "What it wrote, base64: the first 1 MB."
-          },
-          "truncated": {
-            "type": "boolean",
-            "description": "It wrote more than was kept (it still ran to its end)."
-          },
-          "timed_out": {
-            "type": "boolean",
-            "description": "It ran out of time and was ended: the output is what came so far."
-          },
-          "ms": {
+          "turn": {
             "type": "integer",
             "format": "uint64",
-            "minimum": 0,
-            "description": "How long it ran, in milliseconds."
+            "minimum": 0
           }
         },
         "required": [
-          "stdout",
-          "stderr",
-          "truncated",
-          "timed_out",
-          "ms"
+          "turn"
         ]
       },
       "ListResult": {
@@ -3868,6 +3871,20 @@
           "terminals"
         ]
       },
+      "PutPieceResult": {
+        "type": "object",
+        "properties": {
+          "bytes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "description": "Bytes received so far."
+          }
+        },
+        "required": [
+          "bytes"
+        ]
+      },
       "RemoveResult": {
         "type": "object",
         "properties": {
@@ -3877,6 +3894,22 @@
         },
         "required": [
           "removed"
+        ]
+      },
+      "Edit": {
+        "type": "object",
+        "properties": {
+          "old": {
+            "type": "string",
+            "description": "Exact text, found exactly once in the file as it was."
+          },
+          "new": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "old",
+          "new"
         ]
       },
       "InterruptResult": {
@@ -3894,22 +3927,6 @@
         "required": [
           "outcome",
           "key"
-        ]
-      },
-      "Edit": {
-        "type": "object",
-        "properties": {
-          "old": {
-            "type": "string",
-            "description": "Exact text, found exactly once in the file as it was."
-          },
-          "new": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "old",
-          "new"
         ]
       },
       "ReadResult": {
@@ -3940,16 +3957,22 @@
           "how"
         ]
       },
-      "PutBeginResult": {
+      "FileResult": {
         "type": "object",
         "properties": {
-          "transfer": {
+          "path": {
             "type": "string",
-            "description": "The transfer, as begun."
+            "description": "The file written, absolute."
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
           }
         },
         "required": [
-          "transfer"
+          "path",
+          "bytes"
         ]
       },
       "AttachResult": {
@@ -3980,22 +4003,16 @@
           "automatic_input"
         ]
       },
-      "FileResult": {
+      "PutBeginResult": {
         "type": "object",
         "properties": {
-          "path": {
+          "transfer": {
             "type": "string",
-            "description": "The file written, absolute."
-          },
-          "bytes": {
-            "type": "integer",
-            "format": "uint",
-            "minimum": 0
+            "description": "The transfer, as begun."
           }
         },
         "required": [
-          "path",
-          "bytes"
+          "transfer"
         ]
       },
       "Deliver": {
@@ -4100,24 +4117,6 @@
         ],
         "description": "Where a person's text is after `deliver: set_aside`."
       },
-      "PutResult": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string",
-            "description": "Where it landed, as the terminal's machine sees it."
-          },
-          "bytes": {
-            "type": "integer",
-            "format": "uint",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "path",
-          "bytes"
-        ]
-      },
       "FileReadResult": {
         "type": "object",
         "properties": {
@@ -4150,11 +4149,22 @@
           "lines"
         ]
       },
-      "Children": {
-        "type": "string",
-        "enum": [
-          "any",
-          "all"
+      "PutResult": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Where it landed, as the terminal's machine sees it."
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "path",
+          "bytes"
         ]
       }
     }

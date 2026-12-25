@@ -132,6 +132,8 @@ fn a_cut_off_team_is_offered_and_a_stopped_one_is_not() {
         let w = world();
         w.cut("a", "a", &[dead("lead", "t1", reason)]);
         assert!(comeback::run_of("shop").is_none(), "{reason}: offered");
+        let rows = activity::list_rows(None, "all", None, None)["rows"].clone();
+        assert_eq!((&rows[0]["title"], &rows[1]), (&json!("lead ended by itself"), &Value::Null), "{reason}: {rows}");
         assert_eq!(entry("lead"), Value::Null, "{reason}");
     }
 }

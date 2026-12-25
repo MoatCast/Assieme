@@ -1177,7 +1177,11 @@ fn merges_and_undoes_with_main_checked_out_or_not() {
         assert_eq!(sh(&w.project, &["rev-list", "--parents", "-n1", "main"]).split(' ').count(), 3, "a merge commit");
         assert_eq!(sh(&w.project, &["show", "main:a.txt"]), "a");
         assert!(!w.branch_exists() && !w.dev.exists(), "archived");
-        assert_eq!(w.core.calls("terminal.kill"), [json!({"terminal": "t1"})], "its agent was stopped");
+        assert_eq!(
+            w.core.calls("terminal.kill"),
+            [json!({"terminal": "t1", "detached": true})],
+            "its agent was stopped"
+        );
         let uid = done["undo"].as_str().unwrap();
         let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
         assert!(logged.lines().any(|l| l.contains(uid) && l.contains("\"restore\"")), "the row carries `restore`");
@@ -3490,6 +3494,11 @@ fn a_stopped_agents_unsaved_edits_are_committed_for_review() {
     assert_eq!(got(&w)["unsaved"], "commit");
     let said = check_of(&w, "uncommitted").unwrap();
     assert_eq!((&said["state"], &said["text"]), (&json!("bad"), &json!("dev has uncommitted edits in its copy")));
+    assert_eq!(got(&w)["copy_on"], Value::Null);
+    let own = sh(&w.dev, &["branch", "--show-current"]);
+    sh(&w.dev, &["checkout", "-q", "-b", "side"]);
+    assert_eq!((&got(&w)["copy_on"], &got(&w)["unsaved"]), (&json!("side"), &Value::Null));
+    sh(&w.dev, &["checkout", "-q", own.trim()]);
 
     // a hook that stops the commit leaves the copy as it was
     hook(&w, "prepare-commit-msg", "exit 1");

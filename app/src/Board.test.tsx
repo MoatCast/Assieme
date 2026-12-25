@@ -506,7 +506,7 @@ test("dragging a card to Done shows where it lands and who is told, then moves i
   expect(within(status).getByRole("button", { name: "Move back" })).toBeInTheDocument();
 });
 
-test("a card's keys: ⌘1–⌘4 move it, ⌫ removes it, and a told agent's removal says it stays stopped", async () => {
+test("a card's keys: ⌘1–⌘4 move it, ⌫ removes it, and a told agent's removal says it stopped", async () => {
   b.boardMoveTell.mockResolvedValue({ told: "nobody" });
   b.boardRemove.mockResolvedValue({ ok: true, told: "now" });
   b.boardUndo.mockResolvedValue({ told: "nobody" });
@@ -521,7 +521,7 @@ test("a card's keys: ⌘1–⌘4 move it, ⌫ removes it, and a told agent's rem
   await flush();
   expect(b.boardRemove).toHaveBeenCalledWith("shop", "1");
   const status = screen.getByRole("status");
-  expect(status.textContent).toContain("Removed “Backoff in retry.py”. builder-1 stopped this task and stays stopped. Its edits stay in its copy.");
+  expect(status.textContent).toContain("Removed “Backoff in retry.py”. builder-1 stopped this task. Its edits stay in its copy.");
   fireEvent.click(within(status).getByRole("button", { name: "Put it back" }));
   await flush();
   expect(b.boardUndo).toHaveBeenCalledWith("shop", "1");

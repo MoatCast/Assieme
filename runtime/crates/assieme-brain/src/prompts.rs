@@ -68,14 +68,20 @@ pub fn first_run_keys(screen: &str) -> Option<Vec<&'static str>> {
     .then(|| vec!["enter"])
 }
 
-/// Claude Code's sign-in, from choosing a login method to "Login successful": the person's, and anything typed into it
-/// is lost. Compared without spaces, as first_run_keys. Not the "Login successful" the conversation keeps afterwards.
+/// Claude Code's sign-in, from choosing a login method to "Login successful", and Codex's first screen without one: the
+/// person's, and anything typed into it is lost. Compared without spaces, as first_run_keys. Not the "Login successful" the conversation keeps afterwards.
 /// shortcut: "Login successful. Press Enter to continue" is from Claude Code's source, not seen live; recheck when it is.
 pub fn sign_in(screen: &str) -> bool {
     let flat: String = screen.chars().filter(|c| !c.is_whitespace()).collect();
-    ["Selectloginmethod:", "Openingbrowsertosignin", "Pastecodehereifprompted", "Loginsuccessful.PressEntertocontinue"]
-        .iter()
-        .any(|s| flat.contains(s))
+    [
+        "Selectloginmethod:",
+        "Openingbrowsertosignin",
+        "Pastecodehereifprompted",
+        "Loginsuccessful.PressEntertocontinue",
+        "SigninwithChatGPTtouseCodex",
+    ]
+    .iter()
+    .any(|s| flat.contains(s))
 }
 
 pub fn hook_review(screen: &str) -> bool {

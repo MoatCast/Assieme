@@ -287,7 +287,7 @@ mod tests {
         };
         let (basics, summaries) = (texts("basics", "title"), texts("groups", "summary"));
         for said in [
-            "Assieme blocks pushing for every agent, unless you turn that rule off",
+            "Assieme merges an agent’s work only when you say so",
             "Assieme reads an agent’s latest output before it acts",
             "Assieme never answers a permission request for you",
         ] {

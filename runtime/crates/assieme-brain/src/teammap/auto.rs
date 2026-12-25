@@ -43,7 +43,8 @@ pub(super) fn ask_first(team: &str, panes: &mut [Value], tips: &[Value], st: &Va
     let asks = |action: &str| st["fixes"][action] == "ask";
     let mut rows: Option<Vec<Value>> = None; // the log is read only when a fix would ask
     for p in panes {
-        if waits_for_you(p)
+        if needs_you(p)
+            || !p["fix"]["budget"].is_null()
             || [crate::panes::EXITED, crate::panes::AT_LIMIT].iter().any(|s| p["state"] == *s)
             || p["reachable"] == false
         {

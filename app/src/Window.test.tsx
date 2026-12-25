@@ -1292,3 +1292,18 @@ test("with no team shown, an undo or a discard that answers late leaves the revi
   await flush();
   expect(screen.getByTestId("panel-review").textContent).toContain("review of docs");
 });
+
+test("the keys that choose an agent or a view are off while the window is covered, as by Settings", async () => {
+  b.teamMap.mockResolvedValue(QUIET);
+  const props = { team: "shop", starting: [], open: null, onNewTeam: vi.fn(), onNewTask: vi.fn(), onMerged: vi.fn(), onDiscarded: vi.fn(), boardKey: 0, pollMs: 100000 };
+  const at = (inert: boolean) => <div inert={inert}><Window {...props} /></div>;
+  const { rerender } = render(at(true));
+  await flush();
+  for (const key of ["1", "2", "j"]) fireEvent.keyDown(window, { key, metaKey: true });
+  fireEvent.keyDown(window, { key: "¡", code: "Digit3", metaKey: true, altKey: true });
+  expect(screen.getByTestId("panel-overview")).toBeInTheDocument();
+  rerender(at(false));
+  fireEvent.keyDown(window, { key: "1", metaKey: true });
+  await flush();
+  expect(screen.getByTestId("panel-agent").textContent).toContain("builder-1");
+});

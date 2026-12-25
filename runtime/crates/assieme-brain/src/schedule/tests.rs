@@ -113,6 +113,12 @@ fn a_schedule_can_run_one_agent_of_its_own() {
     assert_eq!(row["inline"], inline);
     let team = row["team"].as_str().unwrap();
     let (roles, _) = sched.roles("", team, &inline).unwrap();
+    let mut contained = inline;
+    contained["container"] = json!(true);
+    assert_eq!(
+        (&roles[0]["container"], &sched.roles("", team, &contained).unwrap().0[0]["container"]),
+        (&Value::Null, &json!(true))
+    );
     assert_eq!(roles.len(), 1);
     assert_eq!(roles[0]["name"], format!("{team}-reviewer"));
     assert_eq!((roles[0]["checkout"].as_str(), roles[0]["model"].as_str()), (Some("read-only"), Some("sonnet")));

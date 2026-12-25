@@ -90,3 +90,8 @@ test("an agent's question stands once above its answers, also when only some of 
   fireEvent.change(box, { target: { value: "flag or main" } }); // the question itself is found too
   expect(screen.getAllByRole("option")).toHaveLength(2);
 });
+
+test("agents are in the list's order, as their numbers", () => {
+  render(<CommandPalette agents={["tester", "builder", "planner"].map((r, i) => ({ row: row(r, "Working"), key: `⌘${i + 1}` }))} actions={[]} answers={[]} onAgent={vi.fn()} onClose={vi.fn()} />);
+  expect(screen.getAllByRole("option").map((o) => /tester|builder|planner/.exec(o.textContent!)![0])).toEqual(["tester", "builder", "planner"]);
+});

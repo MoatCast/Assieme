@@ -117,13 +117,11 @@ test("a new schedule runs one agent set up in the sheet, as an inline team", asy
   fireEvent.change(screen.getByPlaceholderText("Describe the task for each run"), { target: { value: "Run the tests." } });
   screen.getByText("builder");
   expect(screen.getByRole("button", { name: "Uses Claude Code, default model" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Daily limit 2M tokens" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Daily limit No limit" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /^Uses / }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Claude Code, Opus" }));
   fireEvent.click(screen.getByRole("button", { name: /^Permissions / }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Read only" }));
-  fireEvent.click(screen.getByRole("button", { name: /^Daily limit / }));
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "No limit" }));
   b.scheduleSave.mockResolvedValue([row({ name: "Tests" })]);
   await click("Save");
   expect(b.scheduleSave).toHaveBeenCalledWith({ name: "Tests", project: "/Users/x/shop", preset: "", task: "Run the tests.", every: { kind: "day", at: "02:00" },
@@ -341,4 +339,19 @@ test("a schedule saved with the older one-agent preset keeps it and gets no dail
   await click("Save");
   expect(b.scheduleSave.mock.calls[1][0]).toMatchObject({ preset: "",
     inline: { role: "builder", agent: "claude", model: null, level: "read-only", daily_limit: null } });
+});
+
+test("a new schedule's agent starts from the defaults for new teams; a saved one keeps its own", async () => {
+  b.getSettings.mockResolvedValue({ defaults: { agent: "codex", model: "gpt-5.5", level: "trusted", container: true, daily_limit: 5000000 } });
+  await open([row({ preset: "", inline: { role: "builder", agent: "claude", model: null, level: "safe", daily_limit: null } })]);
+  await click("New schedule");
+  screen.getByRole("button", { name: "Uses codex, gpt-5.5" });
+  screen.getByRole("button", { name: "Permissions Trusted" });
+  screen.getByRole("button", { name: "Daily limit 5M tokens" });
+  screen.getByText(/^It runs in a container/);
+  fireEvent.click(document.querySelector(".ui-side-scrim")!);
+  expect(screen.queryByRole("dialog")).toBeNull(); // the person has changed no field
+  await click("Edit");
+  screen.getByRole("button", { name: "Uses Claude Code, default model" });
+  screen.getByRole("button", { name: "Permissions Safe" });
 });

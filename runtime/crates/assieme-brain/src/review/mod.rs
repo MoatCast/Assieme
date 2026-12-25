@@ -537,6 +537,8 @@ impl Review {
         } else if !changed.is_empty() && changed.iter().all(|f| crate::reviewer::facts::test_path(f)) {
             checks.push(json!({"id": "own-files", "state": "ok", "text": "Changes test files only", "detail": ""}));
         }
+        let on = git(&path, &["branch", "--show-current"]).out.trim().to_string();
+        let other = Some(on).filter(|on| !on.is_empty() && *on != branch && Path::new(&path).is_dir());
         if dirty(&path) {
             checks.push(json!({"id": "uncommitted", "state": "bad", "text": format!("{role} has uncommitted edits in its copy"), "detail": ""}));
         }
@@ -556,7 +558,7 @@ impl Review {
             json!({"team": team, "role": role, "project": util::file_name(&project), "base": own, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &from, &branch), "files": files, "diff": if too_big { "" } else { &diff },
                   "too_big": too_big, "checks": checks, "conflicts": conflicting, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "ignored": plan.ignored, "saved": plan.saved,
-                  "unsaved": Self::unsaved(&path, &branch, agent.as_ref()), "container": worktree::is_clone(&path),
+                  "unsaved": Self::unsaved(&path, &branch, agent.as_ref()), "container": worktree::is_clone(&path), "copy_on": other,
                   "claim_check": self.claim_check(team, role), "reading": reading,
                   "agent": agent.unwrap_or_else(|| json!({"live": false, "working": false, "address": null}))}),
         )

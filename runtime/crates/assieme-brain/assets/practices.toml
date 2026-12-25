@@ -123,7 +123,7 @@ detail = "While iterating, only the tests for what changed; the full set once, o
 text = "While iterating, run only the relevant tests; run the full set once, on the final version, as the evidence."
 
 [[basic]]
-title = "Assieme blocks pushing for every agent, unless you turn that rule off"
+title = "Assieme merges an agent’s work only when you say so"
 detail = "Builders save versions on their own copy, and reviewers only read. You decide what gets merged."
 
 [[basic]]

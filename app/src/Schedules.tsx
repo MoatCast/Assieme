@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  checkProject, installTools, pickFolder, scheduleList, schedulePause, scheduleRemove, scheduleRunNow, scheduleSave, scheduleSeen, scheduleStop, teamPresets,
+  getSettings, checkProject, installTools, pickFolder, scheduleList, schedulePause, scheduleRemove, scheduleRunNow, scheduleSave, scheduleSeen, scheduleStop, teamPresets,
   type AgentKind, type Every, type InlineTeam, type Level, type ProjectCheck, type Schedule, type ScheduleTeam,
 } from "./bridge";
 import Musician from "./Musician";
@@ -10,6 +10,8 @@ import { Head } from "./settings/parts";
 import "./Settings.css";
 import { Dropdown, Key, Segmented, Sheet, SidePanel, TextAction, TextField } from "./ui";
 import { errorText } from "./format";
+import { canContain } from "./kinds";
+import { useKept } from "./useKept";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const shortPath = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
@@ -53,9 +55,10 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
   const [level, setLevel] = useState<Level>(edit?.inline?.level ?? "safe");
   // The older one-agent preset: its runs have no daily limit, and it stays as saved until its agent is changed here.
   const older = edit?.preset === "one-agent";
-  const [limit, setLimit] = useState(edit?.inline || older ? String(edit?.inline?.daily_limit || "") : "2000000");
+  const [limit, setLimit] = useState(String(edit?.inline?.daily_limit || ""));
+  const [container, setContainer] = useState(!!edit?.inline?.container);
   const agentForm = JSON.stringify([uses, level, limit]);
-  const [openedAgent] = useState(agentForm);
+  const [openedAgent, setOpenedAgent] = useState(agentForm);
   const [models, setModels] = useState<{ value: string; label: string }[]>([]);
   const first = edit?.every;
   const [kind, setKind] = useState<Every["kind"]>(first?.kind ?? "day");
@@ -70,7 +73,26 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
   const [confirming, setConfirming] = useState(false);
   const latest = useRef(0);
   const form = JSON.stringify([name, project, task, teamKind, saved, uses, level, limit, kind, at, day, n]);
-  const [opened] = useState(form);
+  const [opened, setOpened] = useState(form);
+  const formNow = useRef(form);
+  formNow.current = form;
+
+  // A new schedule's agent starts from the defaults for new teams (Settings › Teams), unless the person was quicker.
+  useEffect(() => {
+    if (edit) return;
+    void Promise.resolve(getSettings()).then((s) => {
+      const d = s?.defaults;
+      if (!d || formNow.current !== opened) return;
+      const agent = d.agent ?? "claude";
+      const to = { uses: usesKey(agent, d.model), level: d.level ?? "safe", limit: String(d.daily_limit || "") };
+      setUses(to.uses);
+      setLevel(to.level);
+      setLimit(to.limit);
+      setContainer(d.container && canContain(agent));
+      setOpenedAgent(JSON.stringify([to.uses, to.level, to.limit]));
+      setOpened(JSON.stringify([name, project, task, teamKind, saved, to.uses, to.level, to.limit, kind, at, day, n]));
+    }).catch(() => {}); // the built-in defaults stay
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const verify = async (p: string) => {
     const id = ++latest.current;
@@ -112,7 +134,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
     setErrors({});
     try {
       const [agent, model = ""] = uses.split(/:(.*)/s) as [AgentKind, string?];
-      const inline: InlineTeam = { role, agent, model: model || null, level, daily_limit: limit ? Number(limit) : null };
+      const inline: InlineTeam = { role, agent, model: model || null, level, daily_limit: limit ? Number(limit) : null, ...(container && canContain(agent) ? { container } : {}) };
       onSaved(await scheduleSave({ ...(edit ? { id: edit.id } : {}), name, project, task, every,
         ...(teamKind === "saved" ? { preset: saved } : older && agentForm === openedAgent ? { preset: "one-agent" } : { preset: "", inline }) }));
     } catch (e) {
@@ -207,6 +229,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
                     {setting("Permissions", <Dropdown size="inline" label="Permissions" value={level} onChange={setLevel} options={LEVELS} />)}
                     {setting("Daily limit", <Dropdown size="inline" label="Daily limit" value={limit} onChange={setLimit} options={limitOptions(limit)} />)}
                   </div>
+                  {container && canContain(uses.split(":")[0] as AgentKind) && <p className="hint">It runs in a container, as new teams do (Settings › Teams).</p>}
                 </>
               ) : (
                 <div className="saved-team">
@@ -240,7 +263,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
 
 /** Settings, Scheduled runs: Paper "v2 — Settings: scheduled runs" and its sheets. */
 export default function Schedules({ onOpen }: { onOpen: (team: string, role: string | null) => void }) {
-  const [rows, setRows] = useState<Schedule[] | null>(null);
+  const [rows, setRows] = useKept<Schedule[]>("schedules");
   const [teams, setTeams] = useState<ScheduleTeam[]>([]);
   const [editing, setEditing] = useState<Schedule | "new" | null>(null);
   const [error, setError] = useState(""); // a button's; `unread` is the list's own, gone once the service answers

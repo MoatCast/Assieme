@@ -298,7 +298,17 @@ pub fn look(
             Some(s)
         })
         .collect();
-    let (cut, found) = update(|rec| decide(rec, rows, &seen, scheduled, now, first));
+    let (cut, found, left) = update(|rec| decide(rec, rows, &seen, scheduled, now, first));
+    for (team, role) in left {
+        crate::live::record(crate::live::Record {
+            action: "ended",
+            agent: &role,
+            reason: "Nobody stopped it. Its branch and files stay.",
+            team: Some(&team),
+            by: "agent",
+            ..Default::default()
+        });
+    }
     UNSEEN.store(false, Ordering::SeqCst);
     cut.into_iter().for_each(note_unsaved);
     // the brain stopped while it brought these back: they run, and are not brought back twice
@@ -309,8 +319,8 @@ pub fn look(
 
 type Cut = (String, String, String);
 
-/// The look's rules, on the record as it is now. Returns the agents just cut off (team, role, folder), and which of
-/// `seen` were cut off yet run.
+/// The look's rules, on the record as it is now. Returns the agents just cut off (team, role, folder), which of `seen`
+/// were cut off yet run, and the agents that ended by themselves (team, role).
 fn decide(
     rec: &mut Record,
     rows: &[Value],
@@ -318,7 +328,7 @@ fn decide(
     scheduled: &BTreeSet<String>,
     now: &Now,
     first: bool,
-) -> (Vec<Cut>, Vec<usize>) {
+) -> (Vec<Cut>, Vec<usize>, Vec<(String, String)>) {
     let (bringing, stopping) = (lock(&BRINGING).clone(), lock(&STOPPING).clone());
     // this list is older than what was done to these, or is being done
     let kept = |team: &str, role: &str, e: &Entry| {
@@ -326,7 +336,7 @@ fn decide(
             || bringing.contains_key(&(team.to_string(), role.to_string()))
             || stopping.contains(&e.address)
     };
-    let (mut cut, mut found) = (vec![], vec![]);
+    let (mut cut, mut found, mut left) = (vec![], vec![], vec![]);
     rec.teams.retain(|t, _| !scheduled.contains(t));
     rec.ended.retain(|(_, at)| now.ms - at < DAY_MS);
     rec.stops.retain(|_, at| now.ms - *at < DAY_MS);
@@ -379,6 +389,8 @@ fn decide(
             if e.cut.is_some() {
                 just_cut = true;
                 cut.push((team.clone(), role.clone(), e.folder.clone()));
+            } else if row.is_some_and(|r| r["state"] != "live") {
+                left.push((team.clone(), role.clone())); // Assieme's own ends have no entry any more (`ended`)
             }
             e.cut.is_some()
         });
@@ -403,7 +415,7 @@ fn decide(
     if let Some(boot) = now.boot {
         rec.boot_id = Some(boot.into());
     }
-    (cut, found)
+    (cut, found, left)
 }
 
 fn entry<'a>(rec: &'a mut Record, team: &str, role: &str) -> Option<&'a mut Entry> {

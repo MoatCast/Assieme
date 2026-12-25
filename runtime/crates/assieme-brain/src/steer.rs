@@ -369,6 +369,20 @@ mod tests {
         assert!(sent[0].contains("card 1") && sent[0].ends_with("Notes: Use nom."), "{sent:?}");
     }
 
+    /// An agent told to stop as its task was removed hears that the task is back.
+    #[test]
+    fn a_removed_card_put_back_is_told_to_its_agent() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = showing(&empty_box());
+        let board = board(&tools);
+        board.add("crew", "Write the parser", Some("b"), "").unwrap();
+        assert_eq!(board.remove("crew", "1").unwrap()["told"], "now");
+        core.log.lock().unwrap().clear();
+        assert_eq!(board.undo("crew", "1").unwrap()["told"], "now");
+        let back = "Card 1 is back on the board (todo): Write the parser. It is yours again. Carry on with it.";
+        assert!(sent(&core).len() == 1 && sent(&core)[0].contains(back), "{:?}", sent(&core));
+    }
+
     /// A resume joined its message with others, which still go in: its agent is told to stop after it.
     #[test]
     fn a_removed_card_in_a_resumes_text_is_followed_by_a_stop() {

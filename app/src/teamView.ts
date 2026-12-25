@@ -2,6 +2,7 @@
  *  The timeline holds one day (the brain cuts it at midnight), and a time in it can be missing or out of order. */
 import type { ActivityRow, Pane, Span, TeamMap, Timeline } from "./bridge";
 import { andList, clock, dayKey, lowerFirst, plural, sentence as stop, upperFirst } from "./format";
+import { quietPause, waitsForParent } from "./listModel";
 import type { Mark } from "./ui";
 
 /** A team with more agents folds its finished ones (Score) and shows Flow as a list. */
@@ -124,9 +125,10 @@ const RESULT = { fixed: "fixed", checking: "checking", still_stuck: "stuck", sto
 
 /** Today's fixes of the team's agents, oldest to newest. */
 export function fixNotes(map: TeamMap, now: number): FixNote[] {
+  const stillStuck = (role: string) => map.panes.some((p) => p.role === role && (p.state === "stuck" || p.paused_by_fix)); // else it has gone on since
   return helpsOf(map, now).filter((h) => h.at >= midnightOf(now)).map(({ row: r, role, at }) => ({
     id: r.id ?? `${r.action}-${role}-${at}`, kind: "fix", role, at, text: noteText(r),
-    result: r.action === "quiet" ? "fixed" : r.outcome && RESULT[r.outcome], // holding a message is the whole fix, and the brain counts it as one
+    result: r.action === "quiet" ? "fixed" : r.outcome && (r.outcome !== "still_stuck" || stillStuck(role) ? RESULT[r.outcome] : null), // holding a message is the whole fix, and the brain counts it as one
     ...(r.outcome === "checking" && r.check_until ? { until: r.check_until } : {}),
   }));
 }
@@ -177,6 +179,7 @@ const waitsForYou = (p: Pane) => p.state === "asking" || p.state === "waiting" |
 function stateOf(p: Pane, map: TeamMap, spans: NonNullable<ReturnType<typeof read>>[], helping: boolean, now: number, finished: boolean): State {
   const long = minutes(p.since_s);
   if (p.state === "stuck" && helping && !p.paused_by_fix) return { mark: "checking", words: "Assieme is helping it" };
+  if (quietPause(p)) return { mark: "note", words: "Paused until midnight" };
   if (waitsForYou(p)) return { mark: "needs", words: long ? `Waiting for you, ${long}` : "Waiting for you" };
   if (p.state === "stuck") return { mark: "needs", words: long ? `No progress for ${long}` : "No progress" };
   if (p.state === "at-limit") return { mark: "note", words: p.detail || "Waiting for a limit" };
@@ -188,9 +191,9 @@ function stateOf(p: Pane, map: TeamMap, spans: NonNullable<ReturnType<typeof rea
   }
   if (p.state === "exited" && !finished) return { mark: null, words: "Stopped" };
   if (p.briefed === false) return { mark: p.brief_coming ? null : "needs", words: "Hasn’t had its brief yet" };
+  const parent = waitsForParent(p, map);
+  if (parent) return { mark: null, words: `Waiting for ${parent}` };
   if (busy.length) return { mark: "done", words: `Finished ${atWhen(Math.max(...busy.map((s) => s.to)), now)}` };
-  const parent = map.nodes.find((n) => n.role === p.role)?.parent;
-  if (parent && map.panes.some((x) => x.role === parent && ["working", "asking", "stuck"].includes(x.state))) return { mark: null, words: `Waiting for ${parent}` };
   const last = p.since_s === null ? now : now - p.since_s * 1000;
   return last < midnightOf(now) ? { mark: "done", words: `Finished ${atWhen(last, now)}` } : { mark: null, words: "No activity recorded" };
 }

@@ -126,30 +126,44 @@ function Updated({ at, children }: { at?: number; children?: ReactNode }) {
   return s < 10 ? <>{children}</> : <div className="list-updated">Updated {s < 60 ? `${s} s` : `${Math.floor(s / 60)} min`} ago</div>;
 }
 
-/** How long rows keep their places after the pointer last moved over them. */
-export const HOLD_MS = 1500;
+const SECTIONS = ["notStarted", "needs", "working", "paused", "done"] as const;
 
-/** The rows as they were while the pointer moves over them: a re-sort between aiming and clicking opened another agent
- *  (bug 20). A pointer resting on the list lets changes through after HOLD_MS; leaving the list, or another team, at once. */
+/** `now` with every row where `kept` has it. An agent that has left keeps its row; one that joined goes last in its section. */
+function inPlace(kept: ListModel, now: ListModel): ListModel {
+  const rowsOf = (m: ListModel) => [...m.notStarted, ...rows(m)];
+  const next = new Map(rowsOf(now).map((r) => [r.role, r]));
+  const had = new Set(rowsOf(kept).map((r) => r.role));
+  const at = (r: Row) => next.get(r.role) ?? r;
+  const place = (k: (typeof SECTIONS)[number]) => [
+    ...(kept[k] as (Row | Group)[]).map((x) => (isGroup(x) ? { ...x, rows: x.rows.map(at) } : at(x))),
+    ...(now[k] as (Row | Group)[]).flatMap((x) => (isGroup(x) ? x.rows : [x])).filter((r) => !had.has(r.role)),
+  ];
+  return { ...now, ...Object.fromEntries(SECTIONS.map((k) => [k, place(k)])) };
+}
+
+/** A pointer that has not moved for this long was left lying on the list: its order must not go stale under it. */
+const REST_MS = 10_000;
+
+/** The rows keep their places while the pointer is over them: a re-sort between aiming and clicking opened another agent
+ *  (bug 20). What each row says stays current. Leaving the list, another team, another app in front or a long rest lets the order through. */
 function useHeld(model: ListModel, team: string | null | undefined) {
-  const until = useRef(0);
+  const holding = useRef(false);
+  const rest = useRef(0);
   const [kept, setKept] = useState(model);
   const [keptTeam, setKeptTeam] = useState(team);
   const [, setTick] = useState(0);
   if (team !== keptTeam) {
     setKeptTeam(team);
-    until.current = 0;
+    holding.current = false;
   }
-  const holding = team === keptTeam && until.current > Date.now();
-  if (!holding && kept !== model) setKept(model); // kept follows the list while nothing holds it
+  if (!holding.current && kept !== model) setKept(model); // kept follows the list while nothing holds it
+  const release = () => { clearTimeout(rest.current); holding.current = false; setTick((n) => n + 1); };
+  const hold = () => { clearTimeout(rest.current); rest.current = window.setTimeout(release, REST_MS); holding.current = true; };
   useEffect(() => {
-    if (!holding) return;
-    const t = setTimeout(() => setTick((n) => n + 1), until.current - Date.now());
-    return () => clearTimeout(t);
-  });
-  const hold = () => { until.current = Date.now() + HOLD_MS; };
-  const release = () => { until.current = 0; setTick((n) => n + 1); };
-  return { shown: holding ? kept : model, hold, release };
+    window.addEventListener("blur", release); // the pointer can leave unseen with another app in front
+    return () => { clearTimeout(rest.current); window.removeEventListener("blur", release); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return { shown: holding.current ? inPlace(kept, model) : model, hold, release };
 }
 
 /** "2 in Done: tester and builder-2, 5 to review": the Done section, when the list has scrolled it out of sight. */
@@ -210,21 +224,25 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
   const d = doneSummary(shown.done);
   const marked = rows(shown).filter((r) => marks?.on.includes(r.role)).length;
   const next = marked > 0 && <button type="button" className="list-label-action" onClick={marks!.next}>{marked} marked ›</button>;
-  const first = [shown.notStarted, shown.needs, shown.working, shown.done].find((x) => x.length); // the first label has the count
+  const first = [shown.needs, shown.notStarted, shown.working, shown.paused, shown.done].find((x) => x.length); // the first label has the count
   return (
     <nav className={model.stale ? "agent-list stale" : "agent-list"} aria-label="Agents">
       <Updated at={answeredAt}>{children}</Updated>
       {empty ?? (
         <Dragging.Provider value={dragging}>
-        <div className="agent-sections" ref={sections} data-testid="agent-sections" {...drag}
+        <div className="agent-sections" data-testid="agent-sections" {...drag}
           onPointerMove={(e) => { hold(); drag.onPointerMove(e); }} onPointerLeave={release}>
-          <Section team={team} label="Not started" cls="" items={shown.notStarted} action={first === shown.notStarted && next} marks={marks} selected={selected} onSelect={onSelect} />
+          {/* above the scroller, so it stays in view in a long list */}
           <Section team={team} label="Needs you" cls="needs" items={shown.needs} action={first === shown.needs && next} marks={marks} selected={selected} onSelect={onSelect} />
+          <div className="agent-scroll" ref={sections}>
+          <Section team={team} label="Not started" cls="" items={shown.notStarted} action={first === shown.notStarted && next} marks={marks} selected={selected} onSelect={onSelect} />
           <Section team={team} label="Working" cls="" items={shown.working} action={first === shown.working && next} marks={marks} selected={selected} onSelect={onSelect} />
+          <Section team={team} label="Paused" cls="" items={shown.paused} action={first === shown.paused && next} marks={marks} selected={selected} onSelect={onSelect} />
           <Section team={team} label={shown.toReview > 1 ? `To review · ${shown.toReview}` : shown.toReview ? "To review" : "Done"} cls="" items={shown.done} marks={marks} selected={selected}
             onSelect={onSelect} at={doneAt} action={<>{first === shown.done && next}{shown.order.flatMap((s) => s.roles).length > 1 && (
               <button type="button" className="list-label-action" onClick={() => onSelect({ kind: "agent", role: shown.order[0].roles[0] })}>Review in order ›</button>
             )}</>} />
+          </div>
         </div>
         </Dragging.Provider>
       )}

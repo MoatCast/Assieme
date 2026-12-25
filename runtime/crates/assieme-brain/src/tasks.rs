@@ -896,12 +896,14 @@ impl Board {
     }
 
     /// The toast's Undo. A card taken back out of Done: its running agent is told it is open again. One whose message
-    /// still waited when it was changed, or whose agent was told to stop as it went to another, is told as a new task.
+    /// still waited when it was changed, or whose agent was told to stop as it went to another, is told as a new task. One put back after its removal: its agent
+    /// is told that too.
     pub fn undo(&self, team: &str, id: &str) -> Result<Value, BrainError> {
         let (was, replaced, waited) = restore(team, id, None)?;
         // Undo of Give it to…: the agent it was given to is told the card is no longer its.
         let given = replaced.as_ref().filter(|r| left(r, was["role"].as_str()));
         let stopped = given.map(|c| self.tell_taken(team, c)).transpose();
+        let removed = replaced.is_none() && was["status"] != "done"; // its agent was told to stop
         let back = replaced.as_ref().is_some_and(|r| left(&was, r["role"].as_str()));
         if back {
             edit(team, |b| {
@@ -913,6 +915,11 @@ impl Board {
         let reopened = replaced.as_ref().is_some_and(|r| r["status"] == "done") && was["status"] != "done";
         let told = if waited || back {
             self.tell_task(team, &was)?
+        } else if removed {
+            let (id, status, title) = (s_of(&was, "id"), s_of(&was, "status"), s_of(&was, "title"));
+            let go = if status == "review" { "" } else { " Carry on with it." };
+            let text = format!("Card {id} is back on the board ({status}): {title}. It is yours again.{go}");
+            self.tell(team, was["role"].as_str(), &text, "You put its task back.", None)?
         } else if reopened {
             let text = format!(
                 "Card {} was moved back out of Done ({}): {}.",

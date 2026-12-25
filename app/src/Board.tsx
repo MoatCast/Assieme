@@ -13,6 +13,7 @@ import { PLAIN_TEXT, Checkbox, Key, MenuButton, MenuDivider, MenuHeading, MenuIt
 import "./Board.css";
 import { andList, clock, plural } from "./format";
 import { useCardDrag } from "./useCardDrag";
+import { useKept } from "./useKept";
 import { useQueuedPoll } from "./usePoll";
 import { typing } from "./useShortcuts";
 
@@ -317,7 +318,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
   onOpenTerminal: (role: string) => void;
   onReview: (team: string, role: string) => void;
 }) {
-  const [data, setData] = useState<BoardData | null>(null);
+  const [data, setData] = useKept<BoardData>(`board/${team}`);
   const [offline, setOffline] = useState(false);
   const [toast, setToast] = useState<(Said & { cards?: string[]; n: number; failed?: boolean }) | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
@@ -407,7 +408,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
       : { text: `Moved to ${LABEL[status]}.` });
   const remove = (card: BoardCard) => run(card, () => boardRemove(team, card.id), (told) =>
     card.role && told === "now"
-      ? { text: <>Removed “{card.title}”. <code>{card.role}</code> stopped this task and stays stopped. Its edits stay in its copy.</>, undo: "Put it back" }
+      ? { text: <>Removed “{card.title}”. <code>{card.role}</code> stopped this task. Its edits stay in its copy.</>, undo: "Put it back" }
       : later(card, told) ? { text: <>Removed “{card.title}”. {later(card, told)}</>, undo: "Put it back" }
       : { text: `Removed “${card.title}”.` });
   /** The chosen cards to one column, each told as one card would be; one Undo takes them all back. */

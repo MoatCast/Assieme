@@ -281,7 +281,7 @@ test("Remove task removes the Board card and hands the Board's notice with Undo 
   expect(b.boardRemove).toHaveBeenCalledWith("shop", "t1");
   const notice = render(<>{calls.onRemoved.mock.calls[0][0]}</>);
   expect(notice.container.textContent).toContain(
-    "Removed “Fix: Sign-in accepts unlimited password attempts”. builder stopped this task and stays stopped. Its edits stay in its copy.");
+    "Removed “Fix: Sign-in accepts unlimited password attempts”. builder stopped this task. Its edits stay in its copy.");
   fireEvent.click(within(notice.container).getByRole("button", { name: "Put it back" }));
   await flush();
   expect(b.boardUndo).toHaveBeenCalledWith("shop", "t1");

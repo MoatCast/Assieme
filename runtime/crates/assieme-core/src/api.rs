@@ -91,7 +91,7 @@ methods! { Ctx<'_>;
     "terminal.get" => terminal_get, TerminalParams => Public,
         "One terminal's facts, live or finished.",
         errors ["not_found", "machine_unknown"];
-    "terminal.kill" => terminal_kill, TerminalParams => Public,
+    "terminal.kill" => terminal_kill, KillParams => Public,
         "End the program: hangup, then terminate, then kill. Returns the observed result, or an error while the program may still run.",
         errors ["not_found", "machine_unknown", "unavailable"];
     "terminal.rm" => terminal_rm, TerminalParams => RemoveResult,
@@ -330,7 +330,7 @@ async fn terminal_get(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcErr
     result
 }
 
-async fn terminal_kill(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcError> {
+async fn terminal_kill(core: Ctx<'_>, p: KillParams) -> Result<Public, RpcError> {
     let id = resolve(core, &p.terminal)?;
     let live = |st: &crate::runtime::State| st.reg.terminals.get(&id).is_some_and(|t| t.is_live());
     let ending = {
@@ -343,7 +343,11 @@ async fn terminal_kill(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcEr
         ending
     };
     if ending {
-        core.kill(&[id]).await;
+        if p.detached {
+            core.kill_detached(&[id]).await;
+        } else {
+            core.kill(&[id]).await;
+        }
         if live(&core.lock()) {
             let t = crate::terminals::address(id);
             return Err(RpcError::new(

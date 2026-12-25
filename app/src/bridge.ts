@@ -420,6 +420,8 @@ export type Pane = {
   /** Stopped, and its conversation can be picked up again. */
   can_return?: boolean;
   paused_by_fix?: boolean;
+  /** Its coding agent asks for a sign-in, in its terminal. */
+  signed_out?: boolean;
   /** A fix set to Ask first (Settings › Fixes) for an agent that works or rests: it needs the person's answer. */
   asks_fix?: boolean;
   /** Whether it can change files; null for an agent Assieme didn't start. */
@@ -439,7 +441,7 @@ export type Pane = {
   cause?: string | null;
   /** This problem, for Not a problem; a new problem has a new key. */
   key?: string;
-  fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; who?: string; detail?: string; pause?: { at: string; of: string };
+  fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; /** The person keeps it paused until midnight. */ kept?: boolean; who?: string; detail?: string; pause?: { at: string; of: string };
     ask?: FixAsk;
     /** Why the person's last answer to it never arrived, once its hold ended. */
     failed?: string | null;
@@ -762,6 +764,8 @@ export type ReviewData = {
    *  `resolving` and `finish`: an unfinished merge, while it works and while it doesn't. Null does not mean clean: the
    *  `uncommitted` check decides whether Merge is off. */
   unsaved?: "ask" | "commit" | "finish" | "resolving" | null;
+  /** The other branch its copy is on now; null on its own. */
+  copy_on?: string | null;
   /** The reviewer that reads this change now. */
   reading?: string | null;
 };
@@ -1030,7 +1034,9 @@ export type Schedule = {
 export type ScheduleTeam = { id: string; label: string; who: string };
 /** B3: an inline one-agent team (`preset` ""): builder, its coding agent, model (null: default), level and daily limit
  *  in tokens (null: none). */
-export type InlineTeam = { role: string; agent: AgentKind; model: string | null; level: Level; daily_limit: number | null };
+export type InlineTeam = { role: string; agent: AgentKind; model: string | null; level: Level; daily_limit: number | null;
+  /** Its runs work in a container, as new teams do (Settings › Teams). */
+  container?: boolean };
 export type ScheduleForm = { id?: string; name: string; project: string; preset: string; task: string; every: Every; inline?: InlineTeam | null };
 /** `teams` also lists the team choices, which reads every preset: ask for it when a sheet opens, not on every poll. */
 export const scheduleList = (teams = false) => call<{ schedules: Schedule[]; teams?: ScheduleTeam[] }>("schedule.list", { teams });

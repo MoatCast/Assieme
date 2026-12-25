@@ -11,7 +11,7 @@ export type OpenLink = { team: string; role: string | null; view: "review" | nul
 /** `team`: whose work it is, which need not be the team shown. */
 export type Undone = { role: string; nonce: number; team?: string };
 
-export const rows = (m: ListModel): Row[] => [...m.needs, ...[...m.working, ...m.done].flatMap((x) => (isGroup(x) ? x.rows : [x]))];
+export const rows = (m: ListModel): Row[] => [...m.needs, ...[...m.working, ...m.paused, ...m.done].flatMap((x) => (isGroup(x) ? x.rows : [x]))];
 
 /** The Needs-you row that has waited longest, else Team overview. */
 export function initialSelection(model: ListModel): Selection {

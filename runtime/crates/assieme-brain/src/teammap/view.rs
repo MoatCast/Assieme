@@ -455,7 +455,12 @@ fn budget_pauses(pane_list: &mut [Value], nodes: &mut [Value], bud: &mut Value) 
             // 21 Dec: keeping the pause is the recommended answer; it changes nothing until midnight
             let mut keep = panes::button(&role, "keep", text(&ask, "keep"), ask["scope"].as_str(), "");
             keep["recommended"] = json!(true);
-            let mut f = panes::fix(&role, vec![b, keep], text(&ask, "text"), None);
+            let kept = ask["kept"] == true;
+            let buttons = if kept { vec![b] } else { vec![b, keep] };
+            let mut f = panes::fix(&role, buttons, text(&ask, "text"), None);
+            f["kept"] = json!(kept);
+            // one question for the whole pause, put once: a team of eight at its limit is one decision
+            f["asks"] = json!(!kept && bud["asks"][ai]["fix"].is_null());
             if ask["limit"].is_i64() {
                 f["limit"] = ask["limit"].clone();
             }
@@ -735,6 +740,22 @@ mod tests {
             (format!("Allow 2M more, {team}"), Some(json!(10_000_000)))
         );
         assert_eq!(pause("dev", "Carry on", one, Value::Null).1, None, "its limit no longer applies");
+    }
+
+    /// A pause is one question however many agents it holds, and none once the person keeps it.
+    #[test]
+    fn a_limit_pause_asks_once_and_not_after_keep_paused() {
+        let paused = |kept: bool| {
+            let mut bud = json!({"asks": [{"scope": "*", "who": "crew", "roles": ["dev", "qa"], "text": "t", "detail": "d",
+                                           "label": "Allow 1M more", "keep": "Keep paused", "add": 1, "kept": kept}]});
+            let mut panes = ["dev", "qa"].map(|r| json!({"role": r, "state": panes::IDLE}));
+            budget_pauses(&mut panes, &mut [json!({}), json!({})], &mut bud);
+            let need = panes.iter().filter(|p| waits_for_you(p)).count();
+            assert!(panes.iter().all(|p| p["fix"]["kept"] == kept && p["fix"]["budget"] == "*"), "{panes:?}");
+            (need, objects(&panes[1]["fix"], "buttons").len())
+        };
+        assert_eq!(paused(false), (1, 2));
+        assert_eq!(paused(true), (0, 1), "only Allow more is left");
     }
 
     #[test]

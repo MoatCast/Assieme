@@ -13,7 +13,7 @@ pub const KEEP_DAYS: i64 = 30;
 const NO_WORDS: [&str; 2] = ["menu", "answer"]; // older rows of these held the agent's question: it stays out of what is shown
 const NEVER_WORDS: [&str; 1] = ["ask-changes"]; // older rows of this held a request, or a reviewer's note
 const EVERY_TEAM: [&str; 3] = ["fix_mode", "practice", "undo"]; // settings apply to all teams
-const TITLES: [(&str, &str); 17] = [
+const TITLES: [(&str, &str); 18] = [
     ("interrupt", "Interrupted {}"),
     ("keys", "Pressed keys for {}"),
     ("quiet", "Started holding notes from {}"),
@@ -29,6 +29,7 @@ const TITLES: [(&str, &str); 17] = [
     ("run_found", "Let Assieme run {}"),
     ("send", "Sent a message to {}"),
     ("stop_agent", "Stopped {}"),
+    ("ended", "{} ended by itself"),
     ("setup", "Ran the team setup for {}"),
     ("archive-script", "Ran the team archive script for {}"),
 ];
@@ -402,7 +403,7 @@ pub fn removal(merge: &Value, entries: &[Value], undone: &BTreeSet<String>) -> R
         "merge" if e["restore"]["base"] == merge["restore"]["base"] => Some(Removal::Done),
         "merge" | "discard" => Some(Removal::Open),
         "undo" if added(&e["of"]) => Some(Removal::Open),
-        "stop_agent" if text(e, "reason").starts_with("You removed it from the team.") => Some(Removal::Open),
+        "stop_agent" if text(e, "reason").starts_with(crate::teammap::REMOVED) => Some(Removal::Open),
         _ => None,
     });
     ended.unwrap_or_else(|| Removal::By(text(start, "agent").into()))

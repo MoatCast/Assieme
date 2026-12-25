@@ -234,6 +234,11 @@ fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
         (None, Some(p)) if !role.cont && !has_own_task(role) => {
             parts.push(format!("{p} will send you your work. Until then, wait and do nothing."))
         }
+        (None, None) if !role.cont && !has_own_task(role) => parts.push(
+            "The person has given you no task yet. Unless your instructions above name work to do now, wait for their \
+             first message: do nothing until then, and don't ask for a task."
+                .into(),
+        ),
         (None, _) => {}
     }
     parts.join("\n\n")

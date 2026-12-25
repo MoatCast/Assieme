@@ -49,6 +49,9 @@ struct Extra {
 struct Pause {
     at: String,
     roles: BTreeMap<String, Held>,
+    /// The person chose to keep it paused: it asks them no more. A pause renewed on a later day asks again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    kept: bool,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
@@ -171,7 +174,8 @@ pub fn view(team: &str, used: &BTreeMap<String, i64>, total: i64, now: Timestamp
                "roles": entry.roles.iter().filter(|(_, x)| x.stopped).map(|(r, _)| r).collect::<Vec<_>>(),
                "title": format!("{who} is paused at today’s limit"),
                "text": if over { format!("`{who}` reached its {} limit for today.", words(allowed)) } else { "Carry on?".into() },
-               "detail": detail + "Messages to it wait until you decide.",
+               "detail": detail + if entry.kept { "Messages to it wait until it carries on." } else { "Messages to it wait until you decide." },
+               "kept": entry.kept,
                "label": if over { format!("Allow {} more", words(step)) } else { "Carry on".into() },
                "keep": if scope == TEAM { "Keep paused" } else { "Keep it paused until midnight" },
                "add": add,
@@ -236,13 +240,13 @@ fn new_day(
     let old: Vec<String> =
         b.paused.iter().filter(|(s, p)| of_earlier_day(p, &today) && under(b, s)).map(|(s, _)| s.clone()).collect();
     for scope in old {
-        let Some(Pause { at, roles }) = b.paused.remove(&scope) else { continue };
+        let Some(Pause { at, roles, kept }) = b.paused.remove(&scope) else { continue };
         let (go, mut wait): (BTreeMap<_, _>, BTreeMap<_, _>) = roles.into_iter().partition(|(r, x)| {
             here.get(r.as_str()).is_some_and(|p| p["state"] != crate::panes::ASKING)
                 && x.tried.as_deref() != Some(&today)
         });
         if !go.is_empty() {
-            b.paused.insert(scope.clone(), Pause { at: at.clone(), roles: go });
+            b.paused.insert(scope.clone(), Pause { at: at.clone(), roles: go, kept });
             carry_on(team, b, &scope, 0, rt, now, "auto", "The day’s count started again.", log);
             for (role, mut x) in b.paused.remove(&scope).unwrap_or_default().roles {
                 x.tried = Some(today.clone());
@@ -250,7 +254,7 @@ fn new_day(
             }
         }
         if !wait.is_empty() {
-            b.paused.insert(scope, Pause { at, roles: wait });
+            b.paused.insert(scope, Pause { at, roles: wait, kept: false });
         }
     }
 }
@@ -371,7 +375,7 @@ pub fn check(
                 ..Default::default()
             });
         }
-        b.paused.insert(scope, Pause { at: stamp(now), roles: held });
+        b.paused.insert(scope, Pause { at: stamp(now), roles: held, kept: false });
         say(
             "budget_pause",
             &who,
@@ -513,7 +517,7 @@ fn carry_on(
         }
     }
     if !kept.is_empty() {
-        b.paused.insert(scope.into(), Pause { at: entry.at, roles: kept });
+        b.paused.insert(scope.into(), Pause { at: entry.at, roles: kept, kept: false });
     }
     let _ = save(team, b);
     let who = who(team, scope);
@@ -536,6 +540,18 @@ fn carry_on(
         ..Default::default()
     });
     json!({"ok": failed.is_empty(), "detail": detail})
+}
+
+/// The person's "Keep it paused until midnight" (or "Keep paused", for the team).
+pub fn keep(team: &str, scope: &str) -> Value {
+    let _one = lock(&LOCK);
+    let mut b = get(team);
+    let Some(p) = b.paused.get_mut(scope) else { return json!({"ok": false, "detail": GONE}) };
+    p.kept = true;
+    match save(team, &b) {
+        Ok(()) => json!({"ok": true, "detail": ""}),
+        Err(e) => json!({"ok": false, "detail": format!("This could not be saved: {e}")}),
+    }
 }
 
 pub fn resume(

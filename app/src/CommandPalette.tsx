@@ -33,7 +33,7 @@ export default function CommandPalette({ agents, actions, answers = [], onAgent,
   const q = query.trim().toLowerCase();
   const found = useMemo(() => {
     const has = (...s: string[]) => !q || s.some((x) => x.toLowerCase().includes(q));
-    const a = agents.filter((x) => has(x.row.role, x.row.line)).sort((x, y) => x.row.role.localeCompare(y.row.role));
+    const a = agents.filter((x) => has(x.row.role, x.row.line));
     return { answers: answers.filter((x) => has(plain(x.label), plain(x.asks))), agents: a, actions: actions.filter((x) => has(plain(x.label))) };
   }, [agents, actions, answers, q]);
   // A typed name means that agent: Return opens it, and never sends the first answer to its question.

@@ -302,7 +302,7 @@ fn restart_resumes_an_agent_whose_copy_has_unsaved_changes() {
     (role.cont, role.keep_changes) = (true, true);
     assert!(worktree::ensure(&tm, &role).is_ok(), "a resuming agent's copy is used as it is");
     assert_eq!(agenttools::restart(&k.teams, &rt, "shop", "builder-2").unwrap()["ok"], true);
-    assert_eq!(core.calls("terminal.kill"), vec![json!({"terminal": "t-old", "caller": "t-lead"})]);
+    assert_eq!(core.calls("terminal.kill"), vec![json!({"terminal": "t-old", "caller": "t-lead", "detached": true})]);
     restarted(&core);
 }
 
@@ -632,7 +632,7 @@ fn moving_codex_work_to_claude_code_restarts_only_the_codex_agents() {
     let k = kit(roles, &[("builder", "Build."), ("codex-1", "Build.")]);
     let (core, rt) = core(&k, vec![live("builder", "t-lead", true), live("codex-1", "t-codex", true)], "");
     assert_eq!(agenttools::move_kind(&k.teams, &rt, "shop", "codex").unwrap()["ok"], true);
-    assert_eq!(core.calls("terminal.kill"), vec![json!({"terminal": "t-codex"})]);
+    assert_eq!(core.calls("terminal.kill"), vec![json!({"terminal": "t-codex", "detached": true})]);
     let moved = load(&k.teams).roles.into_iter().find(|r| r.name == "codex-1").unwrap();
     assert_eq!((moved.agent.as_str(), moved.model), ("claude", None));
     restarted(&core);

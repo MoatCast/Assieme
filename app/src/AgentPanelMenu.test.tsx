@@ -35,7 +35,7 @@ test("••• menu: each action is one line, its note under it (the item is a 
   menu();
   const lines = [...document.querySelectorAll(".ui-menu-item .text")].map((item) => [...item.children].map((c) => c.textContent));
   expect(lines).toEqual([
-    ["Restart builder-3", "Stops the current task, then resumes with its memory"],
+    ["Restart builder-3", "Stops the current task and its background commands, then resumes with its memory"],
     ["Stop builder-3…", "Its copy and changes stay, ready to review"],
     ["Remove builder-3 from the team…", "Its copy and changes stay"],
   ]);
@@ -74,5 +74,5 @@ test("in the agent's own window, neither full size nor its own window is offered
 
 test("Restart promises its memory only for the coding agents that can continue a conversation", () => {
   menu({ agent: "gemini" });
-  expect(screen.getByRole("menuitem", { name: /^Restart builder-3/ }).textContent).toBe("Restart builder-3 Stops the current task, then starts a new conversation in the same copy");
+  expect(screen.getByRole("menuitem", { name: /^Restart builder-3/ }).textContent).toBe("Restart builder-3 Stops the current task and its background commands, then starts a new conversation in the same copy");
 });

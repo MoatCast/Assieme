@@ -56,13 +56,18 @@ function Fold({ title, open, onOpen, children }: { title: ReactNode; open?: bool
 
 function ReviewCheckRow({ check, links, sub }: { check: ReviewCheck; links?: ReactNode; sub?: ReactNode }) {
   const mark = MARKS[check.state];
+  const [open, setOpen] = useState(false);
+  const detail = check.detail.trim(); // a test program's whole error: its first line, until asked for
+  const [line] = detail.split("\n");
+  const long = line !== detail || detail.length > 60;
   return (
     <>
       <div className={`check check-${check.state}`}>
         <span className="check-mark"><StatusMark state={mark.state} label={mark.label} /></span>
         <div className="check-body"><span>{rich(check.id, check.text)}{sub}</span>{links}</div>
       </div>
-      {check.detail && <pre className="check-detail">{check.detail}</pre>}
+      {detail && <pre className={long && !open ? "check-detail folded" : "check-detail"}>{open ? detail : line}</pre>}
+      {long && <TextAction size="sm" align="start" className="check-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide details" : "Show details"}</TextAction>}
     </>
   );
 }
@@ -106,6 +111,7 @@ export function footer(d: ReviewData, s: { comments: number; edits: string[]; un
   }
   if (d.ahead === 0) return wait(<>{me} has no changes to merge.</>);
   const left = check("uncommitted");
+  if (left && d.copy_on) return wait(<>{me}’s copy is on the branch <code>{d.copy_on}</code>, with uncommitted edits. Switch it back to its own branch to merge.</>);
   if (left) return wait(<>{rich("uncommitted", left.text)}.</>);
 
   const merging = <>Merging adds {me}’s {d.files.length ? plural(d.files.length, "file") : plural(d.ahead, "change")} to {base}{d.agent.live && <> and stops {me}</>}. You can undo it until {s.until}.</>;

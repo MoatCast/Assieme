@@ -184,7 +184,7 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
   const agents = [...map.panes, ...startingRoles.filter((r) => !map.panes.some((p) => p.role === r)).map(bare)];
   if (startingRoles.length) agents.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
   const watch = finished || watchOnly || !fixesOn ? null
-    : { quiet: !model.needs.length && !model.stale && !live.some((p) => p.state === "at-limit" || p.state === "waiting"), checkedAt: clock(new Date(answeredAt)) };
+    : { quiet: !model.needs.length && !model.paused.length && !model.stale && !live.some((p) => p.state === "at-limit" || p.state === "waiting"), checkedAt: clock(new Date(answeredAt)) };
   const shown = { ...map, panes: agents };
   const day = useTimeline(team, shown);
   // the end of a finished team, as the Score's axis has it

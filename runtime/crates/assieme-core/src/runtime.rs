@@ -444,6 +444,23 @@ impl Core {
         }
     }
 
+    /// `kill`, and what those programs started that left their terminal.
+    pub async fn kill_detached(&self, ids: &[u32]) {
+        let scopes: Vec<String> = {
+            let st = self.lock();
+            ids.iter().filter_map(|id| st.reg.terminals.get(id)?.scope.clone()).collect()
+        };
+        // Looked up before the kill: some can only be told by a parent that it ends.
+        let (tokens, seen) = tokio::task::spawn_blocking(move || {
+            let seen = crate::sweep::find(&scopes, &[]);
+            (scopes, seen)
+        })
+        .await
+        .unwrap_or_default();
+        self.kill(ids).await;
+        let _ = tokio::task::spawn_blocking(move || crate::sweep::sweep_seen(&tokens, &seen)).await;
+    }
+
     /// Ends every link on purpose and waits until each holder confirms.
     fn goodbye(&self, mode: Goodbye) {
         let _starting = self.holder_start.lock().unwrap_or_else(|p| p.into_inner());

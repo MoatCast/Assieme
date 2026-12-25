@@ -40,7 +40,7 @@ export function useTeamCard({ team, map, model, cut, watchOnly, answers, onAnswe
   const queue: Stop[] = [];
   if (!model.stale) { // away: how its agents are isn't known, and no answer reaches them
     const away = missing(cut, map.panes);
-    for (const row of model.needs) {
+    for (const row of [...model.needs, ...model.paused.filter((r) => r.asks)]) {
       const gone = away.find((a) => a.role === row.role);
       const pane = map.panes.find((p) => p.role === row.role);
       const answered = !gone && !!pane && isAnswered(answers[id(row.role)], pane);
@@ -104,10 +104,10 @@ export function useTeamCard({ team, map, model, cut, watchOnly, answers, onAnswe
   );
   const reply = () => onMessage(role);
   // One card spoke for every agent paused by the team's limit, so its answer counts for each.
-  const answered = (label: string | null, held: HeldAnswer | null = null, stays = false) => {
+  const answered = (label: string | null, held: HeldAnswer | null = null) => {
     if (!box.current || document.activeElement === document.body || box.current.contains(document.activeElement)) moved.current = "answer";
     const all = pane?.fix?.budget === "*" ? map.panes.filter((p) => p.fix?.budget === "*") : pane ? [pane] : [];
-    for (const p of all) onAnswer(p.role, { role: p.role, label, held, nonce: Date.now(), key: asked(p), stays });
+    for (const p of all) onAnswer(p.role, { role: p.role, label, held, nonce: Date.now(), key: asked(p) });
   };
   const own = !stop.held && !watchOnly && pane?.fix; // it has a card that answers it here
   return {
@@ -117,7 +117,7 @@ export function useTeamCard({ team, map, model, cut, watchOnly, answers, onAnswe
         {gone && cut ? <ReturnCard cut={cut} agent={gone} end={end} onChanged={onChanged} onNote={onFailed} />
           : own ? <NeedsCard team={team} pane={pane} panes={map.panes} doing={work?.of === showing ? work.task : null} place="team" end={end} keys={!settling}
               fixes={map.done.filter((r) => r.agent === role && r.day === dayKey())} onTerminal={reply} onChanged={onChanged} onNote={onFailed}
-              onSent={(label, held) => answered(label, held)} onActed={(b) => answered(null, null, b.kind === "keep")}
+              onSent={(label, held) => answered(label, held)} onActed={() => answered(null)}
               onHinted={(h) => (h.waiting ? reply() : answered(null))} />
           : <QuestionCard testId="card" tone="needs" label={`\`${role}\` needs you`} end={end}
               question={pane?.state === "asking" && pane.fix ? `“${pane.fix.text}”` : sentence(row.line)}

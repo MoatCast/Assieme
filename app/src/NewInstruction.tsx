@@ -9,6 +9,7 @@ import "./NewInstruction.css";
 function state(p: Pane, model: ListModel) {
   const find = (items: ListModel["working"]) => items.flatMap((x): Row[] => (isGroup(x) ? x.rows : [x])).find((r) => r.role === p.role);
   if (find(model.needs)) return "Needs you";
+  if (find(model.paused)) return "Paused";
   if (p.state === "exited") return "Stopped";
   const working = find(model.working);
   if (!working) return "Finished";

@@ -161,9 +161,14 @@ fn background(a: &Agent, start_ms: i64, now: Timestamp) -> Option<(&str, f64)> {
 
 fn since(r: &Value, a: Option<&Agent>, state: &str, now: Timestamp) -> Value {
     let stalled = a.and_then(|a| a.stalled).filter(|_| state == STUCK); // the same time at every look: one problem
-    let when = stalled.or(a.and_then(|a| a.ask_since.filter(|_| state == ASKING).or(a.last)));
+    let when = stalled
+        .or(a.and_then(|a| a.ask_since.filter(|_| state == ASKING).or(a.ended.filter(|_| state == IDLE)).or(a.last)));
     if let Some(when) = when {
         return json!((now - when).as_secs_f64().max(0.0) as i64);
+    }
+    // back in its conversation, it has said "idle" since its return, not since it finished
+    if state == IDLE && r["labels"][team::SESSION].is_string() {
+        return Value::Null;
     }
     // stopped at its first prompt (trust, a hook review), it has reported no state and has no log: it waits since it started
     let started = || r["created_ms"].as_f64().filter(|_| state == ASKING);
@@ -530,8 +535,8 @@ pub fn view(
         };
         let early = unsaid.then(|| read(address)); // read once per pane
         let asks = |s: &str| match kind.as_str() {
-            "codex" => prompts::hook_review(s),
-            _ => prompts::resume_question(s) || prompts::server_question(s),
+            "codex" => prompts::hook_review(s) || prompts::sign_in(s),
+            _ => prompts::resume_question(s) || prompts::server_question(s) || prompts::sign_in(s),
         };
         if early.as_deref().is_some_and(asks) {
             state = ASKING;
@@ -593,11 +598,18 @@ pub fn view(
             let trust = current_trust_keys(&screen);
             // never answered from Assieme: the person reviews hooks and a project's servers in the agent's own terminal
             let servers = prompts::server_question(&screen);
-            let review = prompts::hook_review(&screen) || servers;
+            let signs_in = prompts::sign_in(&screen);
+            let review = prompts::hook_review(&screen) || servers || signs_in;
             let mut menu = if report.is_some() || trust.is_some() || review { vec![] } else { prompts::menu(&screen) };
             let mut q = note.map(String::from);
             if trust.is_some() {
                 q = Some(TRUST_QUESTION.into());
+            } else if signs_in {
+                p["signed_out"] = json!(true);
+                q = Some(format!(
+                    "{} isn’t signed in. Sign in in its terminal, and it goes on.",
+                    launch::name_of(&kind)
+                ));
             } else if servers {
                 q = Some(format!(
                     "{} asks whether to use this project's MCP servers. Open its terminal to choose.",
@@ -872,7 +884,7 @@ pub fn act(
         (b["kind"].as_str().unwrap_or(""), b["send"].as_str().unwrap_or(""), p["address"].as_str().unwrap_or(""));
     match kind {
         "reply" => return json!({"ok": true, "detail": ""}), // the app opens the pane for typing
-        "keep" => return json!({"ok": true, "detail": ""}),  // a pause at a daily limit stays until midnight
+        "keep" => return budget::keep(team_name, send),
         // carry on after a pause at a daily limit; it logs its own row
         "budget" => return budget::resume(team_name, send, b["add"].as_i64().unwrap_or(0), rt, now, by, log),
         _ => {}
@@ -1880,6 +1892,39 @@ mod trust_tests {
         }
         let chosen = format!("{}\n⏺ Carrying on.\n────\n❯ ", crate::prompts::SERVERS);
         assert_ne!(one(&chosen)["state"], "asking", "one answered earlier is over");
+    }
+
+    /// A coding agent that opens on its own sign-in waits for the person, and says so.
+    #[test]
+    fn an_agent_at_its_sign_in_needs_the_person() {
+        let now = status::now_utc();
+        for (kind, screen, name) in [
+            ("claude", " Select login method:\n ❯ 1. Claude account with subscription\n", "Claude Code"),
+            ("codex", "  Welcome to Codex\n  Sign in with ChatGPT to use Codex as part of your paid plan\n", "Codex"),
+        ] {
+            let row = json!({"address": "t1", "state": "live", "created_ms": ago(now, 60).as_millisecond(), "status": {},
+                "labels": {team::TEAM: "shop", team::ROLE: "lead", team::KIND: kind}, "argv": [kind]});
+            let v = view("shop", &[row], &[], now, &|_: &str| screen.to_string(), &Answers::new(), false);
+            let p = &v["panes"][0];
+            assert_eq!((&p["state"], &p["signed_out"]), (&json!("asking"), &json!(true)), "{p}");
+            let says = format!("{name} isn’t signed in. Sign in in its terminal, and it goes on.");
+            assert_eq!((&p["fix"]["text"], &p["fix"]["buttons"]), (&json!(says), &json!([])), "{p}");
+        }
+    }
+
+    /// Back in its conversation, an agent finished when its last turn ended, or at a time that isn't known.
+    #[test]
+    fn a_return_is_not_the_time_an_agent_finished() {
+        let now = status::now_utc();
+        let row = |labels: Value| {
+            json!({"created_ms": ago(now, 60).as_millisecond(), "labels": labels,
+                                         "status_ms": ago(now, 50).as_millisecond()})
+        };
+        let back = row(json!({team::SESSION: "s1"}));
+        assert_eq!(since(&back, None, IDLE, now), Value::Null);
+        assert_eq!(since(&row(json!({})), None, IDLE, now), 50, "a new agent");
+        let log = Agent { ended: Some(ago(now, 900)), last: Some(ago(now, 55)), ..Default::default() };
+        assert_eq!(since(&back, Some(&log), IDLE, now), 900, "a command it ran on its return is no work");
     }
 
     /// Claude Code asks how to resume a large conversation before, or after, its hooks report.

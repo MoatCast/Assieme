@@ -63,7 +63,7 @@ export function AgentPanelMenu({ team, role, agent, full, alone = false, only = 
         {!alone && <MenuItem onSelect={() => onFullSize(!full)}>{full ? "Show the list" : "Open terminal full size"}</MenuItem>}
         {!alone && <MenuItem onSelect={() => void agentWindow(team, role).then(() => tickStep("agent_window"), fail)}>Open in its own window</MenuItem>}
         <MenuDivider />
-        <MenuItem detail={isFullKind(agent) ? "Stops the current task, then resumes with its memory" : "Stops the current task, then starts a new conversation in the same copy"} onSelect={() => void run(() => agentRestart(team, role), `${role} is restarting.`)}>
+        <MenuItem detail={isFullKind(agent) ? "Stops the current task and its background commands, then resumes with its memory" : "Stops the current task and its background commands, then starts a new conversation in the same copy"} onSelect={() => void run(() => agentRestart(team, role), `${role} is restarting.`)}>
           Restart <code>{role}</code>
         </MenuItem>
         <MenuItem detail="Its copy and changes stay, ready to review" onSelect={() => setAsking("stop")}>Stop <code>{role}</code>…</MenuItem>

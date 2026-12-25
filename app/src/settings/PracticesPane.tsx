@@ -4,16 +4,17 @@ import { ruleCount } from "../Practices";
 import { teamPresets, type Practices, type Settings as Values } from "../bridge";
 import { errorText } from "../format";
 import { Key, Spinner, TextAction, Toggle } from "../ui";
+import { useKept } from "../useKept";
 import { Head, Row } from "./parts";
 
 /** Team rules: a switch per group and per rule, the Always on card beside them, the presets for bigger teams. */
 export function PracticesPane({ values, set, onValues }: { values: Values; set: (k: string, v: unknown) => void; onValues: (v: Values) => void }) {
-  const [practices, setPractices] = useState<Practices | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  const [practices, setPractices] = useKept<Practices>("practices");
+  const [open, setOpen] = useState<string | null>(practices?.groups[0]?.id ?? null);
   const [improving, setImproving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    void teamPresets().then((p) => { setPractices(p.practices); setOpen(p.practices.groups[0]?.id ?? null); }).catch((e) => setError(errorText(e)));
+    void teamPresets().then((p) => { setPractices(p.practices); if (!practices) setOpen(p.practices.groups[0]?.id ?? null); }).catch((e) => setError(errorText(e)));
   }, []);
   const waiting = values.practices_pending ?? 0;
   const change = (key: string, on: boolean) => set(`practices.${key}`, on);
