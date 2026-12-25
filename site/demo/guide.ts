@@ -10,7 +10,7 @@ const keys = (text: RegExp, within = "#root") => all(`${within} button`).filter(
 const row = (role: string) => all(".list-row.agent").filter((r) => r.textContent!.includes(role));
 
 const GUIDE: Record<Exclude<Step, "end">, Guide> = {
-  answer: { title: "Click one of these answers", text: "<code>builder-2</code> needs your decision before it can go on.",
+  answer: { title: "Click one of these answers", text: `<span class="heard"><code>builder-2</code> asks: ${story.question} </span><code>builder-2</code> needs your decision before it can go on.`, // the question itself is out of reach of a screen reader
     width: 500, side: "below", bright: ".ui-card", targets: () => keys(/Yes, both work|No, exact match/) },
   open: { title: "Click <code>builder-1</code>", text: "<code>builder-2</code> has your answer and is working again. <code>builder-1</code> stopped making progress, and Assieme is already helping it.",
     width: 600, side: "right", bright: ".list-row.agent", targets: () => row("builder-1"), then: story.open },
@@ -22,13 +22,21 @@ const GUIDE: Record<Exclude<Step, "end">, Guide> = {
     width: 400, side: "above", bright: ".window-panel", targets: () => keys(/^Merge into main$/, ".review-foot") },
 };
 
+// The same label while the team works and no control waits for a click.
+const WAITS: Partial<Record<Step, [title: string, text: string]>> = {
+  answer: ["Your answer is on its way", "<code>builder-2</code> reads it in 5 seconds."],
+  continue: ["Both builders are finishing their work", "The next step opens when they are done."],
+};
+
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const box = document.createElement("div");
 box.className = "guide";
 box.innerHTML = `<div class="guide-dim"></div><div class="guide-ring"></div><div class="guide-line"></div>
   <div class="guide-label" id="guide-label" aria-live="polite"><b></b><p></p><button type="button">Continue</button><i></i></div>`;
 const [dim, ring, line, label] = box.children as unknown as HTMLElement[];
 const go = label.querySelector("button")!, tip = label.querySelector("i")!;
-let shown: Step | null = null, clicked: Step | null = null, ended = false;
+const say = (title: string, text: string) => { label.querySelector("b")!.innerHTML = title; label.querySelector("p")!.innerHTML = text; };
+let shown: Step | null = null, clicked: Step | null = null, waiting: Step | null = null, ended = false;
 
 const step = (): Step | null => {
   const s = story.next();
@@ -45,7 +53,16 @@ function reach(targets: HTMLElement[]) {
   const root = document.getElementById("root")!;
   if (keep.has(root)) visit(root); else root.toggleAttribute("inert", true);
 }
+/** Hides the terminal's words while the label would cut through them, in the steps where nobody has to read them. */
+function clear() {
+  const l = label.getBoundingClientRect(), over = !box.hidden && (waiting || shown === "open" || shown === "review");
+  for (const screen of all(".xterm-screen")) {
+    const r = screen.getBoundingClientRect();
+    screen.toggleAttribute("data-under", !!over && r.left < l.right && r.right > l.left && r.top < l.bottom && r.bottom > l.top);
+  }
+}
 function free() {
+  for (const e of all("[data-under]")) e.removeAttribute("data-under");
   for (const e of all("[inert]")) e.removeAttribute("inert");
   for (const e of all("[data-dim]")) e.removeAttribute("data-dim");
 }
@@ -98,11 +115,24 @@ function tick() {
     return free();
   }
   const g = next && next !== clicked ? GUIDE[next] : null, targets = g?.targets() ?? [];
-  box.hidden = !targets.length;
-  if (!g || !targets.length) { shown = null; return reach([]); }
+  const wait = !targets.length && clicked ? WAITS[clicked] : undefined;
+  box.hidden = !targets.length && !wait;
+  if (!g || !targets.length) {
+    shown = null;
+    if (wait && waiting !== clicked) { // the label stays where it was
+      waiting = clicked;
+      say(...wait);
+      go.hidden = tip.hidden = ring.hidden = line.hidden = true;
+      dim.style.clipPath = "none";
+      if (!calm()) label.animate({ opacity: [0, 1] }, 120);
+    }
+    clear();
+    return reach([]);
+  }
+  waiting = null;
+  tip.hidden = false;
   if (next !== shown) {
-    label.querySelector("b")!.innerHTML = g.title;
-    label.querySelector("p")!.innerHTML = g.text;
+    say(g.title, g.text);
     go.hidden = !g.go;
   }
   reach(targets);
@@ -113,6 +143,7 @@ function tick() {
     targets[0].focus({ preventScroll: true });
   }
   place(g, targets);
+  clear();
 }
 
 /** The visitor chose the target. */
@@ -131,20 +162,21 @@ function guard(e: Event) {
     document.body.toggleAttribute("data-keys", true);
     if (hit && (e.key === "Enter" || e.key === " ")) { if (shown === "open") chosen(); } // the app opens an agent on the key itself
     else if (e.key !== "Tab") e.stopImmediatePropagation(); // the browser's own keys still work
+    if (e.key === "Escape") frameElement?.closest("dialog")?.close();
   } else if (hit) {
     if (e.type === "click") chosen();
   } else {
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (e.type !== "click" || !shown) return;
-    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    for (const x of [ring, label]) x.animate(calm ? { outline: ["3px solid #F5CF4E", "3px solid #F5CF4E"] } : { scale: [1, 1.04, 1] }, calm ? 1000 : 360);
+    if (e.type !== "click" || box.hidden) return;
+    for (const x of [ring, label]) x.animate(calm() ? { outline: ["3px solid #F5CF4E", "3px solid #F5CF4E"] } : { scale: [1, 1.04, 1] }, calm() ? 1000 : 360);
   }
 }
 
 const BLOCKED = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick", "contextmenu", "keydown"];
 let timer = 0;
 export function guide() {
+  box.hidden = true; // until it has words and a place
   document.body.append(box);
   for (const e of BLOCKED) addEventListener(e, guard, true);
   addEventListener("resize", tick);

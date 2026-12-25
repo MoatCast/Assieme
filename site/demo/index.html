@@ -6,6 +6,7 @@
     <meta name="robots" content="noindex" />
     <title>Assieme, live demo</title>
     <style>
+      html { background: #17130F; } /* before the app's own colours arrive */
       .lights { position: fixed; left: 18px; top: 20px; display: flex; gap: 8px; z-index: 9998; }
       .lights i { width: 12px; height: 12px; border-radius: 50%; background: #4E4136; }
       [data-ended] .notice { display: none; } /* the ending panel covers it */
@@ -13,7 +14,8 @@
       /* guide.ts. The yellow is the website's --guide and no colour of the app */
       .guide { position: fixed; inset: 0; z-index: 9999; pointer-events: none; } .guide [hidden], .guide[hidden] { display: none; }
       .guide-dim { position: absolute; inset: 0; background: #0C090780; }
-      [data-dim] { opacity: .4; }
+      [data-dim] { opacity: .4; } [data-under] { visibility: hidden; }
+      .heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
       .guide-ring { position: absolute; border-radius: 12px; box-shadow: 0 0 0 3px #F5CF4E; }
       .guide-line { position: absolute; border: solid #F5CF4E; border-width: 0 4px 4px 0; }
       .guide-label { box-sizing: border-box; position: absolute; padding: 18px 22px 20px; border-radius: 12px; background: #F5CF4E; color: #17130F; font: 400 18px/25px var(--font-ui); pointer-events: auto; }

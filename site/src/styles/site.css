@@ -213,7 +213,7 @@ html:has(.demo[open]) { overflow: hidden; }
 .close { position: relative; display: grid; } .close::after { content: ''; position: absolute; inset: -13px; }
 .ended .running { display: none; }
 .demo-window { position: relative; height: clamp(520px, 100dvh - var(--bar) - 24px, 800px); border-radius: var(--radius-window); box-shadow: 0 0 0 1px var(--color-border-strong); }
-.demo-window iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: inherit; }
+.demo-window iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: inherit; } .demo-window iframe:not(.ready) { visibility: hidden; }
 .wait { position: absolute; inset: 0; display: grid; place-content: center; color: var(--color-text-soft); }
 .demo-end:focus { outline: 0; }
 .demo-end { position: absolute; z-index: 1; left: 348px; right: 40px; bottom: 30px; display: flex; align-items: center; gap: 28px; padding: 24px 40px; border-radius: var(--radius-panel); background: var(--color-raised); box-shadow: 0 24px 60px #00000080, 0 0 0 1px var(--color-border-strong); }
