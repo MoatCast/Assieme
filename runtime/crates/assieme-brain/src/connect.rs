@@ -3,6 +3,8 @@
 //! - Claude Code: a plugin from a local marketplace Assieme writes (`plugin`), with its ask hook.
 //! - The Claude app: an extension (.mcpb), opened so the app shows its own install window; listed there as a connector.
 //! - Codex in the ChatGPT app: a plugin from the same marketplace, with per-tool approval.
+//!
+//! The public plugin (from Anthropic's directory or GitHub) counts as installed too, but the app never updates it.
 use crate::prelude::*;
 use serde_json::json;
 use std::process::Command;
@@ -61,22 +63,38 @@ fn quiet(args: &[&str]) -> bool {
     exec(args).is_ok_and(|o| o.status.success())
 }
 
-/// The version of the plugin an app has installed and turned on.
+/// The version of Assieme an app has installed and turned on: the one this app wrote, or else a public one.
 fn installed_version(app: &str, exe: Option<&str>) -> Option<String> {
-    match (app, exe) {
-        ("claude-code", Some(exe)) => claude_code_version(&cli(&[exe, "plugin", "list", "--json"]).ok()?),
+    if app == "claude-app" {
+        return app_version(&support());
+    }
+    let copies = plugins(app, exe?);
+    let ours = copies.iter().position(|(_, v)| crate::plugin::by_app(v)).unwrap_or(0);
+    copies.into_iter().nth(ours).map(|(_, version)| version)
+}
+
+/// The id (`assieme@<marketplace>`) and version of each Assieme plugin turned on in Claude Code or Codex.
+fn plugins(app: &str, exe: &str) -> Vec<(String, String)> {
+    match app {
+        "claude-code" => cli(&[exe, "plugin", "list", "--json"]).map(|l| claude_code_plugins(&l)).unwrap_or_default(),
         // `codex plugin list` refuses to run while any configured marketplace is broken, so its own files are read
-        ("codex", Some(_)) => codex_version(&codex_home()),
-        ("claude-app", _) => app_version(&support()),
-        _ => None,
+        _ => codex_plugins(&codex_home()),
     }
 }
 
 /// From `claude plugin list --json`.
-fn claude_code_version(list: &str) -> Option<String> {
-    let plugins: Vec<Value> = serde_json::from_str(list).ok()?;
-    let p = plugins.iter().find(|p| p["id"] == PLUGIN && p["enabled"] != false)?;
-    p["version"].as_str().map(String::from)
+fn claude_code_plugins(list: &str) -> Vec<(String, String)> {
+    let all: Vec<Value> = serde_json::from_str(list).unwrap_or_default();
+    let on = all.iter().filter(|p| p["enabled"] != false);
+    on.filter_map(|p| Some((p["id"].as_str()?, p["version"].as_str()?)))
+        .filter(|(id, _)| market_of(id).is_some())
+        .map(|(id, version)| (id.into(), version.into()))
+        .collect()
+}
+
+/// The marketplace an Assieme plugin's id names.
+fn market_of(id: &str) -> Option<&str> {
+    id.strip_prefix(NAME)?.strip_prefix('@')
 }
 
 fn codex_home() -> PathBuf {
@@ -84,15 +102,17 @@ fn codex_home() -> PathBuf {
 }
 
 /// From Codex's config (turned on) and its plugin cache (the version folder).
-fn codex_version(home: &Path) -> Option<String> {
-    let config = std::fs::read_to_string(home.join("config.toml")).ok()?.parse::<toml::Table>().ok()?;
-    if config.get("plugins")?.get(PLUGIN)?.get("enabled")?.as_bool() != Some(true) {
-        return None;
-    }
-    let cached = std::fs::read_dir(home.join("plugins/cache").join(NAME).join(NAME)).ok()?;
-    let newest =
-        cached.flatten().filter(|e| e.path().is_dir()).max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok());
-    newest.map(|e| e.file_name().to_string_lossy().into_owned())
+fn codex_plugins(home: &Path) -> Vec<(String, String)> {
+    let config = std::fs::read_to_string(home.join("config.toml")).ok().and_then(|c| c.parse::<toml::Table>().ok());
+    let Some(all) = config.as_ref().and_then(|c| c.get("plugins")?.as_table()) else { return vec![] };
+    let on = all.iter().filter(|(_, p)| p.get("enabled").and_then(toml::Value::as_bool) == Some(true));
+    on.filter_map(|(id, _)| {
+        let cached = std::fs::read_dir(home.join("plugins/cache").join(market_of(id)?).join(NAME)).ok()?;
+        let newest =
+            cached.flatten().filter(|e| e.path().is_dir()).max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok());
+        Some((id.clone(), newest?.file_name().to_string_lossy().into_owned()))
+    })
+    .collect()
 }
 
 /// From the Claude app's list of extensions, unless it is turned off in its settings.
@@ -145,7 +165,7 @@ pub fn refresh() {
     ] {
         let Some(path) = cli_of(app).and_then(crate::setup::agent_path) else { continue };
         let path = path.to_string_lossy();
-        if installed_version(app, Some(&path)).is_none_or(|v| v == want) {
+        if installed_version(app, Some(&path)).is_none_or(|v| v == want || !crate::plugin::by_app(&v)) {
             continue;
         }
         for step in steps {
@@ -166,7 +186,7 @@ fn status(problem: Option<(&str, String)>) -> Value {
         let available = if cli_of(app).is_some() { exe.is_some() } else { support().is_dir() };
         let version = available.then(|| installed_version(app, exe)).flatten();
         let installed = version.is_some();
-        let outdated = version.is_some_and(|v| v != want) && mine;
+        let outdated = version.is_some_and(|v| v != want && (app == "claude-app" || crate::plugin::by_app(&v))) && mine;
         let mut problem = problem.as_ref().filter(|(a, _)| *a == app).map(|(_, p)| p.clone());
         if app == "claude-app" && outdated && problem.is_none() {
             problem = Some(APP_OUTDATED.into());
@@ -206,7 +226,7 @@ fn install(app: &str) -> Result<Option<String>, String> {
     let exe = exe.to_string_lossy();
     quiet(&[&exe, "plugin", "marketplace", "add", &market.to_string_lossy()]); // already added: fine
     // installed in another version: Claude Code updates it in place ("Install again"); Codex's add does either
-    if app == "claude-code" && installed_version(app, Some(&exe)).is_some() {
+    if app == "claude-code" && plugins(app, &exe).iter().any(|(id, _)| id == PLUGIN) {
         cli(&[&exe, "plugin", "marketplace", "update", NAME])?;
         cli(&[&exe, "plugin", "update", PLUGIN])?;
     } else {
@@ -219,7 +239,9 @@ fn remove(app: &str) -> Result<Option<String>, String> {
     let Some(name) = cli_of(app) else { return Ok(Some(REMOVE_IN_APP.into())) }; // the app owns its extensions
     if let Some(exe) = crate::setup::agent_path(name) {
         let exe = exe.to_string_lossy();
-        cli(&[&exe, "plugin", if app == "claude-code" { "uninstall" } else { "remove" }, PLUGIN])?;
+        for (id, _) in plugins(app, &exe) {
+            cli(&[&exe, "plugin", if app == "claude-code" { "uninstall" } else { "remove" }, &id])?;
+        }
         quiet(&[&exe, "plugin", "marketplace", "remove", NAME]);
     }
     Ok(None)
@@ -270,22 +292,29 @@ mod tests {
         let recorded =
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/claude_plugin_list.json"));
         let list = recorded.unwrap();
-        assert_eq!(claude_code_version(&list).as_deref(), Some("1.0.0"));
+        let one = |id: &str| vec![(id.to_string(), "1.0.0".to_string())];
+        assert_eq!(claude_code_plugins(&list), one(PLUGIN));
         let mut off: Vec<Value> = serde_json::from_str(&list).unwrap();
         off[1]["enabled"] = json!(false);
-        assert_eq!(claude_code_version(&json!(off).to_string()), None);
+        assert_eq!(claude_code_plugins(&json!(off).to_string()), []);
+        off[1]["enabled"] = json!(true);
+        off[1]["id"] = json!("assieme@anthropic-plugin-directory");
+        assert_eq!(claude_code_plugins(&json!(off).to_string()), one("assieme@anthropic-plugin-directory"));
         off.remove(1);
-        assert_eq!(claude_code_version(&json!(off).to_string()), None);
+        assert_eq!(claude_code_plugins(&json!(off).to_string()), []);
 
         let dir = tempfile::tempdir().unwrap();
         let codex = dir.path().join("codex");
         std::fs::create_dir_all(codex.join("plugins/cache/assieme/assieme/1.0.0")).unwrap();
-        assert_eq!(codex_version(&codex), None, "no config");
+        assert_eq!(codex_plugins(&codex), [], "no config");
         let on = "[plugins.\"assieme@assieme\"]\nenabled = true\n";
         std::fs::write(codex.join("config.toml"), on).unwrap();
-        assert_eq!(codex_version(&codex).as_deref(), Some("1.0.0"));
+        assert_eq!(codex_plugins(&codex), one(PLUGIN));
         std::fs::write(codex.join("config.toml"), on.replace("true", "false")).unwrap();
-        assert_eq!(codex_version(&codex), None);
+        assert_eq!(codex_plugins(&codex), []);
+        std::fs::create_dir_all(codex.join("plugins/cache/public/assieme/1.0.0")).unwrap();
+        std::fs::write(codex.join("config.toml"), on.replace("@assieme", "@public")).unwrap();
+        assert_eq!(codex_plugins(&codex), one("assieme@public"));
 
         let support = dir.path().join("Claude");
         assert_eq!(app_version(&support), None);

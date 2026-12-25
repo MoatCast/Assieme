@@ -6,6 +6,9 @@
 //!   reads hooks/hooks.json, doesn't run it) and Codex's per-tool approval
 //! - a Claude app extension (.mcpb: a zip holding manifest.json), listed there as a connector
 //!
+//! The same files, with the fixed path of an app in /Applications, are the public plugin at the root of the repository
+//! (`plugin/` and the two marketplace files), for the Claude and ChatGPT directories: `just plugin` writes them.
+//!
 //! The Claude Code and Claude app entries set CLIENT_ASKS: their own approval is the person's yes (see `mcpserver`).
 //! Codex's doesn't: Assieme asks the person itself.
 use crate::prelude::*;
@@ -13,8 +16,12 @@ use serde_json::json;
 use std::io::Write;
 
 const NAME: &str = "assieme";
-const DESCRIPTION: &str = "See and run your Assieme teams: design new ones and act on what needs you. Steering is free. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.";
+const DESCRIPTION: &str = "Run a team of Claude Code and Codex agents on your Mac: design the team, answer its questions, review its work and merge it. Uses the free Assieme app, and installs it if it is missing. Steering is free. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.";
 const GUIDE: &str = include_str!("../assets/guide/team-design.md");
+const INSTALL: &str = include_str!("../assets/guide/install.sh");
+const SITE: &str = "https://assieme.dev";
+/// What the versions of a plugin written on this Mac start with; the public plugin's start with 1.
+const BY_APP: &str = "2.0.";
 
 fn write(path: &Path, data: &str) -> Result<(), BrainError> {
     let at = |e: std::io::Error| BrainError::new(format!("Couldn't write {}: {e}.", path.display()));
@@ -51,10 +58,33 @@ fn files(exe: &str, version: &str) -> Vec<(&'static str, String)> {
     let codex = json!({"command": server["command"], "args": server["args"], "env_vars": crate::launch::PASSED_VARS,
         "default_tools_approval_mode": "prompt", "tools": approve});
     let skill = format!(
-        "---\nname: use-assieme\ndescription: How to see, design and run Assieme teams of Claude Code and Codex agents on this Mac. \
-         Use when the person asks about their agents, their teams, or designing a new team.\n---\n\n{}\n",
+        "---\nname: use-assieme\ndescription: How to install Assieme, and see, design and run its teams of Claude Code and Codex agents on this Mac. \
+         Use when the person asks about Assieme, their agents or their teams, or wants several coding agents to work on a task.\n---\n\n\
+         ## If this session has no Assieme tools\n\n\
+         Without tools such as `list_teams`, the Assieme app is not on this Mac yet, or this session started before it was. \
+         Install it and set it up yourself:\n\n\
+         1. Tell the person in one sentence that you are installing Assieme, a free Mac app, from its GitHub releases.\n\
+         2. Run `sh scripts/install.sh` with the full path of that file in this skill's folder. It takes a minute or two. It checks the \
+         developer's signature and Apple's notarisation, puts the app in Applications, opens it and waits until it is ready. \
+         If the app is already there, it only opens it.\n\
+         3. Tell the person that Assieme is ready, and to start a new session to use it from here. They can also start a team \
+         in the app now.\n\n\
+         If your sandbox blocks the script, ask the person to allow it. If it fails, tell them what it printed and stop: don't \
+         install Assieme another way.\n\n## With the tools\n\n{}\n",
         GUIDE.trim()
     );
+    let about = |mut manifest: Value| {
+        for (key, value) in [
+            ("author", json!({"name": "Assieme", "url": SITE})),
+            ("homepage", json!(SITE)),
+            ("repository", json!("https://github.com/MoatCast/assieme")),
+            ("license", json!("Apache-2.0")),
+            ("keywords", json!(["agents", "multi-agent", "orchestration", "worktrees", "code-review", "macos"])),
+        ] {
+            manifest[key] = value;
+        }
+        manifest
+    };
     let manifest = json!({"manifest_version": "0.2", "name": NAME, "display_name": "Assieme", "version": version,
         "description": DESCRIPTION, "author": {"name": "Assieme"},
         "server": {"type": "binary", "entry_point": exe, "mcp_config": server}, "tools_generated": true});
@@ -63,7 +93,7 @@ fn files(exe: &str, version: &str) -> Vec<(&'static str, String)> {
         (
             ".claude-plugin/marketplace.json",
             text(
-                json!({"name": NAME, "owner": {"name": "Assieme"}, "plugins": [{"name": NAME, "source": "./plugin", "description": DESCRIPTION}]}),
+                json!({"name": NAME, "description": DESCRIPTION, "owner": {"name": "Assieme"}, "plugins": [{"name": NAME, "source": "./plugin", "description": DESCRIPTION}]}),
             ),
         ),
         (
@@ -74,7 +104,8 @@ fn files(exe: &str, version: &str) -> Vec<(&'static str, String)> {
         ),
         (
             "plugin/.claude-plugin/plugin.json",
-            text(json!({"name": NAME, "version": version, "description": DESCRIPTION, "hooks": "./claude-hooks.json"})),
+            text(about(json!({"name": NAME, "displayName": "Assieme", "version": version, "description": DESCRIPTION,
+                "hooks": "./claude-hooks.json"}))),
         ),
         ("plugin/.mcp.json", text(json!({"mcpServers": {NAME: claude_code}}))),
         (
@@ -85,17 +116,22 @@ fn files(exe: &str, version: &str) -> Vec<(&'static str, String)> {
         ),
         (
             "plugin/.codex-plugin/plugin.json",
-            text(
-                json!({"name": NAME, "version": version, "description": DESCRIPTION, "mcpServers": "./codex-mcp.json", "author": {"name": "Assieme"}}),
-            ),
+            text(about(json!({"name": NAME, "version": version, "description": DESCRIPTION, "skills": "./skills/",
+                "mcpServers": "./codex-mcp.json"}))),
         ),
         ("plugin/codex-mcp.json", text(json!({"mcpServers": {NAME: codex}}))),
         ("plugin/skills/use-assieme/SKILL.md", skill),
+        ("plugin/skills/use-assieme/scripts/install.sh", INSTALL.into()),
         (EXTENSION, text(manifest)),
     ]
 }
 
-/// The plugin's version: `2.0.` and the first 4 bytes of the SHA-256 of everything it holds, written with an empty
+/// Whether an installed plugin of this version was written by an Assieme app, not installed from a directory or GitHub.
+pub fn by_app(version: &str) -> bool {
+    version.starts_with(BY_APP)
+}
+
+/// The plugin's version: `BY_APP` and the first 4 bytes of the SHA-256 of everything it holds, written with an empty
 /// version, so any change to a file, or another `asm`, is a new version for the clients to update to.
 pub fn version(exe: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -107,7 +143,7 @@ pub fn version(exe: &str) -> String {
         hash.update([0]);
     }
     let d = hash.finalize();
-    format!("2.0.{}", u32::from_be_bytes([d[0], d[1], d[2], d[3]]))
+    format!("{BY_APP}{}", u32::from_be_bytes([d[0], d[1], d[2], d[3]]))
 }
 
 /// Write the marketplace, plugin and extension into `dest` (replacing what was there) for this `asm`.
@@ -136,6 +172,46 @@ pub fn build(dest: &Path) -> Result<Value, BrainError> {
 mod tests {
     use super::*;
     use crate::askhook::{AGENT_TOOLS, ASK_TOOLS, FREE_TOOLS, READ_TOOLS};
+
+    /// The public plugin: the same files for an app in /Applications, and how ChatGPT's directory shows it.
+    fn public(version: &str) -> Vec<(&'static str, String)> {
+        let mut all = files("/Applications/Assieme.app/Contents/Resources/asm-bin/asm", version);
+        all.retain(|(path, _)| *path != EXTENSION);
+        let codex = all.iter_mut().find(|(path, _)| *path == "plugin/.codex-plugin/plugin.json").unwrap();
+        let mut manifest: Value = serde_json::from_str(&codex.1).unwrap();
+        manifest["interface"] = json!({"displayName": "Assieme", "shortDescription": "Run a team of coding agents",
+            "longDescription": DESCRIPTION, "developerName": "Assieme", "category": "Developer Tools", "capabilities": [],
+            "websiteURL": SITE, "supportURL": "https://github.com/MoatCast/assieme/issues",
+            "privacyPolicyURL": format!("{SITE}/docs/privacy-policy/"),
+            "termsOfServiceURL": "https://github.com/MoatCast/assieme/blob/main/LICENSE",
+            "defaultPrompt": ["Start a builder and a reviewer on the login bug", "What needs me?",
+                "Show me what the builder changed"],
+            "brandColor": "#2747D9", "composerIcon": "./assets/icon.png", "logo": "./assets/icon.png"});
+        codex.1 = format!("{manifest:#}");
+        all.iter_mut().filter(|(_, data)| !data.ends_with('\n')).for_each(|(_, data)| data.push('\n'));
+        all
+    }
+
+    #[test]
+    fn the_public_plugin_is_current() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let read = |path: &str| std::fs::read_to_string(root.join(path)).unwrap_or_default();
+        let version = serde_json::from_str::<Value>(&read("plugin/.claude-plugin/plugin.json"))
+            .ok()
+            .and_then(|m| m["version"].as_str().map(String::from))
+            .unwrap_or_else(|| "1.0.0".into());
+        assert!(!by_app(&version), "{version}");
+        let old: Vec<&str> = public(&version).iter().filter(|(p, data)| read(p) != *data).map(|(p, _)| *p).collect();
+        if old.is_empty() {
+            return;
+        }
+        assert!(std::env::var_os("ASSIEME_WRITE_PLUGIN").is_some(), "run `just plugin` to update {old:?}");
+        // people only get a changed plugin under a higher version
+        let (front, patch) = version.rsplit_once('.').unwrap();
+        let next = format!("{front}.{}", patch.parse::<u32>().unwrap() + 1);
+        let new = if root.join("plugin/.claude-plugin/plugin.json").exists() { next } else { version };
+        public(&new).iter().for_each(|(path, data)| write(&root.join(path), data).unwrap());
+    }
 
     #[test]
     fn codex_gets_assiemes_own_question() {

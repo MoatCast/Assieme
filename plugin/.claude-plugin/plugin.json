@@ -1,0 +1,22 @@
+{
+  "name": "assieme",
+  "displayName": "Assieme",
+  "version": "1.0.0",
+  "description": "Run a team of Claude Code and Codex agents on your Mac: design the team, answer its questions, review its work and merge it. Uses the free Assieme app, and installs it if it is missing. Steering is free. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.",
+  "hooks": "./claude-hooks.json",
+  "author": {
+    "name": "Assieme",
+    "url": "https://assieme.dev"
+  },
+  "homepage": "https://assieme.dev",
+  "repository": "https://github.com/MoatCast/assieme",
+  "license": "Apache-2.0",
+  "keywords": [
+    "agents",
+    "multi-agent",
+    "orchestration",
+    "worktrees",
+    "code-review",
+    "macos"
+  ]
+}

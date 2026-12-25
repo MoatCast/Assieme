@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "assieme": {
+      "command": "/Applications/Assieme.app/Contents/Resources/asm-bin/asm",
+      "args": [
+        "mcp"
+      ],
+      "env": {
+        "ASSIEME_CLIENT_ASKS": "2",
+        "ASSIEME_WAIT_S": "1500"
+      }
+    }
+  }
+}

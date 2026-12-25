@@ -47,10 +47,10 @@ const pages = Object.fromEntries(readdirSync(dist, { recursive: true })
   .filter((f) => f.endsWith('.html') && !f.startsWith('demo')).map((f) => [f, readFileSync(dist + f, 'utf8')]));
 const docs = sidebar.flatMap((g) => g.items);
 
-test('the 16 docs pages are built, listed in llms.txt and searchable', () => {
+test('the 17 docs pages are built, listed in llms.txt and searchable', () => {
   const list = readFileSync(`${dist}llms.txt`, 'utf8');
-  assert.equal(docs.length, 16);
-  assert.equal(Object.keys(pages).filter((f) => f.startsWith('docs/')).length, 16);
+  assert.equal(docs.length, 17);
+  assert.equal(Object.keys(pages).filter((f) => f.startsWith('docs/')).length, 17);
   for (const id of docs) {
     assert.match(pages[`${id}/index.html`], /<main[^>]*data-pagefind-body/, id);
     assert.ok(list.includes(`https://assieme.dev/${id}/): `), id);

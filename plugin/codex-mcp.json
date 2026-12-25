@@ -1,0 +1,127 @@
+{
+  "mcpServers": {
+    "assieme": {
+      "command": "/Applications/Assieme.app/Contents/Resources/asm-bin/asm",
+      "args": [
+        "mcp"
+      ],
+      "env_vars": [
+        "ASM_SESSION",
+        "ASM_TERMINAL_ID",
+        "XDG_STATE_HOME",
+        "ASSIEME_BRIDGE"
+      ],
+      "default_tools_approval_mode": "prompt",
+      "tools": {
+        "wait": {
+          "approval_mode": "approve"
+        },
+        "app_actions": {
+          "approval_mode": "approve"
+        },
+        "app_read": {
+          "approval_mode": "approve"
+        },
+        "list_teams": {
+          "approval_mode": "approve"
+        },
+        "team_status": {
+          "approval_mode": "approve"
+        },
+        "what_needs_you": {
+          "approval_mode": "approve"
+        },
+        "read_terminal": {
+          "approval_mode": "approve"
+        },
+        "recent_activity": {
+          "approval_mode": "approve"
+        },
+        "read_request": {
+          "approval_mode": "approve"
+        },
+        "send_message": {
+          "approval_mode": "approve"
+        },
+        "answer": {
+          "approval_mode": "approve"
+        },
+        "nudge": {
+          "approval_mode": "approve"
+        },
+        "compact": {
+          "approval_mode": "approve"
+        },
+        "interrupt": {
+          "approval_mode": "approve"
+        },
+        "app_steer": {
+          "approval_mode": "approve"
+        },
+        "draft_team": {
+          "approval_mode": "approve"
+        },
+        "approve": {
+          "approval_mode": "approve"
+        },
+        "press_keys": {
+          "approval_mode": "approve"
+        },
+        "undo": {
+          "approval_mode": "approve"
+        },
+        "start_draft": {
+          "approval_mode": "approve"
+        },
+        "start_team": {
+          "approval_mode": "approve"
+        },
+        "add_agent": {
+          "approval_mode": "approve"
+        },
+        "stop_agent": {
+          "approval_mode": "approve"
+        },
+        "stop_team": {
+          "approval_mode": "approve"
+        },
+        "app_action": {
+          "approval_mode": "approve"
+        },
+        "list_teammates": {
+          "approval_mode": "approve"
+        },
+        "message_agent": {
+          "approval_mode": "approve"
+        },
+        "report": {
+          "approval_mode": "approve"
+        },
+        "team_brief": {
+          "approval_mode": "approve"
+        },
+        "record_decision": {
+          "approval_mode": "approve"
+        },
+        "list_tasks": {
+          "approval_mode": "approve"
+        },
+        "add_task": {
+          "approval_mode": "approve"
+        },
+        "set_task": {
+          "approval_mode": "approve"
+        },
+        "report_finding": {
+          "approval_mode": "approve"
+        },
+        "list_findings": {
+          "approval_mode": "approve"
+        },
+        "check_finding": {
+          "approval_mode": "approve"
+        }
+      }
+    }
+  }
+}

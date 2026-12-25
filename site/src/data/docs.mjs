@@ -3,7 +3,7 @@ const groups = {
   Start: ['', 'install', 'your-first-team', 'choose-a-team', 'bring-a-team-over'],
   'Work with a team': ['answer-agents', 'stuck-agents', 'findings', 'how-it-checks-claims', 'review-and-merge'],
   'Set up': ['limits-and-schedules', 'permissions-and-privacy', 'other-machines', 'control-from-claude-code-or-codex'],
-  Reference: ['commands', 'troubleshooting'],
+  Reference: ['commands', 'troubleshooting', 'privacy-policy'],
 };
 /** The address of a page from the docs' links to each other's files. @param {string} url */
 export const docsAddress = (url) => url.replace(/^\.\/([\w-]+)\.md(?=#|$)/, (_, page) => `/docs/${page === 'what-assieme-is' ? '' : `${page}/`}`);

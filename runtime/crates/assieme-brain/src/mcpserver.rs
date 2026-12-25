@@ -1204,9 +1204,18 @@ impl ServerHandler for Server {
     }
 }
 
+/// Every tool with a title from its name ("Send message"), which Claude's plugin directory requires.
+fn titled(mut router: ToolRouter<Server>) -> ToolRouter<Server> {
+    for route in router.map.values_mut() {
+        let name = route.attr.name.replace('_', " ");
+        route.attr.title = Some(name[..1].to_uppercase() + &name[1..]);
+    }
+    router
+}
+
 pub fn main() -> i32 {
     let address = agent_address();
-    let router = if address.is_some() { Server::agent_router() } else { Server::control_router() };
+    let router = titled(if address.is_some() { Server::agent_router() } else { Server::control_router() });
     let server = Server { router, address, reach: Arc::default() };
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
     let served = runtime.block_on(async move {
@@ -1294,6 +1303,13 @@ mod tests {
         assert!(text.contains("a: trusted, on this Mac, 2 rules"), "{text}");
         assert!(text.contains(&format!("{brief}…")) && !text.contains(&format!("{brief}y")), "{text}");
         assert!(text.contains("b: safe, in a container, 0 rules (shares sign-in)"), "{text}");
+    }
+
+    #[test]
+    fn every_tool_has_a_title() {
+        let tools = [titled(Server::agent_router()), titled(Server::control_router())].map(|r| r.list_all()).concat();
+        assert!(tools.iter().all(|t| t.title.is_some()));
+        assert!(tools.iter().any(|t| t.name == "send_message" && t.title.as_deref() == Some("Send message")));
     }
 
     #[test]

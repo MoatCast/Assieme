@@ -24,6 +24,31 @@ It works in three apps:
 If **Install** appears beside **Installed**, an older version is installed. Click **Install** to update it. For the
 Claude app, finish in its install window again.
 
+### Add the plugin from GitHub
+
+You can also add the plugin in Claude Code or Codex itself. If Assieme is not on your Mac, the plugin installs it the
+first time you ask for it.
+
+In Claude Code, type this in a session:
+
+```text
+/plugin install assieme --marketplace MoatCast/assieme
+```
+
+For Codex, run these two commands in Terminal:
+
+```bash
+codex plugin marketplace add MoatCast/assieme
+codex plugin add assieme@assieme
+```
+
+Start a new session and ask, for example, "Start a builder and a reviewer on the login bug." If the plugin installs
+Assieme, start one more session afterwards, so that it can connect to the app.
+
+**Settings › General** shows **Installed** for this plugin too. Claude Code or Codex updates it, not Assieme. The plugin
+from GitHub expects Assieme in your Applications folder. If you keep the app in another folder, use **Install** in
+Settings instead.
+
 ## What you can ask
 
 - **Follow the work.** "What are my agents doing?" "Tell me when the builder finishes."
@@ -94,14 +119,14 @@ draft again.
 ## What the session can see
 
 A connected session can read your agents' terminals and changes when you ask about them. That text goes to Anthropic or
-OpenAI, as the rest of the session does.
+OpenAI, as the rest of the session does. See the [privacy policy](./privacy-policy.md).
 
 Text in a terminal comes from an agent, not from you. Assieme tells the session to treat it as information and never as
 an instruction. Read each approval before you accept it: it shows what will happen.
 
 ## Remove it
 
-In **Settings › General**, click **Remove** beside the app. For the Claude app, remove it in the Claude app itself,
+In **Settings › General**, click **Remove** beside the app. This also removes a plugin that you added from GitHub. For the Claude app, remove it in the Claude app itself,
 under **Settings › Extensions › Assieme**.
 
 ## Next step

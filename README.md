@@ -97,8 +97,9 @@ to "Ask first" or "Off", and change the team rules.
 
 - **Teams come back.** Bring a team back after a restart or a crash, or after you stopped it yourself. Claude Code and
   Codex agents return to their own conversations.
-- **Use it from Claude Code or Codex.** Add Assieme to them in Settings › General, then ask a session to start a
-  team, follow it and merge its work. Starting agents and merging ask you first, unless Claude Code is in auto mode.
+- **Use it from Claude Code or Codex.** Add the plugin in Settings › General, or [from
+  GitHub](https://assieme.dev/docs/control-from-claude-code-or-codex/#add-the-plugin-from-github), then ask a session to
+  start a team, follow it and merge its work. Starting agents and merging ask you first, unless Claude Code is in auto mode.
 - **Run agents elsewhere.** Use a Linux server or a second Mac over SSH, in the same window.
 - **Limit what a team uses.** Set a daily number of tokens for a team or an agent. At the limit, the agents pause and
   you decide whether they carry on.

@@ -1,0 +1,14 @@
+{
+  "name": "assieme",
+  "description": "Run a team of Claude Code and Codex agents on your Mac: design the team, answer its questions, review its work and merge it. Uses the free Assieme app, and installs it if it is missing. Steering is free. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.",
+  "owner": {
+    "name": "Assieme"
+  },
+  "plugins": [
+    {
+      "name": "assieme",
+      "source": "./plugin",
+      "description": "Run a team of Claude Code and Codex agents on your Mac: design the team, answer its questions, review its work and merge it. Uses the free Assieme app, and installs it if it is missing. Steering is free. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode."
+    }
+  ]
+}

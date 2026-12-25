@@ -131,7 +131,7 @@ Choose it, or turn it off, in **Settings › Privacy** under **Check what agents
 another computer of yours, or be your Claude plan. For another computer, click **Pair a computer…** first. Assieme keeps
 that computer's address and key on your Mac.
 
-Assieme contacts GitHub to look for updates.
+Assieme contacts GitHub to look for updates. The [privacy policy](./privacy-policy.md) has the full list.
 
 ## What Assieme keeps on your Mac
 

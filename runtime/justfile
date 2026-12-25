@@ -53,6 +53,10 @@ fmt:
 notices:
     scripts/notices
 
+# Write the public plugin (../plugin and the two marketplace files) from plugin.rs, under a higher version if it changed.
+plugin:
+    ASSIEME_WRITE_PLUGIN=1 NEXTEST_PROFILE=light just _test "-p assieme-brain the_public_plugin_is_current" ""
+
 # Before a release: every check, then what changed since the last release, to review by hand.
 pre-release: check docs-check
     #!/usr/bin/env bash

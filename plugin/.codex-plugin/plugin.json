@@ -1,0 +1,42 @@
+{
+  "name": "assieme",
+  "version": "1.0.0",
+  "description": "Run a team of Claude Code and Codex agents on your Mac: design the team, answer its questions, review its work and merge it. Uses the free Assieme app, and installs it if it is missing. Steering is free. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.",
+  "skills": "./skills/",
+  "mcpServers": "./codex-mcp.json",
+  "author": {
+    "name": "Assieme",
+    "url": "https://assieme.dev"
+  },
+  "homepage": "https://assieme.dev",
+  "repository": "https://github.com/MoatCast/assieme",
+  "license": "Apache-2.0",
+  "keywords": [
+    "agents",
+    "multi-agent",
+    "orchestration",
+    "worktrees",
+    "code-review",
+    "macos"
+  ],
+  "interface": {
+    "displayName": "Assieme",
+    "shortDescription": "Run a team of coding agents",
+    "longDescription": "Run a team of Claude Code and Codex agents on your Mac: design the team, answer its questions, review its work and merge it. Uses the free Assieme app, and installs it if it is missing. Steering is free. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.",
+    "developerName": "Assieme",
+    "category": "Developer Tools",
+    "capabilities": [],
+    "websiteURL": "https://assieme.dev",
+    "supportURL": "https://github.com/MoatCast/assieme/issues",
+    "privacyPolicyURL": "https://assieme.dev/docs/privacy-policy/",
+    "termsOfServiceURL": "https://github.com/MoatCast/assieme/blob/main/LICENSE",
+    "defaultPrompt": [
+      "Start a builder and a reviewer on the login bug",
+      "What needs me?",
+      "Show me what the builder changed"
+    ],
+    "brandColor": "#2747D9",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  }
+}
