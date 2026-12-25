@@ -422,8 +422,12 @@ fn undrawn(st: &State, id: u32, gate: &Gate) -> bool {
     gate.draft > 0 && st.last_output.get(&id).is_some_and(|drawn| gate.added.is_some_and(|added| added > *drawn))
 }
 
-fn blocked(t: &Terminal) -> bool {
-    t.status.as_ref().is_some_and(|s| s.state == "blocked")
+/// A dialog is open: Return would answer it. At its usage limit Grok Build reports an error and opens a menu, whose
+/// first choice opens the browser.
+pub(crate) fn blocked(t: &Terminal) -> bool {
+    t.status
+        .as_ref()
+        .is_some_and(|s| s.state == "blocked" || s.app == "grok" && s.state == "error" && s.msg.contains("usage limit"))
 }
 
 /// Whether Enter would send a person's text.
@@ -509,6 +513,11 @@ fn started_window() -> Duration {
 
 fn working(t: &Terminal) -> bool {
     t.status.as_ref().is_some_and(|s| s.state == "working")
+}
+
+/// Grok Build with a turn or a question open.
+fn busy_grok(t: &Terminal) -> bool {
+    t.status.as_ref().is_some_and(|s| s.app == "grok" && matches!(s.state.as_str(), "working" | "blocked"))
 }
 
 fn state_word(t: &Terminal) -> Option<String> {
@@ -662,7 +671,7 @@ impl Core {
         let (status, turn, reported) = self
             .type_in(id, quiet(), true, |st, t| {
                 let word = state_word(t);
-                if word.as_deref() == Some("blocked") && !force {
+                if blocked(t) && !force {
                     return Err(is_blocked(t));
                 }
                 if let Some(want) = only_if
@@ -879,18 +888,19 @@ impl Core {
         .await
     }
 
-    /// Esc for programs that report status, else ctrl+c; then watch what happens.
+    /// Esc for programs that report status, else ctrl+c; then watch what happens. Grok Build keeps its turn and its
+    /// question on Esc: ctrl+c while it has either.
     pub async fn interrupt(&self, id: u32, timeout: Duration) -> Result<(Interrupted, String), RpcError> {
-        let (reported, pid) = {
+        let (reported, grok, pid) = {
             let st = self.lock();
             let t = st.reg.terminals.get(&id).ok_or_else(|| RpcError::new("not_found", "terminal removed", ""))?;
             st.check_reach(t)?;
-            (t.reported, t.pid.unwrap_or(0) as i32)
+            (t.reported, busy_grok(t), t.pid.unwrap_or(0) as i32)
         };
         let before = if reported { -1 } else { self.foreground(id).await };
         let key = self
             .type_in(id, Duration::ZERO, false, |st, _| {
-                let key = String::from(if reported { "esc" } else { "ctrl+c" });
+                let key = String::from(if reported && !grok { "esc" } else { "ctrl+c" });
                 let screen = st.screens.get(&id).expect("live terminal has a screen");
                 let bytes = crate::keys::encode(screen, &key)?;
                 Ok((key, vec![Step::Write(bytes)]))
@@ -898,12 +908,13 @@ impl Core {
             .await?;
         let live = |st: &State| st.reg.terminals.get(&id).is_some_and(|t| t.is_live());
         if reported {
-            let settled = |st: &State| st.reg.terminals.get(&id).is_none_or(|t| !t.is_live() || !working(t));
+            let settled =
+                |st: &State| st.reg.terminals.get(&id).is_none_or(|t| !t.is_live() || !(working(t) || busy_grok(t)));
             self.wait_for(timeout, settled).await;
             let st = self.lock();
             let outcome = match st.reg.terminals.get(&id) {
                 Some(t) if !t.is_live() => Interrupted::Exited,
-                Some(t) if working(t) => Interrupted::StillWorking,
+                Some(t) if working(t) || busy_grok(t) => Interrupted::StillWorking,
                 _ => Interrupted::Stopped,
             };
             return Ok((outcome, key));

@@ -124,20 +124,21 @@ Install Assieme and its plugin on this Mac. Follow https://assieme.dev/install.m
 <details>
 <summary>What works with each coding agent</summary>
 
-| | [Claude Code](https://github.com/anthropics/claude-code) and [Codex](https://github.com/openai/codex) | [Gemini CLI](https://github.com/google-gemini/gemini-cli), [OpenCode](https://opencode.ai), [Grok Build](https://cursor.com/cli) (formerly Cursor) and [Antigravity](https://antigravity.google) |
+| | [Claude Code](https://github.com/anthropics/claude-code) and [Codex](https://github.com/openai/codex) | [Gemini CLI](https://github.com/google-gemini/gemini-cli), [OpenCode](https://opencode.ai), [Grok Build](https://docs.grok.com/build/overview) (formerly Cursor) and [Antigravity](https://antigravity.google) |
 |---|---|---|
 | Live terminal, questions and messages | Yes | Yes |
 | Own copy, review, tests and merge | Yes | Yes |
 | Runs most commands without asking you | Yes | No |
 | Spots and helps a stuck agent | Yes | No |
 | Shows evidence of what the agent did | Yes | No |
-| Returns to its conversation when you bring it back | Yes | No |
+| Returns to its conversation when you bring it back | Yes | Grok Build only |
 
 Assieme can also check each claim in an agent's closing message against that evidence. This is off until you choose what
 does it: your Claude plan or a model you run yourself.
 
 For an agent in a container, Assieme does not spot when it is stuck, check what it says or run its tests. Gemini CLI
-needs a paid API key or a company licence.
+needs a paid API key or a company licence. Assieme works with Grok Build 2 and with the older Cursor CLI, and uses Grok
+Build when both are installed. In a container it uses the Cursor CLI.
 
 </details>
 

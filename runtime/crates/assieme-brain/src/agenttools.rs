@@ -116,14 +116,19 @@ fn plain(key: &str, v: &Value) -> Value {
 /// The agent's settings that a change waits for.
 pub(crate) fn settings(r: &Role) -> Map<String, Value> {
     let saved = newteam::role_dict(r);
-    AT_START.iter().chain(&["brief"]).map(|k| (k.to_string(), plain(k, &saved[*k]))).collect()
+    AT_START.iter().chain(&["brief", "container"]).map(|k| (k.to_string(), plain(k, &saved[*k]))).collect()
 }
 
 /// Whether an agent that `was` started with these must start again to have `now`, and whether in a new conversation.
 pub(crate) fn restarts(was: &Map<String, Value>, now: &Map<String, Value>) -> (bool, bool) {
     let restart = AT_START.iter().any(|k| was.get(*k) != now.get(*k));
     let kind = now.get("agent").and_then(Value::as_str).unwrap_or("");
-    (restart, restart && (was.get("agent") != now.get("agent") || !launch::resumes(kind)))
+    (
+        restart,
+        restart
+            && (was.get("agent") != now.get("agent")
+                || !launch::resumes(kind, now.get("container") == Some(&json!(true)))),
+    )
 }
 
 /// The new instructions the agent must be told: its next start says them when that is a new conversation.
@@ -443,7 +448,7 @@ pub fn restart(teams: &Path, rt: &Runtime, team_name: &str, role_name: &str) -> 
     let same = |x: &Role| last.is_some_and(|r| r["labels"][team::KIND].as_str().is_none_or(|k| k == x.agent));
     // the other kinds start fresh: they keep the checks and the wait line of a fresh start
     for x in tm.roles.iter_mut().filter(|x| x.name == role_name) {
-        x.cont = ran && launch::resumes(&x.agent) && same(x);
+        x.cont = ran && launch::resumes(&x.agent, x.container) && same(x);
         x.keep_changes = x.cont || ran && !same(x); // it goes on with the changes it was making (bug 16)
     }
     // What can refuse the start is checked before it stops, so a refusal leaves the agent running.

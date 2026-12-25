@@ -916,6 +916,34 @@ pub fn antigravity(root: &Path, since: Timestamp, show_text: bool) -> Vec<Sessio
     out
 }
 
+/// Where Grok Build keeps its conversations.
+pub(crate) fn grok_sessions() -> PathBuf {
+    home().join(".grok/agent-host/sessions")
+}
+
+/// Grok Build's conversations, each with its turns' tokens in `usage.json`. The input counts what came from its cache.
+/// shortcut: a turn counts once, however many requests it made, and who started it is not read.
+pub fn grok(root: &Path, since: Timestamp) -> Vec<Session> {
+    let mut out = vec![];
+    for path in recent(util::glob(&root.join("*/usage.json")), since) {
+        let meta = crate::quiet::read_json(&path.with_file_name("meta.json"), Value::Null);
+        let cwd = meta["workspacePaths"][0].as_str().map(String::from);
+        let folder = cwd.as_deref().map(util::base_name).filter(|b| !b.is_empty()).unwrap_or("?");
+        let mut s =
+            Session { agent: format!("grok:{folder}"), source: "grok".into(), cwd: cwd.clone(), ..Session::default() };
+        let usage = crate::quiet::read_json(&path, Value::Null);
+        for t in usage["turns"].as_array().into_iter().flatten() {
+            let Some(ts) = t.get("endedAt").and_then(parse_ts).filter(|ts| *ts >= since) else { continue };
+            s.call(int_or_zero(t.get("inputTokens")), int_or_zero(t.get("outputTokens")), Some(ts));
+        }
+        if s.calls > 0 {
+            s.peak = 0; // a turn's sum, not one request's context
+            out.push(s);
+        }
+    }
+    out
+}
+
 /// OpenCode's SQLite database, read-only, and only its session and message tables (others hold sign-ins).
 pub fn opencode(db: &Path, since: Timestamp, show_text: bool) -> Vec<Session> {
     opencode_read(db, since, show_text).unwrap_or_default()
@@ -1010,6 +1038,38 @@ pub(crate) mod tests {
         assert_eq!(rows_iter(&p).unwrap().collect::<Vec<_>>(), want);
         assert_eq!(try_rows(&p).unwrap(), want);
         assert!(rows_iter(&p.with_file_name("missing")).is_err());
+    }
+
+    /// The record Grok Build 2.0.25 wrote for a two-turn conversation, shortened.
+    #[test]
+    fn grok_build_turns_are_counted_from_its_usage_file() {
+        let d = tempfile::tempdir().unwrap();
+        let put = |id: &str, turns: Value| {
+            let dir = d.path().join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let meta = json!({"schemaVersion": 1, "sessionId": id, "workspacePaths": ["/w/shop"], "isArchived": false});
+            std::fs::write(dir.join("meta.json"), meta.to_string()).unwrap();
+            std::fs::write(dir.join("usage.json"), json!({"sessionId": id, "turns": turns}).to_string()).unwrap();
+        };
+        let turn = |at: &str, input: i64, output: i64| {
+            json!({"endedAt": at, "inputTokens": input, "outputTokens": output, "cachedReadTokens": input - 400,
+                "totalTokens": input + output, "modelCalls": 2})
+        };
+        let at = |t: &str| format!("2099-12-25T{t}+00:00");
+        put(
+            "a",
+            json!([
+                turn("2026-12-24T18:46:44.58+00:00", 9, 9),
+                turn(&at("18:46:44.58"), 30334, 151),
+                turn(&at("18:47:00.1"), 100, 5)
+            ]),
+        );
+        put("broken", json!("x"));
+        let got = grok(d.path(), "2026-12-25T00:00:00Z".parse().unwrap());
+        assert_eq!(got.len(), 1);
+        let s = &got[0];
+        assert_eq!((s.cwd.as_deref(), s.calls, s.tokens, s.output), (Some("/w/shop"), 2, 30434, 156));
+        assert_eq!(s.peak, 0, "a turn's requests are counted together, so its context isn't known");
     }
 
     #[test]

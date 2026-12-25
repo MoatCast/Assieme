@@ -11,7 +11,9 @@ RUN case "$KIND" in \
       gemini) npm install -g @google/gemini-cli ;; \
       opencode) npm install -g opencode-ai ;; \
       cursor) HOME=/opt/cursor sh -c 'curl -fsS https://cursor.com/install | bash' \
-              && ln -s /opt/cursor/.local/bin/cursor-agent /usr/local/bin/cursor-agent && chmod -R a+rX /opt/cursor ;; \
+              && ln -s /opt/cursor/.local/bin/cursor-agent /usr/local/bin/cursor-agent && chmod -R a+rX /opt/cursor \
+              && { cursor-agent --version | grep -Eq '^20[0-9]{2}\.' \
+                   || { echo "This is not the Cursor CLI: Assieme does not run Grok Build in a container yet." && exit 1; }; } ;; \
       *) echo "unknown kind $KIND" && exit 1 ;; \
     esac
 USER node

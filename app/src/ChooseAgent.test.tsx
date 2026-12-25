@@ -27,13 +27,13 @@ test("shows Claude Code and Codex, folds the other four, and shows how the chose
   expect(more).toHaveTextContent("Gemini CLI, Antigravity, OpenCode, Grok Build");
   fireEvent.click(more);
   screen.getByText("Google: paid key only");
-  screen.getByText("SpaceX: Cursor plan");
+  screen.getByText("SpaceX: limited on the free plan");
 });
 
 test("an agent from the folded four opens with the others unfolded", async () => {
   render(<ChooseAgent initial="cursor" onInstall={vi.fn()} onClose={vi.fn()} />);
   await flush();
-  screen.getByText("SpaceX: Cursor plan");
+  screen.getByText("SpaceX: limited on the free plan");
   button("Install Grok Build");
 });
 

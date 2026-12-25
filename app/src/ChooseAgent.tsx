@@ -12,7 +12,7 @@ const PLAN: Record<AgentKind, string> = {
   gemini: "Google: paid key only",
   antigravity: "Google: free plan available",
   opencode: "Open source: you supply the API keys",
-  cursor: "SpaceX: Cursor plan",
+  cursor: "SpaceX: limited on the free plan",
 };
 const FIRST: AgentKind[] = ["claude", "codex"];
 const OTHERS: AgentKind[] = ["gemini", "antigravity", "opencode", "cursor"];

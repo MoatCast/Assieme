@@ -152,6 +152,24 @@ fn a_bad_timeout_is_refused_before_anything_is_typed() {
     assert!(!text(&s, &t).contains("got:hello"), "nothing typed for a refused send");
 }
 
+/// Grok Build's usage limit opens a menu whose first choice opens the browser: Return would pick it.
+#[test]
+fn send_leaves_grok_builds_usage_limit_menu_alone() {
+    let s = session();
+    let agent = |msg: &str| {
+        let t = run(&s, &format!("r state=error:app=grok:msg={msg}; stty -echo; read -r l; echo got:$l; sleep 100"));
+        wait_until("the error", || status(&s, &t) == "error");
+        t
+    };
+    let limit = agent("WW91J3ZlIGhpdCB5b3VyIHVzYWdlIGxpbWl0OiBQcmVtaXVtIGdpdmVzIHlvdSBtb3Jl");
+    let (code, err) = s.err(&["send", &limit, "hello"]);
+    assert_eq!((code, err["error"]["kind"].as_str()), (9, Some("blocked")));
+    assert!(!text(&s, &limit).contains("got:"));
+    let other = agent("VGhlIGNvbm5lY3Rpb24gd2FzIGxvc3Q=");
+    s.json(&["send", &other, "hello"]);
+    shows(&s, &other, "got:hello");
+}
+
 #[test]
 fn send_refuses_a_blocked_program_and_checks_status_atomically() {
     let s = session();
@@ -454,6 +472,23 @@ fn interrupt_reports_what_it_observed() {
     assert_eq!((r["outcome"].as_str(), r["key"].as_str()), (Some("stopped"), Some("esc")));
     assert_eq!(interrupt(&stubborn)["outcome"], "still_working");
     assert_eq!(interrupt(&quits)["outcome"], "exited");
+
+    // Grok Build: Esc leaves both its turn and its question running, Ctrl+C ends them. At rest Ctrl+C would quit it.
+    let grok = |state: &str| {
+        let ends = "dd bs=1 count=1 2>/dev/null | od -An -tx1; r 'state=idle:app=grok'; sleep 100";
+        let t = run(&s, &format!("stty raw -echo; r 'state={state}:app=grok'; {ends}"));
+        wait_until(state, || status(&s, &t) == state);
+        t
+    };
+    for (state, key, byte) in [("working", "ctrl+c", "03"), ("blocked", "ctrl+c", "03"), ("idle", "esc", "1b")] {
+        let t = grok(state);
+        let r = interrupt(&t);
+        assert_eq!((r["outcome"].as_str(), r["key"].as_str()), (Some("stopped"), Some(key)), "{state}");
+        shows(&s, &t, byte);
+    }
+    let asks = run(&s, "stty raw -echo; r 'state=blocked:app=grok'; sleep 100");
+    wait_until("the question", || status(&s, &asks) == "blocked");
+    assert_eq!(interrupt(&asks)["outcome"], "still_working", "its question is still open");
 
     // No status reports: a shell that gets its prompt back has stopped its job.
     let shell = s.json(&["run", "--bg", "sh", "-i"])["address"].as_str().unwrap().to_string();
