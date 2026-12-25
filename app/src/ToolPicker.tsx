@@ -38,7 +38,7 @@ type Props = { items: ToolItem[]; value: ToolChoice; suggested: string[]; roleNa
   kindName: string; onDone: (v: ToolChoice) => void; onClose: () => void };
 
 /** Step 32: which skills, plugins and MCP servers one agent gets (Paper "v2 — Tools: picker for a reviewer", "… builder,
- *  changed and searched", "… Cursor in the shared folder"). Nothing is saved until Done. */
+ *  changed and searched", "… Grok Build in the shared folder"). Nothing is saved until Done. */
 export default function ToolPicker({ items, value, suggested, roleName, roleKind, kindName, onDone, onClose }: Props) {
   const [off, setOff] = useState<string[]>(value.tools_off);
   const [fresh, setFresh] = useState(value.tools_new);

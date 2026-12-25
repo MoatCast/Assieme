@@ -40,9 +40,9 @@ export const CONFIRM: Record<AgentKind, { body: string; guide: string; guideName
     guideName: "Google’s install guide",
   },
   cursor: {
-    body: "This downloads Cursor’s installer from cursor.com and runs it. Cursor’s agent needs a Cursor account.",
-    guide: "https://cursor.com/docs/cli/overview",
-    guideName: "Cursor’s install guide",
+    body: "This downloads Grok Build’s installer from cursor.com and runs it. Grok Build was called Cursor, and its agent needs a Cursor account.",
+    guide: "https://cursor.com/cli",
+    guideName: "Grok Build’s install guide",
   },
 };
 
@@ -401,7 +401,7 @@ const left = (s: number) => (s < 60 ? `about ${Math.max(1, Math.round(s))} s lef
 /** Who runs each installer, for "Assieme is running Anthropic’s installer from claude.ai." */
 const INSTALLER: Partial<Record<AgentKind, string>> = {
   claude: "Anthropic’s installer from claude.ai", codex: "OpenAI’s installer from chatgpt.com",
-  antigravity: "Google’s installer from antigravity.google", cursor: "Cursor’s installer from cursor.com",
+  antigravity: "Google’s installer from antigravity.google", cursor: "Grok Build’s installer from cursor.com",
   gemini: "npm, which installs Google’s Gemini CLI", opencode: "npm, which installs OpenCode",
 };
 const HOST: Partial<Record<AgentKind, string>> = { claude: "claude.ai", codex: "chatgpt.com", antigravity: "antigravity.google", cursor: "cursor.com" };

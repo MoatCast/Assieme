@@ -54,7 +54,7 @@ test("installed agents can be chosen; the others offer Install…", async () => 
   expect(screen.getByRole("menuitemradio", { name: /Claude Code/ }).getAttribute("aria-checked")).toBe("true");
   expect(screen.queryByRole("menuitemradio", { name: /Codex/ })).toBeNull();
   expect(screen.getByText("Not on this Mac yet")).toBeInTheDocument();
-  for (const name of ["Codex", "Gemini CLI", "OpenCode", "Cursor"])
+  for (const name of ["Codex", "Gemini CLI", "OpenCode", "Grok Build"])
     expect(screen.getByRole("menuitem", { name: new RegExp(`${name}.*Install…`) })).toBeInTheDocument();
 });
 
@@ -80,11 +80,11 @@ test("a container agent says what it sees, and Add waits for the container", asy
   expect(screen.getByText("On: it can read your Gemini sign-in file, read-only, and no other file of yours.")).toBeInTheDocument();
 });
 
-test("Cursor keeps its sign-in in the Keychain, so sharing isn't offered; no Docker says so", async () => {
+test("Grok Build keeps its sign-in in the Keychain, so sharing isn't offered; no Docker says so", async () => {
   b.containerStatus.mockResolvedValue({ tool: null, running: false, image_ready: false });
   await open({ claude: true, cursor: true });
   fireEvent.click(screen.getByRole("button", { name: "Agent: Claude Code" }));
-  fireEvent.click(screen.getByRole("menuitemradio", { name: /Cursor/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /Grok Build/ }));
   fireEvent.click(screen.getByRole("switch", { name: "Run in a container" }));
   await act(async () => {});
   expect(screen.queryByRole("switch", { name: /sign-in/ })).toBeNull();

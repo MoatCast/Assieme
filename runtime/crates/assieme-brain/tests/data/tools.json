@@ -440,7 +440,7 @@
       "name": "cu1",
       "description": "",
       "locked": true,
-      "why": "Cursor reads this server from your home folder, so every Cursor agent gets it."
+      "why": "Grok Build reads this server from your home folder, so every Grok Build agent gets it."
      },
      {
       "id": "server:cu2",
@@ -465,7 +465,7 @@
       "name": "cu1",
       "description": "",
       "locked": true,
-      "why": "Cursor reads this server from your home folder, so every Cursor agent gets it."
+      "why": "Grok Build reads this server from your home folder, so every Grok Build agent gets it."
      },
      {
       "id": "server:cu2",
@@ -473,7 +473,7 @@
       "name": "cu2",
       "description": "",
       "locked": true,
-      "why": "Cursor reads its servers from the project folder, so every Cursor agent working there gets the same ones."
+      "why": "Grok Build reads its servers from the project folder, so every Grok Build agent working there gets the same ones."
      }
     ],
     "notices": []

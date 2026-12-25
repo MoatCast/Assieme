@@ -65,11 +65,11 @@ test("Select all and Clear work on what is shown and skip locked", () => {
 });
 
 test("a locked chip shows its sentence and can't be toggled", () => {
-  const cursor = [item("server:proj-db", true, "Cursor reads its servers from the project folder, so every Cursor agent working there gets the same ones.")];
-  open({ items: cursor, suggested: [], value: { tools_off: [], tools_new: true }, kindName: "Cursor" });
+  const cursor = [item("server:proj-db", true, "Grok Build reads its servers from the project folder, so every Grok Build agent working there gets the same ones.")];
+  open({ items: cursor, suggested: [], value: { tools_off: [], tools_new: true }, kindName: "Grok Build" });
   const locked = screen.getByText("proj-db").closest("[aria-disabled]");
   expect(locked?.getAttribute("aria-disabled")).toBe("true");
-  expect(screen.getByText(/Cursor reads its servers from the project folder/)).toBeInTheDocument();
+  expect(screen.getByText(/Grok Build reads its servers from the project folder/)).toBeInTheDocument();
   expect(screen.getByText("0 of 0")).toBeInTheDocument();
 });
 

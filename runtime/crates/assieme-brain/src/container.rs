@@ -23,14 +23,14 @@ impl From<ContainerError> for BrainError {
 const HOST: &str = "host.docker.internal"; // how a container reaches this Mac
 const HOME: &str = "/home/node";
 const DOCKERFILE: &str = include_str!("../assets/container/Dockerfile");
-// The sign-in files that can be shared, each read-only. Claude Code and Cursor keep theirs in the Mac's Keychain:
+// The sign-in files that can be shared, each read-only. Claude Code and Grok Build keep theirs in the Mac's Keychain:
 // they sign in inside. Read-only: a sign-in that needs renewing asks again inside the container.
 const SIGNIN: [(&str, &[&str]); 3] = [
     ("codex", &[".codex/auth.json"]),
     ("gemini", &[".gemini/oauth_creds.json", ".gemini/google_accounts.json"]),
     ("opencode", &[".local/share/opencode/auth.json"]),
 ];
-/// Where each kind keeps the logs that hold its tokens, below its home folder. Cursor writes no tokens.
+/// Where each kind keeps the logs that hold its tokens, below its home folder. Grok Build writes no tokens.
 const LOGS: [(&str, &str); 4] = [
     ("claude", ".claude/projects"),
     ("codex", ".codex/sessions"),

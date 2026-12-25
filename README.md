@@ -104,8 +104,8 @@ to "Ask first" or "Off", and change the team rules.
 
 ## Get started
 
-You need a Mac with Apple silicon and at least one coding agent: Claude Code, Codex, Gemini CLI, OpenCode, Cursor CLI or
-Antigravity. Claude Code and Codex have the most complete support.
+You need a Mac with Apple silicon and at least one coding agent: Claude Code, Codex, Gemini CLI, OpenCode, Grok
+Build (formerly Cursor) or Antigravity. Claude Code and Codex have the most complete support.
 
 1. **[Download Assieme](https://github.com/MoatCast/assieme/releases/latest)** and drag it to Applications, or run
    `brew install --cask moatcast/assieme/assieme`.
@@ -122,7 +122,7 @@ Install Assieme on this Mac. Follow https://raw.githubusercontent.com/MoatCast/a
 <details>
 <summary>What works with each coding agent</summary>
 
-| | [Claude Code](https://github.com/anthropics/claude-code) and [Codex](https://github.com/openai/codex) | [Gemini CLI](https://github.com/google-gemini/gemini-cli), [OpenCode](https://opencode.ai), [Cursor CLI](https://cursor.com/cli) and [Antigravity](https://antigravity.google) |
+| | [Claude Code](https://github.com/anthropics/claude-code) and [Codex](https://github.com/openai/codex) | [Gemini CLI](https://github.com/google-gemini/gemini-cli), [OpenCode](https://opencode.ai), [Grok Build](https://cursor.com/cli) (formerly Cursor) and [Antigravity](https://antigravity.google) |
 |---|---|---|
 | Live terminal, questions and messages | Yes | Yes |
 | Own copy, review, tests and merge | Yes | Yes |

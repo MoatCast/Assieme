@@ -31,7 +31,7 @@ pub const NAMES: &[(&str, &str)] = &[
     ("codex", "Codex"),
     ("gemini", "Gemini CLI"),
     ("opencode", "OpenCode"),
-    ("cursor", "Cursor"),
+    ("cursor", "Grok Build"),
     ("antigravity", "Antigravity"),
 ];
 

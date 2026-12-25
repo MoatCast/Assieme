@@ -688,7 +688,7 @@ fn agents() -> Value {
         "gemini": {"name": "Gemini CLI", "install": "npm install -g @google/gemini-cli", "signin": "gemini", "status": ""},
         "opencode": {"name": "OpenCode", "install": "npm install -g --allow-scripts=opencode-ai opencode-ai",
                      "signin": "opencode auth login", "status": "opencode auth list"},
-        "cursor": {"name": "Cursor", "install": "curl -fsS https://cursor.com/install | bash",
+        "cursor": {"name": "Grok Build", "install": "curl -fsS https://cursor.com/install | bash",
                    "signin": "cursor-agent login", "status": "cursor-agent status"},
         "antigravity": {"name": "Antigravity", "install": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
                         "signin": "agy", "status": ""},
