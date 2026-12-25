@@ -5,4 +5,6 @@ const groups = {
   'Set up': ['limits-and-schedules', 'permissions-and-privacy', 'other-machines', 'control-from-claude-code-or-codex'],
   Reference: ['commands', 'troubleshooting'],
 };
+/** The address of a page from the docs' links to each other's files. @param {string} url */
+export const docsAddress = (url) => url.replace(/^\.\/([\w-]+)\.md(?=#|$)/, (_, page) => `/docs/${page === 'what-assieme-is' ? '' : `${page}/`}`);
 export const sidebar = Object.entries(groups).map(([label, pages]) => ({ label, items: pages.map((p) => (p ? `docs/${p}` : 'docs')) }));

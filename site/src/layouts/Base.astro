@@ -4,8 +4,8 @@ import '../styles/site.css';
 import sans from '../../../app/src/assets/fonts/instrument-sans-latin-wght-normal.woff2?url';
 import { base } from '../data/site';
 import { share } from '../data/share.mjs';
-interface Props { title: string; description: string }
-const { title, description } = Astro.props;
+interface Props { title: string; description: string; search?: { title: string; description: string } }
+const { title, description, search = { title, description } } = Astro.props;
 const address = new URL(Astro.url.pathname, Astro.site).href;
 ---
 <!doctype html>
@@ -13,8 +13,8 @@ const address = new URL(Astro.url.pathname, Astro.site).href;
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{title}</title>
-    <meta name="description" content={description} />
+    <title>{search.title}</title>
+    <meta name="description" content={search.description} />
     <meta name="theme-color" content="#17130F" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
@@ -25,6 +25,7 @@ const address = new URL(Astro.url.pathname, Astro.site).href;
     <link rel="canonical" href={address} />
     <link rel="icon" href={`${base}favicon.png`} type="image/png" />
     <link rel="alternate" type="text/plain" href={`${base}llms.txt`} title="Plain-text version" />
+    <slot name="head" />
     <link rel="preload" href={sans} as="font" type="font/woff2" crossorigin />
   </head>
   <body>
