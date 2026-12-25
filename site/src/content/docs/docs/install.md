@@ -55,8 +55,8 @@ The agent checks your Mac, installs the app, verifies its signature and opens it
 ## Open it for the first time
 
 Click **Continue** on the Welcome page. Assieme then checks for Apple's developer tools and a coding agent, and shows a
-button beside each one that needs attention. You choose a project with the task. [Your first team](./your-first-team.md)
-continues from there.
+button beside each one that needs attention. On the next page you choose your project and describe the task. [Your first
+team](./your-first-team.md) continues from there.
 
 Assieme also adds a background service. It watches your agents, applies fixes and sends notifications. Quitting Assieme,
 or logging out of your Mac, removes it until you open the app again.
@@ -104,9 +104,21 @@ If you installed it with Homebrew, replace step 5 with this command:
 brew uninstall --cask assieme
 ```
 
-Your projects, the agents' branches and their copies (in each project's `.assieme` folder) are not removed. Assieme's
-activity, logs and settings stay in `~/.local/state/assieme`, and its background program in
-`~/.local/share/assieme-core` and `~/.local/bin/assieme-core`. To remove these too, delete them after you quit Assieme.
+Your projects, the agents' branches and their copies (in each project's `.assieme` folder) are not removed. These
+files and folders also stay on your Mac:
+
+- `~/.local/state/assieme`: Assieme's activity, logs and settings
+- `~/.local/share/assieme-core`, `~/.local/state/assieme-core`, `~/.config/assieme-core` and
+  `~/.local/bin/assieme-core`: its background program
+- `dev.assieme.app` in the folders `Application Support`, `Caches`, `WebKit` and `Preferences` of `~/Library`: the app's
+  own data
+
+To remove these too, delete them after you quit Assieme. If you installed Assieme with Homebrew, you can
+use this command in place of the one above. It also removes most of them:
+
+```bash
+brew uninstall --zap --cask assieme
+```
 
 ## Next step
 

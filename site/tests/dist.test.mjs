@@ -24,7 +24,7 @@ test('no tracking, and no request to another site', () => {
   assert.doesNotMatch(css, /url\(["']?https?:/);
 });
 test('every file the page names is there, under the base address', () => {
-  const files = new Set([...(html + css).matchAll(/\/assieme\/([\w./@-]+\.\w+)/g)].map((m) => m[1]));
+  const files = new Set([...(html + css).matchAll(/(?<!MoatCast)\/assieme\/([\w./@-]+\.\w+)/g)].map((m) => m[1]));
   assert.ok(files.size > 40);
   for (const f of files) assert.ok(existsSync(dist + f), f);
 });
@@ -83,4 +83,29 @@ test('the landing page loads no part of the docs', () => {
   const sheets = [...html.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="\/assieme\/([^"]+)"/g)].map((m) => readFileSync(dist + m[1], 'utf8'));
   assert.ok(sheets.length);
   assert.doesNotMatch(html + sheets.join(''), /starlight|--sl-/);
+});
+test('Download names the disk image itself', () => {
+  const keys = [...html.matchAll(/<a\b[^>]*class="key large[^"]*"[^>]*href="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(keys.length >= 3);
+  for (const href of keys) assert.match(href, /^https:\/\/github\.com\/MoatCast\/assieme\/releases\/download\/v(\d+\.\d+\.\d+)\/Assieme-\1\.dmg$/);
+});
+test('every page names the picture for shared links', () => {
+  const png = readFileSync(`${dist}share.png`);
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
+  for (const [file, page] of Object.entries(pages)) {
+    for (const [name, value] of [['og:image', 'https://moatcast.github.io/assieme/share.png'], ['og:image:width', '1200'], ['og:image:height', '630'], ['og:image:alt', 'Coding agents']]) {
+      const tags = [...page.matchAll(new RegExp(`<meta property="${name}" content="([^"]*)"`, 'g'))];
+      assert.equal(tags.length, 1, `${file}: ${name}`);
+      assert.ok(tags[0][1].startsWith(value), `${file}: ${name}`);
+    }
+    assert.equal(page.match(/<meta name="twitter:card" content="summary_large_image"/g)?.length, 1, file);
+  }
+});
+test('the licences of the packages and fonts in the page and the demo are published', () => {
+  const licences = readFileSync(`${dist}licences.txt`, 'utf8');
+  for (const name of ['react', 'react-dom', 'scheduler', '@xterm/xterm', 'react-diff-view']) {
+    const { version } = JSON.parse(readFileSync(new URL(`../../app/node_modules/${name}/package.json`, import.meta.url), 'utf8'));
+    assert.ok(licences.includes(`\n${name} ${version}\n`), `${name} ${version}`);
+  }
+  for (const font of ['Instrument Sans', 'IBM Plex Mono']) assert.ok(licences.includes(`\n${font} (font)\n`), font);
 });

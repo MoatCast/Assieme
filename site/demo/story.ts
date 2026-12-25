@@ -36,6 +36,7 @@ export const story = {
   next: (): Click | null => mergedAt !== null ? "end" : answeredAt === null ? "answer" : went ? "review" : opened ? "continue" : sinceAnswer() > 5 ? "open" : null,
   open: () => { opened = true; to(9); }, // builder-1 has read Assieme's message
   go: () => { went = true; hold = answeredAt! + 45; to(44); },
+  get question() { return QUESTION.text; },
   missing, // what the app asked for and this file does not know
 };
 

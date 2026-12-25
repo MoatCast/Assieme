@@ -24,9 +24,21 @@ function show(next: Step) {
   frame?.contentDocument?.body?.toggleAttribute('data-ended', ended);
 }
 
+/** The app in the frame, once it has drawn itself. Offline, the browser puts its own error page there, which may not be read. */
+function app() {
+  try {
+    const w = frame!.contentWindow as Window & { demo?: { step(): Step } };
+    return w.document.getElementById('root')!.childElementCount ? w.demo : undefined;
+  } catch { return undefined; }
+}
+
 function look() {
-  const demo = (frame?.contentWindow as (Window & { demo?: { step(): Step } }) | null)?.demo;
-  if (demo) return show(demo.step());
+  const demo = app();
+  if (demo) {
+    frame!.classList.add('ready');
+    wait.hidden = true;
+    return show(demo.step());
+  }
   if (Date.now() - since > 20_000) wait.textContent = 'The demo did not load. Check your connection, then choose “Restart the demo”.';
 }
 
@@ -34,6 +46,7 @@ function start() {
   frame?.remove();
   freed = false;
   wait.textContent = 'Loading the demo';
+  wait.hidden = false;
   show(1);
   since = Date.now();
   frame = Object.assign(document.createElement('iframe'), { src: dialog.dataset.address!, title: 'Assieme with an example team' });
