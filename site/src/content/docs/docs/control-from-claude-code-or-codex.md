@@ -45,9 +45,8 @@ codex plugin add assieme@assieme
 Start a new session and ask, for example, "Start a builder and a reviewer on the login bug." If the plugin installs
 Assieme, start one more session afterwards, so that it can connect to the app.
 
-**Settings › General** shows **Installed** for this plugin too. Claude Code or Codex updates it, not Assieme. The plugin
-from GitHub expects Assieme in your Applications folder. If you keep the app in another folder, use **Install** in
-Settings instead.
+Claude Code or Codex updates this plugin, not Assieme. It expects Assieme in your Applications folder. If you keep the
+app in another folder, use **Install** in **Settings › General** instead.
 
 ## What you can ask
 
