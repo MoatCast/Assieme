@@ -3,6 +3,7 @@ import '../../../app/src/tokens.css';
 import '../styles/site.css';
 import sans from '../../../app/src/assets/fonts/instrument-sans-latin-wght-normal.woff2?url';
 import { base } from '../data/site';
+import { share } from '../data/share.mjs';
 interface Props { title: string; description: string }
 const { title, description } = Astro.props;
 const address = new URL(Astro.url.pathname, Astro.site).href;
@@ -19,6 +20,8 @@ const address = new URL(Astro.url.pathname, Astro.site).href;
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta property="og:url" content={address} />
+    {Object.entries(share(new URL(base, Astro.site).href)).map(([property, content]) => <meta property={property} content={content} />)}
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="canonical" href={address} />
     <link rel="icon" href={`${base}favicon.png`} type="image/png" />
     <link rel="alternate" type="text/plain" href={`${base}llms.txt`} title="Plain-text version" />

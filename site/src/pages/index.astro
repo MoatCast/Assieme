@@ -13,6 +13,8 @@ const sprite = (n: string) => sprites[`../assets/sprites/${n}.webp`]!;
 const stills = import.meta.glob<ImageMetadata>('../assets/clips/*.webp', { eager: true, import: 'default' });
 const pictures = import.meta.glob<ImageMetadata>('../assets/pictures/*.webp', { eager: true, import: 'default' });
 const picture = (n: string) => pictures[`../assets/pictures/${n}.webp`]!.src;
+const still = (n: string) => stills[`../assets/clips/${n}.webp`]!.src;
+const start = (n: string) => stills[`../assets/clips/${n}-start.webp`]?.src; // the clip's first picture, where its still shows a later moment
 const narrow = s.clips.filter((c) => c.short);
 ---
 <Base title={`Assieme: ${s.title.toLowerCase()}`} description={s.intro}>
@@ -32,11 +34,12 @@ const narrow = s.clips.filter((c) => c.short);
     <div class="hero-words">
       <h1>Coding agents you<br />don’t have to watch</h1>
       <p class="lead">{s.intro}</p>
-      <div class="get"><Download /><p class="wide-line small">Free and open source, built in Rust.</p></div>
-      <p class="phone-line small" data-note>Sends a link to this page.<br />Free and open source, built in Rust.</p>
+      <div class="get"><Download /><p class="on-mac small">Free and open source, built in Rust.</p></div>
+      <p class="on-phone small" data-note>Sends a link to this page.<br />Free and open source, built in Rust.</p>
     </div>
     <p class="tag working" data-tag="5-20" aria-hidden="true"><span><code>builder-1</code> working</span></p>
     <p class="tag needs" data-tag="11-15.5" aria-hidden="true"><span><code>planner</code> needs you</span></p>
+    <p class="tag answered" data-tag="15.5-17.5" aria-hidden="true" hidden><span><code>planner</code> working</span></p>
     <button class="key second motion" type="button" data-motion>
       <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path class="i-pause" d="M4 2v12M10 2v12" /><path class="i-play" d="M2 2l10 6-10 6V2z" /></svg>
       <span>Pause motion</span>
@@ -75,7 +78,7 @@ const narrow = s.clips.filter((c) => c.short);
             <p class="caption">{c.text}</p>
             <div class="panel player">
               <img class="px violin" src={sprite('violin').src} width="80" height="104" alt="" loading="lazy" />
-              <video class="window" width="1120" height="700" poster={stills[`../assets/clips/${c.id}.webp`]!.src} data-clip={`${c.id}`} muted loop playsinline preload="none" aria-label={c.text}></video>
+              <video class="window" width="1120" height="700" data-clip={c.id} data-still={still(c.id)} data-start={start(c.id)} muted loop playsinline preload="none" aria-label={c.text}></video>
               <div class="foot">
                 <button class="key second large" type="button" data-play>
                   <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path class="i-pause" d="M4 2v12M10 2v12" /><path class="i-play" d="M2 2l10 6-10 6V2z" /></svg><span>Pause</span>
@@ -98,7 +101,7 @@ const narrow = s.clips.filter((c) => c.short);
           <div role="tabpanel" id={`view-n-${c.id}`} aria-labelledby={`tab-n-${c.id}`} hidden={i > 0}>
             <p class="caption">{c.text}</p>
             <div class="panel player">
-              <video class="window" width="350" height="480" poster={stills[`../assets/clips/phone-${c.id}.webp`]!.src} data-clip={`phone-${c.id}`} muted loop playsinline preload="none" aria-label={c.text}></video>
+              <video class="window" width="350" height="480" data-clip={`phone-${c.id}`} data-still={still(`phone-${c.id}`)} data-start={start(`phone-${c.id}`)} poster={i ? undefined : still(`phone-${c.id}`)} muted loop playsinline preload="none" aria-label={c.text}></video>
               <div class="foot">
                 <button class="key second" type="button" data-play aria-label="Pause">
                   <svg width="14" height="16" viewBox="0 0 14 16" aria-hidden="true"><path class="i-pause" d="M4 2v12M10 2v12" /><path class="i-play" d="M2 2l10 6-10 6V2z" /></svg>
@@ -109,12 +112,12 @@ const narrow = s.clips.filter((c) => c.short);
           </div>
         ))}
       </div>
-      <p class="body after">The live demo runs in a browser on your computer. It takes five clicks.</p>
+      <p class="body after">The live demo needs a wider browser window on a computer. It takes five clicks.</p>
     </section>
 
     <section class="task wrap" aria-labelledby="task-h">
       <h2 id="task-h">From one task to merged work</h2>
-      <p class="lead">The team, its rules, the checks and the merge are built into one app. Bring your coding agents and a task. <span class="choose">Choose a step to see it in the app.</span></p>
+      <p class="lead">Several agents can work on parts of a task at the same time and check each other’s code. The team, its rules, the checks and the merge are built into one app. <span class="choose">Choose a step to see it in the app.</span></p>
       <img class="shot phone-only" src={picture('task-1-phone')} width="350" height="336" loading="lazy" alt={s.steps[0]!.alt} />
       <ol class="plain">{s.steps.map((x, i) => <li><i>{i + 1}</i><div><h3>{x.title}</h3><p class="body">{x.text}</p></div></li>)}</ol>
       <div class="choice" data-steps>
@@ -199,6 +202,7 @@ const narrow = s.clips.filter((c) => c.short);
       <div class="wrap words">
         <h2 id="ending-h">Start with two agents</h2>
         <p class="lead">A builder and a reviewer are enough for most changes. Describe the task, check the team and press Start.</p>
+        <p class="body"><a class="link" href={s.links.firstTeam}>Read the guide to your first team</a></p>
         <div class="get"><Download /><p class="small" data-note>{s.needs[0]}<br class="wide-br" /> {s.needs[1]}</p></div>
       </div>
       <Scene wide="end" phone="end" alt="Night on the same stage: a violinist plays, a reviewer reads and Assieme stands beside them." />

@@ -6,7 +6,7 @@ const films = import.meta.glob<string>('../assets/clips/*.mp4', { eager: true, q
 
 // The length of each scene, and the second its still shows. A scene starts at its still, so the picture never jumps.
 const TIMES: Record<string, [seconds: number, still: number]> = {
-  opening: [22, 13.2], end: [24, 1], 'phone-opening': [22, 13], 'phone-end': [24, 1],
+  opening: [22, 11.1], end: [24, 1], 'phone-opening': [22, 11.1], 'phone-end': [24, 1],
 };
 
 const key = document.querySelector<HTMLButtonElement>('[data-motion]')!;
@@ -100,14 +100,28 @@ opening.onframe = (t) => { for (const { el, at } of tags) el.hidden = t < at[0] 
 class Clip {
   on = playing;
   private seen = false;
+  private near = false;
   private key: HTMLButtonElement;
   constructor(private video: HTMLVideoElement) {
     this.key = video.parentElement!.querySelector<HTMLButtonElement>('[data-play]')!;
+    const foot = this.key.closest<HTMLElement>('.foot')!;
+    let at = 0;
+    video.ontimeupdate = () => { // the line on the foot shows how far the clip has come
+      const now = video.currentTime / video.duration || 0;
+      foot.toggleAttribute('data-again', now < at);
+      foot.style.setProperty('--at', String(at = now));
+    };
     this.key.onclick = video.onclick = () => this.set(!this.on);
     new IntersectionObserver((e) => { this.seen = e.at(-1)!.isIntersecting; this.update(); }, { threshold: 0.25 }).observe(video);
+    new IntersectionObserver((e) => { this.near ||= e.at(-1)!.isIntersecting; this.picture(); }, { rootMargin: '600px' }).observe(video.closest('section')!);
     this.label();
   }
-  set(on: boolean) { this.on = on; this.label(); this.update(); }
+  set(on: boolean) { this.on = on; this.label(); this.picture(); this.update(); }
+  /** Before it plays: its first picture if it starts by itself, so it does not jump back, else the still that says more. */
+  private picture() {
+    const { start, still } = this.video.dataset;
+    if (this.near && !this.video.currentTime) this.video.poster = (this.on && start) || still!;
+  }
   private label() {
     const text = this.on ? 'Pause' : 'Play', span = this.key.querySelector('span');
     this.key.classList.toggle('paused', !this.on);
@@ -116,7 +130,8 @@ class Clip {
   private update() {
     if (!this.on || !this.seen) return this.video.pause();
     if (!this.video.src) this.video.src = films[`../assets/clips/${this.video.dataset.clip}.mp4`]!;
-    this.video.play().catch((e) => { if (e.name === 'NotAllowedError') { this.on = false; this.label(); } }); // the browser saves power: the key says Play
+    if (this.video.error) this.video.load(); // the file did not arrive before
+    this.video.play().catch((e) => { if (e.name !== 'AbortError') { this.on = false; this.label(); } }); // it cannot play, or the browser saves power: the key says Play
   }
 }
 const clips = [...document.querySelectorAll<HTMLVideoElement>('video[data-clip]')].map((v) => new Clip(v));
