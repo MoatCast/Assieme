@@ -1,7 +1,7 @@
 import { satteri } from '@astrojs/markdown-satteri';
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
-import { sidebar } from './src/data/docs.mjs';
+import { docsAddress, sidebar } from './src/data/docs.mjs';
 import { share } from './src/data/share.mjs';
 
 const site = 'https://assieme.dev'; // the one place that knows the address
@@ -11,7 +11,7 @@ const site = 'https://assieme.dev'; // the one place that knows the address
 const pages = {
   name: 'docs-pages',
   link(node, ctx) {
-    const url = node.url.replace(/^\.\/([\w-]+)\.md(?=#|$)/, (_, page) => `/docs/${page === 'what-assieme-is' ? '' : `${page}/`}`);
+    const url = docsAddress(node.url);
     if (url !== node.url) ctx.setProperty(node, 'url', url);
   },
   image(node, ctx) {
@@ -34,6 +34,7 @@ export default defineConfig({
       favicon: '/favicon.png',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/MoatCast/assieme' }],
       sidebar,
+      routeMiddleware: './src/markdown-link.ts',
       customCss: ['../app/src/tokens.css', './src/styles/docs.css'],
       disable404Route: true, // src/pages/404.astro
       head: [{ tag: 'meta', attrs: { name: 'theme-color', content: '#17130F' } },

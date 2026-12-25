@@ -12,6 +12,19 @@ export const links = {
 export const title = 'Coding agents you don’t have to watch';
 export const intro =
   'Assieme is a Mac app that runs Claude Code, Codex and other coding agents as a team. It helps agents that get stuck and tells you when one needs an answer.';
+// The words people search with, for the browser tab, search engines and AI agents
+export const search = {
+  title: 'Assieme: run and manage a team of coding agents on your Mac',
+  description: 'A free, open-source Mac app to run and manage several AI coding agents as a team: Claude Code, Codex and others, each on its own git branch.',
+};
+export const features = [
+  'Runs Claude Code, Codex, Antigravity, OpenCode and Grok Build agents in one window',
+  'Gives each agent that edits its own git branch and copy of the project',
+  'Shows which agent needs an answer',
+  'Helps Claude Code and Codex agents that are stuck',
+  'Runs your tests and shows what each agent did before you merge',
+  'Pauses a team at a daily token limit',
+];
 export const needs = ['You need a Mac with Apple silicon and a coding agent.', 'Agents use your own sign-ins and plans.'];
 
 // Both are Assieme 0.7.0: the size of its disk image, and the time measured on 25 December 2026. Its median was 3.9 ms back to

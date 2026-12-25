@@ -108,3 +108,18 @@ test('the licences of the packages and fonts in the page and the demo are publis
   }
   for (const font of ['Instrument Sans', 'IBM Plex Mono']) assert.ok(licences.includes(`\n${font} (font)\n`), font);
 });
+test('AI agents: each page has a Markdown version, and the start page states the app’s facts', () => {
+  for (const id of ['', ...docs]) {
+    const folder = id ? `${id}/` : '', md = readFileSync(`${dist}${folder}index.md`, 'utf8');
+    assert.match(md, /^# .+\n\n> .+\n/, id);
+    assert.doesNotMatch(md, /\]\(\.|\.gif|undefined/, id);
+    assert.ok(pages[`${folder}index.html`].includes(`type="text/markdown" href="/${folder}index.md"`), id);
+  }
+  assert.equal(readFileSync(`${dist}index.md`, 'utf8'), readFileSync(`${dist}llms.txt`, 'utf8'));
+  const app = JSON.parse(/<script type="application\/ld\+json">(.*?)<\/script>/s.exec(html)[1]);
+  assert.ok(app.downloadUrl.includes(`Assieme-${app.softwareVersion}.dmg`));
+});
+test('the IndexNow key has its file', () => {
+  const key = /const key = '(\w+)'/.exec(readFileSync(new URL('../scripts/indexnow.mjs', import.meta.url), 'utf8'))[1];
+  assert.equal(readFileSync(`${dist}${key}.txt`, 'utf8'), key);
+});

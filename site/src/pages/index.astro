@@ -16,8 +16,28 @@ const picture = (n: string) => pictures[`../assets/pictures/${n}.webp`]!.src;
 const still = (n: string) => stills[`../assets/clips/${n}.webp`]!.src;
 const start = (n: string) => stills[`../assets/clips/${n}-start.webp`]?.src; // the clip's first picture, where its still shows a later moment
 const narrow = s.clips.filter((c) => c.short);
+// The facts about the app for search engines and AI agents
+const app = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'Assieme',
+  description: s.search.description,
+  url: Astro.site!.href,
+  image: new URL('share.png', Astro.site).href,
+  applicationCategory: 'DeveloperApplication',
+  operatingSystem: 'macOS (Apple silicon)',
+  softwareVersion: /\/v([\d.]+)\//.exec(s.links.download)![1],
+  downloadUrl: s.links.download,
+  license: 'https://www.apache.org/licenses/LICENSE-2.0',
+  isAccessibleForFree: true,
+  offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+  sameAs: s.links.github,
+  featureList: s.features,
+};
 ---
-<Base title={`Assieme: ${s.title.toLowerCase()}`} description={s.intro}>
+<Base title={`Assieme: ${s.title.toLowerCase()}`} description={s.intro} search={s.search}>
+  <link slot="head" rel="alternate" type="text/markdown" href={`${s.base}index.md`} />
+  <script slot="head" is:inline type="application/ld+json" set:html={JSON.stringify(app)} />
   <header class="hero">
     <Scene wide="opening" phone="opening" eager class="hero-scene"
       alt="A pixel-art band on a theatre stage in front of a hill town. One player has raised a hand." />
