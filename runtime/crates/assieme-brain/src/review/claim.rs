@@ -15,7 +15,7 @@ pub(super) static NAME: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SENTENCES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[.!?](\s+|$)|\n").expect("a pattern"));
 pub(super) static FAIL_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\bFAIL(ED|URE|S)?\b|\bERROR\b|✕|✗|×").expect("a pattern"));
+    LazyLock::new(|| Regex::new(r"(?i)\bFAIL(ED|URE|S)?\b|\bERROR\b|✕|✖|✗|×").expect("a pattern"));
 pub(super) static PASS_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(ok|PASS(ED)?)\b|✓|✔").expect("a pattern"));
 

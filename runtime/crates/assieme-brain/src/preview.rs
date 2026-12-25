@@ -130,7 +130,7 @@ fn why(
         let fix = "Install the project's packages there, then try again.";
         return (format!("{command} stopped: {missing} in {role}'s copy. {fix}"), "install");
     }
-    (format!("{command} stopped before it opened a port."), "command")
+    (format!("`{command}` stopped before it opened a port."), "command")
 }
 
 fn run(program: &str, args: &[&str]) -> String {

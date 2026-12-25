@@ -113,17 +113,16 @@ test("a refused bring-in says why and keeps the sheet open", async () => {
   screen.getByRole("dialog", { name: "Bring shop into Assieme?" });
 });
 
-test("rules for an agent Assieme can't reach: the first three, all of them on request, then Send", async () => {
+test("rules for an agent Assieme can't reach: the first three, all of them on request, then Copy", async () => {
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.assign(navigator, { clipboard: { writeText } });
-  b.agentHint.mockResolvedValue({});
   const copy = "assieme: your owner added these.\n- Rule one\n- Rule two\n- Rule three\n- Rule four";
   b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: [],
     findings: [finding("practices", { copy, to: ["reviewer"], action: "Add the team rules…" })] });
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Add the team rules…" }));
   screen.getByRole("dialog", { name: /An agent doesn’t have the team rules/ });
-  expect(document.body.textContent).toContain("Assieme can send the 4 team rules to reviewer as its next message. The first three:");
+  expect(document.body.textContent).toContain("Copy the 4 team rules and paste them to reviewer as its next message. The first three:");
   expect(screen.queryByText(/Rule four/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Show all 4 rules" }));
   expect(document.body.textContent).toContain("- Rule four");
@@ -131,10 +130,7 @@ test("rules for an agent Assieme can't reach: the first three, all of them on re
   await flush();
   expect(writeText).toHaveBeenCalledWith(copy);
   screen.getByText("Copied");
-  fireEvent.click(screen.getByRole("button", { name: "Send to reviewer" }));
-  await flush();
-  expect(b.agentHint).toHaveBeenCalledWith("shop", "reviewer", copy);
-  screen.getByText("Sent");
+  expect(screen.queryByRole("dialog", { name: /team rules/ })).toBeNull();
 });
 
 test("several teams: choose one first", async () => {
@@ -180,36 +176,16 @@ test("with agents started outside Assieme hidden, it says so and can show them",
   expect(b.teamImprove).toHaveBeenCalledWith("shop");
 });
 
-test("rules that reach only some agents: it names them, and the next Send goes to the rest", async () => {
-  const copy = "assieme: your owner added these.\n- Rule one";
-  b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: [],
-    findings: [finding("practices", { copy, to: ["a", "b", "c"], action: "Add the team rules…" })] });
-  b.agentHint.mockImplementation(async (_t: string, role: string) => { if (role === "b") throw new Error("b isn't running."); return {}; });
-  await show();
-  fireEvent.click(screen.getByRole("button", { name: "Add the team rules…" }));
-  fireEvent.click(screen.getByRole("button", { name: "Send to 3 agents" }));
-  await flush();
-  expect(screen.getByRole("alert").textContent).toBe("Sent to a and c. Not sent to b: b isn't running.");
-  fireEvent.click(within(screen.getByRole("dialog", { name: /team rules/ })).getByRole("button", { name: "Not now" }));
-  fireEvent.click(screen.getByRole("button", { name: "Add the team rules…" })); // opened again, it still knows
-  b.agentHint.mockClear();
-  b.agentHint.mockResolvedValue({});
-  fireEvent.click(screen.getByRole("button", { name: "Send to b" }));
-  await flush();
-  expect(b.agentHint.mock.calls).toEqual([["shop", "b", copy]]);
-  screen.getByText("Sent");
-});
-
 test("an applied row counts in the line above, and has no Undo", async () => {
   b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: [],
-    findings: [finding("practices", { copy: "- Rule one", to: ["reviewer"], action: "Add the team rules…" }), finding("other")] });
-  b.agentHint.mockResolvedValue({});
+    findings: [finding("practices", { copy: "Team rules:\n- Rule one", to: ["reviewer"], action: "Add the team rules…" }), finding("other")] });
+  Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Add the team rules…" }));
-  fireEvent.click(screen.getByRole("button", { name: "Send to reviewer" }));
+  fireEvent.click(screen.getByRole("button", { name: "Copy the rule" }));
   await flush();
   expect(document.body.textContent).toContain("found 2 improvements; 1 is applied. Each applies");
-  screen.getByText("Sent");
+  screen.getByText("Copied");
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   expect(document.body.textContent).not.toContain("can be undone");
 });

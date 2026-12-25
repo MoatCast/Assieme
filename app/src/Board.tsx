@@ -367,7 +367,6 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
     return <div className="board">{offline ? <Offline team /> : <p className="board-loading"><Spinner label={null} />Loading the tasks…</p>}</div>;
 
   const cards = data.cards;
-  const planners = [...new Set(cards.map((c) => c.by).filter((by) => by !== "you"))];
   // Digits answer one question: the card in focus, else the first; two cards must not both take "1".
   const questions = cards.filter((c) => asks(c) && !pausedLine(c) && !(c.agent!.state === "stuck" && helping.includes(c.role!))
     && takesDigits(c.agent!.fix));
@@ -376,6 +375,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
   /** The planner's own card, the team's first: it plans, and its tasks are the work. */
   const planning = (c: BoardCard) => !!c.own && !!c.role && (panes.find((p) => p.role === c.role)?.kind === "planner" || /plan/i.test(c.role));
   const listed = cards.filter((c) => !planning(c)); // the head counts the work, not the planning of it
+  const planners = listed.some((c) => c.by === "you") ? [] : [...new Set(listed.map((c) => c.by))]; // named only when they planned them all
   const givable = roles ?? [...new Set(cards.map((c) => c.role).filter((r): r is string => !!r))];
   const dropping = drag ? cards.find((c) => c.id === drag.id) ?? null : null;
   const picked = cards.filter((c) => chosen.has(c.id));

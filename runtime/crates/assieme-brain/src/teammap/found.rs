@@ -124,7 +124,33 @@ pub fn found_groups(
             None => out.push((g, vec![a.clone()])),
         }
     }
+    // Two sessions in one folder have the same name: every one but the first gets a number, so each has its own row.
+    for (_, group) in &mut out {
+        let mut taken: BTreeSet<String> = BTreeSet::new();
+        for a in group {
+            let (own, mut n) = (a.name.clone(), 2);
+            while !taken.insert(a.name.clone()) {
+                a.name = format!("{own}-{n}");
+                n += 1;
+            }
+        }
+    }
     out
+}
+
+/// The last steps of a log as a terminal would show them: what was asked, what the agent said and the calls it made.
+pub(super) fn screen(steps: &[crate::ladder::window::Step]) -> String {
+    use crate::ladder::window::What;
+    let line = |s: &crate::ladder::window::Step| match s.what {
+        What::Prompt => s.line.split_once(": ").map(|(_, said)| format!("> {said}")),
+        What::Say => s.line.split_once(": ").map(|(_, said)| said.to_string()),
+        What::Call { .. } => Some(format!("• {}", s.line)),
+        What::Error { .. } | What::Limit => Some(s.line.clone()),
+        _ => None, // results, notes and the turn's end
+    };
+    let mut last: Vec<String> = steps.iter().rev().filter_map(line).take(40).collect();
+    last.reverse();
+    last.join("\n")
 }
 
 /// Agents started outside Assieme, in the shape of the core's rows. They can only be watched.

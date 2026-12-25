@@ -108,7 +108,7 @@
 .review.narrow .check > .check-link { margin-left: calc(-1 * var(--spacing-2)); }
 .review .fold > summary { width: fit-content; border-radius: var(--radius-xs); cursor: pointer; list-style: none; color: var(--color-text-mute); font: 600 var(--text-xs)/var(--size-hit) var(--font-ui); }
 .review .fold > summary::-webkit-details-marker { display: none; }
-.review .fold > summary > span { display: inline-block; }
+.review .fold > summary > span { display: inline-block; margin-left: var(--spacing-0_5); }
 .review .fold[open] > summary > span { transform: rotate(90deg); }
 .review .fold > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 /* the summary is their heading */

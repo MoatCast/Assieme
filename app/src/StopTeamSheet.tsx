@@ -57,6 +57,7 @@ export default function StopTeamSheet({ team, agents, asking, others, stop, onSt
       actions={<><Key disabled={busy} onClick={() => void run(false)}>Stop team</Key><Key kind="primary" disabled={busy} onClick={onClose}>{keep(agents)}</Key></>}>
       <p>{agents === 1 ? "1 agent stops. Its work stays in its own copy" : `${agentsCount(agents)} stop. Their work stays in their own copies`}, ready to review{asking.length > 0 && <>, and {names(asking)}’s question{asking.length > 1 ? "s wait" : " waits"} for you</>}.
         {others.length > 0 && <> {names(others)} keep{others.length > 1 ? "" : "s"} running on this Mac.</>}</p>
+      {busy && <p role="status">Stopping. An agent that is working gets up to 10 seconds to exit.</p>}
       {error && <p className="error" role="alert">{error}</p>}
     </Sheet>
   );

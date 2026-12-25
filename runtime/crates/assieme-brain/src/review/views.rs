@@ -168,6 +168,18 @@ impl Review {
         if out.len() > MAX_DIFF { String::new() } else { out }
     }
 
+    /// The copy's uncommitted changes, the lines of its new files too. An index of its own, so the copy stays as it is.
+    fn unsaved_diff(path: &str) -> std::io::Result<String> {
+        let (_dir, index) = index_copy(path)?;
+        let env = [("GIT_INDEX_FILE", index.as_os_str())];
+        let step = |args: &[&str]| worktree::within(path, args, &env, git_limit(REVIEW_GIT_TIMEOUT));
+        step(&["add", "--intent-to-add", "--", "."])?;
+        let diff = ["diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "HEAD"];
+        let quiet = if worktree::is_clone(path) { &[][..] } else { &["-c", "core.quotepath=off"][..] };
+        let out = step(&[quiet, &diff].concat())?.stdout;
+        Ok(if out.len() > MAX_DIFF { String::new() } else { String::from_utf8_lossy(&out).into_owned() })
+    }
+
     /// Show conflicts: what merging would leave in each conflicting file, markers included, against the base.
     pub fn conflict_view(&self, team: &str, role: &str) -> Result<Value, ReviewError> {
         let (project, base, branch, _) = self.worktree(team, role)?;
@@ -218,9 +230,8 @@ impl Review {
                 entries.next();
             }
         }
-        Ok(
-            json!({"title": format!("{role}'s unsaved changes"), "files": files, "diff": Self::plain_diff(&path, &["HEAD"])}),
-        )
+        Ok(json!({"title": format!("{role}'s unsaved changes"), "files": files,
+                   "diff": Self::unsaved_diff(&path).map_err(|e| err(e.to_string()))?}))
     }
 
     /// The branch, its tip, diff and counts as `get` reads them. Starts no test run.

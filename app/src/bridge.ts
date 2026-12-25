@@ -375,7 +375,9 @@ export const terminalGo = (address: string) => invoke<void>("terminal_go", { add
 /** `how` is "stitched" for a full-screen agent whose history was read by scrolling it: only while it waits, at most 1,000
  *  lines, and `complete` is false when older ones are missing. */
 export const readTerminal = (session: string, address: string) =>
-  invoke<{ text: string; how?: string; complete?: boolean }>("terminal_read", { session, address });
+  address.startsWith("log:") // started outside Assieme: its terminal is another app's, its log is read instead
+    ? call<{ text: string; how?: string; complete?: boolean }>("agent.log_screen", { address })
+    : invoke<{ text: string; how?: string; complete?: boolean }>("terminal_read", { session, address });
 /** Which of the paths in a terminal's output are files in that agent's copy or project. */
 export const terminalHasFiles = (terminal: string, paths: string[]) =>
   call<{ found: boolean[] }>("terminal.has_files", { terminal, paths });
@@ -536,7 +538,9 @@ export const teamSetProject = (team: string, project: string) =>
 export const teamStartAgain = (team: string, task = "") => call<{ team: string }>("team.start_again", { team, task }, 120);
 /** The agents of a stopped or cut-off team return to their conversations, or only `role`; also Try again for one that couldn't.
  *  After a restart or crash, an agent the person had stopped stays stopped unless `role` names it. */
-export const teamBringBack = (team: string, role?: string) => call<{ team: string }>("team.bring_back", { team, role }, 120);
+/** `stays`: no agent of it can come back, and why the first can't. */
+export type Stays = { role: string; problem: NonNullable<CutOffAgent["problem"]> };
+export const teamBringBack = (team: string, role?: string) => call<{ team: string; stays?: Stays | null }>("team.bring_back", { team, role }, 120);
 /** One agent that can't return starts in a new conversation. */
 export const agentStartFresh = (team: string, role: string) => call<{ team: string }>("agent.start_fresh", { team, role }, 120);
 /** An agent's copy goes back to the agent's own branch with its unsaved edits, and the agent returns to its conversation. */
@@ -746,6 +750,8 @@ export type ReviewData = {
   /** B1: the project folder's uncommitted edits (and untracked files the merge would write). Merge stays on, and asks
    *  to commit them first. Edits saved for the team and unchanged since are not among them: the merge commits those first. */
   uncommitted?: string[];
+  /** Those of `uncommitted` git ignores: Merge refuses them. */
+  ignored?: string[];
   /** Files with edits the person saved for the team and has not committed on the base: a pull request publishes them. */
   saved?: string[];
   /** The agent works in a container: a discard can't keep its unsaved edits. */

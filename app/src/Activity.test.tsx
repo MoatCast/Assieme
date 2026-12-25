@@ -162,7 +162,9 @@ test("a merge or discard says until when Undo stays, as the Mac's clock reads", 
 
 test("an answer the agent has not read keeps its Undo until the agent reads it", async () => {
   await open([row("a", { kind: "answer", agent: "reviewer", reason: "Waiting until reviewer finishes its current step.", undo: { label: "Undo" }, undo_until: null })]);
-  expect(screen.getByText("Waiting until reviewer finishes its current step. Undo until reviewer reads it.")).toBeInTheDocument();
+  const sub = document.querySelector(".activity-sub")!;
+  expect(sub.textContent).toBe("Waiting until reviewer finishes its current step. Undo until reviewer reads it.");
+  expect([...sub.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["reviewer", "reviewer"]);
   expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
 });
 
@@ -171,7 +173,7 @@ test("a row whose Undo has ended says why and has no button", async () => {
     row("r", { kind: "answer", agent: "builder-1", reason: "Saved to the team brief as a decision.", undo_ended: "builder-1 read it at 11:41." }),
     row("m", { kind: "merge", reason: "4 files changed.", undo_ended: "2 later merges change the same files." }),
   ]);
-  expect(screen.getByText("Saved to the team brief as a decision. Undo has ended: builder-1 read it at 11:41.")).toBeInTheDocument();
+  expect(document.querySelector(".activity-sub")!.textContent).toBe("Saved to the team brief as a decision. Undo has ended: builder-1 read it at 11:41.");
   expect(screen.getByText("Undo has ended: 2 later merges change the same files.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
 });

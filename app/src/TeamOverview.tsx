@@ -207,7 +207,7 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
           <Key size="sm" onClick={() => { setNotice(false); void setSetting("fixes_notice", false).catch(() => {}); }}>Close notice</Key>
         </div>
       )}
-      <TaskHeader team={team} map={map} starting={starting ? agents.length || map.nodes.length : 0} ended={ended} onLimits={() => setLimits(true)}
+      <TaskHeader team={team} map={map} starting={starting ? model.startingCount || map.nodes.length : 0} ended={ended} onLimits={() => setLimits(true)}
         action={<NewInstruction map={map} model={model} onMessage={onMessage} onNewTask={onNewTask} onOtherApps={onOtherApps} />} />
       {card}
       {finished && !card

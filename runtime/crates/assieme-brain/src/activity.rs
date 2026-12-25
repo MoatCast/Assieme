@@ -461,10 +461,19 @@ pub fn undo(id: &str, rt: &Runtime, path: Option<&Path>, now: Option<Timestamp>)
         // a merge logs its own undo row
         let mut extra = Map::new();
         extra.extend([("of".into(), json!(id)), ("undid".into(), json!(title(e)))]);
+        let agent = e["agent"].as_str().unwrap_or("?");
+        let (undid, reason) = match text(e, "action") {
+            "discard" => (format!("You undid the discard of {agent}'s work"), "Its branch and copy are back."),
+            "add_agent" => (format!("You stopped {agent}"), "Its branch and files stay."),
+            _ => (String::new(), "You undid this."),
+        };
+        if !undid.is_empty() {
+            extra.insert("title".into(), json!(undid));
+        }
         live::record(live::Record {
             action: "undo",
             agent: e["agent"].as_str().unwrap_or(""),
-            reason: "You undid this.",
+            reason,
             team: e["team"].as_str(),
             log: path,
             now: Some(now),

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { agentHint, fieldOf, listTeams, setSetting, teamBringIn, teamImprove, type Finding, type FoundAgent, type Improvement, type Settings, type TeamListing } from "./bridge";
+import { fieldOf, listTeams, setSetting, teamBringIn, teamImprove, type Finding, type FoundAgent, type Improvement, type Settings, type TeamListing } from "./bridge";
 import { CheckRow, Key, Sheet, StatusMark, TextAction } from "./ui";
 import { guessSeat } from "./band";
 import Musician from "./Musician";
@@ -51,47 +51,24 @@ function BringIn({ team, agents, roles, onKeep, onBrought }: { team: string; age
   );
 }
 
-/** "An agent doesn't have the team rules" (Paper "Improve this team: states"): Assieme sends the rules as the agent's next message.
- *  `told`: who has them already, so sending again goes only to the rest. */
-function SendRules({ team, f, told, onTold, onClose, onSent }: {
-  team: string; f: Finding; told: string[]; onTold: (roles: string[]) => void; onClose: () => void; onSent: () => void;
-}) {
+/** "An agent doesn't have the team rules" (Paper "Improve this team: states"): the person pastes the rules as the agent's next
+ *  message, as Assieme can't write to an agent started outside it. */
+function PasteRules({ team, f, onClose, onCopied }: { team: string; f: Finding; onClose: () => void; onCopied: () => void }) {
   const [all, setAll] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
   const rules = f.copy!.split("\n").slice(1).filter(Boolean);
   const n = rules.length;
-  const who = f.to.filter((role) => !told.includes(role));
-  const send = async () => {
-    setBusy(true);
-    setError("");
-    const got = [...told];
-    const failed: string[] = [];
-    for (const role of who) {
-      try {
-        await agentHint(team, role, f.copy!);
-        got.push(role);
-        onTold([...got]);
-      } catch (e) {
-        failed.push(`Not sent to ${role}: ${fieldOf(e).message}`);
-      }
-    }
-    if (!failed.length) return onSent();
-    setError([got.length ? `Sent to ${andList(got)}.` : "", ...failed].filter(Boolean).join(" "));
-    setBusy(false);
-  };
+  const several = f.to.length > 1;
   return (
     <Sheet size="sm" onClose={onClose}
-      title={<>{who.length > 1 ? "Some agents don’t have the team rules" : "An agent doesn’t have the team rules"}
-        <span className="improve-sub"><code>{andList(who)}</code> in <code>{team}</code> started outside Assieme and {who.length > 1 ? "don’t" : "doesn’t"} have the team rules.</span></>}
+      title={<>{several ? "Some agents don’t have the team rules" : "An agent doesn’t have the team rules"}
+        <span className="improve-sub"><code>{andList(f.to)}</code> in <code>{team}</code> started outside Assieme and {several ? "don’t" : "doesn’t"} have the team rules.</span></>}
       actions={<>
         <TextAction onClick={onClose}>Not now</TextAction>
-        <Key onClick={() => void navigator.clipboard.writeText(f.copy!).then(() => setCopied(true))}>{copied ? "Copied" : "Copy the rules"}</Key>
-        {who.length > 0 && <Key kind="primary" disabled={busy} onClick={() => void send()}>{who.length === 1 ? `Send to ${who[0]}` : `Send to ${who.length} agents`}</Key>}
+        <Key kind="primary" onClick={() => void navigator.clipboard.writeText(f.copy!).then(onCopied, (e) => setError(errorText(e)))}>{n === 1 ? "Copy the rule" : "Copy the rules"}</Key>
       </>}>
       <div className="improve-confirm">
-        <p>Assieme can send the {n} team {n === 1 ? "rule" : "rules"} to {who.map((w, i) => <span key={w}>{i > 0 && ", "}<code>{w}</code></span>)} as {who.length === 1 ? "its" : "their"} next message.{n > 3 && !all ? " The first three:" : ""}</p>
+        <p>Copy the {n} team {n === 1 ? "rule" : "rules"} and paste {n === 1 ? "it" : "them"} to {f.to.map((w, i) => <span key={w}>{i > 0 && ", "}<code>{w}</code></span>)} as {several ? "their" : "its"} next message.{n > 3 && !all ? " The first three:" : ""}</p>
         <pre className="improve-code">{(all ? rules : rules.slice(0, 3)).join("\n")}</pre>
         {n > 3 && <TextAction size="sm" className="improve-left" onClick={() => setAll(!all)}>{all ? "Show the first three" : `Show all ${n} rules`}</TextAction>}
         {error && <p className="improve-error" role="alert">{error}</p>}
@@ -108,12 +85,11 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
   const [agents, setAgents] = useState<FoundAgent[]>([]);
   const [team, setTeam] = useState<string | null>(null);
   const [got, setGot] = useState<Improvement | null>(null);
-  const [handled, setHandled] = useState<Record<string, string>>({}); // by finding: "Brought in", "Sent"
+  const [handled, setHandled] = useState<Record<string, string>>({}); // by finding: "Brought in", "Copied"
   const [open, setOpen] = useState<string[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
   const [bringing, setBringing] = useState<Finding | null>(null);
   const [rules, setRules] = useState<Finding | null>(null);
-  const [told, setTold] = useState<Record<string, string[]>>({}); // by finding: a Send that reached only some agents
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -248,8 +224,7 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
           roles={rolesOf(got.team)}
           onKeep={() => setBringing(null)} onBrought={() => done(got.findings.filter((f) => f.restart), "Brought in")} />
       )}
-      {rules && <SendRules team={got.team} f={rules} told={told[rules.id] ?? []} onTold={(roles) => setTold((t) => ({ ...t, [rules.id]: roles }))}
-        onClose={() => setRules(null)} onSent={() => done([rules], "Sent")} />}
+      {rules && <PasteRules team={got.team} f={rules} onClose={() => setRules(null)} onCopied={() => done([rules], "Copied")} />}
     </>
   );
 }

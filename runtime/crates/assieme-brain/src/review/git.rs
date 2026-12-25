@@ -316,10 +316,13 @@ pub(super) fn made_from(project: &str, branch: &str) -> Option<String> {
 }
 
 /// Bring a branch back at `tip`, its log starting where it left `from` (a branch or a commit; may be empty), so
-/// `made_from` still answers.
-pub(super) fn restore_branch(project: &str, branch: &str, from: &str, tip: &str) -> GitResult {
+/// `made_from` still answers. `born`: when it was first made, so that the agent's steps from before still count.
+pub(super) fn restore_branch(project: &str, branch: &str, from: &str, tip: &str, born: Option<i64>) -> GitResult {
     let met = if from.is_empty() { None } else { Some(git(project, &["merge-base", from, tip])).filter(|m| m.ok()) };
-    let made = git(project, &["branch", branch, met.as_ref().map_or(tip, |m| m.out.trim())]);
+    let at = born.map(|s| format!("@{s} +0000"));
+    let env: Vec<(&str, &std::ffi::OsStr)> = at.iter().map(|a| ("GIT_COMMITTER_DATE", a.as_ref())).collect();
+    let args = ["branch", branch, met.as_ref().map_or(tip, |m| m.out.trim())];
+    let made = run(project, &args, &env, vec![], REVIEW_GIT_TIMEOUT);
     if !made.ok() {
         return made;
     }

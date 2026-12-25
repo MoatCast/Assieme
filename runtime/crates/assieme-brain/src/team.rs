@@ -712,7 +712,8 @@ fn next_step(screen: &str, status: &Value) -> Step {
     if crate::prompts::hook_review(screen) {
         return Step::Review;
     }
-    if crate::prompts::resume_question(screen) || crate::prompts::sign_in(screen) {
+    use crate::prompts::{resume_question, server_question, sign_in};
+    if resume_question(screen) || server_question(screen) || sign_in(screen) {
         return Step::Blocked;
     }
     // Claude Code's offer to install an LSP plugin is not the person's: declined for now, pressed as its digit like any
@@ -1352,6 +1353,7 @@ mod tests {
         let resume = "Resuming the full session uses a lot of your usage limits.\n ❯ 1. Resume from summary (instant, recommended)\n   2. Resume full session as-is\n Enter to confirm";
         assert_eq!(next_step(resume, &json!({"state": "idle"})), Step::Blocked, "no message is typed into it");
         assert_eq!(next_step(resume, &Value::Null), Step::Blocked);
+        assert_eq!(next_step(crate::prompts::SERVERS, &json!({})), Step::Blocked, "the person chooses");
         assert_eq!(next_step("", &json!({})), Step::Wait);
         assert_eq!(next_step("", &Value::Null), Step::Wait);
     }

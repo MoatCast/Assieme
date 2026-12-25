@@ -379,7 +379,10 @@ impl Starter {
             }
         }
         if backs.is_empty() {
-            return started;
+            // no one returns, so no start will say it: the press gets the reason
+            let why = comeback::run_of(team).map(|r| r.roles).unwrap_or_default();
+            let why = absent.iter().find_map(|n| Some(json!({"role": n, "problem": why.get(n)?.problem.clone()?})));
+            return Ok(json!({"team": team, "stays": why}));
         }
         backs.sort_by_key(|b| depth(&tm, &b.role.name));
         let names: Vec<&str> = backs.iter().map(|b| b.role.name.as_str()).collect();

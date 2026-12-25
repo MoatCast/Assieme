@@ -22,6 +22,8 @@ pub(super) struct Undo {
     /// The commit that took in the person's saved edits before the merge: Undo makes them uncommitted again.
     #[serde(default)]
     saved: Option<String>,
+    #[serde(default)]
+    born: Option<i64>,
 }
 
 /// One removal at a time, so a double click starts one agent.
@@ -84,6 +86,8 @@ pub(super) struct Discarded {
     #[serde(default)]
     made: Option<String>,
     unsaved: Option<String>,
+    #[serde(default)]
+    born: Option<i64>,
     clone: bool,
     /// The reviewer comments the discard hid: Undo shows them again.
     #[serde(default)]
@@ -352,8 +356,9 @@ impl Review {
             Ok(a) => a,
             Err(e) => return Some(e.message),
         };
-        if let Some(address) = agent["address"].as_str()
-            && let Err(e) = self.rt.kill(address)
+        // no note to its lead: that would cost it a turn for work the person has just dealt with
+        if agent["live"] == true
+            && let Err(e) = self.rt.replace(&agent)
         {
             return Some(format!("Couldn't stop {role}: {e}"));
         }
@@ -665,6 +670,7 @@ impl Review {
         // the merge stands: old notes showing again is the lesser problem
         let _ = Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect());
         let previewed = (lock(&self.on_archive))(team, role)["stopped"] == true;
+        let born = crate::reviewer::turn::branch_born(&project, &branch).map(|t| t.as_second());
         let problem = self.archive(team, role, [&project, &branch, &path], expected, None);
         let uid = uuid::Uuid::new_v4().simple().to_string();
         let undo = Undo {
@@ -682,6 +688,7 @@ impl Review {
             clone,
             kept,
             saved: took_in.clone().or(made),
+            born,
         };
         let first = |whose: &str, files: &[String]| match files {
             [] => String::new(),
@@ -858,7 +865,7 @@ impl Review {
         let still =
             rec.saved.as_ref().is_some_and(|s| checkout.is_none() || move_base(project, base, s, &rec.old).is_err());
         if !has_branch(project, branch) {
-            restore_branch(project, branch, base, &rec.tip);
+            restore_branch(project, branch, base, &rec.tip, rec.born);
             if branch.starts_with("assieme/") {
                 worktree::set_started_from(project, branch, base); // it went with the branch
             }
@@ -912,6 +919,7 @@ impl Review {
             .map_err(|e| err(e.to_string()))?;
         (lock(&self.on_archive))(team, role);
         let keep = format!("refs/assieme/unsaved/{team}/{role}/{}", uuid::Uuid::new_v4().simple());
+        let born = crate::reviewer::turn::branch_born(&project, &branch).map(|t| t.as_second());
         let problem = self.archive(team, role, [&project, &branch, &path], expected, Some(&keep));
         let kept = git(&project, &["rev-parse", "--verify", "--quiet", &keep]).ok().then_some(keep);
         let reason = problem.clone().unwrap_or("Its copy was removed.".into())
@@ -930,6 +938,7 @@ impl Review {
             made,
             tip: tip_now.filter(|t| !t.is_empty()).unwrap_or_else(|| expected.to_string()),
             unsaved: kept.clone(),
+            born,
             clone,
             notes,
         };
@@ -956,7 +965,7 @@ impl Review {
             Some(_) => return Err(err(format!("{role} has started again, so this can't be undone here."))),
             None => {}
         }
-        let r = restore_branch(project, branch, made.as_ref().unwrap_or(base), tip);
+        let r = restore_branch(project, branch, made.as_ref().unwrap_or(base), tip, rec.born);
         if !r.ok() {
             return Err(err(format!("Couldn't bring back {role}'s branch: {}", r.err.trim())));
         }

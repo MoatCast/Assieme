@@ -118,12 +118,12 @@ test("Assieme helping, and a running preview with a still mark", async () => {
   expect(preview.querySelector(".ui-spinner")).toBeNull();
 });
 
-test("cards sit in their columns, with the head counting them", async () => {
+test("cards sit in their columns, with the head counting them, and no planner named for the person's own tasks", async () => {
   await open(BOARD([
     card("1", { role: null, by: "you" }), card("2", { status: "doing" }), card("3", { status: "done", note: "see retry.py", said: "212 tests pass", moved_s: 540 }),
   ]));
   expect(screen.getByRole("heading", { name: "Retry with backoff" })).toBeInTheDocument();
-  expect(screen.getByText(/3 tasks/).textContent).toBe("3 tasks planned by planner, 1 done");
+  expect(screen.getByText(/3 tasks/).textContent).toBe("3 tasks, 1 done");
   expect(screen.queryByText(/Today:/)).toBeNull();
   expect(column("To do").getByText("task 1")).toBeTruthy();
   expect(column("To do").getByText("Not assigned yet")).toBeTruthy();

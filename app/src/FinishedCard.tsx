@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { reviewAsk, reviewerHeadline, type ClaimCheck, type Headline, type MergeResult } from "./bridge";
 import type { Step } from "./mergeOrder";
 import { HELD } from "./MessageWaiting";
-import { Key, QuestionCard, Spinner, StatusMark, TextAction, type CardTone } from "./ui";
+import { Key, QuestionCard, Spinner, StatusMark, TextAction, type CardTone, withCode } from "./ui";
 import "./FinishedCard.css";
 import { andList, errorText, plural } from "./format";
 import { MergeFailed, Refusal, useMerge } from "./useMerge";
@@ -170,7 +170,7 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
   const quote = ahead > 0 || headline; // under a headline the words are the agent's own, in quotation marks
   const shown = more ? words : short;
   const said = <>
-    {quote ? `“${shown}”` : shown}
+    {quote && "“"}{withCode(shown)}{quote && "”"}
     {short !== words && <> <TextAction className="finished-more" onClick={() => setMore(!more)}>{more ? "Less" : "More"}</TextAction></>}
   </>;
   const question = headline === undefined ? <span className="finished-reading">Reading <code>{role}</code>’s message…</span>

@@ -89,6 +89,10 @@ export function withAgent(text: string, agent: string | null) {
   return <>{said.slice(0, at)}<code>{agent}</code>{said.slice(at + agent.length)}{end}</>;
 }
 
+/** Every mention of the row's agent in the code face. */
+const mention = (text: string, agent: string | null) => !agent ? text
+  : text.split(new RegExp(`(?<![\\w-])(${agent.replace(/[^\w-]/g, "\\$&")})(?![\\w-])`)).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
+
 function Tag({ row }: { row: ActivityRow }) {
   if (!row.outcome) return null;
   const mark = row.outcome === "checking" ? "checking" : row.outcome === "fixed" ? "done" : row.outcome === "still_stuck" ? "needs" : null;
@@ -114,7 +118,7 @@ function Lines({ row }: { row: ActivityRow }) {
     return (
       <>
         <span className="activity-title">{withAgent(row.title, row.agent)}</span>
-        {text && (note ? <span className="activity-sub activity-note"><StatusMark state="note" /><span>{text}</span></span> : <span className="activity-sub">{text}</span>)}
+        {text && (note ? <span className="activity-sub activity-note"><StatusMark state="note" /><span>{mention(text, row.agent)}</span></span> : <span className="activity-sub">{mention(text, row.agent)}</span>)}
       </>
     );
   }
@@ -209,7 +213,7 @@ export default function Activity({ team, pollMs = 10000, roles: given }: { team:
                 <span className="activity-mark">{r.by === "auto" && <AssiemeBadge />}</span>
                 <div className="activity-text">
                   <Lines row={r} />
-                  {r.id && notes[r.id] && <span className="activity-sub activity-note">{withCode(notes[r.id])}</span>}
+                  {r.id && notes[r.id] && <span className="activity-sub activity-note"><span>{withCode(notes[r.id])}</span></span>}
                 </div>
                 <div className="activity-actions">
                   {r.held_for && team && <Key size="sm" onClick={() => void sendNow(r)}>Deliver now, keep my text</Key>}

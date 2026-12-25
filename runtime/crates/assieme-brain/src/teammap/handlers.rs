@@ -13,6 +13,7 @@ impl Brain {
         add("team.improve", Box::new(|b, p| Ok(improve::check(b, arg(p, "team")?))));
         add("team.view", Box::new(|b, p| b.view(arg(p, "team")?)));
         add("team.map", Box::new(|b, p| b.map(arg(p, "team")?)));
+        add("agent.log_screen", Box::new(|b, p| b.log_screen(arg(p, "address")?)));
         add("agent.detail", Box::new(|b, p| b.detail(arg(p, "team")?, arg(p, "role")?)));
         add(
             "tools.find",

@@ -78,6 +78,12 @@ test("readTerminal names the session", async () => {
   expect(invoke).toHaveBeenCalledWith("terminal_read", { session: "default", address: "t1" });
 });
 
+test("the last screen of an agent started outside Assieme is read from its log", async () => {
+  invoke.mockResolvedValue({ text: "> Add a search" });
+  expect(await bridge.readTerminal("default", "log:app")).toEqual({ text: "> Add a search" });
+  expect(invoke).toHaveBeenCalledWith("brain_call", { method: "agent.log_screen", params: { address: "log:app" } });
+});
+
 test("suggestTeam waits up to 3 minutes; other calls keep the default", async () => {
   invoke.mockResolvedValue({ roles: [], why: "" });
   const a = { project: "/p", size: "feature", review: "every", budget: "lean" };

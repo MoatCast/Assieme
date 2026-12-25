@@ -25,6 +25,7 @@ export type Row = {
 export type Group = { name: string; summary: string; fixing: number; open: boolean; rows: Row[] };
 export type ListModel = {
   starting: boolean;         // every agent still starting
+  startingCount: number;     // how many start: none that has merged or stopped earlier
   stopped: boolean;          // no agent runs and none is starting
   needs: Row[]; working: (Row | Group)[]; done: (Row | Group)[];
   stale: boolean;
@@ -82,6 +83,7 @@ export function stateWord(p: Pane, helping: boolean, review: boolean): string {
   if (p.state === "asking") return "Asking you";
   if (p.state === "stuck") return "No progress";
   if (p.state === "at-limit") return "Waiting for a limit";
+  if (p.waiting) return "Message held"; // as its row
   if (review) return "To review";
   if (p.state === "working") return "Working";
   if (p.state === "waiting") return "Has work waiting"; // as needsLine
@@ -271,7 +273,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   const startingNow = here.some((s) => !s.done && !s.error) && map.panes.every((p) => p.state === "exited" || startingRoles.has(p.role));
   const listed = new Set(finished.map((r) => r.role));
   const order = mergeOrder(changes.filter((c) => listed.has(c.role)));
-  return { starting: startingNow, stopped, needs, working: grouped(map, working, "working"),
+  return { starting: startingNow, startingCount: startingRoles.size, stopped, needs, working: grouped(map, working, "working"),
     done: grouped(map, done, "done"), stale, toReview, order, failed: teamFailed, notStarted };
 }
 
@@ -283,6 +285,8 @@ function grouped(map: TeamMap, rows: Row[], section: "working" | "done"): (Row |
   for (const g of map.groups) {
     const mine = rows.filter((r) => g.roles.includes(r.role));
     if (!mine.length) continue;
+    // a group of one agent has nothing to fold
+    if (map.panes.filter((p) => g.roles.includes(p.role) && p.state !== "exited").length === 1 && mine.length === 1) continue;
     mine.forEach((r) => taken.add(r.role));
     // the lead's own row first: the one the group is named after, else one the others in it report to
     const rank = (r: Row) => (r.role === g.name ? 0 : map.nodes.some((n) => n.parent === r.role && g.roles.includes(n.role)) ? 1 : 2);

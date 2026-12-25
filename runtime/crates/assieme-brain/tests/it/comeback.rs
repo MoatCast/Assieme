@@ -1162,7 +1162,9 @@ fn a_copy_on_another_branch_is_its_own_row_and_the_rest_return() {
     assert!(brought_back()[0].to_string().contains("Back: lead. Not back: builder."), "{:?}", brought_back());
 
     git(&copy, &["switch", "-q", "--detach"]);
-    s.bring_back("shop").unwrap();
+    let said = s.bring_back("shop").unwrap();
+    assert_eq!(said["stays"]["role"], "builder", "no agent returns, so the press gets the reason: {said}");
+    assert_eq!(said["stays"]["problem"], offered(&s, "builder")["problem"]);
     let text = "builder's copy is on no branch. Switch it back to assieme/shop/builder, then try again.";
     assert_eq!(offered(&s, "builder")["problem"]["text"], text);
     assert_eq!(offered(&s, "builder")["problem"]["switch"], to(""));

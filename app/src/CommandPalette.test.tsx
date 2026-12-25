@@ -37,6 +37,21 @@ test("typing filters, arrows move, Escape closes", () => {
   expect(p.onClose).toHaveBeenCalledTimes(2);
 });
 
+test("a typed name opens that agent, before the answers to its question", () => {
+  const run = vi.fn(), onAgent = vi.fn();
+  render(<CommandPalette agents={[{ row: row("runner", "Asks you"), key: null }]} actions={[]} onAgent={onAgent} onClose={vi.fn()}
+    answers={[{ label: "`runner`: 1 Yes, release", asks: "`runner` asks: Release it?", run }]} />);
+  const box = screen.getByRole("combobox");
+  fireEvent.change(box, { target: { value: "runner" } });
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["runnerAsks you", "runner: 1 Yes, release"]);
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(onAgent).toHaveBeenCalledWith("runner");
+  expect(run).not.toHaveBeenCalled();
+  fireEvent.change(box, { target: { value: "release" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(run).toHaveBeenCalledOnce();
+});
+
 test("the highlighted row is scrolled into view as the arrows move", () => {
   const into = vi.fn();
   Element.prototype.scrollIntoView = into;

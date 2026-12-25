@@ -276,17 +276,18 @@ impl Runtime {
         Ok(())
     }
 
-    /// [`Runtime::kill`] for an agent (its row) that starts again at once: its lead gets no note that it was stopped.
-    pub fn replace(&self, row: &Value) {
+    /// [`Runtime::kill`] for an agent (its row) whose end is no news to its lead, which gets no note: it starts again at
+    /// once, or its work was merged or discarded.
+    pub fn replace(&self, row: &Value) -> Result<(), RuntimeError> {
         let t = row["address"].as_str().unwrap_or("");
         let _stopping = crate::comeback::stopping(t);
         let mut p = json!({"terminal": t});
         if row["parent"].is_string() {
             p["caller"] = row["parent"].clone(); // as if its lead stopped it: that is no news to the lead
         }
-        if self.call("terminal.kill", p).is_ok() {
-            crate::comeback::ended(t);
-        }
+        self.call("terminal.kill", p)?;
+        crate::comeback::ended(t);
+        Ok(())
     }
 
     /// Like [`Runtime::kill`], for an agent the person stops: it can still return to its conversation.

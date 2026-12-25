@@ -285,7 +285,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   // Keyed, and in every state: VoiceOver speaks only a line that was there before its words.
   const spoken = <div key="said" role="status" aria-live="polite" className="sr-only">{said}</div>;
   if (!team && !opening) {
-    const empty: ListModel = { starting: false, stopped: true, needs: [], working: [], done: [], stale: false, toReview: 0, order: [], failed: null, notStarted: [] };
+    const empty: ListModel = { starting: false, startingCount: 0, stopped: true, needs: [], working: [], done: [], stale: false, toReview: 0, order: [], failed: null, notStarted: [] };
     // Keyed so it's read again when an offer goes: Leave it stopped moves the team there.
     const recent = <RecentTeams key={cutOff.map((t) => t.team).join("\n")} starting={starting} onStarted={onCutOffStarted} />;
     return (
@@ -332,7 +332,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   const views: Record<View, string> = {
     overview: model.failed ? "Not started" : startingNow ? "Starting" : watchOnly ? "Watching only" : openFindings ? plural(openFindings, "finding")
       : fixed ? `${fixed} fixed today` : findings && !findings.findings.length ? "No findings yet" : "",
-    terminals: model.failed ? "None running" : startingNow ? `${map.nodes.length} starting` : watchOnly ? "0 in Assieme" : live ? `${live} ${finished ? "open" : "running"}` : "None running",
+    terminals: model.failed ? "None running" : startingNow ? `${model.startingCount} starting` : watchOnly ? "0 in Assieme" : live ? `${live} ${finished ? "open" : "running"}` : "None running",
     board: openTasks ? plural(openTasks, "open task") : "No open tasks",
     activity: lastActivity(map.last_at, map.last_day),
   };

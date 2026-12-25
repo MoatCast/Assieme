@@ -408,7 +408,8 @@ fn nodes_of(
         let r = by_address.get(text(p, "address")).copied().unwrap_or(&Value::Null);
         p["reachable"] = json!(!text(p, "address").starts_with("log:"));
         p["session"] = json!(if found { "default" } else { "assieme" });
-        if r.is_object() {
+        // Assieme never briefs an agent started outside it
+        if r.is_object() && !found {
             p["briefed"] = json!(r["labels"][team::BRIEFED] == "1"); // a start can end before the brief (row 44)
         }
         if p["reachable"] == false && !p["fix"].is_null() {

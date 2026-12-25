@@ -36,7 +36,13 @@ export default function CommandPalette({ agents, actions, answers = [], onAgent,
     const a = agents.filter((x) => has(x.row.role, x.row.line)).sort((x, y) => x.row.role.localeCompare(y.row.role));
     return { answers: answers.filter((x) => has(plain(x.label), plain(x.asks))), agents: a, actions: actions.filter((x) => has(plain(x.label))) };
   }, [agents, actions, answers, q]);
-  const all: (() => void)[] = [...found.answers.map((x) => x.run), ...found.agents.map((x) => () => onAgent(x.row.role)), ...found.actions.map((x) => x.run)];
+  // A typed name means that agent: Return opens it, and never sends the first answer to its question.
+  const named = !!q && agents.some((x) => x.row.role.toLowerCase().includes(q));
+  const answersAt = named ? found.agents.length : 0;
+  const agentsAt = named ? 0 : found.answers.length;
+  const runAnswers = found.answers.map((x) => x.run);
+  const openAgents = found.agents.map((x) => () => onAgent(x.row.role));
+  const all: (() => void)[] = [...(named ? [...openAgents, ...runAnswers] : [...runAnswers, ...openAgents]), ...found.actions.map((x) => x.run)];
   const active = Math.min(at, Math.max(0, all.length - 1));
 
   useEffect(() => { document.getElementById(`${id}-${active}`)?.scrollIntoView?.({ block: "nearest" }); }, [id, active]);
@@ -61,7 +67,25 @@ export default function CommandPalette({ agents, actions, answers = [], onAgent,
     onMouseMove: () => setAt(i), onClick: () => { onClose(); all[i](); },
   });
 
-  const nA = found.answers.length;
+  const answerRows = found.answers.length > 0 && <>
+    <div className="palette-label" role="presentation">Answers</div>
+    {found.answers.map((x, i) => (
+      <Fragment key={x.label}>
+        {x.asks && x.asks !== found.answers[i - 1]?.asks && <div className="palette-asks" role="presentation">{withCode(x.asks)}</div>}
+        <div {...option(answersAt + i)} aria-description={x.asks && plain(x.asks)}><span className="palette-action">{withCode(x.label)}</span></div>
+      </Fragment>
+    ))}
+  </>;
+  const agentRows = found.agents.length > 0 && <>
+    <div className="palette-label" role="presentation">Agents</div>
+    {found.agents.map((x, i) => (
+      <div key={x.row.role} {...option(agentsAt + i)}>
+        <span className="palette-name">{x.row.role}</span>
+        <span className={x.row.tone === "assieme" ? "palette-line assieme" : "palette-line"}>{withCode(x.row.line)}</span>
+        {x.key && <span className="palette-hint">{x.key}</span>}
+      </div>
+    ))}
+  </>;
   return (
     <div className="palette-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="palette" role="dialog" aria-modal="true" aria-label="Command palette" onKeyDown={onKey}>
@@ -76,24 +100,10 @@ export default function CommandPalette({ agents, actions, answers = [], onAgent,
           <span className="palette-esc">Esc</span>
         </div>
         <div className="palette-results" role="listbox" id={`${id}-list`} aria-label="Answers, agents and actions">
-          {nA > 0 && <div className="palette-label" role="presentation">Answers</div>}
-          {found.answers.map((x, i) => (
-            <Fragment key={x.label}>
-              {x.asks && x.asks !== found.answers[i - 1]?.asks && <div className="palette-asks" role="presentation">{withCode(x.asks)}</div>}
-              <div {...option(i)} aria-description={x.asks && plain(x.asks)}><span className="palette-action">{withCode(x.label)}</span></div>
-            </Fragment>
-          ))}
-          {found.agents.length > 0 && <div className="palette-label" role="presentation">Agents</div>}
-          {found.agents.map((x, i) => (
-            <div key={x.row.role} {...option(nA + i)}>
-              <span className="palette-name">{x.row.role}</span>
-              <span className={x.row.tone === "assieme" ? "palette-line assieme" : "palette-line"}>{withCode(x.row.line)}</span>
-              {x.key && <span className="palette-hint">{x.key}</span>}
-            </div>
-          ))}
+          {named ? <>{agentRows}{answerRows}</> : <>{answerRows}{agentRows}</>}
           {found.actions.length > 0 && <div className="palette-label" role="presentation">Actions</div>}
           {found.actions.map((x, j) => (
-            <div key={x.label} {...option(nA + found.agents.length + j)}>
+            <div key={x.label} {...option(found.answers.length + found.agents.length + j)}>
               <span className="palette-action">{withCode(x.label)}</span>
               {x.key && <span className="palette-hint">{x.key}</span>}
             </div>

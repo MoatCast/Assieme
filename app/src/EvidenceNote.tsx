@@ -35,7 +35,7 @@ const skipped = (reason: ReviewerNote["reason"], cap: number, source: string | n
 /** A note from git alone: why its steps and claims are missing (note.rs `git_only`). */
 const MISSING = (m: NonNullable<ReviewerNote["missing"]>) => `Its steps and claims are missing: ${{
   no_log: m.since ? `no session log was written in its copy after ${m.since}` : "no session log was written in its copy",
-  no_edits: "Assieme could not read its session log",
+  no_edits: "its session log shows no finished work in its copy",
   copy_gone: "its copy moved or was removed",
 }[m.why]}.`;
 

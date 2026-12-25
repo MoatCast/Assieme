@@ -54,6 +54,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("agent.hint", "Gives a paused or stuck agent a hint in your words and lets it carry on.", &[("team", "team name"), ("role", "agent name in the team"), ("text", "the hint")], true),
     ("agent.bring_in", "Brings an agent started outside Assieme in: a new agent in its own copy with the same conversation and unsaved edits.", &[("name", "the agent's name as teams.list shows it"), ("stop_old", "true stops the old session once the new agent runs; otherwise it keeps running")], true),
     ("agent.work", "Shows what an agent works on and, once it finished, its summary.", &[("team", "team name"), ("role", "agent name in the team")], false),
+    ("agent.log_screen", "Shows the last of what an agent started outside Assieme said and did, from its log.", &[("address", "the agent's address in team.map, log: and its name")], false),
     ("agent.tools", "Lists the skills and MCP servers an agent has on and off.", &[("team", "team name"), ("role", "agent name in the team")], false),
     ("agent.set_tools", "Turns an agent’s skills and MCP servers on or off.", &[("team", "team name"), ("role", "agent name in the team"), ("tools_off", "list of ids turned off"), ("tools_new", "true to add newly installed ones")], true),
     ("agent.set_role", "Changes the settings of one agent. A running agent gets them at its next task, never in the middle of one; another coding agent starts a new conversation in the same copy.", &[("team", "team name"), ("role", "agent name in the team"), ("brief", "optional, its instructions"), ("level", "optional, safe, read-only or trusted"), ("rules", "optional, list of {decision, program, words}"), ("agent", "optional, agent kind, such as codex"), ("model", "optional model name"), ("effort", "optional thinking effort"), ("tools_off", "optional, list of ids turned off"), ("tools_new", "optional, true to add newly installed ones"), ("musician", "optional, the instrument's name, such as harp")], true),
@@ -187,7 +188,7 @@ fn listing(filter: &str) -> Value {
 
 /// The reads that show text from a terminal. Only these are scrubbed: a brief or a draft the assistant reads and saves
 /// back must stay exact.
-const FROM_TERMINALS: [&str; 3] = ["team.view", "team.map", "agent.detail"];
+const FROM_TERMINALS: [&str; 4] = ["team.view", "team.map", "agent.detail", "agent.log_screen"];
 
 /// Carry out one catalogued action through the brain's own handler. Any failure comes back as its plain message.
 fn run(table: &Methods, name: &str, params: &Value, call: &Call) -> Result<Value, BrainError> {

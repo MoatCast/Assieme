@@ -17,7 +17,7 @@ import { andList, clock, errorText, NOT_YET, plural } from "./format";
 import { fileList, MergeFailed, Refusal, undoUntil, undoWhen, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
 
-const Refused = ({ text }: { text: string }) => <div className="refused"><Refusal text={text} /></div>;
+const Refused = ({ text }: { text: string }) => <div className="refused"><div><Refusal text={text} /></div></div>;
 const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : errorText(e));
 
 /** Paper's StatusMark for each check; the label is what a screen reader says before the check's words. */
@@ -108,11 +108,13 @@ export function footer(d: ReviewData, s: { comments: number; edits: string[]; un
   const left = check("uncommitted");
   if (left) return wait(<>{rich("uncommitted", left.text)}.</>);
 
-  const merging = <>Merging adds {me}’s {plural(d.files.length, "file")} to {base} and stops {me}. You can undo it until {s.until}.</>;
+  const merging = <>Merging adds {me}’s {d.files.length ? plural(d.files.length, "file") : plural(d.ahead, "change")} to {base}{d.agent.live && <> and stops {me}</>}. You can undo it until {s.until}.</>;
   if (s.comments) return first("comments", merging, false);
   const tests = bad("tests");
   if (tests) return first("tests", <>{tests.failed ? `${tests.failed} of ${tests.failed + (tests.passed ?? 0)} tests fail` : "The tests fail"}. You can still merge, after a confirmation.</>, false);
   const on = { next: null, mergeKind: "primary" as const, mergeOff: false };
+  const ignored = d.ignored ?? [];
+  if (ignored.length) return { ...on, line: <>This merge changes {fileList(ignored)} in your project folder, which git ignores. Move {ignored.length > 1 ? "them" : "it"} first: Merge can’t take {ignored.length > 1 ? "them" : "it"}.</> };
   if (s.edits.length) return { ...on, line: <>You have uncommitted edits in {s.edits.length > 3 ? `${s.edits.length} files` : fileList(s.edits)}. Merge asks to commit them first.</> };
   if (d.reading) return { ...on, mergeKind: "secondary", line: <><code>{d.reading}</code> is still reading. You can merge now, and undo it until {s.until}.</> };
   return { ...on, line: merging, next: "changes" };
@@ -120,7 +122,7 @@ export function footer(d: ReviewData, s: { comments: number; edits: string[]; un
 
 type Dialog = "ask" | "discard" | "merge" | "pull" | null;
 
-const COMMIT = "Commit the uncommitted edits in your copy, so your work can be merged. Make no other changes.";
+const COMMIT = "Commit the uncommitted edits in your copy, new files too, so your work can be merged. Make no other changes.";
 const FINISH = "Finish the merge in your copy, so your work can be merged. Make no other changes.";
 
 /** Review, from Paper "Review: states" and "Main window: review in the panel": one agent's copy, its checks and diff,
@@ -146,6 +148,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [title, setTitle] = useState<string | null>(null); // the agent's task, from its board card
   const [checkedAt, setCheckedAt] = useState("");
   const [view, setView] = useState<ReviewView | OpenStep | null>(null);
+  const page = useRef<(() => Promise<ReviewView>) | null>(null); // reads the open page of edits or conflicts again
   const [cited, setCited] = useState<{ file: string; line: number } | null>(null); // the diff line a note's citation opened
   const [proof, setProof] = useState<string | null>(null); // the evidence row whose proof shows in the main pane
   const [narrow, setNarrow] = useState(false);
@@ -195,6 +198,12 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   useEffect(() => {
     setHanded((was) => !was || !data?.unsaved || data.unsaved === "commit" ? null
       : data.agent.working ? { ...was, working: true } : was.working || since.current - was.at > 60_000 ? null : was);
+  }, [data]);
+
+  // An open page of edits or conflicts follows the copy.
+  useEffect(() => {
+    const get = page.current;
+    get?.().then((v) => { if (page.current === get) setView(v); }, () => {}); // a failed read keeps what is shown
   }, [data]);
 
   useEffect(() => {
@@ -284,8 +293,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     ? `${testCheck.text}. ${testCheck.command ? `Assieme ran \`${testCheck.command}\`, and its` : "The"} output ends with:\n\n${testCheck.detail}\n\nPlease fix this and commit.`
     : `${testCheck?.text}. Please fix this and commit.`);
   const hand = (ask: () => Promise<{ restarted: boolean; waiting?: boolean }>, begun = false) => act(async () => handOver(await ask(), begun));
-  const show = (get: () => Promise<ReviewView>) => act(async () => { setView(await get()); setProof(null); });
-  const back = () => { setView(null); setProof(null); };
+  const show = (get: () => Promise<ReviewView>) => act(async () => { setView(await get()); page.current = get; setProof(null); });
+  const back = () => { page.current = null; setView(null); setProof(null); };
   const pick = (path: string) => { back(); setCited(null); setPicked(path); };
   const rows = evidenceNote ? evidenceRows(evidenceNote, role) : [];
   /** A row of the evidence opens its proof: a file of the diff, a step, or the agent's message. */
@@ -297,6 +306,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       return setProof(e.key);
     }
     void act(async () => {
+      page.current = null;
       const s = await reviewerStep(team, role, data.tip, o.message ?? e.row!);
       setView({ ...s, n: o.step ?? 0, when: o.at ?? null, by: o.message === undefined ? undefined : role });
       setProof(e.key);
@@ -524,10 +534,10 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         </Sheet>
       )}
       {dialog === "merge" && (
-        <Sheet title={tests === "bad" ? failWords : tests === "running" ? "The tests are still running" : tests === "none" ? "The tests did not run" : <><code>{role}</code> is still working</>}
+        <Sheet title={tests === "bad" ? failWords : tests === "running" ? "The tests are still running" : tests === "none" ? "The tests did not run" : working ? <><code>{role}</code> is still working</> : <>Merge <code>{role}</code>’s work?</>}
           onClose={() => !busy && setDialog(null)}
           actions={<>
-            <Key disabled={busy || foot.mergeOff} onClick={() => merge(mergeTip, true)}>{tests === "bad" && failing ? `Merge with ${plural(failing, "failing test")}` : "Merge anyway"}</Key>
+            <Key disabled={busy || foot.mergeOff} onClick={() => merge(mergeTip, true)}>{tests === "bad" && failing ? `Merge with ${plural(failing, "failing test")}` : tests === "ok" && !working ? `Merge into ${data.base}` : "Merge anyway"}</Key>
             <Key kind="primary" disabled={busy} onClick={() => setDialog(null)}>Not yet</Key>
           </>}>
           <p>{tests === "bad" && failing ? <>{failing} of {failing + (testCheck?.passed ?? 0)} tests fail{testCheck?.named && <>, including <code>{testCheck.named}</code></>}. </> : ""}Merging also stops <code>{role}</code> and cleans up its copy. You can undo this until {until}, from its row in Activity.</p>

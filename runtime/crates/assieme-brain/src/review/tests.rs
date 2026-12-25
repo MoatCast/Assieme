@@ -783,6 +783,19 @@ fn an_agent_resolves_a_conflict_without_running_git_merge() {
     }
 }
 
+/// A stopped agent starts again in its copy with the merge Assieme began there: the copy isn't clean, and that is the work.
+#[test]
+fn a_stopped_agent_starts_again_to_resolve_a_conflict() {
+    let _env = lock(&testkit::ENV);
+    let (w, _starter) = removal_world("resolve-stopped");
+    w.core.answer("terminal.list", json!({"terminals": []}));
+    commit(&w.dev, "README", "dev\n");
+    commit(&w.project, "README", "another way\n");
+    w.review.resolve(&w.team, "dev", false).unwrap();
+    assert_eq!(w.core.calls("terminal.run").len(), 1);
+    assert!(std::fs::read_to_string(w.dev.join("README")).unwrap().contains("<<<<<<<"), "the merge is still there");
+}
+
 #[test]
 fn a_conflict_is_not_started_over_work_in_progress() {
     let (busy, dirty) = (world_as("resolve-busy", Some("working")), world("resolve-dirty", true));
@@ -1005,6 +1018,20 @@ fn a_merge_never_touches_the_project_folder() {
     assert!((24 * 3600 - 60..=24 * 3600).contains(&left), "undo until a day from now: {left} s");
 }
 
+/// VS Code without its `code` command still opens a file at its line: the command inside the app is used.
+#[test]
+fn an_editor_is_found_in_its_app_when_its_command_is_not_on_the_path() {
+    let d = tempfile::tempdir().unwrap();
+    let none = |_: &str| None;
+    assert_eq!(editor(&[d.path().into()], &none), None);
+    let code = d.path().join(EDITORS[1].1);
+    std::fs::create_dir_all(code.parent().unwrap()).unwrap();
+    std::fs::write(&code, "").unwrap();
+    assert_eq!(editor(&["/none".into(), d.path().into()], &none), Some(("code", code)));
+    let zed = |e: &str| (e == "zed").then(|| PathBuf::from("/bin/zed"));
+    assert_eq!(editor(&[d.path().into()], &zed), Some(("zed", "/bin/zed".into())), "the person's own command first");
+}
+
 /// The views show the conflicts, another agent's overlap and the copy's unsaved changes.
 #[test]
 fn shows_the_three_views() {
@@ -1019,6 +1046,8 @@ fn shows_the_three_views() {
     assert!(c["diff"].as_str().unwrap().contains("<<<<<<<"), "{c}");
     let u = w.review.unsaved_view("views", "dev").unwrap();
     assert_eq!(u["files"], json!(["ça.txt", "loose"]), "a rename's old path is not a file");
+    assert!(u["diff"].as_str().unwrap().contains("+++ b/loose\n@@ -0,0 +1 @@\n+x"), "a new file's lines show: {u}");
+    assert!(sh(&w.dev, &["status", "--porcelain"]).contains("?? loose"), "the copy stays as it is");
     assert!(w.review.compare_view("views", "dev", "nobody").is_err());
     commit(&w.dev, "é.txt", "dev\n");
     commit(&w.project, "é.txt", "main\n");
@@ -2080,6 +2109,11 @@ fn undo_brings_back_discarded_work_with_its_unsaved_edits() {
     std::fs::write(w.dev.join("new"), "new\n").unwrap();
     std::fs::remove_file(w.dev.join("gone")).unwrap();
     let tip = w.tip();
+    let branch = sh(&w.dev, &["branch", "--show-current"]);
+    let reflog = w.project.join(".git/logs/refs/heads").join(&branch);
+    let lines = std::fs::read_to_string(&reflog).unwrap();
+    let made = Regex::new(r"> \d+ ").unwrap().replace(&lines, "> 1700000000 ").into_owned();
+    std::fs::write(&reflog, made).unwrap();
     let out = w.review.discarded(&w.team, "dev", &tip).unwrap();
     assert!(out["undo"].is_string(), "{out}");
     assert!(out["undo_until"].is_string(), "{out}");
@@ -2091,6 +2125,8 @@ fn undo_brings_back_discarded_work_with_its_unsaved_edits() {
     w.review.undo_discard(&row["restore"]).unwrap();
     assert!(w.branch_exists());
     assert_eq!(w.tip(), tip, "the branch is back where it was");
+    let born = crate::reviewer::turn::branch_born(&w.project.to_string_lossy(), &branch).unwrap();
+    assert_eq!(born.as_second(), 1_700_000_000, "the steps it did before still count as its own");
     let read = |f: &str| std::fs::read_to_string(w.dev.join(f)).ok();
     assert_eq!((read("a"), read("new"), read("gone")), (Some("edited\n".into()), Some("new\n".into()), None));
     let status = sh(&w.dev, &["status", "--porcelain", "--untracked-files=all"]);
@@ -2118,6 +2154,7 @@ fn the_run_on_main_tells_whether_the_claim_holds() {
     let run = |rc: i32, out: &str| vec![(PathBuf::new(), vec!["pytest".to_string()], Ok(Some((rc, out.to_string()))))];
     let named = vec!["test_retry_jitter".to_string()];
     assert_eq!(verdict(&named, &run(1, "FAILED tests/t.py::test_retry_jitter\n1 failed, 3 passed")), "matches");
+    assert_eq!(verdict(&named, &run(1, "✖ test_retry_jitter (0.4ms)\n1 failed")), "matches", "Node's own runner");
     assert_eq!(verdict(&named, &run(0, "tests/t.py::test_retry_jitter PASSED\n4 passed")), "mismatch");
     assert_eq!(verdict(&named, &run(0, "4 passed")), "mismatch", "a clean run means it passes on main");
     assert_eq!(verdict(&named, &run(2, "could not collect")), "cannot_tell");
@@ -3277,6 +3314,8 @@ fn undo_of_a_discard_puts_its_tasks_back() {
     crate::activity::register_merge(Arc::new(again));
     let undone = crate::activity::undo(&id, &w.review.rt, w.review.log.as_deref(), None);
     assert_eq!(undone, json!({"ok": true, "detail": ""}));
+    let rows = crate::activity::list_rows(None, "all", w.review.log.as_deref(), None)["rows"].clone();
+    assert_eq!(rows[0]["title"], "You undid the discard of dev's work", "{rows}");
     assert_eq!(states(), ["done", "done"]);
     unsafe { std::env::remove_var("XDG_STATE_HOME") };
 }

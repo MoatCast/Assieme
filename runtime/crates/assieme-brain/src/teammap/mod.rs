@@ -418,7 +418,7 @@ impl Brain {
         let (agents, groups) = self.found(now);
         match groups.into_iter().find(|g| g.0 == name) {
             None => (rows, agents, false),
-            Some((_, group)) => (found_rows(name, &group), agents, true),
+            Some((_, group)) => (found_rows(name, &group), group, true), // with the names they have in this team
         }
     }
 
@@ -551,6 +551,18 @@ impl Brain {
             b.remove("open_calls");
         }
         Ok(built)
+    }
+
+    /// The last of what an agent started outside Assieme did, from its log: its terminal is another app's. `address`: its
+    /// row's, "log:" and its name.
+    pub fn log_screen(&self, address: &str) -> Result<Value, BrainError> {
+        let (_, groups) = self.found(status::now_utc());
+        let mut all = groups.into_iter().flat_map(|(_, agents)| agents);
+        let Some(a) = all.find(|a| address.strip_prefix("log:") == Some(a.name.as_str())) else {
+            return Err(BrainError::new("This agent isn't running any more."));
+        };
+        let steps = crate::ladder::window::steps(&crate::adapters::rows(&a.path));
+        Ok(json!({"text": found::screen(&steps)}))
     }
 
     pub fn view(&self, team_name: &str) -> Result<Value, BrainError> {
@@ -983,7 +995,8 @@ impl Brain {
             _ => a.thread.clone(),
         };
         let mut role = json!({"name": role_name, "agent": kind, "job": "builder", "checkout": "branch", "parent": null,
-                              "brief": newteam::kind_brief("builder"), "kind": "builder", "level": "safe"});
+                              "brief": format!("{}\n\n{MOVED}\n", newteam::kind_brief("builder").trim_end()),
+                              "kind": "builder", "level": "safe"});
         if let Some(id) = &session {
             role["resume"] = json!(id);
             if kind == "claude" {
@@ -1620,6 +1633,32 @@ mod found_tests {
             .map(|a| a.name)
             .collect();
         assert_eq!(names, ["mine"]);
+    }
+
+    #[test]
+    fn two_agents_found_in_one_folder_each_get_their_own_name() {
+        let agent = |name: &str| {
+            let mut a = Agent::new(name, "claude", Path::new("/x.jsonl"));
+            a.cwd = Some("/p/app".into());
+            a
+        };
+        let groups = found_groups(&[agent("app"), agent("app"), agent("app-2")], &Map::new(), &BTreeSet::new());
+        let names: Vec<&str> = groups.iter().flat_map(|(_, a)| a).map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["app", "app-2", "app-2-2"]);
+    }
+
+    #[test]
+    fn the_last_screen_of_an_agent_found_shows_what_it_said_and_did() {
+        let rows = crate::ladder::fixtures::rows(&[
+            json!({"type": "user", "message": {"content": "Add a search"}}),
+            json!({"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "Reading it."},
+                {"type": "tool_use", "id": "c1", "name": "Read", "input": {"file_path": "search.py"}}]}}),
+            json!({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "c1", "content": "def search():"}]}}),
+        ]);
+        let text = found::screen(&crate::ladder::window::steps(&rows));
+        assert_eq!(text, "> Add a search\nReading it.\n• Read: search.py");
     }
 
     /// A running team's "Last at" is from this run only; a stopped team keeps its last row, however old.
@@ -2282,6 +2321,11 @@ enum NotSettled {
     Lost,
 }
 
+/// Added to the brief of an agent brought in: it has a conversation to go on with, and no task of its own.
+const MOVED: &str = "You were moved into Assieme in the middle of the conversation above. Go on with what you were \
+     doing there, now in this copy. When that work is done, or if it was done already, say so and wait for a message: \
+     having no task assigned here is not a problem to report.";
+
 /// Whether a bring-in may stop the old agents: only once `team`'s latest start with one of `roles` is found and done
 /// without a failed agent. `records` is asked up to `tries` times, `pause` apart.
 fn start_settled(
@@ -2299,7 +2343,10 @@ fn start_settled(
             None => return Err(NotSettled::Lost),
             Some(r) if r["done"] == true && newteam::start_failed(&r) => {
                 let bad = |x: &Value| ["failed", "exited"].contains(&text(x, "state"));
-                let ended = !r["error"].is_null() || objects(&r, "roles").iter().any(bad);
+                // no agent reported in time, so the start took the last line of one's screen for its error: that one runs
+                let screen = |x: &Value| x["state"] == "not-reporting" && x["detail"] == r["error"];
+                let error = !r["error"].is_null() && !objects(&r, "roles").iter().any(screen);
+                let ended = error || objects(&r, "roles").iter().any(bad);
                 return Err(if ended { NotSettled::Failed } else { NotSettled::Quiet });
             }
             Some(r) if objects(&r, "roles").iter().any(asks) => return Err(NotSettled::Asks),
@@ -2345,6 +2392,8 @@ mod bring_in_tests {
         let mut quiet = rec(true, false);
         quiet["roles"][0]["state"] = json!("not-reporting");
         assert_eq!(settled(vec![quiet.clone()]), Err(NotSettled::Quiet), "it runs, and may report later");
+        (quiet["roles"][0]["detail"], quiet["error"]) = (json!("Which one?"), json!("Which one?"));
+        assert_eq!(settled(vec![quiet.clone()]), Err(NotSettled::Quiet), "it waits at a question of its own");
         quiet["error"] = json!("no folder");
         assert_eq!(settled(vec![quiet]), Err(NotSettled::Failed));
         assert_eq!(settled(vec![rec(false, false)]), Err(NotSettled::Slow));

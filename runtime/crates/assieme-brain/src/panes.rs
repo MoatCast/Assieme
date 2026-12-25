@@ -520,15 +520,19 @@ pub fn view(
         // Claude Code's question about resuming, in an agent back in its conversation: its log can still say working.
         let unsaid = match kind.as_str() {
             "codex" => !matches!(state, EXITED | ASKING | WORKING),
+            // a new one has no conversation yet: it can ask about the project's own servers before it reports at all
             "claude" => {
-                r["labels"][team::SESSION].is_string()
+                (r["labels"][team::SESSION].is_string() || !r["status"]["state"].is_string())
                     && !matches!(state, EXITED | ASKING)
                     && r["status"]["state"] != "working"
             }
             _ => false,
         };
         let early = unsaid.then(|| read(address)); // read once per pane
-        let asks = if kind == "codex" { prompts::hook_review } else { prompts::resume_question };
+        let asks = |s: &str| match kind.as_str() {
+            "codex" => prompts::hook_review(s),
+            _ => prompts::resume_question(s) || prompts::server_question(s),
+        };
         if early.as_deref().is_some_and(asks) {
             state = ASKING;
         }
@@ -587,12 +591,18 @@ pub fn view(
             let screen = early.unwrap_or_else(|| read(address));
             // Claude Code's folder-trust prompt: its own keys (it may not number its choices), never "Allow once"
             let trust = current_trust_keys(&screen);
-            // never answered from Assieme: the person reviews hooks in the agent's own terminal
-            let review = prompts::hook_review(&screen);
+            // never answered from Assieme: the person reviews hooks and a project's servers in the agent's own terminal
+            let servers = prompts::server_question(&screen);
+            let review = prompts::hook_review(&screen) || servers;
             let mut menu = if report.is_some() || trust.is_some() || review { vec![] } else { prompts::menu(&screen) };
             let mut q = note.map(String::from);
             if trust.is_some() {
                 q = Some(TRUST_QUESTION.into());
+            } else if servers {
+                q = Some(format!(
+                    "{} asks whether to use this project's MCP servers. Open its terminal to choose.",
+                    launch::name_of(&kind)
+                ));
             } else if review {
                 q = Some(format!(
                     "{} has new hooks to review before they run. Open its terminal to choose.",
@@ -644,7 +654,7 @@ pub fn view(
             } else if menu.is_empty() {
                 // the log has all of it; the screen may not: the card with the question makes the terminal shorter
                 let logged = a.filter(|a| a.ask_kind == status::IN_REPLY).and_then(|a| a.asked.as_deref());
-                let logged = logged.map(|q| q.chars().take(300).collect());
+                let logged = logged.map(prompts::short);
                 q = q.or(logged).or_else(|| prompts::question(&screen));
                 // a suggested answer is typed, and a terminal with a menu up takes no text: its own choices only
                 let typed = q.as_deref().filter(|_| r["status"]["state"] != "blocked");
@@ -682,6 +692,8 @@ pub fn view(
                 "It reported that it needs your decision.".to_string()
             } else if trust.is_some() {
                 format!("{} asks before it works in a folder it hasn't seen.", launch::name_of(&kind))
+            } else if servers {
+                "A project's MCP servers can run programs on this Mac. It starts once you choose.".into()
             } else if review {
                 "Hooks run only after you review them in its terminal.".into()
             } else if let Some(cmd) =
@@ -1848,6 +1860,26 @@ mod trust_tests {
         assert_eq!(p["since_s"], 600, "it has waited since it started: {v}");
         assert!(p["fix"]["text"].as_str().unwrap().starts_with("Codex has new hooks to review"), "{v}");
         assert_eq!(p["fix"]["buttons"], json!([]), "{v}");
+    }
+
+    /// Claude Code asks about a project's own MCP servers before its hooks report, so it has no state yet.
+    #[test]
+    fn a_question_about_a_project_s_servers_needs_the_person_and_offers_no_answer() {
+        let now = status::now_utc();
+        let several = " 2 new MCP servers found in this project\n\n Select any you wish to enable.\n\n ❯ [✔] docs\n   [✔] tickets\n";
+        let one = |screen: &str| {
+            let row = json!({"address": "t1", "state": "live", "created_ms": ago(now, 60).as_millisecond(), "status": {},
+                "labels": {team::TEAM: "shop", team::ROLE: "lead", team::KIND: "claude"}, "argv": ["claude"]});
+            view("shop", &[row], &[], now, &|_: &str| screen.to_string(), &Answers::new(), false)["panes"][0].clone()
+        };
+        for screen in [crate::prompts::SERVERS, several] {
+            let p = one(screen);
+            assert_eq!((&p["state"], &p["since_s"]), (&json!("asking"), &json!(60)), "{p}");
+            let says = "Claude Code asks whether to use this project's MCP servers. Open its terminal to choose.";
+            assert_eq!((&p["fix"]["text"], &p["fix"]["buttons"]), (&json!(says), &json!([])), "{p}");
+        }
+        let chosen = format!("{}\n⏺ Carrying on.\n────\n❯ ", crate::prompts::SERVERS);
+        assert_ne!(one(&chosen)["state"], "asking", "one answered earlier is over");
     }
 
     /// Claude Code asks how to resume a large conversation before, or after, its hooks report.

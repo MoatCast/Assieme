@@ -25,6 +25,12 @@
   ]
  },
  {
+  "method": "agent.log_screen",
+  "keys": [
+   "address"
+  ]
+ },
+ {
   "method": "agent.remove",
   "keys": [
    "role",

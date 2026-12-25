@@ -38,7 +38,20 @@ const TESTS_TIMEOUT: Duration = Duration::from_secs(900);
 const PUSH_TIMEOUT: Duration = Duration::from_secs(120);
 const REVIEW_GIT_TIMEOUT: Duration = Duration::from_secs(120);
 const DEPENDENCIES: [&str; 3] = ["node_modules", ".venv", "venv"];
-const EDITORS: [&str; 4] = ["cursor", "code", "zed", "subl"];
+/// Each editor's command, and where its app keeps that command when the person never put it on the PATH.
+const EDITORS: [(&str, &str); 4] = [
+    ("cursor", "Cursor.app/Contents/Resources/app/bin/cursor"),
+    ("code", "Visual Studio Code.app/Contents/Resources/app/bin/code"),
+    ("zed", "Zed.app/Contents/MacOS/cli"),
+    ("subl", "Sublime Text.app/Contents/SharedSupport/bin/subl"),
+];
+
+/// The first editor whose command is on the PATH, else the first whose app is in one of `apps`.
+fn editor(apps: &[PathBuf], on_path: &dyn Fn(&str) -> Option<PathBuf>) -> Option<(&'static str, PathBuf)> {
+    let named = || EDITORS.iter().find_map(|(e, _)| Some((*e, on_path(e)?)));
+    let in_app = |(e, at): &(&'static str, &str)| Some((*e, apps.iter().map(|d| d.join(at)).find(|p| p.is_file())?));
+    named().or_else(|| EDITORS.iter().find_map(in_app))
+}
 const LOCAL_CHANGES: &str =
     "Your main checkout has uncommitted changes in the same files. Commit or set them aside, then merge again.";
 
@@ -432,7 +445,9 @@ impl Review {
         let Some(r) = rows.iter().filter(mine).max_by_key(|r| r["created_ms"].as_i64().unwrap_or(0)) else {
             return Ok(json!({"live": false, "working": false, "address": null}));
         };
-        Ok(json!({"live": true, "working": r["status"]["state"] == "working", "address": r["address"]}))
+        Ok(
+            json!({"live": true, "working": r["status"]["state"] == "working", "address": r["address"], "parent": r["parent"]}),
+        )
     }
 
     fn ignored(project: &str) -> BTreeSet<String> {
@@ -521,7 +536,7 @@ impl Review {
         Ok(
             json!({"team": team, "role": role, "project": util::file_name(&project), "base": own, "branch": branch, "tip": tip,
                   "ahead": self.ahead(&project, &base, &from, &branch), "files": files, "diff": if too_big { "" } else { &diff },
-                  "too_big": too_big, "checks": checks, "conflicts": conflicting, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "saved": plan.saved,
+                  "too_big": too_big, "checks": checks, "conflicts": conflicting, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "ignored": plan.ignored, "saved": plan.saved,
                   "unsaved": Self::unsaved(&path, &branch, agent.as_ref()), "container": worktree::is_clone(&path),
                   "claim_check": self.claim_check(team, role), "reading": reading,
                   "agent": agent.unwrap_or_else(|| json!({"live": false, "working": false, "address": null}))}),
@@ -566,7 +581,9 @@ impl Review {
                 detail: detail.unwrap_or_default(),
             };
             let folder = newteam::team_folder(&self.teams, team).map_err(|e| stopped(e.message, None))?;
-            let tm = crate::preset::load(&folder, true).map_err(|e| stopped(e.0, None))?;
+            let mut tm = crate::preset::load(&folder, true).map_err(|e| stopped(e.0, None))?;
+            // its own edits, or the merge Assieme has just started for it, are what it goes on with
+            tm.roles.iter_mut().filter(|r| r.name == role).for_each(|r| r.keep_changes = true);
             let rows = self.rows(Some(team)).map_err(|e| stopped(e.message, None))?;
             let before = agenttools::addresses(rows.iter().filter(|r| r["labels"][ROLE] == role));
             let started = team::start(&tm, Some(text), &self.rt, &|_| true, Some(role))
@@ -834,8 +851,8 @@ impl Review {
             Some(l) => format!("{full}:{l}"),
             None => full.clone(),
         };
-        let editor = EDITORS.iter().find_map(|e| setup::agent_path(e).map(|p| (*e, p)));
-        let (program, args) = match editor {
+        let apps = ["/Applications".into(), PathBuf::from(crate::rules::home()).join("Applications")];
+        let (program, args) = match editor(&apps, &setup::agent_path) {
             None => (PathBuf::from("open"), vec!["-t".to_string(), full]),
             Some(("cursor" | "code", p)) => (p, vec!["--goto".into(), where_]),
             Some((_, p)) => (p, vec![where_]),

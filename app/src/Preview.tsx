@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { openLink, previewList, previewStart, previewStop, type Preview } from "./bridge";
-import { Key, Sheet, StatusMark, TextAction, TextField } from "./ui";
+import { Key, Sheet, StatusMark, TextAction, TextField, withCode } from "./ui";
 import "./Preview.css";
 import { andList, clock, errorText } from "./format";
 
@@ -282,7 +282,7 @@ export function PreviewGroup({ team, role, pv }: { team: string; role: string; p
       {p?.state === "failed" && (
         <>
           <div className="preview-state bad"><StatusMark state="failed" /><span>The preview didn’t start</span></div>
-          <div className="preview-sub">{p.reason}</div>
+          <div className="preview-sub">{withCode(p.reason ?? "")}</div>
           {p.output && <pre className="preview-out">{p.output}</pre>}
           <div className="preview-buttons">
             <Key size="sm" disabled={pv.busy} onClick={() => pv.start(team, role, null, p.fix === "install")}>

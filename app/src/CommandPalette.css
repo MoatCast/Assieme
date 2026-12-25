@@ -18,8 +18,8 @@
 .palette-row { display: flex; align-items: center; gap: var(--spacing-2_5); flex-shrink: 0; height: 30px; padding: 0 var(--spacing-2_5);
   border-radius: var(--radius-row); cursor: default; }
 .palette-row.on { background: var(--color-raised); }
-.palette-name { flex-grow: 1; color: var(--color-text); font-family: var(--font-code); font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); }
-.palette-line { color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
+.palette-name { flex: 1 0 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font-family: var(--font-code); font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); }
+.palette-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .palette-line.assieme { color: var(--color-assieme); }
 .palette-action { flex-grow: 1; color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 .palette-hint { color: var(--color-text-mute); font-family: var(--font-code); font-size: var(--text-xs); line-height: var(--leading-xs); }

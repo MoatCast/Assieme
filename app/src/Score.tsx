@@ -60,7 +60,7 @@ export function Face({ team, role, state }: { team: string; role: string; state:
 }
 
 export function StateWords({ mark, words, faint }: { mark: MarkState; words: string; faint?: boolean }) {
-  return <span className={`view-state${mark ? ` ${mark}` : ""}${faint ? " faint" : ""}`}><span className="slot">{mark && <StatusMark state={mark} />}</span><span className="words">{words}</span></span>;
+  return <span className={`view-state${mark ? ` ${mark}` : ""}${faint ? " faint" : ""}`}><span className="slot">{mark && <StatusMark state={mark} />}</span><span className="words" title={words}>{words}</span></span>;
 }
 
 /** The frame both views stand in: as high as its content; the page scrolls. */

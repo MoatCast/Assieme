@@ -235,6 +235,25 @@ test("after a team stops the window moves to one that keeps running, and offers 
   expect(screen.queryByTestId("notice")).toBeNull();
 });
 
+test("a team that can't come back says why, with the way back Assieme has", async () => {
+  b.recentTeams.mockResolvedValue({ teams: [{ name: "beta", tasks_done: 1, bring_back: true }] });
+  b.teamBringBack.mockReset().mockResolvedValue({ team: "beta", stays: { role: "b", problem: { text: "b's copy is on the branch side. Switch it back to own, then try again.", fresh: false, why: "branch", switch: { now: "side", own: "own", commits: 0 } } } });
+  b.teamSwitchBack.mockResolvedValue({ team: "beta" });
+  render(<Shell />);
+  await flush();
+  pressFile("onStopTeam");
+  fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Bring back" }));
+  await flush();
+  expect(screen.getByTestId("notice").textContent).toBe("b can’t come back: its copy is on the branch side.");
+  expect(screen.getByRole("button", { name: "notice ends after 0" })).toBeInTheDocument(); // it stays
+  fireEvent.click(screen.getByRole("button", { name: "Switch it back" }));
+  await flush();
+  expect(b.teamSwitchBack).toHaveBeenCalledExactlyOnceWith("beta", "b");
+  expect(screen.queryByTestId("notice")).toBeNull();
+});
+
 test("the offer shows with and without a running team, and a team brought back is shown once it starts", async () => {
   const cut = { cause: "quit" as const, live: 0, agents: [] };
   snap.current = SNAP([], { cut_off: [{ team: "delta", ...cut }] });

@@ -55,7 +55,7 @@
 .task-preview { display: flex; flex: 1 1 0; min-width: 0; flex-direction: column; align-items: flex-start; }
 .task .card-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-1) var(--spacing-3); }
 .task > .ui-key { align-self: flex-start; }
-.task:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.task:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; } /* outside, the column cuts it */
 .task { -webkit-user-select: none; user-select: none; } /* a press on a card starts a drag, never a text selection */
 .task.dragging { opacity: 0.4; }
 /* The card under the pointer (Paper "Lifted card"). */
@@ -72,6 +72,7 @@
 .board-chosen { position: absolute; left: var(--spacing-6); bottom: var(--spacing-4); z-index: 5; display: flex; align-items: center; gap: var(--spacing-3);
   padding: var(--spacing-2) var(--spacing-2) var(--spacing-2) var(--spacing-4); border-radius: var(--radius-card); background: var(--color-raised);
   box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 14px 36px; font-size: var(--text-sm); line-height: var(--leading-body); }
+body:has(.board-chosen) .notice { bottom: calc(var(--spacing-6) + 60px); } /* over the bar, not on it */
 .board-chosen strong { font-weight: 600; }
 .board-chosen-rule { width: 1px; height: 20px; background: var(--color-border-strong); }
 

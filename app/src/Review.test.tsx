@@ -760,7 +760,16 @@ test("uncommitted edits the review read keep Merge on and say what it asks", asy
 });
 
 const DIRTY = [...OK, { id: "uncommitted", state: "bad", text: "builder-1 has uncommitted edits in its copy", detail: "" }] as ReviewData["checks"];
-const ASK = "Commit the uncommitted edits in your copy, so your work can be merged. Make no other changes.";
+const ASK = "Commit the uncommitted edits in your copy, new files too, so your work can be merged. Make no other changes.";
+
+test("the footer says that Merge can't take a file git ignores, and that a stopped agent isn't stopped again", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], uncommitted: [".env"], ignored: [".env"] }));
+  await open();
+  expect(footLine()).toBe("This merge changes .env in your project folder, which git ignores. Move it first: Merge can’t take it.");
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], agent: { live: false, working: false, address: null } }));
+  await later();
+  expect(footLine()).toMatch(/^Merging adds builder-1’s 2 files to main\. You can undo it/);
+});
 
 test("the agent's uncommitted edits: Merge waits, and one key asks the agent to commit them", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ checks: DIRTY, unsaved: "ask" }));

@@ -32,6 +32,13 @@ static RETOLD: LazyLock<Regex> = LazyLock::new(|| {
 /// The team rule's own choice of words copied as a label, "done, blocked, or needs a decision: blocked": not a decision.
 static REPORT_LABEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\bdone, blocked,? or needs a decision\b[*_]*\s*([:–—-]\s*)?").unwrap());
+/// A paragraph that only labels the reply, "**Status:** needs a decision.": what to decide is in the one above.
+static ONLY_LABEL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^[*_]*(status|state|result)?[*_]*\s*:?[*_]*\s*(done|blocked)?[,;:.]?\s*(this |it )?needs? (a|your) decision[*_.]*$").unwrap()
+});
+/// Markdown's bold, and a mark that opens a list item or a heading: a card shows its text as plain words.
+static BOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\*\*(\S(?:.*?\S)?)\*\*").unwrap());
+static OPENS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([-*•]|#+)\s+").unwrap());
 static BOX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([❯›]|─{3,})").unwrap());
 
 fn strip(s: &str) -> &str {
@@ -81,6 +88,23 @@ pub fn hook_review(screen: &str) -> bool {
 pub fn resume_question(screen: &str) -> bool {
     tail(screen).iter().rev().take(8).any(|l| strip(l).ends_with("Resume full session as-is"))
 }
+
+/// Claude Code asks, before it starts, whether to use the MCP servers a project's `.mcp.json` names: the person's
+/// choice, as such a server runs programs. Its options carry no numbers. Seen live in 2.1.358 for one server; for
+/// several the words are from its source.
+pub fn server_question(screen: &str) -> bool {
+    let asks = |l: &&str| {
+        let l = strip(l);
+        l.starts_with("New MCP server found in this project:") || l.ends_with("new MCP servers found in this project")
+    };
+    !input_box_below(screen) && tail(screen).iter().any(asks)
+}
+
+/// The question of [`server_question`], as Claude Code 2.1.358 shows it.
+#[cfg(test)]
+pub(crate) const SERVERS: &str = " New MCP server found in this project: sample\n\n MCP servers may execute code or access \
+     system resources.\n\n ❯ Use this MCP server\n   Use this and all future MCP servers in this project\n   Continue \
+     without using this MCP server\n\n Enter to confirm · Esc to cancel";
 
 /// The last 40 lines that matter: runs of blank lines squeezed to one (a tall screen is mostly blank).
 fn tail(screen: &str) -> Vec<&str> {
@@ -198,7 +222,11 @@ fn input_box_below(screen: &str) -> bool {
 /// A menu, a folder-trust prompt, the hook review or the question about resuming a large conversation is showing.
 pub fn prompt_on_screen(screen: &str) -> bool {
     !input_box_below(screen)
-        && (!menu(screen).is_empty() || trust_keys(screen).is_some() || hook_review(screen) || resume_question(screen))
+        && (!menu(screen).is_empty()
+            || trust_keys(screen).is_some()
+            || hook_review(screen)
+            || resume_question(screen)
+            || server_question(screen))
 }
 
 /// A permission prompt's whole text above its menu, from its first line, or None when that line isn't on the screen,
@@ -342,7 +370,25 @@ pub fn question(screen: &str) -> Option<String> {
         }
         body.push(strip(l).to_string());
     }
-    asked_in(&body.join("\n")).map(|q| q.chars().take(300).collect())
+    asked_in(&body.join("\n")).map(|q| short(&q))
+}
+
+/// What a card shows of [`asked_in`]: without markdown's marks and, when it is long, from the sentence that asks.
+pub fn short(q: &str) -> String {
+    const MAX: usize = 300;
+    let q = BOLD.replace_all(OPENS.replace(q, "").as_ref(), "$1").into_owned();
+    let fits = |s: &str| s.chars().count() <= MAX;
+    if fits(&q) {
+        return q;
+    }
+    if let Some(asks) = question_in(&q).filter(|a| fits(a)) {
+        return asks;
+    }
+    let decides = DECIDE.find(&q).map_or(0, |m| m.start());
+    let ends = q[..decides].rmatch_indices(['.', '!', '?', ':']).map(|(at, _)| at + 1);
+    let from = ends.into_iter().find(|&at| q[at..].starts_with(' ')).unwrap_or(0);
+    let asks = q[from..].trim_start();
+    asks.chars().take(MAX).collect()
 }
 
 /// The question a reply ends its turn on: its last paragraph when that ends in "?", else the last paragraph that is
@@ -371,7 +417,9 @@ pub fn asked_in(text: &str) -> Option<String> {
             })?;
             // the question it asked beats a line that only leaves the decision (bug 47): that paragraph's, else the one above
             let asked = [Some(i), i.checked_sub(1)].into_iter().flatten().find_map(|k| question_in(paragraphs[k]));
-            Some(asked.unwrap_or_else(|| bare(&said(paragraphs[i]))))
+            let own = bare(&said(paragraphs[i]));
+            let above = || Some(bare(&said(paragraphs[i.checked_sub(1)?])));
+            Some(asked.or_else(|| above().filter(|a| ONLY_LABEL.is_match(&own) && !a.is_empty())).unwrap_or(own))
         })
 }
 
@@ -651,6 +699,25 @@ mod tests {
         ] {
             assert_eq!(asked_in(&format!("{above}\n\n{decide}")).as_deref(), Some(decide), "{above}");
         }
+    }
+
+    #[test]
+    fn a_card_shows_the_sentence_that_asks_without_marks() {
+        assert_eq!(short("- **Conflict:** keep `main` or **mine**?"), "Conflict: keep `main` or mine?");
+        assert_eq!(short("run f(**a, **b)?"), "run f(**a, **b)?");
+        let long = "The two files say different words. ".repeat(12);
+        assert_eq!(short(&format!("{long}Should I keep yours?")), "Should I keep yours?");
+        let asks = "If you want the word “total”, that is your call.";
+        assert_eq!(short(&format!("{long}{asks}")), asks);
+    }
+
+    #[test]
+    fn a_last_line_that_only_says_a_decision_is_needed_gives_what_to_decide() {
+        let asks = "Tell me if you want me to make the change and brief c2 and c3.";
+        for label in ["Status: needs a decision.", "**Status:** needs a decision", "Needs your decision."] {
+            assert_eq!(asked_in(&format!("The tests pass.\n\n{asks}\n\n{label}")).as_deref(), Some(asks), "{label}");
+        }
+        assert_eq!(asked_in("Needs a decision.").as_deref(), Some("Needs a decision."));
     }
 
     #[test]

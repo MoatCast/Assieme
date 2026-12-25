@@ -17,7 +17,7 @@ function will({ was, then, unsaved }: CutOffAgent) {
 }
 
 /** Why this agent can't return, or that it can, always naming it. */
-export function reason({ role, problem }: CutOffAgent) {
+export function reason({ role, problem }: Pick<CutOffAgent, "role" | "problem">) {
   const why = problem?.text ?? `${role} stopped, and can go back to its conversation.`;
   return why.startsWith(role) ? why : `${role}: ${why}`;
 }
@@ -45,7 +45,8 @@ function Offer({ cut, full, several, onStarted }: { cut: CutOffTeam; full: boole
     setError("");
     setSaid(doing);
     try {
-      await call();
+      const got = await call();
+      if ((got as { stays?: unknown } | null)?.stays) return setSaid(""); // no agent returns: the rows say why
       setSaid(done);
       if (starts) onStarted(team);
     } catch (e) {

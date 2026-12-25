@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { activityUndo, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, recentTeams, teamBringBack, teamLeaveStopped, teamStartAgain, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type Clash, type CutOffTeam, type MergeResult, type FolderEntry, type RecentTeam, type ReviewWaiting, type Snapshot, type TaskDraft, type TeamDraft, type TeamListing, type UndoEdits } from "./bridge";
+import { activityUndo, agentStartFresh, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, recentTeams, teamBringBack, teamLeaveStopped, teamStartAgain, teamSwitchBack, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type Clash, type CutOffTeam, type MergeResult, type FolderEntry, type RecentTeam, type ReviewWaiting, type Snapshot, type Stays, type TaskDraft, type TeamDraft, type TeamListing, type UndoEdits } from "./bridge";
 import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, trimName, type Ref, type Row, type TeamRow } from "./folders";
 import { useMenuReorder } from "./useMenuReorder";
 import { installedOf } from "./kinds";
@@ -9,6 +9,7 @@ import { leaveDetails } from "./AgentDetail";
 import ConnectMachine from "./ConnectMachine";
 import { Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote, Notice, StatusMark, TextAction, withCode } from "./ui";
 import { UpdateNotice, UpdatedNotice } from "./UpdateNotice";
+import { reason } from "./CutOff";
 import { onLateRefusal, UndoClashSheet, undoneText } from "./useMerge";
 import { useUpdateState } from "./updates";
 import mark16 from "./assets/topbar-16-ivory.png";
@@ -317,9 +318,15 @@ export default function Shell() {
     if (!runs) ended.current = left.team;
     else if (ended.current === left.team) setLeft(null);
   }, [left, snap]);
+  // No agent of a team can come back: why, kept until it is closed, with the way back when Assieme has one.
+  const [stays, setStays] = useState<(Stays & { team: string }) | null>(null);
+  const bringTeamBack = (t: string) => teamBringBack(t).then((r) => {
+    setStays(r?.stays ? { ...r.stays, team: t } : null);
+    if (!r?.stays) startedTeam(t);
+  });
   const returnLeft = (l: NonNullable<typeof left>, fresh: boolean) => {
     setLeft(null);
-    act(() => (fresh ? teamStartAgain(l.team) : teamBringBack(l.team)).catch((e) => { setLeft(l); throw e; }), () => startedTeam(l.team)); // refused: it is still the only way back
+    act(() => (fresh ? teamStartAgain(l.team).then(() => startedTeam(l.team)) : bringTeamBack(l.team)).catch((e) => { setLeft(l); throw e; })); // refused: it is still the only way back
   };
 
   const brief = () => { setBriefing(true); void tickStep("rules"); };
@@ -447,7 +454,7 @@ export default function Shell() {
         {names.includes(t) ? <MenuItem mono checked={t === team} onSelect={() => setPicked(t)} hint={hint}>{t}</MenuItem>
           : <div className="menu-cut-off" role="presentation"><code>{t}</code><span>{hint}</span></div>}
         <MenuItem indent detail={n === 1 ? "1 agent goes back to its conversation and edits." : `${n} agents go back to their conversations and edits.`}
-          onSelect={() => act(() => teamBringBack(t), () => startedTeam(t))}>Bring the team back</MenuItem>
+          onSelect={() => act(() => bringTeamBack(t))}>Bring the team back</MenuItem>
         <MenuItem indent onSelect={() => act(() => teamLeaveStopped(t))}>Leave it stopped</MenuItem>
       </div>
     );
@@ -555,6 +562,17 @@ export default function Shell() {
         <Notice key={left.team} ms={0} onDone={() => setLeft(null)}
           action={<TextAction size="sm" onClick={() => returnLeft(left, left.run?.bring_back === false)}>{left.run?.bring_back === false ? "Start fresh" : "Bring back"}</TextAction>}>
           <code>{left.team}</code> stopped{left.run?.tasks_done ? ` with ${plural(left.run.tasks_done, "task")} done` : ""}.
+        </Notice>
+      )}
+      {stays && (
+        <Notice key={`${stays.team}/${stays.role}`} ms={0} state="failed" onDone={() => setStays(null)}
+          action={stays.problem.switch || stays.problem.fresh ? <TextAction size="sm" onClick={() => {
+            setStays(null);
+            act(() => (stays.problem.switch ? teamSwitchBack : agentStartFresh)(stays.team, stays.role), () => startedTeam(stays.team));
+          }}>{stays.problem.switch ? "Switch it back" : "Start it fresh"}</TextAction> : undefined}>
+          {withCode(stays.problem.switch
+            ? `\`${stays.role}\` can’t come back: its copy is on ${stays.problem.switch.now ? `the branch \`${stays.problem.switch.now}\`` : "no branch"}.`
+            : reason(stays))}
         </Notice>
       )}
       {notifyOff && (
