@@ -413,6 +413,8 @@ export type Pane = {
   since_s: number | null;
   detail: string;
   live: boolean;
+  /** It runs the older Cursor CLI, which records no tokens. */
+  uncounted?: boolean;
   /** The Board card that waits for the person: its title. */
   holds?: string;
   /** A reviewer: the agent whose changes it is reading. */

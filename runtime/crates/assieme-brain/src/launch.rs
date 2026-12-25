@@ -74,15 +74,24 @@ pub fn check_model_effort(agent: &str, model: Option<&str>, effort: Option<&str>
 pub mod d2 {
     pub use crate::container::{problem as container_problem, run_argv as container_run_argv};
     pub use crate::permissions::{
-        antigravity, check_owns, check_rule, check_rules, claude, claude_read_only, codex_args, cursor, levels,
-        opencode, read_only, table, write_codex_rules, write_gemini_policy,
+        antigravity, check_owns, check_rule, check_rules, claude, claude_read_only, codex_args, cursor, grok,
+        grok_read_only, levels, opencode, read_only, table, write_codex_rules, write_gemini_policy,
     };
     pub use crate::tools::{extension_servers, off as tools_off, skill_paths};
 }
 
-/// The kinds whose agents pick up their last conversation when started again (`--continue`, `resume --last`).
-pub fn resumes(agent: &str) -> bool {
-    matches!(agent, "claude" | "codex")
+/// The kinds whose agents pick up their last conversation when started again (`--continue`, `resume --last`). Of the
+/// `cursor` kind only Grok Build does, and a container has the Cursor CLI.
+pub fn resumes(agent: &str, container: bool) -> bool {
+    matches!(agent, "claude" | "codex") || agent == "cursor" && !container && crate::setup::has_grok()
+}
+
+/// The kind whose program has this file name.
+pub fn kind_of(program: &str) -> Option<&'static str> {
+    if program == "grok" {
+        return Some("cursor");
+    }
+    CLIS.iter().find(|(_, v)| *v == program).map(|(k, _)| *k)
 }
 
 /// Programs that must be on this Mac: a container brings its own agent.
@@ -583,7 +592,9 @@ fn opencode(role: &Role, cwd: &str, exe: Option<&str>) -> Built {
 }
 
 const CURSOR_CLI: &str = ".cursor/cli.json";
-const MERGED: [&str; 4] = [".gemini/settings.json", ".cursor/hooks.json", ".cursor/mcp.json", ".agents/hooks.json"];
+const CURSOR_HOOKS: &str = ".cursor/hooks.json";
+const GROK_HOOKS: &str = ".grok/hooks/assieme.json";
+const MERGED: [&str; 5] = [".gemini/settings.json", CURSOR_HOOKS, ".cursor/mcp.json", ".agents/hooks.json", GROK_HOOKS];
 
 fn empty(v: &Value) -> bool {
     match v {
@@ -599,7 +610,13 @@ fn empty(v: &Value) -> bool {
 /// and its Cursor rules. The project's own entries stay; a file left with nothing in it was Assieme's alone and
 /// goes.
 pub fn unmerge(cwd: &str) {
-    for rel in MERGED.iter().copied().chain([CURSOR_CLI]) {
+    take_out(cwd, &MERGED);
+    take_out(cwd, &[CURSOR_CLI]);
+    let _ = std::fs::remove_file(Path::new(cwd).join(CURSOR_OURS));
+}
+
+fn take_out(cwd: &str, files: &[&str]) {
+    for rel in files.iter().copied() {
         let path = Path::new(cwd).join(rel);
         let Ok(Some(mut data)) = read_json_object(&path) else { continue };
         data.remove("assieme");
@@ -651,7 +668,6 @@ pub fn unmerge(cwd: &str) {
         }
         write_pretty(&path, &data);
     }
-    let _ = std::fs::remove_file(Path::new(cwd).join(CURSOR_OURS));
 }
 
 /// Our rules into the project's `.cursor/cli.json`, beside its own: last time's are taken out first (kept in a side
@@ -702,22 +718,15 @@ fn cursor_permissions(cwd: &str, ours: &Value) {
     }
 }
 
-fn cursor(role: &Role, cwd: &str, exe: Option<&str>, trusted: bool) -> Built {
-    // Cursor reads hooks and MCP servers only from files, so they go in the agent's own folder.
-    let hook = |s: &str| json!([{"command": hook_command(s, exe)}]);
-    let obj = |v: Value| v.as_object().cloned().unwrap_or_default();
-    merge(
-        cwd,
-        ".cursor/hooks.json",
-        &obj(json!({"version": 1, "hooks": {
-        "sessionStart": hook("idle"), "beforeSubmitPrompt": hook("working"), "stop": hook("idle")}})),
-    );
+/// The team tools beside the project's own servers in `.cursor/mcp.json`, which the Cursor CLI and Grok Build both read,
+/// without the servers turned off for this agent. Returns the file's data as it was with Assieme's entry.
+fn cursor_servers(role: &Role, cwd: &str, exe: Option<&str>, passed: &[&str]) -> Option<Map<String, Value>> {
     // Cursor hands MCP servers none of the terminal's variables: these say which agent this is (as Codex's env_vars).
-    let passed: Map<String, Value> =
-        PASSED_VARS.iter().map(|n| (n.to_string(), json!(format!("${{env:{n}}}")))).collect();
+    let env: Map<String, Value> = passed.iter().map(|n| (n.to_string(), json!(format!("${{env:{n}}}")))).collect();
     let mut server = mcp(exe);
-    server["env"] = Value::Object(passed);
-    let mcp_data = merge(cwd, ".cursor/mcp.json", &obj(json!({"mcpServers": {"assieme": server}})));
+    server["env"] = Value::Object(env);
+    let ours = json!({"mcpServers": {"assieme": server}});
+    let mcp_data = merge(cwd, ".cursor/mcp.json", ours.as_object().expect("an object"));
     if let Some(mut data) = mcp_data.clone().filter(|_| own(role)) {
         // its own copy only: shared-folder servers are locked
         let off = off_of(&limits(role, Some(cwd)), "server");
@@ -740,6 +749,58 @@ fn cursor(role: &Role, cwd: &str, exe: Option<&str>, trusted: bool) -> Built {
             }
         }
     }
+    mcp_data
+}
+
+/// Grok Build 2, measured with 2.0.25. It tells the terminal itself whether it works, asks or is idle, so its hooks only
+/// tell the brain. `default` asks the person about whatever its level leaves open; it starts in auto-review otherwise.
+fn grok(role: &Role, cwd: &str, trusted: bool) -> Built {
+    let events = ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Notification"];
+    let hooks: Map<String, Value> = events.iter().map(|e| (e.to_string(), hook_entry("event", None))).collect();
+    merge(cwd, GROK_HOOKS, json!({ "hooks": hooks }).as_object().expect("an object"));
+    // what the Cursor CLI left in this folder: Grok Build reports its hooks as errors and obeys its deny rules
+    if read_json_object(&Path::new(cwd).join(CURSOR_HOOKS)).ok().flatten().is_some_and(|d| is_ours(&Value::Object(d))) {
+        take_out(cwd, &[CURSOR_HOOKS]);
+    }
+    cursor_permissions(cwd, &json!({}));
+    // an unset variable would arrive as the text "${env:NAME}"; the terminal has this process's ASM_SESSION and state
+    let set = |n: &&str| *n == "ASM_TERMINAL_ID" || std::env::var_os(n).is_some_and(|v| !v.is_empty());
+    let passed: Vec<&str> = PASSED_VARS.into_iter().filter(|n| *n != "ASSIEME_BRIDGE" && set(n)).collect();
+    cursor_servers(role, cwd, None, &passed);
+    let mut a = strings(&["cursor-agent"]); // `setup::agent_path` finds Grok Build under either name
+    if trusted {
+        a.push("--trust".into());
+    }
+    a.extend(strings(&["--permission-mode", "default"]));
+    let (allow, deny) = d2::grok(role, cwd, test_for(role, Some(cwd)));
+    a.extend(allow.into_iter().flat_map(|r| ["--allow".to_string(), r]));
+    a.extend(deny.into_iter().flat_map(|r| ["--deny".to_string(), r]));
+    if let Some(m) = &role.model {
+        a.extend(["--model".into(), m.clone()]);
+    }
+    if let Some(r) = resume(role) {
+        a.extend(["--resume".into(), r]);
+    } else if role.cont {
+        a.push("--continue".into());
+    }
+    // its own service: a shared one could have been started outside this agent's sandbox
+    (a, BTreeMap::from([(GROK_ALONE.0.to_string(), GROK_ALONE.1.to_string())]))
+}
+
+/// Set for every Grok Build agent, and for no other: what tells it from the Cursor CLI in a terminal's command.
+pub const GROK_ALONE: (&str, &str) = ("GROK_SHARED_DAEMON", "0");
+
+fn cursor(role: &Role, cwd: &str, exe: Option<&str>, trusted: bool) -> Built {
+    // Cursor reads hooks and MCP servers only from files, so they go in the agent's own folder.
+    let hook = |s: &str| json!([{"command": hook_command(s, exe)}]);
+    let obj = |v: Value| v.as_object().cloned().unwrap_or_default();
+    merge(
+        cwd,
+        CURSOR_HOOKS,
+        &obj(json!({"version": 1, "hooks": {
+        "sessionStart": hook("idle"), "beforeSubmitPrompt": hook("working"), "stop": hook("idle")}})),
+    );
+    let mcp_data = cursor_servers(role, cwd, exe, &PASSED_VARS);
     let test = test_for(role, Some(cwd));
     let mut ours = d2::cursor(role, cwd, test).unwrap_or_else(|| json!({"allow": [], "deny": []}));
     let mut allow = vec![json!("Mcp(assieme:*)")]; // its own team's tools: asking about each would defeat them
@@ -814,6 +875,9 @@ pub const BLOCK_PUSH: [(&str, &str); 3] = [
     ("GIT_CONFIG_VALUE_0", ""),
 ];
 
+const UNKNOWN_GROK: &str = "Assieme does not recognise the installed version of Grok Build, so it cannot guarantee this \
+     agent's permissions and did not start it. Assieme works with Grok Build 2 and with the older Cursor CLI.";
+
 /// The command line. The agent is started by full path, so the PATH the person's shell has isn't relied on.
 /// `cwd`: the agent's folder, for its permissions' paths and for the kinds that read their settings from files.
 /// A container role runs inside `docker run`; `terminal` names the container, `bridge` is the port its team tools
@@ -850,7 +914,15 @@ pub fn argv(
             "codex" => (codex(role, exe, Some(cwd)), BTreeMap::new()),
             "gemini" => gemini(role, cwd, exe, trusted),
             "opencode" => opencode(role, cwd, exe),
-            "cursor" => cursor(role, cwd, exe, trusted),
+            // a container's image has the Cursor CLI; without either program the start fails as for any other
+            "cursor" => match crate::setup::agent_path("cursor-agent").filter(|_| !role.container) {
+                Some(p) => match crate::setup::cursor_program(&p) {
+                    Some(crate::setup::Cursor::Grok) => grok(role, cwd, trusted),
+                    Some(crate::setup::Cursor::Old) => cursor(role, cwd, exe, trusted),
+                    None => return Err(BrainError::new(UNKNOWN_GROK)),
+                },
+                None => cursor(role, cwd, exe, trusted),
+            },
             "antigravity" => antigravity(role, cwd, exe, trusted),
             other => return Err(BrainError::new(format!("Unknown agent {other:?}."))),
         })
@@ -877,6 +949,14 @@ pub fn argv(
             "PATH".into(),
             [shim.as_str(), folder.as_str()].into_iter().chain(rest).collect::<Vec<_>>().join(":"),
         );
+    }
+    if env.contains_key(GROK_ALONE.0) && d2::read_only(role) {
+        if !cfg!(target_os = "macos") {
+            return Err(BrainError::new("Grok Build runs read only on a Mac only, where macOS keeps it from writing."));
+        }
+        let (profile, tests) = d2::grok_read_only(cwd);
+        env.extend(tests);
+        a.splice(0..0, ["/usr/bin/sandbox-exec".to_string(), "-p".to_string(), profile]);
     }
     if env.is_empty() {
         return Ok(a);
@@ -1165,5 +1245,168 @@ mod tests {
         now("echo mine");
         let kept: Value = serde_json::from_slice(&std::fs::read(&users).unwrap()).unwrap();
         assert_eq!(kept["statusLine"]["command"], "jq -r '.model.display_name' | sed \"s/x/y/\"", "never written to");
+    }
+
+    /// A folder with programs that print `version`, first on PATH: what `argv` finds instead of the Mac's own.
+    fn programs(all: &[(&str, &str)]) -> crate::testkit::Temp {
+        use std::os::unix::fs::PermissionsExt;
+        let t = crate::testkit::Temp::new();
+        for (name, version) in all {
+            let file = t.0.join(name);
+            std::fs::write(&file, format!("#!/bin/sh\necho '{version}'\n")).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = format!("{}:/usr/bin:/bin", t.0.display());
+        // SAFETY: callers hold ENV
+        unsafe { std::env::set_var("PATH", path) };
+        // SAFETY: as above
+        unsafe { std::env::set_var("HOME", &t.0) };
+        t
+    }
+
+    const GROK: &str = "grok 2.0.25 (0a1b2c3) [unified]";
+    const OLD_CURSOR: &str = "2026.11.11-b912975";
+
+    fn start(role: &Role, cwd: &str) -> Result<Vec<String>, BrainError> {
+        argv(role, false, Some(cwd), Some("t1"), None, true)
+    }
+
+    fn after<'a>(a: &'a [String], flag: &str) -> Vec<&'a str> {
+        a.windows(2).filter(|w| w[0] == flag).map(|w| w[1].as_str()).collect()
+    }
+
+    #[test]
+    fn grok_build_starts_with_its_levels_rules_and_asks_about_the_rest() {
+        let _env = lock(&crate::testkit::ENV);
+        let t = programs(&[("grok", GROK), ("cursor-agent", OLD_CURSOR)]);
+        let (_d, p) = repo();
+        let role = |level: &str| Role { level: Some(level.into()), ..Role::new("b", "cursor") };
+        let a = start(&role("safe"), &p).unwrap();
+        assert!(a.contains(&t.0.join("grok").to_string_lossy().into_owned()), "Grok Build comes first: {a:?}");
+        assert_eq!(after(&a, "--permission-mode"), ["default"], "it starts in auto-review otherwise");
+        assert!(a.contains(&"--trust".to_string()) && a.contains(&"GROK_SHARED_DAEMON=0".to_string()));
+        assert!(after(&a, "--allow").contains(&"MCPTool(assieme__*)"));
+        assert!(after(&a, "--allow").contains(&format!("Edit({p}/**)").as_str()));
+        for rule in ["Bash(git push:*)", "Bash(npm install:*)", "Bash(curl:*)", "WebFetch", "Read(~/.ssh/**)"] {
+            assert!(after(&a, "--deny").contains(&rule), "{rule}");
+        }
+        let a = start(&role("trusted"), &p).unwrap();
+        assert!(after(&a, "--allow").contains(&"WebFetch") && after(&a, "--allow").contains(&"Bash(npm install:*)"));
+        assert!(after(&a, "--deny").contains(&"Bash(git push:*)") && !after(&a, "--deny").contains(&"WebFetch"));
+        assert!(!a.contains(&"/usr/bin/sandbox-exec".to_string()), "only a read-only agent is held by macOS");
+        let back = Role { resume: Some("c1fad17f".into()), ..role("safe") };
+        assert_eq!(after(&start(&back, &p).unwrap(), "--resume"), ["c1fad17f"]);
+        let back = Role { cont: true, ..role("safe") };
+        assert!(start(&back, &p).unwrap().contains(&"--continue".to_string()));
+    }
+
+    #[test]
+    fn grok_build_gets_its_hooks_and_team_tools_and_the_old_clis_go() {
+        let _env = lock(&crate::testkit::ENV);
+        // SAFETY: under ENV
+        unsafe { std::env::remove_var("ASM_SESSION") };
+        let _t = programs(&[("cursor-agent", OLD_CURSOR)]);
+        let (_d, p) = repo();
+        let role = Role { level: Some("safe".into()), ..Role::new("b", "cursor") };
+        let old = start(&role, &p).unwrap();
+        assert!(!old.contains(&"--permission-mode".to_string()), "the old CLI starts as before: {old:?}");
+        assert!(Path::new(&format!("{p}/.cursor/hooks.json")).exists());
+        let _t = programs(&[("grok", GROK)]);
+        start(&role, &p).unwrap();
+        assert!(!Path::new(&format!("{p}/.cursor/hooks.json")).exists(), "Grok Build reports these as errors");
+        assert!(!read(&p, ".cursor/cli.json").to_string().contains("Shell("), "the old rules don't linger");
+        let hooks = read(&p, ".grok/hooks/assieme.json")["hooks"].clone();
+        for event in ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Notification"] {
+            let command = hooks[event][0]["hooks"][0]["command"].as_str().unwrap_or("");
+            assert!(command.ends_with(" hook event"), "Grok Build reports its own state: {event}: {command}");
+        }
+        // an unset variable would arrive as the text "${env:NAME}"
+        let env = read(&p, ".cursor/mcp.json")["mcpServers"]["assieme"]["env"].clone();
+        assert_eq!(env["ASM_TERMINAL_ID"], "${env:ASM_TERMINAL_ID}");
+        assert!(env["ASSIEME_BRIDGE"].is_null() && env["ASM_SESSION"].is_null(), "{env}");
+        assert!(run(&p, &["status", "--porcelain"]).out.is_empty(), "kept out of the agent's commits");
+        unmerge(&p);
+        assert!(!Path::new(&format!("{p}/.grok/hooks/assieme.json")).exists());
+    }
+
+    #[test]
+    fn an_unknown_version_is_not_started() {
+        let _env = lock(&crate::testkit::ENV);
+        let (_d, p) = repo();
+        let role = Role { level: Some("safe".into()), ..Role::new("b", "cursor") };
+        for version in ["grok 3.0.0 (abc)", "hello", ""] {
+            let _t = programs(&[("cursor-agent", version)]);
+            let e = start(&role, &p).unwrap_err().to_string();
+            assert!(e.contains("does not recognise the installed version of Grok Build"), "{version:?}: {e}");
+        }
+        // another program called grok doesn't stand in the old CLI's way
+        let _t = programs(&[("grok", "0.0.34"), ("cursor-agent", OLD_CURSOR)]);
+        assert!(start(&role, &p).unwrap().iter().any(|a| a.ends_with("/cursor-agent")));
+    }
+
+    /// Its rules only ask about `python3`, which can then write: macOS refuses it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_read_only_grok_agent_cannot_write_from_the_shell() {
+        let _env = lock(&crate::testkit::ENV);
+        let t = programs(&[("grok", GROK)]);
+        let (_d, p) = repo();
+        let copy = format!("{p}/.assieme/worktrees/r");
+        assert!(run(&p, &["worktree", "add", "-q", "--detach", &copy]).ok);
+        let home = std::fs::canonicalize(&t.0).unwrap();
+        std::fs::create_dir_all(home.join(".grok/hooks")).unwrap();
+        let role = Role { level: Some("read-only".into()), checkout: "read-only".into(), ..Role::new("r", "cursor") };
+        let a = start(&role, &copy).unwrap();
+        assert!(after(&a, "--deny").contains(&"Edit"));
+        let at = a.iter().position(|x| x == "/usr/bin/sandbox-exec").expect("held by macOS");
+        assert_eq!(a[at + 1], "-p");
+        assert!(a[at + 3].ends_with("/grok"), "around the whole program: {a:?}");
+        let write = |file: String| {
+            let script = "import sys; open(sys.argv[1], 'w').write('x')";
+            let mut cmd = std::process::Command::new(&a[at]);
+            cmd.args([a[at + 1].as_str(), a[at + 2].as_str(), "/usr/bin/python3", "-c", script, file.as_str()]);
+            cmd.output().unwrap().status.success()
+        };
+        let home = home.display();
+        for (file, may) in [
+            (format!("{copy}/f"), false),
+            (format!("{p}/f"), false),
+            (format!("{p}/.git/x"), false),
+            (format!("{home}/x"), false),
+            (format!("{home}/.grok/hooks/x"), false),
+            (format!("{home}/.grok/config.toml"), false),
+            (format!("{home}/.grok/x"), true),
+            ("/private/tmp/assieme-grok-test".into(), true),
+        ] {
+            assert_eq!(write(file.clone()), may, "{file}");
+        }
+        let _ = std::fs::remove_file("/private/tmp/assieme-grok-test");
+        for level in ["safe", "trusted"] {
+            let role = Role { level: Some(level.into()), checkout: "read-only".into(), ..Role::new("r", "cursor") };
+            assert!(start(&role, &copy).unwrap().contains(&"/usr/bin/sandbox-exec".to_string()), "{level}");
+        }
+    }
+
+    /// The command shown is the one that runs, whichever of the two programs is installed.
+    #[test]
+    fn signing_in_names_the_installed_program() {
+        let _env = lock(&crate::testkit::ENV);
+        let signin = || crate::setup::agents()["cursor"]["signin"].clone();
+        // first: the login shell's PATH is kept for a minute
+        let _t = programs(&[]);
+        assert_eq!(signin(), "grok login", "what the install step brings");
+        let _t = programs(&[("cursor-agent", OLD_CURSOR)]);
+        assert_eq!(signin(), "cursor-agent login");
+        let _t = programs(&[("grok", GROK), ("cursor-agent", OLD_CURSOR)]);
+        assert_eq!(signin(), "grok login");
+    }
+
+    #[test]
+    fn only_grok_build_goes_back_to_a_conversation() {
+        let _env = lock(&crate::testkit::ENV);
+        let _t = programs(&[("cursor-agent", OLD_CURSOR)]);
+        assert!(!resumes("cursor", false) && resumes("claude", false) && !resumes("gemini", false));
+        let _t = programs(&[("grok", GROK)]);
+        assert!(resumes("cursor", false) && !resumes("cursor", true), "a container has the old CLI");
     }
 }

@@ -288,7 +288,7 @@ fn cpu_in(ps: &str, agent: u32, cmd: &str) -> Option<f64> {
     // a coding agent's own command line lists the commands it may run ("Bash(npm test:*)"): it isn't one of them
     let is_agent = |cmd: &str| {
         let bins = cmd.split_whitespace().take(2).filter_map(|w| w.rsplit('/').next());
-        bins.into_iter().any(|b| launch::CLIS.iter().any(|c| c.1 == b))
+        bins.into_iter().any(|b| launch::kind_of(b).is_some())
     };
     let below = |of: &BTreeSet<u32>| {
         let mut all = of.clone();
@@ -513,13 +513,15 @@ pub fn view(
             silent_shell = (silent > quiet).then_some((cmd, silent));
         }
         // an error ended its turn: it stopped, and has not finished
-        let error = a.and_then(|a| a.error.as_deref()).filter(|_| state == IDLE);
+        let own =
+            (r["status"]["state"] == "error").then(|| r["status"]["msg"].as_str().unwrap_or("It reported an error."));
+        let error = a.and_then(|a| a.error.as_deref()).or(own).filter(|_| state == IDLE);
         if error.is_some() {
             state = STUCK;
         }
         let kind = r["labels"][team::KIND].as_str().map(String::from).unwrap_or_else(|| {
             let argv0 = program(&r["argv"]); // a container runs `docker`
-            launch::CLIS.iter().find(|c| c.1 == argv0).map_or("claude", |c| c.0).into()
+            launch::kind_of(&argv0).unwrap_or("claude").into()
         });
         // Codex's hook review: its hooks can't report until the person answers, so it would read as idle.
         // Claude Code's question about resuming, in an agent back in its conversation: its log can still say working.
@@ -583,6 +585,10 @@ pub fn view(
             "pending_call": a.is_some_and(|a| !a.pending.is_empty()), // brain-only: a pause waits for the tool boundary
             "busy": r["status"]["state"] == "working", // mid-turn by its own hook, whatever the logs suggest
         });
+        let grok = format!("{}={}", launch::GROK_ALONE.0, launch::GROK_ALONE.1);
+        if kind == "cursor" && !r["argv"].as_array().is_some_and(|a| a.contains(&json!(grok))) {
+            p["uncounted"] = json!(true); // the Cursor CLI stores no token counts
+        }
         if let Some(rep) = &report {
             p["since_s"] = json!(
                 (now.as_millisecond() as f64 / 1000.0 - rep["ms"].as_f64().unwrap_or(0.0) / 1000.0).max(0.0) as i64
@@ -2013,6 +2019,24 @@ mod needs_tests {
         assert_eq!((&p["state"], &p["detail"]), (&json!(STUCK), &json!("The 'x' model is not supported.")), "{p}");
         assert_eq!(p["why"], "An error ended its turn.");
         assert_eq!(of(None)["state"], IDLE);
+    }
+
+    /// Assieme reads no log of Grok Build's: its own word is all there is.
+    #[test]
+    fn an_error_grok_build_reports_is_stuck_with_the_error() {
+        let pane = |status: Value, argv: Value| {
+            let row = json!({"address": "t1", "state": "live", "created_ms": 1, "status": status, "argv": argv,
+                "labels": {team::TEAM: "shop", team::ROLE: "gia", team::KIND: "cursor"}});
+            let read = |_: &str| String::new();
+            view("shop", &[row], &[], status::now_utc(), &read, &Answers::new(), false)["panes"][0].clone()
+        };
+        let grok = json!(["/usr/bin/env", "GROK_SHARED_DAEMON=0", "/u/grok"]);
+        let p = pane(json!({"state": "error", "app": "grok", "msg": "You've hit your usage limit"}), grok.clone());
+        assert_eq!((&p["state"], &p["detail"]), (&json!(STUCK), &json!("You've hit your usage limit")), "{p}");
+        assert_eq!(pane(json!({"state": "done", "app": "grok"}), grok.clone())["state"], IDLE);
+        // Grok Build stores its token counts; the Cursor CLI stores none
+        assert!(pane(json!({"state": "idle"}), grok)["uncounted"].is_null());
+        assert_eq!(pane(json!({"state": "idle"}), json!(["/u/cursor-agent"]))["uncounted"], true);
     }
 
     /// "Not a problem" closes one asking: the same question asked again later needs the person again.

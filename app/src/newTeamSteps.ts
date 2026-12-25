@@ -49,7 +49,7 @@ export const jobPhrase = (job: string) => {
 };
 
 /** Whose plan each coding agent's tokens come from. */
-export const PLAN: Partial<Record<string, string>> = { claude: "Claude", codex: "ChatGPT", gemini: "Google", antigravity: "Google", cursor: "Cursor" };
+export const PLAN: Partial<Record<string, string>> = { claude: "Claude", codex: "ChatGPT", gemini: "Google", antigravity: "Google", cursor: "Grok" };
 
 /** An agent's name in a text `withCode` draws. */
 export const code = (name: string) => `\`${name}\``;

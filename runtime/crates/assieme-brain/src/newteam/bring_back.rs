@@ -204,7 +204,7 @@ fn ready(tm: &Team, role: &Role, e: &Entry, cause: Option<Cause>, dirs: &Dirs) -
     let cwd = copy_of(tm, &role, &e.folder, false)?;
     let known = e.session.clone().filter(|id| comeback::has_log(dirs, &role.agent, &e.folder, id));
     if e.briefed {
-        let why = if !launch::resumes(&role.agent) {
+        let why = if !launch::resumes(&role.agent, role.container) {
             Some(format!("{} doesn't support it.", launch::name_of(&role.agent)))
         } else if role.container || known.is_some() {
             None

@@ -656,6 +656,7 @@ fn log(dirs: &Dirs, kind: &str, folder: &str, session: &str) -> Option<PathBuf> 
             p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(&format!("-{session}.jsonl")))
                 && first_row(p).is_some_and(|row| !ladder::subagent_log(p, &[row]))
         }),
+        "cursor" => Some(adapters::grok_sessions().join(session).join("meta.json")).filter(|p| p.is_file()),
         _ => None,
     }
 }
@@ -668,6 +669,11 @@ fn first_row(log: &Path) -> Option<Map<String, Value>> {
 /// runs for itself (`claude -p`, `codex exec`) is not.
 pub fn own_log(dirs: &Dirs, kind: &str, folder: &str, session: &str) -> bool {
     let Some(path) = log(dirs, kind, folder, session) else { return false };
+    if kind == "cursor" {
+        let meta = quiet::read_json(&path, Value::Null);
+        let mut folders = meta["workspacePaths"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        return folders.any(|f| quiet::real(f) == quiet::real(folder));
+    }
     if kind == "claude" {
         let entry = adapters::rows_iter(&path).ok().and_then(|mut rows| rows.find_map(|mut r| r.remove("entrypoint")));
         return entry != Some(json!("sdk-cli"));
@@ -681,4 +687,27 @@ pub fn own_log(dirs: &Dirs, kind: &str, folder: &str, session: &str) -> bool {
 /// names its old folder.
 pub fn has_log(dirs: &Dirs, kind: &str, folder: &str, session: &str) -> bool {
     log(dirs, kind, folder, session).is_some()
+}
+
+#[cfg(test)]
+mod grok_tests {
+    use super::*;
+
+    #[test]
+    fn grok_build_conversations_are_found_by_id_and_folder() {
+        let _env = lock(&crate::testkit::ENV);
+        let t = crate::testkit::Temp::new();
+        // SAFETY: under ENV
+        unsafe { std::env::set_var("HOME", &t.0) };
+        let folder = t.0.join("copy");
+        let dir = t.0.join(".grok/agent-host/sessions/c1fad17f");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(dir.join("meta.json"), json!({"workspacePaths": [folder]}).to_string()).unwrap();
+        let dirs = Dirs { claude: &t.0, codex: &t.0 };
+        let folder = folder.to_string_lossy();
+        assert!(has_log(&dirs, "cursor", &folder, "c1fad17f") && own_log(&dirs, "cursor", &folder, "c1fad17f"));
+        assert!(!own_log(&dirs, "cursor", "/elsewhere", "c1fad17f"), "another folder's conversation");
+        assert!(!has_log(&dirs, "cursor", &folder, "other") && !has_log(&dirs, "cursor", &folder, "../x"));
+    }
 }

@@ -489,7 +489,7 @@ pub fn collect(
 pub fn running_cwds() -> Option<BTreeSet<String>> {
     use std::process::Command;
     static AGENT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(^|/)(claude|codex|gemini|opencode|cursor-agent)(\s|$)").unwrap());
+        LazyLock::new(|| Regex::new(r"(^|/)(claude|codex|gemini|opencode|cursor-agent|grok)(\s|$)").unwrap());
     // A listing that hangs counts as "can't be told".
     let run = |cmd: Command| crate::setup::run(cmd, None, std::time::Duration::from_secs(10)).ok().flatten();
     let mut cmd = Command::new("ps");

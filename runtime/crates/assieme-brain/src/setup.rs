@@ -41,8 +41,48 @@ impl SetupError {
 }
 
 /// Where an agent program is installed, or None: this process's PATH, the login shell's, then ~/.local/bin.
+/// `cursor-agent` is Grok Build where that is installed, under its own name or this one.
 pub fn agent_path(name: &str) -> Option<PathBuf> {
-    agent_path_with(name, &kept_login_path)
+    let grok = (name == "cursor-agent").then(|| agent_path_with("grok", &kept_login_path)).flatten();
+    // other programs are called grok too
+    grok.filter(|p| cursor_program(p) == Some(Cursor::Grok)).or_else(|| agent_path_with(name, &kept_login_path))
+}
+
+/// The program behind the `cursor` kind. Grok Build 2 replaced the Cursor CLI and takes over its command names, so
+/// only the version tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cursor {
+    Grok,
+    Old,
+}
+
+/// Which of the two `path` is, or None for a version Assieme doesn't know: its permissions can't be promised.
+pub fn cursor_program(path: &Path) -> Option<Cursor> {
+    type Known = BTreeMap<(PathBuf, std::time::SystemTime), Option<Cursor>>;
+    static KNOWN: Mutex<Known> = Mutex::new(BTreeMap::new());
+    static GROK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^grok 2\.\d").expect("a fixed pattern"));
+    static OLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{4}\.\d{2}\.\d{2}-").expect("a fixed pattern"));
+    let file = std::fs::canonicalize(path).ok()?;
+    let key = (file.clone(), file.metadata().and_then(|m| m.modified()).ok()?); // an update replaces the file
+    if let Some(known) = lock(&KNOWN).get(&key) {
+        return *known;
+    }
+    let mut cmd = Command::new(path);
+    cmd.arg("--version");
+    let out = run(cmd, None, TIMEOUT).ok()??; // no answer in time: asked again next time
+    let version = String::from_utf8_lossy(&out.stdout);
+    let found = match version.trim() {
+        v if GROK.is_match(v) => Some(Cursor::Grok),
+        v if OLD.is_match(v) => Some(Cursor::Old),
+        _ => None,
+    };
+    lock(&KNOWN).insert(key, found);
+    found
+}
+
+/// Grok Build is what runs as the `cursor` kind on this Mac.
+pub fn has_grok() -> bool {
+    agent_path("cursor-agent").is_some_and(|p| cursor_program(&p) == Some(Cursor::Grok))
 }
 
 /// `login_path`, read again only after `LOGIN_PATH_TTL`.
@@ -679,7 +719,10 @@ fn folder_create(path: &str) -> Result<Value, SetupError> {
 const LABEL: &str = "assieme.setup";
 
 /// The commands shown to the person are these strings, and these strings are what run (spec section 3).
-fn agents() -> Value {
+pub(crate) fn agents() -> Value {
+    // the older Cursor CLI, where only that is installed
+    let old = agent_path("cursor-agent").is_some_and(|p| !p.ends_with("grok"));
+    let grok = if old { "cursor-agent" } else { "grok" };
     json!({
         "claude": {"name": "Claude Code", "install": "curl -fsSL https://claude.ai/install.sh | bash",
                    "signin": "claude auth login", "status": "claude auth status"},
@@ -688,8 +731,8 @@ fn agents() -> Value {
         "gemini": {"name": "Gemini CLI", "install": "npm install -g @google/gemini-cli", "signin": "gemini", "status": ""},
         "opencode": {"name": "OpenCode", "install": "npm install -g --allow-scripts=opencode-ai opencode-ai",
                      "signin": "opencode auth login", "status": "opencode auth list"},
-        "cursor": {"name": "Grok Build", "install": "curl -fsS https://cursor.com/install | bash",
-                   "signin": "cursor-agent login", "status": "cursor-agent status"},
+        "cursor": {"name": "Grok Build", "install": "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+                   "signin": format!("{grok} login"), "status": format!("{grok} status")},
         "antigravity": {"name": "Antigravity", "install": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
                         "signin": "agy", "status": ""},
     })

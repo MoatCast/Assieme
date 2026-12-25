@@ -322,6 +322,22 @@ pub fn read_only(role: &Role) -> bool {
     role.checkout == "read-only" || role.level.as_deref() == Some("read-only")
 }
 
+/// What a read-only agent never writes to (its copy, then the project's `.git`), what it still may (its tests' folder in
+/// `temp`, Vite's), and the part of the tests' folder that is its own.
+fn read_only_folders(temp: &Path, cwd: &str) -> (Vec<PathBuf>, Vec<PathBuf>, PathBuf) {
+    let scratch = temp.join("assieme-tests");
+    let own = scratch.join(cwd.trim_start_matches('/')); // one per copy: environments differ
+    let (mut closed, mut open) = (vec![crate::worktree::real(cwd)], vec![scratch]);
+    let git = crate::worktree::run(cwd, &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    if git.ok {
+        let git = crate::worktree::real(&git.out);
+        // Vite writes its settings here before Vitest runs a test; a copy uses the project's node_modules
+        open.extend(git.parent().map(|project| project.join("node_modules/.vite-temp")));
+        closed.push(git);
+    }
+    (closed, open, own)
+}
+
 /// Claude Code's `sandbox` settings for a read-only role, and the shell command that sets its tests' folders. Turning
 /// its edit tools off leaves the shell, where any program can write. macOS refuses writes to the agent's copy and the
 /// project's `.git`, and those anywhere else outside temporary folders. One of them, `scratch`, holds what Cargo, Go and
@@ -331,8 +347,7 @@ pub fn claude_read_only(role: &Role, cwd: &str) -> (Option<Value>, String) {
     // a container has its own /tmp, and Docker mounts its copy read-only (`container::run_argv`)
     let temp =
         if role.container { "/tmp".into() } else { crate::worktree::real(&std::env::temp_dir().to_string_lossy()) };
-    let scratch = temp.join("assieme-tests");
-    let own = scratch.join(cwd.trim_start_matches('/')); // one per copy: environments differ
+    let (closed, open, own) = read_only_folders(&temp, cwd);
     let quote = |s: &str| shlex::try_quote(s).map_or_else(|_| "''".into(), |q| q.into_owned());
     let folders =
         [("CARGO_TARGET_DIR", "cargo"), ("GOCACHE", "go"), ("UV_CACHE_DIR", "uv"), ("UV_PROJECT_ENVIRONMENT", "venv")];
@@ -342,15 +357,7 @@ pub fn claude_read_only(role: &Role, cwd: &str) -> (Option<Value>, String) {
     if role.container {
         return (None, set);
     }
-    let _ = std::fs::create_dir_all(&scratch); // the sandbox can't, and on Linux allows only a folder that exists
-    let (mut closed, mut open) = (vec![crate::worktree::real(cwd)], vec![scratch]);
-    let git = crate::worktree::run(cwd, &["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-    if git.ok {
-        let git = crate::worktree::real(&git.out);
-        // Vite writes its settings here before Vitest runs a test; a copy uses the project's node_modules
-        open.extend(git.parent().map(|project| project.join("node_modules/.vite-temp")));
-        closed.push(git);
-    }
+    let _ = std::fs::create_dir_all(&open[0]); // the sandbox can't, and on Linux allows only a folder that exists
     let sandbox = json!({
         "enabled": true,
         "failIfUnavailable": true,
@@ -548,6 +555,64 @@ pub fn cursor(role: &Role, cwd: &str, test: Option<Vec<String>>) -> Option<Value
     Some(json!({"allow": uniq(allow.iter().map(shell)), "deny": uniq(deny)}))
 }
 
+/// Grok Build's `--allow` and `--deny` rules, its own team's tools among them. A deny always wins; anything not named
+/// asks the person. Measured with 2.0.25: a `Read` rule also holds for shell commands that name the path, and `Edit`
+/// for shell commands known to write, but not for a program that writes (`read_only_folders`).
+pub fn grok(role: &Role, cwd: &str, test: Option<Vec<String>>) -> (Vec<String>, Vec<String>) {
+    let (mut allow, mut deny) = (vec!["MCPTool(assieme__*)".to_string()], vec![]);
+    if role.level.is_some() {
+        let (yes, no, allowed, blocked) = program_lists(role, cwd, test);
+        allow.extend(yes.iter().map(|p| bash(p)));
+        deny.extend(no.iter().map(|p| bash(p)));
+        if allowed.contains(&"edit_owned") {
+            allow.extend(role.owns.iter().map(|p| format!("Edit({cwd}/{})", p.strip_prefix("./").unwrap_or(p))));
+            if role.owns.is_empty() {
+                allow.push(format!("Edit({cwd}/**)"));
+            }
+        }
+        let web = "WebFetch".to_string();
+        if allowed.contains(&"network") {
+            allow.push(web)
+        } else {
+            deny.push(web)
+        }
+        if blocked.contains(&"secrets") {
+            deny.extend(SECRET_PATHS.iter().map(|p| format!("Read({p})")));
+        }
+    }
+    if read_only(role) {
+        deny.push("Edit".into());
+    }
+    (uniq(allow), uniq(deny))
+}
+
+/// The macOS sandbox a read-only Grok Build runs in as a whole, its hooks and MCP servers too, and the folders its
+/// tests write to. It writes only to temporary folders and its own `~/.grok`, never to its settings there.
+/// Its own `--sandbox read-only` failed 3 of 11 starts (2.0.25) and kept `asm hook` from the terminal.
+/// shortcut: `uv run` can't make its `.venv` in the copy; UV_PROJECT_ENVIRONMENT would reach the person's MCP servers.
+pub fn grok_read_only(cwd: &str) -> (String, BTreeMap<String, String>) {
+    let (closed, open, own) = read_only_folders(&crate::worktree::real(&std::env::temp_dir().to_string_lossy()), cwd);
+    let home = crate::worktree::real(&crate::rules::home());
+    let grok = home.join(".grok");
+    // a path is written as a JSON string, which the profile's own strings match
+    let paths = |all: &[PathBuf]| {
+        all.iter().map(|p| format!("(subpath {})", json!(p.to_string_lossy()))).collect::<Vec<_>>().join(" ")
+    };
+    let project = closed.get(1).and_then(|git| git.parent()).map(Path::to_path_buf); // the person's own checkout
+    let shut: Vec<PathBuf> = [home].into_iter().chain(project).chain(closed.clone()).collect();
+    let free: Vec<PathBuf> = [grok.clone()].into_iter().chain(open).collect();
+    let never: Vec<PathBuf> = closed.into_iter().chain([grok.join("hooks"), grok.join("config.toml")]).collect();
+    // the last rule that matches decides
+    let profile = format!(
+        "(version 1)(allow default)(deny file-write* {})(allow file-write* {})(deny file-write* {})",
+        paths(&shut),
+        paths(&free),
+        paths(&never)
+    );
+    let folders = [("CARGO_TARGET_DIR", "cargo"), ("GOCACHE", "go"), ("UV_CACHE_DIR", "uv")];
+    (profile, folders.map(|(name, dir)| (name.to_string(), own.join(dir).to_string_lossy().into_owned())).into())
+}
+
 /// Antigravity's `permissions` {allow, deny} for its session settings, or None for a role without a level. A deny
 /// always wins; anything not named asks the person.
 pub fn antigravity(role: &Role, cwd: &str, test: Option<Vec<String>>) -> Option<Value> {
@@ -724,6 +789,12 @@ mod tests {
                 };
                 (shell(&o["allow"]), shell(&o["deny"]), o["deny"].to_string())
             }
+            "grok" => {
+                r.level.as_ref()?;
+                let (a, d) = grok(r, "/w", test);
+                let bash = |v: &[String]| v.iter().filter_map(|x| inner(x, "Bash(", ":*)")).collect();
+                (bash(&a), bash(&d), d.join("\n"))
+            }
             _ => {
                 let o = antigravity(r, "/w", test)?;
                 let cmd = |v: &Value| strs(v).iter().filter_map(|x| inner(x, "command(", ")")).collect();
@@ -757,7 +828,7 @@ mod tests {
             ("rm", "DDD"),
             ("go.sh", "AAA"),
         ];
-        for kind in ["claude", "opencode", "gemini", "cursor", "antigravity"] {
+        for kind in ["claude", "opencode", "gemini", "cursor", "grok", "antigravity"] {
             assert!(lists(kind, &Role::new("r", kind), None).is_none(), "{kind} without a level");
             for (i, level) in ["safe", "read-only", "trusted"].into_iter().enumerate() {
                 let mut r = role(level);
@@ -772,7 +843,7 @@ mod tests {
                     assert_eq!(got, want.as_bytes()[i] as char, "{kind} {level}: {line}");
                 }
                 assert!(text.contains(".ssh"), "{kind} {level}: secrets");
-                let net = ["webfetch\":\"deny", "web_fetch", "WebFetch(*)", "read_url(*)"];
+                let net = ["webfetch\":\"deny", "web_fetch", "WebFetch", "read_url(*)"];
                 if kind != "claude" {
                     assert_eq!(net.iter().any(|n| text.contains(n)), level != "trusted", "{kind} {level}: network");
                 }
@@ -781,6 +852,11 @@ mod tests {
         assert_eq!(opencode(&role("read-only"), "/w", None).unwrap()["edit"], "deny");
         assert_eq!(opencode(&role("safe"), "/w", None).unwrap()["edit"], "allow");
         assert!(cursor(&role("read-only"), "/w", None).unwrap()["deny"].to_string().contains("Write(**)"));
+        let mut owner = role("safe");
+        owner.owns = vec!["src/**".into()];
+        assert!(grok(&owner, "/w", None).0.contains(&"Edit(/w/src/**)".to_string()));
+        assert!(!grok(&owner, "/w", None).0.contains(&"Edit(/w/**)".to_string()), "only its own files");
+        assert!(grok(&role("read-only"), "/w", None).1.contains(&"Edit".to_string()));
         let o = opencode(&role("safe"), "/w", None).unwrap();
         assert_eq!(o["bash"].as_object().and_then(|m| m.keys().next()).map(String::as_str), Some("*")); // asks first
     }

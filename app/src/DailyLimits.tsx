@@ -53,7 +53,7 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
   const [warn, setWarn] = useState(budget.warn_at ? String(budget.warn_at) : "");
   const [mode, setMode] = useState(budget.at_limit);
   const [plans, setPlans] = useState<[string, Limit][]>([]);
-  const [uncounted, setUncounted] = useState<string[]>([]); // Grok Build's agents: it stores no token counts
+  const [uncounted, setUncounted] = useState<string[]>([]); // agents on the older Cursor CLI, which stores no token counts
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const saving = useRef(false);
@@ -65,7 +65,7 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
   useEffect(() => {
     void teamMap(team).then((m) => {
       setPlans(Object.entries(m.limits ?? {}).filter(([, l]) => l.used !== null));
-      setUncounted((m.panes ?? []).filter((p) => p.agent === "cursor").map((p) => p.role));
+      setUncounted((m.panes ?? []).filter((p) => p.uncounted).map((p) => p.role));
     }).catch(() => {}); // both are extra: without them the limits can still be set
   }, [team]);
 
@@ -165,7 +165,7 @@ export default function DailyLimits({ team, budget, onClose }: { team: string; b
                   <TextField aria-label={`${a.role}, in millions of tokens a day`} inputMode="decimal" value={typed[a.role] ?? ""} placeholder="No limit"
                     error={errors[a.role]} onChange={(v) => set(a.role, v)} />
                 </div>
-                {uncounted.includes(a.role) ? <p className="sp-warn">Not counted: Grok Build doesn’t record its tokens</p>
+                {uncounted.includes(a.role) ? <p className="sp-warn">Not counted: the older Cursor CLI doesn’t record its tokens</p>
                   : below(a.used, typed[a.role] ?? "", <code>{a.role}</code>)}
               </div>
             );

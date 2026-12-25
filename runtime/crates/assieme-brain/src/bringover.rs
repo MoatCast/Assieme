@@ -16,12 +16,13 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 /// Per repository: a slow or broken one is listed as unreadable and skipped.
 pub(crate) const LIMIT: Duration = Duration::from_secs(5);
 const DAYS: i64 = 30;
-const AGENT_PROGRAMS: [(&str, &str); 6] = [
+const AGENT_PROGRAMS: [(&str, &str); 7] = [
     ("claude", "claude"),
     ("codex", "codex"),
     ("gemini", "gemini"),
     ("opencode", "opencode"),
     ("cursor-agent", "cursor"),
+    ("grok", "cursor"),
     ("agy", "antigravity"),
 ];
 

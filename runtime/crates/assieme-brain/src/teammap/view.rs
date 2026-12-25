@@ -69,6 +69,7 @@ impl Today {
             all.extend(adapters::gemini(&gemini, since, false));
         }
         all.extend(adapters::antigravity(&gemini.join("antigravity-cli"), since, false));
+        all.extend(adapters::grok(&adapters::grok_sessions(), since));
         if opencode.is_file() {
             all.extend(adapters::opencode(&opencode, since, false));
         }

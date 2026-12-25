@@ -58,7 +58,7 @@ fn last_lines(text: &str) -> Vec<String> {
 /// it), with a program to type into. A working agent takes typed text as a
 /// message, like any steer.
 fn can_take_note(st: &State, t: &Terminal) -> bool {
-    t.is_live() && t.reported && !blocked(t) && st.check_reach(t).is_ok()
+    t.is_live() && t.reported && !crate::input::blocked(t) && st.check_reach(t).is_ok()
 }
 
 /// `t7 reviewer`: address, then name.
