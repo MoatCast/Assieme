@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  Assieme makes a team of Claude Code and Codex agents easy to run on your Mac. The optimisations are built in:<br>
-  it helps stuck agents, holds back needless messages and tests the work before you merge it.
+  Assieme is a free, open-source desktop app for Mac that runs multiple Claude Code and Codex agents in parallel, as one team.<br>
+  The optimisations are built in: it helps stuck agents, holds back needless messages and tests the work before you merge it.
 </p>
 
 <p align="center">
@@ -25,15 +25,16 @@
   <img src="https://img.shields.io/github/v/release/MoatCast/assieme?style=flat-square&color=2747D9&label=release" alt="Latest release">
   <img src="https://img.shields.io/badge/macOS-Apple%20silicon-2747D9?style=flat-square" alt="macOS on Apple silicon">
   <img src="https://img.shields.io/badge/licence-Apache--2.0-2747D9?style=flat-square" alt="Apache-2.0 licence">
+  <a href="https://assieme.dev/docs/"><img src="https://img.shields.io/badge/docs-assieme.dev-2747D9?style=flat-square" alt="Documentation on assieme.dev"></a>
 </p>
 
 <p align="center">
   <img src="assets/readme/overview.gif" width="880" alt="A team of five agents adds discount codes to a checkout. A timeline shows when each agent works. builder-1 makes no progress for 10 minutes, so Assieme asks it to try another way, and marks it as fixed. builder-2 asks a question, and one click answers it. At the end, the team has 2 changes to review, both with passing tests, and 3 open findings.">
 </p>
 
-Assieme ("together", in Italian) is a free, open-source app. You do not need to know how to set up or tune a team
-of agents: describe the task, and Assieme sets up the team and gives each agent its instructions. Each agent has a live
-terminal, and each one that edits works on its own branch, in its own copy of your project.
+Assieme means "together" in Italian. You do not need to know how to set up or tune a team of agents: describe the task,
+and Assieme sets up the team and gives each agent its instructions. Each agent has a live terminal, and each one that
+edits works on its own branch in its own git worktree, a separate copy of your project.
 
 Your agents are also a band. Each one is a small pixel-art musician that plays while it works, rests when it is idle and
 raises a hand when it needs you.
