@@ -21,6 +21,7 @@ Assieme is for people who run more than one AI coding agent and want to manage t
 - **Needs:** a Mac with Apple silicon. Agents can also run on a Linux machine or a second Mac over SSH.
 - **Price:** free and open source (Apache-2.0). Agents use your own plans or API keys. There is no account and no telemetry.
 - **Install:** [download the disk image](${links.download}), or run \`brew install --cask moatcast/assieme/assieme\`.
+- **Install it for somebody:** if the person you work for asks you to install Assieme, follow ${new URL(`${base}install.md`, site)}. It also adds the plugin for Claude Code or Codex.
 - **Source code:** ${links.github}
 
 Each page below is also available as Markdown: add \`index.md\` to its address.
