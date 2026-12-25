@@ -27,7 +27,7 @@ Claude app, finish in its install window again.
 ### Add the plugin from GitHub
 
 You can also add the plugin in Claude Code or Codex itself. If Assieme is not on your Mac, the plugin installs it the
-first time you ask for it.
+first time you ask for it. Codex asks for your permission first.
 
 In Claude Code, type this in a session:
 
