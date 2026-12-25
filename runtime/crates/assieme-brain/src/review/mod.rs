@@ -141,6 +141,31 @@ pub struct Review {
     pub team_tests: PathBuf,
 }
 
+/// Every file the commits of the work add or change, also one taken out again since.
+fn committed(role: &str, [project, base, tip]: [&str; 3]) -> Result<Vec<String>, ReviewError> {
+    let range = format!("{base}..{tip}");
+    let log = ["log", "-m", "-z", "--format=", "--name-only", "--no-renames", "--diff-filter=d", &range, "--"];
+    let brought = git(project, &log);
+    if !brought.ok() {
+        return Err(err(format!("Couldn't read {role}'s commits: {}", brought.err.trim())));
+    }
+    let files = brought.out.split('\0').map(|f| f.trim_start_matches('\n')).filter(|f| !f.is_empty());
+    Ok(files.map(String::from).collect())
+}
+
+/// The refusal for `files`, if any: `why` they can't go, and `then`, what the person asked for.
+fn no_committed(role: &str, files: &[String], why: &str, then: &str) -> Result<(), ReviewError> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<String> = files.iter().map(|f| format!("`{f}`")).collect();
+    let it = if files.len() == 1 { "it" } else { "them" };
+    Err(err(format!(
+        "`{role}` committed {}, {why}. Ask `{role}` to take {it} out of its commits, then {then} again.",
+        util::and_list(&named, 3)
+    )))
+}
+
 impl Review {
     pub fn new(rt: Runtime, teams: PathBuf) -> Review {
         Review {
@@ -225,28 +250,22 @@ impl Review {
     /// Refuses work with a private file the person ticked in any of its commits, also one taken out again since: a
     /// merge and a push bring them all. `then`: what the person asked for.
     fn no_private(&self, team: &str, role: &str, at: [&str; 3], then: &str) -> Result<(), ReviewError> {
-        let ([project, base, tip], ticked) = (at, self.ticked(team));
+        let ([project, base, _], ticked) = (at, self.ticked(team));
         if ticked.is_empty() {
             return Ok(());
         }
-        let range = format!("{base}..{tip}");
-        let log = ["log", "-m", "-z", "--format=", "--name-only", "--no-renames", "--diff-filter=d", &range, "--"];
-        let brought = git(project, &log);
-        if !brought.ok() {
-            return Err(err(format!("Couldn't read {role}'s commits: {}", brought.err.trim())));
-        }
-        let files = brought.out.split('\0').map(|f| f.trim_start_matches('\n')).filter(|f| !f.is_empty());
-        let private = private(project, &ticked, base, files.map(String::from).collect());
-        if private.is_empty() {
-            return Ok(());
-        }
-        let named: Vec<String> = private.iter().map(|f| format!("`{f}`")).collect();
-        let (a, it) = if named.len() == 1 { ("a private file", "it") } else { ("private files", "them") };
-        Err(err(format!(
-            "`{role}` committed {}, {a} you ticked for this team. Ask `{role}` to take {it} out of its commits, then \
-             {then} again.",
-            util::and_list(&named, 3)
-        )))
+        let files = private(project, &ticked, base, committed(role, at)?);
+        let kind = if files.len() == 1 { "a private file" } else { "private files" };
+        no_committed(role, &files, &format!("{kind} you ticked for this team"), then)
+    }
+
+    /// Refuses to publish a file git ignores in the project folder, ticked or not: it can hold passwords.
+    fn no_ignored(role: &str, [project, base, tip]: [&str; 3], then: &str) -> Result<(), ReviewError> {
+        let top = git(project, &["rev-parse", "--show-toplevel"]).out; // a push also brings the files beside the project
+        let top = top.trim_end_matches('\n');
+        let all = [String::new()]; // the folder that every file is in
+        let files = private(top, &all, base, committed(role, [project, base, tip])?);
+        no_committed(role, &files, "which git ignores in your project folder", then)
     }
 
     fn project(&self, name: &str) -> Result<String, ReviewError> {

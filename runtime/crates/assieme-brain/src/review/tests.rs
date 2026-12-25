@@ -925,6 +925,41 @@ fn a_pull_request_with_the_persons_saved_edits_asks_first() {
     assert!(there().contains("/dev"), "{}", there());
 }
 
+/// A file git ignores can hold passwords: none is published, ticked or not, also one taken out again since, and
+/// whatever the agent's own .gitignore says. One the base already has is ordinary work.
+#[test]
+fn a_pull_request_with_a_file_git_ignores_is_not_pushed() {
+    let w = world("pr-ignored", false);
+    let origin = w._tmp.0.join("origin.git");
+    sh(&w.project, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    sh(&w.project, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    commit(&w.project, "old.log", "kept in git\n");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n.env\nkeys/\n*.log\n").unwrap();
+    let send = || w.review.pull_request(&w.team, "dev", &w.tip(), true).err().map(|e| e.message);
+    let there = || sh(&origin, &["for-each-ref", "--format=%(refname:short)"]);
+    std::fs::write(w.dev.join(".gitignore"), "!.env\n").unwrap();
+    commit(&w.dev, ".env", "KEY=dev\n");
+    sh(&w.dev, &["rm", "-q", ".env"]);
+    commit(&w.dev, "a.py", "dev\n");
+    let says = "`dev` committed `.env`, which git ignores in your project folder. Ask `dev` to take it out of its commits, \
+                then open the pull request again.";
+    assert_eq!((send().as_deref(), there()), (Some(says), String::new()));
+
+    std::fs::create_dir(w.dev.join("keys")).unwrap();
+    std::fs::write(w.dev.join("keys/a"), "SECRET\n").unwrap();
+    sh(&w.dev, &["add", "-f", "keys/a"]);
+    sh(&w.dev, &["commit", "-q", "-m", "keys"]);
+    let e = send().unwrap();
+    assert!(e.contains("`.env` and `keys/a`, which git ignores") && e.contains("take them out"), "{e}");
+    assert_eq!(there(), "");
+
+    sh(&w.dev, &["reset", "-q", "--hard", "main"]);
+    commit(&w.dev, "old.log", "dev\n");
+    let _ = send(); // gh answers by how it is signed in on this Mac
+    assert!(there().contains("/dev"), "{}", there());
+}
+
 /// A folder with no commit of its own: the work shows against the first version Assieme saved, also after a second
 /// save, and the merge puts that version on the person's branch first. An edit made since still keeps it back.
 #[test]

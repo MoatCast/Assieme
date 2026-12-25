@@ -141,7 +141,7 @@ pub(super) fn ignored_away(
 }
 
 /// Those of `files`, named from the top of the repository, that are private files the person ticked for the team
-/// (`ticked`): their project folder ignores them and `base` doesn't have them. An agent's own .gitignore has no say.
+/// (`ticked`, where an empty name is every file): their project folder ignores them and `base` doesn't have them. An agent's own .gitignore has no say.
 pub(super) fn private(project: &str, ticked: &[String], base: &str, mut files: Vec<String>) -> Vec<String> {
     if ticked.is_empty() {
         return vec![];

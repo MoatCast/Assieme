@@ -1017,6 +1017,7 @@ impl Review {
             )));
         }
         self.no_private(team, role, [&project, &base, tip], "open the pull request")?;
+        Self::no_ignored(role, [&project, &base, tip], "open the pull request")?;
         // a password prompt would hang the brain
         let env: Vec<(String, String)> = crate::runtime::clean_env(&std::env::vars().collect())
             .into_iter()
