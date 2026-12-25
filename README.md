@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  Assieme runs a team of Claude Code and Codex agents on your Mac. When an agent gets stuck, Assieme helps it<br>
-  and checks the result. When work is ready, it runs the tests and shows you the evidence before you merge.
+  Assieme makes a team of Claude Code and Codex agents easy to run on your Mac. The optimisations are built in:<br>
+  it helps stuck agents, holds back needless messages and tests the work before you merge it.
 </p>
 
 <p align="center">
@@ -30,9 +30,12 @@
   <img src="assets/readme/overview.gif" width="880" alt="A team of five agents adds discount codes to a checkout. A timeline shows when each agent works. builder-1 makes no progress for 10 minutes, so Assieme asks it to try another way, and marks it as fixed. builder-2 asks a question, and one click answers it. At the end, the team has 2 changes to review, both with passing tests, and 3 open findings.">
 </p>
 
-Assieme ("together", in Italian) is a free, open-source app. You do not need to know how to set up a team of agents:
-describe the task, and Assieme sets up the team and gives each agent its instructions. Each agent has a live terminal,
-and each one that edits works on its own branch, in its own copy of your project.
+Assieme ("together", in Italian) is a free, open-source app. You do not need to know how to set up or tune a team
+of agents: describe the task, and Assieme sets up the team and gives each agent its instructions. Each agent has a live
+terminal, and each one that edits works on its own branch, in its own copy of your project.
+
+Your agents are also a band. Each one is a small pixel-art musician that plays while it works, rests when it is idle and
+raises a hand when it needs you.
 
 ## How it works
 
@@ -66,7 +69,10 @@ not block a merge: Assieme commits them once you agree. One Undo reverses both, 
 </tr>
 </table>
 
-## What Assieme does without being asked
+## Optimisations built in
+
+A team of agents can lose time and tokens when one gets stuck or keeps interrupting another. Assieme handles this for
+you, with no setup.
 
 <p align="center">
   <a href="assets/readme/fixing.gif"><img src="assets/readme/fixing.gif" width="760" alt="builder-1 runs the same failing test again and again. After 10 minutes without progress, Assieme asks it to try another way and checks the result. The agent finds the real cause, all 42 tests pass, and the agent list shows: Fixed by Assieme."></a>
