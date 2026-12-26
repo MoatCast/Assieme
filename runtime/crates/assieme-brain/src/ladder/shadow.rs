@@ -259,10 +259,11 @@ impl Watched {
     }
 
     /// "No progress", once: the latest call comes `quiet_s` or more after the last successful edit or passing test (or
-    /// the turn's start), outside a polling loop. The call's time, where it counts from, and the whole minutes.
-    fn tail_alert(&mut self, quiet_s: f64) -> Option<(Timestamp, Timestamp, u64)> {
+    /// the turn's start, or its last wait for a turn to run the full tests), outside a polling loop. The call's time, where it counts from, and the whole minutes.
+    fn tail_alert(&mut self, quiet_s: f64, held: Option<Timestamp>) -> Option<(Timestamp, Timestamp, u64)> {
         let last = self.trail.last().filter(|e| e.kind == Kind::Call)?;
         let since = self.progress_at.filter(|_| !self.tail_fired && !(self.open && self.polling))?;
+        let since = since.max(held.unwrap_or(since));
         let secs = (last.at - since).as_secs_f64();
         (secs >= quiet_s).then(|| {
             self.tail_fired = true;
@@ -402,6 +403,7 @@ impl Runner {
             let new: Vec<bool> = cursors(&stream.events).map(|c| c > w.cursor).collect();
             w.cursor = w.cursor.max(last);
             let agent = path.to_string_lossy();
+            let held = crate::queue::held_until(&session_of(path, source));
             let mut tree = None; // hashed at most once a tick, and only when a test or a stop needs it
             for (mut e, _) in stream.events.into_iter().zip(new).filter(|(_, new)| *new) {
                 let stopped = e.kind == Kind::Stop;
@@ -416,7 +418,7 @@ impl Runner {
                     super::moments::LOOPS.iter().copied().filter(|d| super::moments::is_polling(d, &e)).collect();
                 let alarms = w.push(e);
                 out.extend(alarms.iter().map(|a| Decision::from_alarm(&agent, a, now)));
-                if let Some((alarm, since, minutes)) = w.tail_alert(quiet_s) {
+                if let Some((alarm, since, minutes)) = w.tail_alert(quiet_s, held) {
                     let evidence = json!({"value": minutes, "threshold": quiet_s / 60.0});
                     out.push(Decision {
                         at: alarm,

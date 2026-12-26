@@ -52,7 +52,7 @@ pub struct Role {
     pub kind: Option<String>,
     /// Paths in the project only this agent edits.
     pub owns: Vec<String>,
-    /// safe, read-only or trusted; None: started as before levels existed.
+    /// safe, read-only or trusted. `load` gives one to an agent saved without it.
     pub level: Option<String>,
     /// The person's own: {decision, program, words}.
     pub rules: Vec<Value>,
@@ -279,6 +279,11 @@ pub fn absolute(path: &Path) -> PathBuf {
     out
 }
 
+/// The level of an agent that was given none, by its checkout. As in the app (`defaultLevel` in PermissionsEditor.tsx).
+pub fn default_level(checkout: &str) -> &'static str {
+    if checkout == "read-only" { "read-only" } else { "safe" }
+}
+
 fn check_role(r: &mut Role, folder: &Path) -> Result<(), String> {
     if r.name.is_empty() {
         return Err("every role needs a name".into());
@@ -344,6 +349,11 @@ pub fn load(folder: &Path, practices: bool) -> Result<Team, PresetError> {
     let mut roles = f.role;
     if practices {
         roles = bigger(roles, &f.practices);
+    }
+    for r in &mut roles {
+        r.level.get_or_insert_with(|| default_level(&r.checkout).into());
+    }
+    if practices {
         let lines: Vec<String> =
             rules_on(&f.practices).iter().map(|r| format!("- {}", r["text"].as_str().unwrap_or(""))).collect();
         let extra =
@@ -366,4 +376,35 @@ pub fn load(folder: &Path, practices: bool) -> Result<Team, PresetError> {
         roles: parents_first(roles)?,
         scripts,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An assistant's draft can leave the level out: the agent still starts with permission rules.
+    #[test]
+    fn an_agent_saved_without_a_level_loads_with_the_level_of_its_checkout() {
+        let d = tempfile::tempdir().unwrap();
+        let role = |name: &str, more: &str| {
+            std::fs::write(d.path().join(format!("{name}.md")), "Work.").unwrap();
+            format!("[[role]]\nname = \"{name}\"\nagent = \"claude\"\n{more}\n")
+        };
+        let roles =
+            [role("builder", ""), role("reviewer", "checkout = \"read-only\""), role("dev", "level = \"trusted\"")];
+        let text = format!("name = \"shop\"\n{}[practices]\nsteward = true\n", roles.concat());
+        std::fs::write(d.path().join("team.toml"), text).unwrap();
+        let team = load(d.path(), true).unwrap();
+        let levels: Vec<_> = team.roles.iter().map(|r| (r.name.as_str(), r.level.as_deref())).collect();
+        assert_eq!(
+            levels,
+            [
+                ("builder", Some("safe")),
+                ("reviewer", Some("read-only")),
+                ("dev", Some("trusted")),
+                (STEWARD, Some("read-only"))
+            ]
+        );
+        assert!(!crate::permissions::claude(&team.roles[0], "/p", None).1.is_empty(), "it gets deny rules");
+    }
 }

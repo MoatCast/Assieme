@@ -690,6 +690,17 @@ test("the phone guide's Keep awake switch moves General's switch too", async () 
   expect(screen.getByRole("switch", { name }).getAttribute("aria-checked")).toBe("true");
 });
 
+test("Teams: how many full tests and builds run at once, one at a time until changed", async () => {
+  await open("Teams");
+  const row = screen.getByRole("radiogroup", { name: "Full tests and builds on this Mac" });
+  expect(within(row).getByRole("radio", { name: "One at a time" })).toBeChecked();
+  b.setSetting.mockResolvedValue({ ...VALUES, heavy_jobs: 0 });
+  fireEvent.click(within(row).getByRole("radio", { name: "No limit" }));
+  await flush();
+  expect(b.setSetting).toHaveBeenCalledWith("heavy_jobs", 0);
+  expect(within(row).getByRole("radio", { name: "No limit" })).toBeChecked();
+});
+
 test("Teams: agents started outside Assieme are hidden until the switch is on, and the list reloads", async () => {
   b.setSetting.mockImplementation(async (k: string, v: unknown) => ({ ...VALUES, [k]: v }));
   await open("Teams");

@@ -142,7 +142,7 @@ pub fn judged(rows: &[Value], agents: &[Agent], edits: &dyn Fn(&str) -> bool) ->
 }
 
 /// Commands that run until stopped: a preview server or a watcher left running is no work in progress.
-static SERVES: LazyLock<regex::Regex> = LazyLock::new(|| {
+pub(crate) static SERVES: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(
         r"\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|preview|watch)\b|\bvite(\s+(dev|serve|preview)\b|\s*$)|--watch\b|\bhttp\.server\b|\bnext\s+(dev|start)\b|\b(nodemon|watchexec|serve)\b|\bcargo\s+watch\b|\btauri\s+dev\b|\btail\s+-[fF]\b",
     )
@@ -270,7 +270,7 @@ const RERUN_AGAIN_S: f64 = 3.0 * 3600.0;
 /// pid=,ppid=,%cpu=,command=` output; None when none runs. `agent`: the program in the agent's terminal. Its background
 /// commands stay below it, without that terminal; one that left it, or runs in a container, gives no reading. The
 /// command is matched by its start, up to a quote (the shell that runs it may quote the rest differently).
-fn cpu_in(ps: &str, agent: u32, cmd: &str) -> Option<f64> {
+pub(crate) fn cpu_in(ps: &str, agent: u32, cmd: &str) -> Option<f64> {
     let needle: String = cmd.trim().chars().take_while(|c| !matches!(c, '\'' | '"')).take(60).collect();
     let needle = needle.trim();
     if needle.is_empty() {
@@ -312,9 +312,14 @@ fn cpu_in(ps: &str, agent: u32, cmd: &str) -> Option<f64> {
     Some(rows.iter().filter(|r| ours.contains(&r.0)).map(|r| r.2).sum())
 }
 
+/// The Mac's processes, as [`cpu_in`] reads them.
+pub(crate) fn processes() -> Option<String> {
+    let out = std::process::Command::new("ps").args(["-A", "-ww", "-o", "pid=,ppid=,%cpu=,command="]).output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 fn cpu_of(agent: u32, cmd: &str) -> Option<f64> {
-    let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid=,%cpu=,command="]).output().ok()?;
-    cpu_in(&String::from_utf8_lossy(&out.stdout), agent, cmd)
+    cpu_in(&processes()?, agent, cmd)
 }
 
 pub(crate) fn hhmm(t: Timestamp) -> String {
@@ -827,6 +832,9 @@ pub fn view(
                 }
                 let mut b = button(role, "action", label, s["message"].as_str(), "");
                 b["action"] = json!(action);
+                if s["since"].is_string() {
+                    b["since"] = s["since"].clone(); // when what it is about began, for `run_automatic`
+                }
                 p["fix"] = fix(role, vec![b], &said, None);
             } else if shell.is_some() && state == STUCK && note.is_none() {
                 // until the rerun below takes over, its card says why and takes a reply

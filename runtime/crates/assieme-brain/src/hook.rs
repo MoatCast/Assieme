@@ -65,6 +65,22 @@ pub(crate) fn find_tty(mut pid: i32) -> Option<String> {
     None
 }
 
+/// The first process of the terminal `pid` runs in: every command of its agent runs below it.
+fn terminal_root(mut pid: i32) -> Option<i32> {
+    let mut found: Option<(String, i32)> = None;
+    while pid > 1 {
+        let Some((tty, parent)) = tty_and_parent(pid) else { break };
+        match (tty, &found) {
+            (Some(t), None) => found = Some((t, pid)),
+            (Some(t), Some((first, _))) if t == *first => found = Some((t, pid)),
+            (None, None) => {}
+            _ => break,
+        }
+        pid = parent;
+    }
+    found.map(|f| f.1)
+}
+
 /// Writes `line` to the brain's socket within `HOOK_SEND_TIMEOUT` per write, never reading a reply. False on any error.
 pub fn send(line: &[u8], socket: &Path) -> bool {
     send_within(line, socket, HOOK_SEND_TIMEOUT)
@@ -226,7 +242,23 @@ fn ask(kind: &str, stdin: Vec<u8>, deadline: std::time::Instant) -> Option<()> {
     }
     let terminal = std::env::var("ASM_TERMINAL_ID").ok().filter(|t| !t.is_empty())?;
     let payload: serde_json::Value = serde_json::from_slice(&stdin).ok()?;
-    let params = ask_params(kind, &terminal, &payload);
+    let job = job(&terminal, &payload);
+    // a job may wait for minutes: the time limits of its own questions end this hook, no longer the watchdog
+    if job.is_some() && !claim(&RACE, PRINTING) {
+        return None;
+    }
+    let refused = answer(kind, &terminal, &payload, deadline) == Some(true);
+    if let Some(job) = job.filter(|_| !refused) {
+        // SAFETY: getppid takes nothing and can't fail.
+        let alive = || unsafe { libc::getppid() } > 1;
+        wait_for(&job, &crate::quiet::state_dir().join("brain.sock"), crate::queue::LONGEST_WAIT, &alive);
+    }
+    Some(())
+}
+
+/// Asks the gate and prints its answer; true when that refuses the call.
+fn answer(kind: &str, terminal: &str, payload: &serde_json::Value, deadline: std::time::Instant) -> Option<bool> {
+    let params = ask_params(kind, terminal, payload);
     let left = || deadline.checked_duration_since(std::time::Instant::now()).filter(|d| !d.is_zero());
     let socket = crate::quiet::state_dir().join("brain.sock");
     let call = |method: &str, params: serde_json::Value| -> Option<serde_json::Value> {
@@ -248,12 +280,53 @@ fn ask(kind: &str, stdin: Vec<u8>, deadline: std::time::Instant) -> Option<()> {
     let mut out = serde_json::to_vec(output).ok()?;
     out.push(b'\n');
     left()?; // past the deadline the watchdog may already be exiting: print nothing rather than half
-    if !claim(&RACE, PRINTING) {
+    if !claim(&RACE, PRINTING) && RACE.load(std::sync::atomic::Ordering::SeqCst) != PRINTING {
         return None; // the watchdog is exiting
     } // held through the confirmation: the watchdog waits
     let printed = std::io::stdout().lock().write_all(&out).and_then(|()| std::io::stdout().flush()).is_ok();
     if printed && output["hookSpecificOutput"].get("additionalContext").is_some() {
         confirm_delivered(&socket, &result["id"]); // fire and forget
+    }
+    Some(output["hookSpecificOutput"]["permissionDecision"] == "deny")
+}
+
+/// What this call asks the queue when it is a full test run or a build (`queue.ask`); None for any other call.
+fn job(terminal: &str, payload: &serde_json::Value) -> Option<serde_json::Value> {
+    let command = command(payload).filter(|_| payload["tool_name"] == "Bash")?;
+    let (what, label) = crate::queue::heavy(&command, payload["cwd"].as_str())?;
+    let text = |k: &str| payload[k].as_str().unwrap_or("");
+    // SAFETY: getppid takes nothing and can't fail.
+    let root = terminal_root(unsafe { libc::getppid() })?;
+    Some(serde_json::json!({"ticket": std::process::id(), "root": root, "terminal": terminal, "what": what,
+        "session": text("session_id"), "call": text("tool_use_id"), "label": label,
+        "part": crate::queue::part(&command)}))
+}
+
+/// How long the brain may take to answer one question about a turn: it reads the Mac's processes first.
+const TURN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Waits for the job's turn in the queue, so the agent waits inside its tool call. No brain, no answer, or `longest`
+/// over, and the command starts.
+fn wait_for(
+    job: &serde_json::Value,
+    socket: &Path,
+    longest: std::time::Duration,
+    alive: &dyn Fn() -> bool,
+) -> Option<()> {
+    let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "queue.ask", "params": job});
+    let start = std::time::Instant::now();
+    while start.elapsed() < longest && alive() {
+        let mut stream = UnixStream::connect(socket).ok()?;
+        stream.set_write_timeout(Some(TURN_TIMEOUT)).ok()?;
+        stream.set_read_timeout(Some(TURN_TIMEOUT)).ok()?;
+        stream.write_all(format!("{call}\n").as_bytes()).ok()?;
+        let mut reply = String::new();
+        std::io::BufReader::new(stream).read_line(&mut reply).ok()?;
+        let reply: serde_json::Value = serde_json::from_str(&reply).ok()?;
+        if reply["result"]["wait"] != true {
+            return None;
+        }
+        std::thread::sleep(crate::queue::ASKS_EVERY);
     }
     Some(())
 }
@@ -307,6 +380,49 @@ mod tests {
             (&v["method"], &v["params"]["id"]),
             (&serde_json::json!("gate.delivered"), &serde_json::json!("h1"))
         );
+    }
+
+    #[test]
+    fn a_full_test_run_waits_until_its_turn_and_starts_when_nobody_answers() {
+        let dir = std::env::temp_dir().join(format!("assieme-hook-queue-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("brain.sock");
+        let l = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        // the brain says "wait" twice, then lets it start
+        let brain = std::thread::spawn(move || {
+            for wait in [true, true, false] {
+                let mut s = std::io::BufReader::new(l.accept().unwrap().0);
+                let mut line = String::new();
+                s.read_line(&mut line).unwrap();
+                assert!(line.contains(r#""method":"queue.ask""#) && line.contains(r#""ticket":7"#), "{line}");
+                writeln!(s.get_mut(), "{}", serde_json::json!({"id": 1, "result": {"wait": wait}})).unwrap();
+            }
+        });
+        let (job, long) = (serde_json::json!({"ticket": 7}), std::time::Duration::from_secs(60));
+        let start = std::time::Instant::now();
+        assert_eq!(wait_for(&job, &socket, long, &|| true), None);
+        brain.join().unwrap();
+        assert!(start.elapsed() >= crate::queue::ASKS_EVERY * 2);
+        let start = std::time::Instant::now();
+        wait_for(&job, &socket, long, &|| true); // the brain has gone
+        assert!(start.elapsed() < crate::queue::ASKS_EVERY);
+    }
+
+    #[test]
+    fn only_a_shell_command_asks_for_a_turn() {
+        let call = |tool: &str, command: &str| {
+            job(
+                "t3",
+                &serde_json::json!({"session_id": "s", "tool_use_id": "c1", "cwd": "/", "tool_name": tool,
+                "tool_input": {"command": command}}),
+            )
+        };
+        assert!(call("apply_patch", "cargo test").is_none() && call("Bash", "ls").is_none());
+        // run from a terminal, as an agent's hook is; a test run without one has no root to name
+        if let Some(j) = call("Bash", "cargo test") {
+            assert_eq!((&j["what"], &j["call"], &j["part"]), (&"test".into(), &"c1".into(), &"cargo test".into()));
+        }
     }
 
     #[test]

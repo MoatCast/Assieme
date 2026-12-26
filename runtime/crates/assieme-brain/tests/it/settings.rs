@@ -45,6 +45,9 @@ fn off_keep_awake_and_team_defaults_are_kept_and_checked() {
     assert!(set("fixes.nudge", json!("never")).is_err());
     assert!(settings::load(Some(&file)).get("keep_awake").is_none(), "absent until set");
     assert_eq!(set("keep_awake", json!(true)).unwrap()["keep_awake"], true);
+    assert!(settings::load(Some(&file)).get("heavy_jobs").is_none(), "absent until set");
+    assert_eq!(set("heavy_jobs", json!(0)).unwrap()["heavy_jobs"], 0);
+    assert!(set("heavy_jobs", json!(3)).is_err() && set("heavy_jobs", json!(true)).is_err());
     let d = json!({"agent": "codex", "model": null, "level": "safe", "container": false});
     assert_eq!(set("defaults", d.clone()).unwrap()["defaults"], d);
     assert!(set("defaults", json!({"level": "root"})).is_err());

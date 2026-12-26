@@ -95,6 +95,12 @@ test("each state in the frame's words", () => {
   ]);
 });
 
+test("an agent that waits for its turn says what it waits to run", () => {
+  const p = pane("builder-1", { detail: "Waits to run the full tests", queued: { what: "test", label: "pytest", at: "14:40", behind: null } });
+  const m = score({ panes: [p], started_ms: t("11:20") }, line({ "builder-1": [busy("11:39", null)] }));
+  expect([m.rows[0].state.mark, m.rows[0].state.words]).toEqual([null, "Waits to run the full tests"]);
+});
+
 test("an agent that needs you without a question says how long it made no progress", () => {
   const m = score({ panes: [pane("a", { state: "stuck", since_s: 720 })] }, line({ a: [busy("13:00", "14:32"), waits("14:20")] }));
   expect(m.rows[0].state).toEqual({ mark: "needs", words: "No progress for 12 min" });

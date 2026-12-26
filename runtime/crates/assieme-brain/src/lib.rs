@@ -54,6 +54,7 @@ pub mod plugin;
 pub mod preset;
 pub mod preview;
 pub mod prompts;
+pub mod queue;
 pub mod quiet;
 pub mod remote;
 pub mod report;

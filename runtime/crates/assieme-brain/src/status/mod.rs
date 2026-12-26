@@ -55,6 +55,9 @@ pub struct Agent {
     // shortcut: only in the part of the log read, so a longer run seems to start later at each look; keep the earlier
     // start in `kept`, as for `progress`, if that proves common
     pub repeats_since: Option<Timestamp>,
+    /// Codex: the command that still ran when its call was answered; a later look at it brings its result.
+    // shortcut: only the newest one; key by session id once agents run several long commands at once
+    pub running: Option<String>,
     /// (time, target) messages this agent sent
     pub sends: Vec<(Timestamp, String)>,
     pub sent_at: Option<Timestamp>,
@@ -135,9 +138,10 @@ pub struct HeavyRun {
     pub call_id: String,
 }
 
-/// A failed call: its fingerprint, and when its turn began.
+/// A failed call: its fingerprint, when its turn began, and what a later pass must run to end it (`detect::check_of`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Failure {
+    pub check: String,
     pub at: Timestamp,
     pub sig: String,
     pub turn_start: Option<Timestamp>,
@@ -229,8 +233,9 @@ pub(crate) fn ago(seconds: f64) -> String {
     if m < 120 { format!("{m} min") } else { format!("{} h", m.div_euclid(60)) }
 }
 
-/// Turn raw turn state into the health state the owner reads. An agent's subagents are finished before it.
-fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
+/// Turn raw turn state into the health state the owner reads. An agent's subagents are finished before it. `held`: when
+/// it last waited for its turn to run the full tests or a build, which is not silence.
+fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64, held: Option<Timestamp>) {
     static WAIT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:asm|hc)\s+wait\b").unwrap());
     if agent.state != WORKING {
         return;
@@ -238,7 +243,7 @@ fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64) {
     let age = agent.last.map_or(0.0, |l| secs(now, l));
     // a helper at work writes to its own log, and its agent's stays silent meanwhile
     let helper = agent.children.iter().filter(|c| c.state == WORKING).filter_map(|c| c.last).max();
-    let silent = helper.map_or(age, |h| age.min(secs(now, h)));
+    let silent = helper.max(held).map_or(age, |h| age.min(secs(now, h)));
     let tool = agent.tool().cloned();
     match &tool {
         Some(Call { name, label, .. }) if ASK_TOOLS.contains(&name.as_str()) || label == "approval" => {
@@ -281,7 +286,7 @@ pub const NO_PROGRESS: &str = "no saved edit or passing test";
 // proves common
 pub fn no_progress(a: &mut Agent, start: Timestamp, quiet: f64) {
     let Some(p) = a.progress else { return };
-    let since = p.since.max(start);
+    let since = p.since.max(start).max(crate::queue::held_until(&session_id(a)).unwrap_or(Timestamp::MIN));
     let long = secs(p.called, since) >= quiet;
     let repeats = a.state == STUCK && a.detail.starts_with("same command");
     if repeats && !long {
@@ -438,10 +443,11 @@ pub fn collect(
 
     let stuck_after = crate::settings::threshold("quiet_minutes") * 60.0;
     for a in agents.iter_mut() {
+        let held = crate::queue::held_until(&session_id(a)); // a subagent's hooks carry its parent's session
         for c in a.children.iter_mut() {
-            finish(c, now, stuck_after);
+            finish(c, now, stuck_after, held);
         }
-        finish(a, now, stuck_after);
+        finish(a, now, stuck_after, held);
     }
     for a in agents.iter_mut() {
         let busy = a.children.iter().filter(|c| c.state == WORKING || c.state == WAITING_ON_YOU).count();
@@ -1217,6 +1223,35 @@ mod reader_tests {
         assert_eq!(a.cmds, [js], "a string that is not passed as cmd is no command");
     }
 
+    /// Codex looks at its own long command again and again (26 December: four looks at one test run called it stuck).
+    #[test]
+    fn looking_at_a_running_command_is_no_repeated_command() {
+        let look = "const r = await tools.write_stdin({session_id:44207,yield_time_ms:30000}); text(r.output);";
+        let empty = "const r = await tools.write_stdin({session_id:44207,chars:\"\"}); text(r.output);";
+        let typed = "const r = await tools.write_stdin({session_id:44207,chars:\"y\\n\"}); text(r.output);";
+        let test = "const r = await tools.exec_command({cmd:\"just test\"}); text(r.output);";
+        let read = |scripts: &[&str]| {
+            let now: Timestamp = "2026-12-26T15:35:00Z".parse().unwrap();
+            let row = |(i, js): (usize, &&str)| {
+                json!({"type": "response_item", "timestamp": "2026-12-26T15:34:50Z",
+                    "payload": {"type": "custom_tool_call", "name": "exec", "call_id": format!("c{i}"), "input": js}})
+            };
+            let mut a = Agent::new("c", "codex", Path::new("/x.jsonl"));
+            let mut lines = vec![json!({"type": "event_msg", "timestamp": "2026-12-26T15:32:00Z",
+                "payload": {"type": "task_started"}})];
+            lines.extend(scripts.iter().enumerate().map(row));
+            read_codex(&mut a, &rows(&lines), false, &RefCell::new(vec![])).unwrap();
+            finish(&mut a, now, 600.0, None);
+            (a.state.clone(), a.detail.clone(), a.cmds.len())
+        };
+        assert_eq!(read(&[test, look, look, look, look]), (WORKING.into(), "running exec: write_stdin".into(), 1));
+        assert_eq!(read(&[test, empty, empty, empty, empty]).2, 1);
+        assert_eq!(read(&[typed; 4]).0, STUCK, "the same text sent again is a repeat");
+        assert_eq!(read(&[test; 4]), (STUCK.into(), "same command x4: exec: just".into(), 4));
+        let shell = crate::adapters::codex_label("exec_command", "python tools.py", false);
+        assert_eq!(shell, "exec_command: python", "a shell command is no script");
+    }
+
     fn actions(source: &str, lines: &[Value]) -> Vec<String> {
         actions_of(source, lines, false)
     }
@@ -1289,6 +1324,156 @@ mod reader_tests {
             a.failures.len()
         };
         assert_eq!((failures(true), failures(false)), (0, 1));
+    }
+
+    /// The messages about retries an agent gets for the runs of `(command, passes)`, a minute apart; `more` is what
+    /// its log says after them.
+    fn retry_messages(runs: &[(&str, bool)], more: &[Value]) -> Vec<String> {
+        let mut a = Agent::new("c", "claude-code", Path::new("/x.jsonl"));
+        let mut lines = vec![];
+        for (i, (command, passes)) in runs.iter().enumerate() {
+            let at = |s: usize| format!("2026-12-22T00:{i:02}:{s:02}Z");
+            lines.push(
+                json!({"type": "assistant", "timestamp": at(0), "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": format!("t{i}"), "name": "Bash", "input": {"command": command}}]}}),
+            );
+            lines.push(json!({"type": "user", "timestamp": at(30), "message": {"content": [
+                {"type": "tool_result", "tool_use_id": format!("t{i}"), "is_error": !passes,
+                 "content": "error: test failed, to rerun pass `-p shop --lib`"}]}}));
+        }
+        lines.extend_from_slice(more);
+        read_claude(&mut a, &rows(&lines), false, &|_: &str| vec![], &RefCell::new(vec![])).unwrap();
+        let now = "2026-12-22T00:10:00Z".parse().unwrap();
+        let found = detect::live_findings(&[a], now);
+        found.iter().filter(|f| f["kind"] == "loop").filter_map(|f| f["message"].as_str().map(String::from)).collect()
+    }
+
+    #[test]
+    fn a_retry_message_needs_failures_with_no_pass_in_between() {
+        let fails = ("cargo test -p shop", false);
+        let said = retry_messages(&[fails, fails, fails], &[]);
+        assert_eq!(said.len(), 1);
+        assert!(!said[0].contains("the same way"), "the outputs are alike, not known to be the same: {said:?}");
+        // one test after another written and made to pass is ordinary work
+        assert!(retry_messages(&[fails, fails, ("cargo test -p shop cart", true), fails], &[]).is_empty());
+        assert_eq!(retry_messages(&[fails, fails, ("cargo fmt", true), fails], &[]).len(), 1, "another command passed");
+        let sent_off = [
+            json!({"type": "assistant", "timestamp": "2026-12-22T00:05:00Z", "message": {"stop_reason": "tool_use", "content": [
+                {"type": "tool_use", "id": "bg", "name": "Bash", "input": {"command": "cargo test -p shop"}}]}}),
+            json!({"type": "user", "timestamp": "2026-12-22T00:05:01Z", "toolUseResult": {"backgroundTaskId": "b1"},
+                "message": {"content": [{"type": "tool_result", "tool_use_id": "bg", "content": "Running in the background"}]}}),
+        ];
+        assert_eq!(retry_messages(&[fails, fails, fails], &sent_off).len(), 1, "in the background is not a pass");
+    }
+
+    /// Codex answers before a long command ends; only an exit code of 0 says that it passed.
+    #[test]
+    fn a_codex_command_that_still_runs_or_failed_is_no_pass() {
+        let left = |second: Value, look: Option<(Value, Value)>| {
+            let failed = json!("Process exited with code 1\nOutput:\nassertion failed: the cart total is 3, not 4");
+            let run = |id: &str, output: Value| {
+                let row = |payload: Value| json!({"type": "response_item", "timestamp": "2026-12-26T15:34:50Z", "payload": payload});
+                let js = "const r = await tools.exec_command({cmd:\"cargo test -p shop\"}); text(r.output);";
+                [
+                    row(json!({"type": "custom_tool_call", "name": "exec", "call_id": id, "input": js})),
+                    row(json!({"type": "custom_tool_call_output", "call_id": id, "output": output})),
+                ]
+            };
+            let mut a = Agent::new("c", "codex", Path::new("/x.jsonl"));
+            let mut lines = [run("c1", failed), run("c2", second)].concat();
+            if let Some((call, output)) = look {
+                for mut payload in [call, json!({"type": "custom_tool_call_output", "output": output})] {
+                    payload["call_id"] = json!("c3");
+                    lines.push(
+                        json!({"type": "response_item", "timestamp": "2026-12-26T15:35:50Z", "payload": payload}),
+                    );
+                }
+            }
+            read_codex(&mut a, &rows(&lines), false, &RefCell::new(vec![])).unwrap();
+            a.failures.len()
+        };
+        let texts = |last: &str| {
+            json!([{"type": "input_text", "text": "Script completed\nWall time 30.0 seconds\nOutput:\n"},
+                {"type": "input_text", "text": last}])
+        };
+        let running = || json!("Script running with cell ID 1\nWall time 31.0 seconds\nOutput:\n");
+        assert_eq!(left(running(), None), 1);
+        assert_eq!(left(json!("Process running with session ID 7\nOutput:\n"), None), 1);
+        assert_eq!(left(texts("SESSION_ID=52565"), None), 1);
+        assert!(left(texts("EXIT_CODE=1"), None) >= 1);
+        assert_eq!(left(texts("EXIT_CODE=0"), None), 0);
+        assert_eq!(left(json!("Process exited with code 0\nOutput:\nok"), None), 0);
+        // the result comes with a later look at it
+        let wait = json!({"type": "function_call", "name": "wait", "arguments": "{\"cell_id\":\"1\"}"});
+        let look = json!({"type": "custom_tool_call", "name": "exec",
+            "input": "const r = await tools.write_stdin({session_id:52565}); text(r.output);"});
+        assert_eq!(left(running(), Some((wait, texts("EXIT_CODE=0")))), 0);
+        assert_eq!(left(texts("SESSION_ID=52565"), Some((look.clone(), texts("SESSION_ID=52565")))), 1);
+        assert_eq!(left(texts("SESSION_ID=52565"), Some((look, texts("EXIT_CODE=0")))), 0);
+    }
+
+    #[test]
+    fn an_agent_that_has_stopped_gets_no_retry_message() {
+        let fails = ("cargo test -p shop", false);
+        let end = json!({"type": "assistant", "timestamp": "2026-12-22T00:05:00Z", "message": {
+            "stop_reason": "end_turn", "content": [{"type": "text", "text": "The test needs a key."}]}});
+        assert!(retry_messages(&[fails, fails, fails], &[end]).is_empty());
+    }
+
+    /// An agent that waits for its turn to run the full tests is neither silent nor without progress, and its job does
+    /// not run beside the other one yet.
+    #[test]
+    fn an_agent_that_waits_for_its_turn_raises_no_alarm() {
+        let _scratch = crate::testkit::scratch("status-queue");
+        let now = now_utc();
+        let ago = |min: i64| now - jiff::SignedDuration::from_mins(min);
+        let agent = |name: &str| {
+            let mut a = Agent::new(name, "claude-code", Path::new(&format!("/{name}.jsonl")));
+            let label = "cargo test".to_string();
+            a.state = WORKING.into();
+            a.last = Some(ago(12));
+            a.pending = vec![(name.into(), Call { name: "Bash".into(), label: label.clone(), command: label.clone() })];
+            a.heavy = vec![HeavyRun { at: ago(12), kind: "test".into(), full: true, label, call_id: name.into() }];
+            a
+        };
+        let ask = |name: &str, root: u32| {
+            crate::queue::ask(crate::queue::Job {
+                ticket: root.into(),
+                root,
+                session: name.into(),
+                call: "exec-1".into(), // Codex's hook has another id than its log
+                ..Default::default()
+            })
+        };
+        let state = |name: &str| {
+            let mut a = agent(name);
+            finish(&mut a, now, 600.0, crate::queue::held_until(name));
+            a.state
+        };
+        let overlaps = |now: Timestamp| {
+            let found = detect::live_findings(&[agent("first"), agent("second")], now);
+            found.iter().filter(|f| f["kind"] == "overlap").count()
+        };
+        assert_eq!((state("second").as_str(), overlaps(now)), (STUCK, 1), "without the queue");
+        // each message names when its cause began, so a new line in the log doesn't send it again (`run_automatic`)
+        let mut often = agent("often");
+        often.heavy =
+            (0..6).map(|i| HeavyRun { at: ago(50 - i), call_id: format!("h{i}"), ..often.heavy[0].clone() }).collect();
+        let found = detect::live_findings(&[agent("first"), agent("second"), often], now);
+        let since = |kind: &str| found.iter().find(|f| f["kind"] == kind).unwrap()["since"].clone();
+        assert_eq!((since("overlap"), since("repeats")), (json!(ago(12).to_string()), json!(ago(50).to_string())));
+        assert!(ask("first", 900_001) && !ask("second", 900_002));
+        assert_eq!((state("second").as_str(), overlaps(now)), (WORKING, 0));
+        assert_eq!(state("first"), STUCK, "it had its turn at once");
+        let mut a = agent("second");
+        a.progress = Some(crate::ladder::events::Progress { since: ago(30), called: ago(1), cut: false });
+        no_progress(&mut a, ago(60), 600.0);
+        assert_eq!(a.state, WORKING);
+        // let through beside the other: nobody is told to wait
+        assert!(crate::queue::handlers().len() == 1 && !crate::queue::start_now("elsewhere"));
+        crate::queue::start_now("");
+        assert!(ask("second", 900_002));
+        assert_eq!(overlaps(now), 0);
     }
 
     /// A command that waits for the person's permission has not run, so the history leaves it out.

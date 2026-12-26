@@ -3,8 +3,8 @@
 // card, its live terminal, what it did and what Assieme did.
 import { asked, isAnswered, type Answer } from "./answers";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, openLink, signinOutcome, teamBringBack,
-  type ActivityRow, type AgentDetail as Detail, type AgentWork, type CutOffTeam, type HeldAnswer, type Limit, type MergeResult, type Pane, type ReviewWaiting, type SigninOutcome, type WaitFor } from "./bridge";
+import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, openLink, queueStartNow, signinOutcome, teamBringBack,
+  type ActivityRow, type AgentDetail as Detail, type AgentWork, type CutOffTeam, type HeldAnswer, type Limit, type MergeResult, type Pane, type Queued, type ReviewWaiting, type SigninOutcome, type WaitFor } from "./bridge";
 import AgentDetail, { Recent } from "./AgentDetail";
 import { AgentPanelMenu, stoppedNote } from "./AgentPanelMenu";
 import FinishedCard, { type ReviewQueue } from "./FinishedCard";
@@ -18,7 +18,7 @@ import Musician from "./Musician";
 import { kindName } from "./kinds";
 import { host, usePreviews } from "./Preview";
 import Terminal from "./Terminal";
-import { CheckRow, IconButton, Key, Notice, PanelHeader, QuestionCard, Sheet, StatusMark, TerminalFrame, TextAction, withCode } from "./ui";
+import { CheckRow, IconButton, InlineNote, Key, Notice, PanelHeader, QuestionCard, Sheet, StatusMark, TerminalFrame, TextAction, withCode } from "./ui";
 import "./AgentPanel.css";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
@@ -158,6 +158,39 @@ function Stopped({ team, role, canReturn, onAct }: { team: string; role: string;
 
 /** The panel's card that asks the person: the usage warning stands in its own box, and Assieme's card asks nobody. */
 const waits = (p: Pane) => `${p.state}/${p.fix?.id ?? ""}`;
+const HEAVY: Record<Queued["what"], [what: string, again: string]> = {
+  test: ["the full tests", "them"], build: ["a build", "one"], job: ["a heavy command", "one"],
+};
+
+/** Paper "Running: an agent waits for its turn": what it waits for, who runs now, and Start it now. */
+function QueuedNote({ team, role, queued: { what, at, behind }, onChanged, onError }: {
+  team: string; role: string; queued: Queued; onChanged: () => void; onError: (text: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [started, setStarted] = useState(false); // until the next look at the team
+  const start = async () => {
+    setBusy(true);
+    try {
+      const r = await queueStartNow(team, role);
+      if (r.ok) setStarted(true);
+      else onError(r.detail);
+      onChanged();
+    } catch (e) {
+      onError(errorText(e));
+    }
+    setBusy(false);
+  };
+  if (started) return null;
+  const runs = behind && (behind.review ? "Assieme tests an agent’s work now. "
+    : `${behind.role ? `\`${behind.role}\`` : "An agent of another team"} runs ${behind.what === what ? HEAVY[what][1] : HEAVY[behind.what][0]} now. `);
+  return (
+    <div className="panel-queued" role="status" data-testid="queued">
+      <InlineNote tone="neutral" beside title={`Waits to run ${HEAVY[what][0]}.`} text={`${runs ?? ""}Starts by itself, at ${at} at the latest.`}
+        actions={<TextAction size="sm" disabled={busy} onClick={() => void start()}>Start it now</TextAction>} />
+    </div>
+  );
+}
+
 /** "Sent to planner at 14:31": what an answer shows until the agent moves on. */
 const sentOf = (a: Answer, p: Pane) => ({ label: a.label!, at: a.held?.at ?? clock(new Date(a.nonce)), held: a.held, was: waits(p) });
 /** What the agent and Assieme did, beside the terminal: closed until the person opens it, then the same for every agent. */
@@ -425,6 +458,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       {note && <p className="panel-note" role="alert">{note}</p>}
       {!watchOnly && <div className="panel-usage"><UsageCard team={team} pane={pane} panes={panes} limits={limits} onChanged={onChanged} /></div>}
       {card}
+      {pane.queued && <QueuedNote team={team} role={role} queued={pane.queued} onChanged={onChanged} onError={setNote} />}
       {sent && !sentClosed && (
         <Notice key={`${sent.at}/${sent.label}`} onDone={() => setSentClosed(true)}
           action={sent.held && sent.held.until > Math.max(now, Date.now()) ? <TextAction size="sm" onClick={() => void undo(sent.held!)}>Undo</TextAction> : undefined}>

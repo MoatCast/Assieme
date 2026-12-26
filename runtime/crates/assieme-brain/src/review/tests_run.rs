@@ -43,6 +43,13 @@ pub fn test_command(path: &Path) -> Option<Vec<String>> {
     }
 }
 
+/// The words of every test command a person chose for a team.
+pub(crate) fn chosen_tests() -> Vec<Vec<String>> {
+    let file = std::fs::read(crate::quiet::state_dir().join(TEAM_TESTS)).unwrap_or_default();
+    let all: BTreeMap<String, crate::reviewer::runs::Command> = serde_json::from_slice(&file).unwrap_or_default();
+    all.into_values().map(|c| c.argv).collect()
+}
+
 /// The first of `names` that the folder's justfile has as a recipe.
 pub(super) fn just_recipe(path: &Path, names: &[&'static str]) -> Option<&'static str> {
     let file = ["justfile", "Justfile", ".justfile"].iter().map(|n| path.join(n)).find(|p| p.is_file())?;
@@ -369,6 +376,28 @@ pub(super) fn run_tests(
 ) {
     let gate = lock(state).test_locks.entry(project.to_string()).or_default().clone();
     let _one_suite_at_a_time = lock(&gate);
+    // a narrow command starts at once; the project's own tests wait for their turn with the agents' full runs
+    let full = runs.iter().any(|(_, cmd)| crate::queue::heavy(&cmd.join(" "), Some(path)).is_some());
+    let say = |text: &str, detail: &str| {
+        let key = (project.to_string(), tip.to_string());
+        if let Some(t) = lock(state).tests.get_mut(&key).filter(|t| t["state"] == "running") {
+            (t["text"], t["detail"]) = (json!(text), json!(detail));
+        }
+    };
+    let _turn = full.then(|| {
+        let mut waited = false;
+        let turn = crate::queue::turn(|| {
+            waited = true;
+            say(
+                "Waiting to run the tests…",
+                "A full test run or build is going on this Mac. The tests start by themselves.",
+            );
+        });
+        if waited {
+            say("Running the tests…", "");
+        }
+        turn
+    });
     let mut result = match run_in_checkout(project, path, tip, runs) {
         None => check("none", "Couldn't run the tests", "Assieme couldn't make a checkout of this commit to test it."),
         Some(ran) => {

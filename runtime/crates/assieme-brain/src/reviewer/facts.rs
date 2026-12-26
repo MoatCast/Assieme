@@ -114,8 +114,8 @@ fn background(row: &Map<String, Value>, command: &str) -> bool {
 /// Flags of a test command that list or compile tests without running them.
 const NO_RUN: [&str; 7] = ["--no-run", "--collect-only", "--co", "--list", "--listTests", "--help", "-h"];
 
-static CODEX_EXIT_0: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r#"Process exited with code 0\b|"?exit_code"?\s*[:=]\s*0\b"#).unwrap());
+pub(crate) static CODEX_EXIT_0: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r#"Process exited with code 0\b|"?(?i:exit_code)"?\s*[:=]\s*0\b"#).unwrap());
 
 #[derive(PartialEq, Clone, Copy, Debug)]
 pub(crate) enum Run {

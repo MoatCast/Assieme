@@ -163,7 +163,8 @@ pub fn stored_key() -> Option<String> {
 
 /// Methods any caller may use without the key: an agent's own tools and its hooks.
 pub fn open(method: &str) -> bool {
-    crate::bridge::METHODS.contains(&method) || ["signals.add", "gate.ask", "gate.delivered"].contains(&method)
+    crate::bridge::METHODS.contains(&method)
+        || ["signals.add", "gate.ask", "gate.delivered", "queue.ask"].contains(&method)
 }
 
 /// Whether process `pid` runs in the terminal of a team's agent: it has that terminal, or its nearest parent with one
@@ -327,6 +328,7 @@ mod tests {
         let r = methods().reply(br#"{"jsonrpc":"2.0","id":1,"method":"mcp.message","params":{}}"#);
         assert_eq!(r["result"], "sent", "{r}");
         assert!(open("signals.add") && open("gate.ask") && open("gate.delivered") && open("mcp.task_set"));
+        assert!(open("queue.ask") && !open("queue.start_now"), "only the person lets a waiting job start");
         assert!(!open("team.stop") && !open("review.merge") && !open("assistant.do"));
     }
 

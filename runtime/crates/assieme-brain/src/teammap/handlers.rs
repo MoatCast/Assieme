@@ -152,6 +152,14 @@ impl Brain {
         );
         add("team.run_found", Box::new(|b, p| b.run_found(arg(p, "team")?, p["on"] == true)));
         add("groups.set", Box::new(|_, p| settings::set_value("groups", &p["groups"], None)));
+        add(
+            "queue.start_now",
+            Box::new(|b, p| {
+                let row = b.live_row(arg(p, "team")?, arg(p, "role")?);
+                let ok = row.is_some_and(|r| crate::queue::start_now(text(&r, "address")));
+                Ok(json!({"ok": ok, "detail": if ok { "" } else { "It no longer waits." }}))
+            }),
+        );
         add("agent.stop", Box::new(|b, p| b.stop_agent(arg(p, "team")?, arg(p, "role")?)));
         add(
             "fix.stop",

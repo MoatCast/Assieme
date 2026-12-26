@@ -394,6 +394,7 @@ pub fn suggest(
         if let Some(message) = w["message"].as_str().filter(|m| !m.is_empty()) {
             let mut s = suggestion(what, agent, addr.get(agent), Some("tell"), message);
             s.insert("label".into(), w["label"].clone());
+            s.insert("since".into(), w["since"].clone());
             add(s);
         }
     }

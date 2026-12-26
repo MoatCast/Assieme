@@ -27,6 +27,7 @@ use git::*;
 pub(crate) use git::{folder_edits, staged_refusal, status, tip, unfinished, untracked};
 use merge::*;
 use steps::*;
+pub(crate) use tests_run::chosen_tests;
 pub use tests_run::test_command;
 use tests_run::*;
 use views::Heard;

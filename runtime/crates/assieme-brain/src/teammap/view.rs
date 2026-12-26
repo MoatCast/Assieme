@@ -578,6 +578,31 @@ fn name_waiting_cards(pane_list: &mut [Value], cards: &[Value]) {
     }
 }
 
+/// What a working agent waits to run, or runs, by the queue for full tests and builds. `queued`: what it waits for, who
+/// runs now (`role` is null for an agent of another team), and when it starts at the latest.
+fn queued(pane_list: &mut [Value], rows: &[Value], now: Timestamp) {
+    crate::queue::refresh(now);
+    for p in pane_list.iter_mut().filter(|p| p["state"] == panes::WORKING) {
+        let address = text(p, "address").to_string();
+        let Some(mut q) = crate::queue::of_terminal(&address, now) else { continue };
+        let what = match text(&q, "what") {
+            "test" => "the full tests",
+            "build" => "a build",
+            _ => "a heavy command",
+        };
+        if q["waits"] == true {
+            p["detail"] = json!(format!("Waits to run {what}"));
+            if q["behind"].is_object() {
+                let row = rows.iter().find(|r| r["address"] == q["behind"]["terminal"]);
+                q["behind"]["role"] = row.map_or(Value::Null, |r| r["labels"][team::ROLE].clone());
+            }
+            p["queued"] = q;
+        } else {
+            p["detail"] = json!(format!("Running {what}"));
+        }
+    }
+}
+
 /// The Board's tasks as the team's header counts them, without the team's own first card; None when it has no others.
 fn task_counts(cards: &[Value]) -> Option<Value> {
     let others: Vec<&Value> = cards.iter().filter(|c| c["own"] != true).collect();
@@ -640,6 +665,7 @@ pub(super) fn build(
         p["edits"] = json!(edits(text(p, "role"))); // null for an agent Assieme didn't start
         p["kind"] = roster.get(text(p, "role")).map_or(Value::Null, |r| r["kind"].clone());
     }
+    queued(&mut pane_list, rows, now);
     if let Some(run) =
         pane_list.iter().any(|p| p["state"] == panes::EXITED).then(|| comeback::run_of(team_name)).flatten()
     {
@@ -769,6 +795,44 @@ mod tests {
         let day = stopped_at(resets.as_millisecond(), now);
         assert!(day.contains(" on "), "{day}");
         assert_eq!(panes[0]["detail"], format!("Stopped: Claude plan limit reached, back at {day}"));
+    }
+
+    #[test]
+    fn a_waiting_agents_line_names_what_it_waits_for_and_who_runs() {
+        let _scratch = crate::testkit::scratch("view-queue");
+        let ask = |root: u32, what: &str| {
+            crate::queue::ask(crate::queue::Job {
+                ticket: root.into(),
+                root,
+                terminal: format!("q{root}"),
+                what: what.into(),
+                part: "sleep 61.7".into(),
+                ..Default::default()
+            })
+        };
+        let me = std::process::id(); // its tests run below this process, as an agent's do below its terminal's first
+        assert!(ask(me, "test") && !ask(900_002, "build"));
+        let row = |address: &str, role: &str| json!({"address": address, "labels": {team::ROLE: role}});
+        let first = format!("q{me}");
+        let look = |rows: &[Value]| {
+            let pane = |address: &str| json!({"address": address, "state": panes::WORKING, "detail": "thinking"});
+            let mut panes = [pane(&first), pane("q900002")];
+            queued(&mut panes, rows, status::now_utc());
+            panes
+        };
+        let both = [row(&first, "builder-1"), row("q900002", "builder-3")];
+        assert_eq!(look(&both)[0]["detail"], "thinking", "a rule may still refuse it");
+        let mut tests = std::process::Command::new("sleep").arg("61.7").spawn().unwrap();
+        let [runs, waits] = look(&both);
+        assert_eq!((&runs["detail"], &runs["queued"]), (&json!("Running the full tests"), &Value::Null));
+        assert_eq!(waits["detail"], "Waits to run a build");
+        assert_eq!(waits["queued"]["behind"]["role"], "builder-1");
+        assert_eq!(look(&both[1..])[1]["queued"]["behind"]["role"], Value::Null, "an agent of another team");
+        tests.kill().unwrap();
+        tests.wait().unwrap();
+        let [ended, waits] = look(&both);
+        assert_eq!(ended["detail"], "thinking");
+        assert_eq!(waits["queued"]["behind"], Value::Null, "it starts within a second");
     }
 
     /// The log is read once for all the teams of one view, and each team still gets its own rows.

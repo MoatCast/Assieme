@@ -439,6 +439,29 @@ fn finished(w: &World, project: &str, tip: &str) -> Value {
     w.review.stored_tests(project, tip).unwrap()
 }
 
+/// Assieme's own test run takes its turn with the agents' full tests and builds, and says that it waits.
+#[test]
+fn a_review_test_run_waits_for_its_turn() {
+    let w = world("t1", false);
+    commit(&w.dev, "justfile", "check:\n    sleep 2\n");
+    let (project, tip) = (w.project.display().to_string(), w.tip());
+    let other = crate::queue::turn(|| {});
+    let started = w.review.run_agent_tests("t1", "dev", "just check", "", &[]).unwrap();
+    let at = std::time::Instant::now();
+    while w.review.stored_tests(&project, &tip).unwrap()["text"] != "Waiting to run the tests…" {
+        assert!(at.elapsed() < Duration::from_secs(30), "it did not wait");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(other);
+    while w.review.stored_tests(&project, &tip).unwrap()["text"] == "Waiting to run the tests…" {
+        assert!(at.elapsed() < Duration::from_secs(30), "it still says that it waits");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let runs = w.review.stored_tests(&project, &tip).unwrap();
+    assert_eq!((&runs["state"], &runs["text"]), (&json!("running"), &started["text"]), "it runs now: {runs}");
+    assert_eq!(finished(&w, &project, &tip)["state"], "ok");
+}
+
 /// A session names the command as text; the app sends its folder and words. Only a plain test command runs, or the
 /// one the person chose for the team, whatever it is called.
 #[test]

@@ -66,6 +66,32 @@ test.each([
   expect(screen.getByText(says)).toBeInTheDocument();
 });
 
+test("an agent that waits for its turn says who runs and until when, and starts on a click", async () => {
+  const queued = (over: object) => pane("builder-3", { state: "working", detail: "Waits to run the full tests",
+    queued: { what: "test", label: "pytest", at: "14:40", behind: { role: "builder-1", what: "test", review: false }, ...over } });
+  const said = () => screen.getByTestId("queued").textContent;
+  b.queueStartNow.mockResolvedValue({ ok: true, detail: "" });
+  const { props, rerender } = await show(queued({}));
+  expect(said()).toBe("Waits to run the full tests.builder-1 runs them now. Starts by itself, at 14:40 at the latest.Start it now");
+  fireEvent.click(screen.getByRole("button", { name: "Start it now" }));
+  await flush();
+  expect(b.queueStartNow).toHaveBeenCalledWith("shop", "builder-3");
+  expect(props.onChanged).toHaveBeenCalled();
+  expect(screen.queryByTestId("queued")).toBeNull(); // at once, not at the next look at the team
+  rerender(<AgentPanel {...props} pane={pane("builder-3", { state: "working" })} />);
+  const again = (over: object) => rerender(<AgentPanel {...props} pane={queued(over)} />);
+  again({ what: "build", behind: { role: null, what: "test", review: false } });
+  expect(said()).toContain("Waits to run a build.An agent of another team runs the full tests now.");
+  again({ behind: { role: null, what: "test", review: true } });
+  expect(said()).toContain("Assieme tests an agent’s work now.");
+  b.queueStartNow.mockResolvedValue({ ok: false, detail: "It no longer waits." });
+  fireEvent.click(screen.getByRole("button", { name: "Start it now" }));
+  await flush();
+  expect(screen.getByRole("alert")).toHaveTextContent("It no longer waits.");
+  rerender(<AgentPanel {...props} pane={pane("builder-3", { state: "working" })} />);
+  expect(screen.queryByTestId("queued")).toBeNull();
+});
+
 test("a question: how long it asks, the question, numbered answers and a reply link", async () => {
   await show(pane("planner", { state: "asking", since_s: 720, fix: Q("Ship the retry change behind a flag, or straight to main?") }),
     { waiters: ["builder-1", "reviewer"] });

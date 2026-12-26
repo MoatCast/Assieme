@@ -69,6 +69,18 @@ pub fn command_label(tool: &str, command: &str, show_text: bool) -> String {
     format!("{tool}: {shown}")
 }
 
+/// A Codex call's label: the first command its `exec` script runs, or the tool the script calls.
+pub(crate) fn codex_label(tool: &str, command: &str, show_text: bool) -> String {
+    if tool != "exec" {
+        return command_label(tool, command, show_text);
+    }
+    match (crate::shell::commands_of(Some(command)).first(), crate::shell::tools_of(command).first()) {
+        (Some(c), _) => command_label(tool, c, show_text),
+        (None, Some(t)) => format!("{tool}: {t}"),
+        _ => command_label(tool, command, show_text),
+    }
+}
+
 /// The last part of a path.
 /// A file's text: bytes that are not UTF-8 are dropped.
 pub(crate) fn decode_ignore(bytes: &[u8]) -> String {
@@ -765,10 +777,9 @@ fn codex_session(path: &Path, since: Timestamp, show_text: bool) -> Read<(Option
             Some("function_call" | "custom_tool_call") => {
                 let p = p.ok_or(Bad)?;
                 let cmd = codex_command(p)?;
-                let inner = crate::shell::commands_of(Some(&cmd));
                 let name = p.get("name").filter(|v| util::is_set(v)).map_or("?".into(), as_text);
                 let id = id_of(p.get("call_id"));
-                labels.insert(id.clone(), command_label(&name, inner.first().unwrap_or(&cmd), show_text));
+                labels.insert(id.clone(), codex_label(&name, &cmd, show_text));
                 let tool = p.get("name").and_then(Value::as_str);
                 if let Some(job) = detect::note_call(&mut s, tool, Some(&cmd), ts, &id, branch.as_deref()) {
                     jobs.insert(id, job);

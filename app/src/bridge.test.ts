@@ -194,6 +194,7 @@ test("the wave 1 calls use the brain's method names", async () => {
   invoke.mockResolvedValue({});
   const calls: [() => unknown, string, object][] = [
     [() => bridge.agentStop("t", "r"), "agent.stop", { team: "t", role: "r" }],
+    [() => bridge.queueStartNow("t", "r"), "queue.start_now", { team: "t", role: "r" }],
     [() => bridge.fixStop("t", "r"), "fix.stop", { team: "t", role: "r" }],
     [() => bridge.answerUndo("held-1"), "answer.undo", { id: "held-1" }],
     [() => bridge.agentSignin("t", "r"), "agent.signin", { team: "t", role: "r" }],

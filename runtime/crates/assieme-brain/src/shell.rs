@@ -184,6 +184,19 @@ pub fn commands_of(raw: Option<&str>) -> Vec<String> {
     script_commands(raw).into_iter().map(|body| unescape(&body)).collect()
 }
 
+/// The tools a Codex `exec` script calls.
+pub fn tools_of(script: &str) -> Vec<&str> {
+    static TOOL: LazyLock<Regex> = LazyLock::new(|| re(r"\btools\.(\w+)"));
+    TOOL.captures_iter(script).map(|m| m.get(1).unwrap().as_str()).collect()
+}
+
+/// Whether a Codex `exec` script only looks at a command that already runs: `write_stdin` with no text to send.
+pub fn only_looks(script: &str) -> bool {
+    static NO_TEXT: LazyLock<Regex> = LazyLock::new(|| re(r#"\bchars\b["']?\s*:\s*(?:""|''|``)"#));
+    let tools = tools_of(script);
+    !tools.is_empty() && tools.iter().all(|t| *t == "write_stdin") && !NO_TEXT.replace_all(script, "").contains("chars")
+}
+
 /// Bodies of `cmd: "..."` (or `'...'`, or backquotes) in a script.
 fn script_commands(raw: &str) -> Vec<String> {
     let c: Vec<char> = raw.chars().collect();

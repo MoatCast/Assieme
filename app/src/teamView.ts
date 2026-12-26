@@ -183,6 +183,7 @@ function stateOf(p: Pane, map: TeamMap, spans: NonNullable<ReturnType<typeof rea
   if (waitsForYou(p)) return { mark: "needs", words: long ? `Waiting for you, ${long}` : "Waiting for you" };
   if (p.state === "stuck") return { mark: "needs", words: long ? `No progress for ${long}` : "No progress" };
   if (p.state === "at-limit") return { mark: "note", words: p.detail || "Waiting for a limit" };
+  if (p.queued) return { mark: null, words: p.detail };
   const busy = spans.filter((s) => s.state === "busy");
   if (p.state === "working") {
     const last = [...busy].reverse().find((s) => s.open) ?? busy[busy.length - 1];

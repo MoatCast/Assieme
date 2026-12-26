@@ -271,6 +271,7 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     table.extend(crate::signals::Signals::handlers(signals));
     // the gate hook, before each tool call: in memory only, and never routed either
     table.extend(crate::gate::Gate::handlers(gate.clone()));
+    table.extend(crate::queue::handlers());
     // a session's requests to the app on this Mac: never routed, so a team on another machine keeps its full name
     table.extend(crate::appwindow::handlers(Arc::new(crate::appwindow::Requests::default()), rt.clone()));
 

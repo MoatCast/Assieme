@@ -99,6 +99,8 @@ pub const METHOD_NAMES: &[&str] = &[
     "preview.stop",
     "project.check",
     "projects.list",
+    "queue.ask",
+    "queue.start_now",
     "quiet.pairs",
     "quiet.set",
     "remote.check",

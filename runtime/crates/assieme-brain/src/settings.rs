@@ -38,6 +38,11 @@ fn plan_cap_ok(v: &Value) -> bool {
     v.as_u64().is_some_and(|n| n <= PLAN_CAP)
 }
 
+/// How many full test runs and builds go at once on this Mac: one, two, or 0 for no limit (`queue`).
+fn heavy_jobs_ok(v: &Value) -> bool {
+    v.as_u64().is_some_and(|n| n <= 2)
+}
+
 /// When Not now on the claim check ends: a time, or null.
 fn not_now_ok(v: &Value) -> bool {
     v.is_null() || v.as_str().is_some_and(|t| t.parse::<jiff::Timestamp>().is_ok())
@@ -124,6 +129,9 @@ fn clean(raw: &Map<String, Value>) -> Value {
     // Keep Mac awake and Defaults for new teams: only once set, so older files read as before
     if let Some(ms) = int(raw.get("recent_cleared_ms")) {
         s["recent_cleared_ms"] = ms; // Clear history in Recent teams: only once set, so older files read as before
+    }
+    if let Some(n) = raw.get("heavy_jobs").filter(|n| heavy_jobs_ok(n)) {
+        s["heavy_jobs"] = n.clone(); // absent is one at a time, so older files read as before
     }
     if raw.get("keep_awake") == Some(&Value::Bool(true)) {
         s["keep_awake"] = json!(true);
@@ -273,6 +281,7 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
     }
     let good = match top {
         "fixes" => FIXES.contains(&sub) && (value == "ask" || value == "auto" || value == "off"),
+        "heavy_jobs" => sub.is_empty() && heavy_jobs_ok(value),
         "keep_awake" => sub.is_empty() && value.is_boolean(),
         "folders" => sub.is_empty() && folders_ok(value),
         "recent_cleared_ms" => sub.is_empty() && (value.is_i64() || value.is_u64()),

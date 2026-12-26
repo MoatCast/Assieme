@@ -401,6 +401,11 @@ export type PaneButton = { id: string; label: string; kind: "menu" | "answer" | 
 /** What a card asks (B3): only an agent's ordinary `question` answers to digit keys. Absent from an older service:
  *  treat it as `question`. */
 export type FixAsk = "question" | "permission" | "sandbox" | "assieme";
+/** "job" is a command the project lists as heavy. */
+type Heavy = "test" | "build" | "job";
+export type Queued = { what: Heavy; label: string; at: string;
+  /** What runs now: `role` is null for an agent of another team, and `review` is Assieme's own test run. */
+  behind: { role: string | null; what: Heavy; review: boolean } | null };
 export type Pane = {
   role: string;
   agent: AgentKind;
@@ -419,6 +424,8 @@ export type Pane = {
   holds?: string;
   /** A reviewer: the agent whose changes it is reading. */
   reading?: string;
+  /** It waits for its turn to run the full tests or a build; `at` is when it starts at the latest. */
+  queued?: Queued;
   /** Stopped, and its conversation can be picked up again. */
   can_return?: boolean;
   paused_by_fix?: boolean;
@@ -614,6 +621,8 @@ export const agentHint = (team: string, role: string, text: string) => call<Done
 
 /** Stop one agent: its copy, changes, conversation and question stay until `teamBringBack` names it. */
 export const agentStop = (team: string, role: string) => call<Done>("agent.stop", { team, role });
+/** "Start it now": the full tests or build this agent waits to run start beside the ones that run. */
+export const queueStartNow = (team: string, role: string) => call<Done>("queue.start_now", { team, role });
 export const agentRestart = (team: string, role: string) => call<Done>("agent.restart", { team, role });
 /** Only what the person changed. */
 export type RoleChange = Partial<{ brief: string; level: string; rules: Rule[]; agent: AgentKind; model: string | null;
@@ -1114,6 +1123,8 @@ export type Settings = {
   /** What the fixes act on: minutes of quiet (5–120), and memory full as a share (0.5–0.95). */
   thresholds?: { quiet_minutes: number; memory_full: number };
   keep_awake?: boolean;
+  /** Full test runs and builds at once on this Mac; 0 is no limit, absent is one. */
+  heavy_jobs?: 0 | 1 | 2;
   defaults?: TeamDefaults;
   /** "ladder" (the current rules) or "today" (the earlier rule), for suggestions to agents and for notifications. */
   ladder?: { nudges: "ladder" | "today"; attention: "ladder" | "today" };

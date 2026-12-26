@@ -49,6 +49,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("agent.remove", "Removes an agent from the team and stops it. Its branch and files stay.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("team.move_kind", "Moves the remaining work of a team's agents of one kind to Claude Code: each carries on in its own copy.", &[("team", "team name"), ("from", "agent kind, such as codex")], true),
     ("agent.restart", "Restarts an agent with its saved choice. Whatever it is doing stops.", &[("team", "team name"), ("role", "agent name in the team")], true),
+    ("queue.start_now", "Starts the full tests or build an agent waits to run, beside the ones that run now.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("agent.stop", "Stops one agent. Its conversation, copy and changes stay, ready to review; team.bring_back returns it.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("fix.stop", "Stops Assieme's fix on one agent; the agent is left as it is.", &[("team", "team name"), ("role", "agent name in the team")], true),
     ("agent.hint", "Gives a paused or stuck agent a hint in your words and lets it carry on.", &[("team", "team name"), ("role", "agent name in the team"), ("text", "the hint")], true),

@@ -147,8 +147,8 @@ title = "Assieme reads an agent’s latest output before it acts"
 detail = "On every wake its state and recent output come first; a brief is never resent unread."
 
 [[basic]]
-title = "Assieme asks agents to take turns with heavy jobs"
-detail = "One heavy test run at a time, behind a lock the test command waits on."
+title = "Full test runs and builds take turns"
+detail = "One at a time on this Mac, or as set in Settings › Teams. A waiting agent starts by itself."
 
 [[basic]]
 title = "A lost terminal comes back as a plain terminal, never as an agent without its instructions"

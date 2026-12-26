@@ -1064,7 +1064,9 @@ fn draft_question(folder: &str, roles: &[Value], task: &str) -> String {
             let mut line = format!(
                 "{}: {}, {}, {rules} rule{}",
                 r["name"].as_str().unwrap_or(""),
-                r["level"].as_str().unwrap_or("safe"),
+                r["level"]
+                    .as_str()
+                    .unwrap_or_else(|| preset::default_level(r["checkout"].as_str().unwrap_or("branch"))),
                 if r["container"] == true { "in a container" } else { "on this Mac" },
                 if rules == 1 { "" } else { "s" },
             );
@@ -1300,11 +1302,13 @@ mod tests {
         let roles = [
             json!({"name": "a", "level": "trusted", "container": false, "rules": [{"r": 1}, {"r": 2}], "brief": format!("{brief}{}", "y".repeat(100))}),
             json!({"name": "b", "container": true, "share_signin": true, "rules": [], "brief": ""}),
+            json!({"name": "c", "checkout": "read-only", "rules": [], "brief": ""}),
         ];
         let text = draft_question("proj", &roles, "");
         assert!(text.contains("a: trusted, on this Mac, 2 rules"), "{text}");
         assert!(text.contains(&format!("{brief}…")) && !text.contains(&format!("{brief}y")), "{text}");
         assert!(text.contains("b: safe, in a container, 0 rules (shares sign-in)"), "{text}");
+        assert!(text.contains("c: read-only, on this Mac"), "the level it starts with: {text}");
     }
 
     #[test]

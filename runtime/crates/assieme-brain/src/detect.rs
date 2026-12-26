@@ -94,7 +94,7 @@ fn isdigit(s: &str) -> bool {
 }
 
 /// No path or selector means the whole suite. Anything unclear counts as narrow, so it errs towards quiet.
-fn is_full(rest: &[String]) -> bool {
+pub(crate) fn is_full(rest: &[String]) -> bool {
     static REDIRECTED: LazyLock<Regex> = LazyLock::new(|| re(r"^\d*[<>]"));
     for w in rest {
         if REDIRECTED.is_match(w) {
@@ -136,6 +136,14 @@ pub fn heavy_runs(command: &str, extra: &[String]) -> Vec<(String, bool, String)
         }
     }
     out
+}
+
+/// What a command checks: the program of its test run or build, so a narrower run counts as the same check; else the
+/// command itself, hashed.
+pub(crate) fn check_of(command: &str, cwd: Option<&str>) -> String {
+    let extra = project_heavy(cwd);
+    let run = commands_of(Some(command)).iter().find_map(|c| heavy_runs(c, &extra).into_iter().next());
+    run.map_or_else(|| crate::ladder::nudge::command_key(command), |r| r.2)
 }
 
 /// Where a project lists its own heavy commands.
@@ -351,12 +359,12 @@ fn loop_finding(agent: &str, (label, times): &(String, Vec<Timestamp>), mut extr
         "loop",
         Some(agent),
         format!(
-            "{agent} is going in circles: `{label}` hit the same failure {} times ({})",
+            "{agent} may be going in circles: `{label}` failed {} times with similar output ({})",
             times.len(),
             history.join(", ")
         ),
-        "Retrying has not changed the result, and each try costs time and tokens".into(),
-        "Stop it and have it try a different approach",
+        "Each try costs time and tokens".into(),
+        "Have it try a different approach",
         extra,
     )
 }
@@ -596,7 +604,17 @@ pub fn analyse(sessions: &[Session], now: Option<Timestamp>) -> Value {
     for s in sessions {
         slot(&mut per, &s.agent).push(s);
     }
-    let mut jobs = unique_jobs(sessions);
+    // in its agent's log a job starts when it asked for its turn
+    let waits = crate::queue::waits();
+    let jobs: Vec<(&str, Job)> = unique_jobs(sessions)
+        .into_iter()
+        .map(|(who, j)| {
+            let turn = j.runs.iter().find_map(|r| crate::queue::turn_of(&waits, &j.id, &r.2, j.start));
+            let turn = turn.unwrap_or(j.start);
+            (who, Job { start: j.start.max(turn), ..j.clone() })
+        })
+        .collect();
+    let mut jobs: Vec<(&str, &Job)> = jobs.iter().map(|(who, j)| (*who, j)).collect();
     jobs.sort_by_key(|(_, j)| j.start);
     let (agents, everyone) = context_findings(&per, now, &mut findings);
     let (overlaps, worst_repeat, worst_minutes) = heavy_findings(&jobs, &mut findings);
@@ -696,14 +714,20 @@ pub fn live_findings(agents: &[Agent], now: Timestamp) -> Vec<Value> {
     for a in &active {
         let failures: Vec<_> =
             a.failures.iter().map(|f| (f.at, f.sig.clone(), f.turn_start, f.label.clone())).collect();
-        for x in loops(&failures).iter().filter(|x| secs(now, *x.1.last().unwrap()) <= LOOP_LIVE) {
+        // one that has stopped is not retrying: a message would only wake it
+        let retrying = matches!(a.state.as_str(), crate::status::WORKING | crate::status::STUCK);
+        for x in loops(&failures).iter().filter(|x| retrying && secs(now, *x.1.last().unwrap()) <= LOOP_LIVE) {
             let message = format!(
-                "assieme: `{}` has failed the same way {} times. Stop retrying it. Say what you have \
-                                   tried, then try a different approach.",
+                "assieme: `{}` has failed {} times with similar output, and has not passed in between. If you have \
+                 already changed your approach, carry on. If not, say what you have tried, then try a different one.",
                 x.0,
                 x.1.len()
             );
-            out.push(loop_finding(&a.name, x, json!({"label": "Tell it to change approach", "message": message})));
+            out.push(loop_finding(
+                &a.name,
+                x,
+                json!({"label": "Ask it to try another way", "message": message, "since": x.1[0].to_string()}),
+            ));
         }
         let mut full: Vec<(&str, Vec<f64>)> = vec![];
         for h in a.heavy.iter().filter(|h| h.full && h.at >= now - jiff::SignedDuration::from_hours(1)) {
@@ -713,13 +737,16 @@ pub fn live_findings(agents: &[Agent], now: Timestamp) -> Vec<Value> {
             full.iter().filter(|(_, t)| t.len() >= FULL_REPEATS && t.iter().sum::<f64>() >= REPEAT_MIN_SECONDS)
         {
             let n = times.len();
+            let hour = now - jiff::SignedDuration::from_hours(1);
+            let first = a.heavy.iter().filter(|h| h.full && h.at >= hour && h.label == *label).map(|h| h.at).min();
+            let first = first.unwrap_or(now);
             out.push(finding(
                 "repeats",
                 Some(&a.name),
                 format!("{}: full suite ({label}) x{n} this hour", a.name),
                 "A full run costs the most time and machine, and a narrow run usually answers the question".into(),
                 "Have it run only the tests for what it changed",
-                json!({"label": "Ask it to run fewer tests", "count": n, "message": format!("assieme: you have run the \
+                json!({"label": "Ask it to run fewer tests", "count": n, "since": first.to_string(), "message": format!("assieme: you have run the \
                        full suite {n} times this hour. From now on run a narrow run for the files you changed, and the \
                        full suite once before you finish.")}),
             ));
@@ -750,22 +777,28 @@ pub fn live_findings(agents: &[Agent], now: Timestamp) -> Vec<Value> {
             ));
         }
     }
-    let mut running: Vec<(Timestamp, &Agent, &str)> = active
+    let mut running: Vec<(Timestamp, &Agent, &crate::status::HeavyRun)> = active
         .iter()
         .flat_map(|a| {
             a.heavy
                 .iter()
                 .filter(|h| a.pending.iter().any(|(id, _)| *id == h.call_id))
-                .map(move |h| (h.at, *a, h.label.as_str()))
+                .filter(|_| !crate::queue::holds(&crate::status::session_id(a)))
+                .map(move |h| (h.at, *a, h))
         })
         .collect();
     running.sort_by_key(|r| r.0);
     for pair in running.windows(2) {
-        let ((_, first, first_label), (ts, a, label)) = (pair[0], pair[1]);
-        if !std::ptr::eq(a, first) && secs(now, ts) >= OVERLAP_MIN {
+        let ((_, first, one), (ts, a, other)) = (pair[0], pair[1]);
+        let (first_label, label) = (&one.label, &other.label);
+        // one that had its turn runs beside the other because the person or the setting lets it
+        if !std::ptr::eq(a, first)
+            && secs(now, ts) >= OVERLAP_MIN
+            && !crate::queue::let_through(&crate::status::session_id(a))
+        {
             out.push(finding("overlap", Some(&a.name), format!("{} ({first_label}) and {} ({label}) are both running heavy jobs", first.name, a.name),
                 "They compete for the same CPU and memory, so both run slower".into(), "Have one wait for the other",
-                json!({"label": "Ask it to wait", "message": format!("assieme: {} is running a heavy job too. When yours \
+                json!({"label": "Ask it to wait", "since": ts.to_string(), "message": format!("assieme: {} is running a heavy job too. When yours \
                        ends, wait for it to finish before you start another.", first.name)})));
         }
     }

@@ -26,6 +26,7 @@ const DEFAULT_ROWS = {
   agent: (d?: TeamDefaults) => d?.agent || d?.model ? `${kindName(d.agent ?? "claude")}${d?.model ? `, ${(d.agent ?? "claude") === "claude" ? upperFirst(d.model) : d.model}` : ""}` : "Claude Code chooses the model",
   level: (d?: TeamDefaults) => (d?.level ? LEVEL_WORDS[d.level] : "Safe for agents that edit; Read only for reviewers and planners"),
 };
+const QUEUE = "Full tests and builds on this Mac";
 const LEVEL_WORDS: Record<Level, string> = { safe: "Safe", "read-only": "Read only", trusted: "Trusted" };
 
 /** Change… for the agent, model and permissions a new team starts with. */
@@ -102,6 +103,13 @@ export function Teams({ values, onValues, onChangeGroups }: { values: Values | n
         <span className="grow">Agents you started yourself are grouped by project folder.</span>
         <Key size="sm" onClick={onChangeGroups}>Change the groups</Key>
       </div>}
+      <div className="set-list">
+        <Row title={QUEUE} sub="All teams share one queue. After 9 minutes a waiting job starts anyway. Works for Claude Code and Codex; other agents are asked to wait.">
+          <Segmented<"0" | "1" | "2"> size="sm" label={QUEUE} disabled={!values} value={`${values?.heavy_jobs ?? 1}`}
+            options={[{ value: "1", label: "One at a time" }, { value: "2", label: "Two" }, { value: "0", label: "No limit" }]}
+            onChange={(n) => void setSetting("heavy_jobs", Number(n)).then((v) => { onValues(v); setError(""); }).catch((e) => setError(errorText(e)))} />
+        </Row>
+      </div>
       <div className="set-block">
         <div className="set-sub small">
           <h2>Defaults for new teams</h2>

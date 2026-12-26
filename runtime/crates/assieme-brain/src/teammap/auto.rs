@@ -215,7 +215,8 @@ pub(super) fn run_automatic(
                     continue;
                 }
                 let role = text(&p, "role");
-                let started = now - jiff::SignedDuration::from_secs(p["since_s"].as_i64().unwrap_or(0));
+                let started = status::parse_ts(&b["since"])
+                    .unwrap_or_else(|| now - jiff::SignedDuration::from_secs(p["since_s"].as_i64().unwrap_or(0)));
                 let key = fixes::problem_key(name, role, action, started);
                 // since_s jitters by seconds between ticks, so a start near a minute edge may key a minute off
                 if (-1..=1).any(|k| {
@@ -474,6 +475,16 @@ mod tests {
         core.answer("terminal.send", json!({}));
         assert_eq!(tick().len(), 1, "the next tick tries again");
         assert_eq!(core.calls("terminal.send").len(), 2);
+
+        // a working agent's `since_s` starts again at each line of its log: the finding's own start names the problem
+        let later = |since_s: i64| {
+            let pane = json!({"role": "qa", "agent": "claude", "address": "t8", "since_s": since_s, "fix": {"text": "Loop.",
+                "buttons": [{"id": "b", "kind": "action", "action": "tell", "send": "Try another way",
+                             "since": "2026-12-22T00:00:30Z"}]}});
+            let views = BTreeMap::from([("shop".to_string(), json!({"panes": [pane]}))]);
+            run_automatic(&views, &json!({"fixes": {"tell": "auto"}}), &rt, status::now_utc(), &Tokens::new()).len()
+        };
+        assert_eq!((later(600), later(5)), (1, 0), "said once");
     }
 
     /// One automatic fix by `action`, with `extra` on the pane: its row's `measured`.
