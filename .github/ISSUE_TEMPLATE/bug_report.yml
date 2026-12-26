@@ -1,0 +1,53 @@
+name: Report a problem
+description: Assieme did not work as you expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting this. Issues are public, so please remove anything private from logs and screenshots first.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: Include any message Assieme showed. You can paste screenshots here.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do before it happened?
+      description: The steps that lead to the problem, if you know them.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+    validations:
+      required: true
+  - type: input
+    id: assieme
+    attributes:
+      label: Assieme version
+      description: Shown at the bottom of Settings › General.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: Shown in the Apple menu › About This Mac.
+    validations:
+      required: true
+  - type: input
+    id: agents
+    attributes:
+      label: Claude Code and Codex versions
+      description: For the ones you use. Run `claude --version` or `codex --version` in Terminal.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: If the background service did not start, click Copy diagnostics on that screen and paste the text here. Otherwise, the log is in `~/.local/state/assieme/service.log`. Read it before you share it.
+      render: text
