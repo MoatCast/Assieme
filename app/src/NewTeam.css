@@ -133,10 +133,19 @@
 .agent-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); }
 .agent-name { color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-code); }
 .agent-row.one-line { align-items: center; }
-/* A first team's row: the job takes the free width, the permissions stand at the end. */
-.agent-title:has(> .agent-job + .ui-dropdown) { flex-wrap: nowrap; }
-.agent-title:has(> .agent-job + .ui-dropdown) > .agent-job { flex: 1; min-width: 0; }
-.agent-title > :is(.agent-name, .ui-dropdown, .agent-new) { flex-shrink: 0; }
+.agent-title > :is(.agent-name, .ui-dropdown) { flex-shrink: 0; }
+.agent-new { margin-right: var(--spacing-2); }
+/* A first team's card is one grid, so its rows line up: musician, name, role, job (the free width), permissions, More.
+   The gaps are margins, so the name column takes no room when no agent needs one. */
+.agent-card.first { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto auto; }
+.agent-card.first > * { grid-column: 1 / -1; }
+.first > .agent-row, .first .agent-main, .first .agent-title { display: grid; grid-template-columns: subgrid; column-gap: 0; }
+.first .agent-main { grid-column: 2 / 6; margin-inline: var(--spacing-3); }
+.first .agent-main > * { grid-column: 1 / -1; }
+.first .agent-title > .agent-name { grid-column: 1; margin-right: var(--spacing-2); }
+.first .agent-title > .ui-dropdown { grid-column: 2; justify-self: start; }
+.first .agent-title > .agent-job { grid-column: 3; margin-inline: var(--spacing-2); }
+.first .agent-title > .agent-job + .ui-dropdown { grid-column: 4; }
 /* A setting an own-words edit just changed (5c). */
 .ui-dropdown.changed .ui-dropdown-field { box-shadow: var(--color-key) 0 0 0 1px inset; }
 .agent-job { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -144,8 +153,12 @@
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 /* More › and Add an agent are TextActions (sm) pulled into the row's edge, as Paper's negative margins do. */
 .agent-row > .ui-text-action, .agent-card-foot > .ui-text-action { flex-shrink: 0; margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1); }
-/* Five or more agents (Paper 5g): one line each, grouped by role, the list scrolling inside the card. */
-.agent-groups { max-height: 320px; overflow-y: auto; }
+/* Five or more agents (Paper 5g): one line each, grouped by role, the list scrolling inside the card. The list is one
+   grid, so every setting starts at the same place in each row; only the coding agent may be cut short. */
+.agent-groups { display: grid; align-content: start; column-gap: var(--spacing-3); max-height: 320px; overflow-y: auto;
+  grid-template-columns: max-content minmax(max-content, auto) minmax(max-content, auto) minmax(0, auto) minmax(max-content, auto) max-content; }
+.agent-group, .agent-line { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.agent-group-title, .agent-line-notes { grid-column: 1 / -1; }
 /* The team fits the window and only its list scrolls; a window too low for that scrolls the page. */
 .team-body.fit { min-height: 480px; }
 .fit .team-main { min-height: 0; }
@@ -153,13 +166,14 @@
 .agent-group + .agent-group { border-top: 1px solid var(--color-border); }
 .agent-group-title { padding: var(--spacing-3) var(--spacing-4) var(--spacing-1); color: var(--color-text-mute);
   font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.agent-line { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2) var(--spacing-4); }
-.agent-line > .agent-name { flex-shrink: 0; width: calc(var(--spacing-10) * 2 + var(--spacing-4)); }
+.agent-line { align-items: center; justify-items: start; padding: var(--spacing-2) var(--spacing-4); }
+.agent-line > .ui-dropdown { max-width: 100%; }
 .agent-line + .agent-line, .agent-line-notes + .agent-line { border-top: 1px solid var(--color-border); }
-.agent-line > :nth-last-child(2) { margin-left: auto; }
 .agent-line > :last-child { margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1); }
 /* Paper draws the 40 x 52 musician at half size (20 x 26) in one-line rows. */
-.agent-line-avatar { flex-shrink: 0; zoom: 0.5; }
+.agent-line-avatar { zoom: 0.5; }
+/* Beside the side card in a narrow window, "Safe" leaves the room to the coding agent or the job. */
+@media (min-width: 1024px) and (max-width: 1199px) { .agent-card .setting-word { display: none; } }
 .agent-line-notes { display: flex; flex-direction: column; gap: var(--spacing-2); padding: 0 var(--spacing-4) var(--spacing-2); }
 .agent-card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-4); padding: var(--spacing-3) var(--spacing-4);
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }

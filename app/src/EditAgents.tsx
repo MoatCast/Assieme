@@ -68,11 +68,13 @@ export function agentLabel(r: RoleDraft, models: ModelOptions | null) {
   return [kindName(r.agent), model, r.effort && (EFFORT[r.effort] ?? r.effort)].filter(Boolean).join(", ");
 }
 
-/** An agent's setting: an inline Dropdown whose menu is richer than a list. `ring`: an own-words edit just changed it. */
-function Setting({ name, label, ring, children }: { name: string; label: string; ring?: boolean; children: ReactNode }) {
+/** An agent's setting: an inline Dropdown whose menu is richer than a list. `ring`: an own-words edit just changed it.
+ *  `word` ends the label and is hidden where a row is narrow. */
+function Setting({ name, label, word = "", ring, children }: { name: string; label: string; word?: string; ring?: boolean; children: ReactNode }) {
   return (
     <div className={`ui-dropdown inline${ring ? " changed" : ""}`}>
-      <MenuButton className="ui-dropdown-field" width={312} ariaLabel={`${name}: ${label}`} label={<DropdownLabel>{label}</DropdownLabel>}>{children}</MenuButton>
+      <MenuButton className="ui-dropdown-field" width={312} ariaLabel={`${name}: ${label}${word}`}
+        label={<DropdownLabel>{label}{word && <span className="setting-word">{word}</span>}</DropdownLabel>}>{children}</MenuButton>
     </div>
   );
 }
@@ -167,7 +169,7 @@ export function PermissionsMenu({ i, p, long }: { i: number; p: RowProps; long?:
   const level = levelOf(r);
   const [asking, setAsking] = useState(false);
   return (<>
-    <Setting name={`Permissions for ${r.name}`} label={long && level !== "read-only" ? `${LEVEL_NAME[level]} permissions` : LEVEL_NAME[level]} ring={ring("level")}>
+    <Setting name={`Permissions for ${r.name}`} label={LEVEL_NAME[level]} word={long && level !== "read-only" ? " permissions" : ""} ring={ring("level")}>
       <MenuHeading>What <code>{r.name}</code> may do</MenuHeading>
       {LEVELS.filter((l) => offered(l.id, r, p.roles)).map((l) => (
         <MenuItem key={l.id} strong checked={level === l.id} allowed={l.allowed}
@@ -220,8 +222,7 @@ function AgentRow({ i, p, first }: { i: number; p: RowProps; first: boolean }) {
         <div className="agent-title">
           {r.name !== kind && <code className="agent-name">{r.name}</code>}
           <RoleMenu i={i} p={p} />
-          {ring("new") && <span className="agent-new">New</span>}
-          <span className="agent-job">{jobLine(p.jobOf?.(r) ?? r.job, p.roles)}</span>
+          <span className="agent-job">{ring("new") && <span className="agent-new">New</span>}{jobLine(p.jobOf?.(r) ?? r.job, p.roles)}</span>
           {first && <PermissionsMenu i={i} p={p} long />}
         </div>
         {!first && (
@@ -279,7 +280,7 @@ export const GROUP_FROM = 5;
 export default function EditAgents({ head, foot, first, onAdd, ...p }: RowProps & { head?: ReactNode; foot: ReactNode; first: boolean; onAdd: () => void }) {
   const grouped = p.roles.length >= GROUP_FROM;
   return (
-    <div className={`agent-card${grouped ? " grouped" : ""}`}>
+    <div className={`agent-card${grouped ? " grouped" : first ? " first" : ""}`}>
       {head}
       {grouped ? (
         <div className="agent-groups" role="region" aria-label="Agents" tabIndex={0}>

@@ -135,7 +135,7 @@ const app = {
 
     <section class="task wrap" aria-labelledby="task-h">
       <h2 id="task-h">One app, from task to merged work</h2>
-      <img class="shot phone-only" src={picture('task-1-phone')} width="350" height="336" loading="lazy" alt={s.steps[0]!.alt} />
+      <img class="shot phone-only" src={picture('task-1-phone')} width="350" height="300" loading="lazy" alt={s.steps[0]!.alt} />
       <ol class="plain">{s.steps.map((x, i) => <li><i>{i + 1}</i><div><h3>{x.title}</h3><p class="body">{x.text}</p></div></li>)}</ol>
       <div class="choice" data-steps>
         <div class="list">
