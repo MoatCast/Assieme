@@ -95,7 +95,6 @@ test("Continue without a task sits beside Continue while the field is empty (Pap
   expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Continue without a task" }));
   expect(c.onSkip).toHaveBeenCalled();
-  screen.getByText("Without a task, agents start and wait for one.");
   cleanup();
   show({ first: true, position: "3 of 4 · Task" });
   screen.getByText("3 of 4 · Task");
@@ -103,18 +102,15 @@ test("Continue without a task sits beside Continue while the field is empty (Pap
   cleanup();
   show({ task: "Fix login" });
   expect(screen.queryByRole("button", { name: "Continue without a task" })).toBeNull();
-  expect(screen.queryByText("Without a task, agents start and wait for one.")).toBeNull();
 });
 
-test("with no project, Continue is off with and without a task, and the field says why (Paper 4e)", () => {
+test("with no project, Continue is off with and without a task (Paper 4e)", () => {
   const c = show({ project: "", canContinue: false, task: "Fix login" });
   expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
-  screen.getByText("Choose a project folder to continue. Assieme lists folders you opened recently and git repositories in your home folder.");
   expect(screen.getByLabelText("Task")).toHaveAttribute("placeholder", "Describe the task in one line, for example “Fix the failing tests”");
   fireEvent.keyDown(screen.getByLabelText("Task"), { key: "Enter" });
   expect(c.onContinue).not.toHaveBeenCalled();
   cleanup();
   show({ project: "", canContinue: false });
   expect(screen.getByRole("button", { name: "Continue without a task" })).toBeDisabled();
-  screen.getByText("Choose a project folder to continue. Assieme lists folders you opened recently and git repositories in your home folder. Without a task, agents start and wait for one.");
 });

@@ -54,9 +54,6 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
             {blank && <TextAction disabled={!canContinue} onClick={onSkip}>Continue without a task</TextAction>}
             <Key kind="primary" disabled={!canContinue || blank} onClick={go}>Continue</Key>
           </div>
-          {(!project || blank) && <p className="composer-reason">
-            {[!project && "Choose a project folder to continue. Assieme lists folders you opened recently and git repositories in your home folder.",
-              blank && "Without a task, agents start and wait for one."].filter(Boolean).join(" ")}</p>}
         </div>
         {folder && <FolderNote {...folder} />}
         </div>

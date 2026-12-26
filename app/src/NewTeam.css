@@ -43,7 +43,6 @@
 .composer-input { padding: 0; border: 0; outline: none; resize: none; overflow-y: auto; max-height: calc(var(--leading-lg) * 6); background: none;
   color: var(--color-text); caret-color: var(--color-text-soft); font: var(--text-lg)/var(--leading-lg) var(--font-ui); field-sizing: content; }
 .composer-input::placeholder { color: var(--color-text-mute); }
-.composer-reason { margin: calc(var(--spacing-6) * -1 + var(--spacing-2)) 0 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 /* The composer's own ring shows focus; the global focus ring would draw a second one inside it. */
 .composer-input:focus-visible { outline: none; }
 .composer-controls { display: flex; align-items: center; gap: var(--spacing-3); }
