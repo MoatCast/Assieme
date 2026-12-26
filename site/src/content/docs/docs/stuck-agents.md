@@ -19,7 +19,7 @@ true of any agent in a container.
 | **Repeated command** | A reviewer or planner runs the same command four times in a row | Tells it to stop, say what it wants to achieve, and try another way |
 | **Hung command** | Claude Code only: a command in the background has had no output and used no processor time for 20 minutes | Tells the agent to stop the command and run it again |
 | **Memory full** | An idle agent that exchanges messages with others has used more than 75% of its memory, and at least 150,000 tokens | Sends `/compact`, which shortens the conversation |
-| **Refused commands** | The agent's permissions refused the same command twice in 30 minutes | Tells it not to retry, and to find another way or ask you |
+| **Refused commands** | The agent's permissions refused the same command twice in 30 minutes | Tells it not to retry or to reach the same result another way, but to carry on with its other work or ask you |
 | **Messages with no new work** | One agent's messages keep waking another that then has no work to do | Holds routine messages so that they do not wake the other agent. They arrive when it is next working, or after 20 minutes. Questions always go through |
 
 "Memory" here means the agent's context: the part of the conversation it can still use.
@@ -29,6 +29,18 @@ only after 20 minutes, and only if the command uses no processor time.
 
 A builder that repeats a command is not stuck while it still saves edits or passes tests. Running the same test after
 each edit is normal work.
+
+An agent that waits for [its turn to run the full tests or a
+build](./limits-and-schedules.md#full-tests-and-builds-take-turns) is not stuck either. The time it waits does not
+count.
+
+Under the **Refused commands** setting, Assieme also sends a message to an agent that:
+
+- runs a command that fails three times with similar output within two hours, with no pass in between
+- runs the same full test command three times in an hour, for at least 3 minutes in total
+- runs a full test or build at the same time as another agent, unless the queue let it start
+
+It sends each message once for the same cause.
 
 ## What happens after a fix
 

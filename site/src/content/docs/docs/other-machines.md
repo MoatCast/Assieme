@@ -58,7 +58,8 @@ few details:
 | A merge changes the project on your Mac | A merge changes the project on that machine. Push or pull to bring it to your Mac |
 | Tests run on your Mac | Tests run on that machine, with the tools installed there |
 | A preview runs on your Mac and opens in your browser | The preview runs there and opens in your browser. Assieme carries it over SSH to a `localhost` address on your Mac |
-| A pull request uses your git and GitHub sign-in | It uses the git and GitHub sign-in on that machine |
+| A pull request, or a push by an agent with [Full control](./permissions-and-privacy.md#full-control), uses your git and GitHub sign-in | It uses the git and GitHub sign-in on that machine |
+| Full tests and builds of all teams [take turns](./limits-and-schedules.md#full-tests-and-builds-take-turns) | That machine has its own queue, which runs one at a time. The setting on your Mac does not change it |
 | A model on your Mac or your Claude plan lists [an agent's claims](./how-it-checks-claims.md) | A model on that machine or the Claude plan signed in there lists them. You choose once for each machine |
 | You can [schedule a run](./limits-and-schedules.md#schedule-a-run) | Schedules start teams only on your Mac |
 | **Settings › Fixes**, **Notifications** and the daily limit for new teams apply | **Settings › Fixes** and the daily limit for new teams apply there too. Your choices in **Notifications** do not: you get all notifications from that machine |

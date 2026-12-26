@@ -49,15 +49,19 @@ Assieme suggests two agents:
 
 | Agent | What it does | Permissions |
 |---|---|---|
-| `builder` | Writes the change in its own copy of the project, on its own branch | Safe: edits its own copy and runs tests |
+| `builder` | Writes the change in its own copy of the project, on its own branch | Safe: edits, tests and commits in its own copy |
 | `reviewer` | Reads the change and reports problems | Read only: cannot edit files |
 
 ![The team page for five agents: a planner, two builders, a reviewer and a tester, each with its coding agent and permissions. Above them is a choice of what the team may do: Safe, Trusted or Full control. Below them is a field to change the team in your own words.](../../assets/readme/new-team.webp)
 
 *This example shows a larger team.*
 
-You can keep these settings. If you have both Claude Code and Codex, click **Use Codex for the reviewer**: a different
-coding agent catches different mistakes.
+Above the agents, **What this team may do** is set to **Safe**: the agents ask you when a decision is needed, and you
+merge the work. Keep it for your first team. [Choose what the team
+may do](./choose-a-team.md#choose-what-the-team-may-do) explains **Trusted** and **Full control**.
+
+You can keep the other settings too. If you have both Claude Code and Codex, click **Use Codex for the reviewer**: a
+different coding agent catches different mistakes.
 
 Click **Start 2 agents**.
 
@@ -74,6 +78,9 @@ The list on the left groups the agents by what they need from you:
 
 Click an agent to see its live terminal. You can close the window: the agents keep running, and Assieme stays in the
 menu bar.
+
+An agent that shows "Waits to run the full tests" is waiting for its turn, because [full tests and builds run one at a
+time](./limits-and-schedules.md#full-tests-and-builds-take-turns). It starts by itself.
 
 ### See the whole team
 
@@ -124,7 +131,8 @@ Every fix is listed in **Activity**, with its result.
 When the builder finishes, it sends its change to the reviewer. Wait until the reviewer has finished too, so that you
 see its comments. Then select the builder and click **Review changes**.
 
-Assieme now runs your project's tests on the change. If it cannot find the test command, it asks you for it once.
+Assieme now runs your project's tests on the change. If another full test run or a build is going on, it shows "Waiting
+to run the tests…" first. If it cannot find the test command, it asks you for it once.
 
 Check three places before you merge:
 
@@ -187,6 +195,13 @@ change out in its own copy, and you review and merge the result.
 
 The reviewer keeps running after the merge. Choose **File › Stop Team…** or press **⌘.**, then click **Stop team**. Work
 you have not merged stays in each agent's copy, ready to review.
+
+The team's page then shows when it stopped and what it did. Click **Review ›** beside an agent to read its changes. To
+continue, click one of these:
+
+- **New team** starts another team.
+- **Bring back** returns Claude Code and Codex agents to their own conversations.
+- **Start fresh** gives the same task to new conversations.
 
 ### Bring a team back
 

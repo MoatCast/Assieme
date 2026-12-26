@@ -74,6 +74,9 @@ Before you use these commands in a script:
 - If an agent's copy has uncommitted changes, the team does not start again. Commit or remove them first.
 - The daily limit in **Settings › General** does not apply to a team started this way.
 - **Bring back** and **Start fresh** in the app cannot restart such a team. Use the command.
+- With `level = "full"`, the lead of such a team cannot use [Assieme's own merge and
+  push](./permissions-and-privacy.md#full-control). It can still run `git merge` and `git push`, without Assieme's
+  checks.
 - The agents in a team cannot use `assieme`. Run these commands in your own terminal.
 
 ### Describe a team in a folder
@@ -114,7 +117,7 @@ parent = "builder"
 | `agent` | `claude`, `codex`, `gemini`, `opencode`, `cursor` or `antigravity` |
 | `kind` | `planner`, `builder`, `reviewer` or `tester` |
 | `checkout` | `branch` gives the agent its own copy and branch. `read-only` gives it a copy without a branch, for an agent that does not edit. The default is `branch` |
-| `level` | `safe`, `read-only` or `trusted`. Always set it: without it, Assieme applies no permission level. See [Choose a level](./permissions-and-privacy.md#choose-a-level) |
+| `level` | `safe`, `read-only`, `trusted` or `full`, which is Full control. Without it, an agent with a branch starts at `safe` and one without starts at `read-only`. See [Choose a level](./permissions-and-privacy.md#choose-a-level) |
 | `parent` | The agent it reports to |
 | `brief` | The instructions file, if it is not the agent's name with `.md` |
 | `model`, `effort` | The model and effort, if you do not want the defaults. `effort` is `low`, `medium`, `high`, `xhigh` or `max`, and also `ultra` for Codex. Leave it out for `gemini`, `opencode` and `cursor`, which have no effort setting |

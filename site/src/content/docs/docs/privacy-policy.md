@@ -4,7 +4,7 @@ description: What Assieme and its plugin for Claude Code and Codex do with your 
 ---
 
 This policy covers the Assieme app, its plugin for Claude Code and Codex, and the website assieme.dev. It was last changed
-on 25 December 2026.
+on 26 December 2026.
 
 **Assieme's developers do not receive your code, your conversations or information about how you use the app.** Assieme has
 no account, no telemetry and no server of its own.
@@ -21,7 +21,7 @@ and shows how to delete it.
 |---|---|---|
 | Your code, tasks and messages | The company behind each coding agent you run, such as Anthropic or OpenAI | While that agent works, and when Assieme uses your own Claude Code or Codex for a small job, such as suggesting an answer |
 | Your agents' terminals and changes | Anthropic or OpenAI | When you ask a session that has the plugin about your agents |
-| Your commits | Your git remote | When you push or open a pull request |
+| Your commits | Your git remote | When you push or open a pull request, or when an agent to which you gave Full control pushes |
 | Your project | A machine that you connect over SSH | When agents run there |
 | The closing message of an agent | The computer or Claude plan you choose for that check | Only if you turn the check on |
 | Your IP address, as with any download | GitHub | When Assieme looks for an update, or the plugin downloads the app |

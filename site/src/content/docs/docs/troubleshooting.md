@@ -89,18 +89,18 @@ Select the agent to see the reason. The rest of the team keeps working.
 ## A team stopped
 
 When you restart your Mac, or quit Assieme and stop its agents, Assieme offers to bring the team back the next time you
-open it.
+open it. It does the same when a team "stopped unexpectedly". The offer lists each agent and what it will do.
 
 - **Bring the team back** returns each agent to its own conversation, with its changes.
 - **Start fresh** gives each agent a new conversation on the same copy. Uncommitted changes stay.
-- **Leave it stopped** starts no agent. Finished work stays in Review.
+- **Leave it stopped** starts no agent. Finished work stays under **To review**.
 
 Only Claude Code and Codex can return to a conversation. Click **Bring the team back** first. An agent that cannot
-return then shows the reason and **Start it fresh** in its row.
+return then shows the reason in its row, with **Start it fresh** or **Try again**.
 
-If you stopped the team yourself, open it and click **Bring back**. If no agent can return to its conversation,
-only **Start fresh** is offered. For one agent that you stopped, select it and click **Bring back**, or **Start again** if it
-cannot return to its conversation.
+If you stopped the team yourself, click **Bring back** beside it under **Recent teams**. If no agent can return to its
+conversation, only **Start fresh** is offered. For one agent that you stopped, select it and click **Bring back**, or
+**Start again** if it cannot return to its conversation.
 
 If the rest of the team runs again, an agent that did not return is in **Needs you**. When its copy is on the wrong
 branch, click **Switch it back**. Assieme switches the copy to the agent's own branch, keeps its unsaved edits and
@@ -114,6 +114,7 @@ message, then click **Try again**.
 | It is in **Needs you** | Select it, then answer it or [help it](./answer-agents.md) |
 | It shows a permission request again and again | Click **Always allow for this agent**, if it is offered. If not, [add a rule](./permissions-and-privacy.md#allow-or-block-one-command) for the agent. It applies from its next task |
 | It shows **Waiting for builder** | This is normal: it waits for that agent's work |
+| It shows "Waits to run the full tests" or "Waits to run a build" | This is normal: [full tests and builds take turns](./limits-and-schedules.md#full-tests-and-builds-take-turns). It starts by itself after 9 minutes at most. To start it at once, select the agent and click **Start it now** |
 | "Stopped: Codex plan limit reached, back at 14:00" (with your coding agent and time) | Your plan is used up. The agent continues when the plan resets |
 | It is paused at a daily limit | [Allow more tokens](./limits-and-schedules.md#when-a-team-reaches-its-limit), or wait until midnight |
 | **Message held: your unsent text** | You have typed text in its terminal. Send or delete it, and the message goes through. For Claude Code and Codex, you can click **Deliver now, keep my text** instead |
@@ -133,6 +134,9 @@ agents do not work on the same task.
 
 Assieme runs the tests in a temporary copy of the agent's last commit. It links the installed packages (`node_modules`,
 `.venv` or `venv`) from the agent's copy. Other files that git ignores, such as `.env`, are missing.
+
+If you see "Waiting to run the tests…", another full test run or a build is going on this Mac. The tests start by
+themselves.
 
 | Cause | What to do |
 |---|---|
@@ -196,13 +200,13 @@ Assieme does not notify you about routine progress or about fixes that worked.
 1. If the background service does not start, click **Copy diagnostics** on that screen. The text holds your Assieme and
    macOS versions and the end of the service's log. Assieme replaces your home folder and email addresses in it, but
    read it before you share it.
-2. Open an [issue on GitHub](https://github.com/MoatCast/assieme/issues). Say what you did, what you expected and what
-   happened.
+2. Click **Report a problem** in **Settings › General**, or open the [form on
+   GitHub](https://github.com/MoatCast/assieme/issues/new/choose). Say what you did, what you expected and what happened.
 
 The log is in `~/.local/state/assieme/service.log`.
 
 For a security problem, use the [private form](https://github.com/MoatCast/assieme/security/advisories/new) instead. For
-a question, use [Discussions](https://github.com/MoatCast/assieme/discussions).
+a question or an idea, use [Discussions](https://github.com/MoatCast/assieme/discussions).
 
 ## Next step
 

@@ -1,10 +1,10 @@
 ---
 title: Limits and schedules
-description: Pause a team at a daily number of tokens, see how much of your plan is left, and start teams at set times.
+description: Pause a team at a daily number of tokens, let full tests and builds take turns, and start teams at set times.
 ---
 
-A daily limit stops a team from using more tokens than you planned. A schedule starts a team at a set time, for example
-every night.
+A daily limit stops a team from using more tokens than you planned. A shared queue stops several full test runs from
+slowing your Mac at the same time. A schedule starts a team at a set time, for example every night.
 
 ## Set a daily limit
 
@@ -73,6 +73,30 @@ in a container do not report it. If a Claude Code agent was already running when
 When a plan is used up, its agents stop until it resets, whatever daily limit you set. The exception is a Codex account
 with credits: its agents continue and spend the credits.
 
+## Full tests and builds take turns
+
+Several full test runs or builds at the same time can slow your Mac. All teams on this Mac therefore share one queue for
+them. Assieme's own test runs in Review wait in it too.
+
+An agent waits before the command starts, without a message and without using tokens. Its line in the list says "Waits to
+run the full tests" or "Waits to run a build". Select the agent to see what it waits for and the latest time at which
+it starts. To run it at once, beside the other job, click **Start it now**.
+
+A command that has waited 9 minutes starts anyway. Short commands do not wait, such as a test of one file, a type check
+or a watcher.
+
+To change the number of jobs that run at once, open **Settings › Team rules** and set **Full tests and builds on this
+Mac** to **One at a time**, **Two** or **No limit**. **One at a time** is the default.
+
+The queue has these limits:
+
+- **Only Claude Code and Codex agents wait in it,** and not when they run in a container. Other agents are asked to run
+  one full test or build at a time, but Assieme does not hold them back.
+- **It knows common test and build commands.** Assieme may not recognise a script of your own, which then starts at once.
+- **It does not hold back your own commands,** such as a build in your terminal.
+- **Each machine has its own queue.** Teams on [another machine](./other-machines.md) do not wait for this Mac.
+- **It needs the background service.** If the service does not answer, commands start at once.
+
 ## Schedule a run
 
 A scheduled run starts a team on a task by itself, such as updating dependencies every Monday.
@@ -81,7 +105,8 @@ A scheduled run starts a team on a task by itself, such as updating dependencies
 2. Give it a name, choose the project folder, and describe the task.
 3. Choose the team:
    - For **One agent**, set **Uses** (the coding agent and model), **Permissions** and **Daily limit**. The limit starts
-     at the one in **Settings › General**. If you have not set one there, the agent has no limit.
+     at the one in **Settings › General**. If you have not set one there, the agent has no limit. The permissions start
+     at the level in **Settings › Team rules**, under **What new teams may do**.
    - For a team, choose **Saved team**, then pick it from the list. It keeps its own agents, permissions and daily
      limits. The list also has Assieme's built-in teams. You can choose **Saved team** only after you have saved a team.
 4. Choose when it runs: **Daily**, **Weekly** or **Every few hours**.
@@ -89,6 +114,9 @@ A scheduled run starts a team on a task by itself, such as updating dependencies
 
 Describe the task completely, because you may not be there to answer a question. Say what the result should be and how
 to check it.
+
+With **Full control**, a run can merge and push its work while you are away. Read [the limits of that
+level](./permissions-and-privacy.md#full-control) first.
 
 ### Before the first run
 
@@ -100,7 +128,10 @@ to check it.
 
 ### After a run
 
-When the team reports that it is done, its agents stop and their work waits in **Review**. Assieme does not merge it.
+When the team reports that it is done, its agents stop and their work waits in **Review**, where you merge it. If the
+agent at the top of the team has Full control, it merges the work itself during the run: **Activity** lists what it
+merged, and the rest waits in **Review**.
+
 You get a notification if **When work finishes** is on in **Settings › Notifications**.
 
 If a run could not start, you get a notification if **When you are needed** is on, and the schedule's row shows the

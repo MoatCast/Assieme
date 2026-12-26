@@ -9,8 +9,8 @@ name means "together" in Italian.
 
 ![The Assieme window: the agents in a list on the left, and Team overview on the right with a timeline of when each agent worked. An agent's question is answered with one click, and at the end the team has 2 changes to review.](../../assets/readme/overview.gif)
 
-It works with the coding agents you already use: Claude Code, Codex, Antigravity, Gemini CLI, OpenCode and Grok Build (formerly Cursor).
-You can mix them in one team. Assieme starts each one with your own sign-in and plan.
+It works with the coding agents you already use: Claude Code, Codex, Antigravity, Gemini CLI, OpenCode and Grok Build
+(formerly Cursor). You can mix them in one team. Assieme starts each one with your own sign-in and plan.
 
 ## Is it for you?
 
@@ -29,7 +29,8 @@ but the app itself runs only on your Mac.
 3. **Assieme watches the team.** An agent with a question moves to the top of the list. An agent that stops making
    progress gets a message to try another way, and Assieme checks whether it helped.
 4. **You review and merge.** Assieme runs the tests, looks for conflicts, and shows what the agent did. Your branch
-   changes only when you merge.
+   changes only when you merge, unless you give the team [Full
+   control](./choose-a-team.md#choose-what-the-team-may-do).
 
 ## What it adds to tmux and git worktrees
 
@@ -53,9 +54,11 @@ and Codex, and not when they run in a container. It does not run the tests of an
   whether the change is right.
 - **It does not lower the cost.** Several agents use your plan faster than one. You can set a [daily token
   limit](./limits-and-schedules.md).
-- **It does not push your code.** Agents in a team cannot use `git push`. Your work leaves your Mac through git only
-  when you open a pull request or push it yourself. This block prevents mistakes; it is not a security boundary. For
-  stronger isolation, [run an agent in a container](./permissions-and-privacy.md#run-an-agent-in-a-container).
+- **It does not push your code, unless you choose Full control.** Teams start at the Safe level, where `git push` is
+  blocked. Your work then leaves your Mac through git only when you open a pull request or push it yourself. This block
+  prevents mistakes; it is not a security boundary. For stronger isolation, [run an agent in a
+  container](./permissions-and-privacy.md#run-an-agent-in-a-container). A team with [Full
+  control](./permissions-and-privacy.md#full-control) merges and pushes without asking you.
 - **It does not end an agent without your say,** except at the end of a [scheduled run](./limits-and-schedules.md). It
   can pause an agent that is stuck or has reached a limit you set. The agent's work stays. A stuck agent waits for you.
   An agent paused at a daily limit continues after midnight, or sooner if you allow it.
@@ -66,7 +69,7 @@ Assieme has no account, no telemetry and no server of its own. Your code goes on
 
 - the coding agents you run, under their own terms
 - [another machine you connect over SSH](./other-machines.md), when you run agents there
-- your git remote, when you push or open a pull request
+- your git remote, when you push or open a pull request, or when an agent with Full control pushes
 - [an assistant you connect to Assieme](./control-from-claude-code-or-codex.md), such as a Claude Code session
 
 Assieme also uses your own Claude Code or Codex for small jobs, such as suggesting answers to an agent's question. That

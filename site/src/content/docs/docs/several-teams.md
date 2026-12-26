@@ -7,7 +7,8 @@ You can run several teams at the same time, for example one for each project. Ea
 [daily limit](./limits-and-schedules.md).
 
 To start another team, press **⌘N** or choose **New team…** in the team menu. The teams that are already running keep
-working.
+working. All teams on this Mac [take turns to run full tests and
+builds](./limits-and-schedules.md#full-tests-and-builds-take-turns).
 
 ## Switch between teams
 
@@ -61,4 +62,5 @@ When you open Assieme again after quitting, your windows return to their places 
 ## Stop a team
 
 Show the team, open the team menu and choose the last item, for example **Stop bookshop…**. You can also press **⌘.**
-(Command and the full stop). The other teams keep running. To stop every team on this Mac, choose **File › Stop All Teams…**.
+(Command and the full stop). The other teams keep running. To stop every team on this Mac, choose **File › Stop All
+Teams…**.

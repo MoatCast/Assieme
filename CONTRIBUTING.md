@@ -7,9 +7,9 @@ changes quickly.
 in [Ideas](https://github.com/MoatCast/assieme/discussions/categories/ideas), or upvote one that is already there, and
 ask for help in [Q&A](https://github.com/MoatCast/assieme/discussions/categories/q-a).
 
-**Bug reports are welcome.** Please [open an issue](https://github.com/MoatCast/assieme/issues) that says what you did,
-what you expected, what happened, and which versions of macOS, Claude Code and Codex you use. Remove anything private
-from logs and screenshots first.
+**Bug reports are welcome.** Please [fill in the bug report form](https://github.com/MoatCast/assieme/issues/new/choose),
+or click Report a problem in Settings › General. It asks what you did, what you expected, what happened, and which
+versions of Assieme, macOS, Claude Code and Codex you use. Remove anything private from logs and screenshots first.
 
 **Code contributions are more than welcome.** Fork the repository and open a pull request against `main`.
 

@@ -104,8 +104,10 @@ offers the models and the Claude plan it finds on it.
 ## What it does not do
 
 - **It does not judge the code.** A change can match every claim and still be wrong. Read it, or ask a reviewer agent.
-- **Its results do not stop a merge.** You decide. There is one wait: if the agent says that a test already fails on
-  your main branch, Assieme runs the tests there, and you can merge when the run ends. This check needs no model.
+- **Its results do not stop a merge.** You decide. An [agent that merges for
+  you](./review-and-merge.md#when-an-agent-merges-for-you) does not wait for them. There is one wait for you: if the
+  agent says that a test already fails on your main branch, Assieme runs the tests there, and you can merge when the run
+  ends. This check needs no model.
 - **It does not find every claim.** It checks at most eight in each message, and reads only the first 40 sentences or
   4,000 characters. It leaves out a sentence with a word such as "not", "no" or "without", even "All tests pass without
   errors". "No uncommitted changes" is an exception and is checked.

@@ -64,7 +64,7 @@ export const steps = [
   },
   {
     title: 'You review and merge',
-    text: 'Assieme runs your tests and shows what each agent did. You decide when the work goes into your project.',
+    text: 'Assieme runs your tests and shows what each agent did. You decide when the work goes into your project, unless you give the team Full control.',
     alt: 'The review of builder-2’s discount codes: the tests pass, the changed files, and the button Merge into main.',
   },
 ];
@@ -117,9 +117,9 @@ export const agents = [
 // The answers are HTML.
 export const questions = [
   { q: 'What does it cost?', a: 'Assieme is free. Your agents use your own plans or API keys, so their work counts towards your plan or is charged to your API account. Assieme uses a small part of the same plan for its own jobs, such as suggesting answers to an agent’s question. Several agents use a plan faster than one: start with two, or set a daily token limit. Grok Build does not record its tokens, so a limit does not count them.' },
-  { q: 'What can agents do while I am away?', a: `At the default level, Safe, an agent can edit and commit on its own branch and run tests. <code>git push</code> and common install and download commands are blocked. Claude Code and Codex decide on other commands in their own automatic mode; the other agents ask you. These limits prevent mistakes and are not a security boundary. <a class="link" href="${links.permissions}">Read about permissions</a>` },
+  { q: 'What can agents do while I am away?', a: `At the default level, Safe, an agent can edit and commit on its own branch and run tests. <code>git push</code> and common install and download commands are blocked. Claude Code and Codex decide on other commands in their own automatic mode; the other agents ask you. With Full control, the agent at the top of the team also merges and pushes without asking. These limits prevent mistakes and are not a security boundary. <a class="link" href="${links.permissions}">Read about permissions</a>` },
   { q: 'Do all five agents get the same help?', a: 'All five get a terminal, their own branch, review and merge. Claude Code and Codex get the most: they run most commands without asking you, Assieme helps them when they are stuck and checks what they say, and they return to their conversations after a restart. OpenCode, Grok Build and Antigravity ask you more often.' },
   { q: 'Do my agents stop when I close the window?', a: 'No. They keep working and Assieme stays in the menu bar. Quitting stops them, so Assieme asks first. Their work is kept.' },
-  { q: 'Where does my code go?', a: 'To the coding agents you run, to your git remote when you push, and to any assistant, model or computer you connect. Assieme also uses your Claude Code or Codex to suggest answers. It has no server, account or telemetry, and contacts GitHub to look for updates.' },
+  { q: 'Where does my code go?', a: 'To the coding agents you run, to your git remote when you or an agent with Full control pushes, and to any assistant, model or computer you connect. Assieme also uses your Claude Code or Codex to suggest answers. It has no server, account or telemetry, and contacts GitHub to look for updates.' },
   { q: 'What does Assieme keep on my Mac?', a: 'A record of what was done, for 30 days, and logs of what Claude Code and Codex agents report: commands, errors and closing messages, used to spot a stuck agent. The logs stay on your Mac, up to 100 MB. You can clear both in Settings.' },
 ];

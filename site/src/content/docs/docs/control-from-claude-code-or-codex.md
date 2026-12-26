@@ -88,6 +88,9 @@ again.
 
 If you refuse, the action does not run.
 
+The table above is about your own session. In a team with [Full control](./permissions-and-privacy.md#full-control), the
+agent at the top of the team merges and pushes without asking you, also when your session started the team.
+
 ### If the session says it cannot ask you
 
 Claude Code has two permission modes that never show you a prompt: `bypassPermissions` and `dontAsk`. In these modes,

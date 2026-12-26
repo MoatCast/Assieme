@@ -88,11 +88,12 @@ you, with no setup.
   Questions go straight through.
 - **Frees up memory.** When an idle agent's memory is over 75% full, Assieme has the agent summarise it to make room.
 - **Stops repeated refusals.** An agent that keeps trying a blocked command is told why it is blocked.
+- **Runs full tests in turn.** Full test runs and builds of all teams on this Mac wait in one queue.
 - **Starts every agent with good habits.** Each agent gets instructions for its role and permissions: a builder
   runs only the tests that matter until the work is done, never weakens a test, and asks after five failed fixes.
 
 The fixes work for Claude Code and Codex agents. Each one is listed with its result. In Settings, you can switch each fix
-to "Ask first" or "Off", and change the instructions of each role.
+to "Ask first" or "Off", and read and change each line of the instructions for a role.
 
 ## Also in Assieme
 
@@ -178,8 +179,10 @@ open src-tauri/target/release/bundle/macos/Assieme.app
 ## Safe by default
 
 - **Your branch changes only when you merge,** and agents cannot use `git push`, unless you give a team Full control.
-  Then its lead merges after the full tests pass, and pushes. This prevents mistakes; it is not a security boundary. For
-  stronger isolation, run an agent in a container.
+  Then the agent at the top of the team, or one that works alone, merges and pushes without asking you. Assieme runs the
+  full tests before such a merge, if the project has any. These limits prevent mistakes; they are not a security
+  boundary. For stronger isolation, run an agent in a container. [Read about
+  permissions](https://assieme.dev/docs/permissions-and-privacy/).
 - **No telemetry, no account and no Assieme server.** Your code goes only to the agents and AI models you use, your git
   remote, and the machines and assistants you connect.
 

@@ -3,14 +3,15 @@ title: Review and merge
 description: What Assieme checks in a finished change, how to send it back, and how to merge, undo or discard it.
 ---
 
-Every agent that edits files works on its own branch. Its change reaches your branch only when you merge it. This page
-explains what Assieme checks first, and what each choice does.
+Every agent that edits files works on its own branch. Its change reaches your branch only when you merge it, unless you
+gave the team Full control: see [When an agent merges for you](#when-an-agent-merges-for-you). This page explains what
+Assieme checks first, and what each choice does.
 
 ## Open a review
 
 Select an agent that has finished and click **Review changes**, or press **⌥⌘R** (press **⌘L** first if you are typing
 in a terminal). Changes from a team you have stopped stay ready to review. When no team is running, the main window
-lists them under **Ready to review from stopped teams**. Click **Review ›** beside one.
+lists them under **To review**. Click one to open its review.
 
 While another team is running, open the team menu in the top bar: it shows which teams have changes to review, and lists
 stopped teams under **Stopped**. Click a stopped team to open its review.
@@ -36,7 +37,9 @@ other.
 ### How the tests run
 
 Assieme runs the tests when you open the review, in a temporary copy of the agent's last commit. They run on your Mac
-with your permissions, and stop after 15 minutes.
+with your permissions, and stop after 15 minutes. If another full test run or a build is going on, the tests line says
+**Waiting to run the tests…**, because [full tests and builds take
+turns](./limits-and-schedules.md#full-tests-and-builds-take-turns). They start by themselves.
 
 Assieme looks for a test command near the changed files, such as a `test` script in `package.json`, `cargo test` or
 `pytest`. If it finds none, it asks **Which command runs this team's tests?** once for each team. Enter one command,
@@ -173,12 +176,40 @@ The undo is also refused if:
 
 ### Remove a merge when Undo has ended
 
-When you can no longer undo a merge, its row in **Activity** says why, such as **Undo has ended: 24 hours have passed.**
-While the team is running, you can click **Remove it from main…** on that row, then **Start an agent to remove it**. The
-button names your own branch.
+When you can no longer undo a merge, yours or an agent's, its row in **Activity** says why, such as **Undo has ended: 24
+hours have passed.** While the team is running, you can click **Remove it from main…** on that row, then **Start an
+agent to remove it**. The button names your own branch.
 
 Assieme adds a builder to the team. It takes the change out in its own copy, keeps the later work, and uses tokens from
 the team's daily limit. Your branch does not change until you review and merge the result.
+
+## When an agent merges for you
+
+In a team with [Full control](./permissions-and-privacy.md#full-control), the agent at the top of the team, or one that
+works alone, merges the work into your branch and pushes it. It does not ask you first. Assieme runs the tests on the
+result of each merge, and refuses the merge if they fail.
+
+**Activity** lists what the agent did. To see only these rows, choose the filter **By agents**.
+
+| Row | What it tells you |
+|---|---|
+| **planner merged builder's work into main** | The work is in your branch. While you can undo it, the second line gives the test result, or says that no tests ran |
+| **planner did not merge builder's work into main** | The merge was refused. The second line says why: a conflict, tests that fail, or your own uncommitted edits in the same files |
+| **planner pushed main to origin** | The branch is on your git remote. The second line gives the number of commits |
+| **planner decided without asking you** | An agent with Full control answered an open question itself. This can be any agent at that level, not only the one that merges. Click **Read why** to read its reason in the **Team brief** |
+
+If your uncommitted edits are in the way, commit them. Assieme does not commit them for an agent.
+
+A merge by an agent does not stop the agent that did the work or remove its copy. Work that the agent has not merged,
+and all work of an agent in a container, stays ready for you to review and merge.
+
+Click **Undo** on the row of a merge within 24 hours, as for [your own merge](#undo-a-merge). It ends earlier when the
+merge has been pushed or the branch has another commit. If the agent that merged is still running, Assieme tells it not
+to merge that work again unless you ask. If it has stopped, it is not told.
+
+The agent is told to push when the task is finished, so **Undo** can end soon after a merge. A push has no **Undo**. To
+take pushed work out, use **Remove it from main…** as in [Remove a merge when Undo has
+ended](#remove-a-merge-when-undo-has-ended), then push the result.
 
 ## Open a pull request instead
 

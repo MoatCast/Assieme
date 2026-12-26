@@ -16,6 +16,10 @@ If you run more than one team, the team name in the top bar also shows when anot
 which teams need you and which have changes to review, including teams you stopped. [Several teams](./several-teams.md)
 explains folders and windows.
 
+In a team with Full control, the agent at the top of the team decides open questions itself and asks you only for what
+you alone can give, such as a sign-in. [Its decisions are in
+Activity](./review-and-merge.md#when-an-agent-merges-for-you).
+
 ## Answer a question
 
 ![The agent builder-2 asks whether a discount code should work in capitals and small letters alike. A click on Yes, both work answers it. The agent then updates the code, runs the tests and finishes.](../../assets/readme/needs-you.gif)
@@ -142,8 +146,9 @@ one. Then click **Save**.
 ### Let a steward answer routine questions
 
 A steward is an extra, read-only agent that answers routine questions from its teammates. When a new team has four
-agents or more, the team page offers it: click **Add a steward** before you start. The steward passes to you any
-question about spending, pushing or merging, the goal, deleting data, weakening tests, or credentials. It never answers
+agents or more, the team page offers it: click **Add a steward** before you start. It is not offered at Full control,
+where the agent at the top of the team answers the others. The steward passes to you any question about spending,
+pushing or merging, the goal, deleting data, weakening tests, a refused command, or credentials. It never answers
 permission requests.
 
 ## Other reasons an agent needs you
