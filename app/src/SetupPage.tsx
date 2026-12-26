@@ -4,14 +4,18 @@ import { TextAction } from "./ui";
 import StageSlot, { type StageProps } from "./StageSlot";
 import "./Setup.css";
 
+export type SetupStep = "mac" | "task" | "team";
+
 /** Over these, ⌘Return is theirs. */
 const OVER = "[role='menu'], [role='listbox'], [aria-modal='true'], .settings, .service-over";
 
 /** The page every Setup page shares (Paper "Setup flow"): the 52 px bar with Back at the left, the position label
  *  ("2 of 4 · This Mac") in the middle and Cancel at the right, the stage behind, the body, and a footer with the keys.
  *  `stage` is either what the slot draws (Welcome, Ready check) or a drawn stage (the pages after Ready check).
+ *  `step` is the step it belongs to, for its colours: setup turns from red to brown on the way (tokens.css, .evening).
  *  `inert` while a sheet is open over it. */
-export default function SetupPage({ stage, position, onBack, backLabel = "‹ Back", onCancel, cancelLabel = "Cancel", footer, children, className = "", inert = false, bodyClass, refocus }: {
+export default function SetupPage({ step, stage, position, onBack, backLabel = "‹ Back", onCancel, cancelLabel = "Cancel", footer, children, className = "", inert = false, bodyClass, refocus }: {
+  step: SetupStep;
   stage?: StageProps | ReactNode;
   /** "N of 4 · Name"; none on the pages Paper leaves it off. */
   position?: string;
@@ -46,7 +50,7 @@ export default function SetupPage({ stage, position, onBack, backLabel = "‹ Ba
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || !e.metaKey || document.querySelector(OVER)) return;
       const page = root.current!;
-      if (page.closest("[hidden], [inert]") || [...document.querySelectorAll(".setup-page")].pop() !== page) return;
+      if (page.closest("[hidden], [inert]") || [...document.querySelectorAll(".setup-page:not(.setup-ghost *)")].pop() !== page) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return; // a held key would run through the pages
@@ -67,7 +71,7 @@ export default function SetupPage({ stage, position, onBack, backLabel = "‹ Ba
     onCancel();
   };
   return (
-    <div ref={root} className={`setup-page setup ${className}`.trim()} inert={inert} onKeyDown={onKeyDown} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
+    <div ref={root} className={`setup-page setup ${className}`.trim()} data-colours={step} inert={inert} onKeyDown={onKeyDown} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
       {drawn ? stage : <StageSlot {...(stage as StageProps)} />}
       <div className={`setup-bar${scrolled ? " over" : ""}`} data-tauri-drag-region>
         <div className="setup-bar-start">{onBack && <TextAction onClick={onBack}>{backLabel}</TextAction>}</div>

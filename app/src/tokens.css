@@ -65,6 +65,40 @@
   --color-scrim: #0B0907CC;
   --color-control-edge: #806F5E;
 
+  /* Setup in the evening: one set of colours per step, from red to brown, and four note colours for every step. `.evening`
+     below puts them in place of the brown ones; no other file names them. */
+  --color-evening-mac-ground: #461918;
+  --color-evening-mac-surface: #291010;
+  --color-evening-mac-raised: #381717;
+  --color-evening-mac-border: #512A28;
+  --color-evening-mac-border-strong: #704442;
+  --color-evening-mac-control-edge: #8D6B62;
+  --color-evening-mac-key-secondary: #593230;
+  --color-evening-mac-key-secondary-hover: #6A3E3B;
+  --color-evening-mac-key-secondary-edge: #1B0909;
+  --color-evening-task-ground: #421C14;
+  --color-evening-task-surface: #28120E;
+  --color-evening-task-raised: #351A15;
+  --color-evening-task-border: #4E2D25;
+  --color-evening-task-border-strong: #6D473F;
+  --color-evening-task-control-edge: #896D60;
+  --color-evening-task-key-secondary: #55352D;
+  --color-evening-task-key-secondary-hover: #664138;
+  --color-evening-task-key-secondary-edge: #1A0A07;
+  --color-evening-team-ground: #3D2114;
+  --color-evening-team-surface: #25140E;
+  --color-evening-team-raised: #321C14;
+  --color-evening-team-border: #493025;
+  --color-evening-team-border-strong: #674A3F;
+  --color-evening-team-control-edge: #846F61;
+  --color-evening-team-key-secondary: #51382E;
+  --color-evening-team-key-secondary-hover: #614438;
+  --color-evening-team-key-secondary-edge: #170B07;
+  --color-evening-needs-you-tint: #6A2420;
+  --color-evening-needs-you-border: #A04A3C;
+  --color-evening-note-tint: #4F3512;
+  --color-evening-note-border: #8A6A2C;
+
   --font-ui: "Instrument Sans", system-ui, sans-serif;
   --font-code: "IBM Plex Mono", ui-monospace, monospace;
 
@@ -127,6 +161,61 @@
   --color-ansi-bright-magenta: #e0bff0;
   --color-ansi-bright-cyan: #9fdfe4;
   --color-ansi-bright-white: #ffffff;
+}
+
+/* Registered as colours, so a page can blend from one set to the next (Setup.css, "Evening"). */
+@property --color-ground { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --color-surface { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --color-raised { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --color-border { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --color-border-strong { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --color-control-edge { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --color-key-secondary { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --color-key-secondary-hover { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --color-key-secondary-edge { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --color-needs-you-tint { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --color-needs-you-border { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --color-note-tint { syntax: "<color>"; inherits: true; initial-value: transparent; }
+@property --color-note-border { syntax: "<color>"; inherits: true; initial-value: transparent; }
+
+/* The setup pages, with their menus and sheets: each colour takes the evening colour of the same name, from the set of the
+   step the page is on (SetupPage's `step`). The parts that differ are listed in Setup.css, "Evening". */
+.evening {
+  --color-ground: var(--color-evening-mac-ground);
+  --color-surface: var(--color-evening-mac-surface);
+  --color-raised: var(--color-evening-mac-raised);
+  --color-border: var(--color-evening-mac-border);
+  --color-border-strong: var(--color-evening-mac-border-strong);
+  --color-control-edge: var(--color-evening-mac-control-edge);
+  --color-key-secondary: var(--color-evening-mac-key-secondary);
+  --color-key-secondary-hover: var(--color-evening-mac-key-secondary-hover);
+  --color-key-secondary-edge: var(--color-evening-mac-key-secondary-edge);
+  --color-needs-you-tint: var(--color-evening-needs-you-tint);
+  --color-needs-you-border: var(--color-evening-needs-you-border);
+  --color-note-tint: var(--color-evening-note-tint);
+  --color-note-border: var(--color-evening-note-border);
+}
+.evening:is([data-colours="task"], :has([data-colours="task"])) {
+  --color-ground: var(--color-evening-task-ground);
+  --color-surface: var(--color-evening-task-surface);
+  --color-raised: var(--color-evening-task-raised);
+  --color-border: var(--color-evening-task-border);
+  --color-border-strong: var(--color-evening-task-border-strong);
+  --color-control-edge: var(--color-evening-task-control-edge);
+  --color-key-secondary: var(--color-evening-task-key-secondary);
+  --color-key-secondary-hover: var(--color-evening-task-key-secondary-hover);
+  --color-key-secondary-edge: var(--color-evening-task-key-secondary-edge);
+}
+.evening:is([data-colours="team"], :has([data-colours="team"])) {
+  --color-ground: var(--color-evening-team-ground);
+  --color-surface: var(--color-evening-team-surface);
+  --color-raised: var(--color-evening-team-raised);
+  --color-border: var(--color-evening-team-border);
+  --color-border-strong: var(--color-evening-team-border-strong);
+  --color-control-edge: var(--color-evening-team-control-edge);
+  --color-key-secondary: var(--color-evening-team-key-secondary);
+  --color-key-secondary-hover: var(--color-evening-team-key-secondary-hover);
+  --color-key-secondary-edge: var(--color-evening-team-key-secondary-edge);
 }
 
 html,

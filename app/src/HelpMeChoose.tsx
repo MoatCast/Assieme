@@ -60,14 +60,14 @@ export default function HelpMeChoose({ presets, last, project, task, machine, ag
     </button>
   );
   return (
-    <SetupPage stage={stage} onBack={onBack} onCancel={onCancel}>
+    <SetupPage step="team" stage={stage} onBack={onBack} onCancel={onCancel}>
       <div className="setup-body">
         <div className="setup-head">
           <h1>Choose a different team</h1>
           <p>Pick a ready-made team. You can change any agent before you start.</p>
         </div>
         <div className="team-options">
-          {last && option("last", "Same as last time", <>{teamSummary(last.roles)}: <code>{name}</code>{last.at && `, ${keptWhen(Date.parse(last.at))}`}</>, last.roles, agentsCount(last.roles.length), () => onPick(last))}
+          {last && option("last", "Same as last time", <>{teamSummary(last.roles)}<br /><code>{name}</code>{last.at && `, ${keptWhen(Date.parse(last.at))}`}</>, last.roles, agentsCount(last.roles.length), () => onPick(last))}
           {presets.map((p) => option(p.id, DESC[p.id] ?? p.label, presetNote(p, false), p.roles,
             `${agentsCount(p.roles.length)}${p.id === "builder-reviewer" ? ", recommended" : ""}`, () => onPick(p)))}
           <div className={`team-option help${since !== null ? " working" : ""}`}>
@@ -78,7 +78,7 @@ export default function HelpMeChoose({ presets, last, project, task, machine, ag
               <span className="option-text"><b>Help me choose</b>
                 <span className="option-status" role="status"><Spinner label={null} />
                   {`Reading the task for ${Math.max(0, Math.round((now - since) / 1000))} s. Uses your ${PLAN[agent] ?? "coding agent’s"} plan`}</span></span>
-              <TextAction onClick={stop}>Stop</TextAction>
+              <TextAction align="end" onClick={stop}>Stop</TextAction>
             </>)}
           </div>
         </div>

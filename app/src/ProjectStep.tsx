@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { folderCreate, pickFolder, pickNewFolder, projectsList, type ProjectEntry } from "./bridge";
 import { keptWhen } from "./newTeamSteps";
 import { RemoteProject } from "./RemoteMachine";
-import { MenuButton, MenuDivider, MenuHeading, MenuItem } from "./ui";
+import { DropdownLabel, MenuButton, MenuDivider, MenuHeading, MenuItem } from "./ui";
 import { errorText } from "./format";
 
 export const shortPath = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
@@ -38,17 +38,17 @@ export default function ProjectStep({ machines, machine, project, recent, onMach
     }
   };
   const machineChip = machines.length > 0 && (
-    <MenuButton className="field-chip" width={240} ariaLabel={`Machine: ${machine ?? "This Mac"}`}
-      label={<><span className="field-chip-pre mute">on</span><span>{machine ?? "This Mac"}</span><span className="caret">▾</span></>}>
+    <span className="field-chip"><span className="mute">on</span><span className="ui-dropdown inline">
+    <MenuButton className="ui-dropdown-field" width={240} ariaLabel={`Machine: ${machine ?? "This Mac"}`} label={<DropdownLabel>{machine ?? "This Mac"}</DropdownLabel>}>
       <MenuItem checked={machine === null} onSelect={() => onMachine(null)}>This Mac</MenuItem>
       {machines.map((m) => <MenuItem key={m} checked={machine === m} onSelect={() => onMachine(m)}>{m}</MenuItem>)}
-    </MenuButton>
+    </MenuButton></span></span>
   );
   if (machine) return (
     <>
       {machineChip}
       <span className="field-chip remote">
-        <span className="field-chip-pre">in</span>
+        <span className="mute">in</span>
         <RemoteProject machine={machine} value={typed} onChange={setTyped} onDone={onUse} />
       </span>
     </>
@@ -56,9 +56,9 @@ export default function ProjectStep({ machines, machine, project, recent, onMach
   return (
     <>
       {machineChip}
-      <MenuButton className="field-chip" width={350} ariaLabel={project ? `Project: ${base(project)}` : "Choose a project folder…"}
-        label={project ? <><span className="field-chip-pre">in</span><code>{base(project)}</code><span className="caret">▾</span></>
-          : <><span>Choose a project folder…</span><span className="caret">▾</span></>}>
+      <span className="field-chip">{project && <span className="mute">in</span>}<span className="ui-dropdown inline">
+      <MenuButton className="ui-dropdown-field" width={350} ariaLabel={project ? `Project: ${base(project)}` : "Choose a project folder…"}
+        label={<DropdownLabel>{project ? <code>{base(project)}</code> : "Choose a project folder…"}</DropdownLabel>}>
         {entries.length > 0 && <>
           <MenuHeading>Recent projects</MenuHeading>
           {entries.map((e) => (
@@ -72,7 +72,7 @@ export default function ProjectStep({ machines, machine, project, recent, onMach
         <MenuItem onSelect={onScript}>Choose a launch script…</MenuItem>
         <MenuDivider />
         <MenuItem onSelect={onBringOver}>Bring your team over from another tool</MenuItem>
-      </MenuButton>
+      </MenuButton></span></span>
     </>
   );
 }

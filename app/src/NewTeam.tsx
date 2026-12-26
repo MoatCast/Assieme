@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import ConnectSheet from "./ConnectSheet";
 import { GET_DOCKER } from "./container";
 import RoleMoreSheet from "./RoleMoreSheet";
@@ -23,10 +23,11 @@ import Offline from "./Offline";
 import PermissionsEditor, { defaultLevel } from "./PermissionsEditor";
 import ProjectStep, { base } from "./ProjectStep";
 import { folderSaveOn, remoteCheck, remoteMachines, startTeamOn } from "./remote";
+import { fadeIn, fadeOut } from "./setupFade";
 import SetupStage, { type SeatOnStage, type SetupScene } from "./SetupStage";
 import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
-import TeamRules, { changeable, rulesOn } from "./TeamRules";
+import TeamRules, { changeable } from "./TeamRules";
 import ToolPicker from "./ToolPicker";
 import { PLAIN_TEXT, Dropdown, InlineNote, Key, Sheet, TextAction, TextField, withCode } from "./ui";
 import Details, { splitDetail } from "./Details";
@@ -121,6 +122,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const [dirty, setDirty] = useState(false); // the person entered or changed an answer: only then is there a draft to keep
   const touched = () => setDirty(true);
   const [leaving, setLeaving] = useState(false); // 8b
+  useLayoutEffect(() => { if (!onBack) fadeIn(root.current!); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- first run is in the evening already
   const [helping, setHelping] = useState(false);
   const [installing, setInstalling] = useState<{ agent: AgentKind; start: "install" | "signin" } | null>(null);
   const [briefOf, setBriefOf] = useState<number | null>(null);
@@ -278,7 +280,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   };
   const discardKept = () => { clearDraft(); setKept(null); setAsking(false); };
 
-  const cancel = () => (project && dirty ? setLeaving(true) : onClose());
+  const leave = () => { fadeOut("cancel"); onClose(); };
+  const cancel = () => (project && dirty ? setLeaving(true) : leave());
   const root = useRef<HTMLDivElement>(null);
   const escape = useRef(() => {});
   const rulesWas = useRef(practiceOn); // the switches as Team rules opened, for Cancel
@@ -463,6 +466,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       if (!f) return;
       const started = await (machine ? startTeamOn(f, machine) : startTeam(f));
       if (!kept) clearDraft(); // a kept draft the person didn't continue stays for next time
+      fadeOut("start");
       onStarted?.(started.team);
       onClose();
     } catch (e) {
@@ -512,20 +516,21 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   };
 
   const seats = assignMusicians(roles.map((r) => ({ kind: r.kind ?? guessKind(r.name), musician: r.musician })));
-  const onStage: SeatOnStage[] = roles.map((r, i) => ({ role: r.name, instrument: seats[i].musician, blocked: later.some((w) => w.name === r.name) }));
-  const scene: SetupScene = kept && asking ? { at: "kept", seats: kept.at === "task" ? [] : onStage }
+  const onStage: SeatOnStage[] = roles.map((r, i) => ({ role: r.name, instrument: seats[i].musician, blocked: { docker: "needs Docker", signin: "needs a sign-in" }[waitFor(r)?.kind as string] }));
+  const scene: SetupScene = kept && asking ? { at: "kept" }
     : leaving && page !== "task" ? { at: "discard", seats: onStage }
     : pending ? { at: "start", seats: onStage }
     : page === "task" ? { at: "task", later: !!last }
-    : page === "other" ? (helping ? { at: "team", seats: [], reading: true } : { at: "team", seats: onStage })
+    : page === "other" ? { at: "task", reading: helping }
     : { at: "team", seats: onStage, imported: !!imported?.running };
   const stage = <SetupStage scene={scene} />;
+  const step = page === "task" || page === "bring" ? "task" : "team";
   const name = base(project);
   const asker = installed[0]?.[0] === "codex" ? "Codex" : "Claude Code";
 
   let body: React.ReactNode;
   enter.current = null;
-  if (offline) body = <SetupPage onCancel={onClose}><div className="setup-body"><Offline afterMs={0} /></div></SetupPage>;
+  if (offline) body = <SetupPage step={step} onCancel={leave}><div className="setup-body"><Offline afterMs={0} /></div></SetupPage>;
   else if (page === "bring") body = (
     <BringOver script={script} onClose={() => setPage("task")} onImported={(d) => apply(d)} />
   );
@@ -578,12 +583,11 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     const blindKinds = [...new Set(blind.map((r) => kindName(r.agent)))];
     const stalled = !blind.length ? "Assieme gets a stalled agent going again and lists each fix in Activity."
       : `Assieme gets a stalled agent going again, except ${andList(blind.map((r) => code(r.name)))}: it can’t tell when ${andList(blindKinds)} ${blindKinds.length === 1 ? "is" : "are"} stuck.`;
-    // 24 = the rules on plus the basics; 14 = the rules that can change.
     const side = practices && (
       <aside className="team-side" aria-label="What Assieme does for this team">
         <div className="team-side-title">What Assieme does for this team</div>
         <div className="team-side-part"><b>Before they start</b>
-          <span>{`Each agent follows ${rulesOn(practices, practiceOn) + practices.basics.length} team rules, ${changeable(practices)} of which you can change. `}
+          <span>{`Each agent gets the team rules for its role. You can change all ${changeable(practices)}. `}
             <TextAction size="sm" onClick={openRules}>See team rules</TextAction></span></div>
         <div className="team-side-part"><b>While they work</b><span>{withCode(stalled)}</span></div>
         <div className="team-side-part"><b>Always</b><span>Each agent works in its own copy. Only you merge, and pushing is blocked.</span></div>
@@ -659,7 +663,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     };
     const notes = Object.fromEntries(roles.map((r, i) => [r.name, noteOf(r, i)]));
     body = (
-      <SetupPage stage={stage} position={imported ? "Bring your team over" : onBack ? "4 of 4 · Team" : undefined}
+      <SetupPage step="team" stage={stage} position={imported ? "Bring your team over" : onBack ? "4 of 4 · Team" : undefined}
         onBack={() => { setStartError(""); setPage("task"); }} onCancel={cancel} footer={footer}>
         <div className={`team-body${roles.length >= GROUP_FROM && !report ? " fit" : ""}`}>
           <div className={`team-main${report ? " changed" : ""}`}>
@@ -713,17 +717,19 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   }
 
   return (
-    <div ref={root} className="newteam-root">
+    <div ref={root} className={onBack ? "newteam-root" : "evening newteam-root"}>{/* in first run FirstRun's wrapper has the colours, so they blend from the step before */}
       {body}
       {kept && asking && loaded && (
+        <div className="evening" data-colours={step}>{/* the evening at once: the page behind it still comes in brown */}
         <Sheet title={<>Continue setting up <code>{base(kept.project)}</code>?</>} onClose={() => setAsking(false)}
           actions={<><Key onClick={discardKept}>Discard and start over</Key><Key kind="primary" onClick={resume}>Continue</Key></>}>
           <p>{`You began setting up this team ${keptWhen(kept.savedAt)}. Your task and team are kept${kept.task ? `: “${kept.task}”` : ""}.`}</p>
         </Sheet>
+        </div>
       )}
-      {leaving && <KeepDraft name={name} onDiscard={() => { if (!kept) clearDraft(); onClose(); }} onStay={() => setLeaving(false)}
+      {leaving && <KeepDraft name={name} onDiscard={() => { if (!kept) clearDraft(); leave(); }} onStay={() => setLeaving(false)}
         replaces={kept ? base(kept.project) : null}
-        onKeep={() => { saveDraft(snapshot()); onClose(); }} />}
+        onKeep={() => { saveDraft(snapshot()); leave(); }} />}
       {moreOf !== null && roles[moreOf] && (
         <RoleMoreSheet role={roles[moreOf]} roles={roles} musician={seats[moreOf].musician} project={project}
           ownJob={![...Object.values(kinds), ...presets.flatMap((p) => p.roles)].some((x) => x.job === roles[moreOf].job)}

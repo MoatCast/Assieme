@@ -1,3 +1,4 @@
+import { lightSeat } from "./eveningShow";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentKind, KindInfo, Level, ModelOptions, RoleDraft, TeamDefaults, TeamDraft, ToolChoice, ToolItem } from "./bridge";
 import { AGENT_KINDS, kindName } from "./kinds";
@@ -196,13 +197,16 @@ export function ToolsButton({ i, p }: { i: number; p: MenuProps }) {
 const More = ({ i, p }: { i: number; p: RowProps }) =>
   <TextAction size="sm" onClick={() => p.onMore(i)} aria-label={`More for ${p.roles[i].name}`}>More ›</TextAction>;
 
+/** The row's player has the light on the stage while the pointer or the keyboard is on the row. */
+const lit = (role: string) => ({ "data-role": role, onMouseEnter: () => lightSeat(role), onMouseLeave: () => lightSeat(null), onFocus: () => lightSeat(role), onBlur: () => lightSeat(null) });
+
 /** One agent on Team and start: its musician, name (left out when it only repeats the role), role and job. A first team
  *  (Paper 5) adds its permissions, the rest is under More; a later team (5d) says all its settings in a sentence. */
 function AgentRow({ i, p, first }: { i: number; p: RowProps; first: boolean }) {
   const { r, kind, ring } = agentOf(i, p);
   const note = p.notes[r.name], error = p.roleErrors[i];
   return (
-    <div className={`agent-row${first && !note && !error ? " one-line" : ""}`}>
+    <div className={`agent-row${first && !note && !error ? " one-line" : ""}`} {...lit(r.name)}>
       <Musician instrument={p.seats[i]?.musician ?? "violin"} state="idle" role={r.name} noDot />
       <div className="agent-main">
         <div className="agent-title">
@@ -235,7 +239,7 @@ function AgentRow({ i, p, first }: { i: number; p: RowProps; first: boolean }) {
 function CompactRow({ i, p }: { i: number; p: RowProps }) {
   const r = p.roles[i];
   return (<>
-    <div className="agent-line">
+    <div className="agent-line" {...lit(r.name)}>
       <span className="agent-line-avatar"><Musician instrument={p.seats[i]?.musician ?? "violin"} state="idle" role={r.name} noDot /></span>
       <code className="agent-name">{r.name}</code>
       <RoleMenu i={i} p={p} />

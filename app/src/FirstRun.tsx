@@ -5,6 +5,7 @@ import BringOver from "./BringOver";
 import NewTeam from "./NewTeam";
 import ServiceScreen from "./ServiceScreen";
 import SetupPages from "./SetupPages";
+import { fadeOut } from "./setupFade";
 import { useQueuedPoll } from "./usePoll";
 import "./Setup.css";
 
@@ -84,17 +85,18 @@ export default function FirstRun({ pollMs = 5000, onSnapshot, onOpenTeam, onLeav
   // The pages stay mounted while another tab shows, so a notification click or Settings loses no answers.
   return (
     <div className="setup-keep" hidden={!shown}>
-      {ready || imported ? (
+      {/* The evening colours, for the setup pages and not for the service screens. */}
+      <div className="evening">{ready || imported ? (
         <NewTeam key={imported?.id ?? "new"} clis={clis} draft={imported}
           onBack={() => { setReady(false); setBack(true); setImported(null); }}
           onClose={close} onDailyLimit={onDailyLimit} settingsOpen={settingsOpen} limits={snap?.limits} onStarted={(t) => { started.current = true; onOpenTeam?.(t); }} />
       ) : (
         <SetupPages initial={back ? "ready" : "welcome"} active={shown} onReady={() => setReady(true)}
-          onCancel={onLeave} onBringOver={() => setImporting(true)} />
+          onCancel={onLeave && (() => { fadeOut("cancel"); onLeave(); })} onBringOver={() => setImporting(true)} />
       )}
       {importing && (
         <BringOver onClose={() => setImporting(false)} onImported={(d) => { setImporting(false); setImported(d); }} />
-      )}
+      )}</div>
       {shown && stage && <div className="service-over">{stage}</div>}
     </div>
   );

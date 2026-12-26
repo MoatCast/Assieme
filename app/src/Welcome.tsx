@@ -12,7 +12,7 @@ export default function Welcome({ onContinue, onBringOver }: { onContinue: () =>
   const reduced = useReducedMotion();
   const scene = useMedia("(max-aspect-ratio: 5/6)") ? "phone-opening" : "opening";
   return (
-    <SetupPage className="welcome" position="1 of 4 · Welcome" bodyClass="welcome-main"
+    <SetupPage step="mac" className="welcome" position="1 of 4 · Welcome" bodyClass="welcome-main"
       stage={mode === "off" ? undefined : <WelcomeStage key={scene} name={scene} still={reduced || mode === "still"} paused={paused} />}>
       <h1>Coding agents you<br />don’t have to watch</h1>
       <p>Assieme runs Claude Code and Codex as a team on this Mac, and tells you when an agent needs an answer.</p>

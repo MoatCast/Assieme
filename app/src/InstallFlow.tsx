@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ToolState } from "./setupScene";
 import {
   installAgent, installProgress, installStop, installTools, openLink, setupCommands, setupStatus, signinAgent, signinOutcome, terminalState,
   type AgentKind, type InstallProgress, type SetupCommands, type SetupStatus, type SigninOutcome,
@@ -64,12 +65,13 @@ export function signinHints(printed: string): { url?: string; code?: string } {
   return { url, code };
 }
 
+const STANDS: Record<SigninOutcome["state"], ToolState> = { waiting: "signing-in", signed_in: "ready", cancelled: "cancelled", timed_out: "timed-out", no_plan: "not-in-plan", failed: "failed" };
 const SILENT_MS = 4000;
 
 /** Installing an agent, then signing in to it, in a terminal the person can see. It sits in InstallSheet, which draws
  *  the sheet (Paper 2b "Setting up this Mac": one sheet for every step). status: a poll that tells when Apple's tools
  *  are there and when the sign-in worked. */
-export default function InstallFlow({ agent, start, status, onDone, onSkip, pollMs = 2000, machine, confirmed = false, onChoose }: {
+export default function InstallFlow({ agent, start, status, onDone, onSkip, pollMs = 2000, machine, confirmed = false, onChoose, onStage }: {
   agent: AgentKind;
   start: "install" | "signin";
   status: SetupStatus | null;
@@ -82,6 +84,8 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
   confirmed?: boolean;
   /** "Choose another coding agent", offered when an install or a sign-in stopped. */
   onChoose?: () => void;
+  /** How it stands, for the player on the stage behind the sheet. */
+  onStage?: (state: ToolState) => void;
 }) {
   const install = machine ? (a: AgentKind) => installAgentOn(a, machine) : installAgent;
   const signin = machine ? (a: AgentKind) => signinAgentOn(a, machine) : signinAgent;
@@ -255,7 +259,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
     <TextAction size="sm" onClick={() => setDetails((d) => !d)} aria-expanded={details}>{details ? "Hide details" : "Show details"}</TextAction>
   );
   const stopped = () => void stopThen(onSkip);
-  const notNow = <TextAction key="not-now" data-escape onClick={stopped}>Not now</TextAction>;
+  const notNow = <TextAction key="not-now" align="end" data-escape onClick={stopped}>Not now</TextAction>;
   const another = onChoose && <TextAction key="another" onClick={() => void stopThen(onChoose)}>Choose another coding agent</TextAction>;
 
   // The sheet holds one frame for every step. While a step runs it has no × and Escape does nothing: the footer's
@@ -263,6 +267,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
   const o = outcome;
   const running = step === "tools" || step === "installing" || (step === "signin" && (!o || o.state === "waiting"));
   const phase = `${step}:${o?.state ?? ""}`;
+  useEffect(() => { onStage?.(step === "failed" ? "failed" : step !== "signin" ? "installing" : o ? STANDS[o.state] : "signing-in"); }, [phase]); // eslint-disable-line react-hooks/exhaustive-deps
   const dialog = useRef<HTMLDivElement>(null);
   // Focus goes to the safe key of each step: the footer's last action.
   useEffect(() => {
@@ -324,7 +329,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
     links = null;
     state = error ? <span className="say bad" role="status">{error}</span> : <CheckRow state="running">Waiting for macOS to finish</CheckRow>;
     key = <Key size="sm" onClick={() => void openTools()}>Open the macOS window again</Key>;
-    foot = <TextAction onClick={onSkip}>Stop setup</TextAction>;
+    foot = <TextAction align="end" onClick={onSkip}>Stop setup</TextAction>;
   } else if (step === "installing") {
     right = "Installing";
     body = `Assieme is running ${INSTALLER[agent] ?? "the installer"}. It usually takes about a minute; this sheet updates by itself.`;
@@ -338,7 +343,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
           </div>
         </div>
       ) : <span className="say"><Spinner label={null} />Installing {name}</span>;
-    foot = <TextAction data-escape onClick={stopped}>Stop installing</TextAction>;
+    foot = <TextAction align="end" data-escape onClick={stopped}>Stop installing</TextAction>;
   } else if (failedInstall) {
     right = "Not installed";
     const unreachable = /resolve host|could not connect|network|offline|timed out/i.test(lastLine);
@@ -371,7 +376,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
       : <>A browser window opens{url ? ` on ${new URL(url).host}` : ""}. Finish there; this updates by itself.{url && <> If no window opens, use this link: {link}</>}</>;
     state = error ? <span className="say bad" role="status">{error}</span> : <CheckRow state="running">Waiting for you in the browser</CheckRow>;
     key = <Key size="sm" disabled={busy} onClick={() => void begin("signin")}>Open the sign-in page again</Key>;
-    foot = <TextAction data-escape onClick={stopped}>Cancel sign-in</TextAction>;
+    foot = <TextAction align="end" data-escape onClick={stopped}>Cancel sign-in</TextAction>;
   }
   return (
     <Sheet size="md" title={`Setting up ${here}`} close={running ? null : true} onClose={running ? () => {} : stopped} actions={foot}>

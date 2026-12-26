@@ -459,15 +459,18 @@ test("Continue on a draft for another machine checks its folder there", async ()
   expect(b.checkProject).not.toHaveBeenCalled();
 });
 
-test("Choose a different team picks a ready-made team; Team rules count what is on", async () => {
+test("Choose a different team picks a ready-made team; the side card says how many rules can change", async () => {
   await open();
   await toTeam();
-  screen.getByText(/Each agent follows 15 team rules, 10 of which you can change/);
+  screen.getByText(/Each agent gets the team rules for its role. You can change all 10/);
   fireEvent.click(button("See team rules"));
   fireEvent.click(screen.getByRole("switch", { name: "Fewer, cheaper messages" }));
   fireEvent.click(button("Done"));
-  screen.getByText(/Each agent follows 13 team rules, 10 of which you can change/);
+  screen.getByText(/You can change all 10/);
+  const colours = () => document.querySelector<HTMLElement>(".setup-page")!.dataset.colours;
+  expect(colours()).toBe("team");
   fireEvent.click(button("Choose a different team"));
+  expect(colours()).toBe("team"); // Task's stage, in the colours of the step it belongs to
   fireEvent.click(button(/One agent/));
   screen.getByRole("heading", { name: "Builder" });
 });
@@ -798,7 +801,7 @@ test("Choose a different team names the last team's folder and when it ran (Pape
   await open();
   await toTeam();
   fireEvent.click(button("Choose a different team"));
-  expect(button(/^Same as last time/).textContent).toContain("planner, 2 builders, reviewer: shop, yesterday");
+  expect(button(/^Same as last time/).textContent).toContain("planner, 2 builders, reviewershop, yesterday");
 });
 
 test("switching an agent to Antigravity takes it out of its container, and no sign-in stays shared", async () => {

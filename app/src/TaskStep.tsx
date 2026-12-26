@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { projectBoard } from "./bridge";
 import FolderNote, { type FolderNoteProps } from "./FolderSetup";
 import SetupPage from "./SetupPage";
+import { playNotes } from "./eveningShow";
 import { Chip, PLAIN_TEXT, Key, TextAction } from "./ui";
 import "./Setup.css";
 import "./NewTeam.css";
@@ -37,7 +38,7 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
   const go = () => canContinue && task.trim() && onContinue();
 
   return (
-    <SetupPage stage={stage} position={position} onBack={onBack} onCancel={onCancel}>
+    <SetupPage step="task" stage={stage} position={position} onBack={onBack} onCancel={onCancel}>
       <div className="setup-body">
         <div className="setup-head">
           <h1>{first ? "What should your first team work on?" : "What should the team work on?"}</h1>
@@ -45,7 +46,7 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
         </div>
         <div className="composer-slot">
         <div className="composer">
-          <textarea {...PLAIN_TEXT} ref={field} rows={1} className="composer-input" aria-label="Task" value={task} onChange={(e) => onTask(e.target.value)}
+          <textarea {...PLAIN_TEXT} ref={field} rows={1} className="composer-input" aria-label="Task" value={task} onChange={(e) => { onTask(e.target.value); playNotes(1); }}
             placeholder="Describe the task in one line, for example “Fix the failing tests”"
             onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), go())} />
           <div className="composer-controls">
@@ -63,7 +64,7 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
           <div className="starters-label">{board ? "From this project’s Board" : "Or start with one of these"}</div>
           <div className="starters-row">
             {starters.map((s) => (
-              <Chip key={s} pressed={task.trim() === s} onClick={() => onTask(s)}>{s}</Chip>
+              <Chip key={s} title={s} pressed={task.trim() === s} onClick={() => { onTask(s); playNotes(3); }}>{s}</Chip>
             ))}
           </div>
         </div>

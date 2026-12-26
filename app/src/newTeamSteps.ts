@@ -20,7 +20,7 @@ export function teamSummary(roles: RoleDraft[]): string {
 
 const NOTES: Record<string, string> = {
   "one-agent": "Works through the task on its own.",
-  "builder-reviewer": "One builds; a second checks every change before you see it.",
+  "builder-reviewer": "One builds; a second checks every change.",
   full: "A planner splits the work for 3 builders, a reviewer and a tester.",
 };
 export const presetNote = (p: Preset, last: boolean) =>
@@ -86,7 +86,7 @@ export function planLine(roles: RoleDraft[], limits: Record<string, Limit>): str
 
 /** Paper 5g: a big team's footer warns that it uses the plan faster ("Nine agents use the plan faster than one."). */
 export const sizeLine = (n: number, from: number) =>
-  n < from ? "" : `${upperFirst(NUMBER[n] ?? String(n))} agents use the plan faster than one. Start fewer to keep within the limit.`;
+  n < from ? "" : `${upperFirst(NUMBER[n] ?? String(n))} agents use the plan faster than one. Start fewer to make your plan last longer.`;
 
 const LEVEL_WORD: Record<string, string> = { "read-only": "Read only", safe: "Safe", trusted: "Trusted" };
 

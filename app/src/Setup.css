@@ -4,10 +4,10 @@
   font-family: var(--font-ui); overflow: auto; }
 /* Every setup page, Welcome to Team and start, is one full-window page: the bar, the stage behind, a body, a footer. */
 .setup.setup-page { position: fixed; inset: 0; z-index: 10; isolation: isolate; font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.setup > :not(:where(.setup-stage-slot, .setup-stage)) { position: relative; z-index: 1; }
+.setup > :not(:where(.setup-stage-slot, .setup-stage, .evening-stage)) { position: relative; z-index: 1; }
 .setup-stage-slot { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
 /* The part with an open menu sits above the footer, which comes later and would cover the menu. */
-.setup.setup-page > :not(.setup-stage-slot):not(.setup-stage):has(.ui-menu) { z-index: 2; }
+.setup.setup-page > :not(.setup-stage-slot, .setup-stage, .evening-stage):has(.ui-menu) { z-index: 2; }
 .setup button { font-family: inherit; }
 
 /* The 52 px bar: Back at the left, the position label centred, Cancel at the right; the left padding clears the window's
@@ -26,11 +26,10 @@
 .setup .setup-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-6);
   box-sizing: border-box; padding: var(--spacing-10) 0 var(--spacing-4) var(--spacing-10); }
 .setup .setup-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-6); flex-shrink: 0; box-sizing: border-box;
-  background: none; border-top: 1px solid var(--color-border); padding: var(--spacing-6) var(--spacing-10); }
+  background: var(--color-ground); border-top: 1px solid var(--color-border); padding: var(--spacing-6) var(--spacing-10); }
 .setup-foot .notes { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .setup-foot .soft { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .setup-foot .mute { margin: 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.setup-foot .reason { flex: 1; margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .setup-foot .keys { display: flex; align-items: center; gap: var(--spacing-3); flex-shrink: 0; }
 
 .setup h1, .setup h2 { margin: 0; font-weight: 500; }
@@ -79,8 +78,11 @@
 @media (max-height: 759px) { .welcome-main { padding-top: var(--spacing-2); } }
 
 /* Ready check (2): one row for each finding, its mark and two lines at the left, its action at the right. */
-.ready-list { display: flex; flex-direction: column; width: 600px; max-width: 100%; border-top: 1px solid var(--color-border); }
-.ready-row { display: flex; align-items: center; gap: var(--spacing-4); min-height: 52px; box-sizing: border-box; padding-block: var(--spacing-3); border-bottom: 1px solid var(--color-border); }
+.ready-list { display: flex; flex-direction: column; flex-shrink: 0; width: 600px; max-width: calc(100% - var(--spacing-10)); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
+.ready-row { display: flex; align-items: center; gap: var(--spacing-4); min-height: 52px; box-sizing: border-box; padding: var(--spacing-3) var(--spacing-4); }
+.ready-row + .ready-row { border-top: 1px solid var(--color-border); }
+.ready-go { display: flex; align-items: center; gap: var(--spacing-4); max-width: 600px; }
+.ready-go p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .ready-row .ui-check { flex: 1; min-width: 0; }
 .ready-row .act { flex-shrink: 0; min-width: 96px; display: flex; justify-content: flex-end; }
 .ready-error { margin: 0; color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -134,3 +136,36 @@
 .setup-keep { display: contents; }
 .setup-keep[hidden] { display: none; }
 .service-over { position: fixed; inset: 0; z-index: 40; display: flex; background: var(--color-ground); }
+
+/* Evening: the setup pages take the colours of their step (tokens.css, .evening). Four parts take another colour of the set than their
+   name says, as Paper's Components page has it. */
+.evening { display: contents; }
+/* From one step to the next the colours blend, and the painted stage with them: the canvas draws the scenery of --tone
+   (eveningShow.ts), 0 This Mac, 1 Task, 2 Team. A page that comes in from the main window is on Task. */
+@property --tone { syntax: "<number>"; inherits: true; initial-value: 1; }
+.evening { --tone: 0; }
+.evening:is([data-colours="task"], :has([data-colours="task"])) { --tone: 1; }
+.evening:is([data-colours="team"], :has([data-colours="team"])) { --tone: 2; }
+.evening:not(:has(.evening-stage.still)), .setup-page[data-fading] {
+  transition-property: --tone, --color-ground, --color-surface, --color-raised, --color-border, --color-border-strong,
+    --color-control-edge, --color-key-secondary, --color-key-secondary-hover, --color-key-secondary-edge,
+    --color-needs-you-tint, --color-needs-you-border, --color-note-tint, --color-note-border;
+  transition-duration: var(--fade, 2400ms); transition-timing-function: ease-in-out; }
+.evening :is(.ui-menu, .ui-sheet, .ui-side) { background: var(--color-surface); }
+.evening :is(.ui-dropdown:not(.inline) .ui-dropdown-field:not(:hover, [aria-expanded="true"]), .ui-text-field-input, .sp-step) { background: var(--color-surface); }
+.evening :is(.ui-menu-item:is(:hover, :focus):not(:disabled), .ui-menu-item[aria-current="true"], .ui-menu-row:is(:hover, :focus-within) > .ui-menu-item:not(:disabled), .ui-menu-second) { background: var(--color-key-secondary); }
+.evening :is(.ui-text-action, .ui-icon-button):hover:not(:disabled) { background: var(--color-key-secondary); }
+.evening :is(.setup-page, .setup-body, .agent-groups, .becomes-nested, .folder-files, .folder-box, .ui-sheet, .ui-side-body, .ui-menu-scroll) { scrollbar-width: thin; scrollbar-color: var(--color-control-edge) transparent; }
+
+/* A page's words rise in and its footer slides up over the stage. */
+.evening .setup-page:not(.welcome) > :not(.evening-stage, .setup-stage-slot, .setup-bar, .setup-foot) { animation: setup-rise 240ms ease-out; }
+.evening .setup-page > .setup-foot { animation: setup-foot 300ms ease-out; }
+@keyframes setup-rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes setup-foot { from { transform: translateY(100%); } }
+
+/* The fades between setup and the main window (setupFade.ts): a picture of the page that was left, over the window. */
+.setup-ghost { display: block; position: fixed; inset: 0; z-index: 15; }
+.setup-ghost, .setup-ghost * { animation: none !important; }
+.setup-ghost .setup-page { background: var(--color-ground); }
+.setup-flyer { position: fixed; z-index: 16; object-fit: contain; image-rendering: pixelated; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .evening { transition: none !important; } .evening .setup-page > * { animation: none !important; } }

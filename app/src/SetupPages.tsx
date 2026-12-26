@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { leaveWelcome, setReady } from "./eveningShow";
 import ReadyCheck from "./ReadyCheck";
 import Welcome from "./Welcome";
 
@@ -14,6 +15,8 @@ export default function SetupPages({ onReady, onCancel, onBringOver, initial = "
   active?: boolean;
 }) {
   const [page, setPage] = useState<"welcome" | "ready">(initial);
-  if (page === "welcome") return <Welcome onContinue={() => setPage("ready")} onBringOver={onBringOver} />;
-  return <ReadyCheck active={active} onBack={() => setPage("welcome")} onCancel={onCancel} onContinue={onReady} />;
+  const [first, setFirst] = useState(false); // Ready check follows Welcome: its rows are checked one by one
+  useEffect(() => void setReady(), []); // the evening's pictures load while Welcome shows, so its sunset starts at once
+  if (page === "welcome") return <Welcome onContinue={() => { leaveWelcome(); setFirst(true); setPage("ready"); }} onBringOver={onBringOver} />;
+  return <ReadyCheck active={active} first={first} onBack={() => setPage("welcome")} onCancel={onCancel} onContinue={onReady} />;
 }

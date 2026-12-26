@@ -65,14 +65,14 @@ export default function ChooseAgent({ initial = "claude", signin, onSignIn, onIn
   };
   return (
     <Sheet size="md" title="Which coding agent should your team use?" close onClose={onClose}
-      actions={<TextAction onClick={onClose}>Not now</TextAction>}>
+      actions={<TextAction align="end" onClick={onClose}>Not now</TextAction>}>
       <div className="setup-sheet-content">
         <p>Assieme runs it for you. Choosing one shows how it installs; it installs only when you say so. New to coding agents: Claude Code works with a paid Claude plan, and Codex works with a free ChatGPT account, with limits.</p>
         <div className="choose-list">
           {FIRST.map(item)}
           <div className="choose-item">
             <button type="button" className="choose-pick" aria-expanded={more} onClick={() => setMore((m) => !m)}>
-              <b>Other coding agents ({OTHERS.length}) ›</b><span>{OTHERS.map(name).join(", ")}</span>
+              <b>Other coding agents ({OTHERS.length}){more ? "" : " ›"}</b><span>{OTHERS.map(name).join(", ")}</span>
             </button>
           </div>
           {more && OTHERS.map(item)}

@@ -1,9 +1,9 @@
 /* Setup flow pages 3 to 8b (Paper "Setup flow"): full-window pages over the stage. Values from the frames; tokens only. */
 .setup-page { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; overflow: auto; isolation: isolate;
   background: var(--color-ground); color: var(--color-text); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.setup-page > :not(:where(.setup-stage-slot, .setup-stage)) { position: relative; z-index: 1; }
+.setup-page > :not(:where(.setup-stage-slot, .setup-stage, .evening-stage)) { position: relative; z-index: 1; }
 /* The part with an open menu sits above the footer, which comes later and would cover the menu. */
-.setup-page > :not(.setup-stage-slot):not(.setup-stage):has(.ui-menu) { z-index: 2; }
+.setup-page > :not(.setup-stage-slot, .setup-stage, .evening-stage):has(.ui-menu) { z-index: 2; }
 /* The :where above keeps this rule the stronger one. The page scrolls under its bar: Back, Cancel and the window's own buttons stay clear of the text. */
 .setup-page > .setup-bar { position: sticky; top: 0; z-index: 3; }
 .setup-page > .setup-bar.over { background: var(--color-ground); border-bottom: 1px solid var(--color-border); }
@@ -11,7 +11,7 @@
 .setup-page .soft { color: var(--color-text-soft); }
 .setup-page .mute { color: var(--color-text-mute); }
 
-.inline-action:focus-visible, .field-chip:focus-visible,
+.inline-action:focus-visible,
 .add-agent:focus-visible, .team-option:focus-visible, .option-text.plain:focus-visible, .rules-open:focus-visible,
 .bring-go:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
@@ -48,18 +48,18 @@
 .composer-input:focus-visible { outline: none; }
 .composer-controls { display: flex; align-items: center; gap: var(--spacing-3); }
 .composer-chips { display: flex; align-items: center; gap: var(--spacing-2); margin-right: auto; }
-.field-chip { display: inline-flex; align-items: center; gap: var(--spacing-1_5); min-height: var(--size-hit); padding: var(--spacing-1) var(--spacing-2);
-  border: 0; border-radius: var(--radius-sm); background: var(--color-raised); box-shadow: var(--color-control-edge) 0 0 0 1px inset;
-  cursor: pointer; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.field-chip code { font: var(--text-sm)/var(--leading-body) var(--font-code); }
-.field-chip-pre { color: var(--color-text-soft); }
-.field-chip-pre.mute { color: var(--color-text-mute); }
-.field-chip .caret { color: var(--color-text-mute); font-size: var(--text-xs); }
-.field-chip.remote { cursor: default; }
-.field-chip.remote input { width: 240px; border: 0; outline: none; background: none; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-code); }
-.starters { display: flex; flex-direction: column; gap: var(--spacing-3); width: 640px; }
+/* "in checkout-service": the project and the machine, each an inline dropdown after its quiet word. */
+.field-chip { display: inline-flex; align-items: center; gap: var(--spacing-1); min-height: var(--size-hit); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.field-chip code, .field-chip.remote input { font: var(--text-sm)/var(--leading-body) var(--font-code); }
+.field-chip .mute { color: var(--color-text-mute); }
+.field-chip.remote input { width: 240px; padding: var(--spacing-0_5) var(--spacing-2); border: 0; outline: none; border-radius: var(--radius-sm); background: none;
+  box-shadow: var(--color-border-strong) 0 -1px 0 0 inset; color: var(--color-text); }
+.field-chip.remote input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.starters { display: flex; flex-shrink: 0; flex-direction: column; gap: var(--spacing-3); width: 640px; box-sizing: border-box; padding: var(--spacing-3) var(--spacing-4);
+  border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
 .starters-label { color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .starters-row { display: flex; flex-wrap: wrap; gap: var(--spacing-2); }
+.starters-row .ui-chip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* a long Board title stays in the card */
 
 /* 4b: one folder note under the field: InlineNotes, and a card for a first version and for unsaved files. */
 .folder-state { width: 640px; max-width: 100%; }
@@ -113,6 +113,10 @@
 .team-why { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .agent-card { display: flex; flex-direction: column; min-height: 0; border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
 .agent-row { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-4); }
+/* The row whose player has the light: under the pointer, or being introduced on the stage. */
+.agent-card [data-role]:is(:hover, [data-cue]) { background: var(--color-raised); }
+.agent-row { transition: background 200ms; }
+.agent-row:first-child { border-radius: var(--radius-card) var(--radius-card) 0 0; }
 .agent-row + .agent-row, .agent-card-foot { border-top: 1px solid var(--color-border); }
 .agent-main { display: flex; flex-direction: column; gap: var(--spacing-2); flex: 1; min-width: 0; }
 .agent-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); }
@@ -211,10 +215,11 @@
   font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
 /* 5e Choose a different team. */
-.team-options { display: flex; flex-direction: column; width: 664px; border-bottom: 1px solid var(--color-border); }
-.team-option { display: flex; align-items: center; gap: var(--spacing-3); min-height: 64px; padding: var(--spacing-1_5) 0; border: 0;
-  border-top: 1px solid var(--color-border); background: none; cursor: pointer; text-align: left; color: inherit; font: inherit; }
-.team-option.help { cursor: default; padding: var(--spacing-3) 0; }
+.team-options { display: flex; flex-direction: column; flex-shrink: 0; width: 640px; border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
+.team-option { display: flex; align-items: center; gap: var(--spacing-3); min-height: 64px; padding: var(--spacing-1_5) var(--spacing-4); border: 0;
+  background: none; cursor: pointer; text-align: left; color: inherit; font: inherit; }
+.team-option + .team-option { border-top: 1px solid var(--color-border); }
+.team-option.help { cursor: default; }
 .option-text { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
 .option-text.plain { padding: 0; border: 0; background: none; cursor: pointer; text-align: left; color: inherit; font: inherit; }
 .option-text b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }

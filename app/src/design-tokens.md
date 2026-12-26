@@ -37,6 +37,23 @@ labels, "→" inside buttons, or rows of identical rounded cards.
 | `--color-scrim` | Dims the window behind a sheet, and menu and sheet shadows | Behind sheets and side panels |
 | `--color-control-edge` | The edge of a field or a two-way control (3:1) | Text fields, dropdowns, segmented controls, an off switch, an empty checkbox, the highlighted menu row's edge |
 
+### Setup in the evening
+
+The setup pages, Welcome to Start, stand on the painted stage after sunset, so their ground and cards take its colour. It turns
+from red to brown on the way to the main window: `--color-evening-mac-*` for This Mac (with installing and signing in),
+`--color-evening-task-*` for Task and Bring your team over, `--color-evening-team-*` for Team, Choose a different team and
+Team rules. Each step has the same nine colours; four note colours (`--color-evening-needs-you-*`, `-note-*`) serve them all.
+
+A page says which step it is on (`step` on SetupPage). The class `.evening` on the pages' wrapper puts that step's set in
+place of the colours of the same name, so no component knows about it and no screen names an evening colour. The colours
+blend for 2.4 s from one step to the next, and the scenery with them (`--tone`, Setup.css); with Reduce Motion, or the
+musicians still, they change at once. Text, ivory keys, status marks and focus rings stay the same. "Getting Assieme ready"
+and the main window stay brown.
+
+Four parts take another evening colour than their name says (Setup.css, "Evening"): menus, sheets and side panels are
+`surface`; dropdowns and text fields are `surface` inside; a menu's highlighted row is `key-secondary`; text actions, bar
+actions and icon buttons hover with `key-secondary`.
+
 ## Type
 
 | Token | Why | Where |

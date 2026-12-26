@@ -3,7 +3,7 @@ import css from "./tokens.css?raw";
 
 const files = import.meta.glob<string>("./**/*.{css,ts,tsx}", { query: "?raw", import: "default", eager: true });
 
-// Paper file "Assieme", look A: get_tokens on 24 Dec 2026, token hash 4f698b7c. Update both sides when Paper changes.
+// Paper file "Assieme", look A: get_tokens on 24 Dec 2026, token hash 4f698b7c; the evening colours on 26 Dec. Update both sides when Paper changes.
 const PAPER: Record<string, string> = {
   "--color-ground": "#17130F", "--color-surface": "#211B16", "--color-raised": "#2D251E", "--color-border": "#3A3027",
   "--color-border-strong": "#4E4136", "--color-text": "#F1E7D6", "--color-text-soft": "#BFB2A0", "--color-text-mute": "#A39582",
@@ -16,6 +16,17 @@ const PAPER: Record<string, string> = {
   "--color-diff-add": "#1A2B21", "--color-diff-add-text": "#8FD3A8", "--color-diff-del": "#33201C",
   "--color-diff-del-text": "#F2A593", "--color-scrim": "#0B0907CC", "--color-control-edge": "#806F5E",
   "--color-key-hover": "#FFF8EC", "--color-key-secondary-hover": "#5A4739",
+  "--color-evening-mac-ground": "#461918", "--color-evening-mac-surface": "#291010", "--color-evening-mac-raised": "#381717",
+  "--color-evening-mac-border": "#512A28", "--color-evening-mac-border-strong": "#704442", "--color-evening-mac-control-edge": "#8D6B62",
+  "--color-evening-mac-key-secondary": "#593230", "--color-evening-mac-key-secondary-hover": "#6A3E3B", "--color-evening-mac-key-secondary-edge": "#1B0909",
+  "--color-evening-task-ground": "#421C14", "--color-evening-task-surface": "#28120E", "--color-evening-task-raised": "#351A15",
+  "--color-evening-task-border": "#4E2D25", "--color-evening-task-border-strong": "#6D473F", "--color-evening-task-control-edge": "#896D60",
+  "--color-evening-task-key-secondary": "#55352D", "--color-evening-task-key-secondary-hover": "#664138", "--color-evening-task-key-secondary-edge": "#1A0A07",
+  "--color-evening-team-ground": "#3D2114", "--color-evening-team-surface": "#25140E", "--color-evening-team-raised": "#321C14",
+  "--color-evening-team-border": "#493025", "--color-evening-team-border-strong": "#674A3F", "--color-evening-team-control-edge": "#846F61",
+  "--color-evening-team-key-secondary": "#51382E", "--color-evening-team-key-secondary-hover": "#614438", "--color-evening-team-key-secondary-edge": "#170B07",
+  "--color-evening-needs-you-tint": "#6A2420", "--color-evening-needs-you-border": "#A04A3C", "--color-evening-note-tint": "#4F3512",
+  "--color-evening-note-border": "#8A6A2C",
   "--font-ui": '"Instrument Sans"', "--font-code": '"IBM Plex Mono"',
   "--text-xs": "12px", "--text-sm": "14px", "--text-lg": "18px", "--text-xl": "22px", "--text-display": "34px",
   "--leading-xs": "16px", "--leading-body": "20px", "--leading-lg": "24px", "--leading-heading": "28px", "--leading-code": "18px",
@@ -39,6 +50,22 @@ test("every Paper token exists with Paper's value", () => {
     // Fonts carry a local fallback after Paper's family.
     expect(name.startsWith("--font-") ? got!.split(",")[0] : got, name).toBe(value);
   }
+});
+
+test("each setup step has the full set of evening colours, in place of the brown ones, and only .evening uses them", () => {
+  const evening = Object.keys(PAPER).filter((n) => n.startsWith("--color-evening-"));
+  const of = (step: string) => evening.filter((n) => n.startsWith(`--color-evening-${step}-`));
+  const shared = evening.filter((n) => !/-evening-(mac|task|team)-/.test(n));
+  const plain = (n: string) => n.replace(/evening-((mac|task|team)-)?/, "");
+  const puts = (selector: string) => css.split(`\n${selector} {`)[1].split("}")[0].match(/--color-[\w-]+: [^;]+/g);
+  const wanted = (list: string[]) => list.map((n) => `${plain(n)}: var(${n})`);
+  expect(puts(".evening")).toEqual(wanted([...of("mac"), ...shared]));
+  for (const step of ["task", "team"]) {
+    expect(of(step).map(plain)).toEqual(of("mac").map(plain));
+    expect(puts(`.evening:is([data-colours="${step}"], :has([data-colours="${step}"]))`)).toEqual(wanted(of(step)));
+  }
+  for (const n of evening) expect(plain(n) in PAPER, n).toBe(true);
+  expect(Object.keys(files).filter((f) => !/tokens\.(css|test\.ts)/.test(f) && /var\(--color-evening-/.test(files[f]))).toEqual([]);
 });
 
 test("every other token is a terminal colour", () => {

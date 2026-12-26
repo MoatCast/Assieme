@@ -44,7 +44,7 @@ test("teamSummary counts each kind", () => {
 
 test("presetNote says what each team does", () => {
   expect(presetNote({ id: "one-agent", label: "", roles: [] }, false)).toBe("Works through the task on its own.");
-  expect(presetNote({ id: "builder-reviewer", label: "", roles: [] }, false)).toBe("One builds; a second checks every change before you see it.");
+  expect(presetNote({ id: "builder-reviewer", label: "", roles: [] }, false)).toBe("One builds; a second checks every change.");
   expect(presetNote({ id: "full", label: "", roles: [] }, false)).toBe("A planner splits the work for 3 builders, a reviewer and a tester.");
   expect(presetNote({ id: "checkout-service", label: "", roles: ["planner", "builder-1", "builder-2", "reviewer"].map(role) }, true))
     .toBe("planner, 2 builders, reviewer · your last team, checkout-service");
@@ -83,7 +83,7 @@ test("planLine says how much of each plan is left, and whose agents use the seco
 
 test("sizeLine warns only from the grouped size up (Paper 5g)", () => {
   expect(sizeLine(4, 5)).toBe("");
-  expect(sizeLine(9, 5)).toBe("Nine agents use the plan faster than one. Start fewer to keep within the limit.");
+  expect(sizeLine(9, 5)).toBe("Nine agents use the plan faster than one. Start fewer to make your plan last longer.");
 });
 
 const describe = {

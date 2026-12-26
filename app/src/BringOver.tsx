@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { assignMusicians } from "./band";
 import {
-  bringOverFind, bringOverImport, bringOverWorkspaces, herdrFind, herdrImport, pickFolder, pickScript,
-  type AgentKind, type BringOverFound, type BringOverProject, type BringOverWorkspaces, type RoleDraft, type ScriptKind, type TeamDraft,
+  bringOverFind, bringOverImport, bringOverWorkspaces, herdrFind, herdrImport, pickFolder, pickScript, type BringOverFound, type BringOverProject, type BringOverWorkspaces, type RoleDraft, type ScriptKind, type TeamDraft,
 } from "./bridge";
 import { agentLabel } from "./EditAgents";
 import Musician from "./Musician";
@@ -130,7 +129,7 @@ export default function BringOver({ onClose, onImported, script: chosen }: {
   const notices = [...(found?.problems ?? []), ...(found?.unreadable ?? []).map((r) => `Couldn’t read ${r}.`)];
   const link = (label: string, onClick: () => void) => <button type="button" className="inline-action" disabled={!!busy} onClick={onClick}>{label}</button>;
   return (
-    <SetupPage stage={<SetupStage scene={{ at: "bring", found: [] }} />} position="Bring your team over" onBack={onClose} onCancel={onClose}
+    <SetupPage step="task" stage={<SetupStage scene={{ at: "bring" }} />} position="Bring your team over" onBack={onClose} onCancel={onClose}
       footer={<>
         <span className="setup-foot-note"><span>{link("Choose a project folder", folder)} or {link("a launch script", () => void script())} if yours isn’t listed</span></span>
         <Key onClick={onClose}>Start a new team instead</Key>
@@ -160,7 +159,7 @@ export default function BringOver({ onClose, onImported, script: chosen }: {
                     </span>
                     <span className="bring-text">
                       <span><code>{p.label}</code>{`: ${p.summary.replace(/ · /g, ", ")}`}</span>
-                      {p === best && <span className="bring-recommended">{`Recommended: used most recently, ${keptWhen(used(p))}`}</span>}
+                      {p === best && <span>{`Recommended: used most recently, ${keptWhen(used(p))}`}</span>}
                       {p.running && <span className="bring-running">{`Still running in ${TOOL_NAMES[p.tool] ?? p.tool}. Stop it there before you start the team; Assieme checks again when you choose it.`}</span>}
                     </span>
                     {p === best
@@ -231,7 +230,7 @@ function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: 
   const allow = (which: ScriptKind) => onChange({ ...p, allow: p.allow.includes(which) ? p.allow.filter((x) => x !== which) : [...p.allow, which] });
   const file = w.tool === "Conductor" ? "conductor.json" : w.tool;
   return (
-    <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n }} />} position="Bring your team over" onBack={onBack} onCancel={onCancel}
+    <SetupPage step="task" stage={<SetupStage scene={{ at: "becomes", chairs: n }} />} position="Bring your team over" onBack={onBack} onCancel={onCancel}
       footer={<>
         <span className="setup-foot-note">{`Agents start from the Team and start page. ${w.tool}’s files stay as they are. You can undo the import from Activity.`}</span>
         <Key kind="primary" disabled={!n || !!busy} onClick={onContinue}>{busy === "bring" ? "Bringing over…" : "Continue to Team and start"}</Key>
@@ -241,6 +240,7 @@ function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: 
           <h1>Bring over <code>{w.label}</code></h1>
           <p>{`Found ${w.rows.length} workspace${w.rows.length === 1 ? "" : "s"} in ${w.tool}. Each workspace you keep becomes an agent that keeps working where it already is. No files are copied, and agents keep their memory where the coding agent allows it.`}</p>
         </div>
+        <div className="becomes-card">
         <TickList className="becomes-list" all={() => onChange({ ...p, ticked: w.rows.map((r) => r.name) })}>
           {w.rows.map((r) => {
             const on = p.ticked.includes(r.name);
@@ -268,6 +268,7 @@ function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: 
               : <Script key={s.which} s={s} on={p.allow.includes(s.which)} onChange={() => allow(s.which)} />)}
           </div>
         )}
+        </div>
         {error && <p className="row-error" role="alert">{error}</p>}
       </div>
     </SetupPage>
@@ -291,7 +292,6 @@ function Herdr({ h, busy, error, onChange, onBack, onCancel, onCheck, onContinue
   const restKept = rest.filter((r) => h.kept.includes(r.name)).length;
   const allRest = () => onChange({ ...h, kept: [...new Set([...h.kept, ...rest.map((r) => r.name)])] });
   const toggleRest = () => onChange({ ...h, kept: restKept === rest.length ? h.kept.filter((x) => !rest.some((r) => r.name === x)) : [...new Set([...h.kept, ...rest.map((r) => r.name)])] });
-  const kinds = [...new Set(d.roles.map((r) => r.agent))] as AgentKind[];
   const label = d.label ?? d.project.split("/").pop();
   const was = (r: RoleDraft) => d.renamed?.find((x) => x.to === r.name)?.from;
   const kindOf = (r: RoleDraft) => r.kind ?? guessKind(r.name) ?? "custom";
@@ -327,7 +327,7 @@ function Herdr({ h, busy, error, onChange, onBack, onCancel, onCheck, onContinue
     </label>
   );
   return (
-    <SetupPage stage={<SetupStage scene={{ at: "becomes", chairs: n, waiting: d.running ? kinds : [] }} />} position="Bring your team over" onBack={onBack} onCancel={onCancel}
+    <SetupPage step="task" stage={<SetupStage scene={{ at: "becomes", chairs: n }} />} position="Bring your team over" onBack={onBack} onCancel={onCancel}
       footer={<>
         <span className="setup-foot-note">Agents start from the Team and start page. herdr’s files stay as they are. You can undo the import from Activity.</span>
         <Key kind="primary" disabled={!n} onClick={onContinue}>Continue to Team and start</Key>
@@ -345,6 +345,7 @@ function Herdr({ h, busy, error, onChange, onBack, onCancel, onCheck, onContinue
           {error && <p className="row-error" role="alert">{error}</p>}
         </>)}
         {h.cleared && <div className="becomes-note" role="status"><InlineNote tone="neutral" mark="done" text={`\`${label}\` stopped in herdr. You can start this team.`} /></div>}
+        <div className="becomes-card">
         <div className="becomes-list">
           {lead && row(lead, 0)}
           {rest.length > 0 && (
@@ -378,6 +379,7 @@ function Herdr({ h, busy, error, onChange, onBack, onCancel, onCheck, onContinue
           <span>Environment variables and per-agent settings from herdr.</span>
           {(d.notes ?? []).map((note) => <span key={note.text}>{note.text}{note.agents.length > 0 && <> ({withCode(note.agents.map(code).join(", "))})</>}</span>)}
         </Block>
+        </div>
       </div>
     </SetupPage>
   );

@@ -4,10 +4,6 @@ import { ruleCount, type Choice } from "./Practices";
 import { SetupPage } from "./TaskStep";
 import { Key, Toggle } from "./ui";
 
-/** How many rules the team gets with these switches: a rule counts while it and its group are on. */
-export const rulesOn = (practices: Practices, value: Choice) =>
-  practices.groups.filter((g) => value[g.id] !== false).reduce((n, g) => n + g.rules.filter((r) => value[r.id] !== false).length, 0);
-
 /** The rules a person can turn off: every rule in a group. */
 export const changeable = (practices: Practices) => practices.groups.reduce((n, g) => n + g.rules.length, 0);
 
@@ -24,13 +20,13 @@ export default function TeamRules({ practices, value, onChange, onDone }: {
   const set = (key: string, on: boolean) => onChange({ ...value, [key]: on });
   const total = changeable(practices);
   return (
-    <SetupPage className="rules-page" backLabel="‹ Back to team" onBack={() => onDone(true)}
+    <SetupPage step="team" className="rules-page" backLabel="‹ Back to team" onBack={() => onDone(true)}
       cancelLabel="Discard rule changes" onCancel={() => { onChange(was); onDone(false); }}
       footer={<><span /><Key kind="primary" onClick={() => onDone(true)}>Done</Key></>}>
       <div className="setup-body">
         <div className="setup-head wide">
           <h1>Team rules</h1>
-          <p>{`The ${total} rules you can change, in ${practices.groups.length === 5 ? "five" : practices.groups.length} groups. ${practices.basics.length} more are always on. Changes here apply to this team only. Defaults for new teams are in Settings › Team rules.`}</p>
+          <p>{`The ${total} rules you can change, in ${practices.groups.length === 5 ? "five" : practices.groups.length} groups. Each agent gets the ones for its role. Changes here apply to this team only. Defaults for new teams are in Settings › Team rules.`}</p>
         </div>
         <div className="newteam-rules-layout">
           <div className="rules-card">

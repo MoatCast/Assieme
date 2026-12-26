@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { SetupStatus } from "./bridge";
 import { b } from "./test/bridgeMock";
@@ -172,4 +172,24 @@ test("readyCheck reads tools, agents and projects from setup status and recent p
   const { rows } = await readyCheck();
   expect(rows.map((r) => [r.id, r.state])).toEqual([["tools", "ok"], ["agents", "warn"], ["projects", "warn"]]);
   expect(rows[1]).toMatchObject({ text: "Sign in to Claude Code", signin: "claude" });
+});
+
+test("after Welcome, with motion on, the rows get their answers one after another", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  Element.prototype.animate = vi.fn() as never;
+  vi.useFakeTimers();
+  try {
+    const pass = () => act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    await show(st(true, { claude: { installed: true, signed_in: true } }), { first: true });
+    within(row("tools")).getByText("Checking…");
+    await pass();
+    within(row("tools")).getByText("Installed");
+    within(row("claude")).getByText("Checking…");
+    await pass();
+    within(row("claude")).getByText("Installed and signed in");
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    delete (Element.prototype as Partial<Element>).animate;
+  }
 });
