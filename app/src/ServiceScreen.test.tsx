@@ -64,7 +64,7 @@ test("a failed start says so with Try again, Quit Assieme, Show details, Copy di
   fireEvent.click(button("Quit Assieme"));
   expect(b.quitApp).toHaveBeenCalledWith(false);
   fireEvent.click(button("Report this problem…"));
-  expect(b.openLink).toHaveBeenCalledWith("https://github.com/MoatCast/assieme/issues/new");
+  expect(b.openLink).toHaveBeenCalledWith("https://github.com/MoatCast/assieme/issues/new/choose");
 });
 
 test("with Login Items turned off the failed screen says where to turn it on", async () => {

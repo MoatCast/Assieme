@@ -751,6 +751,12 @@ test("General: the version row says when it checked, asks for a check, and opens
   window.removeEventListener("assieme-whats-new-open", opened);
 });
 
+test("General: Report a problem in the version row opens a new issue on GitHub", async () => {
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: "Report a problem" }));
+  expect(b.openLink).toHaveBeenCalledWith("https://github.com/MoatCast/assieme/issues/new/choose");
+});
+
 test("General: the version row while checking, and when an update is ready", async () => {
   b.updateState.mockResolvedValue({ state: "checking", version: null, current: "0.4.0", checked_at: null });
   await open();

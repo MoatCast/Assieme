@@ -657,6 +657,34 @@ test("a stopped team: the panel says when it stopped, and its run once", async (
   expect(props.onNewTeam).toHaveBeenCalled();
 });
 
+const STOPPED = (tasks_done: number) => MAP({ stopped: true, panes: [pane("a", { state: "exited" })], run: { minutes: 5, fixed: 0, tasks_done, stopped_at: "12:40" } });
+
+test("a stopped team that finished a task: links to star Assieme and to give feedback", async () => {
+  await show(STOPPED(3));
+  fireEvent.click(screen.getByRole("button", { name: "Star it on GitHub" }));
+  expect(b.openLink).toHaveBeenLastCalledWith("https://github.com/MoatCast/assieme");
+  fireEvent.click(screen.getByRole("button", { name: "Report a problem or give feedback" }));
+  expect(b.openLink).toHaveBeenLastCalledWith("https://github.com/MoatCast/assieme/issues/new/choose");
+});
+
+test("a stopped team that finished no task is not asked for a star, only for feedback", async () => {
+  await show(STOPPED(0));
+  expect(screen.getByRole("button", { name: "Report a problem or give feedback" })).toBeInTheDocument();
+  expect(screen.queryByText(/Enjoying Assieme/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Star it on GitHub" })).toBeNull();
+});
+
+test("Don't show again hides the star and feedback line at once, and for every team after it", async () => {
+  const { unmount } = await show(STOPPED(3));
+  fireEvent.click(screen.getByRole("button", { name: "Don’t show again" }));
+  expect(screen.queryByRole("button", { name: "Report a problem or give feedback" })).toBeNull();
+  unmount();
+  await show(STOPPED(3), "docs");
+  expect(screen.getByRole("heading", { name: "docs stopped at 12:40." })).toBeInTheDocument();
+  expect(screen.queryByText(/Enjoying Assieme/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Report a problem or give feedback" })).toBeNull();
+});
+
 test("a stopped team lists its own work waiting in the agents' copies, with Review, and leaves out what it has none of", async () => {
   b.reviewWaiting.mockResolvedValue([{ team: "shop", role: "builder", ahead: 1 }, { team: "other", role: "writer", ahead: 2 }]);
   await show(MAP({ stopped: true, panes: [pane("builder", { state: "exited" })], run: { minutes: 3, fixed: 0, tasks_done: 0, stopped_at: "15:50" } }));

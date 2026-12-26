@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import PhoneGuide from "../PhoneGuide";
-import { assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, keepAwake, serviceInstall, serviceRunning, setTeamDefaults, type AssistantApp, type Assistants, type CliStatus, type Settings as Values } from "../bridge";
+import { assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, keepAwake, openLink, serviceInstall, serviceRunning, setTeamDefaults, type AssistantApp, type Assistants, type CliStatus, type Settings as Values } from "../bridge";
 import { readyCheck, type ReadyRow } from "../ReadyCheck";
 import { limitOptions } from "../Schedules";
 import { clock, errorText } from "../format";
+import { REPORT } from "../links";
 import { CheckRow, Dropdown, Key, Segmented, StatusMark, TextAction, Toggle } from "../ui";
 import { setMusicianMode, useMusicianMode, type MusicianMode } from "../musicianMode";
 import { openWhatsNew, updateCheck, updateRestart, useUpdateState } from "../updates";
@@ -195,9 +196,10 @@ function Version() {
   return (
     <>
       <Row title={`Assieme ${u.current}`} sub={sub}>
-        {u.state === "ready" && <Key size="sm" onClick={() => run(updateRestart)}>Restart to update</Key>}
+        <TextAction size="sm" onClick={() => void openLink(REPORT)}>Report a problem</TextAction>
         <TextAction size="sm" onClick={openWhatsNew}>What’s new</TextAction>
-        {u.state !== "ready" && <Key size="sm" disabled={checking || u.state === "downloading"} onClick={() => run(updateCheck)}>Check for updates</Key>}
+        {u.state === "ready" ? <Key size="sm" onClick={() => run(updateRestart)}>Restart to update</Key>
+          : <Key size="sm" disabled={checking || u.state === "downloading"} onClick={() => run(updateCheck)}>Check for updates</Key>}
       </Row>
       {error && <p className="set-error">{error}</p>}
     </>

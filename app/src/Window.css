@@ -30,6 +30,9 @@
 .stopped-review { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2) 0; border-bottom: 1px solid var(--color-border); }
 .stopped-review p { flex: 1; min-width: 0; color: var(--color-text); }
 .stopped-review code { font-weight: 500; }
+.stopped-feedback { display: flex; flex-wrap: wrap; flex-shrink: 0; align-items: center; justify-content: center; column-gap: var(--spacing-2);
+  padding: 0 var(--spacing-7) var(--spacing-5); color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.stopped-feedback .hide { color: var(--color-text-mute); }
 .panel-offline, .panel-away { margin: var(--spacing-4) var(--spacing-6) 0; }
 /* Board and Activity already sit on the panel's sheet: no second frame inside it. */
 .window-panel .board, .window-panel .activity { padding: 0; }

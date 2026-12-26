@@ -4,12 +4,10 @@ import { Key, TextAction } from "./ui";
 import StageSlot from "./StageSlot";
 import "./Setup.css";
 import { errorText } from "./format";
+import { REPORT } from "./links";
 import { usePoll } from "./usePoll";
 
 export const LONG_MS = 20_000;
-
-/** Where "Report this problem…" goes: the project's issue form, with nothing from this Mac filled in. */
-const REPORT = "https://github.com/MoatCast/assieme/issues/new";
 
 /** The background service as a full screen (Paper 0a "getting Assieme ready" and "taking longer", 0b "start didn't
  *  work"). `phase` "starting" while the app brings the service up; "stopped" when it doesn't answer: the screen then

@@ -1,5 +1,5 @@
 // The window's right side: what the selected row shows, with the review and the notices above it.
-import { pickFolder, teamBringBack, teamSetProject, teamStartAgain, type CutOffTeam, type FindingsData, type MergeResult, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
+import { openLink, pickFolder, teamBringBack, teamSetProject, teamStartAgain, type CutOffTeam, type FindingsData, type MergeResult, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import Activity from "./Activity";
 import { guessSeat, useBand } from "./band";
 import Musician from "./Musician";
@@ -16,6 +16,7 @@ import { agentsCount, clock, dayKey, errorText, plural } from "./format";
 import { shortPath } from "./ProjectStep";
 import { isOpen } from "./findingText";
 import { agentFinished, bare, failedStart, ran, type ListModel } from "./listModel";
+import { REPO, REPORT } from "./links";
 import Offline from "./Offline";
 import TeamOverview from "./TeamOverview";
 import "./TeamOverview.css";
@@ -96,8 +97,11 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           onReview={(role) => onReview(team, role)} onRemoved={onRemoved} />
       ) : <p className="panel-loading" role="status"><Spinner label={null} />Opening {team}…</p>)}
       {view === "overview" && model.stopped && (
-        <TeamStopped key={team} team={team} map={map} findings={findings} waiting={waiting} onStart={startAgain} onNewTeam={onNewTeam}
-          onFindings={() => onFindings()} onReview={onReview} />
+        <>
+          <TeamStopped key={team} team={team} map={map} findings={findings} waiting={waiting} onStart={startAgain} onNewTeam={onNewTeam}
+            onFindings={() => onFindings()} onReview={onReview} />
+          <StarAndFeedback star={!!map.run?.tasks_done} />
+        </>
       )}
       {view === "overview" && !model.stopped && !model.failed && (
         <TeamOverview team={team} map={map} model={model} findings={findings} waiting={waiting} starting={model.starting} answeredAt={answeredAt}
@@ -168,6 +172,26 @@ function TeamStopped({ team, map, findings, waiting, onStart, onNewTeam, onFindi
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+const HIDDEN_KEY = "assieme.starAndFeedbackHidden";
+
+/** The last line of a stopped team's screen (Paper, 26 Dec); `star` only when the team finished a task. Don't show again
+ *  hides it for every team; Settings › General keeps a Report a problem link. */
+function StarAndFeedback({ star }: { star: boolean }) {
+  const [hidden, setHidden] = useState(() => localStorage.getItem(HIDDEN_KEY) === "1");
+  if (hidden) return null;
+  const hide = () => {
+    setHidden(true);
+    try { localStorage.setItem(HIDDEN_KEY, "1"); } catch { /* not remembered */ }
+  };
+  return (
+    <div className="stopped-feedback">
+      {star && <span>Enjoying Assieme?<TextAction size="sm" onClick={() => void openLink(REPO)}>Star it on GitHub</TextAction></span>}
+      <TextAction size="sm" onClick={() => void openLink(REPORT)}>Report a problem or give feedback</TextAction>
+      <TextAction size="sm" className="hide" onClick={hide}>Don’t show again</TextAction>
     </div>
   );
 }
