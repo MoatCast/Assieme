@@ -17,8 +17,7 @@
 html { font-size: 100%; }
 body { font-size: var(--sl-text-body); }
 :is(h1, h2, h3, h4) { font-weight: 500 !important; letter-spacing: -.02em; text-wrap: balance; }
-.site-title { gap: 12px; font-size: 1.375rem; color: var(--color-text); }
-.site-title img { image-rendering: pixelated; height: 32px; }
+.site-title img { image-rendering: pixelated; height: 27px; }
 .social-icons::after { display: none; } /* it divides the links from the theme choice, which is not there */
 .sl-markdown-content a { text-decoration-thickness: 1px; text-underline-offset: 4px; }
 .sl-markdown-content img { border-radius: var(--radius-window); box-shadow: 0 0 0 1px var(--color-border-strong); }

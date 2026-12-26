@@ -68,7 +68,6 @@ button.key.second:active { box-shadow: 0 1px 0 var(--color-key-secondary-edge); 
 .bar a { display: flex; align-items: center; gap: 8px; min-height: 44px; text-decoration: none; }
 .bar .link { text-decoration: underline 1px; text-underline-offset: 5px; }
 .bar a.link { min-height: 0; padding-block: 10px; }
-.bar .brand { gap: 10px; font: 600 22px/28px var(--font-ui); }
 .hero-words { position: absolute; left: max(var(--gutter), (100% - 1248px) / 2); top: 92px; max-width: 840px; display: flex; flex-direction: column; gap: 20px; }
 .hero-words .lead { max-width: 720px; font-size: 19px; } /* clear of the cloud, which drifts */
 h1 { font: 500 66px/70px var(--font-ui); }
@@ -308,7 +307,6 @@ html:has(.demo[open]) { overflow: hidden; }
   .phone-br { display: revert; } .phone-only { display: block; } .plain { display: grid; gap: 24px; margin-top: 28px; }
   .key.large.phone-key { height: 50px; padding: 0 20px; gap: 10px; min-width: 207px; }
   h2, .lead, .body { text-wrap: wrap; } dd { margin-top: 2px; line-height: 26px; }
-  .bar .brand { gap: 8px; font: 600 18px/24px var(--font-ui); }
   .bar > div { gap: 20px; }
   h1 { font: 500 38px/42px var(--font-ui); }
   .hero { background: #6B1F2B; } .hero-scene { margin-top: 0; top: 36px; margin-bottom: 36px; } /* room for the line under the key */

@@ -30,7 +30,7 @@ export default defineConfig({
     starlight({
       title: 'Assieme',
       description: 'How to use Assieme, a Mac app that runs a team of coding agents.',
-      logo: { src: './src/assets/sprites/logo.png', alt: '' },
+      logo: { src: './src/assets/sprites/name.png', replacesTitle: true },
       favicon: '/favicon.png',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/MoatCast/assieme' }],
       sidebar,

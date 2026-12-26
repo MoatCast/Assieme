@@ -6,7 +6,7 @@ import Brew from '../components/Brew.astro';
 import Demo from '../components/Demo.astro';
 import Rows from '../components/Rows.astro';
 import Chart from '../components/Chart.astro';
-import logo from '../assets/sprites/logo.png';
+import name from '../assets/sprites/name.png';
 import * as s from '../data/site';
 
 const sprites = import.meta.glob<ImageMetadata>('../assets/sprites/*.webp', { eager: true, import: 'default' });
@@ -42,7 +42,7 @@ const app = {
     <Scene wide="opening" phone="opening" eager class="hero-scene"
       alt="A pixel-art band on a theatre stage in front of a hill town. One player has raised a hand." />
     <nav class="bar" aria-label="Main">
-      <a class="brand" href={s.base}><img src={logo.src} width="32" height="32" alt="" />Assieme</a>
+      <a class="brand" href={s.base}><img class="px" src={name.src} width={name.width} height={name.height} alt="Assieme" /></a>
       <div>
         <a class="link" href={s.links.docs}>Docs</a>
         <a class="github" href={s.links.github}>

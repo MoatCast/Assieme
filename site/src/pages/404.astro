@@ -1,11 +1,11 @@
 ---
 import Base from '../layouts/Base.astro';
 import cat from '../assets/sprites/cat.webp';
-import logo from '../assets/sprites/logo.png';
+import name from '../assets/sprites/name.png';
 import { base, links } from '../data/site';
 ---
 <Base title="Page not found | Assieme" description="This address has no page.">
-  <nav class="bar" aria-label="Main"><a class="brand" href={base}><img src={logo.src} width="32" height="32" alt="" />Assieme</a></nav>
+  <nav class="bar" aria-label="Main"><a class="brand" href={base}><img class="px" src={name.src} width={name.width} height={name.height} alt="Assieme" /></a></nav>
   <main id="main" class="wrap lost">
     <h1>Page not found</h1>
     <p class="lead">Check the address, or search the docs.</p>
