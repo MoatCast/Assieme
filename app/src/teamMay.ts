@@ -37,8 +37,11 @@ export function sideParts(roles: RoleDraft[], jobs: 0 | 1 | 2 | null): SidePart[
     : "Assieme gets a stalled agent going again.";
   const queue = jobs === 1 ? " Full tests and builds run one at a time on this Mac." : jobs === 2 ? " At most two full tests or builds run at once on this Mac." : "";
   const reviewers = roles.filter((r) => (r.kind ?? guessKind(r.name)) === "reviewer" && top.some((t) => t.name === r.parent));
-  const checked = reviewers.length ? `${named(reviewers)} ${reviewers.length === 1 ? "approves" : "approve"} and the full tests pass` : "the full tests pass";
-  const done = top.length ? `${named(top)} ${top.length === 1 ? "merges" : "merge"} it into your branch once ${checked}. You can take a merge out again in Activity.`
+  // the approval is an instruction to the agent; only the tests are Assieme's own check
+  const merging = reviewers.length
+    ? `${top.length === 1 ? "is" : "are"} told to merge it into your branch once ${named(reviewers)} ${reviewers.length === 1 ? "approves" : "approve"}, and to push it.`
+    : top.length === 1 ? "merges it into your branch and pushes it." : "merge it into your branch and push it.";
+  const done = top.length ? `${named(top)} ${merging} Assieme runs the full tests before each merge, if the project has any. You can undo a merge for 24 hours, unless it is pushed or the branch gets another commit first.`
     : full.length ? `${named(full)} can push ${full.length === 1 ? "its own branch" : "their own branches"}. You read and merge the rest${full.length < roles.length ? ", and the other agents can’t push" : ""}.`
     : `You read it and merge it. The ${one ? "agent" : "agents"} can’t push.`;
   const closed = !all && !open.length || open.length === full.length ? "" : `Folders with passwords and keys${open.length ? `, except for ${named(open)}` : ""}.`;

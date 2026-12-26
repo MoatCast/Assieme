@@ -732,7 +732,7 @@ mod tests {
                      that is not approved either, leave it out and record why with record_decision.";
         let weaken = "Never let a test or another check be weakened to make it pass. If a test was already wrong, have it \
                       corrected in its own commit that says why.";
-        assert_eq!(got["planner"], [weaken, third, REFUSED, DECIDE, merge, PUSH]);
+        assert_eq!(got["planner"], [weaken, third, REFUSED, DECIDE, merge, PUSH, LIMITS]);
         assert!(got["builder"][0].ends_with("finish the rest, then ask `planner` with message_agent."), "{got:?}");
         assert!(!got["builder"].iter().any(|t| t.contains("push")), "{got:?}");
         assert!(got["coder"][0].ends_with("If that fails too, finish the rest, then ask `planner`."), "{got:?}");
@@ -832,7 +832,7 @@ mod tests {
         let roles = || vec![role("planner", LEAD), role("builder", UNDER), role("reviewer", REVIEWS)];
         let got = lines_of(roles(), &Map::new(), "", "/nowhere");
         let ids = |r: &str| arr(&got[r], "lines").map(|l| id_of(l).to_string()).collect::<Vec<_>>();
-        assert_eq!(ids("planner"), ["no-weakening", "third-review", "refusal", "decide", "merge", "push"]);
+        assert_eq!(ids("planner"), ["no-weakening", "third-review", "refusal", "decide", "merge", "push", "limits"]);
         assert!(got["planner"]["lines"][4]["text"].as_str().unwrap().contains("ask `reviewer` to review"), "{got}");
         let words = got["builder"]["words"].as_array().unwrap();
         assert!(words.contains(&json!(["`{lead}`", "`planner`"])), "{got}");

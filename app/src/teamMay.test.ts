@@ -31,11 +31,11 @@ test("at Full control the lead merges, and what stays closed is named", () => {
   expect(parts(FULL)).toEqual({
     "Before they start": "Each agent is told to decide by itself and to record why.",
     "While they work": "They don’t stop to ask you. Full tests and builds run one at a time on this Mac. Decisions are in Activity.",
-    "When work is done": "`planner` merges it into your branch once `reviewer` approves and the full tests pass. You can take a merge out again in Activity.",
+    "When work is done": "`planner` is told to merge it into your branch once `reviewer` approves, and to push it. Assieme runs the full tests before each merge, if the project has any. You can undo a merge for 24 hours, unless it is pushed or the branch gets another commit first.",
     "Still closed": "Folders with passwords and keys.",
   });
   expect(parts([r("builder", { parent: null, level: "full", secrets: true })])).toMatchObject({
-    "When work is done": "`builder` merges it into your branch once the full tests pass. You can take a merge out again in Activity." });
+    "When work is done": "`builder` merges it into your branch and pushes it. Assieme runs the full tests before each merge, if the project has any. You can undo a merge for 24 hours, unless it is pushed or the branch gets another commit first." });
   expect(parts([r("builder", { parent: null, level: "full", secrets: true })])["Still closed"]).toBeUndefined();
   expect(parts(FULL.map((x) => (x.name === "builder-1" ? { ...x, secrets: true } : x)))["Still closed"]).toBe("Folders with passwords and keys, except for `builder-1`.");
 });

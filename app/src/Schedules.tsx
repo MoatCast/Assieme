@@ -317,7 +317,7 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
 
   return (
     <div className="set-page">
-      <Head title="Scheduled runs">Teams that start on their own, such as nightly tests. Each run works in its own copy and waits in Review: no change is merged without you.</Head>
+      <Head title="Scheduled runs">Teams that start on their own, such as nightly tests. Each run works in its own copy and waits in Review. With Full control, it merges and pushes its own work without asking you.</Head>
       {rows && (rows.length ? (
         <div className="set-list">
           {rows.map((s) => (

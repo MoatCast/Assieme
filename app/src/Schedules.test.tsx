@@ -42,6 +42,11 @@ test("an empty page shows examples and a New schedule button", async () => {
   screen.getByText(/Runs start while Assieme is open, also when only its menu bar item shows/);
 });
 
+test("the page says that a run with Full control merges by itself", async () => {
+  await open([row({})]);
+  screen.getByText(/waits in Review\. With Full control, it merges and pushes its own work without asking you\.$/);
+});
+
 test("a row names the agents and models that will run", async () => {
   await open([row({})]);
   screen.getByText((_, el) => el?.tagName === "DIV" && el.textContent === "shop, every day at 02:00, one agent: Claude Code, its default model");

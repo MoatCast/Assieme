@@ -123,7 +123,7 @@ say = [
 [[group.rule]]
 id = "merge"
 title = "Merges after review and full tests"
-detail = "Work is merged once the reviewer approves it and the full tests pass. A failed test stops the merge, and you can take a merge out again in Activity."
+detail = "The agent is told to wait for the reviewer's approval. Assieme runs the full tests before each merge, if the project has any, and a failed test stops it. You can undo a merge for 24 hours, unless it is pushed or the branch gets another commit first."
 say = [
   { to = ["merges", "leads", "gets-reviews"], text = "When a builder is done, ask {reviewer} to review its commit. Once {reviewer} {approves}, merge it into `{base}` with merge_work, which runs the full tests first. If changes are needed or the merge fails, send the work back to the builder." },
   { to = ["merges", "leads", "!gets-reviews"], text = "When a builder is done, merge its work into `{base}` with merge_work, which runs the full tests first. If the merge fails, send the work back to the builder." },
@@ -144,7 +144,7 @@ id = "limits"
 title = "Damage that cannot be undone"
 detail = "Unless the task asks for it, an agent does not force-push, spend money, close programs it did not start, or delete work it did not create."
 say = [
-  { to = ["edits", "full"], text = "Unless the task asks for it, do not force-push, spend money, close programs you did not start, or delete branches, uncommitted changes or data you did not create." },
+  { to = ["full"], text = "Unless the task asks for it, do not force-push, spend money, close programs you did not start, or delete branches, uncommitted changes or data you did not create." },
 ]
 
 [[bigger]]

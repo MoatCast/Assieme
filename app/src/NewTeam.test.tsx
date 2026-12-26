@@ -477,7 +477,7 @@ test("what the whole team may do is one choice, and an agent can differ from it"
   expect(level("Safe")).toBeChecked();
   fireEvent.click(level("Full control"));
   screen.getByText("Do the whole job: install, push, merge and release. They decide without asking.");
-  expect(sideText()).toContain("builder merges it into your branch once reviewer approves and the full tests pass.");
+  expect(sideText()).toContain("builder is told to merge it into your branch once reviewer approves, and to push it.");
   screen.getByRole("button", { name: /^Permissions for builder: Full control/ });
   screen.getByRole("button", { name: /^Permissions for reviewer: Read only/ });
   fireEvent.click(level("Trusted"));
@@ -824,7 +824,7 @@ test("Rename team names the team the service starts; focus starts on Start, and 
 test.each([
   ["you", undefined, undefined, "You read it and merge it. The agents can’t push."],
   ["you, while an agent under the lead pushes", undefined, "full", "builder can push its own branch. You read and merge the rest, and the other agents can’t push."],
-  ["the lead with Full control", "full", "full", "planner merges it into your branch once the full tests pass. You can take a merge out again in Activity."],
+  ["the lead with Full control", "full", "full", "planner merges it into your branch and pushes it. Assieme runs the full tests before each merge, if the project has any. You can undo a merge for 24 hours, unless it is pushed or the branch gets another commit first."],
 ] as const)("the side panel says who merges: %s", async (_, top, below, text) => {
   b.teamPresets.mockResolvedValue({ presets: [{ id: "builder-reviewer", label: "B",
     roles: [{ ...r("planner", { kind: "planner" }), checkout: "read-only", level: top }, { ...r("builder", { kind: "builder" }), parent: "planner", level: below }] }],
