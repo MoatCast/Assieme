@@ -1,4 +1,4 @@
-import { IconButton, Key, PLAIN_TEXT, TextAction } from "./ui";
+import { IconButton, Key, PLAIN_TEXT, Sheet, TextAction } from "./ui";
 import { isFullKind, kindName } from "./kinds";
 import { useState } from "react";
 import { fieldOf, ruleDraft, type Level, type PermissionTable, type RoleDraft, type Rule } from "./bridge";
@@ -8,6 +8,26 @@ import "./Editors.css";
 export const defaultLevel = (r: Pick<RoleDraft, "checkout">): Level => (r.checkout === "read-only" ? "read-only" : "safe");
 /** Under the menu of an agent whose role has no branch: the brain keeps it from editing whatever its level says. */
 export const NO_BRANCH = "It has no branch, so its edits couldn’t be reviewed or merged. Add a builder to make changes.";
+/** Whether other agents of the team report to this one. */
+export const leads = (name: string, roles: Pick<RoleDraft, "name" | "parent">[]) => roles.some((r) => r.parent === name);
+/** The level an agent runs with. One without a branch is Read only, whatever an older level says, or has Full control. */
+export const levelOf = (r: Pick<RoleDraft, "checkout" | "level">): Level =>
+  r.checkout === "read-only" ? (r.level === "full" ? "full" : "read-only") : r.level ?? "safe";
+/** Whether the level can be chosen for it: without a branch it never edits, and Full control lets it merge its team's work. */
+export const offered = (id: Level, r: Pick<RoleDraft, "name" | "checkout" | "level">, roles: Pick<RoleDraft, "name" | "parent">[]) =>
+  r.checkout !== "read-only" || id === "read-only" || (id === "full" && (leads(r.name, roles) || r.level === "full"));
+
+/** Asks before an agent with Full control may read the folders every other agent is kept out of. */
+export function SecretsSheet({ role, onAllow, onClose }: { role: string; onAllow: () => void; onClose: () => void }) {
+  return (
+    <Sheet title={<>Allow <code>{role}</code> to read folders with passwords and keys?</>} onClose={onClose} actions={<>
+      <TextAction onClick={onClose}>Cancel</TextAction>
+      <Key kind="primary" onClick={() => { onAllow(); onClose(); }}>Allow</Key>
+    </>}>
+      <p>These folders hold your SSH keys, cloud sign-ins and keychain. The agent could use them to sign in as you. Assieme’s own key stays closed.</p>
+    </Sheet>
+  );
+}
 const same = (a: Rule, b: Rule) => a.decision === b.decision && a.program.join(" ") === b.program.join(" ");
 
 /** Who it may message: the agent it reports to and the agents that report to it. */
@@ -31,9 +51,8 @@ export default function PermissionsEditor({ role, roles, project, table, asker, 
   onSave: (change: { level: Level; rules: Rule[] }) => void;
   onCancel: () => void;
 }) {
-  const noBranch = role.checkout === "read-only";
-  const [level, setLevel] = useState<Level>(noBranch ? "read-only" : role.level ?? defaultLevel(role));
-  const levels = noBranch ? table.levels.filter((l) => l.id === "read-only") : table.levels;
+  const [level, setLevel] = useState<Level>(levelOf(role));
+  const levels = table.levels.filter((l) => offered(l.id, role, roles));
   const [rules, setRules] = useState<Rule[]>(role.rules ?? []);
   const [words, setWords] = useState("");
   const [draft, setDraft] = useState<Rule | null>(null);
@@ -80,7 +99,7 @@ export default function PermissionsEditor({ role, roles, project, table, asker, 
   const list = (keys: string[], decision: Rule["decision"]) => (
     <ul className="perm-list">
       {keys.map((k) => {
-        const note = table.items[k]?.notes?.[role.agent] ?? table.items[k]?.note;
+        const note = decision === "block" && (table.items[k]?.notes?.[role.agent] ?? table.items[k]?.note);
         return (
           <li key={k}>
             <span className="grow">{item(k)}</span>
@@ -120,7 +139,7 @@ export default function PermissionsEditor({ role, roles, project, table, asker, 
             </section>
             <section>
               <h3 className="blocked">Blocked</h3>
-              {list(info.blocked, "block")}
+              {list(info.blocked.filter((k) => k !== "secrets" || level !== "full" || !role.secrets), "block")}
             </section>
           </div>
           <div className="perm-add">

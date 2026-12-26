@@ -534,7 +534,8 @@ impl Menubar {
         static STOPPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)^\W*stopped:\W*(.*)").unwrap());
         let by_assieme = crate::comeback::stopped_by_assieme(); // also a restart, a move, or a stop that failed partway
         let mut yours = live::recent_actions(None, 200);
-        yours.retain(|e| YOURS.contains(&text(e, "action")));
+        // an agent goes on after its lead merged its work
+        yours.retain(|e| YOURS.contains(&text(e, "action")) && e["by"] != "agent");
         // the row is written once the agent has ended, to the second: an older one is about an earlier run
         let ended = |team: &str, p: &Value| {
             let ended_s = p["ended_ms"].as_i64().unwrap_or(0) / 1000;

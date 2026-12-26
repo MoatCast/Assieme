@@ -197,7 +197,7 @@ fn cautious() -> Value {
 /// above zero, or null for none.
 fn team_defaults_ok(d: &Value) -> bool {
     let text_or_null = |k: &str| d.get(k).is_none_or(|v| v.is_null() || v.is_string());
-    let level = d.get("level").is_none_or(|v| v.is_null() || ["safe", "read-only", "trusted"].iter().any(|l| v == l));
+    let level = d.get("level").is_none_or(|v| v.is_null() || crate::permissions::levels().iter().any(|l| v == l));
     let limit = d.get("daily_limit").is_none_or(|v| v.is_null() || v.as_f64().is_some_and(|n| n > 0.0));
     let keys = ["agent", "model", "level", "container", "daily_limit"];
     d.as_object().is_some_and(|o| o.keys().all(|k| keys.contains(&k.as_str())))

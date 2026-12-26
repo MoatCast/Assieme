@@ -111,6 +111,22 @@ pub(crate) fn is_full(rest: &[String]) -> bool {
     true
 }
 
+/// The words without a limit on parallel jobs (`-j8`, `-p 8`, `-n auto`): it narrows no test run.
+fn without_jobs(words: &[String]) -> Vec<String> {
+    static LIMIT: LazyLock<Regex> = LazyLock::new(|| re(r"^(-j|--jobs=?)(\d+|auto)?$"));
+    static COUNT: LazyLock<Regex> = LazyLock::new(|| re(r"^(\d+%?|auto|logical)$"));
+    let mut out: Vec<String> = vec![];
+    for w in words {
+        if COUNT.is_match(w) && out.last().is_some_and(|l| ["-j", "--jobs", "-p", "-n"].contains(&l.as_str())) {
+            out.pop();
+        } else {
+            out.push(w.clone());
+        }
+    }
+    out.retain(|w| !LIMIT.is_match(w));
+    out
+}
+
 /// A shell command -> [(kind, full suite?, label)]. Labels name the program, never its arguments.
 pub fn heavy_runs(command: &str, extra: &[String]) -> Vec<(String, bool, String)> {
     let mut out = vec![];
@@ -122,6 +138,10 @@ pub fn heavy_runs(command: &str, extra: &[String]) -> Vec<(String, bool, String)
         let text = words.join(" ");
         if extra.iter().any(|p| text == *p || text.starts_with(&format!("{p} "))) {
             out.push(("project".into(), false, base_name(&words[0]).into()));
+            continue;
+        }
+        let words = without_jobs(words);
+        if words.is_empty() {
             continue;
         }
         let names: Vec<&str> = std::iter::once(base_name(&words[0]))

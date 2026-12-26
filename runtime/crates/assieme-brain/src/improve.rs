@@ -19,35 +19,21 @@ fn names(roles: &[String]) -> String {
     }
 }
 
-/// A practice group that is on: its id, its title and the texts of its rules that are on.
-type Group = (String, String, Vec<String>);
+/// A rule that is on: its id and what it tells an agent started outside Assieme.
+type Rule = (String, String);
 
-fn group_rules(practices: &Value, chosen: &Map<String, Value>) -> Vec<Group> {
-    let on: BTreeSet<String> =
-        crate::preset::rules_on(chosen).iter().filter_map(|r| r["id"].as_str().map(String::from)).collect();
-    let mut out = vec![];
-    for g in practices["groups"].as_array().into_iter().flatten() {
-        let texts: Vec<String> = g["rules"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|r| r["id"].as_str().is_some_and(|i| on.contains(i)))
-            .filter_map(|r| r["text"].as_str().map(String::from))
-            .collect();
-        if !texts.is_empty() {
-            out.push((
-                g["id"].as_str().unwrap_or("").to_string(),
-                g["title"].as_str().unwrap_or("").to_string(),
-                texts,
-            ));
-        }
-    }
-    out
+fn rules(chosen: &Map<String, Value>) -> Vec<Rule> {
+    let on = crate::preset::rules_on(chosen);
+    on.iter().filter_map(|r| Some((r["id"].as_str()?.to_string(), crate::preset::rule_outside(r)?))).collect()
 }
 
-/// What an agent is sent: the rules of these groups, as one note.
-fn note_text(groups: &[&Group]) -> String {
-    let lines: Vec<String> = groups.iter().flat_map(|g| g.2.iter()).map(|t| format!("- {t}")).collect();
+/// For a team outside Assieme; its own agents read the same in the description of message_agent.
+const SHORT_MESSAGES: &str = "Put anything longer than a few lines in a file and send a short note that says \"Read \
+                              <file> and do it\". Send a message only when there is new work, a result or a question.";
+
+/// What an agent is sent: these rules, as one note.
+fn note_text(rules: &[&str]) -> String {
+    let lines: Vec<String> = rules.iter().map(|t| format!("- {t}")).collect();
     format!("assieme: your owner added these team practices. From your next task, follow them:\n{}", lines.join("\n"))
 }
 
@@ -79,9 +65,9 @@ fn finding(id: &str, title: &str, detail: &str, to: &[String], restart: bool) ->
     json!({"id": id, "title": title, "detail": detail, "to": to, "restart": restart, "copy": null, "action": action(id, restart)})
 }
 
-/// A finding that some practice groups answer: nothing reaches an agent started outside Assieme, so it carries their rules.
-fn rules_finding(id: &str, title: &str, detail: &str, to: &[String], groups: &[&Group]) -> Option<Value> {
-    if groups.is_empty() || to.is_empty() {
+/// A finding that some rules answer: nothing reaches an agent started outside Assieme, so it carries their rules.
+fn rules_finding(id: &str, title: &str, detail: &str, to: &[String], rules: &[&str]) -> Option<Value> {
+    if rules.is_empty() || to.is_empty() {
         return None;
     }
     let one = to.len() == 1;
@@ -91,20 +77,22 @@ fn rules_finding(id: &str, title: &str, detail: &str, to: &[String], groups: &[&
         if one { "it runs" } else { "they run" }
     );
     let mut f = finding(id, title, &detail, to, false);
-    f["copy"] = json!(note_text(groups));
+    f["copy"] = json!(note_text(rules));
     Some(f)
 }
 
-/// `on`: the practice groups that are on. `rows` and `agents`: the live agents of a team found outside Assieme.
+/// `on`: the rules that are on. `rows` and `agents`: the live agents of a team found outside Assieme.
 fn findings(
-    on: &[Group],
+    on: &[Rule],
     rows: &[Value],
     agents: &[Agent],
     today: &[Session],
     now: Timestamp,
 ) -> (Vec<Value>, Vec<String>) {
     // Agents by the folder they work in: what a log shows is about everyone there.
-    let group = |id: &str| on.iter().filter(|g| g.0 == id).collect::<Vec<&Group>>();
+    let some = |ids: &[&str]| -> Vec<&str> {
+        on.iter().filter(|r| ids.contains(&r.0.as_str())).map(|r| r.1.as_str()).collect()
+    };
     let mut in_folder: Vec<(Option<String>, Vec<String>)> = vec![];
     let role_of = |r: &Value| r["labels"][ROLE].as_str().unwrap_or("").to_string();
     for r in rows {
@@ -148,7 +136,7 @@ fn findings(
     for x in &wasted {
         let from = x["from"].as_str().unwrap_or("");
         let (id, title) = (format!("messages:{from}"), "Agents message each other with no new work");
-        findings.extend(rules_finding(&id, title, &no_new_work(x), &names_of[from], &group("messages")));
+        findings.extend(rules_finding(&id, title, &no_new_work(x), &names_of[from], &[SHORT_MESSAGES]));
     }
     if talk && wasted.is_empty() {
         in_place.push("no messages without new work".into());
@@ -172,13 +160,13 @@ fn findings(
         if !roles.contains(&who.to_string()) || !seen.insert((id, who.to_string())) {
             continue;
         }
-        let (title, fix) = if id == "stopping" {
-            ("No stop rules", "Add the two-attempt limit and a notification when it stops.")
+        let (title, fix, ids): (_, _, &[&str]) = if id == "stopping" {
+            ("No stop rules", "Add the rule that makes it ask after five fixes.", &["no-weakening"])
         } else {
-            ("Heavy test runs", "Give it the rules that keep your Mac usable.")
+            ("Heavy test runs", "Give it the rules that keep your Mac usable.", &["relevant-tests", "cores"])
         };
         let detail = format!("{}. {fix}", f["what"].as_str().unwrap_or(""));
-        findings.extend(rules_finding(&format!("{id}:{who}"), title, &detail, &names_of[who], &group(id)));
+        findings.extend(rules_finding(&format!("{id}:{who}"), title, &detail, &names_of[who], &some(ids)));
     }
     for x in rep["refusals"].as_array().into_iter().flatten() {
         let agent = x["agent"].as_str().unwrap_or("");
@@ -206,7 +194,7 @@ fn findings(
         _ => ("Agents don’t have the team rules", "don’t"),
     };
     let detail = format!("{} started outside Assieme and {verb} have the team rules.", names(&everyone));
-    let all_on: Vec<&Group> = on.iter().collect();
+    let all_on: Vec<&str> = on.iter().map(|r| r.1.as_str()).collect();
     findings.extend(rules_finding("practices", title, &detail, &everyone, &all_on));
     (findings, in_place)
 }
@@ -220,8 +208,7 @@ pub fn check(brain: &Brain, team_name: &str) -> Value {
         return json!({"team": team_name, "found": false, "findings": [], "in_place": []});
     }
     let chosen = crate::settings::load(None)["practices"].as_object().cloned().unwrap_or_default();
-    let on = group_rules(&crate::preset::practices(None), &chosen);
-    let (findings, in_place) = findings(&on, &rows, &agents, &brain.today(), now);
+    let (findings, in_place) = findings(&rules(&chosen), &rows, &agents, &brain.today(), now);
     json!({"team": team_name, "found": true, "findings": findings, "in_place": in_place})
 }
 
@@ -242,7 +229,7 @@ mod tests {
     fn a_found_team_is_offered_its_own_folders_and_the_rules_that_are_on() {
         use serde_json::json;
         let row = |role: &str| json!({"address": format!("log:{role}"), "state": "live", "cwd": "/tmp", "labels": {super::ROLE: role}});
-        let on = [("messages".to_string(), "Messages".to_string(), vec!["Send less.".to_string()])];
+        let on = [("report-line".to_string(), "Send less.".to_string())];
         let now = jiff::Timestamp::now();
         let (got, _) = super::findings(&on, &[row("a"), row("b")], &[], &[], now);
         assert_eq!(got.iter().map(|f| f["id"].as_str().unwrap()).collect::<Vec<_>>(), ["folder:a", "practices"]);
@@ -267,6 +254,19 @@ mod tests {
         assert_eq!(in_place, ["each agent has its own copy"]);
     }
 
+    /// An agent outside Assieme has no `report` or `message_agent`, no lead that Assieme knows and no place in the queue.
+    #[test]
+    fn rules_for_a_found_team_name_no_tool_it_does_not_have() {
+        let all = super::rules(&serde_json::Map::new());
+        assert_eq!(all.len(), 6, "{all:?}");
+        for (id, text) in &all {
+            assert!(
+                !text.contains('{') && !text.contains("`report`") && !text.contains("message_agent"),
+                "{id}: {text}"
+            );
+        }
+    }
+
     /// "message", never "wake": what the person reads about messages between agents.
     #[test]
     fn messages_without_new_work_are_told_as_messages() {
@@ -287,7 +287,7 @@ mod tests {
         };
         let (basics, summaries) = (texts("basics", "title"), texts("groups", "summary"));
         for said in [
-            "Assieme merges an agent’s work only when you say so",
+            "You decide who merges",
             "Assieme reads an agent’s latest output before it acts",
             "Assieme never answers a permission request for you",
         ] {
@@ -295,8 +295,8 @@ mod tests {
         }
         assert_eq!(basics.len(), 10);
         for said in [
-            "One command at a time, no downloads, blocks programs by name, not by wording.",
-            "Leave 2 cores free, only the relevant tests until the end.",
+            "A refused action is reported, never reached another way.",
+            "Leave 2 cores free, and keep the versions in the lockfile.",
         ] {
             assert!(summaries.iter().any(|b| b == said), "{said}: {summaries:?}");
         }

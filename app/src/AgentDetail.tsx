@@ -5,7 +5,7 @@ import { agentDetail, agentSetRole, agentTools, improveBrief, onWindowClose, set
 import AgentKindPicker from "./AgentKindPicker";
 import { AGENT_KINDS, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
-import PermissionsEditor, { NO_BRANCH } from "./PermissionsEditor";
+import PermissionsEditor, { levelOf, NO_BRANCH, offered, SecretsSheet } from "./PermissionsEditor";
 import ToolPicker, { toolLabel, toolSummary } from "./ToolPicker";
 import { forgetBand, useBand } from "./band";
 import Musician from "./Musician";
@@ -32,7 +32,7 @@ type Presets = Awaited<ReturnType<typeof teamPresets>>;
 
 const EFFORT: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra" };
 const LEVELS: { value: string; label: string }[] = [{ value: "read-only", label: "Read only" }, { value: "safe", label: "Safe" },
-  { value: "trusted", label: "Trusted" }];
+  { value: "trusted", label: "Trusted" }, { value: "full", label: "Full control" }];
 // Paper's order first; the four it doesn't draw come last
 const PLAYS: [Instrument, string][] = [["piano", "Piano"], ["violin", "Violin"], ["cello", "Cello"], ["bass", "Bass"],
   ["timpani", "Timpani"], ["flute", "Flute"], ["trumpet", "Trumpet"], ["clarinet", "Clarinet"], ["reviewer", "Score"],
@@ -49,7 +49,7 @@ function toolsLine(t: AgentTools, v: ToolChoice) {
 function unsaved(d: RoleChange) {
   const names = ([
     [d.brief !== undefined, "instructions"],
-    [d.level !== undefined || d.rules !== undefined, "permissions"],
+    [d.level !== undefined || d.rules !== undefined || d.secrets !== undefined, "permissions"],
     [d.agent !== undefined, "coding agent"],
     [!d.agent && d.model !== undefined, "model"], // another coding agent stands for its model and effort too
     [!d.agent && d.effort !== undefined, "thinking effort"],
@@ -140,7 +140,7 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
   const [presets, setPresets] = useState<Presets | null>(null);
   const [agents, setAgents] = useState<SetupStatus["agents"] | null>(null);
   const [nodes, setNodes] = useState<MapNode[]>([]);
-  const [open, setOpen] = useState<"brief" | "rules" | "tools" | null>(null);
+  const [open, setOpen] = useState<"brief" | "rules" | "tools" | "secrets" | null>(null);
   const [typed, setTyped] = useState<string | null>(null); // instructions changed in their sheet, before Done
   const [installing, setInstalling] = useState<AgentKind | null>(null);
   const [choosing, setChoosing] = useState(false);
@@ -181,6 +181,7 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
   const model = draft.model !== undefined ? draft.model : base.model;
   const effort = draft.effort !== undefined ? draft.effort : base.effort;
   const level = draft.level ?? d?.level ?? null;
+  const secrets = draft.secrets ?? d?.secrets ?? false;
   const rules = draft.rules ?? d?.rules ?? [];
   const brief = draft.brief ?? d?.brief ?? "";
   const dirty = Object.keys(draft).length > 0;
@@ -191,6 +192,10 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
     else next[key] = value;
     return next;
   });
+  const pickLevel = (to: string) => {
+    set("level", to, to === d?.level);
+    if (to !== "full") set("secrets", false, !d?.secrets);
+  };
   // another coding agent has its own models and tools, so what was picked for the last one goes
   const pickAgent = (k: AgentKind) => {
     if (k === agent) return;
@@ -221,7 +226,7 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
   const asRole: RoleDraft = {
     name: role, agent, job: d?.job ?? "",
     checkout: d?.checkout ?? "branch", // an older brain doesn’t say: today’s three levels
-    parent: nodes.find((n) => n.role === role)?.parent ?? null, brief, level: level as Level | null, rules, owns: d?.owns,
+    parent: nodes.find((n) => n.role === role)?.parent ?? null, brief, level: level as Level | null, secrets, rules, owns: d?.owns,
   };
 
   const save = async () => {
@@ -303,7 +308,7 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
                 <p className="ad-brief">{brief}</p>
                 <div className="ad-row">
                   <span aria-hidden="true">Permissions</span>
-                  {d.checkout === "read-only" ? (
+                  {d.checkout === "read-only" && !offered("full", asRole, nodes.map((n) => ({ name: n.role, parent: n.parent }))) ? (
                     // the one level it can have, and why; a Dropdown holds no heading or note
                     <div className="ui-dropdown inline">
                       <MenuButton className="ui-dropdown-field" width={312} ariaLabel="Permissions Read only" label={<DropdownLabel>Read only</DropdownLabel>}>
@@ -314,9 +319,12 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
                       </MenuButton>
                     </div>
                   ) : (
-                    <Dropdown size="inline" label="Permissions" value={level ?? ""}
-                      options={[...LEVELS, ...(presets?.permissions ? [{ value: "own", label: "Your own rules…" }] : [])]}
-                      onChange={(v) => (v === "own" ? setOpen("rules") : set("level", v, v === d.level))} />
+                    <Dropdown size="inline" label="Permissions" value={d.checkout === "read-only" ? levelOf(asRole) : level ?? ""}
+                      options={[...LEVELS.filter((l) => d.checkout !== "read-only" || ["read-only", "full"].includes(l.value)),
+                        ...(presets?.permissions ? [{ value: "own", label: "Your own rules…" }] : []),
+                        ...(level === "full" ? [{ value: "secrets", label: secrets ? "Close folders with passwords and keys" : "Allow folders with passwords and keys…" }] : [])]}
+                      onChange={(v) => (v === "own" ? setOpen("rules") : v !== "secrets" ? pickLevel(v)
+                        : secrets ? set("secrets", false, !d.secrets) : setOpen("secrets"))} />
                   )}
                 </div>
                 <div className="ad-row">
@@ -421,11 +429,12 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
         <PermissionsEditor role={asRole} project={d?.project ?? ""} table={presets.permissions} asker={asker}
           roles={nodes.map((n) => ({ ...asRole, name: n.role, parent: n.parent }))} onCancel={() => setOpen(null)}
           onSave={(c) => {
-            if (d?.checkout !== "read-only") set("level", c.level, c.level === d?.level); // there is one level to have
+            if (c.level !== levelOf(asRole)) pickLevel(c.level);
             set("rules", c.rules, JSON.stringify(c.rules) === JSON.stringify(d?.rules ?? []));
             setOpen(null);
           }} />
       )}
+      {open === "secrets" && <SecretsSheet role={role} onAllow={() => set("secrets", true, !!d?.secrets)} onClose={() => setOpen(null)} />}
       {open === "tools" && tools && toolsValue && (
         <ToolPicker items={tools.items} value={toolsValue} suggested={tools.suggested} roleName={role} roleKind={tools.role_kind}
           kindName={kindName(agent)} onClose={() => setOpen(null)}

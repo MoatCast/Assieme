@@ -63,7 +63,7 @@ const EMBEDDED: &[(&str, &str)] = &[
 pub const TOOL_ID: &str = r"^(server|plugin|skill|extension):[^\x00-\x1f\x7f]{1,200}$";
 
 /// A role's keys in team.toml, besides its brief (a file of its own).
-const ROLE_KEYS: [&str; 22] = [
+const ROLE_KEYS: [&str; 23] = [
     "name",
     "agent",
     "job",
@@ -80,6 +80,7 @@ const ROLE_KEYS: [&str; 22] = [
     "musician",
     "container",
     "share_signin",
+    "secrets",
     "tools_new",
     "tools_off",
     "tools_known",
@@ -177,6 +178,9 @@ pub fn role_dict(r: &Role) -> Value {
     let mut m = json!({"name": r.name, "agent": r.agent, "job": r.job, "checkout": r.checkout, "parent": r.parent,
         "brief": r.brief, "model": r.model, "effort": r.effort, "group": r.group, "kind": r.kind, "owns": r.owns,
         "level": r.level, "rules": r.rules, "container": r.container, "share_signin": r.share_signin});
+    if r.secrets {
+        m["secrets"] = json!(true);
+    }
     for (k, v) in [("worktree", &r.worktree), ("branch", &r.branch), ("resume", &r.resume), ("musician", &r.musician)] {
         if let Some(v) = v.as_ref().filter(|v| !v.is_empty()) {
             m[k] = json!(v);
@@ -424,6 +428,8 @@ pub fn validate(roles: &[Value]) -> Result<(), NewTeamError> {
             Some("Choose which agent runs this.".into())
         } else if !flag("container") || !flag("share_signin") {
             Some("Choose where this agent works.".into())
+        } else if !flag("secrets") {
+            Some("Choose whether this agent may read the folders with passwords and keys.".into())
         } else if r["container"] == true && !crate::container::supports(agent) {
             let name = launch::name_of(agent);
             Some(format!("{name} can't run in a container. Turn off the container, or choose another coding agent."))

@@ -437,6 +437,11 @@ mod tests {
         for c in ["cargo test", "npm test 2>&1 | tail -20", "cd app && npm test -- --run", "just check", "just test"] {
             assert_eq!(what(c), Some("test"), "{c}");
         }
+        // the team rules ask agents to limit their jobs: such a run is still the full one
+        for c in ["go test -p 8 ./...", "make -j8 test", "make -j 8 test", "pytest -n auto", "cargo test --jobs=8"] {
+            assert_eq!(what(c), Some("test"), "{c}");
+        }
+        assert_eq!(what("make -j8 build"), Some("build"));
         for c in ["cargo build --release", "npx tauri build", "npm run build"] {
             assert_eq!(what(c), Some("build"), "{c}");
         }

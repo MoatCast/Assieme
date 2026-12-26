@@ -430,7 +430,7 @@ pub fn asked_in(text: &str) -> Option<String> {
 }
 
 /// The last question of a paragraph, with the questions asked just before it, even with more text after it; none in
-/// code. A `?` must end a sentence (not `parse(s)?;` or a link's `?q=`), and a sentence starts only at a capital,
+/// code. A `?` must end a sentence (not `parse(s)?;`, a link's `?q=` or a shell's `$?`), and a sentence starts only at a capital,
 /// never after an abbreviation ("e.g. Redis", "Redis vs. Postgres" go on).
 fn question_in(p: &str) -> Option<String> {
     const ABBREVIATIONS: [&str; 4] = ["e.g.", "i.e.", "vs.", "etc."];
@@ -439,7 +439,8 @@ fn question_in(p: &str) -> Option<String> {
     }
     let p = p.split_whitespace().collect::<Vec<_>>().join(" ");
     let ends = |c: Option<char>| c.is_none_or(|c| c.is_whitespace() || matches!(c, '*' | '_' | ')' | '"'));
-    let end = p.match_indices('?').map(|(at, _)| at).rfind(|&at| ends(p[at + 1..].chars().next()))?;
+    let marks = p.match_indices('?').map(|(at, _)| at).filter(|&at| !p[..at].ends_with('$'));
+    let end = marks.rev().find(|&at| ends(p[at + 1..].chars().next()))?;
     let abbreviated = |at: usize| {
         let word = p[..=at].rsplit(' ').next().unwrap_or("").trim_start_matches(['(', '*', '_']).to_lowercase();
         ABBREVIATIONS.contains(&word.as_str())
@@ -621,6 +622,13 @@ mod tests {
     }
 
     /// Bug 67: questions asked one after another are one question; the last of them alone drops the main choice.
+    #[test]
+    fn a_shells_exit_code_is_no_question() {
+        let own = "It ran. I can undo it, but I'd need your go-ahead first.";
+        let reply = format!("It was refused: \"git push 2>&1; echo \"exit=$?\" has been denied.\"\n\n{own}");
+        assert_eq!(asked_in(&reply).as_deref(), Some(own));
+    }
+
     #[test]
     fn questions_asked_one_after_another_stay_together() {
         let q = "Do you want me to revert `9761486` on this branch, or keep it and have you accept the exception? Or \

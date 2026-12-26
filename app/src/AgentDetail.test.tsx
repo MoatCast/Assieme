@@ -425,10 +425,10 @@ test.each(["read-only", "safe"])("an agent without a branch, saved as %s, is off
   expect(screen.queryByRole("dialog", { name: /^Discard/ })).toBeNull();
 });
 
-test("a builder at Read only keeps all three levels", async () => {
+test("a builder at Read only keeps all four levels", async () => {
   await withSheet();
   await open(D({ checkout: "branch", level: "read-only" }));
-  expect((await permissions()).map(([label]) => label)).toEqual(["Read only", "Safe", "Trusted", "Your own rules…"]);
+  expect((await permissions()).map(([label]) => label)).toEqual(["Read only", "Safe", "Trusted", "Full control", "Your own rules…"]);
   expect(screen.queryByText(NOTE)).toBeNull();
   await click("Your own rules…", "menuitemradio");
   const editor = screen.getByRole("dialog", { name: "What planner may do" });
@@ -438,7 +438,7 @@ test("a builder at Read only keeps all three levels", async () => {
 
 test("an older brain that sends no checkout keeps today’s menu", async () => {
   await open(D({ level: "safe" }));
-  expect((await permissions()).map(([label]) => label)).toEqual(["Read only", "Safe", "Trusted", "Your own rules…"]);
+  expect((await permissions()).map(([label]) => label)).toEqual(["Read only", "Safe", "Trusted", "Full control", "Your own rules…"]);
   expect(screen.queryByText(NOTE)).toBeNull();
 });
 
@@ -631,4 +631,19 @@ test("instructions still being typed are a change too: a link asks, and Keep edi
   await flush(); // the sheet's own: what was typed is gone, so nothing is left to ask about
   act(() => leaveDetails(away, go));
   expect(go).toHaveBeenCalledTimes(1);
+});
+
+test("a lead without a branch can have Full control; its folders with keys close again with the level", async () => {
+  b.teamMap.mockResolvedValue({ nodes: [{ role: "planner", parent: null }, { role: "builder-1", parent: "planner" }] });
+  await open(D({ checkout: "read-only" }));
+  await choose(/^Permissions /, "Full control");
+  await choose(/^Permissions /, "Allow folders with passwords and keys…");
+  await click("Allow");
+  await click("Save");
+  expect(b.agentSetRole).toHaveBeenCalledWith("shop", "planner", { level: "full", secrets: true });
+  cleanup();
+  await open(D({ checkout: "read-only", level: "full", secrets: true }));
+  await choose(/^Permissions /, "Read only");
+  await click("Save");
+  expect(b.agentSetRole).toHaveBeenLastCalledWith("shop", "planner", { level: "read-only", secrets: false });
 });

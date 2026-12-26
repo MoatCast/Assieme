@@ -182,3 +182,30 @@ test("permissions: an agent without a branch is offered Read only, and says why"
   fireEvent.click(screen.getByRole("menuitem", { name: "Add a rule in your own words…" }));
   expect(c.onRules).toHaveBeenCalledWith(0);
 });
+
+test("permissions: Full control, and its folders with passwords and keys only after a question", () => {
+  const calls = show([r("builder")]);
+  open(/Permissions for builder/);
+  expect(screen.queryByRole("menuitem", { name: /passwords and keys/ })).toBeNull();
+  item(/^Full control/);
+  expect(calls.onEdit).toHaveBeenCalledWith(0, { level: "full" });
+  cleanup();
+  const full = show([r("builder", { level: "full" })]);
+  open(/Permissions for builder: Full control/);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Allow folders with passwords and keys…" }));
+  expect(full.onEdit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Allow" }));
+  expect(full.onEdit).toHaveBeenCalledWith(0, { secrets: true });
+  cleanup();
+  const opened = show([r("builder", { level: "full", secrets: true })]);
+  open(/Permissions for builder/);
+  item(/^Safe/);
+  expect(opened.onEdit).toHaveBeenCalledWith(0, { level: "safe", secrets: undefined });
+});
+
+test("permissions: an agent without a branch is offered Full control only when it leads others", () => {
+  const planner = r("planner", { kind: "planner", checkout: "read-only", level: "read-only" });
+  show([planner, r("builder", { parent: "planner" })]);
+  open(/Permissions for planner/);
+  expect(screen.getAllByRole("menuitemradio").map((e) => e.textContent!.match(/^(Read only|Full control)/)?.[0])).toEqual(["Read only", "Full control"]);
+});

@@ -320,6 +320,24 @@ fn new_instructions_follow_an_agent_that_restarts() {
     assert!(told(LEAD).is_empty());
 }
 
+/// Its conversation goes on with the old team rules: it is told those of its new level, once.
+#[test]
+fn an_agent_switched_to_full_control_is_told_its_new_rules() {
+    let k = three();
+    let l = live(&k, &[("lead", "idle")]);
+    let got = l.change(&k, "lead", json!({"level": "full", "secrets": true})).unwrap();
+    assert_eq!(when(&got), ("next_task", false));
+    assert_eq!(saved(&k, "lead")["secrets"], true);
+    l.step(&k);
+    assert_eq!(started(&l.core).len(), 1);
+    let held = told("t-new-1");
+    assert!(held.len() == 1 && held[0].contains("with merge_work, which runs the full tests first"), "{held:?}");
+    assert_eq!(l.detail(&k, "lead")["secrets"], true);
+    l.change(&k, "lead", json!({"level": "trusted"})).unwrap();
+    l.step(&k);
+    assert!(told("t-new-2").is_empty(), "it had not read those of Full control: {:?}", told("t-new-2"));
+}
+
 #[test]
 fn another_coding_agent_starts_a_new_conversation() {
     let k = three();

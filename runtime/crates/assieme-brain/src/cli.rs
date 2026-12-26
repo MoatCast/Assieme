@@ -396,7 +396,7 @@ fn ladder_argv(
         ask: true,
         ..crate::preset::Role::new("staged", agent)
     };
-    crate::launch::argv(&role, true, Some(&cwd.to_string_lossy()), None, None, true)
+    crate::launch::argv(&role, Some(&cwd.to_string_lossy()), None, None, true)
 }
 
 pub fn main(args: Vec<String>) -> i32 {

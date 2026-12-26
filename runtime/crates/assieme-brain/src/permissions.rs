@@ -1,4 +1,4 @@
-//! What each agent may do: three levels and the person's own rules, written as each agent's own settings.
+//! What each agent may do: four levels and the person's own rules, written as each agent's own settings.
 use crate::prelude::*;
 use regex::Regex;
 use serde_json::json;
@@ -46,6 +46,7 @@ fn gh_methods() -> Vec<Program> {
         .collect()
 }
 // The state folder is ~/.local/state/assieme on macOS and Linux alike (`quiet::state_dir`), unless XDG_STATE_HOME moves it.
+// The last two are Assieme's own (`OWN_KEYS`).
 pub(crate) const SECRET_PATHS: [&str; 9] = [
     "~/.ssh/**",
     "~/.aws/**",
@@ -57,6 +58,8 @@ pub(crate) const SECRET_PATHS: [&str; 9] = [
     "~/.local/state/assieme/reviewer-pair.json",
     "~/.local/state/assieme/brain.key",
 ];
+/// Closed at every level, also to an agent whose person opened the others (`Role::secrets`).
+const OWN_KEYS: usize = 2;
 // The brain's own commands, which read its key, under each name the runtime has. An agent's tools reach the brain without
 // them; `server::in_agent_terminal` refuses the calls that get past these rules.
 const ASM_BRAIN: [&[&str]; 7] = [
@@ -92,6 +95,9 @@ const RUNNERS: [&str; 16] = [
 ];
 const RUNS_ANYTHING: [&str; 4] = ["dlx", "exec", "x", "run"];
 
+/// The brain's own commands: refused at every level, so no level lists them.
+const BRAIN: &str = "brain";
+
 /// Each item: its key, the words the editors show, its note, and where an agent kind covers less than the note says.
 const ITEMS: [(&str, &str, &str); 12] = [
     ("edit_owned", "Edit files it owns", ""),
@@ -117,7 +123,7 @@ const SECRETS_NOTES: [(&str, &str); 5] = [
 
 /// id, title, about, summary, allowed, blocked.
 type Level = (&'static str, &'static str, &'static str, &'static str, &'static [&'static str], &'static [&'static str]);
-const LEVEL_INFO: [Level; 3] = [
+const LEVEL_INFO: [Level; 4] = [
     (
         "safe",
         "Safe",
@@ -142,7 +148,31 @@ const LEVEL_INFO: [Level; 3] = [
         &["edit_owned", "tests", "commit", "message", "install", "download", "network"],
         &["push", "kill", "secrets"],
     ),
+    (
+        FULL,
+        "Full control",
+        "Also push, release and close programs",
+        "Full control: also push, release and close programs. If it leads the team, it merges approved work.",
+        &["edit_owned", "tests", "commit", "message", "install", "download", "network", "push", "kill"],
+        &["secrets"],
+    ),
 ];
+/// Also decides, merges and pushes without asking (`preset::merges` says which agent of a team merges).
+pub const FULL: &str = "full";
+
+pub fn full(role: &Role) -> bool {
+    role.level.as_deref() == Some(FULL)
+}
+
+/// The programs a level opens with an item. Deleting or changing a repository on GitHub cannot be undone: the agent's own
+/// check decides about it at Full control too.
+fn opened(key: &str) -> Vec<Program> {
+    let mut all = programs(key);
+    if key == "push" {
+        all.retain(|p| p[0] != "gh" || matches!(p[1].as_str(), "pr" | "release") && p[2] != "delete");
+    }
+    all
+}
 
 /// The programs an item stands for (none: handled by the agent's own switches).
 fn programs(key: &str) -> Vec<Program> {
@@ -153,6 +183,11 @@ fn programs(key: &str) -> Vec<Program> {
         "commit" | "edit" => progs(&[&["git", "add"], &["git", "commit"]]),
         "read" => progs(&[&["git", "status"], &["git", "diff"], &["git", "log"], &["git", "show"]]),
         "push" => {
+            let gh = GH_CHANGES.iter().map(|p| prog(p));
+            let gh_api = gh_methods().into_iter().map(|m| [prog(&["gh", "api"]), m].concat());
+            GIT_PUSH.iter().map(|p| prog(p)).chain(git_push(&GIT_PATHS)).chain(gh).chain(gh_api).collect()
+        }
+        BRAIN => {
             let asm_paths: Vec<String> = [Some(crate::quiet::shim_dir().join("asm")), std::env::current_exe().ok()]
                 .into_iter()
                 .flatten()
@@ -161,18 +196,17 @@ fn programs(key: &str) -> Vec<Program> {
             let asm = ASM_BRAIN.iter().map(|p| prog(p));
             let asm_abs =
                 asm_paths.iter().flat_map(|a| ["call", "mcp", "cli"].map(|sub| [a.as_str(), sub])).map(|p| prog(&p));
-            let gh = GH_CHANGES.iter().map(|p| prog(p));
-            let gh_api = gh_methods().into_iter().map(|m| [prog(&["gh", "api"]), m].concat());
-            let git = GIT_PUSH.iter().map(|p| prog(p)).chain(git_push(&GIT_PATHS));
-            git.chain(gh).chain(gh_api).chain(asm).chain(asm_abs).collect()
+            asm.chain(asm_abs).collect()
         }
         "install" => progs(&[
             &["npm", "install"],
+            &["npm", "ci"],
             &["npm", "i"],
             &["npm", "add"],
             &["pnpm", "add"],
             &["pnpm", "install"],
             &["yarn", "add"],
+            &["yarn", "install"],
             &["pip", "install"],
             &["pip3", "install"],
             &["uv", "add"],
@@ -242,16 +276,16 @@ pub fn check_rule(decision: Option<&Value>, program: Option<&Value>) -> Result<P
         let name = words[0].rsplit('/').next().unwrap_or_default();
         let named: Program = std::iter::once(name.to_string()).chain(words[1..].iter().cloned()).collect();
         if GIT_PUSH.iter().any(|f| f.iter().zip(&named).all(|(a, b)| a == b)) {
-            return Err("Pushing stays blocked at every level. You merge in Review.".into());
+            return Err("Only Full control lets an agent push. At the other levels, you merge in Review.".into());
         }
         if GH_CHANGES.iter().any(|f| named.iter().map(String::as_str).take(f.len()).eq(f.iter().copied())) {
             return Err(
-                "Merging and changing the repository on GitHub stay blocked at every level. You merge in Review."
+                "Only Full control lets an agent merge and publish releases on GitHub. At the other levels, you merge in Review."
                     .into(),
             );
         }
         if ["pkill", "killall"].contains(&name) {
-            return Err("Closing programs by name stays blocked at every level: it can close your other apps.".into());
+            return Err("Only Full control lets an agent close programs by name: it can close your other apps.".into());
         }
         if ASM_BRAIN.iter().any(|f| f.iter().zip(&named).all(|(a, b)| a == b)) {
             return Err("Calling the brain directly stays blocked at every level. Use the Assieme app.".into());
@@ -308,8 +342,28 @@ fn uniq(v: impl IntoIterator<Item = String>) -> Vec<String> {
     v.into_iter().filter(|x| seen.insert(x.clone())).collect()
 }
 
-fn items(role: &Role) -> (&'static [&'static str], &'static [&'static str]) {
-    LEVEL_INFO.iter().find(|l| Some(l.0) == role.level.as_deref()).map_or((&[], &[]), |l| (l.4, l.5))
+/// What the role's level allows and blocks; both empty without one.
+fn items(role: &Role) -> (Vec<&'static str>, Vec<&'static str>) {
+    let Some(level) = LEVEL_INFO.iter().find(|l| Some(l.0) == role.level.as_deref()) else { return (vec![], vec![]) };
+    let (mut allowed, mut blocked) = (level.4.to_vec(), level.5.to_vec());
+    if full(role) {
+        if role.checkout == "read-only" {
+            // a lead: it merges and pushes the others' work, and edits none itself
+            allowed.retain(|k| !["edit_owned", "commit"].contains(k));
+            allowed.push("read");
+            blocked.push("edit");
+        }
+        if role.secrets {
+            blocked.retain(|k| *k != "secrets");
+        }
+    }
+    blocked.push(BRAIN);
+    (allowed, blocked)
+}
+
+/// The files a level with these blocked items keeps closed.
+fn closed_paths(blocked: &[&str]) -> &'static [&'static str] {
+    if blocked.contains(&"secrets") { &SECRET_PATHS } else { &SECRET_PATHS[SECRET_PATHS.len() - OWN_KEYS..] }
 }
 
 /// (allow, deny) for Claude Code's settings; empty for a role without a level.
@@ -321,7 +375,7 @@ pub fn claude(role: &Role, cwd: &str, test: Option<Vec<String>>) -> (Vec<String>
     let (mut allow, mut deny) = (vec![], vec![]);
     let base = if cwd.is_empty() { ".".to_string() } else { format!("/{}", cwd.trim_end_matches('/')) }; // `//abs`: absolute
     let home = crate::rules::home();
-    for key in allowed {
+    for key in &allowed {
         if *key == "edit_owned" {
             allow.extend(role.owns.iter().map(|p| format!("Edit({base}/{})", p.strip_prefix("./").unwrap_or(p))));
             if role.owns.is_empty() {
@@ -330,22 +384,21 @@ pub fn claude(role: &Role, cwd: &str, test: Option<Vec<String>>) -> (Vec<String>
         } else if let (&"tests", Some(t)) = (key, &test) {
             allow.push(bash(t));
         }
-        allow.extend(programs(key).iter().map(|p| bash(p)));
+        allow.extend(opened(key).iter().map(|p| bash(p)));
     }
-    for key in blocked {
+    for key in &blocked {
         deny.extend(programs(key).iter().map(|p| bash(p)));
         if *key == "push" {
             // the method often comes after the address
             deny.extend(gh_methods().iter().map(|m| format!("Bash(gh api * {}*)", m.join(" "))));
         }
-        if *key == "secrets" {
-            deny.extend(SECRET_PATHS.iter().map(|p| format!("Read({p})")));
-            // shortcut: a path built another way (a variable, a glob) still gets through; step 16 checks every command.
-            for p in SECRET_PATHS {
-                let rel = p[2..].trim_end_matches("/**");
-                deny.extend(["~", "$HOME", &home].iter().map(|h| format!("Bash(* {h}/{rel}*)")));
-            }
-        }
+    }
+    let closed = closed_paths(&blocked);
+    deny.extend(closed.iter().map(|p| format!("Read({p})")));
+    // shortcut: a path built another way (a variable, a glob) still gets through; step 16 checks every command.
+    for p in closed {
+        let rel = p[2..].trim_end_matches("/**");
+        deny.extend(["~", "$HOME", &home].iter().map(|h| format!("Bash(* {h}/{rel}*)")));
     }
     for r in &role.rules {
         let (list, words) =
@@ -419,7 +472,7 @@ pub fn codex_args(role: &Role) -> Vec<String> {
         return prog(&["--sandbox", "danger-full-access"]);
     }
     let mut a = prog(&["--sandbox", "workspace-write"]);
-    if level == "trusted" {
+    if level == "trusted" || full(role) {
         a.extend(prog(&["-c", "sandbox_workspace_write.network_access=true"]));
     }
     a
@@ -439,21 +492,23 @@ fn codex_lines(role: &Role, cwd: &str) -> (Vec<String>, Vec<String>) {
     let rule = |p: &[String], decision: &str, why: &str| {
         format!("prefix_rule(pattern={}, decision=\"{decision}\", justification={})", dumps(p), json!(why))
     };
-    let words = |key: &str| ITEMS.iter().find(|i| i.0 == key).map_or("", |i| i.1);
     let (mut forbid, mut allow) = (vec![], vec![]);
-    for key in blocked {
-        forbid.extend(programs(key).iter().map(|p| rule(p, "forbidden", words(key))));
+    for key in &blocked {
+        let next =
+            if *key == "kill" { "To stop a program that you started, use its process ID." } else { NO_WAY_ROUND };
+        let why = refused(words(key), next);
+        forbid.extend(programs(key).iter().map(|p| rule(p, "forbidden", &why)));
     }
     // Tests and reading run inside the sandbox; commits need .git, which the sandbox keeps read-only.
-    for key in allowed.iter().filter(|k| ["commit", "install", "download", "network"].contains(k)) {
-        allow.extend(programs(key).iter().map(|p| rule(p, "allow", words(key))));
+    for key in allowed.iter().filter(|k| ["commit", "install", "download", "network", "push", "kill"].contains(k)) {
+        allow.extend(opened(key).iter().map(|p| rule(p, "allow", words(key))));
     }
     for r in &role.rules {
         let program: Program = serde_json::from_value(r["program"].clone()).unwrap_or_default();
         let why = r["words"].as_str().filter(|w| !w.is_empty()).unwrap_or("your rule");
         for v in variants(&program, cwd) {
             if r["decision"] == "block" {
-                forbid.push(rule(&v, "forbidden", why));
+                forbid.push(rule(&v, "forbidden", &refused(why.trim_end_matches('.'), NO_WAY_ROUND)));
             } else {
                 allow.push(rule(&v, "allow", why));
             }
@@ -507,8 +562,37 @@ pub fn codex_refusal(cwd: &Path, command: &str) -> Option<String> {
             Some((serde_json::from_str(pattern).ok()?, serde_json::from_str(why).ok()?))
         })
         .collect();
-    let (program, why) = refused_in(&rules, command, 0)?;
-    Some(format!("Assieme's rules for this agent block `{}`: {why}.", program.join(" ")))
+    refusal(&rules, command)
+}
+
+fn refusal(rules: &[(Program, String)], command: &str) -> Option<String> {
+    let (program, why) = refused_in(rules, command, 0)?;
+    Some(format!("Assieme's rules for this agent block `{}`: {why}", program.join(" ")))
+}
+
+/// The agent's level keeps it from pushing and merging.
+pub fn blocks_push(role: &Role) -> bool {
+    items(role).1.contains(&"push")
+}
+
+/// Why a Claude Code agent whose level blocks pushing may not run `command`, or None. Claude Code's own deny rules match
+/// how a command starts, so `git -C dir push` gets past them.
+pub fn push_refusal(command: &str) -> Option<String> {
+    let why = refused(words("push"), NO_WAY_ROUND);
+    let rules: Vec<_> = programs("push").into_iter().map(|p| (p, why.clone())).collect();
+    refusal(&rules, command)
+}
+
+const NO_WAY_ROUND: &str = "Do not get the same result another way.";
+
+/// What an item stands for, in words.
+fn words(key: &str) -> &'static str {
+    ITEMS.iter().find(|i| i.0 == key).map_or("Use Assieme's own commands", |i| i.1)
+}
+
+/// The words an agent gets with a refusal: they say what to do next, as the team rules do.
+fn refused(why: &str, next: &str) -> String {
+    format!("{why}. {next} Finish the rest, then say what was refused.")
 }
 
 fn refused_in<'a>(rules: &'a [(Program, String)], command: &str, depth: u8) -> Option<&'a (Program, String)> {
@@ -541,12 +625,25 @@ fn refused_in<'a>(rules: &'a [(Program, String)], command: &str, depth: u8) -> O
     })
 }
 
+/// What git's own options leave of its arguments: `-C dir push` runs `push`.
+/// shortcut: an alias, also one set with `-c`, still hides what it runs.
+fn after_git_options(mut args: &[String]) -> &[String] {
+    const WITH_VALUE: [&str; 7] =
+        ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"];
+    while let Some(option) = args.first().filter(|a| a.starts_with('-')) {
+        let own = if WITH_VALUE.contains(&option.as_str()) { 2 } else { 1 };
+        args = args.get(own..).unwrap_or_default();
+    }
+    args
+}
+
 /// Whether `words` run `program`, by its name or its path. `gh api` takes its method anywhere.
 fn runs(words: &[String], program: &[String]) -> bool {
     let (Some(first), Some(name)) = (words.first(), program.first()) else { return false };
     let rest = &program[1..];
     (first == name || crate::util::base_name(first) == name)
         && (words[1..].starts_with(rest)
+            || (crate::util::base_name(name) == "git" && after_git_options(&words[1..]).starts_with(rest))
             || (name == "gh"
                 && rest.len() > 1
                 && rest[0] == "api"
@@ -556,10 +653,10 @@ fn runs(words: &[String], program: &[String]) -> bool {
 
 /// (allow, deny, allowed items, blocked items): the level's programs, then the person's rules, for the kinds whose
 /// rules are plain command prefixes.
-type Lists = (Vec<Program>, Vec<Program>, &'static [&'static str], &'static [&'static str]);
+type Lists = (Vec<Program>, Vec<Program>, Vec<&'static str>, Vec<&'static str>);
 fn program_lists(role: &Role, cwd: &str, test: Option<Vec<String>>) -> Lists {
     let (allowed, blocked) = items(role);
-    let mut allow: Vec<Program> = allowed.iter().flat_map(|k| programs(k)).collect();
+    let mut allow: Vec<Program> = allowed.iter().flat_map(|k| opened(k)).collect();
     allow.extend(test.filter(|_| allowed.contains(&"tests")));
     let mut deny: Vec<Program> = blocked.iter().flat_map(|k| programs(k)).collect();
     for r in &role.rules {
@@ -570,8 +667,11 @@ fn program_lists(role: &Role, cwd: &str, test: Option<Vec<String>>) -> Lists {
     (allow, deny, allowed, blocked)
 }
 
-fn secret_dirs() -> Vec<String> {
-    SECRET_PATHS.iter().map(|p| format!("{}/{}", crate::rules::home(), p[2..].trim_end_matches("/**"))).collect()
+fn closed_dirs(blocked: &[&str]) -> Vec<String> {
+    closed_paths(blocked)
+        .iter()
+        .map(|p| format!("{}/{}", crate::rules::home(), p[2..].trim_end_matches("/**")))
+        .collect()
 }
 
 /// OpenCode's `permission` rules, or None for a role without a level. Anything not named asks the person.
@@ -589,10 +689,8 @@ pub fn opencode(role: &Role, cwd: &str, test: Option<Vec<String>>) -> Option<Val
     }
     let mut out = json!({"bash": bash, "edit": if allowed.contains(&"read") { "deny" } else { "allow" },
         "webfetch": if allowed.contains(&"network") { "allow" } else { "deny" }, "external_directory": "ask"});
-    if blocked.contains(&"secrets") {
-        let denied = SECRET_PATHS.iter().map(|p| (p.to_string(), json!("deny")));
-        out["read"] = Value::Object(Map::from_iter([("*".to_string(), json!("allow"))].into_iter().chain(denied)));
-    }
+    let denied = closed_paths(&blocked).iter().map(|p| (p.to_string(), json!("deny")));
+    out["read"] = Value::Object(Map::from_iter([("*".to_string(), json!("allow"))].into_iter().chain(denied)));
     Some(out)
 }
 
@@ -620,10 +718,8 @@ fn gemini_policy(role: &Role, cwd: &str, test: Option<Vec<String>>) -> Option<St
     if blocked.contains(&"network") {
         rule("deny", 900, &[("toolName", "web_fetch".into())]);
     }
-    if blocked.contains(&"secrets") {
-        for d in secret_dirs() {
-            rule("deny", 900, &[("toolName", "*".into()), ("argsPattern", regex::escape(&d))]); // its file tools
-        }
+    for d in closed_dirs(&blocked) {
+        rule("deny", 900, &[("toolName", "*".into()), ("argsPattern", regex::escape(&d))]); // its file tools
     }
     Some(out.join("\n"))
 }
@@ -648,9 +744,7 @@ pub fn cursor(role: &Role, cwd: &str, test: Option<Vec<String>>) -> Option<Value
     if blocked.contains(&"network") {
         deny.push("WebFetch(*)".into());
     }
-    if blocked.contains(&"secrets") {
-        deny.extend(SECRET_PATHS.iter().map(|p| format!("Read({}/{})", crate::rules::home(), &p[2..])));
-    }
+    deny.extend(closed_paths(&blocked).iter().map(|p| format!("Read({}/{})", crate::rules::home(), &p[2..])));
     if allowed.contains(&"read") {
         deny.push("Write(**)".into());
     }
@@ -678,9 +772,7 @@ pub fn grok(role: &Role, cwd: &str, test: Option<Vec<String>>) -> (Vec<String>, 
         } else {
             deny.push(web)
         }
-        if blocked.contains(&"secrets") {
-            deny.extend(SECRET_PATHS.iter().map(|p| format!("Read({p})")));
-        }
+        deny.extend(closed_paths(&blocked).iter().map(|p| format!("Read({p})")));
     }
     if read_only(role) {
         deny.push("Edit".into());
@@ -725,9 +817,7 @@ pub fn antigravity(role: &Role, cwd: &str, test: Option<Vec<String>>) -> Option<
     if blocked.contains(&"network") {
         deny.extend(["read_url(*)".into(), "execute_url(*)".into()]);
     }
-    if blocked.contains(&"secrets") {
-        deny.extend(secret_dirs().iter().map(|d| format!("read_file({d})")));
-    }
+    deny.extend(closed_dirs(&blocked).iter().map(|d| format!("read_file({d})")));
     Some(json!({"allow": uniq(allow.iter().map(command)), "deny": uniq(deny)}))
 }
 
@@ -743,8 +833,8 @@ mod tests {
     fn rules_that_cannot_be_allowed() {
         let ok = |d: &str, p: Value| check_rule(Some(&json!(d)), Some(&p));
         let table: [(&str, Value, Option<&str>); 9] = [
-            ("allow", json!(["git", "push"]), Some("Pushing")),
-            ("allow", json!(["/usr/bin/git", "merge", "x"]), Some("Pushing")),
+            ("allow", json!(["git", "push"]), Some("lets an agent push")),
+            ("allow", json!(["/usr/bin/git", "merge", "x"]), Some("lets an agent push")),
             ("allow", json!(["bash"]), Some("anything run through")),
             ("allow", json!(["npm", "run"]), Some("anything it runs")),
             ("allow", json!(["npm", "run", "lint"]), None),
@@ -764,19 +854,25 @@ mod tests {
     }
 
     #[test]
-    fn every_level_blocks_push_and_the_right_things() {
+    fn every_level_but_full_control_blocks_push_and_the_right_things() {
         let rule = json!({"decision": "block", "program": ["rm"], "words": ""});
         let table = [
             ("safe", true, false), // (level, can commit, can install)
             ("read-only", false, false),
             ("trusted", true, true),
+            (FULL, true, true),
         ];
         for (level, commits, installs) in table {
             let mut r = role(level);
             r.rules = vec![rule.clone()];
             let (allow, deny) = claude(&r, "/w/x", Some(prog(&["cargo", "test"])));
-            assert!(deny.contains(&"Bash(git push:*)".to_string()), "{level}");
-            assert!(deny.contains(&"Bash(/usr/bin/git merge:*)".to_string()), "{level}");
+            for line in ["Bash(git push:*)", "Bash(/usr/bin/git merge:*)", "Bash(pkill:*)"].map(String::from) {
+                assert_eq!(
+                    (deny.contains(&line), allow.contains(&line)),
+                    (level != FULL, level == FULL),
+                    "{level} {line}"
+                );
+            }
             assert!(deny.contains(&"Bash(rm:*)".to_string()), "{level}");
             assert!(deny.contains(&"Bash(asm call:*)".to_string()), "{level}");
             assert!(deny.contains(&"Bash(asm mcp:*)".to_string()), "{level}");
@@ -823,14 +919,15 @@ mod tests {
         ];
         let text = codex_rules(&[&c], "/w").unwrap_or_default();
         for line in [
-            r#"pattern=["git", "push"], decision="forbidden", justification="Push, tags, merge""#,
-            r#"pattern=["rm"], decision="forbidden", justification="no rm""#,
+            r#"pattern=["git", "push"], decision="forbidden", justification="Push, tags, merge. Do not get the same result another way. Finish the rest, then say what was refused.""#,
+            r#"pattern=["pkill"], decision="forbidden", justification="Close programs by name (pkill, killall). To stop a program that you started, use its process ID. Finish the rest, then say what was refused.""#,
+            r#"pattern=["rm"], decision="forbidden", justification="no rm. Do not get the same result another way. Finish the rest, then say what was refused.""#,
             r#"pattern=["make", "lint"], decision="allow", justification="your rule""#,
         ] {
             assert!(text.contains(line), "{line}");
         }
         // a team agent runs as the Codex app does: no sandbox, its rules and Codex's auto reviewer still apply
-        for level in ["safe", "trusted"] {
+        for level in ["safe", "trusted", FULL] {
             assert_eq!(codex_args(&role(level)), prog(&["--sandbox", "danger-full-access"]), "{level}");
         }
         let asking = Role { ask: true, ..a };
@@ -849,7 +946,16 @@ mod tests {
         let mut r = role("safe");
         r.rules = vec![json!({"decision": "block", "program": ["./deploy.sh"], "words": "no deploys"})];
         write_codex_rules(&dir.path().to_string_lossy(), &[&r]);
+        assert_eq!(
+            why("git push").as_deref(),
+            Some(
+                "Assieme's rules for this agent block `git push`: Push, tags, merge. Do not get the same result another \
+                 way. Finish the rest, then say what was refused."
+            )
+        );
         for c in [
+            "npm ci",
+            "yarn install --frozen-lockfile",
             "npm install left-pad",
             "npm install left-pad > out.txt 2>&1",
             "npm install left-pad &> out.txt",
@@ -870,6 +976,9 @@ mod tests {
             "gh api repos/o/r/pulls/4/merge -X PUT",
             "gh api --method=DELETE repos/o/r",
             "cd /tmp && ./deploy.sh > log",
+            "git -C ../../.. merge assieme/t/a",
+            "/usr/bin/git -c user.name=x --git-dir=/p/.git --work-tree /p push origin HEAD:main",
+            "cd x; git --no-pager -C . tag v1 > out.txt",
         ] {
             assert!(why(c).is_some(), "{c}");
         }
@@ -879,6 +988,9 @@ mod tests {
             "cat <<'EOF' > notes.md\nnpm install x\nEOF",
             "npm test > out.txt 2>&1",
             "git log --merges > out.txt",
+            "git -C . commit -m 'fix push and merge'",
+            "git -C push status",
+            "git -c alias.x=1",
             "kill 4242 2>/dev/null",
             "gh pr view 4 > out.txt",
             "gh api repos/o/r/pulls > out.json",
@@ -892,6 +1004,18 @@ mod tests {
     }
 
     /// Each kind's (allow, deny) as program lines, and its whole deny text, for a role; None without a level.
+    #[test]
+    fn claude_code_is_refused_a_push_behind_gits_own_options() {
+        for (level, blocked) in [("read-only", true), ("safe", true), ("trusted", true), (FULL, false)] {
+            assert_eq!(blocks_push(&role(level)), blocked, "{level}");
+        }
+        assert!(!blocks_push(&Role::new("a", "claude")), "no level, no rules");
+        let why = push_refusal("git -C ../../.. merge assieme/t/a").unwrap();
+        assert!(why.contains("block `git merge`: Push, tags, merge. Do not get the same result another way."), "{why}");
+        assert_eq!(push_refusal("git -C . commit -m 'fix push'"), None);
+        assert_eq!(push_refusal("curl https://example.com"), None, "Claude Code's own rules cover the rest");
+    }
+
     fn lists(kind: &str, r: &Role, test: Option<Program>) -> Option<(Vec<String>, Vec<String>, String)> {
         let inner =
             |s: &str, pre: &str, post: &str| s.strip_prefix(pre).and_then(|x| x.strip_suffix(post)).map(String::from);
@@ -960,35 +1084,37 @@ mod tests {
     fn every_agent_kind_allows_and_blocks_what_its_level_says() {
         let rules =
             vec![json!({"decision": "block", "program": ["rm"]}), json!({"decision": "allow", "program": ["./go.sh"]})];
-        // a program line, then for safe, read-only and trusted: allowed (A), denied (D) or left to ask (-)
+        // a program line, then for safe, read-only, trusted and full: allowed (A), denied (D) or left to ask (-)
         let table = [
-            ("git push", "DDD"),
-            ("/usr/bin/git push", "DDD"),
-            ("git commit", "ADA"),
-            ("git status", "-A-"),
-            ("npm install", "DDA"),
-            ("wget", "DDA"),
-            ("curl", "DDA"),
-            ("security", "DDD"),
-            ("asm call", "DDD"),
-            ("asm mcp", "DDD"),
-            ("asm cli", "DDD"),
-            ("assieme-core cli", "DDD"),
-            ("assieme-core mcp", "DDD"),
-            ("assieme", "DDD"),
-            ("pkill", "DDD"),
-            ("/usr/bin/killall", "DDD"),
-            ("gh pr merge", "DDD"),
-            ("gh release create", "DDD"),
-            ("gh api -X PUT", "DDD"),
-            ("gh pr view", "---"),
-            ("cargo test", "AAA"),
-            ("rm", "DDD"),
-            ("go.sh", "AAA"),
+            ("git push", "DDDA"),
+            ("/usr/bin/git push", "DDDA"),
+            ("git commit", "ADAA"),
+            ("git status", "-A--"),
+            ("npm install", "DDAA"),
+            ("wget", "DDAA"),
+            ("curl", "DDAA"),
+            ("security", "DDDD"),
+            ("asm call", "DDDD"),
+            ("asm mcp", "DDDD"),
+            ("asm cli", "DDDD"),
+            ("assieme-core cli", "DDDD"),
+            ("assieme-core mcp", "DDDD"),
+            ("assieme", "DDDD"),
+            ("pkill", "DDDA"),
+            ("/usr/bin/killall", "DDDA"),
+            ("gh pr merge", "DDDA"),
+            ("gh release create", "DDDA"),
+            ("gh api -X PUT", "DDD-"),
+            ("gh repo delete", "DDD-"),
+            ("gh release delete", "DDD-"),
+            ("gh pr view", "----"),
+            ("cargo test", "AAAA"),
+            ("rm", "DDDD"),
+            ("go.sh", "AAAA"),
         ];
         for kind in ["claude", "opencode", "gemini", "cursor", "grok", "antigravity"] {
             assert!(lists(kind, &Role::new("r", kind), None).is_none(), "{kind} without a level");
-            for (i, level) in ["safe", "read-only", "trusted"].into_iter().enumerate() {
+            for (i, level) in ["safe", "read-only", "trusted", FULL].into_iter().enumerate() {
                 let mut r = role(level);
                 r.rules = rules.clone();
                 let (allow, deny, text) = lists(kind, &r, Some(prog(&["cargo", "test"]))).expect("a level");
@@ -1003,7 +1129,11 @@ mod tests {
                 assert!(text.contains(".ssh"), "{kind} {level}: secrets");
                 let net = ["webfetch\":\"deny", "web_fetch", "WebFetch", "read_url(*)"];
                 if kind != "claude" {
-                    assert_eq!(net.iter().any(|n| text.contains(n)), level != "trusted", "{kind} {level}: network");
+                    assert_eq!(
+                        net.iter().any(|n| text.contains(n)),
+                        !["trusted", FULL].contains(&level),
+                        "{kind} {level}: network"
+                    );
                 }
             }
         }
@@ -1017,6 +1147,32 @@ mod tests {
         assert!(grok(&role("read-only"), "/w", None).1.contains(&"Edit".to_string()));
         let o = opencode(&role("safe"), "/w", None).unwrap();
         assert_eq!(o["bash"].as_object().and_then(|m| m.keys().next()).map(String::as_str), Some("*")); // asks first
+    }
+
+    /// Assieme's own key stays closed when the person opens the other folders with passwords and keys.
+    #[test]
+    fn the_person_can_open_secret_folders_at_full_control_only() {
+        for kind in ["claude", "opencode", "gemini", "cursor", "grok", "antigravity"] {
+            for (level, open) in [("trusted", false), (FULL, true)] {
+                let r = Role { secrets: true, ..role(level) };
+                let (_, deny, text) = lists(kind, &r, None).expect("a level");
+                assert_eq!(text.contains(".ssh"), !open, "{kind} {level}");
+                assert_eq!(deny.iter().any(|d| d == "security"), !open, "{kind} {level}");
+                assert!(text.contains("brain"), "{kind} {level}");
+                assert!(deny.iter().any(|d| d == "asm call"), "{kind} {level}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_lead_with_full_control_still_does_not_edit() {
+        let lead = Role { checkout: "read-only".into(), ..role(FULL) };
+        let (allow, deny) = claude(&lead, "/w", None);
+        assert!(!allow.iter().any(|a| a.starts_with("Edit(")), "{allow:?}");
+        assert!(deny.contains(&"Bash(git commit:*)".to_string()));
+        assert!(allow.contains(&"Bash(git push:*)".to_string()));
+        assert_eq!(opencode(&lead, "/w", None).unwrap()["edit"], "deny");
+        assert_eq!(codex_args(&lead), prog(&["--sandbox", "read-only"]));
     }
 
     #[test]
@@ -1041,7 +1197,7 @@ mod tests {
         assert!(allow(json!(["gh", "pr", "merge", "4"])).is_some_and(|e| e.contains("GitHub")));
         assert!(allow(json!(["/usr/bin/pkill"])).is_some_and(|e| e.contains("by name")));
         assert!(allow(json!(["gh", "pr", "view"])).is_none());
-        assert_eq!(levels(), ["safe", "read-only", "trusted"]);
+        assert_eq!(levels(), ["safe", "read-only", "trusted", FULL]);
         let t = table();
         assert_eq!(t["items"]["secrets"]["notes"]["codex"], "only the keychain command, for now");
         assert_eq!(t["items"]["push"]["notes"], json!({}));

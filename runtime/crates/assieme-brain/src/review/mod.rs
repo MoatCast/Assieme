@@ -14,6 +14,7 @@ use sha1::Digest;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
+mod agent;
 mod claim;
 mod edits;
 mod git;
@@ -21,6 +22,7 @@ mod merge;
 mod steps;
 mod tests_run;
 mod views;
+pub use agent::agent_handlers;
 use edits::*;
 pub(crate) use edits::{Clash, carry, two_versions};
 use git::*;
@@ -99,6 +101,8 @@ fn team_file(folder: &Path) -> Option<toml::Table> {
 
 type Kept = BTreeMap<String, (String, String)>;
 
+const NO_MERGE: &str = "Don't run git merge: it is blocked for you.";
+
 /// A merge left in the agent's copy for it to finish: what to ask it, and whether this call started the merge.
 #[derive(Debug)]
 struct Resolving {
@@ -114,6 +118,8 @@ struct State {
     undos: BTreeMap<String, Undo>,
     /// (project, "<base tip> <tests>") -> how the "already failing on main" check of those tests stands.
     claims: BTreeMap<(String, String), claim::Checked>,
+    /// (team, role) of the work an agent with Full control is merging now.
+    agent_merges: BTreeSet<(String, String)>,
     /// (team, role) -> the merge that runs with the person's edits to commit first.
     merging: BTreeMap<(String, String), Arc<Mutex<Now>>>,
     transcripts: BTreeMap<PathBuf, Heard>,
@@ -142,16 +148,20 @@ pub struct Review {
     pub team_tests: PathBuf,
 }
 
-/// Every file the commits of the work add or change, also one taken out again since.
-fn committed(role: &str, [project, base, tip]: [&str; 3]) -> Result<Vec<String>, ReviewError> {
-    let range = format!("{base}..{tip}");
-    let log = ["log", "-m", "-z", "--format=", "--name-only", "--no-renames", "--diff-filter=d", &range, "--"];
-    let brought = git(project, &log);
+/// Every file these commits add or change, also one taken out again since.
+fn brought(project: &str, commits: &[&str]) -> Result<Vec<String>, String> {
+    let log = ["log", "-m", "-z", "--format=", "--name-only", "--no-renames", "--diff-filter=d"];
+    let brought = git(project, &[&log[..], commits, &["--"]].concat());
     if !brought.ok() {
-        return Err(err(format!("Couldn't read {role}'s commits: {}", brought.err.trim())));
+        return Err(brought.err.trim().into());
     }
     let files = brought.out.split('\0').map(|f| f.trim_start_matches('\n')).filter(|f| !f.is_empty());
     Ok(files.map(String::from).collect())
+}
+
+/// [`brought`] by the commits of the work.
+fn committed(role: &str, [project, base, tip]: [&str; 3]) -> Result<Vec<String>, ReviewError> {
+    brought(project, &[&format!("{base}..{tip}")]).map_err(|e| err(format!("Couldn't read {role}'s commits: {e}")))
 }
 
 /// The refusal for `files`, if any: `why` they can't go, and `then`, what the person asked for.
@@ -638,6 +648,11 @@ impl Review {
     /// as files saved for the team (`setup::BEFORE_TEAM_MESSAGE`): the merge then commits them itself, unless they
     /// change again.
     fn start_resolving(&self, team: &str, role: &str, mine: bool) -> Result<Resolving, ReviewError> {
+        self.start_resolving_for(team, role, mine, false)
+    }
+
+    /// `itself`: the agent asks for it, so it works now and waits for this.
+    fn start_resolving_for(&self, team: &str, role: &str, mine: bool, itself: bool) -> Result<Resolving, ReviewError> {
         let (project, _, branch, path) = self.worktree(team, role)?;
         let base = self.goes_to(&project, &branch)?;
         let own = own_branch(&project, &base);
@@ -691,7 +706,7 @@ impl Review {
             )));
         }
         if started {
-            if self.agent(team, role)?["working"] == true {
+            if !itself && self.agent(team, role)?["working"] == true {
                 return Err(err(format!("{role} is still working. Ask it again when it has finished.")));
             }
             if dirty(&path) {
@@ -715,7 +730,7 @@ impl Review {
         let text = format!(
             "{why} Assieme has started merging {version} into your copy, so git status lists the files to resolve. {how} \
              remove the conflict markers, and run the tests. Then git add those files and run git commit --no-edit. \
-             Don't run git merge: it is blocked for you."
+             {NO_MERGE}"
         );
         Ok(Resolving { path, text, started })
     }

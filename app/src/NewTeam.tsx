@@ -20,7 +20,7 @@ import { clearDraft, loadDraft, saveDraft, type Saved } from "./newTeamDraft";
 import { useContainers, useDraftEdit, useNewTeamOptions, useProjectCheck } from "./newTeamHooks";
 import { type Describe, type Later, type TeamChange, code, folderMovesOn, folderUsable, keptWhen, laterLine, planLine, removeRole, restoreRole, type Removed, sizeLine, teamTitle, withDefaults } from "./newTeamSteps";
 import Offline from "./Offline";
-import PermissionsEditor, { defaultLevel } from "./PermissionsEditor";
+import PermissionsEditor, { defaultLevel, leads, levelOf } from "./PermissionsEditor";
 import ProjectStep, { base } from "./ProjectStep";
 import { folderSaveOn, remoteCheck, remoteMachines, startTeamOn } from "./remote";
 import { fadeIn, fadeOut } from "./setupFade";
@@ -178,7 +178,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const fit = (rs: RoleDraft[], d: Settings["defaults"] | null = null) => rs.map((r0) => {
     const h = haveNow.current;
     const first = AGENT_KINDS.find((k) => h?.[k.id])?.id;
-    const r = d ? withDefaults(r0, d, (k) => !!h?.[k as AgentKind]) : r0;
+    const r = d ? withDefaults(r0, d, (k) => !!h?.[k as AgentKind], leads(r0.name, rs)) : r0;
     return { ...(h?.[r.agent] || !first ? r : { ...r, agent: first }),
       kind: r.kind !== undefined ? r.kind : guessKind(r.name), level: r.level ?? defaultLevel(r) };
   });
@@ -583,6 +583,12 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     const blindKinds = [...new Set(blind.map((r) => kindName(r.agent)))];
     const stalled = !blind.length ? "Assieme gets a stalled agent going again and lists each fix in Activity."
       : `Assieme gets a stalled agent going again, except ${andList(blind.map((r) => code(r.name)))}: it can’t tell when ${andList(blindKinds)} ${blindKinds.length === 1 ? "is" : "are"} stuck.`;
+    // The agent at the top with Full control merges (the brain's `preset::merges`); one below it can only push.
+    const full = roles.filter((r) => levelOf(r) === "full");
+    const mergers = full.filter((r) => !r.parent && (r.checkout !== "read-only" || leads(r.name, roles)));
+    const named = (rs: RoleDraft[]) => andList(rs.map((r) => code(r.name)));
+    const merging = mergers.length ? `${named(mergers)} ${mergers.length === 1 ? "merges and pushes" : "merge and push"} without asking you. You can take a merge out again in Activity.`
+      : full.length ? `Only you merge. ${named(full)} can push without asking you.` : "Only you merge, and pushing is blocked.";
     const side = practices && (
       <aside className="team-side" aria-label="What Assieme does for this team">
         <div className="team-side-title">What Assieme does for this team</div>
@@ -590,7 +596,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
           <span>{`Each agent gets the team rules for its role. You can change all ${changeable(practices)}. `}
             <TextAction size="sm" onClick={openRules}>See team rules</TextAction></span></div>
         <div className="team-side-part"><b>While they work</b><span>{withCode(stalled)}</span></div>
-        <div className="team-side-part"><b>Always</b><span>Each agent works in its own copy. Only you merge, and pushing is blocked.</span></div>
+        <div className="team-side-part"><b>Always</b><span>{withCode(`Each agent works in its own copy. ${merging}`)}</span></div>
       </aside>
     );
     const blocked = !!imported?.running;

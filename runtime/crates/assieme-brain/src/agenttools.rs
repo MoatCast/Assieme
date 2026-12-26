@@ -91,7 +91,10 @@ pub fn set_tools(
 }
 
 /// The settings an agent has from its start, as they are saved. Its instructions it can also be told.
-const AT_START: [&str; 7] = ["agent", "level", "rules", "model", "effort", "tools_off", "tools_new"];
+const AT_START: [&str; 8] = ["agent", "level", "rules", "model", "effort", "tools_off", "tools_new", "secrets"];
+
+/// Set while the agent has the team rules of Full control, which are others than those of every other level.
+const FULL_RULES: &str = "full_rules";
 
 /// What a change of an agent's instructions tells it, before them.
 const TOLD: &str = "Your instructions changed. From your next task, follow these:";
@@ -107,6 +110,7 @@ fn plain(key: &str, v: &Value) -> Value {
             json!(v.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<BTreeSet<_>>())
         }
         "tools_new" => json!(*v != false),
+        "secrets" => json!(*v == true),
         "rules" => json!(v.as_array().cloned().unwrap_or_default()),
         _ if v == "" => Value::Null,
         _ => v.clone(),
@@ -116,7 +120,8 @@ fn plain(key: &str, v: &Value) -> Value {
 /// The agent's settings that a change waits for.
 pub(crate) fn settings(r: &Role) -> Map<String, Value> {
     let saved = newteam::role_dict(r);
-    AT_START.iter().chain(&["brief", "container"]).map(|k| (k.to_string(), plain(k, &saved[*k]))).collect()
+    let all = AT_START.iter().chain(&["brief", "container"]).map(|k| (k.to_string(), plain(k, &saved[*k])));
+    all.chain(crate::permissions::full(r).then(|| (FULL_RULES.into(), json!(true)))).collect()
 }
 
 /// Whether an agent that `was` started with these must start again to have `now`, and whether in a new conversation.
@@ -131,9 +136,33 @@ pub(crate) fn restarts(was: &Map<String, Value>, now: &Map<String, Value>) -> (b
     )
 }
 
-/// The new instructions the agent must be told: its next start says them when that is a new conversation.
-fn to_tell<'a>(was: &Map<String, Value>, now: &'a Map<String, Value>) -> Option<&'a str> {
-    now.get("brief").filter(|b| was.get("brief") != Some(*b) && !restarts(was, now).1).and_then(Value::as_str)
+/// Whether the agent must be told its instructions: its next start says them when that is a new conversation.
+fn must_tell(was: &Map<String, Value>, now: &Map<String, Value>) -> bool {
+    ["brief", FULL_RULES].iter().any(|k| was.get(*k) != now.get(*k)) && !restarts(was, now).1
+}
+
+/// The new instructions the agent must be told, with its team rules when these changed with its level.
+// shortcut: the agents below it are not told that they now ask it, not the person; a new start of the team tells them
+fn to_tell(folder: &Path, role: &str, was: &Map<String, Value>, now: &Map<String, Value>) -> Option<String> {
+    if !must_tell(was, now) {
+        return None;
+    }
+    if was.get(FULL_RULES) == now.get(FULL_RULES) {
+        return now.get("brief").and_then(Value::as_str).map(String::from);
+    }
+    let brief = |t: preset::Team| t.roles.into_iter().find(|r| r.name == role).map(|r| r.brief);
+    preset::load(folder, true).ok().and_then(brief)
+}
+
+/// `was`, with the instructions of `now`.
+fn with_instructions(mut was: Map<String, Value>, now: &Map<String, Value>) -> Map<String, Value> {
+    for k in ["brief", FULL_RULES] {
+        match now.get(k) {
+            Some(v) => was.insert(k.into(), v.clone()),
+            None => was.remove(k),
+        };
+    }
+    was
 }
 
 /// The messages about its instructions held for the agent in this terminal.
@@ -146,17 +175,14 @@ fn told(address: &str) -> Vec<Value> {
 fn tell(rt: &Runtime, address: &str, cwd: &str, brief: Option<&str>) -> Result<(), BrainError> {
     let old = told(address);
     let gone = if old.is_empty() { Ok(()) } else { quiet::forget_delivered(&old) };
-    let held = |b: &str| quiet::hold_for_all(&[(address, cwd)], &format!("{TOLD}\n\n{b}"), rt);
+    let held = |b: &str| quiet::hold_for_all(&[(address, cwd, format!("{TOLD}\n\n{b}"))], rt);
     gone.and_then(|()| brief.map_or(Ok(()), held)).map_err(|e| BrainError::new(e.to_string()))
 }
 
 /// What the agent in a live terminal has by now: it has read new instructions once no message with them is held.
 fn has(x: &Changed, saved: &Map<String, Value>) -> Map<String, Value> {
-    let mut was = x.was.clone();
-    if to_tell(&was, saved).is_some() && told(&x.address).is_empty() {
-        was.insert("brief".into(), saved["brief"].clone());
-    }
-    was
+    let read = must_tell(&x.was, saved) && told(&x.address).is_empty();
+    if read { with_instructions(x.was.clone(), saved) } else { x.was.clone() }
 }
 
 fn is_at(x: &Changed, address: &str, created_ms: u64) -> bool {
@@ -176,7 +202,7 @@ fn wanted(tm: &preset::Team, r: &Role, given: &Map<String, Value>) -> Result<Map
             "level" | "model" | "effort" => v.is_string() || v.is_null(),
             "rules" => v.is_array(),
             "tools_off" => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
-            "tools_new" => v.is_boolean(),
+            "tools_new" | "secrets" => v.is_boolean(),
             _ => false,
         };
         if !ok {
@@ -192,6 +218,9 @@ fn wanted(tm: &preset::Team, r: &Role, given: &Map<String, Value>) -> Result<Map
         {
             out.entry(k).or_insert(v);
         }
+    }
+    if r.secrets && out.get("level").is_some_and(|l| l != crate::permissions::FULL) {
+        out.insert("secrets".into(), json!(false)); // a later Full control asks for these folders again
     }
     if kind != r.agent || out.contains_key("tools_off") || out.contains_key("tools_new") {
         let new = out.get("tools_new").map_or(r.tools_new, |v| *v == true);
@@ -271,7 +300,7 @@ fn apply(
     newteam::rewrite_role(&folder, role_name, &change)?;
     let finish = || -> Result<(bool, &'static str), BrainError> {
         let saved = settings(&role_of(teams, team_name, role_name, false)?.2);
-        let ((restart, new), brief) = (restarts(&was, &saved), to_tell(&was, &saved));
+        let ((restart, new), brief) = (restarts(&was, &saved), to_tell(&folder, role_name, &was, &saved));
         let waits = was != saved && !(scheduled && restart);
         let when = match live {
             Some(_) if waits => "next_task",
@@ -280,7 +309,7 @@ fn apply(
         };
         let Some((address, created_ms, cwd)) = &place else { return Ok((false, when)) };
         // one that doesn't run is told once it is back
-        tell(rt, address, cwd, brief.filter(|_| live.is_some()))?;
+        tell(rt, address, cwd, brief.as_deref().filter(|_| live.is_some()))?;
         let x = Changed {
             role: role_name.into(),
             address: address.clone(),
@@ -345,7 +374,7 @@ pub(crate) fn shown(teams: &Path, team_name: &str, role_name: &str, row: Option<
     });
     let mut out: Map<String, Value> = saved
         .into_iter()
-        .filter(|(k, _)| ["brief", "level", "rules", "model", "effort"].contains(&k.as_str()))
+        .filter(|(k, _)| ["brief", "level", "rules", "model", "effort", "secrets"].contains(&k.as_str()))
         .collect();
     out.extend([
         ("project".to_string(), json!(tm.project)),
@@ -403,9 +432,9 @@ pub(crate) fn started(
     let Some(saved) = tm.roles.iter().find(|r| r.name == role_name).map(settings) else { return };
     let mut was = with.clone();
     if let Some(x) = before {
-        was.insert("brief".into(), x.was.get("brief").cloned().unwrap_or_default());
+        was = with_instructions(was, &x.was);
     }
-    if let Err(e) = tell(rt, address, cwd, to_tell(&was, &saved)) {
+    if let Err(e) = tell(rt, address, cwd, to_tell(folder, role_name, &was, &saved).as_deref()) {
         eprintln!("brain: {role_name} wasn't told its new instructions ({})", e.message);
     }
     let x = Changed { role: role_name.into(), address: address.into(), created_ms, was, ..Changed::default() };

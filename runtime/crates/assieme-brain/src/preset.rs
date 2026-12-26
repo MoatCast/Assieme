@@ -58,6 +58,8 @@ pub struct Role {
     pub rules: Vec<Value>,
     pub container: bool,
     pub share_signin: bool,
+    /// The person opened the folders with passwords and keys to it. It holds at Full control only.
+    pub secrets: bool,
     pub worktree: Option<String>,
     pub branch: Option<String>,
     pub resume: Option<String>,
@@ -102,6 +104,11 @@ pub struct Team {
 }
 
 impl Team {
+    /// The branch its work goes into, for `rule_for`.
+    pub fn base(&self) -> String {
+        base_of(&self.name, &self.project, &self.roles)
+    }
+
     /// The private files its agents' copies get.
     pub fn private_files(&self) -> Vec<String> {
         self.roles.iter().flat_map(|r| &r.private_files).cloned().collect::<BTreeSet<_>>().into_iter().collect()
@@ -121,8 +128,13 @@ struct File {
 }
 
 pub const STEWARD: &str = "steward";
-const STEWARD_LINE: &str = "When you would stop, or need a decision only the person could make, send it to steward with \
-message_agent first. Call report only when steward tells you it needs the person.";
+/// The end of `assets/presets/briefs/planner.md`, and what a planner that decides by itself reads instead.
+const PLANNER_ASKS: &str =
+    "report to the person when the task is done or\nwhen a decision only they can make comes up.";
+const PLANNER_DECIDES: &str = "report to the person when the task is done.";
+/// The rest of it is in the first message (`stuck`).
+const STEWARD_LINE: &str =
+    "Call report with stuck or need_decision only when steward tells you that it needs the person.";
 
 /// The role's name, never its job's wording; the app's agentCount matches it.
 static RESEARCHER: LazyLock<Regex> =
@@ -190,7 +202,8 @@ fn id_of(v: &Value) -> &str {
     v["id"].as_str().unwrap_or("")
 }
 
-/// Every key a choice may hold: group, rule and bigger-team ids.
+/// Every key a choice may hold: group, rule and bigger-team ids. A saved team or Settings can hold older ones too:
+/// they do nothing.
 pub fn keys() -> BTreeSet<String> {
     let p = &*DEFAULT_PRACTICES;
     let rules = arr(p, "groups").flat_map(|g| arr(g, "rules"));
@@ -214,6 +227,126 @@ pub fn rule_total(chosen: &Map<String, Value>) -> usize {
 
 pub fn rule_on(chosen: &Map<String, Value>, rule_id: &str) -> bool {
     rules_on(chosen).iter().any(|r| id_of(r) == rule_id)
+}
+
+/// Whether the agent changes files.
+fn edits(r: &Role) -> bool {
+    r.checkout != "read-only" && r.level.as_deref() != Some("read-only")
+}
+
+fn reviews(r: &Role) -> bool {
+    r.kind.as_deref().map_or_else(|| r.name.to_lowercase().contains("review"), |k| k == "reviewer")
+}
+
+/// Whether `r` is under `lead`, at any depth.
+fn under(r: &Role, lead: &str, team: &[Role]) -> bool {
+    let up = |name: &str| team.iter().find(|x| x.name == name)?.parent.as_deref();
+    let above = std::iter::successors(r.parent.as_deref(), |name| up(name));
+    above.take(team.len()).any(|name| name == lead) // a team whose agents report in a circle ends too
+}
+
+/// Whether the agent merges and pushes without asking: at Full control, with no agent above it and work to merge.
+pub fn merges(r: &Role, team: &[Role]) -> bool {
+    crate::permissions::full(r)
+        && r.parent.is_none()
+        && (edits(r) || team.iter().any(|x| edits(x) && under(x, &r.name, team)))
+}
+
+/// The agent whose work `by` may merge as `role`: its own, or that of an agent below it.
+pub fn work_of<'a>(by: &Role, role: &str, team: &'a [Role]) -> Option<&'a Role> {
+    team.iter().find(|x| x.name == role && edits(x) && (x.name == by.name || under(x, &by.name, team)))
+}
+
+/// The agent decides by itself what the others ask the person: at Full control, with no agent above it.
+pub fn decides(r: &Role) -> bool {
+    crate::permissions::full(r) && r.parent.is_none()
+}
+
+/// The agent above `r` that decides for the team.
+fn decider<'a>(r: &Role, team: &'a [Role]) -> Option<&'a str> {
+    team.iter().find(|x| decides(x) && under(r, &x.name, team)).map(|x| x.name.as_str())
+}
+
+/// The agent `r` asks instead of the person: its lead when that one or an agent above it decides, else the team's
+/// steward.
+pub fn asks<'a>(r: &'a Role, team: &'a [Role]) -> Option<&'a str> {
+    let steward = || team.iter().map(|x| x.name.as_str()).find(|n| *n == STEWARD && r.name != STEWARD);
+    r.parent.as_deref().filter(|_| decider(r, team).is_some()).or_else(steward)
+}
+
+/// What is true of an agent, in the words of a rule's `to`.
+fn traits(r: &Role, team: &[Role]) -> BTreeSet<&'static str> {
+    // the hook that holds a full test run until its turn: only these two have it, and not in a container
+    let queued = ["claude", "codex"].contains(&r.agent.as_str()) && !r.container;
+    let full = crate::permissions::full(r);
+    [
+        (edits(r), "edits"),
+        (reviews(r), "reviews"),
+        (edits(r) || reviews(r), "runs-tests"),
+        (reviewers(r, team).next().is_some(), "gets-reviews"),
+        (r.parent.is_some(), "has-lead"),
+        (team.iter().any(|x| edits(x) && under(x, &r.name, team)), "leads"),
+        (r.agent == "codex", "codex"),
+        (queued, "queued"),
+        // Claude Code's own rules cover its file tools and commands; a container has none of these folders
+        (r.agent != "claude" && !r.container && !(full && r.secrets), "open-secrets"),
+        (full || r.level.as_deref() == Some("trusted"), "installs"),
+        (full, "full"),
+        (merges(r, team), "merges"),
+    ]
+    .into_iter()
+    .filter_map(|(is, word)| is.then_some(word))
+    .collect()
+}
+
+/// The reviewers that report to `r`.
+fn reviewers<'a>(r: &'a Role, team: &'a [Role]) -> impl Iterator<Item = &'a str> {
+    team.iter().filter(|x| reviews(x) && x.parent.as_deref() == Some(&r.name)).map(|x| x.name.as_str())
+}
+
+/// The sentences whose every `to` word is true; one with `!` before it has to be false.
+fn said(rule: &Value, traits: &BTreeSet<&str>, words: &[(&str, &str)]) -> Option<String> {
+    let is = |t: &str| t.strip_prefix('!').map_or_else(|| traits.contains(t), |t| !traits.contains(t));
+    let texts: Vec<String> = arr(rule, "say")
+        .filter(|s| arr(s, "to").all(|t| t.as_str().is_some_and(is)))
+        .filter_map(|s| s["text"].as_str())
+        .map(|t| words.iter().fold(t.to_string(), |t, (word, is)| t.replace(word, is)))
+        .collect();
+    (!texts.is_empty()).then(|| texts.join(" "))
+}
+
+/// What this rule tells an agent of the team; None when it is not for that agent. `base`: the branch the team's work
+/// goes into (`Team::base`).
+pub fn rule_for(rule: &Value, r: &Role, team: &[Role], base: &str) -> Option<String> {
+    let ask = asks(r, team)
+        .map_or_else(|| "ask the person with `report`".into(), |a| format!("ask `{a}` with message_agent"));
+    let merger = decider(r, team).map_or_else(|| "the person".into(), |a| format!("`{a}`"));
+    let names: Vec<String> = reviewers(r, team).map(|n| format!("`{n}`")).collect();
+    let words = [
+        ("{lead}", r.parent.as_deref().unwrap_or("")),
+        ("{ask}", &ask),
+        ("{merger}", &merger),
+        ("{reviewer}", &crate::util::and_list(&names, names.len())),
+        ("{approves}", if names.len() == 1 { "approves" } else { "approve" }),
+        ("{base}", base),
+    ];
+    said(rule, &traits(r, team), &words)
+}
+
+/// What it tells an agent started outside Assieme, which has no team tools and is not in the queue.
+pub fn rule_outside(rule: &Value) -> Option<String> {
+    said(rule, &["edits", "runs-tests", "open-secrets"].into(), &[("{ask}", "ask the person")])
+}
+
+/// The branch the work of this team goes into; empty while no agent of it merges, as only those are told.
+fn base_of(name: &str, project: &str, roles: &[Role]) -> String {
+    if !roles.iter().any(|r| merges(r, roles)) {
+        return String::new();
+    }
+    let noted = |r: &Role| crate::worktree::started_from(project, &format!("assieme/{name}/{}", r.name));
+    let noted = roles.iter().find_map(noted).filter(|b| b != crate::worktree::START);
+    let open = || Some(crate::worktree::run(project, &["branch", "--show-current"]).out.trim().to_string());
+    noted.or_else(open).filter(|b| !b.is_empty()).unwrap_or_else(|| "main".into())
 }
 
 /// Roles the presets for bigger teams add, and lines for the briefs of the rest. Parents come first.
@@ -245,7 +378,8 @@ fn bigger(mut roles: Vec<Role>, chosen: &Map<String, Value>) -> Vec<Role> {
     }
     if chose("steward") && !has(&roles, STEWARD) {
         let top = roles.iter().find(|r| r.parent.is_none()).unwrap_or(&roles[0]).clone();
-        for r in roles.iter_mut().chain(added.iter_mut()) {
+        let team = roles.clone();
+        for r in roles.iter_mut().chain(added.iter_mut()).filter(|r| !decides(r) && decider(r, &team).is_none()) {
             r.brief = format!("{}\n\n{STEWARD_LINE}\n", r.brief.trim_end_matches('\n'));
         }
         added.push(Role {
@@ -341,11 +475,6 @@ pub fn load(folder: &Path, practices: bool) -> Result<Team, PresetError> {
             return Err(PresetError(format!("role '{}': parent '{p}' is not a role in this team", r.name)));
         }
     }
-    let known = keys();
-    let unknown: Vec<&str> = f.practices.keys().filter(|k| !known.contains(*k)).map(String::as_str).collect();
-    if !unknown.is_empty() {
-        return Err(err(format!("unknown practice {}", unknown.join(", "))));
-    }
     let mut roles = f.role;
     if practices {
         roles = bigger(roles, &f.practices);
@@ -354,12 +483,17 @@ pub fn load(folder: &Path, practices: bool) -> Result<Team, PresetError> {
         r.level.get_or_insert_with(|| default_level(&r.checkout).into());
     }
     if practices {
-        let lines: Vec<String> =
-            rules_on(&f.practices).iter().map(|r| format!("- {}", r["text"].as_str().unwrap_or(""))).collect();
-        let extra =
-            if lines.is_empty() { String::new() } else { format!("\n\n## Team practices\n\n{}\n", lines.join("\n")) };
+        let (on, team) = (rules_on(&f.practices), roles.clone());
+        let base = base_of(&f.name, &project.display().to_string(), &team);
         for r in &mut roles {
-            r.brief = format!("{}{extra}", r.brief.trim_end_matches('\n'));
+            if decides(r) {
+                r.brief = r.brief.replace(PLANNER_ASKS, PLANNER_DECIDES);
+            }
+            let lines: Vec<String> =
+                on.iter().filter_map(|rule| rule_for(rule, r, &team, &base)).map(|t| format!("- {t}")).collect();
+            if !lines.is_empty() {
+                r.brief = format!("{}\n\n## Team practices\n\n{}\n", r.brief.trim_end_matches('\n'), lines.join("\n"));
+            }
         }
     }
     let scripts = f
@@ -406,5 +540,186 @@ mod tests {
             ]
         );
         assert!(!crate::permissions::claude(&team.roles[0], "/p", None).1.is_empty(), "it gets deny rules");
+    }
+
+    /// The rules in each agent's brief, by agent name, for a team of `(name, agent, more toml)`.
+    fn rules_of(roles: &[(&str, &str, &str)], practices: &str) -> BTreeMap<String, Vec<String>> {
+        let d = tempfile::tempdir().unwrap();
+        let mut toml = "name = \"shop\"\n".to_string();
+        for (name, agent, more) in roles {
+            std::fs::write(d.path().join(format!("{name}.md")), "Work.").unwrap();
+            toml += &format!("[[role]]\nname = \"{name}\"\nagent = \"{agent}\"\n{more}\n");
+        }
+        std::fs::write(d.path().join("team.toml"), format!("{toml}[practices]\n{practices}\n")).unwrap();
+        let rules = |b: &str| -> Vec<String> {
+            let part = b.split_once("## Team practices").map_or("", |x| x.1);
+            part.lines().filter_map(|l| l.strip_prefix("- ")).map(String::from).collect()
+        };
+        load(d.path(), true).unwrap().roles.into_iter().map(|r| (r.name.clone(), rules(&r.brief))).collect()
+    }
+
+    const FULL: [(&str, &str, &str); 4] = [
+        ("planner", "claude", "kind = \"planner\"\ncheckout = \"read-only\""),
+        ("builder", "claude", "kind = \"builder\"\nparent = \"planner\""),
+        ("coder", "codex", "level = \"trusted\"\nparent = \"planner\""),
+        ("reviewer", "codex", "kind = \"reviewer\"\ncheckout = \"read-only\"\nparent = \"planner\""),
+    ];
+    const CORES: &str = "If a test or build command would use every CPU core and lets you limit its parallel jobs, \
+                         leave 2 cores free. Otherwise, run it as it is.";
+    const REFUSED: &str = "If permission for an action is refused, do not get the same result another way, unless the \
+                           refusal names one. Finish the rest, then say what was refused.";
+
+    /// docs/reports/2026-12-26-rule-wording.md, approved on 26 December 2026: word for word.
+    #[test]
+    fn each_agent_gets_the_rules_for_its_role_and_level() {
+        let got = rules_of(&FULL, "");
+        let tests = "Never weaken a test or another check to make it pass. If a test looks wrong, the same failure \
+                     remains after five fixes, or the task cannot be done as asked, stop that part, finish the rest, \
+                     then ask the person with `report`.";
+        let relevant = "While you work, run only the tests for what changed. Before you call work done, commit it, then \
+                        run the full tests once on that commit, unless the project's instructions say otherwise.";
+        let told = "When a piece of work is done or blocked, or needs a decision, tell `planner` which in one short \
+                    message with message_agent. Include what changed or what you need, the commit, the tests you ran \
+                    with their results, and what you did not check. When it is done, also call `report` with `done` and \
+                    one line on the result.";
+        let third = "If the third review of the same change still says \"changes needed\", stop work on it, finish the \
+                     rest, then ask the person with `report`.";
+        let secrets = "Never read the Mac's keychain, or keys and sign-ins saved outside the project, such as in \
+                       `~/.ssh`, `~/.aws` and `~/.netrc`.";
+        let silent =
+            "A build or full test run can stay silent for several minutes before it starts. Wait until it ends.";
+        let lockfile = "When you install packages, keep the versions in the project's lockfile unless the task needs a \
+                        new or changed package.";
+        let reviewed = "When a review is done, also send `planner` the verdict, each problem and what you did not check, \
+                        in one message with message_agent. If you are blocked, send what you need instead.";
+        let codex_cores = format!("{CORES} {silent}");
+        assert_eq!(got["planner"], [third, REFUSED]);
+        assert_eq!(got["builder"], [tests, relevant, told, REFUSED, CORES]);
+        assert_eq!(got["coder"], [tests, relevant, told, secrets, codex_cores.as_str(), lockfile]);
+        assert_eq!(got["reviewer"], [reviewed, secrets, codex_cores.as_str()]);
+    }
+
+    #[test]
+    fn an_agent_alone_reports_and_one_the_queue_cannot_hold_runs_one_job_at_a_time() {
+        let got = rules_of(&[("dev", "opencode", ""), ("boxed", "claude", "container = true")], "");
+        let done = "When your work is done, report what you changed, the commit, the tests you ran with their results, \
+                    and what you did not check.";
+        let one = "Run one build or full test run at a time. If its command would use every CPU core and lets you limit \
+                   its parallel jobs, leave 2 cores free. Otherwise, run it as it is.";
+        for name in ["dev", "boxed"] {
+            assert!([done, one].iter().all(|t| got[name].iter().any(|g| g == t)), "{:?}", got[name]);
+        }
+    }
+
+    #[test]
+    fn with_a_steward_agents_ask_it_and_not_the_person() {
+        let got = rules_of(&FULL, "steward = true");
+        for name in ["planner", "builder", "coder"] {
+            assert!(got[name][0].ends_with("then ask `steward` with message_agent."), "{:?}", got[name]);
+        }
+        assert_eq!(got[STEWARD], [REFUSED]);
+        assert!(!got.values().flatten().any(|t| t.contains("ask the person")), "{got:?}");
+    }
+
+    const LEAD: &str = "kind = \"planner\"\ncheckout = \"read-only\"\nlevel = \"full\"";
+    const UNDER: &str = "kind = \"builder\"\nparent = \"planner\"";
+    const REVIEWS: &str = "kind = \"reviewer\"\ncheckout = \"read-only\"\nparent = \"planner\"";
+    const PUSH: &str = "When the task is finished, push `main` with push_work, without asking, unless the project's \
+                        instructions say otherwise. Publish a release only when the task calls for one.";
+    const DECIDE: &str = "Decide open questions yourself, including your team's, without waiting for the person. Save \
+                          each decision that changes the result, with your reason, using record_decision.";
+    const LIMITS: &str = "Unless the task asks for it, do not force-push, spend money, close programs you did not \
+                          start, or delete branches, uncommitted changes or data you did not create.";
+
+    /// The same report, "Full control", with push_work named and the branch of the project filled in.
+    #[test]
+    fn a_lead_with_full_control_merges_after_the_review_and_its_agents_ask_it() {
+        let full = format!("{UNDER}\nlevel = \"full\"");
+        let got = rules_of(
+            &[
+                ("planner", "claude", LEAD),
+                ("builder", "claude", UNDER),
+                ("coder", "claude", &full),
+                ("reviewer", "codex", REVIEWS),
+            ],
+            "",
+        );
+        let merge = "When a builder is done, ask `reviewer` to review its commit. Once `reviewer` approves, merge it into \
+                     `main` with merge_work, which runs the full tests first. If changes are needed or the merge fails, \
+                     send the work back to the builder.";
+        let third = "If the third review of the same change still says \"changes needed\", have it done another way. If \
+                     that is not approved either, leave it out and record why with record_decision.";
+        let weaken = "Never let a test or another check be weakened to make it pass. If a test was already wrong, have it \
+                      corrected in its own commit that says why.";
+        assert_eq!(got["planner"], [weaken, third, REFUSED, DECIDE, merge, PUSH]);
+        assert!(got["builder"][0].ends_with("finish the rest, then ask `planner` with message_agent."), "{got:?}");
+        assert!(!got["builder"].iter().any(|t| t.contains("push")), "{got:?}");
+        assert!(got["coder"][0].ends_with("If that fails too, finish the rest, then ask `planner`."), "{got:?}");
+        let own = "Decide questions about your own part yourself and save each one that changes the result, with your \
+                   reason, using record_decision. Ask `planner` about the rest, and leave merging and pushing to `planner`.";
+        assert_eq!(got["coder"][got["coder"].len() - 2..], [own, LIMITS]);
+        assert!(!got.values().flatten().any(|t| t.contains("the person with")), "{got:?}");
+    }
+
+    #[test]
+    fn an_agent_alone_with_full_control_merges_its_own_work() {
+        let got = rules_of(&[("dev", "codex", "level = \"full\"\nsecrets = true")], "");
+        let merge = "When your work is done, merge it into `main` with merge_work, which runs the full tests first. If \
+                     the merge fails, correct the work and repeat.";
+        assert_eq!(got["dev"][got["dev"].len() - 4..], [DECIDE, merge, PUSH, LIMITS]);
+        assert_eq!(got["dev"][1], "While you work, run only the tests for what changed.");
+        assert!(got["dev"][0].ends_with("leave that part out and record why with record_decision."), "{got:?}");
+        assert!(!got["dev"].iter().any(|t| t.contains("keychain")), "the person opened those folders to it: {got:?}");
+        let two = "kind = \"reviewer\"\ncheckout = \"read-only\"\nparent = \"dev\"";
+        let got = rules_of(&[("dev", "claude", "level = \"full\""), ("a", "claude", two), ("b", "claude", two)], "");
+        let ask = "When your work is done, ask `a` and `b` to review the commit. Once `a` and `b` approve, merge it";
+        assert!(got["dev"].iter().any(|t| t.starts_with(ask)), "{got:?}");
+    }
+
+    /// Under a lead that has not Full control, the person still merges.
+    #[test]
+    fn full_control_below_another_lead_merges_nothing() {
+        let lead = LEAD.replace("full", "trusted");
+        let full = format!("{UNDER}\nlevel = \"full\"");
+        let got = rules_of(&[("planner", "claude", &lead), ("builder", "claude", &full)], "steward = true");
+        assert!(got["builder"].iter().any(|t| t.ends_with("leave merging and pushing to the person.")), "{got:?}");
+        assert!(!got.values().flatten().any(|t| t.contains("merge_work") || t.contains("push_work")), "{got:?}");
+    }
+
+    #[test]
+    fn a_planner_that_decides_by_itself_reports_only_the_end() {
+        let brief = include_str!("../assets/presets/briefs/planner.md");
+        assert!(brief.contains(PLANNER_ASKS), "the text to replace is in the brief");
+        assert!(!brief.replace(PLANNER_ASKS, PLANNER_DECIDES).contains("only they can make"));
+    }
+
+    #[test]
+    fn every_word_that_chooses_a_sentence_is_a_known_one() {
+        let known = [
+            "edits",
+            "reviews",
+            "runs-tests",
+            "gets-reviews",
+            "has-lead",
+            "leads",
+            "codex",
+            "queued",
+            "open-secrets",
+            "installs",
+            "full",
+            "merges",
+        ];
+        for rule in rules_on(&Map::new()) {
+            for word in arr(&rule, "say").flat_map(|s| arr(s, "to")).filter_map(Value::as_str) {
+                assert!(known.contains(&word.trim_start_matches('!')), "{word} in {}", id_of(&rule));
+            }
+        }
+    }
+
+    /// Settings and saved teams still name the rules from before 26 December 2026: the team loads without them.
+    #[test]
+    fn a_rule_that_is_off_or_no_longer_exists_is_not_given() {
+        let got = rules_of(&FULL, "no-push = true\ntwo-repairs = false\nmachine = false\nrefusal = false");
+        assert_eq!((got["planner"].len(), got["builder"].len(), got["reviewer"].len()), (1, 3, 2), "{got:?}");
     }
 }

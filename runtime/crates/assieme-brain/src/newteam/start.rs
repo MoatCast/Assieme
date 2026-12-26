@@ -286,8 +286,7 @@ impl Starter {
                 }
                 if results.iter().any(|s| s.address.is_some()) {
                     let rules = preset::rule_total(&tm.practices);
-                    let what = format!("Added the {rules} team rules to each agent’s instructions");
-                    started(&tm.name, "start_rules", what, rules);
+                    started(&tm.name, "start_rules", "Gave each agent the team rules for its role".into(), rules);
                 }
                 Ok(())
             };

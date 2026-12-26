@@ -259,3 +259,23 @@ test("an undone merge says the work is back, and which edits were kept, as the w
   await act(async () => {});
   expect(screen.getByTestId("row-m").textContent).toContain("Undone. tester’s work is back, ready to review. Your edits in retry.py are kept.");
 });
+
+test("what an agent with Full control did starts with its name, and a decision opens the team brief", async () => {
+  b.briefGet.mockResolvedValue({ goal: "", rules: "", decisions: [{ id: "d", q: "Which retry limit?", a: "Five: the server gives up after six.", role: "planner", by: "agent", ms: 1 }] });
+  const agent = { by: "agent" as const, reason: "" };
+  await open([
+    row("1", { ...agent, kind: "merge", agent: "dev", title: "planner merged dev's work into main", undo_ended: "later merges change the same files.", remove: true }),
+    row("2", { ...agent, kind: "merge", agent: "dev", title: "dev merged its work into trunk", undo_ended: "later merges change the same files.", remove: true }),
+    row("3", { ...agent, kind: "push", agent: "planner", title: "planner pushed main to origin", reason: "1 commit." }),
+    row("4", { ...agent, kind: "decision", agent: "planner", title: "planner decided without asking you" }),
+  ]);
+  const names = (id: string) => [...screen.getByTestId(`row-${id}`).querySelectorAll(".activity-title code")].map((c) => c.textContent);
+  expect([names("1"), names("2"), names("3"), names("4")]).toEqual([["planner", "dev", "main"], ["dev", "trunk"], ["planner"], ["planner"]]);
+  fireEvent.click(screen.getByRole("button", { name: "Remove it from trunk…" }));
+  expect(screen.getByRole("dialog")).toHaveTextContent("Remove dev’s work from trunk?");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Read why" }));
+  await act(async () => {});
+  expect(b.briefGet).toHaveBeenCalledWith("shop");
+  screen.getByText("Which retry limit?");
+});

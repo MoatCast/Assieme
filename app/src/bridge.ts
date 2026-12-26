@@ -184,6 +184,8 @@ export type RoleDraft = {
   owns?: string[];
   /** null: starts as agents did before levels existed (a team saved earlier). */
   level?: Level | null;
+  /** At Full control only: it may read the folders with passwords and keys. */
+  secrets?: boolean;
   rules?: Rule[];
   /** Runs in a container that sees only its own copy. */
   container?: boolean;
@@ -204,7 +206,8 @@ export type RoleDraft = {
 /** What a waiting agent waits for: its coding agent signed in, or Docker Desktop installed. */
 export type WaitFor = { kind: "signin"; agent: AgentKind } | { kind: "docker" };
 
-export type Level = "safe" | "read-only" | "trusted";
+/** "full": Full control, which also decides, merges and pushes without asking. */
+export type Level = "safe" | "read-only" | "trusted" | "full";
 /** A rule on the program run: its first words, matched as a prefix. `words` is how the person wrote it. */
 export type Rule = { decision: "block" | "allow"; program: string[]; words: string };
 export type KindInfo = { brief: string; job: string; checkout: "branch" | "read-only" };
@@ -217,8 +220,8 @@ export type ModelChoice = { id: string; label: string; efforts: string[]; about?
 export type ModelOptions = Record<AgentKind, { models: ModelChoice[]; efforts: string[] }>;
 
 export type Preset = { id: string; label: string; roles: RoleDraft[] };
-/** One rule of a practice group: `text` is what agents are told. Its `id` is its switch's key. */
-export type PracticeRule = { id: string; title: string; detail: string; note?: string; text: string };
+/** One rule of a practice group. Its `id` is its switch's key. What agents are told depends on their role and level. */
+export type PracticeRule = { id: string; title: string; detail: string; note?: string };
 export type PracticeGroup = { id: string; title: string; summary: string; detail: string; rules: PracticeRule[] };
 /** A preset for bigger teams: off unless its key is true. */
 export type BiggerPreset = { id: string; title: string; summary: string; detail: string };
@@ -600,6 +603,7 @@ export type AgentDetail = {
   /** The settings the person can change, as they are now. */
   brief?: string;
   level?: string | null;
+  secrets?: boolean;
   rules?: Rule[];
   model?: string | null;
   effort?: string | null;
@@ -625,7 +629,7 @@ export const agentStop = (team: string, role: string) => call<Done>("agent.stop"
 export const queueStartNow = (team: string, role: string) => call<Done>("queue.start_now", { team, role });
 export const agentRestart = (team: string, role: string) => call<Done>("agent.restart", { team, role });
 /** Only what the person changed. */
-export type RoleChange = Partial<{ brief: string; level: string; rules: Rule[]; agent: AgentKind; model: string | null;
+export type RoleChange = Partial<{ brief: string; level: string; secrets: boolean; rules: Rule[]; agent: AgentKind; model: string | null;
   effort: string | null; tools_off: string[]; tools_new: boolean; musician: string }>;
 /** Changes an agent of a team; `when`: now, at its next task, or at its next start. */
 export const agentSetRole = (team: string, role: string, change: RoleChange) =>
@@ -663,7 +667,7 @@ export const briefAnswer = (team: string, id: string, answer: string) => call<Te
 // ---- Activity
 /** Activity rows gain `kind`; a "finished" row's summary comes from `agentWork` (the log keeps no agent words). */
 /** B1 adds "merge" and "discard": their rows carry Undo until `undo_until`. */
-export type ActivityKind = "fix" | "answer" | "finished" | "merge" | "discard";
+export type ActivityKind = "fix" | "answer" | "finished" | "merge" | "discard" | "push" | "decision";
 export type ActivityRow = {
   id: string | null;
   at: string;

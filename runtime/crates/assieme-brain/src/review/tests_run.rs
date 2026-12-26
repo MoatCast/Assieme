@@ -155,7 +155,7 @@ pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Va
 /// project defines one.
 pub(super) fn run_limits(dir: &Path) -> Vec<(&'static str, &'static str)> {
     let nextest = std::fs::read_to_string(dir.join(".config/nextest.toml")).unwrap_or_default();
-    let mut out = vec![("CARGO_BUILD_JOBS", "4")];
+    let mut out = vec![crate::launch::RUST_JOBS];
     if nextest.lines().any(|l| l.trim() == "[profile.light]") {
         out.push(("NEXTEST_PROFILE", "light"));
     }

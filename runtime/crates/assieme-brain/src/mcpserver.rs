@@ -252,6 +252,12 @@ struct QuestionAnswer {
     answer: String,
 }
 #[derive(Deserialize, JsonSchema)]
+struct MergeWork {
+    #[serde(default)]
+    agent: String,
+    commit: String,
+}
+#[derive(Deserialize, JsonSchema)]
 struct AddTask {
     title: String,
     #[serde(default)]
@@ -606,13 +612,13 @@ impl Server {
         done(self.call("mcp.teammates", self.mine(json!({}))))
     }
 
-    /// Send a teammate a note, by name. Keep it short: put long briefs in a file and say "Read <file> and do it". A question, or a note starting URGENT, always goes at once; others may wait for its next turn.
+    /// Send a teammate a note, by name. Keep it short. It has not seen your conversation, so a brief needs the goal, the files, the limits and how to check the result. If you can write files, put a long brief in a temporary file and say "Read <full path> and do it". A question, or a note starting URGENT, always goes at once; others may wait for its next turn.
     #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
     fn message_agent(&self, Parameters(p): Parameters<To>) -> CallToolResult {
         done(self.call("mcp.message", self.mine(json!({"to": p.to, "text": p.text}))))
     }
 
-    /// Tell the person how you stand. `stuck`: you can't go on. `need_decision`: only the person can decide; put the question in `note`, after checking team_brief for an answer they already gave. `done` or `working`: clears an earlier report. After stuck or need_decision, end your turn.
+    /// Tell the person how you stand. `stuck`: you can't go on. `need_decision`: only the person can decide; put the question in `note`, after checking team_brief for an answer they already gave. `done` or `working`: clears an earlier report. Finish your other work before stuck or need_decision, then end your turn.
     #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
     fn report(&self, Parameters(p): Parameters<ReportP>) -> CallToolResult {
         done(self.call("mcp.report", self.mine(json!({"state": p.state, "note": p.note}))))
@@ -624,7 +630,7 @@ impl Server {
         done(self.call("mcp.brief", self.mine(json!({}))))
     }
 
-    /// Save an answer the person gave you in the team brief, one line each, so no teammate asks the same thing.
+    /// Save a decision in the team brief, one line each, so no teammate asks the same question: an answer the person gave you, or your own choice with the reason.
     #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
     fn record_decision(&self, Parameters(p): Parameters<QuestionAnswer>) -> CallToolResult {
         done(self.call("mcp.record_decision", self.mine(json!({"question": p.question, "answer": p.answer}))))
@@ -666,6 +672,18 @@ impl Server {
     #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
     fn check_finding(&self, Parameters(p): Parameters<CheckFinding>) -> CallToolResult {
         done(self.call("mcp.finding_check", self.mine(json!(p))))
+    }
+
+    /// Merge finished work into the project's branch, once the full tests pass on it. Only for the agent at the top of a team, at Full control. `agent` is the teammate whose work it is; leave it empty for your own. `commit` is its latest commit, the one that was reviewed. If the tests take long, the result comes to you as a message.
+    #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false))]
+    fn merge_work(&self, Parameters(p): Parameters<MergeWork>) -> CallToolResult {
+        done(self.call("mcp.merge_work", self.mine(json!({"agent": p.agent, "commit": p.commit}))))
+    }
+
+    /// Push the project's branch, with the work you merged into it, to origin. Only for the agent at the top of a team, at Full control. Never forced.
+    #[tool(annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true))]
+    fn push_work(&self) -> CallToolResult {
+        done(self.call("mcp.push_work", self.mine(json!({}))))
     }
 }
 
@@ -1083,7 +1101,7 @@ fn draft_question(folder: &str, roles: &[Value], task: &str) -> String {
     format!("Start this team in {folder}?\n\n{}{task}", lines.join("\n"))
 }
 
-const AGENT_INSTRUCTIONS: &str = "You are an agent in an Assieme team. Use these tools instead of `asm send`: message_agent to reach a teammate, report when you are stuck or need the person to decide, then end your turn. The person follows the work on a board of cards: keep yours current with set_task, and make one with add_task for each piece of work you plan.";
+const AGENT_INSTRUCTIONS: &str = "You are an agent in an Assieme team. Use these tools instead of `asm send`: message_agent to reach a teammate, report when you cannot go on without the person and your other work is finished, then end your turn. The person follows the work on a board of cards: keep yours current with set_task, and make one with add_task for each piece of work you plan.";
 
 fn text_resource(uri: &str, mime: &str, text: String) -> ReadResourceResult {
     ReadResourceResult::new(vec![ResourceContents::text(text, uri).with_mime_type(mime)])

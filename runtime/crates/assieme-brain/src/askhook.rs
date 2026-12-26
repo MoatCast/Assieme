@@ -45,6 +45,8 @@ pub const AGENT_TOOLS: &[&str] = &[
     "report_finding",
     "list_findings",
     "check_finding",
+    "merge_work",
+    "push_work",
 ];
 /// Modes where Claude Code approves without showing the person a prompt (checked 17 December 2026).
 const NO_PERSON: [&str; 2] = ["bypassPermissions", "dontAsk"];

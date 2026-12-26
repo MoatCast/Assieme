@@ -27,7 +27,7 @@ const DEFAULT_ROWS = {
   level: (d?: TeamDefaults) => (d?.level ? LEVEL_WORDS[d.level] : "Safe for agents that edit; Read only for reviewers and planners"),
 };
 const QUEUE = "Full tests and builds on this Mac";
-const LEVEL_WORDS: Record<Level, string> = { safe: "Safe", "read-only": "Read only", trusted: "Trusted" };
+const LEVEL_WORDS: Record<Level, string> = { safe: "Safe", "read-only": "Read only", trusted: "Trusted", full: "Full control" };
 
 /** Change… for the agent, model and permissions a new team starts with. */
 function DefaultsSheet({ field, current, onClose, onSaved }: { field: "agent" | "level"; current: TeamDefaults; onClose: () => void; onSaved: (v: Values) => void }) {

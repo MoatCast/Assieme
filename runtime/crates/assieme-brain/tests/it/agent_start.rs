@@ -184,7 +184,7 @@ fn an_agent_added_with_a_first_task_starts_on_it_and_its_lead_is_not_told_it_wai
     assert_eq!(got[0].state, "running", "{got:?}");
     let brief = texts_to(&core, "t-new").join("\n");
     assert!(brief.contains("Your first task: fix the login"), "{brief}");
-    assert!(!brief.contains("wait and do nothing"), "the wait line came after its task: {brief}");
+    assert!(!brief.contains("end your turn now"), "the wait line came after its task: {brief}");
     assert_eq!(texts_to(&core, "t-lead"), Vec::<String>::new(), "the lead was told it waits for work");
 }
 
@@ -583,7 +583,7 @@ fn the_first_task_is_given_once() {
     assert_eq!(saved, "Build.\n");
     team::start(&load(&k.teams), None, &rt, &|_| true, Some("builder-2")).unwrap(); // Start again
     let again = texts_to(&core, "t-new").pop().unwrap();
-    assert!(!again.contains("fix the login") && again.contains("wait and do nothing"), "{again}");
+    assert!(!again.contains("fix the login") && again.contains("end your turn now"), "{again}");
 }
 
 /// Review: a worker restarted into its own conversation goes on with its work: its lead isn't told it waits.
@@ -694,7 +694,7 @@ fn activity_offers_stop_only_on_an_added_agent_that_still_runs() {
     assert_eq!(assieme_brain::activity::without_stopped(rows.clone(), &gone), rows, "no answer changes no row");
 }
 
-/// "Gave 2 agents their own copy", "Added the 24 team rules": the rows keep the numbers.
+/// "Gave 2 agents their own copy", "Gave each agent the team rules for its role": the rows keep the numbers.
 #[test]
 fn a_start_keeps_how_many_agents_and_rules_it_was_about() {
     let k = kit("", &[]);

@@ -120,6 +120,9 @@ test("withDefaults applies Settings defaults, never to a read-only agent's level
   const d = { agent: "codex" as const, model: "gpt-5", level: "trusted" as const, container: false };
   expect(withDefaults(role("builder"), d, () => true)).toMatchObject({ agent: "codex", model: "gpt-5", level: "trusted" });
   expect(withDefaults({ ...role("reviewer"), checkout: "read-only" }, d, () => true).level).toBeUndefined();
+  const lead = { ...role("planner"), checkout: "read-only" as const };
+  expect(withDefaults(lead, { ...d, level: "full" }, () => true, true).level).toBe("full"); // or it could not merge
+  expect(withDefaults(lead, d, () => true, true).level).toBeUndefined();
   expect(withDefaults(role("builder"), d, (k) => k === "claude").agent).toBe("claude");
   const boxed = { ...d, container: true };
   expect(withDefaults(role("builder"), boxed, () => true).container).toBe(true);

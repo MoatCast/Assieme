@@ -6,7 +6,7 @@ import Musician from "./Musician";
 import type { Instrument } from "./instruments";
 import { guessKind } from "./BriefEditor";
 import { jobPhrase } from "./newTeamSteps";
-import { defaultLevel, NO_BRANCH } from "./PermissionsEditor";
+import { defaultLevel, levelOf, NO_BRANCH, offered, SecretsSheet } from "./PermissionsEditor";
 import type { Clis } from "./newTeamSteps";
 import { ToolsMenu, toolsOn } from "./ToolPicker";
 import { DropdownLabel, MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, TextAction, withCode } from "./ui";
@@ -25,8 +25,9 @@ const LEVELS: { id: Level; title: string; allowed: string; refused: string }[] =
   { id: "read-only", title: "Read only", allowed: "Reads the project, runs read-only commands", refused: "Can’t edit files" },
   { id: "safe", title: "Safe", allowed: "Edits files in its own copy, runs tests", refused: "Can’t install packages or use the network" },
   { id: "trusted", title: "Trusted", allowed: "Also installs packages, uses the network", refused: "Pushing stays blocked" },
+  { id: "full", title: "Full control", allowed: "Also pushes, releases and closes programs. If it leads the team, it merges approved work.", refused: "Folders with passwords and keys stay closed" },
 ];
-const LEVEL_NAME: Record<Level, string> = { "read-only": "Read only", safe: "Safe", trusted: "Trusted" };
+const LEVEL_NAME: Record<Level, string> = { "read-only": "Read only", safe: "Safe", trusted: "Trusted", full: "Full control" };
 const AGENT_HINT: Partial<Record<AgentKind, string>> = { codex: "OpenAI: ChatGPT plan, limited on the free plan" };
 
 type Kind = (typeof AGENT_KINDS)[number];
@@ -106,7 +107,7 @@ function RoleMenu({ i, p }: { i: number; p: RowProps }) {
   const setKind = (k: string | null) => {
     const info = k ? p.kinds[k] : undefined;
     const base: Partial<RoleDraft> = { kind: k, tools_off: undefined, tools_new: undefined, container: false };
-    p.onEdit(i, info ? { ...base, job: info.job, brief: info.brief, checkout: info.checkout, level: defaultLevel(info) } : base);
+    p.onEdit(i, info ? { ...base, job: info.job, brief: info.brief, checkout: info.checkout, level: defaultLevel(info), secrets: undefined } : base);
   };
   return (
     <Setting name={`Role of ${r.name}`} label={upperFirst(kind ?? "custom")} ring={ring("kind")}>
@@ -161,24 +162,28 @@ export function AgentMenu({ i, p }: { i: number; p: MenuProps }) {
 /** What the agent may do, and its menu (5a, the third menu). `long`: "Safe permissions", where no sentence says it. */
 export function PermissionsMenu({ i, p, long }: { i: number; p: RowProps; long?: boolean }) {
   const { r, ring } = agentOf(i, p);
-  const noBranch = r.checkout === "read-only"; // an older level may still say Safe
-  const level = noBranch ? "read-only" : r.level ?? defaultLevel(r);
-  return (
+  const level = levelOf(r);
+  const [asking, setAsking] = useState(false);
+  return (<>
     <Setting name={`Permissions for ${r.name}`} label={long && level !== "read-only" ? `${LEVEL_NAME[level]} permissions` : LEVEL_NAME[level]} ring={ring("level")}>
       <MenuHeading>What <code>{r.name}</code> can do</MenuHeading>
-      {LEVELS.filter((l) => !noBranch || l.id === "read-only").map((l) => (
-        <MenuItem key={l.id} strong checked={level === l.id} allowed={l.allowed} refused={l.refused} onSelect={() => p.onEdit(i, { level: l.id })}>
+      {LEVELS.filter((l) => offered(l.id, r, p.roles)).map((l) => (
+        <MenuItem key={l.id} strong checked={level === l.id} allowed={l.allowed}
+          refused={l.id === "full" && r.secrets ? undefined : l.refused} onSelect={() => p.onEdit(i, { level: l.id, ...(l.id !== "full" && { secrets: undefined }) })}>
           {l.title}{l.id === defaultLevel(r) && ", recommended"}
         </MenuItem>
       ))}
-      {noBranch && <MenuNote>{NO_BRANCH}</MenuNote>}
+      {r.checkout === "read-only" && level === "read-only" && <MenuNote>{NO_BRANCH}</MenuNote>}
       <MenuDivider />
       <MenuItem onSelect={() => p.onRules(i)}>Block a program…</MenuItem>
       <MenuItem onSelect={() => p.onRules(i)}>Add a rule in your own words…</MenuItem>
+      {level === "full" && <MenuItem checked={r.secrets || undefined} onSelect={() => (r.secrets ? p.onEdit(i, { secrets: undefined }) : setAsking(true))}>
+        {r.secrets ? "Folders with passwords and keys are open" : "Allow folders with passwords and keys…"}</MenuItem>}
       <MenuDivider />
       <MenuItem onSelect={() => p.onDefaults({ level })}>Set as default for new teams</MenuItem>
     </Setting>
-  );
+    {asking && <SecretsSheet role={r.name} onAllow={() => p.onEdit(i, { secrets: true })} onClose={() => setAsking(false)} />}
+  </>);
 }
 
 /** The agent's tools and their menu (5a, the fourth menu); without a list to choose from, what it gets. */

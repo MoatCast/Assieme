@@ -777,6 +777,19 @@ test("Rename team names the team the service starts; focus starts on Start, and 
   expect(b.startTeam).toHaveBeenCalledWith(expect.objectContaining({ name: "rate-limits", task: "Add rate limiting" }));
 });
 
+test.each([
+  ["you", undefined, undefined, "Only you merge, and pushing is blocked."],
+  ["you, while an agent under the lead pushes", undefined, "full", "Only you merge. builder can push without asking you."],
+  ["the lead with Full control", "full", "full", "planner merges and pushes without asking you. You can take a merge out again in Activity."],
+] as const)("the side panel says who merges: %s", async (_, top, below, text) => {
+  b.teamPresets.mockResolvedValue({ presets: [{ id: "builder-reviewer", label: "B",
+    roles: [{ ...r("planner", { kind: "planner" }), checkout: "read-only", level: top }, { ...r("builder", { kind: "builder" }), parent: "planner", level: below }] }],
+    practices: PRACTICES, last: null, models: MODELS, kinds: KINDS, permissions: TABLE, recent: [PROJECT] });
+  await open();
+  await toTeam();
+  expect(sideText()).toMatch(new RegExp(`${text}$`));
+});
+
 test("an Antigravity agent without team tools still starts; its row offers Connect, and Not now puts the note away (Paper 5d)", async () => {
   b.setupStatus.mockResolvedValue({ git: true, agents: { claude: { installed: true, signed_in: true },
     antigravity: { installed: true, signed_in: true, connected: false, connect_command: "agy mcp add assieme" } } });

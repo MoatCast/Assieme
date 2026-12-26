@@ -6,7 +6,7 @@ use crate::util::lock;
 use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
 
-pub const METHODS: [&str; 11] = [
+pub const METHODS: [&str; 13] = [
     "mcp.teammates",
     "mcp.message",
     "mcp.report",
@@ -18,6 +18,8 @@ pub const METHODS: [&str; 11] = [
     "mcp.finding_report",
     "mcp.findings",
     "mcp.finding_check",
+    "mcp.merge_work",
+    "mcp.push_work",
 ];
 static LOCK: Mutex<()> = Mutex::new(());
 

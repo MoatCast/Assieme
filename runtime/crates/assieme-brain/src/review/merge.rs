@@ -1,4 +1,5 @@
 //! Merging, undoing and discarding a branch, archiving its copy, and opening a pull request.
+use super::agent::{ByAgent, MOVED, merge_result};
 use super::*;
 use crate::activity::{self, GONE, Removal};
 use crate::newteam::Starter;
@@ -180,6 +181,16 @@ fn compared(
     Ok((mine, clashes(project, &onto, theirs)?))
 }
 
+/// git with the project's remote, within 2 minutes.
+pub(super) fn remote_git(project: &str, args: &[&str], failed: &str) -> Result<std::process::Output, ReviewError> {
+    let mut cmd = Command::new("git");
+    let env = crate::runtime::clean_env(&std::env::vars().collect());
+    // a password prompt would hang the brain
+    cmd.args(["-C", project]).args(args).env_clear().envs(env).env("GIT_TERMINAL_PROMPT", "0");
+    let out = setup::run(cmd, None, PUSH_TIMEOUT).map_err(|e| err(format!("{failed}: {e}")))?;
+    out.ok_or_else(|| err(format!("{failed}: it took over 2 minutes.")))
+}
+
 /// Until when a merge or discard made now can be undone, as Activity counts it.
 fn undo_until() -> String {
     crate::quiet::stamp(status::now_utc() + jiff::SignedDuration::from_hours(24))
@@ -318,7 +329,9 @@ impl Review {
 
     pub(super) fn write_log(&self, mut entry: Value) {
         entry["at"] = json!(crate::quiet::stamp(status::now_utc()));
-        entry["by"] = json!("you");
+        if entry["by"].is_null() {
+            entry["by"] = json!("you");
+        }
         entry["ok"] = json!(true);
         live::log(&self.log.clone().unwrap_or_else(live::log_path), &entry);
     }
@@ -562,6 +575,20 @@ impl Review {
         force: bool,
         commit: &[String],
     ) -> Result<Value, ReviewError> {
+        self.merged_by(team, role, expected, force, commit, None)
+    }
+
+    /// `by`: an agent with Full control asks for it, after its own tests. That agent goes on in its copy, so the copy
+    /// and the branch stay.
+    pub(super) fn merged_by(
+        &self,
+        team: &str,
+        role: &str,
+        expected: &str,
+        force: bool,
+        commit: &[String],
+        by: Option<&ByAgent>,
+    ) -> Result<Value, ReviewError> {
         let steps = (!commit.is_empty()).then(|| self.begin_steps(team, role)).transpose()?;
         let _op = match &steps {
             Some(s) => s.turn(&self.lock)?,
@@ -587,7 +614,12 @@ impl Review {
         Self::no_conflict(&project, &base, &plan, expected, role)?;
         let tests = self.stored_tests(&project, expected).filter(|t| t["untested"] != true).map(|t| t["state"].clone());
         let agent = self.agent(team, role)?; // known even when forced: a core that doesn't answer is never "not running"
-        if !force {
+        if let Some(by) = by {
+            let onto = plan.onto.as_deref().unwrap_or(&base);
+            if merge_result(&project, onto, expected).as_deref() != Ok(by.tested) {
+                return Err(err(MOVED));
+            }
+        } else if !force {
             // the branch is no worse than its base, proven for both as they are now
             let covered = || {
                 tip(&project, &compared) == tip(&project, &base)
@@ -607,10 +639,10 @@ impl Review {
                 _ => {}
             }
         }
-        if !force && agent["working"] == true {
+        if !force && by.is_none() && agent["working"] == true {
             return Err(err(format!("{role} is still working.")));
         }
-        if !force && self.claim_check(team, role)["state"] == "pending" {
+        if !force && by.is_none() && self.claim_check(team, role)["state"] == "pending" {
             return Err(err(format!(
                 "Assieme is still checking on {base} whether the tests {role} named fail there too."
             )));
@@ -669,9 +701,12 @@ impl Review {
         let took_in = onto.filter(|_| !saved.is_empty());
         // the merge stands: old notes showing again is the lesser problem
         let _ = Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect());
-        let previewed = (lock(&self.on_archive))(team, role)["stopped"] == true;
+        let previewed = by.is_none() && (lock(&self.on_archive))(team, role)["stopped"] == true;
         let born = crate::reviewer::turn::branch_born(&project, &branch).map(|t| t.as_second());
-        let problem = self.archive(team, role, [&project, &branch, &path], expected, None);
+        let problem = match by {
+            Some(_) => None,
+            None => self.archive(team, role, [&project, &branch, &path], expected, None),
+        };
         let uid = uuid::Uuid::new_v4().simple().to_string();
         let undo = Undo {
             team: team.into(),
@@ -684,7 +719,7 @@ impl Review {
             old,
             new,
             notes: notes.into_iter().collect(),
-            archived: problem.is_none(),
+            archived: by.is_none() && problem.is_none(),
             clone,
             kept,
             saved: took_in.clone().or(made),
@@ -696,9 +731,14 @@ impl Review {
         };
         let first = first("Your saved", if took_in.is_some() { &saved } else { &[] }) + &first("Your", &committed);
         let work = tasks::in_hand(team, role).map_or("work".into(), |t| format!("“{t}”"));
+        let (who, whose, reason) = match by {
+            None => ("You", format!("{role}'s"), problem.as_deref().unwrap_or("Its copy was cleaned up.").to_string()),
+            Some(a) if a.name == role => (a.name, "its".into(), format!("{}.", a.tests)),
+            Some(a) => (a.name, format!("{role}'s"), format!("{}.", a.tests)),
+        };
         self.write_log(json!({"id": uid, "team": team, "agent": role, "action": "merge", "undo": true,
-                              "title": format!("You merged {role}'s {work} into {base}"),
-                              "reason": first + problem.as_deref().unwrap_or("Its copy was cleaned up."), "restore": undo}));
+                              "by": by.map(|_| "agent"), "title": format!("{who} merged {whose} {work} into {base}"),
+                              "reason": first + &reason, "restore": undo}));
         lock(&self.state).undos.insert(uid.clone(), undo);
         Ok(
             json!({"role": role, "base": base, "problem": problem, "undo": uid, "preview_stopped": previewed, "tests": tests,
@@ -780,8 +820,14 @@ impl Review {
         }
         // "tester's “Flaky test cleanup”", as the merge's own row has it
         let title =
-            merge["title"].as_str().and_then(|t| t.strip_prefix("You merged ")?.strip_suffix(&format!(" into {base}")));
-        let work = title.map_or_else(|| format!("{role}'s work"), String::from);
+            merge["title"].as_str().and_then(|t| t.split_once(" merged ")?.1.strip_suffix(&format!(" into {base}")));
+        let work = title.map_or_else(
+            || format!("{role}'s work"),
+            |w| match w.strip_prefix("its ") {
+                Some(own) => format!("{role}'s {own}"), // an agent that merged its own
+                None => w.into(),
+            },
+        );
         let (name, agent) = starter.next_builder(team, role)?;
         let brief = format!(
             "{}\n\n{}Remove {work} from the project. Assieme has started git revert in your copy. Keep the later work: \
@@ -891,6 +937,7 @@ impl Review {
                               "action": "undo-merge", "of": id, "undo": false, "title": format!("You undid the merge of {}'s work", rec.role),
                               "reason": if still { format!("Its work is back, ready to review. Your saved edits stay committed on {base}.") }
                                         else { "Its work is back, ready to review.".into() }}));
+        self.tell_lead_undone(&rec.team, &rec.role, &rec.tip, base);
         let mut out = json!({"role": rec.role, "base": base});
         if !kept.is_empty() {
             out["kept"] = json!(kept);
@@ -1018,17 +1065,7 @@ impl Review {
         }
         self.no_private(team, role, [&project, &base, tip], "open the pull request")?;
         Self::no_ignored(role, [&project, &base, tip], "open the pull request")?;
-        // a password prompt would hang the brain
-        let env: Vec<(String, String)> = crate::runtime::clean_env(&std::env::vars().collect())
-            .into_iter()
-            .chain([("GIT_TERMINAL_PROMPT".into(), "0".into())])
-            .collect();
-        let remote = |args: &[&str], failed: &str| {
-            let mut cmd = Command::new("git");
-            cmd.args(["-C", &project]).args(args).env_clear().envs(env.iter().map(|(k, v)| (k, v)));
-            let out = setup::run(cmd, None, PUSH_TIMEOUT).map_err(|e| err(format!("{failed}: {e}")))?;
-            out.ok_or_else(|| err(format!("{failed}: it took over 2 minutes.")))
-        };
+        let remote = |args: &[&str], failed: &str| remote_git(&project, args, failed);
         let push = |args: &[&str], what: &str| {
             let failed = format!("Couldn't push {what}");
             let out = remote(&[&["push"], args].concat(), &failed)?;

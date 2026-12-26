@@ -328,7 +328,7 @@ pub fn list_rows_of(
             "from": names.map(|n| n.0), "held_for": names.map(|n| n.1).or(held),
             "held_until": held.map_or(Value::Null, |_| hhmm(delivered(e, &entries[i + 1..]))),
             "count": e["count"],
-            "kind": match action { "finished" | "merge" | "discard" => action, "menu" | "answer" => "answer", _ => "fix" },
+            "kind": match action { "finished" | "merge" | "discard" | "push" | "decision" => action, "menu" | "answer" => "answer", _ => "fix" },
         });
         for k in ["from", "count"] {
             if row[k].is_null() {
@@ -599,20 +599,32 @@ fn apply_practice(key: &str, on: bool, rt: &Runtime) -> Result<(), BrainError> {
     if !tell || rules.is_empty() {
         return Ok(());
     }
-    let mut note = format!("{PRACTICE_NOTE}{title}\" is now {}.", if on { "on" } else { "off" });
-    if on {
-        let list: Vec<String> = rules.iter().map(|r| format!("- {}", text(r, "text"))).collect();
-        note += &format!(" From your next task, follow these:\n{}", list.join("\n"));
-    } else {
-        note += " You no longer need to follow it.";
-    }
+    let head = format!("{PRACTICE_NOTE}{title}\" is now {}.", if on { "on" } else { "off" });
     let Ok(rows) = rt.list(&BTreeMap::new(), false) else { return Ok(()) }; // no core running means no agents to tell
-    let running: Vec<(&str, &str)> = rows
-        .iter()
-        .filter(|r| r["state"] == "live" && !r["labels"][team::TEAM].is_null() && is_set(&r["cwd"]))
-        .map(|r| (text(r, "address"), text(r, "cwd")))
-        .collect();
-    if let Err(e) = quiet::hold_for_all(&running, &note, rt) {
+    let mut teams: BTreeMap<&str, Option<preset::Team>> = BTreeMap::new();
+    let mut notes: Vec<(&str, &str, String)> = vec![];
+    for r in rows.iter().filter(|r| r["state"] == "live" && is_set(&r["cwd"])) {
+        let (Some(name), role) = (r["labels"][team::TEAM].as_str(), text(&r["labels"], team::ROLE)) else { continue };
+        let tm = teams.entry(name).or_insert_with(|| {
+            newteam::team_folder(&newteam::teams_dir(), name).ok().and_then(|f| preset::load(&f, true).ok())
+        });
+        let found = tm.as_ref().and_then(|t| Some((t, t.roles.iter().find(|x| x.name == role)?)));
+        let said = |rule: &&&Value| match found {
+            Some((t, x)) => preset::rule_for(rule, x, &t.roles, &t.base()),
+            None => preset::rule_outside(rule), // its team's file is gone or unreadable
+        };
+        let list: Vec<String> = rules.iter().filter_map(|rule| said(&rule)).map(|t| format!("- {t}")).collect();
+        if list.is_empty() {
+            continue; // not a rule for this agent
+        }
+        let what = if on {
+            format!("From your next task, follow these:\n{}", list.join("\n"))
+        } else {
+            "You no longer need to follow it.".into()
+        };
+        notes.push((text(r, "address"), text(r, "cwd"), format!("{head} {what}")));
+    }
+    if let Err(e) = quiet::hold_for_all(&notes, rt) {
         let was = before.get(key).cloned().unwrap_or(json!(true)); // a rule is on unless it was turned off
         settings::set_value(&format!("practices.{key}"), &was, None)?;
         return Err(BrainError::new(format!(
@@ -874,6 +886,45 @@ mod tests {
         std::fs::remove_dir(&in_the_way).unwrap();
         assert_eq!(undo(&id, &rt, Some(&log), None)["ok"], true, "it can be tried again");
         assert!(is_on());
+    }
+
+    /// Each running agent hears a rule in the words for its role, and only when the rule is for it.
+    #[test]
+    fn a_rule_change_reaches_the_agents_it_is_for_in_their_own_words() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        tmp.set_env();
+        let dir = newteam::teams_dir().join("crew");
+        std::fs::create_dir_all(&dir).unwrap();
+        let role = |name: &str, more: &str| {
+            std::fs::write(dir.join(format!("{name}.md")), "Work.").unwrap();
+            format!("[[role]]\nname = \"{name}\"\nagent = \"claude\"\n{more}\n")
+        };
+        let read = "checkout = \"read-only\"";
+        let roles = [
+            role("planner", read),
+            role("builder", "parent = \"planner\""),
+            role("reviewer", &format!("{read}\nparent = \"planner\"")),
+        ];
+        std::fs::write(dir.join("team.toml"), format!("name = \"crew\"\n{}", roles.concat())).unwrap();
+        let row = |r: &str| {
+            json!({"address": r, "state": "live", "cwd": format!("/w/{r}"),
+                   "labels": {"assieme.team": "crew", "assieme.role": r}})
+        };
+        let sock = tmp.0.join("core.sock");
+        let rows = json!({"terminals": [row("planner"), row("builder"), row("reviewer")]});
+        let _core = crate::testkit::FakeCore::start(&sock, [("terminal.list", rows)].into());
+        let rt = Runtime::new("t", Some(sock));
+        let log = tmp.0.join("actions.jsonl");
+        change_practice("report-line", false, &rt, Some(&log), None).unwrap();
+        change_practice("report-line", true, &rt, Some(&log), None).unwrap();
+        let held = quiet::held();
+        let told = |to: &str, words: &str| {
+            held.values().flatten().filter(|n| n["to"] == to && text(n, "text").contains(words)).count()
+        };
+        assert_eq!((told("builder", "no longer"), told("builder", "tell `planner` which")), (1, 1));
+        assert_eq!((told("reviewer", "no longer"), told("reviewer", "send `planner` the verdict")), (1, 1));
+        assert_eq!(told("planner", ""), 0, "it reports to nobody");
     }
 
     /// A held message names both agents, and says when it was delivered: the first delivery between the same folders.

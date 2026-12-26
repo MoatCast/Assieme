@@ -169,14 +169,29 @@ pub fn terminal_name(team_name: &str, role_name: &str) -> String {
     format!("{}-{mark}", if name.is_empty() { "agent" } else { &name[..25] })
 }
 
+/// How a first message without work ends.
+const NOTHING_YET: &str = "Until then, do nothing: end your turn now, and do not sleep or check for messages.";
+
 /// An agent with a parent gets its work from that parent: the whole task would have it do the same work again.
 /// A parent is told who reports to it here, in its first message: a note sent mid-turn can go missing.
 fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
+    let stuck = match preset::asks(role, &tm.roles) {
+        _ if preset::decides(role) => {
+            "If you need what only the person can give, such as a sign-in, finish what you can, then call report and end \
+             your turn."
+                .into()
+        }
+        Some(a) => format!("If you are stuck or need a decision, ask `{a}` with message_agent."),
+        None => {
+            "If you are stuck, or only the person can decide, finish what you can, then call report and end your turn."
+                .into()
+        }
+    };
     let mut parts = vec![
         role.brief.trim().to_string(),
         format!(
-            "Your assieme tools: message_agent reaches a teammate by name, list_teammates shows who is here. If you are \
-             stuck, or only the person can decide, call report and end your turn. Don't use `asm send`.\n{} When the \
+            "Your assieme tools: message_agent reaches a teammate by name, list_teammates shows who is here. {stuck} \
+             Don't use `asm send`.\n{} When the \
              person answers a question of yours, call record_decision so no teammate asks again.\n\
              The person follows the work on a board of cards. add_task makes a card for a piece of work; set_task moves \
              one: doing when you start it, review when it is committed, done when there is nothing to review. \
@@ -200,8 +215,9 @@ fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
         parts.insert(
             1,
             format!(
-                "You own these files: {}. Edit only these; ask before changing any other file.",
-                role.owns.join(", ")
+                "You own these files: {}. Edit only these; ask {}before changing any other file.",
+                role.owns.join(", "),
+                role.parent.as_ref().map_or_else(String::new, |p| format!("`{p}` "))
             ),
         );
     }
@@ -232,13 +248,13 @@ fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
         (Some(t), _) => parts.push(t.into()),
         // one resuming its conversation picks up its own work; one added with a first task starts on it
         (None, Some(p)) if !role.cont && !has_own_task(role) => {
-            parts.push(format!("{p} will send you your work. Until then, wait and do nothing."))
+            // "wait" had Codex call its own sleep tool, for 12 hours: it looked busy and was nudged (26 December 2026)
+            parts.push(format!("{p} will send you your work as a message, which starts your next turn. {NOTHING_YET}"))
         }
-        (None, None) if !role.cont && !has_own_task(role) => parts.push(
-            "The person has given you no task yet. Unless your instructions above name work to do now, wait for their \
-             first message: do nothing until then, and don't ask for a task."
-                .into(),
-        ),
+        (None, None) if !role.cont && !has_own_task(role) => parts.push(format!(
+            "The person has given you no task yet, and their first message starts your next turn. Unless your \
+                 instructions above name work to do now, don't ask for a task. {NOTHING_YET}"
+        )),
         (None, _) => {}
     }
     parts.join("\n\n")
@@ -784,14 +800,7 @@ fn launch_role(
     let (ticket, port) =
         if role.container { (Some(crate::bridge::issue()), crate::bridge::port()) } else { (None, None) };
     let bridge = port.map(|p| format!("{p}/{}", ticket.as_deref().unwrap_or("")));
-    let argv = launch::argv(
-        role,
-        preset::rule_on(&tm.practices, "no-push"),
-        Some(cwd),
-        Some(&name),
-        bridge.as_deref(),
-        trusted,
-    )?;
+    let argv = launch::argv(role, Some(cwd), Some(&name), bridge.as_deref(), trusted)?;
     let mut labels = BTreeMap::from([
         (TEAM.into(), tm.name.clone()),
         (ROLE.into(), role.name.clone()),
@@ -1204,6 +1213,32 @@ mod tests {
         assert!(text.contains("Your job in this team: implements src/slugify.js"), "{text}");
         let none = Role { job: String::new(), ..role };
         assert!(!brief_text(&none, None, &tm).contains("Your job"));
+    }
+
+    #[test]
+    fn a_stuck_agent_finishes_its_other_work_and_asks_the_steward_when_there_is_one() {
+        let owner =
+            Role { parent: Some("planner".into()), owns: vec!["src/cart".into()], ..Role::new("builder", "claude") };
+        let mut tm = Team {
+            name: "no-such-team-stuck".into(),
+            roles: vec![Role::new("planner", "claude"), owner.clone()],
+            ..Team::default()
+        };
+        let text = brief_text(&owner, None, &tm);
+        let alone =
+            "If you are stuck, or only the person can decide, finish what you can, then call report and end your turn.";
+        assert!(text.contains(alone), "{text}");
+        assert!(text.contains("Edit only these; ask `planner` before changing any other file."), "{text}");
+        tm.roles.push(Role::new(preset::STEWARD, "claude"));
+        let text = brief_text(&owner, None, &tm);
+        assert!(text.contains("If you are stuck or need a decision, ask `steward` with message_agent."), "{text}");
+        assert!(!text.contains(alone), "{text}");
+        assert!(brief_text(&tm.roles[2], None, &tm).contains(alone), "the steward itself asks the person");
+        tm.roles[0].level = Some(crate::permissions::FULL.into());
+        let text = brief_text(&owner, None, &tm);
+        assert!(text.contains("If you are stuck or need a decision, ask `planner` with message_agent."), "{text}");
+        let text = brief_text(&tm.roles[0], None, &tm);
+        assert!(text.contains("If you need what only the person can give, such as a sign-in,"), "{text}");
     }
 
     #[test]

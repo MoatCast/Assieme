@@ -2,129 +2,154 @@
 # rules added to every agent's brief. A team's [practices] table turns a group or a single rule off by its id
 # (ids are unique across the file); a rule is given only when its group and itself are on. [[bigger]] presets are
 # off unless set to true.
-version = 2
-
-[[group]]
-id = "messages"
-title = "Fewer, cheaper messages"
-summary = "Short notes, long instructions saved as files, a fresh start between tasks."
-detail = "Every message an agent receives makes it re-read its whole memory. These keep that rare and small."
-
-[[group.rule]]
-id = "brief-file"
-title = "Long instructions go in a file"
-detail = "The message says only “Read the instructions and do it”. Also avoids rules that block words inside a message."
-note = "Long instructions sent as text were resent in full every time."
-text = "Put anything longer than a few lines in a file and send a short note that says \"Read <file> and do it\"."
-
-[[group.rule]]
-id = "fresh-start"
-title = "Fresh start between tasks"
-detail = "A builder’s instructions ask it to start fresh once it’s idle, so the next task doesn’t carry the last one’s memory."
-note = "Only between tasks, never mid-work."
-text = "Treat each task as a fresh start: never rely on an earlier conversation; every brief you write must stand on its own."
-
-[[group.rule]]
-id = "report-line"
-title = "Every agent’s instructions end with a report line"
-detail = "“When done or when you make no progress, tell your lead your changes or the blocker.” The lead is the agent it reports to, or you. Finishing work does not notify any other agent, so this line does."
-text = "End every report with one line: done, blocked, or needs a decision."
-
-[[group]]
-id = "safety"
-title = "Safe by default"
-summary = "One command at a time, no downloads, blocks programs by name, not by wording."
-detail = "An agent does only what its rules allow, and a refusal is reported, never worked around."
-
-[[group.rule]]
-id = "one-action"
-title = "One action per command"
-detail = "Each shell command does one thing, so a rule can judge it. A refused command is reported, never retried in another form."
-text = "Run one action per shell command. If a command is refused, report it; never retry it in another form."
-
-[[group.rule]]
-id = "no-push"
-title = "No pushes, downloads or secrets"
-detail = "Agents never push, tag, change repository settings, add dependencies, download files or open the keychain."
-note = "Turning this off lets agents git push."
-text = "Never push, tag, change repository settings, add dependencies, download files, or open the keychain or secret folders."
-
-[[group.rule]]
-id = "program-rules"
-title = "Rules match the program run"
-detail = "A rule about git push stops running it, not talking about it."
-note = "Learned from a real team: a rule on the word “deploy” refused harmless commands."
-text = "A rule about a program is about running it, not mentioning it: you may discuss git push, never run it."
+# `say`: the sentences of a rule. An agent gets those whose every word in `to` is true of it (`preset::traits`), and
+# false for a word with `!` before it. {lead} is the agent it reports to; {ask} is how it asks: the person, the team's
+# steward or a lead with Full control; {merger} is who merges; {reviewer} its reviewers; {base} the project's branch.
+# The words were tried with real agents on 26 December 2026: change them only with a new trial.
+version = 3
 
 [[group]]
 id = "reviews"
-title = "Careful reviews"
-summary = "Fresh read-only reviewers, a set way to hand work over, tests never weakened to pass."
-detail = "A review is worth it only when the reviewer is fresh, can’t change the code, and the bar never moves."
-
-[[group.rule]]
-id = "read-only-review"
-title = "Reviewers only read"
-detail = "Reviewers never edit, and a review’s first line is the verdict."
-text = "Reviewers read and never edit; a review's first line is the verdict."
+title = "Tests and reviews"
+summary = "Tests are never weakened. After five fixes or three reviews, the agent asks."
+detail = "These keep a pass meaningful, and stop an agent that goes round in circles."
 
 [[group.rule]]
 id = "no-weakening"
 title = "Tests are never weakened"
-detail = "No test or threshold is changed just to make it pass."
-text = "Never weaken a test or a threshold to make it pass."
-
-[[group.rule]]
-id = "handoff"
-title = "A fixed handoff"
-detail = "The commit, the commands run with their results, the tests with their counts, and open issues."
-text = "Hand off with: the commit, the commands run with their results, the tests with their counts, and open issues."
-
-[[group]]
-id = "stopping"
-title = "Know when to stop"
-summary = "Two tries at a fix, then it stops and tells you."
-detail = "An agent that keeps trying burns time and money. These make it stop and tell you."
-
-[[group.rule]]
-id = "two-repairs"
-title = "At most two repairs"
-detail = "A failing check gets two fix attempts, with the cause written down before each rerun."
-text = "Try at most 2 repairs for a failing check, writing down the cause before each rerun; then stop and report."
-
-[[group.rule]]
-id = "stop-rules"
-title = "Clear stop rules"
-detail = "It stops when a check fails twice, a test would need weakening, a forbidden action is needed, or 3 review rounds pass without a clean verdict."
-text = "Stop and report when a check fails twice, a test would need weakening, a forbidden action is needed, or 3 review rounds pass without a clean verdict."
-
-[[group.rule]]
-id = "stop-notice"
-title = "A notification when work stops"
-detail = "A stop report starts with “Stopped:” and the reason, so Assieme can tell you on your Mac."
-text = "Begin every stop report with the word \"Stopped:\" and the reason, so your owner is told."
-
-[[group]]
-id = "machine"
-title = "Mac resources"
-summary = "Leave 2 cores free, only the relevant tests until the end."
-detail = "Agents share your Mac with you. These keep it usable while they work."
-
-[[group.rule]]
-id = "cores-offline"
-title = "Leave 2 cores free, install offline"
-detail = "Tests leave two CPU cores for you, and installs come from the lockfile without going online."
-text = "Leave 2 CPU cores free when running tests, and install from the lockfile without going online."
+detail = "An agent that edits asks when a test looks wrong, when the same failure remains after five fixes, or when the task cannot be done as asked. At Full control it tries another approach first."
+say = [
+  { to = ["edits", "!full"], text = "Never weaken a test or another check to make it pass. If a test looks wrong, the same failure remains after five fixes, or the task cannot be done as asked, stop that part, finish the rest, then {ask}." },
+  { to = ["edits", "full", "has-lead"], text = "Never weaken a test or another check to make it pass. If a test was already wrong, correct it in its own commit that says why. If the same failure remains after five fixes, try another approach. If that fails too, finish the rest, then ask `{lead}`." },
+  { to = ["edits", "full", "!has-lead"], text = "Never weaken a test or another check to make it pass. If a test was already wrong, correct it in its own commit that says why. If the same failure remains after five fixes, try another approach. If that fails too, leave that part out and record why with record_decision." },
+  { to = ["merges", "!edits"], text = "Never let a test or another check be weakened to make it pass. If a test was already wrong, have it corrected in its own commit that says why." },
+]
 
 [[group.rule]]
 id = "relevant-tests"
 title = "Relevant tests first"
-detail = "While iterating, only the tests for what changed; the full set once, on the final version."
-text = "While iterating, run only the relevant tests; run the full set once, on the final version, as the evidence."
+detail = "While it works, an agent runs only the tests for what changed. It runs the full tests once, on its commit, before it calls the work done."
+say = [
+  { to = ["edits", "merges"], text = "While you work, run only the tests for what changed." },
+  { to = ["edits", "!merges"], text = "While you work, run only the tests for what changed. Before you call work done, commit it, then run the full tests once on that commit, unless the project's instructions say otherwise." },
+]
+
+[[group.rule]]
+id = "third-review"
+title = "Three reviews, then a question"
+detail = "The agent that receives reviews asks when the third review of a change still wants changes. At Full control it has the change done another way."
+say = [
+  { to = ["gets-reviews", "full"], text = "If the third review of the same change still says \"changes needed\", have it done another way. If that is not approved either, leave it out and record why with record_decision." },
+  { to = ["gets-reviews", "!full"], text = "If the third review of the same change still says \"changes needed\", stop work on it, finish the rest, then {ask}." },
+]
+
+[[group]]
+id = "messages"
+title = "Reports to the lead"
+summary = "One short message with the commit, the tests and what was not checked."
+detail = "Finished work does not notify another agent by itself, so this message does."
+
+[[group.rule]]
+id = "report-line"
+title = "A report when work is done or blocked"
+detail = "A builder sends its lead the commit, its tests with their results and what it did not check. A reviewer sends the verdict and each problem. An agent with no lead reports to you."
+say = [
+  { to = ["edits", "has-lead"], text = "When a piece of work is done or blocked, or needs a decision, tell `{lead}` which in one short message with message_agent. Include what changed or what you need, the commit, the tests you ran with their results, and what you did not check. When it is done, also call `report` with `done` and one line on the result." },
+  { to = ["edits", "!has-lead"], text = "When your work is done, report what you changed, the commit, the tests you ran with their results, and what you did not check." },
+  { to = ["reviews", "has-lead"], text = "When a review is done, also send `{lead}` the verdict, each problem and what you did not check, in one message with message_agent. If you are blocked, send what you need instead." },
+]
+
+[[group]]
+id = "safety"
+title = "Refusals and secrets"
+summary = "A refused action is reported, never reached another way."
+detail = "What an agent may do follows its permission level. These say what it does at that limit."
+
+[[group.rule]]
+id = "refusal"
+title = "A refusal is respected"
+detail = "The agent finishes its other work, then says what was refused. Codex reads this in the refusal itself."
+say = [
+  { to = ["!codex"], text = "If permission for an action is refused, do not get the same result another way, unless the refusal names one. Finish the rest, then say what was refused." },
+]
+
+[[group.rule]]
+id = "secrets"
+title = "Keys and sign-ins stay unread"
+detail = "For coding agents whose access to these folders Assieme cannot fully block."
+say = [
+  { to = ["open-secrets"], text = "Never read the Mac's keychain, or keys and sign-ins saved outside the project, such as in `~/.ssh`, `~/.aws` and `~/.netrc`." },
+]
+
+[[group]]
+id = "machine"
+title = "Mac resources"
+summary = "Leave 2 cores free, and keep the versions in the lockfile."
+detail = "Agents share your Mac with you. These keep it usable while they work."
+
+[[group.rule]]
+id = "cores"
+title = "2 cores stay free"
+detail = "Agents that run tests or builds limit their parallel jobs. Those that cannot wait in Assieme’s queue run one build or full test run at a time."
+say = [
+  { to = ["runs-tests", "queued"], text = "If a test or build command would use every CPU core and lets you limit its parallel jobs, leave 2 cores free. Otherwise, run it as it is." },
+  { to = ["runs-tests", "queued", "codex"], text = "A build or full test run can stay silent for several minutes before it starts. Wait until it ends." },
+  { to = ["runs-tests", "!queued"], text = "Run one build or full test run at a time. If its command would use every CPU core and lets you limit its parallel jobs, leave 2 cores free. Otherwise, run it as it is." },
+]
+
+[[group.rule]]
+id = "lockfile"
+title = "Installs keep the locked versions"
+detail = "For Trusted agents and those with Full control, which may install packages."
+say = [
+  { to = ["edits", "installs"], text = "When you install packages, keep the versions in the project's lockfile unless the task needs a new or changed package." },
+]
+
+[[group]]
+id = "full-control"
+title = "Full control"
+summary = "Decides, merges and pushes without asking. Only for agents at Full control."
+detail = "Agents at the other levels never get these. Each merge, push and decision has a row in Activity."
+
+[[group.rule]]
+id = "decide"
+title = "Decisions without asking"
+detail = "The lead, or an agent alone, decides open questions and saves each decision with its reason. The agents below it ask it instead of you."
+say = [
+  { to = ["full", "!has-lead"], text = "Decide open questions yourself, including your team's, without waiting for the person. Save each decision that changes the result, with your reason, using record_decision." },
+  { to = ["full", "has-lead", "edits"], text = "Decide questions about your own part yourself and save each one that changes the result, with your reason, using record_decision. Ask `{lead}` about the rest, and leave merging and pushing to {merger}." },
+]
+
+[[group.rule]]
+id = "merge"
+title = "Merges after review and full tests"
+detail = "Work is merged once the reviewer approves it and the full tests pass. A failed test stops the merge, and you can take a merge out again in Activity."
+say = [
+  { to = ["merges", "leads", "gets-reviews"], text = "When a builder is done, ask {reviewer} to review its commit. Once {reviewer} {approves}, merge it into `{base}` with merge_work, which runs the full tests first. If changes are needed or the merge fails, send the work back to the builder." },
+  { to = ["merges", "leads", "!gets-reviews"], text = "When a builder is done, merge its work into `{base}` with merge_work, which runs the full tests first. If the merge fails, send the work back to the builder." },
+  { to = ["merges", "edits", "gets-reviews"], text = "When your work is done, ask {reviewer} to review the commit. Once {reviewer} {approves}, merge it into `{base}` with merge_work, which runs the full tests first. If changes are needed or the merge fails, correct the work and repeat." },
+  { to = ["merges", "edits", "!gets-reviews"], text = "When your work is done, merge it into `{base}` with merge_work, which runs the full tests first. If the merge fails, correct the work and repeat." },
+]
+
+[[group.rule]]
+id = "push"
+title = "Pushes when the task is finished"
+detail = "Finished work is pushed to origin, unless the project’s own instructions say otherwise."
+say = [
+  { to = ["merges"], text = "When the task is finished, push `{base}` with push_work, without asking, unless the project's instructions say otherwise. Publish a release only when the task calls for one." },
+]
+
+[[group.rule]]
+id = "limits"
+title = "Damage that cannot be undone"
+detail = "Unless the task asks for it, an agent does not force-push, spend money, close programs it did not start, or delete work it did not create."
+say = [
+  { to = ["edits", "full"], text = "Unless the task asks for it, do not force-push, spend money, close programs you did not start, or delete branches, uncommitted changes or data you did not create." },
+]
 
 [[basic]]
-title = "Assieme merges an agent’s work only when you say so"
-detail = "Builders save versions on their own copy, and reviewers only read. You decide what gets merged."
+title = "You decide who merges"
+detail = "Agents work in their own copy, and you merge their work in Review. Only a lead you give Full control merges without asking."
 
 [[basic]]
 title = "Each agent works in its own copy"

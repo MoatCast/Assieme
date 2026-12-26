@@ -124,7 +124,7 @@ pub fn usage(stdin: &[u8], then: Option<&str>, socket: &Path) -> Vec<u8> {
 
 pub fn main(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("gate") {
-        return gate(args.get(1).map_or("claude", String::as_str));
+        return gate(args.get(1).map_or("claude", String::as_str), args.get(2).is_some_and(|a| a == "no-push"));
     }
     // all of it, so the agent never sees a broken pipe
     let mut stdin = Vec::new();
@@ -193,17 +193,17 @@ fn claim(race: &std::sync::atomic::AtomicU8, side: u8) -> bool {
     race.compare_exchange(RUNNING, side, SeqCst, SeqCst).is_ok()
 }
 
-/// `asm hook gate <kind>`, on `PreToolUse`: asks the brain (`gate.ask`) whether to hand the agent a hint, refuse the
+/// `asm hook gate <kind> [no-push]`, on `PreToolUse`: asks the brain (`gate.ask`) whether to hand the agent a hint, refuse the
 /// call, or say nothing, and prints that. A watchdog exits 0 with no output at [`GATE_TIMEOUT`], so no socket, a
 /// silent or damaged brain, or a panic always lets the call run. It never prints `allow` or `ask`.
-fn gate(kind: &str) -> i32 {
+fn gate(kind: &str, no_push: bool) -> i32 {
     let deadline = std::time::Instant::now() + GATE_TIMEOUT;
     std::panic::set_hook(Box::new(|_| {})); // a panic is a silent exit 0 below, never text on the agent's screen
-    // Codex's own rules first, before the watchdog: a busy Mac must not let a blocked program through
+    // the agent's own rules first, before the watchdog: a busy Mac must not let a blocked program through
     let mut stdin = None;
-    if kind == "codex" {
+    if kind == "codex" || no_push {
         let read = read_stdin();
-        if std::panic::catch_unwind(|| refuse(&read)).ok().flatten().is_some() {
+        if std::panic::catch_unwind(|| refuse(kind, &read)).ok().flatten().is_some() {
             return 0;
         }
         stdin = Some(read);
@@ -224,15 +224,22 @@ fn read_stdin() -> Vec<u8> {
     stdin
 }
 
-/// Refuses a Codex command that runs a program its rules file forbids; None when it may run. The payload's `cwd` is
-/// where the command runs; this process runs in the agent's own folder, where the rules file is.
-fn refuse(stdin: &[u8]) -> Option<()> {
+/// Refuses a command that the agent's level blocks: for Codex, a program its rules file forbids; for Claude Code, a push
+/// or merge. None when it may run. The payload's `cwd` is where the command runs; this process runs in the agent's own
+/// folder, where the rules file is.
+fn refuse(kind: &str, stdin: &[u8]) -> Option<()> {
     let payload: serde_json::Value = serde_json::from_slice(stdin).ok()?;
     if payload["tool_name"] != "Bash" {
         return None; // an `apply_patch` has a `command` too: the patch
     }
-    let why = crate::permissions::codex_refusal(&std::env::current_dir().ok()?, &command(&payload)?)?;
-    signal(stdin);
+    let command = command(&payload)?;
+    let why = if kind == "codex" {
+        let why = crate::permissions::codex_refusal(&std::env::current_dir().ok()?, &command)?;
+        signal(stdin);
+        why
+    } else {
+        crate::permissions::push_refusal(&command)?
+    };
     writeln!(std::io::stdout(), "{}", crate::gate::deny_output(&why)).ok()
 }
 

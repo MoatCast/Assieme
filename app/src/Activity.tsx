@@ -5,6 +5,7 @@ import { clock, dayKey, errorText, tokens, upperFirst } from "./format";
 import { UndoButton } from "./UndoButton";
 import { AssiemeBadge, Key, MenuButton, MenuHeading, MenuItem, Segmented, Sheet, StatusMark, TextAction, withCode } from "./ui";
 import "./Activity.css";
+import TeamBrief from "./TeamBrief";
 import { useKept } from "./useKept";
 import { usePoll } from "./usePoll";
 
@@ -40,10 +41,11 @@ function detailOf(r: ActivityRow) {
   return { text: [r.reason, left].filter(Boolean).join(" "), note: false };
 }
 
-/** Whose work a merge row names, what it was and the branch it went into, out of its title. */
+/** Whose work a merge row names, what it was and the branch it went into, out of its title: "You merged dev's work into
+ *  main", or with Full control "planner merged dev's work into main" and "dev merged its work into main". */
 function mergeOf(title: string) {
-  const [, role, work, base] = /^You merged (\S+?)['’]s (.+) into (\S+)$/.exec(title) ?? [];
-  return { role, work, base: base ?? "main" };
+  const [, by, whose, work, base] = /^(\S+) merged (?:(\S+?)['’]s|its) (.+) into (\S+)$/.exec(title) ?? [];
+  return { role: whose ?? by, work, base: base ?? "main" };
 }
 
 /** Asks before an agent is started to take a merge out, whose Undo has ended. */
@@ -90,6 +92,12 @@ export function withAgent(text: string, agent: string | null) {
   return <>{said.slice(0, at)}<code>{agent}</code>{said.slice(at + agent.length)}{end}</>;
 }
 
+/** A row's title. One of an agent with Full control starts with that agent's name. */
+function Title({ row }: { row: ActivityRow }) {
+  const [, by, rest] = row.by === "agent" && ["merge", "push", "decision"].includes(row.kind ?? "") ? /^(\S+)( .+)$/.exec(row.title) ?? [] : [];
+  return <span className="activity-title">{by ? <><code>{by}</code>{withAgent(rest, row.agent === by ? null : row.agent)}</> : withAgent(row.title, row.agent)}</span>;
+}
+
 /** Every mention of the row's agent in the code face. */
 const mention = (text: string, agent: string | null) => !agent ? withCode(text)
   : text.split(new RegExp(`(?<![\\w-])(${agent.replace(/[^\w-]/g, "\\$&")})(?![\\w-])`)).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
@@ -107,7 +115,7 @@ function Lines({ row }: { row: ActivityRow }) {
   if (row.removing)
     return (
       <>
-        <span className="activity-title">{withAgent(row.title, row.agent)}</span>
+        <Title row={row} />
         <span className="activity-sub activity-removing">
           <StatusMark state="checking" />
           <span><code>{row.removing}</code> is removing it in its own copy. You review the result before it reaches <code>{mergeOf(row.title).base}</code>.</span>
@@ -118,7 +126,7 @@ function Lines({ row }: { row: ActivityRow }) {
     const { text, note } = detailOf(row);
     return (
       <>
-        <span className="activity-title">{withAgent(row.title, row.agent)}</span>
+        <Title row={row} />
         {text && (note ? <span className="activity-sub activity-note"><StatusMark state="note" /><span>{mention(text, row.agent)}</span></span> : <span className="activity-sub">{mention(text, row.agent)}</span>)}
       </>
     );
@@ -146,6 +154,8 @@ export default function Activity({ team, pollMs = 10000, roles: given }: { team:
   const [tick, setTick] = useState(0);
   const [listed, setListed] = useState<string[]>([]);
   const [removing, setRemoving] = useState<ActivityRow | null>(null); // the merge "Remove it from main…" asks about
+
+  const [reading, setReading] = useState<string | null>(null); // the team whose decisions "Read why" shows
 
   useEffect(() => {
     setAgent(null);
@@ -220,6 +230,7 @@ export default function Activity({ team, pollMs = 10000, roles: given }: { team:
                   {r.held_for && team && <Key size="sm" onClick={() => void sendNow(r)}>Deliver now, keep my text</Key>}
                   {r.remove && !r.removing && r.id && <TextAction size="sm" onClick={() => setRemoving(r)}>Remove it from {mergeOf(r.title).base}…</TextAction>}
                   {r.removing && <TextAction size="sm" onClick={() => void windowOpen({ team: r.team ?? team ?? undefined, role: r.removing!, view: "terminals" })}>Open {r.removing} ›</TextAction>}
+                  {r.kind === "decision" && (r.team ?? team) && <TextAction size="sm" onClick={() => setReading(r.team ?? team)}>Read why</TextAction>}
                   {r.undo && r.id && <UndoButton row={r} onDone={() => setTick((t) => t + 1)} onNote={(text) => note(r, text)} />}
                 </div>
               </div>
@@ -227,6 +238,7 @@ export default function Activity({ team, pollMs = 10000, roles: given }: { team:
           </Fragment>
         ))}
       </div>
+      {reading && <TeamBrief team={reading} onClose={() => setReading(null)} />}
       {removing && <RemoveSheet row={removing} onClose={() => setRemoving(null)} onStarted={() => { setRemoving(null); setTick((t) => t + 1); }} />}
     </div>
   );

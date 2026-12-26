@@ -88,7 +88,7 @@ export function planLine(roles: RoleDraft[], limits: Record<string, Limit>): str
 export const sizeLine = (n: number, from: number) =>
   n < from ? "" : `${upperFirst(NUMBER[n] ?? String(n))} agents use the plan faster than one. Start fewer to make your plan last longer.`;
 
-const LEVEL_WORD: Record<string, string> = { "read-only": "Read only", safe: "Safe", trusted: "Trusted" };
+const LEVEL_WORD: Record<string, string> = { "read-only": "Read only", safe: "Safe", trusted: "Trusted", full: "Full control" };
 
 /** One change an own-words edit or the two questions made: Paper 5c "What changed". */
 export type TeamChange = { tag: "Added" | "Changed" | "Removed"; name: string; what: string; from?: string; to?: string };
@@ -130,8 +130,9 @@ export function editReport(before: RoleDraft[], after: RoleDraft[], d: Describe)
   return { changes, changed };
 }
 
-/** Settings › Defaults for new teams, applied to a preset's agent as New team opens. A read-only agent keeps its level. */
-export function withDefaults(r: RoleDraft, d: Settings["defaults"] | undefined, installed: (k: string) => boolean): RoleDraft {
+/** Settings › Defaults for new teams, applied to a preset's agent as New team opens. A read-only agent keeps its level,
+ *  except a lead at Full control: it has to have that level to merge the work of its agents. */
+export function withDefaults(r: RoleDraft, d: Settings["defaults"] | undefined, installed: (k: string) => boolean, lead = false): RoleDraft {
   if (!d) return r;
   const wanted = d.agent ?? (d.model ? "claude" : null); // a model saved without an agent: Settings shows it as Claude Code's
   const agent = wanted && installed(wanted) ? wanted : r.agent;
@@ -139,7 +140,7 @@ export function withDefaults(r: RoleDraft, d: Settings["defaults"] | undefined, 
     ...r, agent,
     ...(agent !== r.agent ? { model: null, effort: null } : {}),
     ...(agent === wanted && d.model ? { model: d.model } : {}),
-    ...(d.level && r.checkout === "branch" ? { level: d.level } : {}),
+    ...(d.level && (r.checkout === "branch" || (d.level === "full" && lead)) ? { level: d.level } : {}),
     ...(d.container && canContain(agent) ? { container: true } : {}),
   };
 }

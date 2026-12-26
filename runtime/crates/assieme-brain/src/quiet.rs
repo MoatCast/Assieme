@@ -780,9 +780,9 @@ pub fn held() -> BTreeMap<String, Vec<Value>> {
 }
 
 /// The same note from Assieme itself for each of these (terminal, its folder), as `hold_note`. An error: none is held.
-pub fn hold_for_all(to: &[(&str, &str)], text: &str, rt: &Runtime) -> std::io::Result<()> {
+pub fn hold_for_all(to: &[(&str, &str, String)], rt: &Runtime) -> std::io::Result<()> {
     let (session, sock) = (Some(rt.session.as_str()), Some(rt.sock.as_path()));
-    let notes = to.iter().map(|(to, cwd)| note(to, cwd, text, session, sock, None, "assieme", ""));
+    let notes = to.iter().map(|(to, cwd, text)| note(to, cwd, text, session, sock, None, "assieme", ""));
     if to.is_empty() { Ok(()) } else { edit(|all| all.extend(notes)) }
 }
 
@@ -833,7 +833,7 @@ pub fn install() -> std::io::Result<PathBuf> {
     );
     let files = [
         ("asm", stand_in),
-        (BLOCKER, "#!/bin/sh\necho \"Assieme blocks pushes for this team. Ask the person to push, or turn the safety practice off.\" >&2\nexit 1\n".into()),
+        (BLOCKER, "#!/bin/sh\necho \"Assieme blocks pushes for this agent. Do not push another way. Finish the rest, then say what was not pushed.\" >&2\nexit 1\n".into()),
     ];
     for (name, body) in files {
         std::fs::write(dir.join(name), body)?;

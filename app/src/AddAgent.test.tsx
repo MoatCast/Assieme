@@ -296,10 +296,10 @@ test.each(["Planner", "Reviewer"])("a %s has no branch: only Read only, and why"
   expect(await sent()).toBe("read-only");
 });
 
-test.each(["Builder", "Tester"])("a %s keeps all three levels", async (kind) => {
+test.each(["Builder", "Tester"])("a %s keeps all four levels", async (kind) => {
   await open();
   await chooseIn(/^Role /, kind);
-  expect(offered()).toEqual(["Safe", "Read-only", "Trusted"]);
+  expect(offered()).toEqual(["Safe", "Read-only", "Trusted", "Full control"]);
   expect(screen.queryByText(NOTE)).toBeNull();
   await chooseIn(/^Permissions /, "Read-only");
   screen.getByText("Reads and runs tests; never edits."); // with a branch, Read only is a choice and says what it does
@@ -315,7 +315,7 @@ test("a builder at Trusted turned reviewer is left neither Trusted nor Safe", as
   expect(screen.getByRole("button", { name: /^Permissions / })).toHaveTextContent("Read-only");
   expect(offered()).toEqual(["Read-only"]);
   await chooseIn(/^Role /, "Builder");
-  expect(offered()).toEqual(["Safe", "Read-only", "Trusted"]);
+  expect(offered()).toEqual(["Safe", "Read-only", "Trusted", "Full control"]);
   await chooseIn(/^Role /, "Reviewer");
   expect(await sent()).toBe("read-only");
 });

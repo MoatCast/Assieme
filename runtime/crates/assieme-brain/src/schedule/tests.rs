@@ -166,6 +166,30 @@ fn a_run_starts_without_the_last_runs_findings() {
     assert!(crate::findings::all("nightly").is_empty());
 }
 
+/// An agent with Full control merges and pushes by itself, so its run is not told to leave the work on its branch.
+#[test]
+fn a_run_with_full_control_is_told_only_how_it_ends() {
+    let _env = lock(&testkit::ENV);
+    let (_tmp, _core, mut sched) = scheduler_on_a_silent_core("nightly-full", vec![]);
+    let told = Arc::new(Mutex::new(vec![]));
+    let tasks = told.clone();
+    sched.start = Box::new(move |_, task, _, _, _| {
+        tasks.lock().unwrap().push(task.to_string());
+        Ok(json!({}))
+    });
+    let mut s = load()[0].clone();
+    s["preset"] = json!("");
+    for level in ["safe", "full"] {
+        s["inline"] = json!({"role": "builder", "agent": "claude", "level": level, "daily_limit": null});
+        sched.run(&s, Timestamp::now());
+    }
+    let told = told.lock().unwrap();
+    assert!(told[0].contains(DONE_NOTE) && told[0].contains("never merge or push"), "{told:?}");
+    assert_eq!(told[1], format!("t\n\n{FULL_NOTE}"));
+    let logged = std::fs::read_to_string(crate::live::log_path()).unwrap();
+    assert!(logged.contains("its lead merges what passes the full tests"), "{logged}");
+}
+
 /// Every run follows its own words: a saved team's daily limits, or the one-agent team's, "No limit" included.
 #[test]
 fn a_run_gets_the_limits_its_schedule_shows() {

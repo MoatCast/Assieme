@@ -120,6 +120,12 @@
         },
         "check_finding": {
           "approval_mode": "approve"
+        },
+        "merge_work": {
+          "approval_mode": "approve"
+        },
+        "push_work": {
+          "approval_mode": "approve"
         }
       }
     }

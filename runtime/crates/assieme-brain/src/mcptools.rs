@@ -179,16 +179,17 @@ impl Tools {
 
     fn teammates(&self, address: &str) -> R {
         let (name, me, _) = self.me(address)?;
-        let roster = newteam::roster(&name, Some(&self.teams));
-        let out: Vec<Value> = self
-            .live(&name)
+        let mut roster = newteam::roster(&name, Some(&self.teams));
+        let line = |name: &str, mate: &Value, status: &Value| json!({"name": name, "job": mate["job"].as_str().unwrap_or(""), "reports_to": mate["parent"], "status": status});
+        let live = self.live(&name);
+        let mut out: Vec<Value> = live
             .iter()
             .filter(|r| label(r, ROLE) != me)
-            .map(|r| {
-                let mate = roster.get(label(r, ROLE)).cloned().unwrap_or_default();
-                json!({"name": label(r, ROLE), "job": mate["job"].as_str().unwrap_or(""), "reports_to": mate["parent"], "status": r["status"]["state"]})
-            })
+            .map(|r| line(label(r, ROLE), &roster.remove(label(r, ROLE)).unwrap_or_default(), &r["status"]["state"]))
             .collect();
+        // the first agent of a team is up before the others: it hears of them too
+        let away = json!("not running: still starting, or stopped");
+        out.extend(roster.iter().filter(|(n, _)| **n != me).map(|(n, mate)| line(n, mate, &away)));
         Ok(json!({"team": name, "you": me, "teammates": out}))
     }
 
@@ -289,8 +290,27 @@ impl Tools {
 
     fn record_decision(&self, address: &str, question: &str, answer: &str) -> R {
         let (name, me, _) = self.me(address)?;
-        brief::add(&name, &me, question, answer, &[], "agent", None)?;
-        Ok(json!({"ok": true, "detail": "Saved in the team brief."}))
+        let saved = brief::add(&name, &me, question, answer, &[], "agent", None)?;
+        if saved.is_some() && self.decides(&name, &me) {
+            // the log keeps no agent words: the app opens the team brief for them
+            live::record(live::Record {
+                action: "decision",
+                agent: &me,
+                team: Some(&name),
+                by: "agent",
+                extra: crate::fixes::obj(json!({"title": format!("{me} decided without asking you")})),
+                ..Default::default()
+            });
+        }
+        let detail =
+            if saved.is_some() { "Saved in the team brief." } else { "The team brief already has this answer." };
+        Ok(json!({"ok": true, "detail": detail}))
+    }
+
+    /// Whether the agent has Full control, so its decisions are not the person's.
+    fn decides(&self, team: &str, role: &str) -> bool {
+        let saved = newteam::team_folder(&self.teams, team).ok().and_then(|f| crate::preset::load(&f, false).ok());
+        saved.is_some_and(|t| t.roles.iter().any(|r| r.name == role && crate::permissions::full(r)))
     }
 
     fn finding_report(&self, address: &str, p: &Value) -> R {
@@ -835,13 +855,13 @@ impl Tools {
             filled.push(Value::Object(r));
         }
         newteam::validate(&filled)?;
-        let mut chosen = settings::load(None)["practices"].as_object().cloned().unwrap_or_default();
-        chosen.extend(practices.unwrap_or_default());
-        let known = preset::keys();
-        let unknown: Vec<&str> = chosen.keys().filter(|k| !known.contains(*k)).map(String::as_str).collect();
+        let (known, asked) = (preset::keys(), practices.unwrap_or_default());
+        let unknown: Vec<&str> = asked.keys().filter(|k| !known.contains(*k)).map(String::as_str).collect();
         if !unknown.is_empty() {
             return fail(format!("Unknown practice: {}.", unknown.join(", ")));
         }
+        let mut chosen = settings::load(None)["practices"].as_object().cloned().unwrap_or_default();
+        chosen.extend(asked);
         let id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
         let project = preset::absolute(Path::new(project)).to_string_lossy().into_owned();
         let draft =
@@ -1019,6 +1039,19 @@ pub(crate) mod tests {
         let saved = newteam::roster("crew", Some(&teams));
         assert!(saved.contains_key("a") && saved.contains_key("b"), "{saved:?}");
     }
+    #[test]
+    fn teammates_that_do_not_run_yet_are_listed_too() {
+        let _env = lock(&ENV);
+        for (state, status) in [("live", "blocked"), ("exited", "not running: still starting, or stopped")] {
+            let row = json!({"address": "t2", "state": state, "status": {"state": "blocked"},
+                "labels": {"assieme.team": "crew", "assieme.role": "b"}});
+            let (tools, _core, _tmp) = crew(row, "", &[]);
+            let got = tools.teammates("t3").unwrap();
+            let b = json!([{"name": "b", "job": "builds", "reports_to": null, "status": status}]);
+            assert_eq!(got["teammates"], b, "{state}");
+        }
+    }
+
     /// A team whose agent `b` asks a permission question on its screen.
     fn asking() -> (Tools, FakeCore, Temp) {
         asking_on(&dialog(&["   cargo test"]))
@@ -1500,6 +1533,25 @@ pub(crate) mod tests {
         assert!(!brief::text("crew", false).contains("update them"), "{}", brief::text("crew", false));
         let rows = live::recent_actions(None, 20);
         assert!(rows.iter().any(|r| r["reason"] == "Answered from your assistant."), "{rows:?}");
+    }
+
+    /// At Full control Activity has a row for it, without the agent's words; at the other levels it is a note.
+    #[test]
+    fn a_decision_without_the_person_is_in_activity() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = crew(row("idle"), &box_below(), &[]);
+        core.answer("terminal.get", json!({"address": "t2", "labels": {"assieme.team": "crew", "assieme.role": "b"}}));
+        let decided =
+            || live::recent_actions(None, 20).into_iter().filter(|r| r["action"] == "decision").collect::<Vec<_>>();
+        tools.record_decision("t2", "Which limit?", "Five").unwrap();
+        assert!(decided().is_empty(), "{:?}", decided());
+        let level = json!({"level": "full"});
+        newteam::rewrite_role(&tools.teams.join("crew"), "b", level.as_object().unwrap()).unwrap();
+        tools.record_decision("t2", "Which delay?", "Two seconds").unwrap();
+        let rows = decided();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!((&rows[0]["title"], &rows[0]["by"]), (&json!("b decided without asking you"), &json!("agent")));
+        assert!(!rows[0].to_string().contains("Two seconds"), "{rows:?}");
     }
 
     #[test]

@@ -24,7 +24,7 @@ const effortLabel = (e: string) => EFFORT[e] ?? e;
 
 const KINDS = [["builder", "Builder"], ["reviewer", "Reviewer"], ["tester", "Tester"], ["planner", "Planner"]] as const;
 type Kind = (typeof KINDS)[number][0];
-const LEVELS: { id: Level; title: string }[] = [{ id: "safe", title: "Safe" }, { id: "read-only", title: "Read-only" }, { id: "trusted", title: "Trusted" }];
+const LEVELS: { id: Level; title: string }[] = [{ id: "safe", title: "Safe" }, { id: "read-only", title: "Read-only" }, { id: "trusted", title: "Trusted" }, { id: "full", title: "Full control" }];
 
 /** The next free name for this kind: builder-4 when builder-1 to 3 are taken. */
 export function nextName(kind: string, taken: string[]) {
@@ -69,6 +69,7 @@ const LEVEL_LINE: Record<Level, string> = {
   safe: "Edits its copy and runs tests; common install and network commands are blocked.",
   "read-only": "Reads and runs tests; never edits.",
   trusted: "Edits its copy; installs packages and goes online without asking. Never pushes.",
+  full: "Edits its copy; also pushes, releases and closes programs without asking.",
 };
 
 /** One or more agents for a running team, Paper "Add agent": a side panel with one row per choice. */

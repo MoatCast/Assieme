@@ -4801,3 +4801,159 @@ fn a_merge_that_ended_leaves_no_step_and_a_second_one_waits_its_turn() {
     );
     assert!(merged.is_ok(), "{merged:?}");
 }
+
+/// The world's team as it is saved: `planner` at `level`, which only reads, and `dev` under it.
+fn led(w: &World, level: &str) {
+    let dir = w.review.teams.join(&w.team);
+    let toml = format!(
+        "name = {:?}\nproject = {:?}\n\
+         [[role]]\nname = \"planner\"\nagent = \"claude\"\nbrief = \"p.md\"\ncheckout = \"read-only\"\nlevel = {level:?}\n\
+         [[role]]\nname = \"dev\"\nagent = \"claude\"\nbrief = \"d.md\"\nparent = \"planner\"\n",
+        w.team,
+        w.project.display()
+    );
+    std::fs::write(dir.join("team.toml"), toml).unwrap();
+    ["p.md", "d.md"].iter().for_each(|f| std::fs::write(dir.join(f), "Work.").unwrap());
+}
+
+/// The last row of the world's Activity log.
+fn last_row(w: &World) -> Value {
+    live::recent_actions(w.review.log.as_deref(), 0).pop().unwrap_or_default()
+}
+
+/// The agent goes on in its copy after its lead merged its work, and Undo takes the merge out again.
+#[test]
+fn a_lead_with_full_control_merges_tested_work_and_the_agent_goes_on() {
+    let w = world("t1", true);
+    led(&w, "full");
+    w.review.set_test_command("t1", "true").unwrap();
+    commit(&w.dev, "a.txt", "a\n");
+    let (old, tip) = (w.main(), w.tip());
+    let out = w.review.agent_merged("t1", "planner", "dev", &tip[..10]).unwrap();
+    assert_eq!((&out["base"], &out["tests"]), (&json!("main"), &json!("Tests pass")));
+    assert!(w.project.join("a.txt").is_file() && w.dev.is_dir() && w.branch_exists());
+    let row = last_row(&w);
+    assert_eq!((&row["by"], &row["agent"], &row["undo"]), (&json!("agent"), &json!("dev"), &json!(true)));
+    assert_eq!((&row["title"], &row["reason"]), (&json!("planner merged dev's work into main"), &json!("Tests pass.")));
+    let again = w.review.agent_merged("t1", "planner", "dev", &tip).unwrap_err().message;
+    assert_eq!(again, "dev has no new work to merge.");
+    commit(&w.dev, "b.txt", "b\n");
+    w.core.answer("terminal.send", json!({}));
+    let labels = json!({"assieme.team": "t1", "assieme.role": "planner"});
+    w.core.answer("terminal.list", json!({"terminals": [{"address": "t9", "labels": labels, "state": "live"}]}));
+    w.review.undone(row["id"].as_str().unwrap()).unwrap();
+    assert_eq!((w.main(), w.dev.join("b.txt").is_file(), w.branch_exists()), (old, true, true));
+    let sent: Vec<String> = w.core.calls("terminal.send").iter().map(|p| text_of(&p["text"])).collect();
+    let told = format!("The person undid the merge of `dev`'s work up to commit {} into `main`.", &tip[..10]);
+    assert!(sent.iter().any(|t| t.contains(&told)), "its lead would merge it again with the next commit: {sent:?}");
+}
+
+#[test]
+fn a_failed_test_stops_an_agents_merge_also_when_only_the_two_together_fail() {
+    let w = world("t1", true);
+    led(&w, "full");
+    // each change alone passes
+    commit(&w.dev, "check.sh", "[ ! -e a.txt ] || [ ! -e b.txt ]\n");
+    commit(&w.dev, "a.txt", "a\n");
+    commit(&w.project, "b.txt", "b\n");
+    w.review.set_test_command("t1", "sh check.sh").unwrap();
+    let old = w.main();
+    let e = w.review.agent_merged("t1", "planner", "dev", &w.tip()).unwrap_err().message;
+    assert!(e.starts_with("Not merged: Tests fail") && e.contains("with `main`"), "{e}");
+    assert_eq!(w.main(), old);
+}
+
+#[test]
+fn only_the_top_agent_at_full_control_merges_and_only_its_teams_work() {
+    let w = world("t1", true);
+    commit(&w.dev, "a.txt", "a\n");
+    let (old, tip) = (w.main(), w.tip());
+    let refused = |by: &str, role: &str| w.review.agent_merged("t1", by, role, &tip).unwrap_err().message;
+    led(&w, "trusted");
+    assert!(refused("planner", "dev").contains("Full control"));
+    led(&w, "full");
+    assert!(refused("dev", "dev").contains("Full control"));
+    assert!(refused("planner", "planner").contains("no work"), "it only reads");
+    assert!(refused("planner", "other").contains("no work"));
+    let e = w.review.agent_merged("t1", "planner", "dev", &old).unwrap_err().message;
+    assert!(e.contains("not the latest commit"), "{e}");
+    std::fs::write(w.dev.join("a.txt"), "changed\n").unwrap();
+    assert!(refused("planner", "dev").contains("uncommitted changes"));
+    assert_eq!(w.main(), old);
+}
+
+#[test]
+fn a_project_without_tests_merges_and_the_row_says_so() {
+    let w = world("t1", true);
+    led(&w, "full");
+    commit(&w.dev, "a.txt", "a\n");
+    let out = w.review.agent_merged("t1", "planner", "dev", &w.tip()).unwrap();
+    assert_eq!(out["tests"], "No tests ran: this project has no test command");
+    assert_eq!(last_row(&w)["reason"], "No tests ran: this project has no test command.");
+}
+
+/// The agent resolves it in its own copy, where it may not run `git merge`; its lead then merges the new commit.
+#[test]
+fn a_conflict_goes_to_the_agent_and_the_lead_is_told() {
+    let w = world("t1", true);
+    led(&w, "full");
+    w.core.answer("terminal.send", json!({}));
+    commit(&w.dev, "a.txt", "dev\n");
+    commit(&w.project, "a.txt", "main\n");
+    let e = w.review.agent_merged("t1", "planner", "dev", &w.tip()).unwrap_err().message;
+    assert!(e.contains("conflicts with main in a.txt") && e.contains("asked `dev`"), "{e}");
+    let sent = w.core.calls("terminal.send");
+    assert!(sent.iter().any(|p| p["text"].as_str().is_some_and(|t| t.contains("Edit them so that both changes work"))));
+    assert!(git(w.dev.to_str().unwrap(), &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).ok());
+}
+
+/// A coding agent stops waiting for a tool that takes long, so the tool answers and the result comes as a message.
+#[test]
+fn an_agent_gets_the_result_of_long_tests_as_a_message() {
+    let w = world("t1", true);
+    led(&w, "full");
+    w.core.answer("terminal.send", json!({}));
+    w.review.set_test_command("t1", "sleep 1").unwrap();
+    commit(&w.dev, "a.txt", "a\n");
+    let (tip, World { review, core, project, _tmp, .. }) = (w.tip(), w);
+    let review = Arc::new(review);
+    let ask = || review.merge_work(["t1", "planner", "p1"], "dev", &tip, Duration::from_millis(50)).unwrap();
+    assert_eq!(ask()["merged"], false);
+    assert_eq!(ask()["merged"], false, "a second call starts no second run");
+    let told =
+        || core.calls("terminal.send").iter().any(|p| p["text"].as_str().is_some_and(|t| t.contains("Merged `dev`")));
+    for _ in 0..200 {
+        if told() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(told() && project.join("a.txt").is_file());
+}
+
+#[test]
+fn the_top_agent_pushes_the_branch_its_team_works_into_and_never_a_file_git_ignores() {
+    let w = world("t1", true);
+    led(&w, "full");
+    let origin = w._tmp.0.join("origin.git");
+    let at_origin = || sh(&origin, &["rev-parse", "main"]);
+    let push = |by: &str| w.review.agent_push("t1", by).map_err(|e| e.message);
+    assert!(push("planner").unwrap_err().contains("no remote called origin"));
+    sh(&w.project, &["init", "-q", "--bare", "-b", "main", origin.to_str().unwrap()]);
+    sh(&w.project, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    sh(&w.project, &["push", "-q", "origin", "main"]);
+    assert_eq!(push("planner").unwrap()["pushed"], false, "origin has it all");
+    commit(&w.project, "a.txt", "a\n");
+    assert!(push("dev").unwrap_err().contains("Full control"));
+    assert_eq!((&push("planner").unwrap()["pushed"], at_origin()), (&json!(true), w.main()));
+    let row = last_row(&w);
+    assert_eq!((&row["title"], &row["reason"]), (&json!("planner pushed main to origin"), &json!("1 commit.")));
+    assert_eq!((&row["by"], &row["agent"]), (&json!("agent"), &json!("planner")));
+
+    std::fs::write(w.project.join(".gitignore"), "*.key\n").unwrap();
+    std::fs::write(w.project.join("my.key"), "k\n").unwrap();
+    sh(&w.project, &["add", "-f", ".gitignore", "my.key"]);
+    sh(&w.project, &["commit", "-q", "-m", "key"]);
+    let e = push("planner").unwrap_err();
+    assert!(e.contains("`my.key`") && at_origin() != w.main(), "{e}");
+}

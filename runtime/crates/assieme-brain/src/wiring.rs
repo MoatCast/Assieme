@@ -241,6 +241,8 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
         typed(move |p: BTreeMap<String, String>| removes.remove(p.get("id").map_or("", String::as_str), &starts)),
     ));
     let counts = brain.clone();
+    let who = tools.clone();
+    table.extend(review::agent_handlers(reviews.clone(), move |a| who.me(a).map(|(team, role, _)| (team, role))));
     table.extend(review::Review::handlers(reviews).into_iter().map(|(name, h)| {
         if name != "review.waiting" {
             return (name, h);

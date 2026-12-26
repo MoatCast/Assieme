@@ -18,7 +18,7 @@ const shortPath = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
 const FIELD = /^(name|project|preset|task|every|run): ([\s\S]*)$/;
 
 /** The inline team's choices (Paper "New schedule": One agent, Uses, Permissions, Daily limit). */
-const LEVELS: { value: Level; label: string }[] = [{ value: "safe", label: "Safe" }, { value: "read-only", label: "Read only" }, { value: "trusted", label: "Trusted" }];
+const LEVELS: { value: Level; label: string }[] = [{ value: "safe", label: "Safe" }, { value: "read-only", label: "Read only" }, { value: "trusted", label: "Trusted" }, { value: "full", label: "Full control" }];
 const LIMITS: [string, string][] = [["", "No limit"], ["500000", "500k tokens"], ["1000000", "1M tokens"], ["2000000", "2M tokens"], ["5000000", "5M tokens"], ["10000000", "10M tokens"]];
 /** The daily limits to choose from, with a saved one that is not on the list. "" is no limit. */
 export const limitOptions = (limit: string) =>

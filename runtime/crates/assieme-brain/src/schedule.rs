@@ -18,6 +18,23 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 const DONE_NOTE: &str = "This is a scheduled run that nobody watches live. Work on your own branch and commit there; \
 never merge or push. When the whole job is finished, call report with state \"done\": that ends the run and stops \
 every agent of the team. The person reviews the branches later.";
+/// For a team whose top agent merges and pushes by itself.
+const FULL_NOTE: &str = "This is a scheduled run that nobody watches live. When the whole job is finished, call report \
+with state \"done\": that ends the run and stops every agent of the team.";
+const FULL_ENDS_NOW: &str = "Reported. This scheduled run ends now: its agents stop.";
+
+/// Whether the top agent of these roles merges and pushes by itself.
+fn on_its_own(roles: &[Value]) -> bool {
+    roles.iter().any(|r| r["level"] == crate::permissions::FULL && !crate::util::is_set(&r["parent"]))
+}
+
+/// [`on_its_own`] for the team of a run, as it is saved.
+fn runs_itself(teams: &Path, team: &str) -> bool {
+    crate::newteam::team_folder(teams, team)
+        .ok()
+        .and_then(|f| crate::preset::load(&f, false).ok())
+        .is_some_and(|tm| tm.roles.iter().any(crate::preset::decides))
+}
 
 /// The brain serves each call on its own thread, and the tick runs on another.
 static LOCK: Mutex<()> = Mutex::new(());
@@ -252,7 +269,7 @@ fn check_inline(i: &Value) -> Result<(), ScheduleError> {
         && role.len() <= 40
         && role.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     let agent = crate::launch::CLIS.iter().any(|(k, _)| *k == text(i, "agent"));
-    let level = ["safe", "read-only", "trusted"].contains(&text(i, "level"));
+    let level = crate::permissions::levels().iter().any(|l| l == text(i, "level"));
     let model = i["model"].is_null() || i["model"].is_string();
     let limit = i["daily_limit"].is_null() || i["daily_limit"].as_f64().is_some_and(|n| n > 0.0);
     if named && agent && level && model && limit {
@@ -508,7 +525,8 @@ impl Scheduler {
             .roles(preset, team, &s["inline"])
             .map_err(|e| e.0.split_once(": ").map_or(e.0.clone(), |(_, m)| m.into()))
             .and_then(|(roles, practices)| {
-                let task = format!("{}\n\n{DONE_NOTE}", text(s, "task").trim());
+                let note = if on_its_own(&roles) { FULL_NOTE } else { DONE_NOTE };
+                let task = format!("{}\n\n{note}", text(s, "task").trim());
                 (self.start)(text(s, "project"), &task, &roles, &practices, Some(team))
                     .map_err(|e| e.message)
                     .map(|_| roles)
@@ -535,10 +553,12 @@ impl Scheduler {
             }
             update(id, described(&self.teams, preset));
         }
-        let reason = format!(
-            "{}. Its agents stop when they say they are done; their work waits in Review.",
-            when_words(&s["every"])
-        );
+        let work = if on_its_own(&roles) {
+            "its lead merges what passes the full tests"
+        } else {
+            "their work waits in Review"
+        };
+        let reason = format!("{}. Its agents stop when they say they are done; {work}.", when_words(&s["every"]));
         self.log(s, "schedule_start", &format!("Started {}", text(s, "name")), &reason, true, false);
     }
 
@@ -551,9 +571,12 @@ impl Scheduler {
         );
         if result == "finished" {
             let agents = if n == 1 { "its agent was".to_string() } else { format!("its {n} agents were") };
-            let reason = format!(
-                "Its top agent said the work is done, so {agents} stopped. Its work waits in Review; nothing was merged."
-            );
+            let work = if runs_itself(&self.teams, team) {
+                "What it merged is in Activity; work it did not merge waits in Review."
+            } else {
+                "Its work waits in Review; nothing was merged."
+            };
+            let reason = format!("Its top agent said the work is done, so {agents} stopped. {work}");
             self.log(s, "schedule_done", &format!("{name} finished"), &reason, true, self.notify_finished());
         } else {
             self.log(
@@ -581,7 +604,7 @@ impl Scheduler {
         mine.into_iter().for_each(|s| put(s, json!({"done": true})));
         hit.then(|| {
             save_all(&items);
-            ENDS_NOW.to_string()
+            if runs_itself(&self.teams, team) { FULL_ENDS_NOW } else { ENDS_NOW }.to_string()
         })
     }
 

@@ -74,8 +74,8 @@ pub fn check_model_effort(agent: &str, model: Option<&str>, effort: Option<&str>
 pub mod d2 {
     pub use crate::container::{problem as container_problem, run_argv as container_run_argv};
     pub use crate::permissions::{
-        antigravity, check_owns, check_rule, check_rules, claude, claude_read_only, codex_args, cursor, grok,
-        grok_read_only, levels, opencode, read_only, table, write_codex_rules, write_gemini_policy,
+        FULL, antigravity, blocks_push, check_owns, check_rule, check_rules, claude, claude_read_only, codex_args,
+        cursor, full, grok, grok_read_only, levels, opencode, read_only, table, write_codex_rules, write_gemini_policy,
     };
     pub use crate::tools::{extension_servers, off as tools_off, skill_paths};
 }
@@ -205,6 +205,9 @@ fn claude(role: &Role, cwd: Option<&str>, exe: Option<&str>) -> Vec<String> {
         .map(|(e, s)| (e.to_string(), json!([{"hooks": [{"type": "command", "command": hook_command(s, exe)}]}])))
         .collect();
     let mut settings = json!({"hooks": hooks, "permissions": perms});
+    if d2::blocks_push(role) {
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = json!(hook_command("gate claude no-push", exe));
+    }
     // a container has no brain to tell, and none of the programs the person's own line may run
     if !role.container
         && let Some(line) = status_line(cwd, exe)
@@ -875,6 +878,9 @@ pub const BLOCK_PUSH: [(&str, &str); 3] = [
     ("GIT_CONFIG_VALUE_0", ""),
 ];
 
+/// Cargo's own default is every core, for each agent.
+pub const RUST_JOBS: (&str, &str) = ("CARGO_BUILD_JOBS", "4");
+
 const UNKNOWN_GROK: &str = "Assieme does not recognise the installed version of Grok Build, so it cannot guarantee this \
      agent's permissions and did not start it. Assieme works with Grok Build 2 and with the older Cursor CLI.";
 
@@ -882,10 +888,9 @@ const UNKNOWN_GROK: &str = "Assieme does not recognise the installed version of 
 /// `cwd`: the agent's folder, for its permissions' paths and for the kinds that read their settings from files.
 /// A container role runs inside `docker run`; `terminal` names the container, `bridge` is the port its team tools
 /// reach the brain on. `trusted`: the person said yes to this project, for the kinds in ASKS_TRUST.
-/// A role with a permission level is always kept from pushing.
+/// Every role without Full control is kept from pushing, and each builds Rust with [`RUST_JOBS`].
 pub fn argv(
     role: &Role,
-    block_push: bool,
     cwd: Option<&str>,
     terminal: Option<&str>,
     bridge: Option<&str>,
@@ -903,11 +908,9 @@ pub fn argv(
             &here
         }
     };
-    let push: BTreeMap<String, String> = if block_push || role.level.is_some() {
-        BLOCK_PUSH.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
-    } else {
-        BTreeMap::new()
-    };
+    let block = BLOCK_PUSH.into_iter().filter(|_| !d2::full(role));
+    let base: BTreeMap<String, String> =
+        block.into_iter().chain([RUST_JOBS]).map(|(k, v)| (k.to_string(), v.to_string())).collect();
     let build = |exe: Option<&str>| -> Result<Built, BrainError> {
         Ok(match role.agent.as_str() {
             "claude" => (claude(role, Some(cwd), exe), BTreeMap::new()),
@@ -929,14 +932,14 @@ pub fn argv(
     };
     if role.container {
         let (a, extra) = build(Some("asm"))?;
-        let env: BTreeMap<String, String> = push.into_iter().chain(extra).collect();
+        let env: BTreeMap<String, String> = base.into_iter().chain(extra).collect();
         return Ok(d2::container_run_argv(role, &a, &env, cwd, terminal.unwrap_or(&role.name), bridge));
     }
     let (mut a, extra) = build(None)?;
     if let Some(found) = crate::setup::agent_path(&a[0]) {
         a[0] = found.to_string_lossy().into_owned();
     }
-    let mut env: BTreeMap<String, String> = push.into_iter().chain(extra).collect();
+    let mut env: BTreeMap<String, String> = base.into_iter().chain(extra).collect();
     if Path::new(&a[0]).is_absolute() {
         // An npm-installed agent is a `#!/usr/bin/env node` script whose node sits beside it, and the core may be
         // older than this brain, with a shorter PATH. Quiet send's folder stays first, as the core sets it.
@@ -972,6 +975,19 @@ mod tests {
     use super::*;
     use crate::worktree::run;
 
+    #[test]
+    fn every_agent_starts_with_a_limit_on_rust_build_jobs_and_only_full_control_can_push() {
+        let _env = crate::util::lock(&crate::testkit::ENV);
+        for (level, blocked) in [(None, true), (Some("trusted"), true), (Some(d2::FULL), false)] {
+            for container in [false, true] {
+                let role = Role { level: level.map(String::from), container, ..Role::new("builder", "claude") };
+                let got = argv(&role, Some("/w"), None, None, true).unwrap().join(" ");
+                assert!(got.contains("CARGO_BUILD_JOBS=4"), "{got}");
+                assert_eq!(got.contains("GIT_CONFIG_KEY_0=url.assieme-push-blocked"), blocked, "{level:?}: {got}");
+            }
+        }
+    }
+
     /// Row 55: a Codex plugin turned off for an agent (its computer use, say) is off for that run only. Codex splits
     /// `-c` keys on dots, so the plugin id goes in bare, as `codex mcp list` showed works.
     #[test]
@@ -1004,7 +1020,7 @@ mod tests {
 
     #[test]
     fn team_agents_start_in_auto_mode_and_only_asking_ones_send_permissions_to_the_person() {
-        for level in [None, Some("safe"), Some("trusted"), Some("read-only")] {
+        for level in [None, Some("safe"), Some("trusted"), Some("read-only"), Some(d2::FULL)] {
             let role = Role { level: level.map(String::from), ..Role::new("b", "claude") };
             let a = claude(&role, None, Some("asm")).join(" ");
             assert!(a.contains("--permission-mode auto") && !a.contains("--permission-mode default"), "{level:?}: {a}");
@@ -1079,6 +1095,12 @@ mod tests {
         let settings: Value = serde_json::from_str(&a[at + 1]).unwrap();
         let pre = &settings["hooks"]["PreToolUse"];
         assert_eq!(pre, &json!([{"hooks": [{"type": "command", "command": "asm hook gate claude"}]}]), "no matcher");
+        for (level, command) in [("safe", "asm hook gate claude no-push"), ("full", "asm hook gate claude")] {
+            let a = claude(&Role { level: Some(level.into()), ..Role::new("b", "claude") }, None, Some("asm"));
+            let settings: Value =
+                serde_json::from_str(&a[a.iter().position(|x| x == "--settings").unwrap() + 1]).unwrap();
+            assert_eq!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"], command, "{level}");
+        }
         // no entry of Assieme's sets an option that blocks the call when the hook fails
         for (_, list) in settings["hooks"].as_object().unwrap() {
             for h in list[0]["hooks"].as_array().unwrap() {
@@ -1268,7 +1290,7 @@ mod tests {
     const OLD_CURSOR: &str = "2026.11.11-b912975";
 
     fn start(role: &Role, cwd: &str) -> Result<Vec<String>, BrainError> {
-        argv(role, false, Some(cwd), Some("t1"), None, true)
+        argv(role, Some(cwd), Some("t1"), None, true)
     }
 
     fn after<'a>(a: &'a [String], flag: &str) -> Vec<&'a str> {

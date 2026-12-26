@@ -91,12 +91,21 @@ pub fn add(
     let ms = now.unwrap_or_else(Timestamp::now).as_millisecond();
     change(team, |b| {
         let mut decisions: Vec<Value> = b["decisions"].as_array().cloned().unwrap_or_default();
-        // shortcut: an agent's record soon after ours for the same agent is taken as the same answer; compare the
-        // words instead if agents start losing real second decisions.
+        // an agent that saves the answer it was just given: it is here already. In other words it is saved twice, which
+        // costs a line; a decision of its own must never be lost.
+        let words = |t: &str| {
+            t.to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        let said = words(&a);
         if by == "agent"
-            && decisions
-                .iter()
-                .any(|d| d["role"] == role && d["by"] == "you" && ms - d["ms"].as_i64().unwrap_or(0) < SAME_ANSWER_MS)
+            && decisions.iter().any(|d| {
+                let soon = ms - d["ms"].as_i64().unwrap_or(0) < SAME_ANSWER_MS;
+                d["role"] == role && d["by"] == "you" && soon && words(util::text(d, "a")) == said
+            })
         {
             return false;
         }
@@ -184,7 +193,7 @@ mod tests {
         let all = crate::preset::rule_total(&Map::new());
         assert!(all > crate::preset::rules_on(&Map::new()).len(), "the basics count too, as in New team");
         assert_eq!(rule_count(&dir), Some(all));
-        std::fs::write(dir.join("team.toml"), format!("{team}\n[practices]\nbrief-file = false\n")).unwrap();
+        std::fs::write(dir.join("team.toml"), format!("{team}\n[practices]\nreport-line = false\n")).unwrap();
         assert_eq!(rule_count(&dir), Some(all - 1));
         assert_eq!(rule_count(&dir.join("missing")), None);
         let _ = std::fs::remove_dir_all(&dir);
@@ -203,6 +212,22 @@ mod tests {
         assert_eq!(text("shop", false), head);
         let noted = "Decisions agents wrote down:\n- Restart idler? -> No, it was stopped on purpose";
         assert_eq!(text("shop", true), format!("{head}\n{noted}"));
+    }
+
+    /// Its own decision is kept soon after an answer from the person; only that answer, saved again, is not.
+    #[test]
+    fn an_agents_own_decision_is_kept_after_the_persons_answer() {
+        let _env = util::lock(&crate::testkit::ENV);
+        let tmp = crate::testkit::Temp::new();
+        tmp.set_env();
+        add("shop", "builder", "Which port?", "8080", &[], "you", None).unwrap();
+        assert!(add("shop", "builder", "Port to use", "8080.", &[], "agent", None).unwrap().is_none());
+        assert!(
+            add("shop", "builder", "Which date library?", "jiff, as the core has it", &[], "agent", None)
+                .unwrap()
+                .is_some()
+        );
+        assert!(text("shop", true).contains("- Which date library? -> jiff, as the core has it"));
     }
 
     /// A decision keeps the answers its question offered; the person picks another of them, and only one of them.
