@@ -101,3 +101,12 @@ test("the service screens keep their backstage", () => {
   const { container } = render(<SetupStage step="service" tools={{}} />);
   expect(container.querySelector(".setup-backdrop")?.getAttribute("src")).toContain("backstage-lit");
 });
+
+test("all scenery is asked for with the first stage, so no part of it is missing when it is first drawn", async () => {
+  vi.resetModules(); // the pictures are kept between stages
+  const asked: string[] = [];
+  vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation((src) => { asked.push(src); });
+  const { Show } = await import("./eveningShow");
+  new Show(document.createElement("canvas"), { at: "task" }, false);
+  for (const part of ["pull-0", "pull-7", "cat-7", "beam", "note", "pool-full"]) expect(asked.join(" "), part).toContain(`evening/${part}.png`);
+});

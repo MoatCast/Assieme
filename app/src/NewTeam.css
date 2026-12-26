@@ -27,6 +27,9 @@
 .setup-foot-note .warn { color: var(--color-needs-you-text); }
 .setup-foot-note .ui-text-action { display: inline; min-height: 0; padding: 0; font-size: inherit; line-height: inherit; }
 .setup-foot-keys { display: flex; flex-shrink: 0; gap: var(--spacing-3); }
+/* Start keeps its width while it says "Starting…", so the key beside it stays put. */
+.keeps-width { display: inline-grid; justify-items: center; }
+.keeps-width::after { content: attr(data-widest); height: 0; visibility: hidden; }
 .inline-action { display: inline; padding: 0; border: 0; background: none; cursor: pointer; color: var(--color-text); font: inherit;
   text-decoration: underline 1px; text-underline-position: from-font; }
 .inline-action.soft, .ui-text-action.soft { color: var(--color-text-soft); }
@@ -93,6 +96,11 @@
 /* 5 Team and start: the agents on the left, the rules line on the right. */
 .team-body { display: flex; gap: var(--spacing-10); flex: 1; padding: var(--spacing-10) var(--spacing-10) var(--spacing-6); }
 .team-main { display: flex; flex-direction: column; gap: var(--spacing-5); flex: 1; min-width: 0; }
+/* The stage grows with the window (SetupStage.css, --px), and the band has its rightmost 154 art px: the card stops there. */
+@media (min-width: 1024px) {
+  .setup-page:has(.evening-stage) .team-body { justify-content: space-between; }
+  .setup-page:has(.evening-stage) .team-main { max-width: max(560px, 100vw - 154 * max(100vw / 480, 100vh / 300) - var(--spacing-10)); }
+}
 .team-main.changed { gap: var(--spacing-3); }
 /* "What Assieme does for this team" (5): a card beside the team, top aligned with it. */
 .team-side { display: flex; flex-direction: column; gap: var(--spacing-3); align-self: flex-start; flex-shrink: 0; width: 340px; box-sizing: border-box;

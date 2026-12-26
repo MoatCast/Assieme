@@ -160,6 +160,8 @@
 /* A page's words rise in and its footer slides up over the stage. */
 .evening .setup-page:not(.welcome) > :not(.evening-stage, .setup-stage-slot, .setup-bar, .setup-foot) { animation: setup-rise 240ms ease-out; }
 .evening .setup-page > .setup-foot { animation: setup-foot 300ms ease-out; }
+/* The stage rises first: the moon and the cloud are gone before the words come. */
+.evening .setup-page:not(.welcome):has(.evening-stage.travels.up) > :not(.evening-stage, .setup-stage-slot, .setup-bar, .setup-foot) { animation: setup-rise 240ms ease-out 300ms backwards; }
 @keyframes setup-rise { from { opacity: 0; transform: translateY(6px); } }
 @keyframes setup-foot { from { transform: translateY(100%); } }
 
@@ -167,5 +169,7 @@
 .setup-ghost { display: block; position: fixed; inset: 0; z-index: 15; }
 .setup-ghost, .setup-ghost * { animation: none !important; }
 .setup-ghost .setup-page { background: var(--color-ground); }
+.setup-ghost.turns { pointer-events: none; }
+.setup-ghost.turns .setup-page { background: none; }
 .setup-flyer { position: fixed; z-index: 16; object-fit: contain; image-rendering: pixelated; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .evening { transition: none !important; } .evening .setup-page > * { animation: none !important; } }

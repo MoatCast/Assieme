@@ -27,6 +27,8 @@ function picture(key: string): HTMLImageElement | null {
 const STEPS = ["mac", "task", "team"];  // the night scenery comes in the colours of each step
 const SET = ["inks", "rope", "sky-day", "hills-day", "floor-day", "cloud-day", "moon", "pool-arrive",
   ...STEPS.flatMap((step) => [`hills-${step}`, `floor-${step}`, `cloud-${step}`])];
+/** The set first, then the rest of the scenery: a picture asked for only as it is drawn leaves a gap, and the stagehand flickers. */
+const SCENERY = new Set([...SET, ...Object.keys(FILES).flatMap((f) => /evening\/(.+)\.png$/.exec(f)?.[1] ?? [])]);
 /** Whether the painted set is loaded. Welcome asks early, so the sunset starts at once. */
 export const setReady = () => SET.filter((k) => !picture(`set/${k}`)).length === 0;
 
@@ -87,6 +89,7 @@ export class Show {
   private scratch = Object.assign(document.createElement("canvas"), { width: 128, height: 128 });
 
   constructor(private canvas: HTMLCanvasElement, private scene: EveningScene, public still: boolean) {
+    SCENERY.forEach((k) => picture(`set/${k}`));
     this.cat = catSpot(scene);
     this.wasUp = lifted(scene);
     if (before && performance.now() - before.time < SHORT) {
@@ -185,6 +188,8 @@ export class Show {
     this.sounds();
     this.paint();
   }
+  /** The stagehand pulls the sky up on his rope, for a page that stands higher than the one before. */
+  private get raises() { return !this.still && lifted(this.scene) && this.from !== "" && !this.wasUp; }
   private get introduces() { return this.from === "task" || this.from === "bring" || this.from === "becomes"; }
   private cue(i: number, n: number) { return this.introduces ? CUE_FIRST + i * cueStep(n) : NEVER; }
 
@@ -321,7 +326,7 @@ export class Show {
     }
     this.tone = this.findTone();
     const pen = this.pen, T = still ? 1e6 : t, sunset = from === "welcome" && s.at === "ready" && !still, isUp = lifted(s);
-    this.sky(T, isUp ? (this.wasUp || !from ? 1 : ease(T / 900)) : this.wasUp ? 1 - ease(T / 900) : 0);
+    this.sky(T, isUp ? (this.wasUp || !from ? 1 : ease(T / 700)) : this.wasUp ? 1 - ease(T / 900) : 0);
     const on = sunset ? (T < SUNSET - 500 ? 0 : T < SUNSET - 420 ? 0.6 : T < SUNSET - 300 ? 0.15 : 1) : from ? clamp(T / 450) : 1;
     const pool = poolOf(s);
     if (this.pool && on < 1) this.lay(`pool-${this.pool}`, 0, 0, 1 - on);
@@ -425,7 +430,8 @@ export class Show {
       const since = t - (this.joined.get(p.role)?.at ?? NEVER), art_ = art(p.instrument);
       if (!still && since < 400 && Math.floor(since / 100) % 2 === 0) return;
       const moves = !still && (now || mine || playing || since < 1600);
-      add(z, moves ? `band/${art_}/playing-${(Math.floor(clock / 170) + i * 2) % 6}` : `band/${art_}`, x, y, light, flip);
+      const room = flip && this.raises ? clamp((T - 700) / 400) : 1;  // the stagehand stands there until the sky is up
+      add(z, moves ? `band/${art_}/playing-${(Math.floor(clock / 170) + i * 2) % 6}` : `band/${art_}`, x, y, light, flip, room);
     });
     this.tell(tag);
   }
@@ -436,13 +442,13 @@ export class Show {
 
   private stagehand(T: number, cast: [number, () => void][], add: (z: number, key: string, x: number, y: number, light?: number, flip?: boolean, alpha?: number) => void,
     waits: (who: string, idle: string, every: number, off: number) => string, sunset: boolean) {
-    const s = this.scene, { still, clock, from } = this;
+    const s = this.scene, { still, clock } = this;
     if (s.at === "kept") return add(268, "stagehand/pull-sheet-0", 462, 268, 1, true);
     if (s.at === "bring") {  // brings the chairs from the wing
       const x = still ? 452 : lerp(484, 452, T / 1200), f = framesOf("stagehand/carry-chairs");
       return add(268, x > 452 ? f[1 + Math.floor(T / 150) % (f.length - 1)] : f[0], x, 268, 1, true);
     }
-    const hauls = sunset ? T < 2800 : !still && lifted(s) && from !== "" && !this.wasUp && T < 1100;
+    const hauls = sunset ? T < 2800 : this.raises && T < 1100;
     if (hauls) {  // the sky goes up or down on his rope
       const a = sunset ? 1 : 1 - clamp((T - 700) / 400);
       cast.push([268, () => { this.pen!.globalAlpha = steps(a); this.rope(ROPE_X, 198, Math.floor(clock / 60) % 5); this.pen!.globalAlpha = 1; this.lay(`pull-${Math.floor(clock / 125) % 8}`, 413, 196, a); }]);

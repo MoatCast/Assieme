@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { fadeIn, fadeOut } from "./setupFade";
+import { fadeIn, fadeOut, turnPage } from "./setupFade";
 
 let still = false;
 beforeEach(() => {
@@ -45,5 +45,18 @@ test("New team comes in brown, then the evening falls; with Reduce Motion both c
   fadeIn(root);
   fadeOut("cancel");
   expect(root.classList.contains("evening")).toBe(true);
+  expect(ghost()).toBeNull();
+});
+
+test("turning a page leaves only the old words, fading over the new page's stage; with Reduce Motion it is instant", () => {
+  const root = document.querySelector<HTMLElement>(".evening")!;
+  turnPage(root);
+  expect(ghost()!.classList.contains("turns")).toBe(true);
+  expect(ghost()!.querySelector("textarea")).not.toBeNull();
+  expect(ghost()!.querySelector(".evening-stage")).toBeNull();
+  vi.advanceTimersByTime(200);
+  expect(ghost()).toBeNull();
+  still = true;
+  turnPage(root);
   expect(ghost()).toBeNull();
 });

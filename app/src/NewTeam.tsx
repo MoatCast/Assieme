@@ -26,7 +26,7 @@ import Offline from "./Offline";
 import PermissionsEditor, { defaultLevel, leads, levelAt, teamLevel } from "./PermissionsEditor";
 import ProjectStep, { base } from "./ProjectStep";
 import { folderSaveOn, remoteCheck, remoteMachines, startTeamOn } from "./remote";
-import { fadeIn, fadeOut } from "./setupFade";
+import { fadeIn, fadeOut, turnPage } from "./setupFade";
 import SetupStage, { type SeatOnStage, type SetupScene } from "./SetupStage";
 import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
@@ -89,7 +89,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const haveNow = useRef(have); // fit() reads the agents of now, not of the render that made it (the load effect runs once)
   haveNow.current = have;
   const setup = useSetupStatus(machine === null);
-  const [page, setPage] = useState<Page>("task");
+  const [page, showPage] = useState<Page>("task");
+  const setPage = (to: Page) => { if (to !== page) turnPage(root.current); showPage(to); };
   const [script, setScript] = useState<string | null>(null); // the launch script chosen on the task page
   const { offline, presets, last, recent, loaded, models, kinds, perms, defaults, setDefaults, lines, setLines, jobs } = useNewTeamOptions(retryMs, (p, s) => {
     setPracticeOn({ ...(draft?.practices ?? p.practice_defaults ?? {}) });
@@ -637,13 +638,14 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
           <span>{"Sign in to start these agents. "}<TextAction onClick={() => setInstalling({ agent: signins[0], start: "signin" })}>Sign in</TextAction></span>]
       : [...spend, rest && withCode(rest)];
     const startOn = !blocked && !offlineNow && !reached && startCount > 0 && !pending && !changing;
+    const startLabel = `Start ${agentsCount((blocked ? roles.length : startCount) + added)}`;
     enter.current = startOn && page === "team" ? () => void start() : null;
     const footer = <>
       <span className="setup-foot-note">{lines.filter(Boolean).map((l, i) => <span key={i}>{l}</span>)}</span>
       <span className="setup-foot-keys" ref={startKey}>
         <Key onClick={() => setPage("other")}>Choose a different team</Key>
         <Key kind="primary" disabled={!startOn} onClick={() => void start()}>
-          {pending ? "Starting…" : `Start ${agentsCount((blocked ? roles.length : startCount) + added)}`}</Key>
+          {pending ? <span className="keeps-width" data-widest={startLabel}>Starting…</span> : startLabel}</Key>
       </span>
     </>;
     const steward = (on: boolean, label: string) => <>A steward answers the agents’ routine questions for you.{" "}

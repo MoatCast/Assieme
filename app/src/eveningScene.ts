@@ -25,7 +25,8 @@ const FEW: Spot[][] = [
   [at(340, 270), at(358, 256), at(454, 262)],
   [at(340, 270), at(448, 269), at(362, 257), at(462, 252)],
 ];
-const GRID = [at(341, 250), at(364, 250), at(346, 264), at(371, 264), at(345, 277), at(374, 277), at(446, 269), at(466, 267), at(458, 251)];
+/** Filled in this order, so a team of five already sits on both sides of the podium. */
+const GRID = [at(345, 277), at(374, 277), at(446, 269), at(351, 250), at(458, 251), at(366, 250), at(466, 267), at(346, 264), at(371, 264)];
 const BEHIND = [at(380, 242, 240), at(424, 242, 240), at(441, 243, 240)]; // seats ten to twelve stand behind the podium
 /** shortcut: the stage holds twelve; agents after the twelfth are in the list only. Add a row if teams grow. */
 export const MOST = GRID.length + BEHIND.length;

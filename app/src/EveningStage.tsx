@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ART, lifted } from "./eveningScene";
+import { ART, lifted, PODIUM } from "./eveningScene";
 import { Show, type Tag } from "./eveningShow";
 import type { EveningScene } from "./setupScene";
 
@@ -35,7 +35,7 @@ export default function EveningStage({ scene, still, paused }: { scene: EveningS
     <div className={`evening-stage${up ? " up" : ""}${moved ? " travels" : ""}${still ? " still" : ""}`} aria-hidden="true">
       <div className="evening-scene">
         <canvas ref={canvas} width={ART[0]} height={ART[1]} />
-        {tag && <p className={`evening-tag${tag.waits ? " waits" : ""}`} style={{ ["--x" as string]: tag.x, ["--y" as string]: tag.y }}><code>{tag.role}</code>{tag.waits && ` ${tag.waits}`}</p>}
+        {tag && <p className={`evening-tag${tag.x > PODIUM ? " right" : ""}${tag.waits ? " waits" : ""}`} style={{ ["--x" as string]: tag.x, ["--y" as string]: tag.y }}><code>{tag.role}</code>{tag.waits && ` ${tag.waits}`}</p>}
       </div>
     </div>
   );

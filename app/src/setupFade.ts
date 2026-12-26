@@ -18,16 +18,10 @@ const parts = (page: Element) => {
 const fade = (el: Element | null, from: number, to: number, [a, b]: readonly [number, number], wait = 0) =>
   el?.animate({ opacity: [from, to] }, { delay: wait + a, duration: b - a, fill: "both", easing: "ease-in-out" });
 
-/** Call just before a setup page closes for the main window. The window is there at once; a picture of the page stays over
- *  it and fades, so nothing waits for the motion. */
-export function fadeOut(kind: "start" | "cancel") {
-  const page = [...document.querySelectorAll<HTMLElement>(".evening .setup-page:not(.setup-ghost *)")].filter((p) => !p.closest("[hidden]")).pop();
-  if (!page || !motionOn()) return;
-  const cue = CUE[kind];
+/** A picture of a setup page, laid over the window. */
+function pictureOf(page: HTMLElement) {
   const copy = page.cloneNode(true) as HTMLElement;
   copy.inert = true;
-  copy.dataset.fading = "";
-  copy.style.setProperty("--fade", `${cue.light[1] - cue.light[0]}ms`);
   copy.querySelectorAll(".evening-tag").forEach((e) => e.remove());
   copy.querySelectorAll("[data-cue]").forEach((e) => e.removeAttribute("data-cue"));
   const ghost = Object.assign(document.createElement("div"), { className: "setup-ghost evening" });
@@ -41,6 +35,18 @@ export function fadeOut(kind: "start" | "cancel") {
     if (o?.scrollTop) e.scrollTop = o.scrollTop;
     if (o && "value" in o && (e.tagName === "TEXTAREA" || e.tagName === "INPUT")) (e as HTMLInputElement).value = String(o.value);
   });
+  return { ghost, copy };
+}
+
+/** Call just before a setup page closes for the main window. The window is there at once; a picture of the page stays over
+ *  it and fades, so nothing waits for the motion. */
+export function fadeOut(kind: "start" | "cancel") {
+  const page = [...document.querySelectorAll<HTMLElement>(".evening .setup-page:not(.setup-ghost *)")].filter((p) => !p.closest("[hidden]")).pop();
+  if (!page || !motionOn()) return;
+  const cue = CUE[kind];
+  const { ghost, copy } = pictureOf(page);
+  copy.dataset.fading = "";
+  copy.style.setProperty("--fade", `${cue.light[1] - cue.light[0]}ms`);
   const canvas = page.querySelector("canvas"), show = canvas && showOn(canvas);
   const stopShow = show?.copyTo(copy.querySelector("canvas")!);
   const wait = kind === "start" && show ? Math.max(0, PLAYS_MS - show.sinceStart) : 0;
@@ -88,4 +94,16 @@ export function fadeIn(root: HTMLElement) {
   const all = [fade(page, 0, 1, [0, cue.page]), fade(stage, 0, 1, cue.light), ...rest.map((e) => fade(e, 0, 1, cue.in))];
   setTimeout(() => root.classList.add("evening"), cue.page);
   setTimeout(() => { root.style.removeProperty("--fade"); all.forEach((a) => a?.cancel()); }, cue.end);
+}
+
+/** Call just before New team turns to another of its pages: the old words fade away over the new page's stage. */
+export function turnPage(root: HTMLElement | null) {
+  const page = root?.querySelector<HTMLElement>(".setup-page");
+  if (!page || !motionOn()) return;
+  const { ghost, copy } = pictureOf(page);
+  ghost.classList.add("turns");
+  parts(copy).stage?.closest(".setup-page > *")?.remove();
+  copy.querySelector<HTMLElement>(".setup-bar")?.style.setProperty("visibility", "hidden");  // the new page has the same bar
+  fade(ghost, 1, 0, [0, 180]);
+  setTimeout(() => ghost.remove(), 180);
 }

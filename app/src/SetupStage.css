@@ -35,8 +35,10 @@
 @keyframes evening-up { from { bottom: 0; } }
 @keyframes evening-down { from { bottom: var(--lift); } }
 .evening-scene canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
-.evening-tag { position: absolute; left: calc(var(--px) * var(--x)); top: calc(var(--px) * var(--y)); transform: translate(-50%, -100%); margin: 0; white-space: nowrap;
+.evening-tag { position: absolute; left: calc(var(--px) * var(--x)); top: calc(var(--px) * var(--y)); transform: translate(max(-50%, -16 * var(--px)), -100%); margin: 0; white-space: nowrap;
   padding: var(--spacing-1) var(--spacing-2_5); border-radius: var(--radius-row); background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset;
   color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+/* A long name runs towards the podium, never under the card or out of the window. */
+.evening-tag.right { transform: translate(min(-50%, 16 * var(--px) - 100%), -100%); }
 .evening-tag.waits { background: var(--color-needs-you); box-shadow: 0 0 0 2px var(--color-ground); color: var(--color-key-text); }
 @media (prefers-reduced-motion: reduce) { .evening-scene, .evening-stage.travels .evening-scene { animation: none; transition: none; } }

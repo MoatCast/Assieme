@@ -20,6 +20,10 @@ test("New team seats: up to twelve stand on the stage around the podium, none on
   }
 });
 
+test("from four agents up, the team sits on both sides of the podium", () => {
+  for (let n = 4; n <= 12; n++) expect(seatSpots(n).filter((p) => p.flip).length, `${n}`).toBeGreaterThanOrEqual(2);
+});
+
 test("seated players come to the front row, and agents after the twelfth stay off the stage", () => {
   const nine = seated(team(9)), y = (role: string) => nine.find((s) => s.role === role)!.spot.y;
   expect(y("r0")).toBeGreaterThan(y("r6")); // the violin before the harp
