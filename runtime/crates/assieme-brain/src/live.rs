@@ -379,8 +379,9 @@ pub fn suggest(
                 addr.get(&a.name),
                 Some("tell"),
                 &format!(
-                    "assieme: `{label}` has been refused {n} times by {why}. Do not retry it. Do the task another \
-                     way, or ask the owner if you really need it."
+                    "assieme: `{label}` has been refused {n} times by {why}. Do not retry it, and do not reach \
+                     the same result another way unless the refusal names an allowed way. Carry on with your other \
+                     work, or ask the owner if you really need it."
                 ),
             ));
         }

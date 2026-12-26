@@ -23,6 +23,7 @@ work. A reviewer or planner that has no branch of its own stays at Read only.
 | Run common download and network commands, such as `curl` | No | No | Yes |
 | Read passwords and keys | Blocked, except in Codex | Blocked, except in Codex | Blocked, except in Codex |
 | Push, tag or merge | No | No | No |
+| Close programs by name, with `pkill` or `killall` | No | No | No |
 
 Safe is the default for agents that edit. Read only is the default for reviewers and planners. Use Trusted only when the
 task needs new packages or the network.
@@ -85,8 +86,12 @@ At Safe and Trusted, Codex runs outside its own sandbox, because the sandbox sto
 
 ### Pushing
 
-Every agent in a team also gets a git setting that makes `git push` fail. It does not stop a deployment tool, the GitHub
-command line tool, or a remote that has its own push address in your git settings.
+Every agent in a team also gets a git setting that makes `git push` fail. It does not stop a deployment tool, or a remote
+that has its own push address in your git settings.
+
+Every level also blocks the GitHub commands that merge a pull request, publish or change a release, or edit, rename,
+archive or delete a repository, and `gh api` with a method that writes, such as `-X PUT`. Other GitHub commands still
+work, such as `gh pr view`, and so does a `gh api` call that writes without naming a method.
 
 ### Controlling Assieme
 

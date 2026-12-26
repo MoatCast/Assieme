@@ -150,14 +150,18 @@ fn signal(stdin: &[u8]) {
     }
 }
 
-/// The command of a `PreToolUse` payload's tool call, as the key a deny matches (`ladder::nudge::command_key`); None for a tool with no command. Claude Code sends `{command, description}`, Codex
-/// `{command}` (a string, or argv as a list).
+/// The command of a `PreToolUse` payload's tool call, as the key a deny matches (`ladder::nudge::command_key`).
 pub fn gate_command(payload: &serde_json::Value) -> Option<String> {
+    command(payload).map(|c| crate::ladder::nudge::command_key(&c))
+}
+
+/// The command itself; None for a tool with no command. Claude Code sends `{command, description}`, Codex `{command}`
+/// (a string, or argv as a list).
+fn command(payload: &serde_json::Value) -> Option<String> {
     let input = payload.get("tool_input")?;
     let mut p = serde_json::Map::new();
     p.insert("input".into(), input.clone());
-    let command = crate::adapters::codex_command(&p).ok().filter(|c| !c.trim().is_empty())?;
-    Some(crate::ladder::nudge::command_key(&command))
+    crate::adapters::codex_command(&p).ok().filter(|c| !c.trim().is_empty())
 }
 
 /// Who owns the hook's way out: still running, printing (the watchdog then waits), or the watchdog exiting.
@@ -179,19 +183,44 @@ fn claim(race: &std::sync::atomic::AtomicU8, side: u8) -> bool {
 fn gate(kind: &str) -> i32 {
     let deadline = std::time::Instant::now() + GATE_TIMEOUT;
     std::panic::set_hook(Box::new(|_| {})); // a panic is a silent exit 0 below, never text on the agent's screen
+    // Codex's own rules first, before the watchdog: a busy Mac must not let a blocked program through
+    let mut stdin = None;
+    if kind == "codex" {
+        let read = read_stdin();
+        if std::panic::catch_unwind(|| refuse(&read)).ok().flatten().is_some() {
+            return 0;
+        }
+        stdin = Some(read);
+    }
     std::thread::spawn(move || {
         std::thread::sleep(GATE_TIMEOUT);
         if claim(&RACE, EXITING) {
             std::process::exit(0);
         }
     });
-    let _ = std::panic::catch_unwind(|| ask(kind, deadline));
+    let _ = std::panic::catch_unwind(|| ask(kind, stdin.unwrap_or_else(read_stdin), deadline));
     0
 }
 
-fn ask(kind: &str, deadline: std::time::Instant) -> Option<()> {
+fn read_stdin() -> Vec<u8> {
     let mut stdin = Vec::new();
     let _ = std::io::stdin().lock().read_to_end(&mut stdin);
+    stdin
+}
+
+/// Refuses a Codex command that runs a program its rules file forbids; None when it may run. The payload's `cwd` is
+/// where the command runs; this process runs in the agent's own folder, where the rules file is.
+fn refuse(stdin: &[u8]) -> Option<()> {
+    let payload: serde_json::Value = serde_json::from_slice(stdin).ok()?;
+    if payload["tool_name"] != "Bash" {
+        return None; // an `apply_patch` has a `command` too: the patch
+    }
+    let why = crate::permissions::codex_refusal(&std::env::current_dir().ok()?, &command(&payload)?)?;
+    signal(stdin);
+    writeln!(std::io::stdout(), "{}", crate::gate::deny_output(&why)).ok()
+}
+
+fn ask(kind: &str, stdin: Vec<u8>, deadline: std::time::Instant) -> Option<()> {
     if kind == "codex" {
         signal(&stdin); // Codex's PreToolUse was `asm hook event`: its ToolStart signal still goes to the brain
     }

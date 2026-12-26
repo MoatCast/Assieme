@@ -25,6 +25,26 @@ const GIT_PATHS: [&str; 5] = [
     "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
 ];
 const GIT_PUSH: [&[&str]; 3] = [&["git", "push"], &["git", "tag"], &["git", "merge"]];
+// What changes GitHub without git, so the push block does not reach it. Reading stays open: `gh pr view`, `gh api` with
+// no method. shortcut: `gh api` also writes when it is given fields and no method, as reading with GraphQL does.
+const GH_CHANGES: [&[&str]; 9] = [
+    &["gh", "pr", "merge"],
+    &["gh", "repo", "edit"],
+    &["gh", "repo", "delete"],
+    &["gh", "repo", "archive"],
+    &["gh", "repo", "rename"],
+    &["gh", "release", "create"],
+    &["gh", "release", "edit"],
+    &["gh", "release", "delete"],
+    &["gh", "release", "upload"],
+];
+/// What `gh api` is given to change something.
+fn gh_methods() -> Vec<Program> {
+    ["POST", "PUT", "PATCH", "DELETE"]
+        .iter()
+        .flat_map(|m| [prog(&["-X", m]), vec![format!("-X{m}")], prog(&["--method", m]), vec![format!("--method={m}")]])
+        .collect()
+}
 // The state folder is ~/.local/state/assieme on macOS and Linux alike (`quiet::state_dir`), unless XDG_STATE_HOME moves it.
 pub(crate) const SECRET_PATHS: [&str; 9] = [
     "~/.ssh/**",
@@ -73,7 +93,7 @@ const RUNNERS: [&str; 16] = [
 const RUNS_ANYTHING: [&str; 4] = ["dlx", "exec", "x", "run"];
 
 /// Each item: its key, the words the editors show, its note, and where an agent kind covers less than the note says.
-const ITEMS: [(&str, &str, &str); 11] = [
+const ITEMS: [(&str, &str, &str); 12] = [
     ("edit_owned", "Edit files it owns", ""),
     ("tests", "Run tests, 2 CPU cores kept free", ""),
     ("commit", "Commit to its own branch", ""),
@@ -83,6 +103,7 @@ const ITEMS: [(&str, &str, &str); 11] = [
     ("push", "Push, tags, merge", "you merge in Review"),
     ("install", "Install packages or new dependencies", ""),
     ("download", "Download models or datasets", ""),
+    ("kill", "Close programs by name (pkill, killall)", "it can still stop one by its process ID"),
     ("secrets", "Read secrets (~/.ssh, cloud keys, keychain)", "its file tools and commands that name them"),
     ("network", "Direct network calls", ""),
 ];
@@ -103,7 +124,7 @@ const LEVEL_INFO: [Level; 3] = [
         "Edit its files, test, commit locally",
         "Safe: edit its files, run tests, commit locally.",
         &["edit_owned", "tests", "commit", "message"],
-        &["push", "install", "download", "secrets", "network"],
+        &["push", "kill", "install", "download", "secrets", "network"],
     ),
     (
         "read-only",
@@ -111,7 +132,7 @@ const LEVEL_INFO: [Level; 3] = [
         "For reviewers and researchers",
         "Read only: read and run tests, never edit.",
         &["read", "tests", "message"],
-        &["push", "edit", "install", "download", "secrets", "network"],
+        &["push", "edit", "kill", "install", "download", "secrets", "network"],
     ),
     (
         "trusted",
@@ -119,7 +140,7 @@ const LEVEL_INFO: [Level; 3] = [
         "Also install packages and go online",
         "Trusted: also install packages and go online. Never push.",
         &["edit_owned", "tests", "commit", "message", "install", "download", "network"],
-        &["push", "secrets"],
+        &["push", "kill", "secrets"],
     ),
 ];
 
@@ -140,7 +161,10 @@ fn programs(key: &str) -> Vec<Program> {
             let asm = ASM_BRAIN.iter().map(|p| prog(p));
             let asm_abs =
                 asm_paths.iter().flat_map(|a| ["call", "mcp", "cli"].map(|sub| [a.as_str(), sub])).map(|p| prog(&p));
-            GIT_PUSH.iter().map(|p| prog(p)).chain(git_push(&GIT_PATHS)).chain(asm).chain(asm_abs).collect()
+            let gh = GH_CHANGES.iter().map(|p| prog(p));
+            let gh_api = gh_methods().into_iter().map(|m| [prog(&["gh", "api"]), m].concat());
+            let git = GIT_PUSH.iter().map(|p| prog(p)).chain(git_push(&GIT_PATHS));
+            git.chain(gh).chain(gh_api).chain(asm).chain(asm_abs).collect()
         }
         "install" => progs(&[
             &["npm", "install"],
@@ -167,6 +191,8 @@ fn programs(key: &str) -> Vec<Program> {
             &["huggingface-cli", "download"],
             &["hf", "download"],
         ]),
+        // a pattern such as `pkill -f cat` matches every app on a Mac (`cat` is in /Applications)
+        "kill" => progs(&[&["pkill"], &["killall"], &["/usr/bin/pkill"], &["/usr/bin/killall"]]),
         "secrets" => progs(&[&["security"]]),
         "network" => progs(&[&["curl"], &["nc"], &["ssh"], &["scp"], &["telnet"], &["ftp"]]),
         _ => vec![],
@@ -217,6 +243,15 @@ pub fn check_rule(decision: Option<&Value>, program: Option<&Value>) -> Result<P
         let named: Program = std::iter::once(name.to_string()).chain(words[1..].iter().cloned()).collect();
         if GIT_PUSH.iter().any(|f| f.iter().zip(&named).all(|(a, b)| a == b)) {
             return Err("Pushing stays blocked at every level. You merge in Review.".into());
+        }
+        if GH_CHANGES.iter().any(|f| named.iter().map(String::as_str).take(f.len()).eq(f.iter().copied())) {
+            return Err(
+                "Merging and changing the repository on GitHub stay blocked at every level. You merge in Review."
+                    .into(),
+            );
+        }
+        if ["pkill", "killall"].contains(&name) {
+            return Err("Closing programs by name stays blocked at every level: it can close your other apps.".into());
         }
         if ASM_BRAIN.iter().any(|f| f.iter().zip(&named).all(|(a, b)| a == b)) {
             return Err("Calling the brain directly stays blocked at every level. Use the Assieme app.".into());
@@ -299,6 +334,10 @@ pub fn claude(role: &Role, cwd: &str, test: Option<Vec<String>>) -> (Vec<String>
     }
     for key in blocked {
         deny.extend(programs(key).iter().map(|p| bash(p)));
+        if *key == "push" {
+            // the method often comes after the address
+            deny.extend(gh_methods().iter().map(|m| format!("Bash(gh api * {}*)", m.join(" "))));
+        }
         if *key == "secrets" {
             deny.extend(SECRET_PATHS.iter().map(|p| format!("Read({p})")));
             // shortcut: a path built another way (a variable, a glob) still gets through; step 16 checks every command.
@@ -450,6 +489,69 @@ fn write_or_remove(path: &Path, text: Option<String>) -> bool {
 /// Write (or remove) the rules file for the Codex agents in this folder.
 pub fn write_codex_rules(cwd: &str, roles: &[&Role]) {
     write_or_remove(&Path::new(cwd).join(RULES_FILE), codex_rules(roles, cwd));
+}
+
+/// Why the rules file in `cwd` (an agent's own folder) refuses `command`, or None. Codex checks each program of a plain
+/// script, but takes one with a redirection, a variable or a loop as a single command, which no rule matches
+/// (measured with 0.179.0): this finds the programs in it.
+/// shortcut: a program named by a variable, or run inside double quotes or by another program, still gets through.
+pub fn codex_refusal(cwd: &Path, command: &str) -> Option<String> {
+    let text = std::fs::read_to_string(cwd.join(RULES_FILE)).ok()?;
+    let rules: Vec<(Program, String)> = text
+        .lines()
+        .filter_map(|l| {
+            let (pattern, why) = l
+                .strip_prefix("prefix_rule(pattern=")?
+                .strip_suffix(')')?
+                .split_once(", decision=\"forbidden\", justification=")?;
+            Some((serde_json::from_str(pattern).ok()?, serde_json::from_str(why).ok()?))
+        })
+        .collect();
+    let (program, why) = refused_in(&rules, command, 0)?;
+    Some(format!("Assieme's rules for this agent block `{}`: {why}.", program.join(" ")))
+}
+
+fn refused_in<'a>(rules: &'a [(Program, String)], command: &str, depth: u8) -> Option<&'a (Program, String)> {
+    // The parser drops a comment's line end with it, which would join the next line to this one. Read both ways, as a
+    // ` #` inside quotes is no comment.
+    static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)[ \t]#.*$").expect("a fixed pattern"));
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(if|then|elif|else|while|until|do|!|\{|nohup|\w+=.*)$").expect("a fixed pattern")
+    });
+    let texts = [COMMENT.replace_all(command, ""), command.into()];
+    texts.iter().filter_map(|t| crate::shell::segments(t)).flatten().find_map(|segment| {
+        let mut words = &segment[segment.iter().take_while(|w| BEFORE.is_match(w)).count()..];
+        if words.first().is_some_and(|w| w == "xargs") {
+            let own = |w: &&String| w.starts_with('-') || w.bytes().all(|b| b.is_ascii_digit());
+            words = &words[1 + words[1..].iter().take_while(own).count()..];
+        }
+        let real = crate::shell::core(words); // behind `sudo`, `env` and the like
+        let script = match real.first().map(|w| crate::util::base_name(w)) {
+            Some("bash" | "sh" | "zsh") => {
+                real.iter().position(|w| w.starts_with('-') && !w.starts_with("--") && w.ends_with('c')).map(|i| i + 1)
+            }
+            Some("eval") => Some(1),
+            _ => None,
+        };
+        let inner = script.and_then(|i| real.get(i)).filter(|_| depth < 3);
+        [words, real]
+            .into_iter()
+            .find_map(|w| rules.iter().find(|r| runs(w, &r.0)))
+            .or_else(|| inner.and_then(|c| refused_in(rules, c, depth + 1)))
+    })
+}
+
+/// Whether `words` run `program`, by its name or its path. `gh api` takes its method anywhere.
+fn runs(words: &[String], program: &[String]) -> bool {
+    let (Some(first), Some(name)) = (words.first(), program.first()) else { return false };
+    let rest = &program[1..];
+    (first == name || crate::util::base_name(first) == name)
+        && (words[1..].starts_with(rest)
+            || (name == "gh"
+                && rest.len() > 1
+                && rest[0] == "api"
+                && words.get(1) == rest.first()
+                && words[2..].windows(rest.len() - 1).any(|w| w == &rest[1..])))
 }
 
 /// (allow, deny, allowed items, blocked items): the level's programs, then the person's rules, for the kinds whose
@@ -739,6 +841,56 @@ mod tests {
         assert_eq!(codex_args(&role("read-only")), prog(&["--sandbox", "read-only"]));
     }
 
+    #[test]
+    fn a_blocked_program_is_found_inside_a_script_codex_does_not_split() {
+        let dir = tempfile::tempdir().unwrap();
+        let why = |c: &str| codex_refusal(dir.path(), c);
+        assert_eq!(why("npm install x > out.txt"), None, "no rules file, no level");
+        let mut r = role("safe");
+        r.rules = vec![json!({"decision": "block", "program": ["./deploy.sh"], "words": "no deploys"})];
+        write_codex_rules(&dir.path().to_string_lossy(), &[&r]);
+        for c in [
+            "npm install left-pad",
+            "npm install left-pad > out.txt 2>&1",
+            "npm install left-pad &> out.txt",
+            "F=x; curl $F",
+            "TOKEN=1 curl https://example.com",
+            "for b in a b; do git merge $b; done",
+            "if true; then pkill -f cat; fi",
+            "echo start # first\nkillall node",
+            "echo 'a # b'\necho 'c # d'; killall node",
+            "ls # don't\nkillall node",
+            "X=$(wget -qO- https://example.com)",
+            "bash -c 'cd x && npm install y'",
+            "echo a | xargs -n 1 npm install",
+            "nohup curl https://example.com &",
+            "sudo /usr/bin/pkill node",
+            "/opt/homebrew/bin/npm install x >/dev/null",
+            "gh pr merge 4 --squash > out.txt",
+            "gh api repos/o/r/pulls/4/merge -X PUT",
+            "gh api --method=DELETE repos/o/r",
+            "cd /tmp && ./deploy.sh > log",
+        ] {
+            assert!(why(c).is_some(), "{c}");
+        }
+        for c in [
+            "echo 'npm install x' > notes.md",
+            "git commit -m 'stop using curl; git merge later' > out.txt",
+            "cat <<'EOF' > notes.md\nnpm install x\nEOF",
+            "npm test > out.txt 2>&1",
+            "git log --merges > out.txt",
+            "kill 4242 2>/dev/null",
+            "gh pr view 4 > out.txt",
+            "gh api repos/o/r/pulls > out.json",
+            "for f in curl wget; do echo $f; done",
+            "echo 'open",
+            "",
+        ] {
+            assert_eq!(why(c), None, "{c}");
+        }
+        assert!(why("./deploy.sh > log").is_some_and(|w| w.contains("`deploy.sh`") && w.contains("no deploys")));
+    }
+
     /// Each kind's (allow, deny) as program lines, and its whole deny text, for a role; None without a level.
     fn lists(kind: &str, r: &Role, test: Option<Program>) -> Option<(Vec<String>, Vec<String>, String)> {
         let inner =
@@ -824,6 +976,12 @@ mod tests {
             ("assieme-core cli", "DDD"),
             ("assieme-core mcp", "DDD"),
             ("assieme", "DDD"),
+            ("pkill", "DDD"),
+            ("/usr/bin/killall", "DDD"),
+            ("gh pr merge", "DDD"),
+            ("gh release create", "DDD"),
+            ("gh api -X PUT", "DDD"),
+            ("gh pr view", "---"),
             ("cargo test", "AAA"),
             ("rm", "DDD"),
             ("go.sh", "AAA"),
@@ -879,6 +1037,10 @@ mod tests {
         assert!(check_rules(&[json!({"decision": "allow", "program": ["make", "lint"]})]).is_none());
         assert!(check_rules(&[json!("rm")]).is_some_and(|e| e.contains("needs a decision")));
         assert!(check_rules(&[json!({"decision": "allow", "program": ["bash"]})]).is_some());
+        let allow = |p: Value| check_rules(&[json!({"decision": "allow", "program": p})]);
+        assert!(allow(json!(["gh", "pr", "merge", "4"])).is_some_and(|e| e.contains("GitHub")));
+        assert!(allow(json!(["/usr/bin/pkill"])).is_some_and(|e| e.contains("by name")));
+        assert!(allow(json!(["gh", "pr", "view"])).is_none());
         assert_eq!(levels(), ["safe", "read-only", "trusted"]);
         let t = table();
         assert_eq!(t["items"]["secrets"]["notes"]["codex"], "only the keychain command, for now");

@@ -263,6 +263,37 @@ fn gate(env: &Env, stdin: &[u8]) -> (String, Duration) {
     (String::from_utf8(out.stdout).unwrap(), took)
 }
 
+/// Codex's own rules miss a program inside a script with a redirection, a variable or a loop (0.179.0).
+#[test]
+fn the_codex_gate_refuses_a_blocked_program_in_a_script_without_the_brain() {
+    use std::io::Write;
+    let env = isolated();
+    let folder = env.root.join("copy");
+    std::fs::create_dir_all(folder.join(".codex/rules")).unwrap();
+    let rule =
+        "prefix_rule(pattern=[\"npm\", \"install\"], decision=\"forbidden\", justification=\"Install packages\")\n";
+    std::fs::write(folder.join(".codex/rules/assieme.rules"), rule).unwrap();
+    let run = |tool: &str, command: &str| {
+        // `cwd` is where the command runs; the hook itself runs in the agent's folder
+        let payload = serde_json::json!({"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": tool,
+            "cwd": "/tmp", "tool_input": {"command": command}});
+        let mut cmd = env.cmd();
+        cmd.args(["hook", "gate", "codex"]).current_dir(&folder);
+        let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(payload.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let refused: serde_json::Value = serde_json::from_str(&run("Bash", "npm install x > out.txt 2>&1")).unwrap();
+    assert_eq!(refused["hookSpecificOutput"]["permissionDecision"], "deny");
+    let why = refused["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
+    assert!(why.contains("npm install") && why.contains("Install packages"), "{why}");
+    assert_eq!(run("Bash", "npm test > out.txt 2>&1"), "");
+    let patch = "*** Begin Patch\n*** Update File: README.md\n@@\n npm install x\n+more\n*** End Patch";
+    assert_eq!(run("apply_patch", patch), "", "text in a file is no command");
+}
+
 /// A stand-in brain that answers each `gate.ask` with `reply` (None: never replies, keeping the connection) and keeps
 /// every line it is sent.
 fn brain(env: &Env, reply: Option<String>) -> std::sync::Arc<std::sync::Mutex<Vec<String>>> {
