@@ -13,8 +13,6 @@ kept.
     (`states/palette-map.json`, applied last), `resting-1.png` (the shoulder box), the timpani mallet pixel and
     the later editor patches in `states/hand-edits.json` (`build.py --record "why" <musician>` adds the pixels where
     `final/` differs from a build). Check a rebuild with `build.py --out <scratch folder>` before writing `final/`.
-  - `stage/welcome.py` builds the Welcome scene (`app/src/assets/setup-pictures/welcome-scene.*`) from `stage-a.png`,
-    the conductor frames and the band.
   - `logo/final/`: the app icon, menu bar and top bar marks.
 - `setup-stage/`: the Setup stage cast, props and backdrops. `app_export.py` writes `app/src/assets/setup-stage/` and
   `app/src/setupScene.gen.json`. `fetch_anims.py` downloads the animations listed in `anims.tsv` from

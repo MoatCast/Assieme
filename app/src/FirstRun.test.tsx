@@ -112,7 +112,7 @@ test("the service coming back replaces the stopped screen with Welcome", async (
   screen.getByText("service stopped");
   b.snapshot.mockResolvedValue(SNAP);
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
-  screen.getByRole("heading", { name: /Run a team of coding agents/ });
+  screen.getByRole("heading", { name: /don’t have to watch/ });
 });
 
 test("Welcome, Ready check, then New team: Back goes one page back", async () => {
@@ -120,11 +120,10 @@ test("Welcome, Ready check, then New team: Back goes one page back", async () =>
   render(<FirstRun pollMs={5000} />);
   await flush();
   screen.getByText("1 of 4 · Welcome");
-  screen.getByText("Setup takes four short pages: this one, what’s on this Mac, the task and the team.");
   fireEvent.click(button("Continue"));
   screen.getByText("ready check");
   fireEvent.click(button("back"));
-  screen.getByRole("heading", { name: /Run a team of coding agents/ });
+  screen.getByRole("heading", { name: /don’t have to watch/ });
   fireEvent.click(button("Continue"));
   fireEvent.click(button("continue"));
   screen.getByText("New team screen");
@@ -202,7 +201,7 @@ test("the pages stay mounted while another tab shows, and Show first run starts 
   screen.getByText("New team screen"); // still mounted, answers kept
   rerender(<FirstRun pollMs={5000} shown />);
   expect(screen.queryByText("New team screen")).toBeNull();
-  screen.getByRole("heading", { name: /Run a team of coding agents/ });
+  screen.getByRole("heading", { name: /don’t have to watch/ });
 });
 
 test("Moving from another tool opens the import, then New team from the pick", async () => {

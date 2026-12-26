@@ -28,13 +28,12 @@ export type SetupScene =
 /** What the setup stage needs to draw (Paper 0a to 2c): the page the person is on, where each coding agent known so far
  *  is and, on the service screens, which one (0a, 0a taking longer, 0b, 0b start didn't work, 0c). */
 export type SlotState = "missing" | "installing" | "signin" | "signed_in" | "failed";
-export type StageProps = { step: "service" | "welcome" | "ready" | "install";
+export type StageProps = { step: "service" | "ready" | "install";
   tools: Partial<Record<AgentKind, SlotState>>; service?: "working" | "longer" | "stopped" | "failed" | "move" };
 
-/** The scene for S3's pages. Welcome and Why keep their own pictures (spec: unchanged), so they have no stage here.
+/** The scene for S3's pages. Welcome has its own (WelcomeStage).
  *  On Ready check a tool that needs a sign-in waits at its mark; in the install sheet it is signing in (tuning). */
-export function sceneFromSlot({ step, tools, service }: StageProps): SetupScene | null {
-  if (step === "welcome") return null;
+export function sceneFromSlot({ step, tools, service }: StageProps): SetupScene {
   if (step === "service") return { at: "service", state: service ?? "working" };
   const STATE: Record<SlotState, ToolState | null> = { missing: null, installing: "installing", signed_in: "ready", failed: "failed",
     signin: step === "install" ? "signing-in" : "waiting" };

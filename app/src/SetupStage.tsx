@@ -64,10 +64,9 @@ const roster = (seats: SeatOnStage[]) => seats.map((s) => `${s.role}:${s.instrum
 
 /** The stage behind every Setup page but Team rules, drawn from setup state: a scene (S4's pages) or S3's StageSlot
  *  props. Place it first inside a page that is `position: relative`; it fills the page, right-aligned, and never takes
- *  clicks. Musicians Off hides it, and Welcome and Why have none. */
+ *  clicks. Musicians Off hides it; Welcome has its own (WelcomeStage). */
 export default function SetupStage(props: { scene: SetupScene } | StageProps) {
-  const scene = "scene" in props ? props.scene : sceneFromSlot(props);
-  return scene ? <Stage scene={scene} /> : null;
+  return <Stage scene={"scene" in props ? props.scene : sceneFromSlot(props)} />;
 }
 
 function Stage({ scene }: { scene: SetupScene }) {

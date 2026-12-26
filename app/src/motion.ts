@@ -1,17 +1,20 @@
 import { useEffect, useState } from "react";
 
-/** The person asked macOS for less motion: the art stands still. */
-export function useReducedMotion() {
-  const query = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
-  const [reduced, setReduced] = useState(!!query?.matches);
+/** Whether a media query matches, kept up to date. */
+export function useMedia(media: string) {
+  const query = typeof window.matchMedia === "function" ? window.matchMedia(media) : null;
+  const [matches, setMatches] = useState(!!query?.matches);
   useEffect(() => {
     if (!query?.addEventListener) return;
-    const on = (e: MediaQueryListEvent) => setReduced(e.matches);
+    const on = (e: MediaQueryListEvent) => setMatches(e.matches);
     query.addEventListener("change", on);
     return () => query.removeEventListener("change", on);
   }, [query]);
-  return reduced;
+  return matches;
 }
+
+/** The person asked macOS for less motion: the art stands still. */
+export const useReducedMotion = () => useMedia("(prefers-reduced-motion: reduce)");
 
 /** The window is in front: the art moves only then. */
 export function useInFront() {

@@ -56,46 +56,27 @@
   background: var(--color-terminal); border-radius: var(--radius-row); color: var(--color-terminal-text); font: var(--text-xs)/var(--leading-code) var(--font-code);
   white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
-/* Welcome (1): the text, then the example scene. */
-.welcome-main { flex: 1; min-height: 0; display: flex; align-items: center; gap: var(--spacing-10); padding-left: var(--spacing-10); }
-.welcome-text { display: flex; flex-direction: column; gap: var(--spacing-5); flex: 1; min-width: 0; }
-.welcome-text h1 { font-size: var(--text-display); line-height: var(--leading-display); }
-.welcome-text h1 span { color: var(--color-text-mute); }
-.welcome-features { display: flex; gap: var(--spacing-6); margin-top: var(--spacing-2); }
-.welcome-group { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.welcome-group h2 { padding-bottom: var(--spacing-2); color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.welcome-feature { display: flex; flex-direction: column; gap: var(--spacing-0_5); padding-block: var(--spacing-2); border-top: 1px solid var(--color-border); }
-.welcome-feature:last-child { border-bottom: 1px solid var(--color-border); }
-.welcome-feature b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.welcome-feature span { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.welcome-demo { position: relative; flex-shrink: 0; width: 784px; height: 428px; overflow: clip;
-  background: no-repeat 0 0 / 784px 448px; image-rendering: pixelated; } /* the band's picture, set inline; Paper clips its last 20 px */
-.welcome-demo .ask { position: absolute; left: 32px; top: 48px; width: 440px; max-width: calc(100% - 64px); box-sizing: border-box; display: flex; flex-direction: column; gap: var(--spacing-3);
-  padding: var(--spacing-5) var(--spacing-6) var(--spacing-6); background: var(--color-needs-you-tint); border-radius: var(--radius-card);
-  box-shadow: var(--color-needs-you-border) 0 0 0 1px inset, var(--color-scrim) 0 8px 24px; }
-.welcome-demo .ask .who { display: flex; align-items: center; gap: var(--spacing-2); color: var(--color-needs-you-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.welcome-demo .ask .who i { width: 8px; height: 8px; background: var(--color-needs-you); }
-.welcome-demo .ask .who code { font: 500 var(--text-sm)/var(--leading-body) var(--font-code); }
-.welcome-demo .ask .who .example { flex: 1; text-align: right; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.welcome-demo .ask p { margin: 0; color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); }
-.welcome-demo .ask .keys { display: flex; gap: var(--spacing-3); padding-top: var(--spacing-0_5); }
-.welcome-demo .fix { position: absolute; right: 24px; top: 236px; display: flex; align-items: center; gap: var(--spacing-2); box-sizing: border-box;
-  padding: var(--spacing-1_5) var(--spacing-3) var(--spacing-1_5) var(--spacing-2); background: var(--color-raised); border-radius: var(--radius-card);
-  box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 6px 18px; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.welcome-demo .fix code { font-family: var(--font-code); }
-.welcome-demo .fix em { font-style: normal; color: var(--color-assieme); }
-
-/* A window too narrow for the text beside the picture: the text, then the picture across the page, with the footer in place. */
-@media (max-width: 1199px) {
-  .welcome-main { flex-direction: column; align-items: stretch; gap: var(--spacing-6); overflow-y: auto; padding: var(--spacing-6) var(--spacing-10); }
-  .welcome-text { flex: none; }
-  .welcome-demo { width: auto; max-width: 784px; background-position: 50% 0; }
-}
-/* Narrower than the picture and its margins: it runs to the window's edges, so no player is cut in half. */
-@media (max-width: 863px) {
-  .welcome-main { overflow-x: hidden; }
-  .welcome-demo { align-self: center; width: min(784px, 100vw); }
-}
+/* Welcome (1): the website's scene fills the window, with the words in its sky. --px is the shown size of one art pixel. */
+.welcome-main { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-4); padding: var(--spacing-10) var(--spacing-10) 0; }
+.welcome-main h1 { font-size: var(--text-display); line-height: var(--leading-display); }
+.welcome-main p { margin: 0; max-width: 520px; color: var(--color-text); font: var(--text-lg)/var(--leading-lg) var(--font-ui); }
+.welcome-main .keys { display: flex; align-items: center; gap: var(--spacing-3); padding-top: var(--spacing-2); }
+.welcome .setup-position { color: var(--color-text); }
+.welcome-stage { overflow: clip; --w: 480; --h: 331; --x: 0.75; --y: 0.5; --tag-x: 258; --tag-y: 235; } /* cut at the left first: the conductor and the stagehand stand at the right edge */
+.welcome-stage[data-scene="phone-opening"] { --w: 240; --h: 396; --x: 0.5; --y: 0.88; --tag-x: 104; --tag-y: 299; } /* cut at the top: that is all sky */
+.welcome-scene { --px: max(100vw / var(--w), 100vh / var(--h)); position: absolute; width: calc(var(--px) * var(--w)); height: calc(var(--px) * var(--h));
+  left: calc((100vw - var(--px) * var(--w)) * var(--x)); top: calc((100vh - var(--px) * var(--h)) * var(--y)); }
+.welcome-scene :is(img, canvas) { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.welcome-tag { position: absolute; left: calc(var(--px) * var(--tag-x)); top: calc(var(--px) * var(--tag-y)); transform: translate(-50%, -100%); margin: 0;
+  padding: var(--spacing-1_5) var(--spacing-3); border-radius: var(--radius-row); background: var(--color-needs-you); box-shadow: 0 0 0 2px var(--color-ground);
+  color: var(--color-key-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap; }
+.welcome-tag code { font: 500 var(--text-sm)/var(--leading-body) var(--font-code); }
+/* A very wide window cuts more of the sky, so no one's feet are cut. */
+@media (min-aspect-ratio: 17/10) { .welcome-stage { --y: 0.62; } }
+/* A narrow window cuts both sides, and the sentence ends before the cloud. */
+@media (min-aspect-ratio: 5/6) and (max-aspect-ratio: 13/10) { .welcome-stage { --x: 0.5; } .welcome-main p { max-width: min(520px, 50vw + 8px); } }
+/* A low window has a low sky: the words move up, clear of the hills. */
+@media (max-height: 759px) { .welcome-main { padding-top: var(--spacing-2); } }
 
 /* Ready check (2): one row for each finding, its mark and two lines at the left, its action at the right. */
 .ready-list { display: flex; flex-direction: column; width: 600px; max-width: 100%; border-top: 1px solid var(--color-border); }

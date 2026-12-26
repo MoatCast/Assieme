@@ -19,6 +19,7 @@ export default defineConfig(() => ({
     port: 1420,
     strictPort: true,
     host: host || false,
+    fs: { allow: [".."] }, // Welcome's scene is the website's, in ../site
     hmr: host
       ? {
           protocol: "ws",
