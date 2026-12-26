@@ -33,6 +33,7 @@ const SCENERY = new Set([...SET, ...Object.keys(FILES).flatMap((f) => /evening\/
 export const setReady = () => SET.filter((k) => !picture(`set/${k}`)).length === 0;
 
 const TICK = 50, SUNSET = 2600, NEVER = -1e6, SHORT = 500;
+const CAT_UP = 7, CAT_UP_MS = 630;  // the cat's pictures between asleep and standing
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 const lerp = (a: number, b: number, v: number) => a + (b - a) * clamp(v);
 export const ease = (v: number) => { const c = clamp(v); return c * c * (3 - 2 * c); };
@@ -52,8 +53,11 @@ export type Tag = { role: string; x: number; y: number; waits?: string };
 type Note = { x: number; y: number; born: number; sway: number; dx?: number; toConductor?: boolean };
 
 /** What the page before left, so the next page's stage goes on from it (each page mounts its own stage). */
-let before: { at: EveningScene["at"] | "welcome"; time: number; cat?: number; tools?: ToolOnStage[]; pool?: string; up?: boolean } | null = null;
+let before: { at: EveningScene["at"] | "welcome"; time: number; cat?: number; tools?: ToolOnStage[]; pool?: string; up?: boolean;
+  clock?: number; notes?: Note[]; books?: boolean; rise?: number } | null = null;
 export const leaveWelcome = () => { before = { at: "welcome", time: performance.now() }; };
+
+const hasBooks = (s: EveningScene) => s.at === "task" && !!s.later;
 
 const shows = new Map<HTMLCanvasElement, Show>();
 export const showOn = (canvas: HTMLCanvasElement) => shows.get(canvas);
@@ -82,6 +86,8 @@ export class Show {
   private cat: number;
   private pool = "";
   private wasUp = false;
+  private books = false;       // the page before had the pile of scores
+  private rise = 0;            // the cat: 0 asleep, 1 on its feet
   private tag = "";
   private shown = new Map<string, string>();
   private pen: CanvasRenderingContext2D | null = null;
@@ -98,6 +104,10 @@ export class Show {
       this.tools = before.tools ?? [];
       this.pool = before.pool ?? "";
       this.wasUp = !!before.up;
+      this.clock = before.clock ?? this.clock;  // the cloud, the moon and the stars go on from where they were
+      this.notes = before.notes ?? [];
+      this.books = !!before.books;
+      this.rise = before.rise ?? (before.at === "welcome" ? 1 : 0);
     }
     shows.set(canvas, this);
     this.arrivals(true);
@@ -108,7 +118,7 @@ export class Show {
     this.scene = scene;
     if (place(old) !== place(scene)) {
       this.keep(old);
-      Object.assign(this, { from: old.at, t: 0, pool: poolOf(old), wasUp: lifted(old), notes: [], turnAt: -1 });
+      Object.assign(this, { from: old.at, t: 0, pool: poolOf(old), wasUp: lifted(old), books: hasBooks(old), turnAt: -1 });
       this.came.clear();
       this.joined.clear();
       this.arrivals(true);
@@ -131,7 +141,8 @@ export class Show {
     this.timer = 0;
     shows.delete(this.canvas);
     if (this.t) before =  // not a moment old: React's development check, which mounts a page twice
-      { at: this.scene.at, time: performance.now(), cat: this.cat, tools: this.tools, pool: poolOf(this.scene), up: lifted(this.scene) };
+      { at: this.scene.at, time: performance.now(), cat: this.cat, tools: this.tools, pool: poolOf(this.scene), up: lifted(this.scene),
+        clock: this.clock, notes: this.notes, books: hasBooks(this.scene), rise: this.rise };
   }
   /** The same moment on another canvas: the picture of a page that fades away plays on. */
   copyTo(canvas: HTMLCanvasElement): () => void {
@@ -184,7 +195,9 @@ export class Show {
     this.t += d;
     this.clock += d;
     const gap = catSpot(this.scene) - this.cat;
-    if (Math.abs(gap) >= 3) this.cat += Math.sign(gap) * d * 0.034;
+    const walks = Math.abs(gap) >= 3;
+    if (walks && this.rise >= 1) this.cat += Math.sign(gap) * d * 0.034;
+    else this.rise = clamp(this.rise + (walks ? d : -d) / CAT_UP_MS);
     this.sounds();
     this.paint();
   }
@@ -270,8 +283,8 @@ export class Show {
     pen.clearRect(0, 0, ...ART);
     this.lay("sky-day", 0, 0, day ** 1.4);
     STARS.forEach(([x, y], i) => {
-      if (up > 0 && (x < 330 || x === 440 || x === 466 || x === 472)) return;  // clear of the words and the card's edge
-      const v = (1 - day) * (still ? 0.8 : 0.45 + 0.45 * Math.sin(clock / 700 + i * 2.3));
+      const clear = x < 330 || x === 440 || x === 466 || x === 472 ? 1 - up : 1;  // clear of the words and the card's edge
+      const v = clear * (1 - day) * (still ? 0.8 : 0.45 + 0.45 * Math.sin(clock / 700 + i * 2.3));
       if (v <= 0.15) return;
       pen.globalAlpha = steps(v, 5);
       this.ink(INK.star, x, y);
@@ -364,7 +377,8 @@ export class Show {
         : this.turnAt >= 0 && t - this.turnAt < 1600 && !still ? once("conductor/turn-page", 100, this.turnAt) : "conductor/score-open";
       add(247, pose, 402, 247, fresh ? lerp(0.3, 1, (T - 250) / 500) : 1, true, fresh ? (T - 150) / 350 : 1);
     }
-    if (s.at === "task" && s.later) add(270, "props/score-stack", 350, 270);
+    if (hasBooks(s)) add(270, "props/score-stack", 350, 270);
+    else if (this.books && T < 300) add(270, "props/score-stack", 350, 270, 1, false, 1 - T / 300);
     if (s.at === "team" && s.imported) seatSpots(s.seats.length).forEach((p) => chair(p));
     else if (s.at === "team" || s.at === "start") this.band(s, T, add);
     else this.tell(null);
@@ -430,7 +444,7 @@ export class Show {
       const since = t - (this.joined.get(p.role)?.at ?? NEVER), art_ = art(p.instrument);
       if (!still && since < 400 && Math.floor(since / 100) % 2 === 0) return;
       const moves = !still && (now || mine || playing || since < 1600);
-      const room = flip && this.raises ? clamp((T - 700) / 400) : 1;  // the stagehand stands there until the sky is up
+      const room = !this.raises ? 1 : clamp(flip ? (T - 700) / 400 : T / 300);  // the stagehand stands there until the sky is up
       add(z, moves ? `band/${art_}/playing-${(Math.floor(clock / 170) + i * 2) % 6}` : `band/${art_}`, x, y, light, flip, room);
     });
     this.tell(tag);
@@ -450,8 +464,9 @@ export class Show {
     }
     const hauls = sunset ? T < 2800 : this.raises && T < 1100;
     if (hauls) {  // the sky goes up or down on his rope
-      const a = sunset ? 1 : 1 - clamp((T - 700) / 400);
-      cast.push([268, () => { this.pen!.globalAlpha = steps(a); this.rope(ROPE_X, 198, Math.floor(clock / 60) % 5); this.pen!.globalAlpha = 1; this.lay(`pull-${Math.floor(clock / 125) % 8}`, 413, 196, a); }]);
+      const takes = sunset ? 1 : clamp(T / 200), a = sunset ? 1 : takes - clamp((T - 700) / 400);
+      if (takes < 1) add(268, waits("stagehand", "idle", 13000, 3000), 447, 268, 1, true, 1 - takes);  // the rope comes down to him first
+      cast.push([268, () => { this.pen!.globalAlpha = steps(a); this.rope(ROPE_X, 198 * takes, Math.floor(clock / 60) % 5); this.pen!.globalAlpha = 1; this.lay(`pull-${Math.floor(clock / 125) % 8}`, 413, 196, a); }]);
       return;
     }
     const by = s.at === "ready" ? !s.tools.some(inWings) : s.at === "task" || s.at === "discard" || (s.at === "becomes" && s.chairs <= 3);
@@ -465,7 +480,8 @@ export class Show {
   private catY(x: number) { return 270 + Math.round(8 * ease((x - 70) / 20) * ease((372 - x) / 20)); }
   private drawCat() {
     const x = this.still ? catSpot(this.scene) : this.cat, gap = catSpot(this.scene) - x, y = this.catY(x), pen = this.pen!;
-    if (Math.abs(gap) < 3) return this.lay("cat-asleep", x - 24, y - 28);
+    if (this.still || this.rise <= 0) return this.lay("cat-asleep", x - 24, y - 28);
+    if (this.rise < 1) return this.lay(`cat-up-${Math.floor(this.rise * CAT_UP)}`, x - 24, y - 29);
     const img = picture(`set/cat-${Math.floor(this.clock / 110) % 8}`);
     if (!img) return;
     pen.save();

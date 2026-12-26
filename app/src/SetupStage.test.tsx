@@ -6,8 +6,9 @@ import SetupStage from "./SetupStage";
 import type { SetupScene } from "./setupScene";
 
 let drawn: string[] = [];
+let placed: Record<string, string> = {};
 let media = "";
-const pen = new Proxy({} as Record<string, unknown>, { get: (o, k: string) => o[k] ??= k === "drawImage" ? (img: HTMLImageElement) => { if (img.src) drawn.push(img.src); } : () => {}, set: () => true });
+const pen = new Proxy({} as Record<string, unknown>, { get: (o, k: string) => o[k] ??= k === "drawImage" ? (img: HTMLImageElement, ...at: number[]) => { if (img.src) { drawn.push(img.src); placed[/([\w-]+)\.png/.exec(img.src)?.[1] ?? ""] = at.join(); } } : () => {}, set: () => true });
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -49,6 +50,27 @@ test("coming from Task, the light finds each player in turn and names it", () =>
   pass(50);
   screen.getByText("builder");
   expect(now()).toMatch(/violin\/playing-/);
+});
+
+test("the next page's stage goes on from Task's: nothing jumps or vanishes at Continue", () => {
+  const task = render(<SetupStage scene={{ at: "task", later: true }} />);
+  pass(6000); // the cat is in its place, asleep
+  expect(now()).toMatch(/score-stack.*cat-asleep|cat-asleep.*score-stack/);
+  const was = placed;
+  task.unmount();
+  placed = {};
+  render(<SetupStage scene={{ at: "team", seats }} />);
+  const first = now();
+  for (const part of ["score-stack", "cat-(asleep|up-0)", "stagehand/(idle|check-watch)-"]) expect(first).toMatch(new RegExp(part));
+  const [x, y] = placed["cloud-mac"].split(",").map(Number), [oldX, oldY] = was["cloud-mac"].split(",").map(Number);
+  expect(Math.abs(x - oldX)).toBeLessThanOrEqual(1);
+  expect(Math.abs(y - oldY)).toBeLessThanOrEqual(3); // the sky starts to rise
+  pass(400);
+  const later = now();
+  expect(later).not.toMatch(/score-stack|cat-asleep/);
+  expect(later).toMatch(/evening\/cat-up-\d/); // it gets up before it walks
+  expect(later).toMatch(/evening\/pull-\d/);
+  expect(now(500)).toMatch(/evening\/cat-\d/);
 });
 
 test("the conductor opens on Task, turns pages while Help me choose reads, and gives the downbeat at Start", () => {
