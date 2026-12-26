@@ -120,7 +120,7 @@ test("a new team's notes: its start and what Assieme watches for, until the firs
   const watch = { quiet: true, checkedAt: "14:31" };
   const timeline: Timeline = { roles: [{ role: "builder", spans: [busy("14:11", null)], step: 1 }], handovers: [] };
   const { view } = await show({ timeline, now: t("14:31"), watch }, map);
-  expect(notes()).toEqual([["2 agents 14:10", "Each got its own copy of the project and the team rules for its role", "Set up"], ["Watching Now", WATCHING, "No problems, checked at 14:31"]]);
+  expect(notes()).toEqual([["2 agents 14:10", "Each got its own copy of the project and the instructions for its role", "Set up"], ["Watching Now", WATCHING, "No problems, checked at 14:31"]]);
   expect([...document.querySelectorAll(".fix-note-lines path")].map((x) => x.getAttribute("d"))).toEqual(["M8 5V32", "M555.5 16V32"]);
   view.unmount();
   const { view: held } = await show({ timeline, now: t("14:31"), watch: { ...watch, quiet: false } }, map);
@@ -133,7 +133,7 @@ test("a new team's notes: its start and what Assieme watches for, until the firs
 test("a finished team that needed no fix says so, and has only its start as a note", async () => {
   await show({ finished: true, timeline: { roles: [{ role: "builder", spans: [busy("14:10", "14:31")], step: 1 }], handovers: [] } }, { panes: [idle("builder")], started_ms: t("14:10"), done: setUp("14:10", 1) });
   expect(words()).toEqual(["Finished at 14:31", "No fixes needed"]);
-  expect(notes()).toEqual([["1 agent 14:10", "It got its own copy of the project and the team rules for its role", "Set up"]]);
+  expect(notes()).toEqual([["1 agent 14:10", "It got its own copy of the project and the instructions for its role", "Set up"]]);
 });
 
 test("a narrow window has the notes one below the other, the newest first, without lines", async () => {

@@ -209,7 +209,7 @@ test("a count adds several with the same choices, named in turn", async () => { 
   more(5);
   screen.getByText("Add agents");
   expect(screen.queryByLabelText("Name")).toBeNull();
-  for (const line of ["Each joins shop in its own copy, with the standard builder instructions and the team rules.", "Named builder-4 to builder-8", "Each of the 5 starts on it. Or planner hands work out."])
+  for (const line of ["Each joins shop in its own copy, with the instructions for its role.", "Named builder-4 to builder-8", "Each of the 5 starts on it. Or planner hands work out."])
     expect(document.body.textContent).toContain(line);
   fireEvent.change(screen.getByLabelText("First task"), { target: { value: "Add retry metrics" } });
   const add = screen.getByRole("button", { name: "Add 5 agents" });

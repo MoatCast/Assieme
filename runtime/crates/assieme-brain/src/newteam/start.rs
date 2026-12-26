@@ -285,8 +285,8 @@ impl Starter {
                     }
                 }
                 if results.iter().any(|s| s.address.is_some()) {
-                    let rules = preset::rule_total(&tm.practices);
-                    started(&tm.name, "start_rules", "Gave each agent the team rules for its role".into(), rules);
+                    let title = "Gave each agent the instructions for its role".into();
+                    started(&tm.name, "start_rules", title, tm.roles.len());
                 }
                 Ok(())
             };
@@ -452,6 +452,7 @@ impl Starter {
             let (kind, agent) = (str_of(&role, "kind").unwrap_or(""), str_of(&role, "agent").unwrap_or(""));
             role["tools_off"] = crate::agenttools::suggest(kind, agent, Some(&saved_team.project), own);
         }
+        default_lines(&mut role);
         all.pop();
         all.push(role.clone()); // Reports to "Nobody" stays no parent (bug 12)
         validate(&all)?;

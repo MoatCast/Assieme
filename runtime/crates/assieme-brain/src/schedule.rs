@@ -496,6 +496,7 @@ impl Scheduler {
             if inline["container"] == true {
                 d["container"] = true.into();
             }
+            crate::newteam::default_lines(&mut d);
             return Ok((vec![d], crate::settings::load(None)["practices"].clone()));
         }
         let folder = folder(&self.teams, preset)?;
@@ -508,6 +509,9 @@ impl Scheduler {
             // a brought-over agent's own folder and conversation stay the person's: each run works in Assieme's copies
             for k in ["worktree", "branch", "resume"] {
                 d.as_object_mut().expect("role_dict makes an object").remove(k);
+            }
+            if !preset.starts_with("saved:") {
+                crate::newteam::default_lines(&mut d);
             }
             d
         });

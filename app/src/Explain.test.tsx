@@ -18,8 +18,8 @@ test("opens the text for each term", () => {
 
 test("escape closes and focus returns", () => {
   let outer = 0;
-  render(<div onKeyDown={() => outer++}><Explain term="team-rules" /></div>);
-  const q = screen.getByRole("button", { name: "What are team rules?" });
+  render(<div onKeyDown={() => outer++}><Explain term="plan-limits" /></div>);
+  const q = screen.getByRole("button", { name: "What are plan limits?" });
   fireEvent.click(q);
   fireEvent.keyDown(screen.getByRole("note"), { key: "Escape" });
   expect(screen.queryByRole("note")).toBeNull();
@@ -28,8 +28,8 @@ test("escape closes and focus returns", () => {
 });
 
 test("a click outside closes it", () => {
-  render(<><p>Outside</p><Explain term="team-rules" /></>);
-  fireEvent.click(screen.getByRole("button", { name: "What are team rules?" }));
+  render(<><p>Outside</p><Explain term="plan-limits" /></>);
+  fireEvent.click(screen.getByRole("button", { name: "What are plan limits?" }));
   fireEvent.mouseDown(screen.getByText("Outside"));
   expect(screen.queryByRole("note")).toBeNull();
 });

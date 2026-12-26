@@ -22,7 +22,7 @@ test("seven steps in their order, the ticked ones counted, a step's › where it
   expect(screen.getByText("2 of 7")).toBeInTheDocument();
   expect([...document.querySelectorAll(".gs-label")].map((l) => l.firstChild!.textContent)).toEqual(STEPS.map((s) => s.label));
   expect(screen.queryByRole("button", { name: /Add a task to the Board/ })).toBeNull(); // ticked: no ›
-  fireEvent.click(screen.getByRole("button", { name: /Read the team rules in Team brief/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Read the team’s goal and decisions in Team brief/ }));
   expect(screen.getByText("Review, preview and merge its work").closest("button")).toBeNull(); // nowhere to go yet
   expect(board).not.toHaveBeenCalled();
 });

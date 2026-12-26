@@ -88,11 +88,11 @@ you, with no setup.
   Questions go straight through.
 - **Frees up memory.** When an idle agent's memory is over 75% full, Assieme has the agent summarise it to make room.
 - **Stops repeated refusals.** An agent that keeps trying a blocked command is told why it is blocked.
-- **Starts every agent with good habits.** Each agent gets the team rules for its role and permissions: a builder
+- **Starts every agent with good habits.** Each agent gets instructions for its role and permissions: a builder
   runs only the tests that matter until the work is done, never weakens a test, and asks after five failed fixes.
 
 The fixes work for Claude Code and Codex agents. Each one is listed with its result. In Settings, you can switch each fix
-to "Ask first" or "Off", and change the team rules.
+to "Ask first" or "Off", and change the instructions of each role.
 
 ## Also in Assieme
 

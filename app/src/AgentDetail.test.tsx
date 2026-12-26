@@ -52,6 +52,12 @@ const click = async (name: string | RegExp, role = "button") => {
   fireEvent.click(screen.getByRole(role, { name }));
   await flush();
 };
+/** Opens the instructions and writes the agent's part of the task. */
+const write = async (value: string) => {
+  await click("Edit…");
+  await click("Split the retry work into parts.");
+  fireEvent.change(screen.getByLabelText("Its part of the task"), { target: { value } });
+};
 /** Choose from one of the panel's menus. */
 const choose = async (menu: RegExp, option: string) => {
   await click(menu);
@@ -236,14 +242,18 @@ test("Cancel, × and Escape don’t close while Save is on its way, so a refusal
   expect(calls.close).toHaveBeenCalled();
 });
 
-test("instructions can’t be typed over while Improve runs", async () => {
-  b.improveBrief.mockReturnValue(new Promise(() => {}));
+test("instructions can’t be opened while Improve runs; its text waits for Save and can be undone", async () => {
+  let answer!: (v: { brief: string }) => void;
+  b.improveBrief.mockReturnValue(new Promise((yes) => { answer = yes; }));
   await open(D());
-  await click("Edit…");
-  const box = screen.getByRole("textbox", { name: "Instructions" });
-  expect(box).not.toHaveAttribute("readonly");
-  await click(/^Improve these instructions/);
-  expect(box).toHaveAttribute("readonly");
+  await click("Improve with Claude");
+  expect(screen.getByRole("button", { name: "Edit…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  await act(async () => answer({ brief: "Split it by file." }));
+  screen.getByText("Split it by file.");
+  await click("Undo");
+  screen.getByText("Split the retry work into parts.");
+  expect(await asked()).toBeNull();
 });
 
 test("the recommended level comes from the saved one, not the one just picked", async () => {
@@ -276,7 +286,8 @@ test("instructions: Done keeps them for Save", async () => {
   await open(D());
   await click("Edit…");
   expect(screen.getByRole("dialog", { name: "Instructions for planner" })).toBeInTheDocument();
-  fireEvent.change(screen.getByRole("textbox", { name: "Instructions" }), { target: { value: "Read the brief first." } });
+  await click("Split the retry work into parts.");
+  fireEvent.change(screen.getByLabelText("Its part of the task"), { target: { value: "Read the brief first." } });
   await click("Done");
   expect(screen.getByText("Read the brief first.")).toBeInTheDocument();
   expect(b.agentSetRole).not.toHaveBeenCalled();
@@ -284,17 +295,30 @@ test("instructions: Done keeps them for Save", async () => {
   expect(b.agentSetRole).toHaveBeenCalledWith("shop", "planner", { brief: "Read the brief first." });
 });
 
-test("instructions: Escape closes only their sheet, and empty ones are refused", async () => {
+test("instructions: Escape closes only their panel, and an empty text goes back to what it was", async () => {
   const calls = await open(D());
-  await click("Edit…");
-  const box = screen.getByRole("textbox", { name: "Instructions" });
-  fireEvent.change(box, { target: { value: " " } });
-  await click("Done");
+  await write(" ");
   expect(screen.getByText("Every agent needs instructions.")).toBeInTheDocument();
-  fireEvent.keyDown(box, { key: "Escape" });
+  fireEvent.keyDown(screen.getByLabelText("Its part of the task"), { key: "Escape" }); // leaves the text
   await flush();
-  expect(screen.queryByRole("textbox", { name: "Instructions" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("dialog", { name: "Instructions for planner" }), { key: "Escape" });
+  await flush();
+  expect(screen.queryByRole("dialog", { name: "Instructions for planner" })).toBeNull();
+  screen.getByText("Split the retry work into parts.");
   expect(calls.close).not.toHaveBeenCalled();
+});
+
+test("instructions: lines on how it works are counted, and one added is saved with the rest", async () => {
+  b.rulesLines.mockResolvedValue({ planner: { lines: [{ id: "report-line", text: "Tell the person when done." }], words: [] } });
+  await open(D({ lines: { changed: {}, added: ["Write in English."] } }));
+  screen.getByText("How it works: 1 line from Assieme, 1 added by you.");
+  await click("Edit…");
+  await click("Add a line");
+  fireEvent.change(screen.getByLabelText("Your line"), { target: { value: "Keep it short." } });
+  await click("Done");
+  screen.getByText("How it works: 1 line from Assieme, 2 added by you.");
+  await click("Save");
+  expect(b.agentSetRole).toHaveBeenCalledWith("shop", "planner", { lines: { changed: {}, added: ["Write in English.", "Keep it short."] } });
 });
 
 test("your own rules are kept for Save with their level", async () => {
@@ -502,8 +526,7 @@ test("instructions, tools and a rule alone are each named", async () => {
   fireEvent.click(within(screen.getByRole("dialog", { name: "What planner may do" })).getByRole("button", { name: "Save" }));
   await flush();
   expect(await asked()).toBe("You changed its permissions and haven’t saved them.");
-  await click("Edit…");
-  fireEvent.change(screen.getByRole("textbox", { name: "Instructions" }), { target: { value: "Read the brief first." } });
+  await write("Read the brief first.");
   await click("Done");
   fireEvent.click(within(screen.getByRole("heading", { name: "Tools" }).closest("section")!).getByRole("button", { name: "Change…" }));
   await flush();
@@ -514,8 +537,8 @@ test("instructions, tools and a rule alone are each named", async () => {
 
 test("a line break added at the end of the instructions is no change", async () => {
   await open(D());
-  await click("Edit…");
-  fireEvent.change(screen.getByRole("textbox", { name: "Instructions" }), { target: { value: "Split the retry work into parts.\n" } });
+  await write("Split the retry work into parts.\n");
+  expect(screen.getByLabelText("Its part of the task")).toHaveValue("Split the retry work into parts.\n"); // typing goes on after it
   await click("Done");
   expect(await asked()).toBeNull();
 });
@@ -525,8 +548,8 @@ test("a held Enter presses no key twice", async () => {
   const save = screen.getByRole("button", { name: "Save" });
   expect(fireEvent.keyDown(save, { key: "Enter", repeat: true })).toBe(false); // its click is cancelled
   expect(fireEvent.keyDown(save, { key: "Enter" })).toBe(true);
-  await click("Edit…");
-  expect(fireEvent.keyDown(screen.getByRole("textbox", { name: "Instructions" }), { key: "Enter", repeat: true })).toBe(true);
+  await write("Read the brief first.");
+  expect(fireEvent.keyDown(screen.getByLabelText("Its part of the task"), { key: "Enter", repeat: true })).toBe(true);
 });
 
 const away = { team: "other", role: null, review: false };
@@ -619,18 +642,12 @@ test("after Keep editing, Save goes nowhere: only Discard follows the link or cl
 test("instructions still being typed are a change too: a link asks, and Keep editing returns to them", async () => {
   await open(D());
   const go = vi.fn();
-  fireEvent.click(within(screen.getByText("Instructions").closest("section")!).getByRole("button", { name: /Edit/ }));
-  await flush();
-  fireEvent.change(screen.getByRole("textbox", { name: "Instructions" }), { target: { value: "Split the work by file." } });
+  await write("Split the work by file.");
   act(() => leaveDetails(away, go));
   expect(go).not.toHaveBeenCalled();
   expect(question()).toHaveTextContent("You changed its instructions and haven’t saved them.");
   await click("Keep editing");
-  expect(screen.getByRole("textbox", { name: "Instructions" })).toHaveValue("Split the work by file.");
-  fireEvent.click(within(screen.getByRole("dialog", { name: "Instructions for planner" })).getByRole("button", { name: "Cancel" }));
-  await flush(); // the sheet's own: what was typed is gone, so nothing is left to ask about
-  act(() => leaveDetails(away, go));
-  expect(go).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("Its part of the task")).toHaveValue("Split the work by file.");
 });
 
 test("a lead without a branch can have Full control; its folders with keys close again with the level", async () => {

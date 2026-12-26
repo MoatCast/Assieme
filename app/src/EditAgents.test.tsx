@@ -119,7 +119,7 @@ test("permissions: a level, or a rule in the person's own words", () => {
   item(/Trusted/);
   expect(c.onEdit).toHaveBeenCalledWith(0, { level: "trusted" });
   open(/Permissions for builder/);
-  fireEvent.click(screen.getByRole("menuitem", { name: "Add a rule in your own words…" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Block a program…" }));
   expect(c.onRules).toHaveBeenCalledWith(0);
 });
 
@@ -179,7 +179,7 @@ test("permissions: an agent without a branch is offered Read only, and says why"
   expect(screen.getAllByRole("menuitemradio").map((i) => [i.textContent, i.getAttribute("aria-checked")])).toEqual(
     [[expect.stringMatching(/^Read only/), "true"]]);
   screen.getByText("It has no branch, so its edits couldn’t be reviewed or merged. Add a builder to make changes.");
-  fireEvent.click(screen.getByRole("menuitem", { name: "Add a rule in your own words…" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Block a program…" }));
   expect(c.onRules).toHaveBeenCalledWith(0);
 });
 

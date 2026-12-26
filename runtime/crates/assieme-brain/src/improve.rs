@@ -19,13 +19,8 @@ fn names(roles: &[String]) -> String {
     }
 }
 
-/// A rule that is on: its id and what it tells an agent started outside Assieme.
+/// The id of a rule, empty for a line of the person, and what it tells an agent started outside Assieme.
 type Rule = (String, String);
-
-fn rules(chosen: &Map<String, Value>) -> Vec<Rule> {
-    let on = crate::preset::rules_on(chosen);
-    on.iter().filter_map(|r| Some((r["id"].as_str()?.to_string(), crate::preset::rule_outside(r)?))).collect()
-}
 
 /// For a team outside Assieme; its own agents read the same in the description of message_agent.
 const SHORT_MESSAGES: &str = "Put anything longer than a few lines in a file and send a short note that says \"Read \
@@ -45,7 +40,7 @@ fn action(id: &str, restart: bool) -> &'static str {
         "stopping" => "Add stop rules",
         "machine" => "Add the Mac rules",
         "messages" => "Add the message rules",
-        _ => "Add the team rules…",
+        _ => "Add the instructions…",
     }
 }
 
@@ -81,7 +76,7 @@ fn rules_finding(id: &str, title: &str, detail: &str, to: &[String], rules: &[&s
     Some(f)
 }
 
-/// `on`: the rules that are on. `rows` and `agents`: the live agents of a team found outside Assieme.
+/// `on`: the rules it lacks. `rows` and `agents`: the live agents of a team found outside Assieme.
 fn findings(
     on: &[Rule],
     rows: &[Value],
@@ -190,10 +185,10 @@ fn findings(
     // The practices themselves: a team started outside Assieme was given none.
     let everyone: Vec<String> = in_folder.into_iter().flat_map(|(_, ns)| ns).collect();
     let (title, verb) = match everyone.len() {
-        1 => ("An agent doesn’t have the team rules", "doesn’t"),
-        _ => ("Agents don’t have the team rules", "don’t"),
+        1 => ("An agent lacks Assieme’s instructions", "lacks"),
+        _ => ("Some agents lack Assieme’s instructions", "lack"),
     };
-    let detail = format!("{} started outside Assieme and {verb} have the team rules.", names(&everyone));
+    let detail = format!("{} started outside Assieme and {verb} Assieme’s instructions.", names(&everyone));
     let all_on: Vec<&str> = on.iter().map(|r| r.1.as_str()).collect();
     findings.extend(rules_finding("practices", title, &detail, &everyone, &all_on));
     (findings, in_place)
@@ -207,8 +202,8 @@ pub fn check(brain: &Brain, team_name: &str) -> Value {
     if !found || rows.is_empty() {
         return json!({"team": team_name, "found": false, "findings": [], "in_place": []});
     }
-    let chosen = crate::settings::load(None)["practices"].as_object().cloned().unwrap_or_default();
-    let (findings, in_place) = findings(&rules(&chosen), &rows, &agents, &brain.today(), now);
+    let lines = crate::preset::Lines::read(&crate::settings::load(None)["lines"]["builder"]).unwrap_or_default();
+    let (findings, in_place) = findings(&crate::preset::lines_outside(&lines), &rows, &agents, &brain.today(), now);
     json!({"team": team_name, "found": true, "findings": findings, "in_place": in_place})
 }
 
@@ -221,7 +216,7 @@ mod tests {
             .iter()
             .map(|(id, restart)| super::action(id, *restart))
             .collect();
-        assert_eq!(got, ["Bring into Assieme…", "Review the rule", "Add stop rules", "Add the team rules…"]);
+        assert_eq!(got, ["Bring into Assieme…", "Review the rule", "Add stop rules", "Add the instructions…"]);
     }
 
     /// Two agents in one folder: bring them in for their own copies, and the rules that are on to send or copy.
@@ -238,16 +233,16 @@ mod tests {
         let detail = "a and b work in the same copy, so they can edit the same files. Give each its own copy.";
         assert_eq!(got[0]["detail"], detail);
         assert_eq!(got[1]["to"], json!(["a", "b"]));
-        assert_eq!(got[1]["title"], "Agents don’t have the team rules");
+        assert_eq!(got[1]["title"], "Some agents lack Assieme’s instructions");
         let detail = got[1]["detail"].as_str().unwrap();
-        assert!(detail.starts_with("a and b started outside Assieme and don’t have the team rules. "), "{detail}");
+        assert!(detail.starts_with("a and b started outside Assieme and lack Assieme’s instructions. "), "{detail}");
         assert!(got[1]["copy"].as_str().unwrap().ends_with("follow them:\n- Send less."), "{}", got[1]);
         // no rules on: only the folders are left to fix
         let (got, _) = super::findings(&[], &[row("a"), row("b")], &[], &[], now);
         assert_eq!(got.len(), 1);
         // one agent, and what is in place already
         let (got, _) = super::findings(&on, &[row("a")], &[], &[], now);
-        assert_eq!(got[0]["title"], "An agent doesn’t have the team rules");
+        assert_eq!(got[0]["title"], "An agent lacks Assieme’s instructions");
         let mut other = row("b");
         other["cwd"] = json!("/usr");
         let (_, in_place) = super::findings(&on, &[row("a"), other], &[], &[], now);
@@ -257,7 +252,7 @@ mod tests {
     /// An agent outside Assieme has no `report` or `message_agent`, no lead that Assieme knows and no place in the queue.
     #[test]
     fn rules_for_a_found_team_name_no_tool_it_does_not_have() {
-        let all = super::rules(&serde_json::Map::new());
+        let all = crate::preset::lines_outside(&Default::default());
         assert_eq!(all.len(), 6, "{all:?}");
         for (id, text) in &all {
             assert!(
@@ -276,29 +271,5 @@ mod tests {
             "reviewer messaged builder 14 times today and 11 of those messages did no work (18% of today’s tokens). \
              Give reviewer the rules for fewer, cheaper messages."
         );
-    }
-
-    /// Settings › Team rules, word for word as Paper has it: each line names who does it.
-    #[test]
-    fn practices_say_who_does_what() {
-        let p = crate::preset::practices(None);
-        let texts = |list: &str, key: &str| -> Vec<String> {
-            p[list].as_array().unwrap().iter().map(|x| x[key].as_str().unwrap().to_string()).collect()
-        };
-        let (basics, summaries) = (texts("basics", "title"), texts("groups", "summary"));
-        for said in [
-            "You decide who merges",
-            "Assieme reads an agent’s latest output before it acts",
-            "Assieme never answers a permission request for you",
-        ] {
-            assert!(basics.iter().any(|b| b == said), "{said}: {basics:?}");
-        }
-        assert_eq!(basics.len(), 10);
-        for said in [
-            "A refused action is reported, never reached another way.",
-            "Leave 2 cores free, and keep the versions in the lockfile.",
-        ] {
-            assert!(summaries.iter().any(|b| b == said), "{said}: {summaries:?}");
-        }
     }
 }

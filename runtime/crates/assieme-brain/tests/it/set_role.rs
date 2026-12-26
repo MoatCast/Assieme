@@ -7,7 +7,7 @@ use crate::comeback::{
 };
 use crate::testkit::FakeCore;
 use assieme_brain::runtime::Runtime;
-use assieme_brain::{activity, agenttools, brief, comeback, newteam, quiet};
+use assieme_brain::{activity, agenttools, brief, comeback, newteam, quiet, settings};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -709,4 +709,90 @@ fn a_change_while_the_agent_restarts_is_refused() {
     let e = l.change(&k, "lead", json!({"level": "trusted"})).unwrap_err();
     assert_eq!(e, "lead is starting with its changed settings. Try again in a moment.");
     assert_eq!(files(&k), before);
+}
+
+/// One line of the agent's instructions changed: it goes on, and reads all of them again at its next task.
+#[test]
+fn a_changed_line_is_told_with_the_whole_text() {
+    let k = three();
+    let l = live(&k, &[("lead", "idle"), ("builder", "idle")]);
+    let lines =
+        json!({"changed": {"refusal": "Say what was refused."}, "added": ["Write commit messages in English."]});
+    let got = l.change(&k, "lead", json!({ "lines": lines })).unwrap();
+    assert_eq!(when(&got), ("next_task", false));
+    l.step(&k);
+    l.untouched("only its instructions changed");
+    let text = &told(LEAD)[0];
+    for part in ["Lead.", "- Say what was refused.", "- Write commit messages in English."] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(!text.contains("do not get the same result another way"), "{text}");
+    assert_eq!((&l.detail(&k, "lead")["lines"], &saved(&k, "lead")["lines"]), (&lines, &lines));
+    let id = got["id"].as_str().unwrap();
+    assert_eq!(activity::undo(id, &l.rt, None, None)["ok"], true);
+    assert_eq!((told(LEAD).len(), &saved(&k, "lead")["lines"]), (0, &Value::Null), "it had not read it");
+    assert!(l.change(&k, "lead", json!({"lines": {"added": [1]}})).is_err());
+}
+
+/// Settings › Team rules: a role's text reaches its running agents, in the place of the earlier default only.
+#[test]
+fn the_text_of_a_role_reaches_its_running_agents() {
+    let k = three();
+    let l = live(&k, &[("lead", "idle"), ("builder", "idle")]);
+    let set = |v: Value| activity::change_lines("builder", &v, &l.rt, None, None);
+    let default = || settings::load(None)["lines"]["builder"].clone();
+    let own = json!({"changed": {"cores": "Use 2 cores."}, "added": []});
+    l.change(&k, "builder", json!({ "lines": own })).unwrap();
+    let english = json!({"changed": {"cores": "Use 4 cores."}, "added": ["Write commit messages in English."]});
+    let in_the_way = quiet::path(&["held.tmp"]); // what is written first, beside held.json, is a folder
+    std::fs::create_dir_all(&in_the_way).unwrap();
+    let e = set(english.clone()).unwrap_err().message;
+    assert!(e.starts_with("builder couldn't be told, so the text stays as it was: "), "{e}");
+    assert_eq!((default(), &saved(&k, "builder")["lines"], rows("lines").len()), (Value::Null, &own, 0));
+    std::fs::remove_dir(&in_the_way).unwrap();
+
+    let row = set(english.clone()).unwrap();
+    assert_eq!(default(), english);
+    let both = json!({"changed": {"cores": "Use 2 cores."}, "added": ["Write commit messages in English."]});
+    assert_eq!((&saved(&k, "builder")["lines"], &saved(&k, "lead")["lines"]), (&both, &Value::Null));
+    assert_eq!(agenttools::waiting(), 1, "the builder, once");
+    assert_eq!(rows("lines")[0]["title"], "Changed the instructions for new builders");
+    assert_eq!(rows("tools").len(), 1, "the row of its own change only");
+    assert_eq!(activity::undo(row["id"].as_str().unwrap(), &l.rt, None, None)["ok"], true);
+    assert_eq!((default(), &saved(&k, "builder")["lines"]), (Value::Null, &own));
+    l.untouched("only its instructions changed");
+}
+
+/// An agent added without lines, as an assistant does, starts with those of its role.
+#[test]
+fn a_new_agent_gets_the_lines_of_its_role() {
+    let k = three();
+    let mine = json!({"changed": {}, "added": ["Write commit messages in English."]});
+    settings::set_value("lines.builder", &mine, None).unwrap();
+    let role = |more: Value| {
+        let mut r = json!({"name": "builder-2", "kind": "builder"});
+        r.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        newteam::default_lines(&mut r);
+        r["lines"].clone()
+    };
+    assert_eq!(role(json!({})), mine);
+    assert_eq!(role(json!({"lines": {"added": []}})), json!({"added": []}), "the person took them out");
+    assert_eq!(role(json!({"name": "docs", "kind": null})), Value::Null);
+    assert!(settings::check("lines.writer", &mine).is_err() && settings::check("lines.builder", &json!("x")).is_err());
+    settings::set_value("lines.builder", &Value::Null, None).unwrap();
+    assert!(settings::load(None).get("lines").is_none());
+    drop(k);
+}
+
+/// The panel asks what an agent would read with a setting that is not saved yet.
+#[test]
+fn the_lines_of_a_saved_agent_are_read_for_another_level() {
+    let k = three();
+    own_teams(&k);
+    let ids = |p: Value| -> Vec<String> {
+        let got = newteam::lines(&p, &k.teams).unwrap();
+        got["lead"]["lines"].as_array().unwrap().iter().map(|l| l["id"].as_str().unwrap().into()).collect()
+    };
+    assert!(!ids(json!({"team": "shop"})).contains(&"merge".to_string()));
+    assert!(ids(json!({"team": "shop", "role": "lead", "change": {"level": "full"}})).contains(&"merge".to_string()));
 }

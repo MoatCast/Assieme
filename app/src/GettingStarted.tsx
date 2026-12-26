@@ -10,7 +10,7 @@ export const STEPS: { step: GettingStartedStep; label: string; when?: string }[]
   { step: "first_team", label: "Start your first team" },
   { step: "review", label: "Review, preview and merge its work", when: "When an agent finishes" },
   { step: "board", label: "Add a task to the Board" },
-  { step: "rules", label: "Read the team rules in Team brief" },
+  { step: "rules", label: "Read the team’s goal and decisions in Team brief" },
   { step: "steer", label: "Steer the team from Claude Code" },
   { step: "agent_window", label: "Open an agent in its own window" },
   { step: "folders", label: "Sort your teams into folders" },

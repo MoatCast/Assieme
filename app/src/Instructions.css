@@ -1,0 +1,35 @@
+/* Paper "Instructions": the text an agent reads before it starts, a row for each line. */
+.ui-side:has(.instr) { width: 640px; }
+.instr { display: flex; flex-direction: column; gap: var(--spacing-5); }
+.instr-part { display: flex; flex-direction: column; gap: var(--spacing-2); }
+.instr-part[data-row="brief"] { gap: var(--spacing-1); }
+.instr-label { color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.instr-soft { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.instr-box { display: flex; flex-direction: column; overflow: clip; border-radius: var(--radius-card); background: var(--color-surface);
+  box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+.instr-line { display: flex; flex-direction: column; gap: var(--spacing-1); margin: 0 1px; padding: var(--spacing-2) calc(var(--spacing-4) - 1px); }
+.instr-line + .instr-line { border-top: 1px solid var(--color-border); }
+.instr-line:not(.add, .deleted):hover { background: var(--color-raised); }
+.instr-line.on, .instr-line.on:hover { background: var(--color-key-secondary); }
+.instr-line.add { padding-block: var(--spacing-1); }
+.instr-line.add .ui-text-action { align-self: flex-start; }
+/* An added line keeps its note at the end of the row until it is edited. */
+.instr-line.added:not(.on) { flex-direction: row; align-items: center; gap: var(--spacing-2); padding-block: var(--spacing-1); }
+.instr-line.added:not(.on) > .instr-text { flex: 1; min-width: 0; }
+.instr-line.added:not(.on) > .instr-yours { flex-shrink: 0; gap: var(--spacing-2); }
+.instr-text, .instr-field { box-sizing: border-box; padding: 0; border: 0; background: none; color: var(--color-text);
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+button.instr-text { width: 100%; min-height: var(--size-hit); border-radius: var(--radius-xs); cursor: text; }
+button.instr-text:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.instr-text code { font-family: var(--font-code); }
+.instr-line.deleted > .instr-text { color: var(--color-text-mute); text-decoration: line-through; }
+/* The hidden copy of the text gives the field its height. */
+.instr-field { display: grid; }
+.instr-field::after { content: attr(data-text) " "; visibility: hidden; }
+.instr-field::after, .instr-field > textarea { grid-area: 1 / 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.instr-field > textarea { margin: 0; padding: 0; border: 0; outline: none; resize: none; overflow: hidden; background: none; color: inherit; font: inherit; }
+[data-row="brief"] > .instr-field { padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-key); background: var(--color-surface);
+  box-shadow: var(--color-focus) 0 0 0 2px inset; }
+.instr-line:has(textarea:focus-visible) { box-shadow: var(--color-focus) 0 0 0 2px inset; }
+.instr-yours { display: flex; align-items: center; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.instr-links { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-3); margin-right: auto; }

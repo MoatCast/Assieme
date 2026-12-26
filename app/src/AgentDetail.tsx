@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { agentDetail, agentSetRole, agentTools, improveBrief, onWindowClose, setupStatus, teamMap, teamPresets, windowDestroy, type AgentDetail as Detail,
-  type AgentKind, type AgentTools, type Level, type MapNode, type RoleChange, type RoleDraft, type SetupStatus,
+  type AgentKind, type AgentTools, type Level, type Lines, type MapNode, type RoleChange, type RoleDraft, type SetupStatus,
   type ToolChoice } from "./bridge";
+import { linesLine, sameLines } from "./agentLines";
 import AgentKindPicker from "./AgentKindPicker";
 import { AGENT_KINDS, kindName } from "./kinds";
+import { guessKind } from "./BriefEditor";
 import InstallSheet from "./InstallSheet";
+import Instructions, { useRulesLines, writtenFor } from "./Instructions";
 import PermissionsEditor, { levelOf, NO_BRANCH, offered, SecretsSheet } from "./PermissionsEditor";
 import ToolPicker, { toolLabel, toolSummary } from "./ToolPicker";
 import { forgetBand, useBand } from "./band";
 import Musician from "./Musician";
 import { useMusicianMode } from "./musicianMode";
 import { useSetupStatus } from "./useSetupStatus";
-import { Dropdown, DropdownLabel, Key, MenuButton, MenuHeading, MenuItem, MenuNote, Sheet, SidePanel, StatusMark, TextAction, TextField } from "./ui";
+import { Dropdown, DropdownLabel, Key, MenuButton, MenuHeading, MenuItem, MenuNote, Sheet, SidePanel, StatusMark, TextAction } from "./ui";
 import type { Instrument } from "./instruments";
 import { errorText } from "./format";
 import { useKept } from "./useKept";
@@ -48,7 +51,7 @@ function toolsLine(t: AgentTools, v: ToolChoice) {
 /** What the question about unsaved changes says the draft holds: "You changed its model and tools and haven’t saved them." */
 function unsaved(d: RoleChange) {
   const names = ([
-    [d.brief !== undefined, "instructions"],
+    [d.brief !== undefined || d.lines !== undefined, "instructions"],
     [d.level !== undefined || d.rules !== undefined || d.secrets !== undefined, "permissions"],
     [d.agent !== undefined, "coding agent"],
     [!d.agent && d.model !== undefined, "model"], // another coding agent stands for its model and effort too
@@ -62,58 +65,6 @@ function unsaved(d: RoleChange) {
 }
 const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 const idle = (n: number) => `${n === 1 ? "One" : n} of today’s messages did no work.`;
-
-/** The instructions, in a sheet of their own. Done only changes the draft; the panel's Save sends it. */
-function InstructionsSheet({ role, project, asker, onDone, onTyped, onClose }: {
-  role: RoleDraft;
-  project: string;
-  asker: string;
-  onDone: (brief: string) => void;
-  /** Each change of the text, so that a link to another place can ask before it drops it. */
-  onTyped: (brief: string) => void;
-  onClose: () => void;
-}) {
-  const [text, setText] = useState(role.brief);
-  const [before, setBefore] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
-  const [error, setError] = useState("");
-  const gone = useRef(false); // a late Improve answer must not land after Cancel
-  useEffect(() => {
-    gone.current = false;
-    return () => void (gone.current = true);
-  }, []);
-  const said = useRef(onTyped);
-  said.current = onTyped;
-  useEffect(() => said.current(text), [text]);
-  const improve = async () => {
-    setAsking(true);
-    setError("");
-    try {
-      const { brief } = await improveBrief(project, { ...role, brief: text });
-      if (gone.current) return;
-      setBefore(text);
-      setText(brief);
-    } catch (e) {
-      if (!gone.current) setError(errorText(e));
-    } finally {
-      if (!gone.current) setAsking(false);
-    }
-  };
-  return (
-    <Sheet size="md" title={<>Instructions for <code>{role.name}</code></>} onClose={onClose} actions={<>
-      <TextAction onClick={onClose}>Cancel</TextAction>
-      <Key kind="primary" onClick={() => (text.trim() ? onDone(text) : setError("Every agent needs instructions."))}>Done</Key>
-    </>}>
-      <TextField lines={8} aria-label="Instructions" readOnly={asking} value={text} onChange={setText} error={error || null} />
-      <div className="ad-improve">
-        <TextAction size="sm" align="start" disabled={asking} onClick={() => void improve()}>
-          {asking ? `Asking ${asker}…` : `Improve these instructions with ${asker === "Codex" ? "Codex" : "Claude"}`}
-        </TextAction>
-        {before !== null && !asking && <TextAction size="sm" onClick={() => { setText(before); setBefore(null); }}>Undo</TextAction>}
-      </div>
-    </Sheet>
-  );
-}
 
 /** The open agent details, while they hold changes that aren't saved. */
 let unsavedAt: { team: string; role: string; ask: (go: () => void) => void } | null = null;
@@ -141,7 +92,8 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
   const [agents, setAgents] = useState<SetupStatus["agents"] | null>(null);
   const [nodes, setNodes] = useState<MapNode[]>([]);
   const [open, setOpen] = useState<"brief" | "rules" | "tools" | "secrets" | null>(null);
-  const [typed, setTyped] = useState<string | null>(null); // instructions changed in their sheet, before Done
+  const [improving, setImproving] = useState(false);
+  const [before, setBefore] = useState<string | null>(null); // the text "Improve with …" replaced, for Undo
   const [installing, setInstalling] = useState<AgentKind | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [pointed, setPointed] = useState<Instrument | null>(null);
@@ -229,6 +181,35 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
     parent: nodes.find((n) => n.role === role)?.parent ?? null, brief, level: level as Level | null, secrets, rules, owns: d?.owns,
   };
 
+  const lines: Lines | null = draft.lines !== undefined ? draft.lines : d?.lines ?? null;
+  // Assieme's lines follow the level and the coding agent, also while they are only in the draft.
+  const asked = useRulesLines(d?.brief === undefined ? null : { team, role, change: {
+    ...(draft.level !== undefined && { level: draft.level }), ...(draft.secrets !== undefined && { secrets: draft.secrets }), ...(draft.agent && { agent: draft.agent }) } });
+  const setBrief = (text: string) => set("brief", text, text === (d?.brief ?? ""));
+  /** What was typed counts to the letter while the panel is open; spaces and empty lines alone are no change once it closes. */
+  const closeInstructions = () => {
+    setDraft((was) => {
+      const next = { ...was };
+      if (next.brief?.trim() === (d?.brief ?? "").trim()) delete next.brief;
+      if (sameLines(next.lines, d?.lines)) delete next.lines;
+      return next;
+    });
+    setOpen(null);
+  };
+  const improve = async () => {
+    setImproving(true);
+    setError("");
+    try {
+      const better = (await improveBrief(d?.project ?? "", asRole)).brief;
+      setBefore(brief);
+      setBrief(better);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setImproving(false);
+    }
+  };
+
   const save = async () => {
     if (sending.current) return; // a double click sends one call
     if (!dirty) return onClose();
@@ -249,21 +230,20 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
     }
   };
 
-  const unsafe = dirty || typed !== null;
   const next = useRef<(() => void) | null>(null); // where the person goes on to, after Discard or the Save on its way
   const ask = useCallback((go: () => void) => {
     next.current = go;
     if (!sending.current) setLeaving(true);
   }, []);
   useEffect(() => {
-    if (!unsafe) return;
+    if (!dirty) return;
     const mine = unsavedAt = { team, role, ask };
     const off = alone ? onWindowClose(() => ask(() => void windowDestroy())) : null;
     return () => {
       if (unsavedAt === mine) unsavedAt = null;
       void off?.then((f) => f());
     };
-  }, [unsafe, team, role, alone, ask]);
+  }, [dirty, team, role, alone, ask]);
 
   /** Keep editing: a Save later on goes nowhere either. */
   const stay = () => { next.current = null; setLeaving(false); };
@@ -297,22 +277,28 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
             ? <p className="ad-note failed" role="alert"><StatusMark state="failed" inLine /> {error}</p>
             : <p className="ad-note">{note}</p>}
           <TextAction size="sm" onClick={leave}>Cancel</TextAction>
-          {d && <Key kind="primary" disabled={saving} onClick={() => void save()}>Save</Key>}
+          {d && <Key kind="primary" disabled={saving || improving} onClick={() => void save()}>Save</Key>}
         </>}>
         {!d && !error && <p className="ad-note" role="status">Loading…</p>}
         {d && (
           <div className="ad">
             {saved && (
               <section>
-                <div className="ad-head"><h3>Instructions</h3><TextAction size="sm" align="end" onClick={() => setOpen("brief")}>Edit…</TextAction></div>
+                <div className="ad-head"><h3>Instructions</h3><TextAction size="sm" align="end" disabled={improving} onClick={() => setOpen("brief")}>Edit…</TextAction></div>
                 <p className="ad-brief">{brief}</p>
+                {asked.lines?.[role] && <p>{linesLine(asked.lines[role], lines)}</p>}
+                <div className="ad-improve">
+                  <TextAction size="sm" align="start" disabled={improving} onClick={() => void improve()}>
+                    {improving ? `Asking ${asker}…` : `Improve with ${asker === "Codex" ? "Codex" : "Claude"}`}</TextAction>
+                  {before !== null && !improving && <TextAction size="sm" onClick={() => { setBrief(before); setBefore(null); }}>Undo</TextAction>}
+                </div>
                 <div className="ad-row">
                   <span aria-hidden="true">Permissions</span>
                   {d.checkout === "read-only" && !offered("full", asRole, nodes.map((n) => ({ name: n.role, parent: n.parent }))) ? (
                     // the one level it can have, and why; a Dropdown holds no heading or note
                     <div className="ui-dropdown inline">
                       <MenuButton className="ui-dropdown-field" width={312} ariaLabel="Permissions Read only" label={<DropdownLabel>Read only</DropdownLabel>}>
-                        <MenuHeading>What <code>{role}</code> can do</MenuHeading>
+                        <MenuHeading>What <code>{role}</code> may do</MenuHeading>
                         <MenuItem checked>Read only</MenuItem>
                         {presets?.permissions && <MenuItem checked={false} onSelect={() => setOpen("rules")}>Your own rules…</MenuItem>}
                         <MenuNote>{NO_BRANCH}</MenuNote>
@@ -421,9 +407,11 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
         )}
       </SidePanel>
       {open === "brief" && (
-        <InstructionsSheet role={asRole} project={d?.project ?? ""} asker={asker} onClose={() => { setTyped(null); setOpen(null); }}
-          onTyped={(text) => setTyped(text === brief ? null : text)}
-          onDone={(text) => { setTyped(null); set("brief", text, text.trim() === (d?.brief ?? "").trim()); setOpen(null); }} />
+        <Instructions title={<>Instructions for <code>{role}</code></>} subtitle="It reads this text before it starts. Edit, add or delete any line."
+          icon={playing ? <Musician instrument={playing} state="idle" role={role} noDot /> : undefined}
+          who={writtenFor({ ...asRole, kind: tools?.role_kind ?? guessKind(role) }, nodes.map((n) => ({ name: n.role, parent: n.parent })))}
+          brief={brief} onBrief={(text) => { setBefore(null); setBrief(text); }} lines={lines} onLines={(l) => set("lines", l, false)}
+          asked={asked} name={role} onClose={closeInstructions} />
       )}
       {open === "rules" && presets?.permissions && (
         <PermissionsEditor role={asRole} project={d?.project ?? ""} table={presets.permissions} asker={asker}
@@ -450,7 +438,7 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
           <Key onClick={() => { onClose(); next.current?.(); }}>Discard</Key>
           <Key kind="primary" onClick={stay}>Keep editing</Key>
         </>}>
-          <p>{unsaved(typed === null ? draft : { ...draft, brief: typed })}</p>
+          <p>{unsaved(draft)}</p>
         </Sheet>
       )}
     </div>

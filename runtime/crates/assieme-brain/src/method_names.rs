@@ -149,6 +149,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "reviewer.status",
     "reviewer.step",
     "reviewer.wrong",
+    "rules.lines",
     "schedule.list",
     "schedule.pause",
     "schedule.remove",

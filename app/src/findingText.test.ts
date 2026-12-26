@@ -7,7 +7,7 @@ const NOTES = "auth/login.py, line 42. High priority. The sign-in endpoint check
 
 test("a task draft holds frame 7's title and notes, without the sentence that asks for a check", () => {
   expect(taskDraft(finding())).toEqual({
-    finding: 1, title: "Fix: Sign-in accepts unlimited password attempts", by: "builder", confirmedBy: "reviewer",
+    finding: 1, title: "Fix: Sign-in accepts unlimited password attempts", fixer: "builder", confirmedBy: "reviewer",
     notes: `${NOTES}, confirmed by reviewer: “Sent 500 wrong passwords in a row. All 500 were checked.”`,
   });
 });

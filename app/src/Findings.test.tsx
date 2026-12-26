@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState, type ReactNode } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
-import type { FindingsData, ReviewWaiting, TaskDraft, TeamFinding } from "./bridge";
+import type { FindingsData, Pane, ReviewWaiting, TaskDraft, TeamFinding } from "./bridge";
 import { b } from "./test/bridgeMock";
 import { at, check, finding, FOUR, task } from "./test/fixtures/findings";
 
@@ -12,16 +12,18 @@ import { taskDraft } from "./findingText";
 import { waitingFor } from "./test/fixtures/window";
 import { button, flush } from "./test/helpers";
 
-type Props = { waiting?: ReviewWaiting[]; open?: number | null; narrow?: boolean };
+const pane = (role: string, over: Partial<Pane> = {}) => ({ role, state: "idle", edits: true, ...over }) as Pane;
+const CREW = [pane("builder"), pane("reviewer", { edits: false })];
+type Props = { panes?: Pane[]; waiting?: ReviewWaiting[]; open?: number | null; narrow?: boolean };
 const spies = () => ({
-  onBack: vi.fn(), onAddTasks: vi.fn<(d: TaskDraft[]) => void>(), onOpenBoard: vi.fn(), onReview: vi.fn(),
+  onBack: vi.fn(), onAddTasks: vi.fn<(d: TaskDraft[], addAgent?: boolean) => void>(), onOpenBoard: vi.fn(), onReview: vi.fn(),
   onRemoved: vi.fn<(n: ReactNode) => void>(),
 });
 
 /** The page with its open finding kept by the caller, as Window keeps it. */
-function Page({ data, waiting = [], open: first = null, narrow = false, calls }: Props & { data: FindingsData; calls: ReturnType<typeof spies> }) {
+function Page({ data, panes = CREW, waiting = [], open: first = null, narrow = false, calls }: Props & { data: FindingsData; calls: ReturnType<typeof spies> }) {
   const [open, setOpen] = useState<number | null>(first);
-  return <Findings team="shop" data={data} waiting={waiting} open={open} narrow={narrow} onOpen={setOpen} {...calls} />;
+  return <Findings team="shop" data={data} panes={panes} waiting={waiting} open={open} narrow={narrow} onOpen={setOpen} {...calls} />;
 }
 
 const show = async (findings: TeamFinding[], props: Props = {}, files_changed: boolean | null = false) => {
@@ -45,6 +47,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   b.findingStep.mockResolvedValue(null);
   b.findingIgnore.mockResolvedValue({ ok: true });
+  b.boardAdd.mockResolvedValue({ told: "now" });
   b.terminalOpenFile.mockResolvedValue({ ok: true });
 });
 
@@ -74,28 +77,85 @@ test("‹ Team overview goes back", async () => {
   expect(calls.onBack).toHaveBeenCalled();
 });
 
-test("with none ticked, Add task… sends the open finding's draft", async () => {
+test("Have builder fix it gives the open finding to that agent in one click, and asks for a check", async () => {
+  const { again } = await show(FOUR);
+  expect(foot()?.textContent).toBe("Ignore this findingChoose another agent…Have builder fix it");
+  fireEvent.click(button("Have builder fix it"));
+  fireEvent.click(button("Have builder fix it"));
+  await flush();
+  const { title, notes } = taskDraft(FOUR[0]);
+  expect(b.boardAdd.mock.calls).toEqual([["shop", title, "builder", `${notes} When fixed, ask reviewer to check it.`, 1]]);
+  expect(button("Have builder fix it")).toBeDisabled(); // until the findings show its task
+  await again([finding({ task: task(), fixer: null }), ...FOUR.slice(1)]);
+  expect(foot()?.textContent).toContain("builder was told at 14:33.");
+});
+
+test("the note asks only a running agent that doesn't make the fix", async () => {
+  const own = finding({ fixer: "reviewer" });
+  const first = await show([own], { panes: [pane("reviewer")] });
+  fireEvent.click(button("Have reviewer fix it"));
+  await flush();
+  expect(b.boardAdd).toHaveBeenLastCalledWith("shop", taskDraft(own).title, "reviewer", taskDraft(own).notes, 1);
+  first.unmount();
+  await show([finding()], { panes: [pane("builder"), pane("reviewer", { state: "exited" })] });
+  fireEvent.click(button("Have builder fix it"));
+  await flush();
+  expect(b.boardAdd).toHaveBeenLastCalledWith("shop", taskDraft(own).title, "builder", taskDraft(own).notes, 1);
+});
+
+test("a fix that can't be given says why, and can be tried again", async () => {
+  b.boardAdd.mockRejectedValue("This board is full. Remove some finished cards first.");
+  await show(FOUR);
+  fireEvent.click(button("Have builder fix it"));
+  await flush();
+  expect(screen.getByRole("alert").textContent).toBe("This board is full. Remove some finished cards first.");
+  expect(button("Have builder fix it")).toBeEnabled();
+});
+
+test("findings that suit different agents go to each of them; three for one agent are them", async () => {
+  await show([finding(), finding({ id: 2, title: "Second", fixer: "builder-2" }), finding({ id: 3, title: "Third" }), finding({ id: 4, title: "Fourth" })]);
+  fireEvent.click(box(finding().title));
+  fireEvent.click(box("Second"));
+  fireEvent.click(button("Have 2 agents fix them"));
+  await flush();
+  expect(b.boardAdd.mock.calls.map((c) => [c[2], c[4]])).toEqual([["builder", 1], ["builder-2", 2]]);
+  fireEvent.click(box("Second"));
+  fireEvent.click(box("Third"));
+  fireEvent.click(box("Fourth"));
+  expect(button("Have builder fix them")).toBeInTheDocument();
+});
+
+test("no agent can edit files: the page says so and adds one for the finding; a stopped team only adds the task", async () => {
+  const none = finding({ fixer: null });
+  const { calls, unmount } = await show([none], { panes: [pane("reviewer", { edits: false })] });
+  expect(foot()?.textContent).toBe("Ignore this findingNo agent in this team can edit files.+ Add agent to fix it");
+  fireEvent.click(button("+ Add agent to fix it"));
+  expect(calls.onAddTasks).toHaveBeenCalledWith([taskDraft(none)], true);
+  unmount();
+  await show([none], { panes: [pane("builder", { state: "exited" })] });
+  expect(foot()?.textContent).toBe("Ignore this findingAdd task…");
+});
+
+test("with none ticked, Choose another agent… sends the open finding's draft", async () => {
   const { calls } = await show(FOUR);
-  expect(foot()?.textContent).toContain("Opens a new task, filled in from this finding.");
-  expect(foot()?.querySelector(".left-note")).toBeNull();
   fireEvent.click(within(list()).getByRole("button", { name: /Failed sign-ins/ }));
-  fireEvent.click(button("Add task…"));
-  expect(calls.onAddTasks).toHaveBeenCalledWith([taskDraft(FOUR[1])]);
+  fireEvent.click(button("Choose another agent…"));
+  expect(calls.onAddTasks).toHaveBeenCalledWith([taskDraft(FOUR[1])], undefined);
   fireEvent.click(button("Ignore this finding"));
   await flush();
   expect(b.findingIgnore).toHaveBeenCalledWith("shop", 2, true);
 });
 
-test("two ticked: each becomes a task, both can be ignored, and Clear unticks them", async () => {
+test("two ticked: each becomes a task, both can be ignored, and Clear selection unticks them", async () => {
   const { calls } = await show(FOUR);
   fireEvent.click(box(FOUR[0].title));
   fireEvent.click(box(FOUR[2].title));
-  expect(foot()?.textContent).toContain("2 findings chosen. Each becomes its own Board task.");
-  fireEvent.click(button("Add 2 tasks…"));
-  expect(calls.onAddTasks).toHaveBeenCalledWith([taskDraft(FOUR[0]), taskDraft(FOUR[2])]);
-  fireEvent.click(button("Clear"));
+  expect(foot()?.textContent).toBe("Ignore 2 findingsClear selectionChoose another agent…Have builder fix both");
+  fireEvent.click(button("Choose another agent…"));
+  expect(calls.onAddTasks).toHaveBeenCalledWith([taskDraft(FOUR[0]), taskDraft(FOUR[2])], undefined);
+  fireEvent.click(button("Clear selection"));
   expect(box(FOUR[0].title)).toHaveAttribute("aria-checked", "false");
-  expect(button("Add task…")).toBeInTheDocument();
+  expect(button("Ignore this finding")).toBeInTheDocument();
   fireEvent.click(box(FOUR[0].title));
   fireEvent.click(box(FOUR[2].title));
   fireEvent.click(button("Ignore 2 findings"));
@@ -197,8 +257,10 @@ test("a poll with one more finding keeps the open one and the ticks", async () =
   await again([...FOUR, finding({ id: 5, title: "A new one", at_ms: at(14, 1) })]);
   expect(screen.getByRole("heading", { level: 3 }).textContent).toBe(FOUR[2].title);
   expect(box(FOUR[1].title)).toHaveAttribute("aria-checked", "true");
-  expect(foot()?.textContent).toContain(`1 finding chosen: ${FOUR[1].title}. Clear`);
-  expect(button("Add 1 task…")).toBeInTheDocument();
+  expect(foot()?.textContent).toBe("Ignore 1 findingClear selectionChoose another agent…Have builder fix it");
+  fireEvent.click(button("Have builder fix it"));
+  await flush();
+  expect(b.boardAdd.mock.calls.map((c) => c[4])).toEqual([2]); // the ticked one, not the open one
 });
 
 test("a ticked finding that got a task or was fixed elsewhere is unticked", async () => {
@@ -206,7 +268,7 @@ test("a ticked finding that got a task or was fixed elsewhere is unticked", asyn
   fireEvent.click(box(FOUR[0].title));
   fireEvent.click(box(FOUR[1].title));
   await again([finding({ task: task() }), { ...FOUR[1], state: "fixed" }, FOUR[2], FOUR[3]]);
-  expect(foot()?.textContent).not.toContain("chosen");
+  expect(foot()?.textContent).not.toContain("Clear selection");
   await again(FOUR); // and stays unticked when it opens again
   expect(box(FOUR[0].title)).toHaveAttribute("aria-checked", "false");
 });
@@ -256,7 +318,7 @@ test("narrow: the list first; an open finding has its place in the list, and Bac
   expect(screen.getByText("1 of 4")).toBeInTheDocument();
   expect(screen.queryByRole("list", { name: "Findings" })).toBeNull();
   expect(button("‹ Findings")).toHaveFocus();
-  expect(button("Add task…")).toBeInTheDocument();
+  expect(button("Have builder fix it")).toBeInTheDocument();
   fireEvent.click(button("‹ Findings"));
   expect(within(list()).getByRole("button", { name: /Sign-in accepts/ })).toHaveFocus();
 });
@@ -264,12 +326,12 @@ test("narrow: the list first; an open finding has its place in the list, and Bac
 test("narrow: an open finding's page acts on that finding, not on the ones ticked in the list", async () => {
   await show(FOUR, { narrow: true });
   fireEvent.click(within(list()).getAllByRole("checkbox")[1]);
-  expect(foot()?.textContent).toContain("1 finding chosen:");
+  expect(button("Clear selection")).toBeInTheDocument();
   fireEvent.click(within(list()).getByRole("button", { name: /Sign-in accepts/ }));
-  expect(button("Add task…")).toBeInTheDocument();
-  expect(foot()?.textContent).not.toContain("chosen");
+  expect(button("Ignore this finding")).toBeInTheDocument();
+  expect(foot()?.textContent).not.toContain("Clear selection");
   fireEvent.click(button("‹ Findings"));
-  expect(foot()?.textContent).toContain("1 finding chosen:"); // still ticked
+  expect(button("Clear selection")).toBeInTheDocument(); // still ticked
 });
 
 test("Remove task removes the Board card and hands the Board's notice with Undo to the window", async () => {

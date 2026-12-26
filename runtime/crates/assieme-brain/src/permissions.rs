@@ -583,6 +583,108 @@ pub fn push_refusal(command: &str) -> Option<String> {
     refusal(&rules, command)
 }
 
+/// The checkout `dir` is in: its top folder, and the git folder it shares with the project's other checkouts.
+fn checkout_at(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let top = dir.ancestors().find(|d| d.join(".git").exists())?;
+    let git = top.join(".git");
+    let shared = match std::fs::read_to_string(&git) {
+        Ok(text) => PathBuf::from(text.trim().strip_prefix("gitdir: ")?.split("/worktrees/").next()?),
+        Err(_) => git, // a folder: the project's own checkout, or a repository of its own
+    };
+    Some((top.to_path_buf(), crate::worktree::real(&shared.to_string_lossy())))
+}
+
+/// What the word after git's own options runs, when it is an alias: a git command, or `!` and a shell command.
+fn alias_of(dir: &Path, options: &[String], word: &str) -> Option<String> {
+    const COMMON: &str = "add apply blame branch cat-file check-ignore checkout cherry-pick clean clone commit config describe \
+        diff fetch for-each-ref grep init log ls-files ls-tree merge merge-base mv pull push rebase reflog remote reset \
+        restore rev-list rev-parse revert rm show show-ref stash status submodule switch tag update-ref version worktree";
+    if COMMON.split_whitespace().any(|c| c == word) || !word.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return None; // git lets no alias take the name of one of its own commands
+    }
+    let name = format!("alias.{word}");
+    let set = options.windows(2).filter(|o| o[0] == "-c").find_map(|o| o[1].strip_prefix(&name)?.strip_prefix('='));
+    let own = || Some(crate::worktree::run(&dir.to_string_lossy(), &["config", "--get", &name])).filter(|o| o.ok);
+    set.map(String::from).or_else(|| Some(own()?.out)).filter(|a| !a.is_empty())
+}
+
+/// Why an agent whose level blocks merging may not run `command`, or None: it changes commits in the project folder or in
+/// another agent's copy, where merging would be refused, or it hides a refused command behind an alias. `own`: the
+/// agent's copy. `at`: where the command runs.
+/// shortcut: a folder named by a variable isn't followed, and `(cd x)` counts for what comes after it as well.
+pub fn history_refusal(own: &Path, at: &Path, command: &str) -> Option<String> {
+    history_in(&checkout_at(own)?, at, command, 0)
+}
+
+fn history_in(own: &(PathBuf, PathBuf), at: &Path, command: &str, depth: u8) -> Option<String> {
+    const CHANGES: [&str; 11] =
+        ["am", "checkout", "cherry-pick", "clean", "commit", "pull", "rebase", "reset", "restore", "revert", "switch"];
+    let to = |from: &Path, dir: &str| {
+        let dir = dir.strip_prefix('~').map_or_else(|| dir.to_string(), |d| format!("{}{d}", crate::rules::home()));
+        let there = crate::worktree::real(&from.join(dir).to_string_lossy());
+        if there.is_dir() { there } else { from.to_path_buf() }
+    };
+    let say = |what: &str| {
+        Some(format!(
+            "Assieme's rules for this agent block `git {what}. {NO_WAY_ROUND} Finish the rest, then say what was refused."
+        ))
+    };
+    readings(command).iter().find_map(|text| {
+        let mut dir = crate::worktree::real(&at.to_string_lossy());
+        crate::shell::segments(text)?.iter().find_map(|segment| {
+            let (_, words, script) = started(segment);
+            if let Some(script) = script.filter(|_| depth < 3) {
+                return history_in(own, &dir, script, depth + 1);
+            }
+            let args = words.get(1..)?;
+            match crate::util::base_name(words.first()?) {
+                "cd" => {
+                    dir = to(&dir, args.first().map_or("~", String::as_str));
+                    return None;
+                }
+                "git" => {}
+                _ => return None,
+            }
+            let rest = after_git_options(args);
+            let options = &args[..args.len() - rest.len()];
+            let (word, rest) = rest.split_first()?;
+            let there = options.windows(2).filter(|o| o[0] == "-C").fold(dir.clone(), |d, o| to(&d, &o[1]));
+            if let Some(alias) = alias_of(&there, options, word).filter(|_| depth < 3) {
+                let whole = alias.strip_prefix('!').map_or_else(|| format!("git {alias}"), String::from);
+                let whole = format!("{whole} {}", shlex::try_join(rest.iter().map(String::as_str)).unwrap_or_default());
+                return push_refusal(&whole).or_else(|| history_in(own, &there, &whole, depth + 1));
+            }
+            let forced = word == "branch" && rest.iter().any(|a| a == "-f" || a == "--force");
+            if word == "update-ref" || forced {
+                return say(&format!(
+                    "{word}{}`: it can move a branch that is not this agent's",
+                    if forced { " -f" } else { "" }
+                ));
+            }
+            if !CHANGES.contains(&word.as_str()) {
+                return None;
+            }
+            // `--git-dir` is given as `--git-dir=x` or as two words
+            let git_dir = options.iter().enumerate().find_map(|(i, o)| {
+                o.strip_prefix("--git-dir=")
+                    .or_else(|| (o == "--git-dir").then(|| options.get(i + 1))?.map(String::as_str))
+            });
+            let elsewhere = match git_dir {
+                Some(d) => {
+                    crate::worktree::real(&there.join(d).to_string_lossy()) == own.1 && own.0.join(".git") != own.1
+                }
+                None => checkout_at(&there).is_some_and(|(top, shared)| shared == own.1 && top != own.0),
+            };
+            if !elsewhere {
+                return None;
+            }
+            say(&format!(
+                "{word}` outside its own copy: the project folder and the other agents' copies are not its to change"
+            ))
+        })
+    })
+}
+
 const NO_WAY_ROUND: &str = "Do not get the same result another way.";
 
 /// What an item stands for, in words.
@@ -595,38 +697,46 @@ fn refused(why: &str, next: &str) -> String {
     format!("{why}. {next} Finish the rest, then say what was refused.")
 }
 
-fn refused_in<'a>(rules: &'a [(Program, String)], command: &str, depth: u8) -> Option<&'a (Program, String)> {
-    // The parser drops a comment's line end with it, which would join the next line to this one. Read both ways, as a
-    // ` #` inside quotes is no comment.
+/// The parser drops a comment's line end with it, which would join the next line to this one. So a command is read both
+/// ways, as a ` #` inside quotes is no comment.
+fn readings(command: &str) -> [std::borrow::Cow<'_, str>; 2] {
     static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)[ \t]#.*$").expect("a fixed pattern"));
+    [COMMENT.replace_all(command, ""), command.into()]
+}
+
+/// What a segment starts: its words, the same behind `sudo`, `env` and the like, and the script a shell is given.
+fn started(segment: &[String]) -> (&[String], &[String], Option<&String>) {
     static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(if|then|elif|else|while|until|do|!|\{|nohup|\w+=.*)$").expect("a fixed pattern")
     });
-    let texts = [COMMENT.replace_all(command, ""), command.into()];
-    texts.iter().filter_map(|t| crate::shell::segments(t)).flatten().find_map(|segment| {
-        let mut words = &segment[segment.iter().take_while(|w| BEFORE.is_match(w)).count()..];
-        if words.first().is_some_and(|w| w == "xargs") {
-            let own = |w: &&String| w.starts_with('-') || w.bytes().all(|b| b.is_ascii_digit());
-            words = &words[1 + words[1..].iter().take_while(own).count()..];
+    let mut words = &segment[segment.iter().take_while(|w| BEFORE.is_match(w)).count()..];
+    if words.first().is_some_and(|w| w == "xargs") {
+        let own = |w: &&String| w.starts_with('-') || w.bytes().all(|b| b.is_ascii_digit());
+        words = &words[1 + words[1..].iter().take_while(own).count()..];
+    }
+    let real = crate::shell::core(words);
+    let script = match real.first().map(|w| crate::util::base_name(w)) {
+        Some("bash" | "sh" | "zsh") => {
+            real.iter().position(|w| w.starts_with('-') && !w.starts_with("--") && w.ends_with('c')).map(|i| i + 1)
         }
-        let real = crate::shell::core(words); // behind `sudo`, `env` and the like
-        let script = match real.first().map(|w| crate::util::base_name(w)) {
-            Some("bash" | "sh" | "zsh") => {
-                real.iter().position(|w| w.starts_with('-') && !w.starts_with("--") && w.ends_with('c')).map(|i| i + 1)
-            }
-            Some("eval") => Some(1),
-            _ => None,
-        };
-        let inner = script.and_then(|i| real.get(i)).filter(|_| depth < 3);
+        Some("eval") => Some(1),
+        _ => None,
+    };
+    (words, real, script.and_then(|i| real.get(i)))
+}
+
+fn refused_in<'a>(rules: &'a [(Program, String)], command: &str, depth: u8) -> Option<&'a (Program, String)> {
+    readings(command).iter().filter_map(|t| crate::shell::segments(t)).flatten().find_map(|segment| {
+        let (words, real, script) = started(&segment);
         [words, real]
             .into_iter()
             .find_map(|w| rules.iter().find(|r| runs(w, &r.0)))
-            .or_else(|| inner.and_then(|c| refused_in(rules, c, depth + 1)))
+            .or_else(|| script.filter(|_| depth < 3).and_then(|c| refused_in(rules, c, depth + 1)))
     })
 }
 
 /// What git's own options leave of its arguments: `-C dir push` runs `push`.
-/// shortcut: an alias, also one set with `-c`, still hides what it runs.
+/// An alias hides what it runs here: `history_refusal` follows it.
 fn after_git_options(mut args: &[String]) -> &[String] {
     const WITH_VALUE: [&str; 7] =
         ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"];
@@ -1014,6 +1124,66 @@ mod tests {
         assert!(why.contains("block `git merge`: Push, tags, merge. Do not get the same result another way."), "{why}");
         assert_eq!(push_refusal("git -C . commit -m 'fix push'"), None);
         assert_eq!(push_refusal("curl https://example.com"), None, "Claude Code's own rules cover the rest");
+    }
+
+    /// Commits may change in the agent's own copy only: the project folder's branch is the person's, a merge brings work in.
+    #[test]
+    fn history_changes_only_in_the_agents_own_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = crate::worktree::real(&tmp.path().to_string_lossy());
+        let (project, own, other, apart) =
+            (top.join("p"), top.join("p/.copies/own"), top.join("p/.copies/other"), top.join("apart"));
+        let git = |at: &Path, args: &[&str]| {
+            let id = ["-c", "user.name=a", "-c", "user.email=a@b.c"];
+            let done = crate::worktree::git(&at.to_string_lossy(), &[&id[..], args].concat());
+            assert!(done.is_ok_and(|o| o.status.success()), "{args:?}");
+        };
+        for dir in [&project, &apart] {
+            std::fs::create_dir_all(dir.join("src")).unwrap();
+            git(dir, &["init", "-q", "-b", "main"]);
+            git(dir, &["commit", "-q", "--allow-empty", "-m", "x"]);
+        }
+        for (dir, branch) in [(&own, "own"), (&other, "other")] {
+            git(&project, &["worktree", "add", "-q", "-b", branch, &dir.to_string_lossy()]);
+        }
+        git(&project, &["config", "alias.publish", "push origin"]);
+        git(&project, &["config", "alias.back", "!git -C ../.. reset --hard HEAD~1"]);
+        std::fs::create_dir_all(own.join("src")).unwrap();
+        let why = |c: &str| history_refusal(&own, &own, c);
+        let p = project.to_string_lossy();
+        for c in [
+            format!("git -C {p} cherry-pick own"),
+            format!("cd {p} && git reset --hard own"),
+            format!("cd {p}/src; git commit -am x > out.txt"),
+            format!("bash -c 'cd {p} && git rebase own'"),
+            format!("git --git-dir={p}/.git --work-tree {p} reset --hard own"),
+            "git -C ../other revert HEAD".into(),
+            "cd ../.. && git checkout own".into(),
+            "git update-ref refs/heads/main own".into(),
+            "git branch -f main own".into(),
+            "git publish".into(),
+            "git back".into(),
+            "git -c alias.x=push x origin main".into(),
+        ] {
+            assert!(why(&c).is_some(), "{c}");
+        }
+        for c in [
+            "git reset --hard HEAD~1".to_string(),
+            "git cherry-pick other".into(),
+            "cd src && git commit -am x".into(),
+            "cd src && cd .. && git rebase main".into(),
+            format!("git -C {p} log --oneline"),
+            format!("cd {p} && git status"),
+            format!("git -C {} commit -m x", apart.display()),
+            "git branch --list main".into(),
+            "git nosuchcommand".into(),
+            "echo 'git update-ref x'".into(),
+        ] {
+            assert_eq!(why(&c), None, "{c}");
+        }
+        assert!(history_refusal(&own, &project, "git reset --hard own").is_some(), "its shell went there before");
+        let said = why("cd ../.. && git reset --hard own").unwrap();
+        assert!(said.starts_with("Assieme's rules for this agent block `git reset` outside its own copy"), "{said}");
     }
 
     fn lists(kind: &str, r: &Role, test: Option<Program>) -> Option<(Vec<String>, Vec<String>, String)> {

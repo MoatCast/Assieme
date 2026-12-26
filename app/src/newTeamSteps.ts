@@ -26,7 +26,7 @@ const NOTES: Record<string, string> = {
 export const presetNote = (p: Preset, last: boolean) =>
   last ? `${teamSummary(p.roles)} · your last team, ${p.id}` : NOTES[p.id] ?? teamSummary(p.roles);
 
-// ---- Setup flow pages 4 to 8b (Paper "Setup flow"): Task, Team and start, Choose a different team, Team rules. ----
+// ---- Setup flow pages 4 to 8b (Paper "Setup flow"): Task, Team and start, Choose a different team. ----
 
 const NUMBER = ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
 

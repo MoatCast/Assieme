@@ -1390,7 +1390,11 @@ impl Brain {
             }
             Some(("practices", sub)) => {
                 settings::check(key, value)?;
-                activity::change_practice(sub, value == true, &self.rt, None, None)?;
+                activity::change_practice(sub, value == true, None, None)?;
+            }
+            Some(("lines", sub)) => {
+                settings::check(key, value)?;
+                activity::change_lines(sub, value, &self.rt, None, None)?;
             }
             _ => drop(settings::set_value(key, value, None)?),
         }

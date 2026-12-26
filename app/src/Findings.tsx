@@ -2,11 +2,12 @@
 // and what can be done with it at the foot.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  boardRemove, boardUndo, findingIgnore, findingStep, findingsList, isNotAvailableYet, terminalOpenFile,
-  type BoardStatus, type FindingCheck, type FindingStep, type FindingsData, type FindingTask, type ReviewWaiting, type TaskDraft, type TeamFinding,
+  boardAdd, boardRemove, boardUndo, findingIgnore, findingStep, findingsList, isNotAvailableYet, terminalOpenFile,
+  type BoardStatus, type FindingCheck, type FindingStep, type FindingsData, type FindingTask, type Pane, type ReviewWaiting, type TaskDraft, type TeamFinding,
 } from "./bridge";
-import { atTime, closedByYou, confirmation, countLine, isOpen, lastFix, PRIORITY, punct, sorted, stamp, taskDraft, verdict } from "./findingText";
+import { askCheck, atTime, closedByYou, confirmation, countLine, isOpen, lastFix, PRIORITY, sorted, stamp, taskDraft, verdict } from "./findingText";
 import { errorText, plural } from "./format";
+import { tickStep } from "./GettingStarted";
 import { StepPane, type OpenStep } from "./ReviewDiff";
 import { Checkbox, Key, Notice, StatusMark, TextAction } from "./ui";
 import { useQueuedPoll } from "./usePoll";
@@ -53,16 +54,18 @@ export function FindingVerdict({ finding }: { finding: TeamFinding }) {
   );
 }
 
-export default function Findings({ team, data, waiting, open, narrow, onOpen, onBack, onAddTasks, onOpenBoard, onReview, onRemoved }: {
+export default function Findings({ team, data, panes, waiting, open, narrow, onOpen, onBack, onAddTasks, onOpenBoard, onReview, onRemoved }: {
   team: string;
   data: FindingsData;
+  panes: Pane[];
   waiting: ReviewWaiting[];
   /** The finding the person chose. */
   open: number | null;
   narrow: boolean;
   onOpen: (finding: number | null) => void;
   onBack: () => void;
-  onAddTasks: (drafts: TaskDraft[]) => void;
+  /** `addAgent`: no agent can edit files, so one is added first. */
+  onAddTasks: (drafts: TaskDraft[], addAgent?: boolean) => void;
   onOpenBoard: () => void;
   onReview: (role: string) => void;
   /** A notice about a removed task, held by the window so it stays while the page is left. */
@@ -106,6 +109,33 @@ export default function Findings({ team, data, waiting, open, narrow, onOpen, on
     } finally {
       refreshFindings();
     }
+  };
+  const running = panes.filter((p) => p.state !== "exited");
+  const busy = useRef(false); // a second click before React re-renders must not add them again
+  const [fixing, setFixing] = useState(false);
+  useEffect(() => { if (!busy.current) setFixing(false); }, [data]); // until the findings say who has them
+  const fix = async (fs: TeamFinding[]) => {
+    if (busy.current) return;
+    busy.current = true;
+    setFixing(true);
+    setError("");
+    const why = new Set<string>();
+    for (const f of fs) {
+      const { title, notes, fixer, confirmedBy } = taskDraft(f);
+      const ask = running.some((p) => p.role === confirmedBy) && askCheck(confirmedBy, fixer);
+      try {
+        await boardAdd(team, title, fixer, [notes, ask].filter(Boolean).join(" "), f.id);
+      } catch (e) {
+        why.add(errorText(e));
+      }
+    }
+    busy.current = false;
+    if (why.size) {
+      setError([...why].join(" "));
+      setFixing(false);
+    }
+    if (why.size < fs.length) void tickStep("board");
+    refreshFindings();
   };
   const remove = async (f: TeamFinding, task: FindingTask) => {
     setError("");
@@ -228,7 +258,8 @@ export default function Findings({ team, data, waiting, open, narrow, onOpen, on
       </div>
       {error && <p className="findings-error" role="alert">{error}</p>}
       <Foot chosen={narrow && shown ? [] : chosen} current={listOnly ? undefined : current} team={team} waiting={waiting}
-        onAdd={(fs) => onAddTasks(fs.map(taskDraft))} onIgnore={(fs) => void ignore(fs.map((f) => f.id), true)}
+        fixing={fixing} noEditor={running.length > 0 && running.every((p) => p.edits === false)} onFix={(fs) => void fix(fs)}
+        onAdd={(fs, addAgent) => onAddTasks(fs.map(taskDraft), addAgent)} onIgnore={(fs) => void ignore(fs.map((f) => f.id), true)}
         onClear={() => setTicked(new Set())} onOpenBoard={onOpenBoard} onReview={onReview} onRemove={(f, t) => void remove(f, t)} />
     </div>
   );
@@ -316,9 +347,43 @@ function toldLine(task: FindingTask): ReactNode {
   }
 }
 
-function Foot({ chosen, current, team, waiting, onAdd, onIgnore, onClear, onOpenBoard, onReview, onRemove }: {
-  chosen: TeamFinding[]; current: TeamFinding | undefined; team: string; waiting: ReviewWaiting[];
-  onAdd: (findings: TeamFinding[]) => void; onIgnore: (findings: TeamFinding[]) => void; onClear: () => void;
+/** What to do with these open findings: the agent that suits each fixes it, or the person chooses one. */
+function FixFoot({ findings, ticked, fixing, noEditor, onFix, onAdd, onIgnore, onClear }: {
+  findings: TeamFinding[]; ticked: boolean; fixing: boolean; noEditor: boolean;
+  onFix: (findings: TeamFinding[]) => void; onAdd: (findings: TeamFinding[], addAgent?: boolean) => void;
+  onIgnore: (findings: TeamFinding[]) => void; onClear: () => void;
+}) {
+  const n = findings.length;
+  const them = n === 1 ? "it" : n === 2 ? "both" : "them";
+  const fixers = [...new Set(findings.map((f) => f.fixer))];
+  const ready = fixers.every(Boolean);
+  return (
+    <footer className="findings-foot fix">
+      <div className="actions">
+        <TextAction onClick={() => onIgnore(findings)}>{ticked ? `Ignore ${plural(n, "finding")}` : "Ignore this finding"}</TextAction>
+        {ticked && <TextAction onClick={onClear}>Clear selection</TextAction>}
+      </div>
+      <div className="next">
+        {!ready && noEditor && <p>No agent in this team can edit files.</p>}
+        <div className="actions">
+          {ready ? (
+            <>
+              <TextAction onClick={() => onAdd(findings)}>Choose another agent…</TextAction>
+              <Key kind="primary" disabled={fixing} onClick={() => onFix(findings)}>
+                {fixers.length > 1 ? `Have ${fixers.length} agents fix them` : `Have ${fixers[0]} fix ${them}`}
+              </Key>
+            </>
+          ) : noEditor ? <Key kind="primary" onClick={() => onAdd(findings, true)}>+ Add agent to fix {them}</Key>
+            : <Key kind="primary" onClick={() => onAdd(findings)}>{ticked ? `Add ${plural(n, "task")}…` : "Add task…"}</Key>}
+        </div>
+      </div>
+    </footer>
+  );
+}
+
+function Foot({ chosen, current, team, waiting, fixing, noEditor, onFix, onAdd, onIgnore, onClear, onOpenBoard, onReview, onRemove }: {
+  chosen: TeamFinding[]; current: TeamFinding | undefined; team: string; waiting: ReviewWaiting[]; fixing: boolean; noEditor: boolean;
+  onFix: (findings: TeamFinding[]) => void; onAdd: (findings: TeamFinding[], addAgent?: boolean) => void; onIgnore: (findings: TeamFinding[]) => void; onClear: () => void;
   onOpenBoard: () => void; onReview: (role: string) => void; onRemove: (finding: TeamFinding, task: FindingTask) => void;
 }) {
   const row = (left: ReactNode, leftNote: ReactNode, note: ReactNode, key: ReactNode) => (
@@ -327,21 +392,12 @@ function Foot({ chosen, current, team, waiting, onAdd, onIgnore, onClear, onOpen
       <span className="left">{left}</span><p className="note">{note}</p><span className="key">{key}</span>
     </footer>
   );
-  const n = chosen.length;
-  if (n) {
-    return row(
-      <TextAction onClick={() => onIgnore(chosen)}>Ignore {plural(n, "finding")}</TextAction>,
-      null,
-      <>{n === 1 ? `1 finding chosen: ${punct(chosen[0].title)}` : `${n} findings chosen. Each becomes its own Board task.`} <TextAction size="sm" onClick={onClear}>Clear</TextAction></>,
-      <Key kind="primary" onClick={() => onAdd(chosen)}>Add {plural(n, "task")}…</Key>);
-  }
+  const fixes = { fixing, noEditor, onFix, onAdd, onIgnore, onClear };
+  if (chosen.length) return <FixFoot findings={chosen} ticked {...fixes} />;
   if (!current || current.state === "ignored") return null;
   const { task } = current;
   if (current.state === "open") {
-    if (!task) {
-      return row(<TextAction onClick={() => onIgnore([current])}>Ignore this finding</TextAction>, null, "Opens a new task, filled in from this finding.",
-        <Key kind="primary" onClick={() => onAdd([current])}>Add task…</Key>);
-    }
+    if (!task) return <FixFoot findings={[current]} ticked={false} {...fixes} />;
     const discarded = task.discarded_ms != null && task.status === "todo" ? task.discarded_ms : null;
     const stops = discarded === null && task.role && task.told_ms != null && (task.status === "todo" || task.status === "doing");
     return row(<TextAction onClick={() => onRemove(current, task)}>Remove task</TextAction>,

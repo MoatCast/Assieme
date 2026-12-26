@@ -82,6 +82,7 @@ impl Brain {
                 Ok(removed)
             }),
         );
+        add("rules.lines", Box::new(move |_, p| newteam::lines(p, &teams_dir())));
         add("agent.tools", Box::new(move |_, p| agenttools::for_agent(&teams_dir(), arg(p, "team")?, arg(p, "role")?)));
         add("team.band", Box::new(|_, p| Ok(newteam::band(arg(p, "team")?, None))));
         add(
@@ -224,11 +225,11 @@ impl Brain {
     }
 }
 
-/// Settings with `practices_pending`: the agents still to get a team rule change, held for their next task
+/// Settings with `practices_pending`: the agents still to get their changed instructions, held for their next task
 /// ("Waiting: 4 agents get your latest change at their next task").
 fn with_pending(mut s: Value) -> Value {
     if s.is_object() {
-        s["practices_pending"] = json!(crate::activity::practices_pending());
+        s["practices_pending"] = json!(agenttools::waiting());
     }
     s
 }

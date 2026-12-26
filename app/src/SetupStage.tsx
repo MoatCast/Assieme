@@ -44,7 +44,7 @@ function Figure({ layer, light, still, paused }: { layer: Layer; light: number; 
   );
 }
 
-/** The stage behind every Setup page but Team rules, drawn from setup state: a scene, or the service screens' and Ready
+/** The stage behind the Setup pages, drawn from setup state: a scene, or the service screens' and Ready
  *  check's StageSlot props. Place it first inside a page that is `position: relative`; it never takes clicks. Musicians
  *  Off hides it; Welcome has its own (WelcomeStage). */
 export default function SetupStage(props: { scene: SetupScene } | StageProps) {

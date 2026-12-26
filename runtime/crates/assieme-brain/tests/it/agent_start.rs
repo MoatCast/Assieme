@@ -694,15 +694,15 @@ fn activity_offers_stop_only_on_an_added_agent_that_still_runs() {
     assert_eq!(assieme_brain::activity::without_stopped(rows.clone(), &gone), rows, "no answer changes no row");
 }
 
-/// "Gave 2 agents their own copy", "Gave each agent the team rules for its role": the rows keep the numbers.
+/// "Gave 2 agents their own copy", "Gave each agent the instructions for its role": the rows keep the numbers.
 #[test]
-fn a_start_keeps_how_many_agents_and_rules_it_was_about() {
+fn a_start_keeps_how_many_agents_it_was_about() {
     let k = kit("", &[]);
     let (_core, rt) = core(&k, vec![], "");
     let starter = Starter::new(rt, k.teams.clone(), Box::new(BTreeSet::new));
     let role = |name: &str| json!({"name": name, "agent": "claude", "job": "builds", "brief": "Build."});
     let project = k.t.0.join("proj");
-    let practices = json!({"messages": true});
+    let practices = json!({});
     let roles = [role("builder"), role("builder-2")];
     starter.start(project.to_str().unwrap(), "", &roles, &practices, Some("fresh"), None, &[]).unwrap();
     testkit::wait_until("the start", Duration::from_secs(20), || starter.records()[0]["done"] == true);
@@ -711,8 +711,7 @@ fn a_start_keeps_how_many_agents_and_rules_it_was_about() {
         rows["rows"].as_array().unwrap().iter().find(|r| r["action"] == action).map(|r| r["count"].clone())
     };
     assert_eq!(count("start_copies"), Some(json!(2)), "{rows}");
-    let rules = assieme_brain::preset::rule_total(practices.as_object().unwrap());
-    assert_eq!(count("start_rules"), Some(json!(rules)), "{rows}");
+    assert_eq!(count("start_rules"), Some(json!(2)), "{rows}");
 }
 
 /// What the team's setup script writes in the copies this start made doesn't stop the start; the same files found in

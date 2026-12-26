@@ -47,15 +47,21 @@ The line under each title gives its state:
 | **Not fixed, checked by tester** | Another agent tried the fix, and the problem is still there |
 | **Closed by you** | You moved its task to **Done** |
 
-## Turn findings into tasks
+## Have a finding fixed
 
-1. Select a finding and click **Add task…**. For several findings, tick them and click **Add 2 tasks…** (the button
-   shows your own number). Each finding becomes its own task on the **Board**.
-2. Check the title and notes. Assieme fills them in from the finding. If another agent confirmed it, the notes also ask
-   that agent to check the fix.
-3. Choose the agent that gets the task, or leave it for later. An agent that only reads cannot be chosen. If no agent in
-   the team can edit files, click **+ Add agent**.
-4. Click **Add task**.
+Select a finding and click **Have builder fix it**. The button names the agent that Assieme suggests: the one that last
+changed the file, then the one that found the problem, then one that is free. Only a running agent that can edit files is
+suggested. The click adds a task to the **Board**, filled in from the finding, and tells the agent. If another agent
+confirmed the problem, the task also asks that agent to check the fix.
+
+For several findings, tick them and click **Have builder fix both**. If they suit different agents, the button says how
+many, such as **Have 2 agents fix them**. Each finding becomes its own task.
+
+To choose the agent yourself or change the task first, click **Choose another agent…**, check the task, and click **Add
+task**. An agent that only reads cannot be chosen.
+
+If no agent in the team can edit files, click **+ Add agent to fix it**. If the team is stopped, the button is **Add
+task…**, and the task waits on the Board.
 
 The finding then shows where its task is, such as **Task: Doing, builder**. To take the task back, click **Remove
 task**. An agent that was already told stops working on it, and its edits stay in its copy.

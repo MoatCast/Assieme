@@ -54,7 +54,7 @@ export const steps = [
   },
   {
     title: 'The team works in parallel',
-    text: 'Each agent that edits has its own copy of the project on its own git branch. Built-in team rules keep messages short and limit test runs.',
+    text: 'Each agent that edits has its own copy of the project on its own git branch. Built-in instructions keep messages short and limit test runs.',
     alt: 'Assieme with five agents at work. builder-2 is open, with its terminal.',
   },
   {

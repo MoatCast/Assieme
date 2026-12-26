@@ -111,14 +111,14 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   /** Help › Getting started was chosen: its card is in this window. */
   onHelp?: () => void;
   /** The New task panel, filled in from findings. */
-  onAddTasks?: (drafts: TaskDraft[]) => void;
+  onAddTasks?: (drafts: TaskDraft[], addAgent?: boolean) => void;
   /** Settings, at "Use Assieme from other apps". */
   onOtherApps?: () => void;
   /** The palette's "Add a builder to this team"; left out while no team runs. */
   onAddAgent?: () => void;
   /** The palette's "Stop team…": Shell's stop sheet. */
   onStopTeam?: () => void;
-  /** Team brief, from Getting started's "Read the team rules in Team brief". */
+  /** Team brief, from Getting started's "Read the team’s goal and decisions in Team brief". */
   onTeamBrief?: () => void;
   /** The team menu, where folders are made. */
   onFolders?: () => void;

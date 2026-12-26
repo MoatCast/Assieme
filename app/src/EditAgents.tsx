@@ -6,7 +6,7 @@ import Musician from "./Musician";
 import type { Instrument } from "./instruments";
 import { guessKind } from "./BriefEditor";
 import { jobPhrase } from "./newTeamSteps";
-import { defaultLevel, levelOf, NO_BRANCH, offered, SecretsSheet } from "./PermissionsEditor";
+import { defaultLevel, levelAt, levelOf, NO_BRANCH, offered, SecretsSheet, teamLevel } from "./PermissionsEditor";
 import type { Clis } from "./newTeamSteps";
 import { ToolsMenu, toolsOn } from "./ToolPicker";
 import { DropdownLabel, MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, TextAction, withCode } from "./ui";
@@ -22,9 +22,9 @@ export const ROLES: [string, string][] = [
 ];
 // Paper 5a: what each level allows and refuses, each line with its mark (MenuItem's allowed and refused).
 const LEVELS: { id: Level; title: string; allowed: string; refused: string }[] = [
-  { id: "read-only", title: "Read only", allowed: "Reads the project, runs read-only commands", refused: "Can’t edit files" },
-  { id: "safe", title: "Safe", allowed: "Edits files in its own copy, runs tests", refused: "Can’t install packages or use the network" },
-  { id: "trusted", title: "Trusted", allowed: "Also installs packages, uses the network", refused: "Pushing stays blocked" },
+  { id: "read-only", title: "Read only", allowed: "Reads files, runs read-only commands", refused: "Can’t edit files" },
+  { id: "safe", title: "Safe", allowed: "Edits, tests and commits in its own copy", refused: "Can’t install packages, go online or push" },
+  { id: "trusted", title: "Trusted", allowed: "Also installs packages and goes online", refused: "Can’t push, release or close programs" },
   { id: "full", title: "Full control", allowed: "Also pushes, releases and closes programs. If it leads the team, it merges approved work.", refused: "Folders with passwords and keys stay closed" },
 ];
 const LEVEL_NAME: Record<Level, string> = { "read-only": "Read only", safe: "Safe", trusted: "Trusted", full: "Full control" };
@@ -85,6 +85,7 @@ export type RowProps = {
   roles: RoleDraft[]; seats: { musician: Instrument }[]; installed: Clis; models: ModelOptions | null;
   kinds: Record<string, KindInfo>; tools: Record<string, ToolItem[]>; listKey: (r: RoleDraft) => string;
   changed: string[]; // "reviewer:agent": settings an own-words edit just changed
+  jobOf?: (r: RoleDraft) => string; // the job its row says; left out: its own
   notes: Record<string, ReactNode>; // a notice under an agent's settings (sign-in, Connect)
   roleErrors: Record<number, string>;
   onEdit: (i: number, c: Partial<RoleDraft>) => void; onMore: (i: number) => void; onInstall: (k: AgentKind) => void;
@@ -106,8 +107,9 @@ function RoleMenu({ i, p }: { i: number; p: RowProps }) {
   const { r, kind, ring } = agentOf(i, p);
   const setKind = (k: string | null) => {
     const info = k ? p.kinds[k] : undefined;
-    const base: Partial<RoleDraft> = { kind: k, tools_off: undefined, tools_new: undefined, container: false };
-    p.onEdit(i, info ? { ...base, job: info.job, brief: info.brief, checkout: info.checkout, level: defaultLevel(info), secrets: undefined } : base);
+    const base: Partial<RoleDraft> = { kind: k, tools_off: undefined, tools_new: undefined, container: false, lines: undefined };
+    p.onEdit(i, info ? { ...base, job: info.job, brief: info.brief, checkout: info.checkout,
+      level: levelAt(teamLevel(p.roles) ?? "safe", { name: r.name, checkout: info.checkout }, p.roles), secrets: undefined } : base);
   };
   return (
     <Setting name={`Role of ${r.name}`} label={upperFirst(kind ?? "custom")} ring={ring("kind")}>
@@ -166,7 +168,7 @@ export function PermissionsMenu({ i, p, long }: { i: number; p: RowProps; long?:
   const [asking, setAsking] = useState(false);
   return (<>
     <Setting name={`Permissions for ${r.name}`} label={long && level !== "read-only" ? `${LEVEL_NAME[level]} permissions` : LEVEL_NAME[level]} ring={ring("level")}>
-      <MenuHeading>What <code>{r.name}</code> can do</MenuHeading>
+      <MenuHeading>What <code>{r.name}</code> may do</MenuHeading>
       {LEVELS.filter((l) => offered(l.id, r, p.roles)).map((l) => (
         <MenuItem key={l.id} strong checked={level === l.id} allowed={l.allowed}
           refused={l.id === "full" && r.secrets ? undefined : l.refused} onSelect={() => p.onEdit(i, { level: l.id, ...(l.id !== "full" && { secrets: undefined }) })}>
@@ -175,12 +177,13 @@ export function PermissionsMenu({ i, p, long }: { i: number; p: RowProps; long?:
       ))}
       {r.checkout === "read-only" && level === "read-only" && <MenuNote>{NO_BRANCH}</MenuNote>}
       <MenuDivider />
-      <MenuItem onSelect={() => p.onRules(i)}>Block a program…</MenuItem>
-      <MenuItem onSelect={() => p.onRules(i)}>Add a rule in your own words…</MenuItem>
       {level === "full" && <MenuItem checked={r.secrets || undefined} onSelect={() => (r.secrets ? p.onEdit(i, { secrets: undefined }) : setAsking(true))}>
         {r.secrets ? "Folders with passwords and keys are open" : "Allow folders with passwords and keys…"}</MenuItem>}
-      <MenuDivider />
-      <MenuItem onSelect={() => p.onDefaults({ level })}>Set as default for new teams</MenuItem>
+      <MenuItem onSelect={() => p.onRules(i)}>Block a program…</MenuItem>
+      {level !== "read-only" && <>
+        <MenuDivider />
+        <MenuItem onSelect={() => p.onDefaults({ level })}>Set as default for new teams</MenuItem>
+      </>}
     </Setting>
     {asking && <SecretsSheet role={r.name} onAllow={() => p.onEdit(i, { secrets: true })} onClose={() => setAsking(false)} />}
   </>);
@@ -218,7 +221,7 @@ function AgentRow({ i, p, first }: { i: number; p: RowProps; first: boolean }) {
           {r.name !== kind && <code className="agent-name">{r.name}</code>}
           <RoleMenu i={i} p={p} />
           {ring("new") && <span className="agent-new">New</span>}
-          <span className="agent-job">{jobLine(r.job, p.roles)}</span>
+          <span className="agent-job">{jobLine(p.jobOf?.(r) ?? r.job, p.roles)}</span>
           {first && <PermissionsMenu i={i} p={p} long />}
         </div>
         {!first && (
@@ -271,12 +274,13 @@ export function roleGroups(roles: RoleDraft[]): { title: string; at: number[] }[
 }
 export const GROUP_FROM = 5;
 
-/** Team and start's agent card: one row per agent, then the card's own line (a suggestion) and Add an agent. `first`: the
+/** Team and start's agent card: what the whole team may do (`head`), one row per agent, then the card's own line (a suggestion) and Add an agent. `first`: the
  *  person's first team, with one line per agent. */
-export default function EditAgents({ foot, first, onAdd, ...p }: RowProps & { foot: ReactNode; first: boolean; onAdd: () => void }) {
+export default function EditAgents({ head, foot, first, onAdd, ...p }: RowProps & { head?: ReactNode; foot: ReactNode; first: boolean; onAdd: () => void }) {
   const grouped = p.roles.length >= GROUP_FROM;
   return (
     <div className={`agent-card${grouped ? " grouped" : ""}`}>
+      {head}
       {grouped ? (
         <div className="agent-groups" role="region" aria-label="Agents" tabIndex={0}>
           {roleGroups(p.roles).map((g) => (

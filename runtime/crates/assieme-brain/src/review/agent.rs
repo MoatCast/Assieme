@@ -135,6 +135,17 @@ impl Review {
         let _ = quiet::send_or_hold(&self.rt, address, &text, &Sender { name: quiet::JOINED, caller: None });
     }
 
+    /// A row in Activity for a merge the agent `by` asked for and did not get, with what the person may want to act on. The
+    /// agent's own mistakes, such as an old commit, get none.
+    fn log_not_merged(&self, team: &str, by: &str, role: &str, base: &str, reason: &str) {
+        let whose = if by == role { "its".into() } else { format!("{role}'s") };
+        self.write_log(
+            json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": team, "agent": role, "by": "agent",
+                              "action": "not_merged", "undo": false,
+                              "title": format!("{by} did not merge {whose} work into {base}"), "reason": reason.replace('`', "")}),
+        );
+    }
+
     /// Merges `commit`, the newest one of `role`, for the agent `by`: once the full tests pass on what the merge gives.
     pub(super) fn agent_merged(&self, team: &str, by: &str, role: &str, commit: &str) -> Result<Value, ReviewError> {
         let (saved, me) = self.full_control(team, by)?;
@@ -169,20 +180,20 @@ impl Review {
             let plan = self.plan(&project, &base, &tip)?;
             let onto = plan.onto.as_deref().unwrap_or(&base);
             let clashing = conflicts(&project, onto, &tip).unwrap_or_default();
+            let into = own_branch(&project, &base);
             if !clashing.is_empty() {
-                return Err(self.have_resolved(
-                    team,
-                    by,
-                    role,
-                    &util::and_list(&clashing, 5),
-                    &own_branch(&project, &base),
-                ));
+                let files = util::and_list(&clashing, 5);
+                self.log_not_merged(team, by, role, &into, &format!("It conflicts with {into} in {files}."));
+                return Err(self.have_resolved(team, by, role, &files, &into));
             }
             if !plan.edits.is_empty() {
+                let files = util::and_list(&plan.edits, 3);
+                let reason = format!("You have uncommitted edits in {files}, which it changes too. Commit them first.");
+                self.log_not_merged(team, by, role, &into, &reason);
                 return Err(err(format!(
                     "The person has uncommitted edits in {} in the project folder, which this merge changes too. Ask \
                      them with report to commit those edits first.",
-                    util::and_list(&plan.edits, 3)
+                    files
                 )));
             }
             let result = merge_result(&project, onto, &tip).map_err(|e| err(format!("Not merged: {e}")))?;
@@ -193,7 +204,9 @@ impl Review {
                 std::thread::sleep(Duration::from_millis(200));
                 check = self.stored_tests(&project, &result).unwrap_or_default();
             }
-            let tests = passed(&check, &base, result == tip)?;
+            let tests = passed(&check, &base, result == tip).inspect_err(|e| {
+                self.log_not_merged(team, by, role, &into, e.message.trim_start_matches("Not merged: "));
+            })?;
             let by = ByAgent { name: by, tested: &result, tests: &tests };
             match self.merged_by(team, role, &tip, false, &[], Some(&by)) {
                 Err(e) if e.message == MOVED => continue,

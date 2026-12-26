@@ -38,7 +38,6 @@ beforeEach(() => {
   b.teamPresets.mockResolvedValue({ practices: {
     groups: [{ id: "messages", title: "Fewer, cheaper messages", summary: "Short notes.", detail: "Every message wakes it.",
       rules: ["1", "2", "3"].map((x) => ({ id: `r${x}`, title: `Rule ${x}`, detail: "d", note: x === "1" ? "Learned from a real team." : undefined, text: "t" })) }],
-    basics: [{ title: "One coordinator", detail: "does outside work" }],
     bigger: [{ id: "steward", title: "Steward agent", summary: "s", detail: "d" }, { id: "research-pairs", title: "Research pairs", summary: "r", detail: "d" }],
   } });
 });
@@ -205,32 +204,44 @@ test("Add a pair needs a team in Assieme", async () => {
   expect(screen.queryByRole("button", { name: "Add a pair…" })).toBeNull();
 });
 
-test("team rules: group and rule switches, the presets for bigger teams, the Always on card", async () => {
+test("team rules: what new teams may do, and the presets for bigger teams", async () => {
   await open("Team rules");
-  screen.getByText("Every message wakes it."); // the first group is open: its rules show under it
-  screen.getByText("Learned from a real team.");
-  fireEvent.click(screen.getByRole("switch", { name: "Fewer, cheaper messages" }));
+  screen.getByText("Edit, test and commit in their own copies. They ask you when a decision is needed.");
+  screen.getByText("No agent can raise its own permissions or approve a request in your place.");
+  const levels = screen.getByRole("radiogroup", { name: "What new teams may do" });
+  expect(within(levels).getByRole("radio", { name: "Safe" })).toBeChecked();
+  const defaults = { agent: null, model: null, level: "full" as const, container: false };
+  b.setSetting.mockResolvedValue({ ...VALUES, defaults });
+  fireEvent.click(within(levels).getByRole("radio", { name: "Full control" }));
   await flush();
-  expect(b.setSetting).toHaveBeenCalledWith("practices.messages", false);
-  fireEvent.click(screen.getByRole("switch", { name: "Rule 2" }));
-  await flush();
-  expect(b.setSetting).toHaveBeenCalledWith("practices.r2", false);
+  expect(b.setSetting).toHaveBeenCalledWith("defaults", defaults);
+  screen.getByText("Do the whole job: install, push, merge and release. They decide without asking. Assieme starts at Safe until you choose this.");
   fireEvent.click(screen.getByRole("switch", { name: "Research pairs" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("practices.research-pairs", true);
-  expect(screen.getByText("One coordinator.")).toBeInTheDocument();
-  screen.getByText("Built into how Assieme runs every team. They can’t be turned off.");
 });
 
-test("team rules: a second group opens from its count and closes the first", async () => {
-  const second = { id: "safety", title: "Safe by default", summary: "Runs one command.", detail: "d", rules: [{ id: "s1", title: "One action", detail: "dd", text: "t" }] };
-  const got = await b.teamPresets();
-  b.teamPresets.mockResolvedValue({ practices: { ...got.practices, groups: [...got.practices.groups, second] } });
+test("team rules: a role's own line is saved once, as its panel closes, and Assieme's text can be put back", async () => {
+  b.rulesLines.mockResolvedValue({ builder: { lines: [{ id: "report-line", text: "Tell `planner` when done." }], words: [["`{lead}`", "`planner`"]] } });
   await open("Team rules");
-  expect(screen.queryByText("One action")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Safe by default: each rule" }));
-  screen.getByText("One action");
-  expect(screen.queryByText("Learned from a real team.")).toBeNull();
+  expect(screen.getAllByText("Assieme’s text")).toHaveLength(4);
+  expect(screen.queryByRole("button", { name: /^Put back/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Edit the instructions for builders" }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Add a line" }));
+  fireEvent.change(screen.getByLabelText("Your line"), { target: { value: "Write in English. " } });
+  expect(b.setSetting).not.toHaveBeenCalled();
+  const lines = { changed: {}, added: ["Write in English."] };
+  b.setSetting.mockResolvedValue({ ...VALUES, lines: { builder: lines } });
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  await flush();
+  expect(b.setSetting.mock.calls).toEqual([["lines.builder", lines]]);
+  screen.getByText("1 line added by you");
+  b.setSetting.mockResolvedValue(VALUES);
+  fireEvent.click(screen.getByRole("button", { name: "Put back Assieme’s text for builders" }));
+  await flush();
+  expect(b.setSetting).toHaveBeenLastCalledWith("lines.builder", null);
+  expect(screen.getAllByText("Assieme’s text")).toHaveLength(4);
 });
 
 test("Improve this team says so when no team started outside Assieme is running", async () => {
@@ -410,7 +421,7 @@ test("Teams: Defaults for new teams, and Change… saves through setTeamDefaults
   screen.getByText("Defaults for new teams");
   screen.getByText("Claude Code chooses the model");
   fireEvent.click(screen.getByRole("button", { name: "Change model…" }));
-  screen.getByRole("button", { name: "Change permissions…" });
+  expect(screen.queryByRole("button", { name: "Change permissions…" })).toBeNull(); // Team rules has it
   expect(screen.queryByRole("button", { name: "Change tools…" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Coding agent Claude Code" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Codex" }));
@@ -690,8 +701,8 @@ test("the phone guide's Keep awake switch moves General's switch too", async () 
   expect(screen.getByRole("switch", { name }).getAttribute("aria-checked")).toBe("true");
 });
 
-test("Teams: how many full tests and builds run at once, one at a time until changed", async () => {
-  await open("Teams");
+test("Team rules: how many full tests and builds run at once, one at a time until changed", async () => {
+  await open("Team rules");
   const row = screen.getByRole("radiogroup", { name: "Full tests and builds on this Mac" });
   expect(within(row).getByRole("radio", { name: "One at a time" })).toBeChecked();
   b.setSetting.mockResolvedValue({ ...VALUES, heavy_jobs: 0 });

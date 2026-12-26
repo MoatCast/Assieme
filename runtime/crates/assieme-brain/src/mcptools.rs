@@ -852,7 +852,9 @@ impl Tools {
             r.entry("checkout").or_insert("branch".into());
             r.entry("job").or_insert("".into());
             r.entry("parent").or_insert(Value::Null);
-            filled.push(Value::Object(r));
+            let mut r = Value::Object(r);
+            newteam::default_lines(&mut r);
+            filled.push(r);
         }
         newteam::validate(&filled)?;
         let (known, asked) = (preset::keys(), practices.unwrap_or_default());

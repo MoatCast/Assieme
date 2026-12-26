@@ -63,7 +63,7 @@ const EMBEDDED: &[(&str, &str)] = &[
 pub const TOOL_ID: &str = r"^(server|plugin|skill|extension):[^\x00-\x1f\x7f]{1,200}$";
 
 /// A role's keys in team.toml, besides its brief (a file of its own).
-const ROLE_KEYS: [&str; 23] = [
+const ROLE_KEYS: [&str; 24] = [
     "name",
     "agent",
     "job",
@@ -87,6 +87,7 @@ const ROLE_KEYS: [&str; 23] = [
     "private_files",
     "owns",
     "rules",
+    "lines",
 ];
 
 pub(crate) const NEEDS_SAVE: &str =
@@ -194,7 +195,52 @@ pub fn role_dict(r: &Role) -> Value {
     if !r.tools_new {
         m["tools_new"] = json!(false);
     }
+    let lines = r.lines.saved();
+    if !lines.is_null() {
+        m["lines"] = lines;
+    }
     m
+}
+
+/// A form's roles as `preset::Role`s, with the wrong ones left out: `validate` is what says why.
+fn roles_of(roles: &[Value]) -> Vec<Role> {
+    let known = |r: &Value| {
+        let set = r.as_object()?.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone()));
+        serde_json::from_value(Value::Object(set.collect())).ok()
+    };
+    roles.iter().filter_map(known).collect()
+}
+
+/// `rules.lines`: what Assieme writes for each agent of a form (`roles`, `practices`, `project`), or of the saved
+/// `team`, whose agent `role` would have the settings in `change`.
+pub fn lines(p: &Value, teams: &Path) -> Result<Value, BrainError> {
+    let none = Map::new();
+    let chosen = p["practices"].as_object().unwrap_or(&none);
+    let Some(team) = str_of(p, "team") else {
+        let roles = roles_of(p["roles"].as_array().map_or(&[], Vec::as_slice));
+        return Ok(preset::lines_of(roles, chosen, "", str_of(p, "project").unwrap_or("")));
+    };
+    let tm = preset::load(&team_folder(teams, team)?, false)?;
+    let mut roles: Vec<Value> = tm.roles.iter().map(role_dict).collect();
+    for r in roles.iter_mut().filter(|r| r["name"] == p["role"]).filter_map(Value::as_object_mut) {
+        r.extend(p["change"].as_object().cloned().unwrap_or_default());
+    }
+    Ok(preset::lines_of(roles_of(&roles), &tm.practices, &tm.name, &tm.project))
+}
+
+/// The role an agent's default lines are kept under; None for a custom one. As in the app (`guessKind`).
+pub fn kind_of<'a>(kind: Option<&'a str>, name: &'a str) -> Option<&'a str> {
+    let known = |k: &str| KINDS.iter().map(|(x, _)| *x).find(|x| *x == k);
+    kind.map_or_else(|| KINDS.iter().map(|(k, _)| *k).find(|k| name.starts_with(k)), known)
+}
+
+/// Gives a new agent the person's own lines for its role, unless it comes with lines.
+pub fn default_lines(role: &mut Value) {
+    let kind = kind_of(str_of(role, "kind"), str_of(role, "name").unwrap_or(""));
+    let lines = kind.map(|k| crate::settings::load(None)["lines"][k].clone()).filter(|l| !l.is_null());
+    if let Some(lines) = lines.filter(|_| role["lines"].is_null()) {
+        role["lines"] = lines;
+    }
 }
 
 fn read_toml(path: &Path) -> Option<toml::Table> {
@@ -450,6 +496,8 @@ pub fn validate(roles: &[Value]) -> Result<(), NewTeamError> {
             Some("That instrument isn't one Assieme draws.".into())
         } else if get("parent").is_some_and(|p| !names.contains(&p)) {
             Some(format!("Reports to '{}', which isn't in this team.", get("parent").unwrap_or("")))
+        } else if r.get("lines").is_some_and(|l| preset::Lines::read(l).is_none()) {
+            Some("Those lines of its instructions can't be used.".into())
         } else if str_of(r, "brief").is_none_or(|b| b.trim().is_empty()) {
             Some("Every agent needs instructions.".into())
         } else {
@@ -516,6 +564,7 @@ fn role_table(r: &Value) -> toml::Value {
             (Value::Array(a), _) => !a.is_empty(),
             (Value::Bool(b), "tools_new") => !b,
             (Value::Bool(b), _) => *b,
+            (Value::Object(o), _) => !o.is_empty(),
             _ => false,
         };
         if keep && let Ok(v) = toml::Value::try_from(&r[k]) {

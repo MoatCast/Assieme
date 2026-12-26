@@ -17,6 +17,14 @@ export const levelOf = (r: Pick<RoleDraft, "checkout" | "level">): Level =>
 export const offered = (id: Level, r: Pick<RoleDraft, "name" | "checkout" | "level">, roles: Pick<RoleDraft, "name" | "parent">[]) =>
   r.checkout !== "read-only" || id === "read-only" || (id === "full" && (leads(r.name, roles) || r.level === "full"));
 
+/** The level an agent gets when the whole team gets `to`: one without a branch never edits, so it stays Read only, except that the
+ *  lead of the team needs Full control to merge. */
+export const levelAt = (to: Level, r: Pick<RoleDraft, "name" | "checkout">, roles: Pick<RoleDraft, "name" | "parent">[]): Level =>
+  r.checkout !== "read-only" || (to === "full" && leads(r.name, roles)) ? to : "read-only";
+export const TEAM_LEVELS = ["safe", "trusted", "full"] as const;
+/** The one level the whole team has; null: its agents differ. */
+export const teamLevel = (roles: RoleDraft[]) => TEAM_LEVELS.find((l) => roles.every((r) => levelOf(r) === levelAt(l, r, roles))) ?? null;
+
 /** Asks before an agent with Full control may read the folders every other agent is kept out of. */
 export function SecretsSheet({ role, onAllow, onClose }: { role: string; onAllow: () => void; onClose: () => void }) {
   return (

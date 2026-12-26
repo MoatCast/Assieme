@@ -86,7 +86,7 @@ function merge(xs: Stretch[]): Stretch[] {
 
 // ---- Assieme's help
 
-/** What Assieme does to an agent by itself. Starting copies and writing the team rules are setup. */
+/** What Assieme does to an agent by itself. Starting copies and writing the instructions are setup. */
 const HELP = ["nudge", "compact", "tell", "quiet"];
 type Help = { row: ActivityRow; role: string; at: number; stalled: number | null; checking: boolean };
 
@@ -142,7 +142,7 @@ function setupNote(map: TeamMap, now: number): FixNote | null {
   const [copies, rules] = [found("start_copies"), found("start_rules")];
   if (!copies && !rules) return null;
   const agents = copies?.count ?? map.panes.length; // an agent that only reads can go without a copy
-  const got = [copies && "its own copy of the project", rules && "the team rules for its role"].filter(Boolean).join(" and ");
+  const got = [copies && "its own copy of the project", rules && "the instructions for its role"].filter(Boolean).join(" and ");
   return { id: "setup", kind: "setup", role: plural(agents, "agent"), at: Math.max(...[copies, rules].flatMap((r) => (r ? [Date.parse(`${r.day}T${r.at}:00`)] : []))),
     text: `${agents === 1 ? "It" : "Each"} got ${got}`, result: "fixed" };
 }

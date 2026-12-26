@@ -224,21 +224,27 @@ fn read_stdin() -> Vec<u8> {
     stdin
 }
 
-/// Refuses a command that the agent's level blocks: for Codex, a program its rules file forbids; for Claude Code, a push
-/// or merge. None when it may run. The payload's `cwd` is where the command runs; this process runs in the agent's own
-/// folder, where the rules file is.
+/// Refuses a command that the agent's level blocks: for Codex, a program its rules file forbids; for either, when its
+/// level blocks merging, also a change to commits outside its own copy; for Claude Code, a push or merge. None when it
+/// may run. The payload's `cwd` is where the command runs; this process runs in the agent's own folder, where the rules
+/// file is.
 fn refuse(kind: &str, stdin: &[u8]) -> Option<()> {
     let payload: serde_json::Value = serde_json::from_slice(stdin).ok()?;
     if payload["tool_name"] != "Bash" {
         return None; // an `apply_patch` has a `command` too: the patch
     }
     let command = command(&payload)?;
+    let own = std::env::current_dir().ok()?;
+    let at = payload["cwd"].as_str().map_or_else(|| own.clone(), std::path::PathBuf::from);
+    let history = || crate::permissions::history_refusal(&own, &at, &command);
     let why = if kind == "codex" {
-        let why = crate::permissions::codex_refusal(&std::env::current_dir().ok()?, &command)?;
+        // its rules file says whether its level blocks pushing
+        let no_push = || crate::permissions::codex_refusal(&own, "git push").is_some();
+        let why = crate::permissions::codex_refusal(&own, &command).or_else(|| no_push().then(history).flatten())?;
         signal(stdin);
         why
     } else {
-        crate::permissions::push_refusal(&command)?
+        crate::permissions::push_refusal(&command).or_else(history)?
     };
     writeln!(std::io::stdout(), "{}", crate::gate::deny_output(&why)).ok()
 }

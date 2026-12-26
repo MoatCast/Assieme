@@ -12,7 +12,7 @@
 .setup-page .mute { color: var(--color-text-mute); }
 
 .inline-action:focus-visible,
-.add-agent:focus-visible, .team-option:focus-visible, .option-text.plain:focus-visible, .rules-open:focus-visible,
+.add-agent:focus-visible, .team-option:focus-visible, .option-text.plain:focus-visible,
 .bring-go:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
 .setup-body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-6); flex: 1;
@@ -111,11 +111,15 @@
 .team-task code { color: var(--color-text); }
 .team-why { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .agent-card { display: flex; flex-direction: column; min-height: 0; border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
+/* What the whole team may do: the card's first row. */
+.agent-card-head { display: flex; align-items: center; gap: var(--spacing-6); padding: var(--spacing-3) var(--spacing-4); border-bottom: 1px solid var(--color-border);
+  border-radius: var(--radius-card) var(--radius-card) 0 0; background: var(--color-raised); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.agent-card-head > div:first-child { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
+.agent-card-head b { color: var(--color-text); font-weight: 600; }
 .agent-row { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-4); }
 /* The row whose player has the light: under the pointer, or being introduced on the stage. */
 .agent-card [data-role]:is(:hover, [data-cue]) { background: var(--color-raised); }
 .agent-row { transition: background 200ms; }
-.agent-row:first-child { border-radius: var(--radius-card) var(--radius-card) 0 0; }
 .agent-row + .agent-row, .agent-card-foot { border-top: 1px solid var(--color-border); }
 .agent-main { display: flex; flex-direction: column; gap: var(--spacing-2); flex: 1; min-width: 0; }
 .agent-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); }
@@ -226,30 +230,6 @@
 .option-status { display: flex; align-items: baseline; gap: var(--spacing-1_5); }
 .option-band { display: flex; align-items: flex-end; flex-shrink: 0; }
 .option-count { flex-shrink: 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-
-/* 5f Team rules: no stage. */
-.newteam-rules-layout { display: flex; align-items: flex-start; gap: var(--spacing-6); width: 1168px; max-width: calc(100% - 56px); }
-.rules-card { display: flex; flex-direction: column; flex: 1; border-radius: var(--radius-card); background: var(--color-surface);
-  box-shadow: var(--color-border) 0 0 0 1px inset; }
-.rules-group + .rules-group { border-top: 1px solid var(--color-border); }
-.rules-head, .rules-rule { display: flex; align-items: center; gap: var(--spacing-4); padding: var(--spacing-3) var(--spacing-4); }
-.rules-group.open .rules-head { border-bottom: 1px solid var(--color-border); }
-.rules-rule { align-items: flex-start; padding: var(--spacing-3) var(--spacing-4) var(--spacing-3) 30px; }
-.rules-rule + .rules-rule { border-top: 1px solid var(--color-border); }
-.rules-text { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; color: var(--color-text-soft);
-  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.rules-text > span { max-width: 540px; }
-.rules-text b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.rules-rule .rules-text b { font-size: var(--text-sm); }
-.rules-text small { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.rules-open { padding: 0; border: 0; background: none; cursor: pointer; text-align: left; white-space: pre; }
-.rules-count { color: var(--color-text-mute); font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.rules-always { display: flex; flex-direction: column; flex-shrink: 0; gap: var(--spacing-2); width: 376px; padding-top: var(--spacing-3); }
-.rules-always b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.rules-always small { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.rules-always ol { margin: 0; padding: 0; list-style: none; }
-.rules-always li { display: flex; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.rules-always li > span:first-child { flex-shrink: 0; width: 28px; }
 
 .newteam-root { display: contents; }
 

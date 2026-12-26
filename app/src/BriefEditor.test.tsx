@@ -162,8 +162,8 @@ test("a refused rule says why", async () => {
   expect(screen.getByText(/Pushing stays blocked at every level/)).toBeInTheDocument();
 });
 
-test("the brief's note says team rules add the report line, in Assieme's own words", () => {
+test("the brief's note says where the lines on testing and reporting are", () => {
   brief();
   screen.getByText("Added automatically");
-  screen.getByText("Team rules add the report line, stop rules and handoff format. You don’t need to write them.");
+  screen.getByText("Assieme also tells it how to test, report and ask. Read and change those lines with Edit under Instructions.");
 });

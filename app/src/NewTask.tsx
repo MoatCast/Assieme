@@ -5,6 +5,7 @@ import "./NewTask.css";
 import { errorText, NOT_YET } from "./format";
 import { useQueuedPoll } from "./usePoll";
 import { stateWord } from "./listModel";
+import { askCheck } from "./findingText";
 
 export const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : errorText(e));
 
@@ -83,7 +84,7 @@ function NoteCount({ length }: { length: number }) {
 }
 
 /** A card as the panel holds it: filled in from a finding, or typed. */
-export type Draft = { title: string; notes: string; finding?: number; by?: string; confirmedBy?: string | null };
+export type Draft = { title: string; notes: string; finding?: number; fixer?: string | null; confirmedBy?: string | null };
 
 /** The New task panel. Paper "Board: new task"; filled in from findings, "Findings: new task(s)" on "Main window". */
 export default function NewTask({ team, drafts, picked: joining, onClose, onAddAgent }: {
@@ -117,19 +118,18 @@ export default function NewTask({ team, drafts, picked: joining, onClose, onAddA
   const running = (panes ?? []).filter((p) => p.state !== "exited");
   const pane = (role: string) => running.find((p) => p.role === role);
 
-  // Until the person picks: the agent that found them all, if it can edit.
+  // Until the person picks: the agent that suits them all, while it runs and can edit.
   const [picked, setPicked] = useState<string | null>(joining ?? null);
-  const finder = items[0].by;
-  const found = finder && items.every((i) => i.by === finder) && pane(finder) && pane(finder)!.edits !== false ? finder : "";
+  const fixer = items[0].fixer;
+  const suited = fixer && items.every((i) => i.fixer === fixer) && pane(fixer) && pane(fixer)!.edits !== false ? fixer : "";
   const coming = joining && !pane(joining) ? joining : null; // it starts, or has just been added
-  const role = picked === null ? found : (panes && !pane(picked) && picked !== coming) || (filled && pane(picked)?.edits === false) ? "" : picked;
+  const role = picked === null ? suited : (panes && !pane(picked) && picked !== coming) || (filled && pane(picked)?.edits === false) ? "" : picked;
 
   // The notes of one task, or the line added to each of several. It asks whoever confirmed them all for a check, unless
   // that agent gets the work or can't be asked; once the person types, the words are theirs.
   const [edited, setEdited] = useState<string | null>(null);
   const checker = items[0].confirmedBy;
-  const ask = checker && checker !== role && items.every((i) => i.confirmedBy === checker) && (!panes || pane(checker))
-    ? `When fixed, ask ${checker} to check it.` : "";
+  const ask = checker && items.every((i) => i.confirmedBy === checker) && (!panes || pane(checker)) ? askCheck(checker, role) : "";
   const field = edited ?? [several ? "" : items[0].notes, ask].filter(Boolean).join(" ");
   const noteOf = (i: Draft) => (several ? [i.notes, field.trim()].filter(Boolean).join(" ") : field.trim());
   const longest = Math.max(...items.map((i) => [...noteOf(i)].length)); // by character, as the brain counts
@@ -148,12 +148,13 @@ export default function NewTask({ team, drafts, picked: joining, onClose, onAddA
   const ready = !pending && items.every((i) => i.title.trim()) && longest <= MAX_NOTE
     && !(filled && !panes && !unread); // who gets it is not known yet
 
-  const first = useRef<HTMLInputElement>(null);
-  // The panel starts on its primary key (disabled until there is a title): the title field is where typing begins.
+  const first = useRef<HTMLInputElement>(null), who = useRef<HTMLDivElement>(null);
+  // The panel starts on its primary key (disabled until there is a title): the title field is where typing begins, and
+  // "Give it to" is what a task filled in from a finding was opened for.
   useEffect(() => {
-    const t = setTimeout(() => first.current?.focus(), 0);
+    const t = setTimeout(() => (filled ? who.current?.querySelector("button") : first.current)?.focus(), 0);
     return () => clearTimeout(t);
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -218,7 +219,7 @@ export default function NewTask({ team, drafts, picked: joining, onClose, onAddA
             ))}
           </div>
         ) : <TitleField key={items[0].finding ?? "new"} ref={first} title={items[0].title} setTitle={(t) => setTitle(0, t)} setNote={spill(0)} />}
-        <div className="board-field">
+        <div ref={who} className="board-field">
           <span>{several ? "Give them to" : "Give it to"}</span>
           <GiveTo label={several ? "Give them to" : "Give it to"} roles={[...running.map((p) => p.role), ...(coming ? [coming] : [])]} role={role} onChange={setPicked}
             reads={running.filter((p) => p.edits === false).map((p) => p.role)} finding={filled}

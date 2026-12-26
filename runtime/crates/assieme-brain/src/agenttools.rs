@@ -96,6 +96,9 @@ const AT_START: [&str; 8] = ["agent", "level", "rules", "model", "effort", "tool
 /// Set while the agent has the team rules of Full control, which are others than those of every other level.
 const FULL_RULES: &str = "full_rules";
 
+/// What an agent is told about while it runs.
+const TELLS: [&str; 3] = ["brief", "lines", FULL_RULES];
+
 /// What a change of an agent's instructions tells it, before them.
 const TOLD: &str = "Your instructions changed. From your next task, follow these:";
 
@@ -112,6 +115,7 @@ fn plain(key: &str, v: &Value) -> Value {
         "tools_new" => json!(*v != false),
         "secrets" => json!(*v == true),
         "rules" => json!(v.as_array().cloned().unwrap_or_default()),
+        "lines" => preset::Lines::read(v).unwrap_or_default().saved(),
         _ if v == "" => Value::Null,
         _ => v.clone(),
     }
@@ -121,7 +125,9 @@ fn plain(key: &str, v: &Value) -> Value {
 pub(crate) fn settings(r: &Role) -> Map<String, Value> {
     let saved = newteam::role_dict(r);
     let all = AT_START.iter().chain(&["brief", "container"]).map(|k| (k.to_string(), plain(k, &saved[*k])));
-    all.chain(crate::permissions::full(r).then(|| (FULL_RULES.into(), json!(true)))).collect()
+    // only when it has some, so what waited before lines could be changed still compares
+    let lines = Some(r.lines.saved()).filter(|l| !l.is_null()).map(|l| ("lines".to_string(), l));
+    all.chain(lines).chain(crate::permissions::full(r).then(|| (FULL_RULES.into(), json!(true)))).collect()
 }
 
 /// Whether an agent that `was` started with these must start again to have `now`, and whether in a new conversation.
@@ -138,16 +144,16 @@ pub(crate) fn restarts(was: &Map<String, Value>, now: &Map<String, Value>) -> (b
 
 /// Whether the agent must be told its instructions: its next start says them when that is a new conversation.
 fn must_tell(was: &Map<String, Value>, now: &Map<String, Value>) -> bool {
-    ["brief", FULL_RULES].iter().any(|k| was.get(*k) != now.get(*k)) && !restarts(was, now).1
+    TELLS.iter().any(|k| was.get(*k) != now.get(*k)) && !restarts(was, now).1
 }
 
-/// The new instructions the agent must be told, with its team rules when these changed with its level.
+/// The new instructions the agent must be told, with the lines on how it works when these changed.
 // shortcut: the agents below it are not told that they now ask it, not the person; a new start of the team tells them
 fn to_tell(folder: &Path, role: &str, was: &Map<String, Value>, now: &Map<String, Value>) -> Option<String> {
     if !must_tell(was, now) {
         return None;
     }
-    if was.get(FULL_RULES) == now.get(FULL_RULES) {
+    if ["lines", FULL_RULES].iter().all(|k| was.get(*k) == now.get(*k)) {
         return now.get("brief").and_then(Value::as_str).map(String::from);
     }
     let brief = |t: preset::Team| t.roles.into_iter().find(|r| r.name == role).map(|r| r.brief);
@@ -156,7 +162,7 @@ fn to_tell(folder: &Path, role: &str, was: &Map<String, Value>, now: &Map<String
 
 /// `was`, with the instructions of `now`.
 fn with_instructions(mut was: Map<String, Value>, now: &Map<String, Value>) -> Map<String, Value> {
-    for k in ["brief", FULL_RULES] {
+    for k in TELLS {
         match now.get(k) {
             Some(v) => was.insert(k.into(), v.clone()),
             None => was.remove(k),
@@ -169,6 +175,50 @@ fn with_instructions(mut was: Map<String, Value>, now: &Map<String, Value>) -> M
 fn told(address: &str) -> Vec<Value> {
     let ours = |n: &Value| n["to"] == address && n["from"] == "assieme" && text(n, "text").starts_with(TOLD);
     quiet::held().into_values().flatten().filter(ours).collect()
+}
+
+/// The agents that still have to read their changed instructions.
+pub fn waiting() -> usize {
+    let held = quiet::held();
+    let ours = held.values().flatten().filter(|n| n["from"] == "assieme" && text(n, "text").starts_with(TOLD));
+    ours.filter_map(|n| n["to"].as_str()).collect::<BTreeSet<_>>().len()
+}
+
+/// The default lines of `kind` went from `old` to `new`: its running agents follow, each at its next task. All or, on
+/// an error, none.
+pub fn follow_default(
+    teams: &Path,
+    rt: &Runtime,
+    kind: &str,
+    old: &preset::Lines,
+    new: &preset::Lines,
+) -> Result<(), BrainError> {
+    // no core running means no agents to tell
+    let rows = rt.list(&BTreeMap::new(), false).unwrap_or_default();
+    let mut done: Vec<(&str, &str, Map<String, Value>)> = vec![];
+    for r in rows.iter().filter(|r| r["state"] == "live") {
+        let (team_name, role) = (text(&r["labels"], team::TEAM), text(&r["labels"], team::ROLE));
+        let Ok((_, _, saved)) = role_of(teams, team_name, role, false) else { continue }; // not one of Assieme's teams
+        if newteam::kind_of(saved.kind.as_deref(), &saved.name) != Some(kind) {
+            continue;
+        }
+        let follow =
+            |_: &preset::Team, x: &Role| Ok(Map::from_iter([("lines".to_string(), x.lines.follow(old, new).saved())]));
+        match apply(teams, rt, team_name, role, follow) {
+            Ok(Some(a)) => done.push((team_name, role, a.old)),
+            Ok(None) => {}
+            Err(e) => {
+                for (t, r, was) in done {
+                    let _ = apply(teams, rt, t, r, |_, _| Ok(was));
+                }
+                return Err(BrainError::new(format!(
+                    "{role} couldn't be told, so the text stays as it was: {}",
+                    e.message
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Holds one message with these instructions for the agent, in the place of an earlier one it has not read.
@@ -201,6 +251,7 @@ fn wanted(tm: &preset::Team, r: &Role, given: &Map<String, Value>) -> Result<Map
             "brief" | "agent" | "musician" => v.is_string(),
             "level" | "model" | "effort" => v.is_string() || v.is_null(),
             "rules" => v.is_array(),
+            "lines" => preset::Lines::read(v).is_some(),
             "tools_off" => v.as_array().is_some_and(|a| a.iter().all(Value::is_string)),
             "tools_new" | "secrets" => v.is_boolean(),
             _ => false,
@@ -374,7 +425,7 @@ pub(crate) fn shown(teams: &Path, team_name: &str, role_name: &str, row: Option<
     });
     let mut out: Map<String, Value> = saved
         .into_iter()
-        .filter(|(k, _)| ["brief", "level", "rules", "model", "effort", "secrets"].contains(&k.as_str()))
+        .filter(|(k, _)| ["brief", "lines", "level", "rules", "model", "effort", "secrets"].contains(&k.as_str()))
         .collect();
     out.extend([
         ("project".to_string(), json!(tm.project)),

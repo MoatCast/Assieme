@@ -139,6 +139,10 @@ fn clean(raw: &Map<String, Value>) -> Value {
     if let Some(f) = raw.get("folders").filter(|f| f.is_array()) {
         s["folders"] = clean_folders(f); // the This Mac menu's folders: only once set
     }
+    let lines: Map<String, Value> = dict(raw, "lines").into_iter().filter(|(k, v)| lines_ok(k, v)).collect();
+    if lines.values().any(|v| !v.is_null()) {
+        s["lines"] = lines.into_iter().filter(|(_, v)| !v.is_null()).collect(); // only once set
+    }
     if let Some(d) = raw.get("defaults").filter(|d| team_defaults_ok(d)) {
         s["defaults"] = d.clone();
     }
@@ -206,6 +210,11 @@ fn team_defaults_ok(d: &Value) -> bool {
         && text_or_null("model")
         && level
         && d.get("container").is_none_or(Value::is_boolean)
+}
+
+/// The person's own lines in the instructions of a role's agents (`preset::Lines`); null: Assieme's text.
+fn lines_ok(kind: &str, v: &Value) -> bool {
+    crate::newteam::kind_known(kind) && crate::preset::Lines::read(v).is_some()
 }
 
 /// The This Mac menu's folders: the entries `clean_folders` keeps, in its order. A list `folders_ok` accepts is one
@@ -287,6 +296,7 @@ pub fn check(key: &str, value: &Value) -> Result<(String, String), BrainError> {
         "recent_cleared_ms" => sub.is_empty() && (value.is_i64() || value.is_u64()),
         "defaults" => sub.is_empty() && team_defaults_ok(value),
         "notify" => NOTIFY.contains(&sub) && value.is_boolean(),
+        "lines" => lines_ok(sub, value),
         "practices" | "run_found" => !sub.is_empty() && value.is_boolean(),
         "getting_started_done" => {
             sub.is_empty() && value.as_array().is_some_and(|a| a.len() == getting_started(Some(value)).len())

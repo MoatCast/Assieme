@@ -16,7 +16,7 @@ beforeEach(() => {
   b.listTeams.mockResolvedValue({ teams: [found("shop"), { name: "mine", kind: "assieme", agents: 3 }], found_agents: [["builder", "shop"], ["writer", "docs"], ["reviewer", "shop"]].map(([name, group]) => ({ name, group, cwd: "/p" })) });
   b.teamImprove.mockResolvedValue({
     team: "shop", found: true, in_place: ["safe permissions"],
-    findings: [finding("practices", { action: "Add the team rules…" }), finding("folder:a", { restart: true })],
+    findings: [finding("practices", { action: "Add the instructions…" }), finding("folder:a", { restart: true })],
   });
 });
 
@@ -48,7 +48,7 @@ test("a restart fix asks before bringing the team in, and Return keeps the agent
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Review" }));
   const sheet = screen.getByRole("dialog", { name: "Bring shop into Assieme?" });
-  expect(sheet.textContent).toContain("builder and reviewer move into Assieme, each in its own copy and with the team rules you have on. Their conversations and unsaved edits come along."
+  expect(sheet.textContent).toContain("builder and reviewer move into Assieme, each in its own copy and with the instructions for its role. Their conversations and unsaved edits come along."
     + "Each old session stops once its new agent runs. If Assieme can’t tell which session is the old one, it leaves it running and tells you.");
   expect(screen.queryByRole("switch")).toBeNull();
   const keep = screen.getByRole("button", { name: "Keep them as they are" });
@@ -75,7 +75,7 @@ test("a lone agent is spoken of as one", async () => {
   b.listTeams.mockResolvedValue({ teams: [found("shop", 1)], found_agents: [{ name: "builder", group: "shop", cwd: "/p" }] });
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Review" }));
-  expect(screen.getByRole("dialog", { name: "Bring shop into Assieme?" }).textContent).toContain("builder moves into Assieme, in its own copy and with the team rules you have on. Its conversation and unsaved edits come along."
+  expect(screen.getByRole("dialog", { name: "Bring shop into Assieme?" }).textContent).toContain("builder moves into Assieme, in its own copy and with the instructions for its role. Its conversation and unsaved edits come along."
     + "The old session stops once the new agent runs. If Assieme can’t tell which session it is, it leaves it running and tells you.");
   screen.getByRole("button", { name: "Bring 1 agent in" });
   screen.getByRole("button", { name: "Keep it as it is" });
@@ -118,19 +118,19 @@ test("rules for an agent Assieme can't reach: the first three, all of them on re
   Object.assign(navigator, { clipboard: { writeText } });
   const copy = "assieme: your owner added these.\n- Rule one\n- Rule two\n- Rule three\n- Rule four";
   b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: [],
-    findings: [finding("practices", { copy, to: ["reviewer"], action: "Add the team rules…" })] });
+    findings: [finding("practices", { copy, to: ["reviewer"], action: "Add the instructions…" })] });
   await show();
-  fireEvent.click(screen.getByRole("button", { name: "Add the team rules…" }));
-  screen.getByRole("dialog", { name: /An agent doesn’t have the team rules/ });
-  expect(document.body.textContent).toContain("Copy the 4 team rules and paste them to reviewer as its next message. The first three:");
+  fireEvent.click(screen.getByRole("button", { name: "Add the instructions…" }));
+  screen.getByRole("dialog", { name: /An agent lacks Assieme’s instructions/ });
+  expect(document.body.textContent).toContain("Copy the 4 lines and paste them to reviewer as its next message. The first three:");
   expect(screen.queryByText(/Rule four/)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show all 4 rules" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show all 4 lines" }));
   expect(document.body.textContent).toContain("- Rule four");
-  fireEvent.click(screen.getByRole("button", { name: "Copy the rules" }));
+  fireEvent.click(screen.getByRole("button", { name: "Copy the lines" }));
   await flush();
   expect(writeText).toHaveBeenCalledWith(copy);
   screen.getByText("Copied");
-  expect(screen.queryByRole("dialog", { name: /team rules/ })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: /Assieme’s instructions/ })).toBeNull();
 });
 
 test("several teams: choose one first", async () => {
@@ -178,11 +178,11 @@ test("with agents started outside Assieme hidden, it says so and can show them",
 
 test("an applied row counts in the line above, and has no Undo", async () => {
   b.teamImprove.mockResolvedValue({ team: "shop", found: true, in_place: [],
-    findings: [finding("practices", { copy: "Team rules:\n- Rule one", to: ["reviewer"], action: "Add the team rules…" }), finding("other")] });
+    findings: [finding("practices", { copy: "Team rules:\n- Rule one", to: ["reviewer"], action: "Add the instructions…" }), finding("other")] });
   Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
   await show();
-  fireEvent.click(screen.getByRole("button", { name: "Add the team rules…" }));
-  fireEvent.click(screen.getByRole("button", { name: "Copy the rule" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add the instructions…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Copy the line" }));
   await flush();
   expect(document.body.textContent).toContain("found 2 improvements; 1 is applied. Each applies");
   screen.getByText("Copied");

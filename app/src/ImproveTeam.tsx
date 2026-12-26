@@ -8,7 +8,7 @@ import "./ImproveTeam.css";
 import { agentsCount, andList, errorText } from "./format";
 
 const RESTART = "This needs a restart, so Assieme won’t change it while they work.";
-const AGAIN = "The same agents start again in Assieme, each in its own copy and with the team rules you have on.";
+const AGAIN = "The same agents start again in Assieme, each in its own copy and with the instructions for its role.";
 
 function InPlace({ items }: { items: string[] }) {
   return items.length ? <CheckRow state="done">Already in place: {items.join(", ")}.</CheckRow> : null;
@@ -43,7 +43,7 @@ function BringIn({ team, agents, roles, onKeep, onBrought }: { team: string; age
         <Key kind="primary" onClick={onKeep}>{one ? "Keep it as it is" : "Keep them as they are"}</Key>
       </>}>
       <div className="improve-confirm" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onKeep(); } }}>
-        <p>{roles.length ? names(roles) : one ? "The agent" : "The agents"} {one ? "moves" : "move"} into Assieme, {one ? "in its" : "each in its"} own copy and with the team rules you have on. {one ? "Its conversation" : "Their conversations"} and unsaved edits come along.</p>
+        <p>{roles.length ? names(roles) : one ? "The agent" : "The agents"} {one ? "moves" : "move"} into Assieme, {one ? "in its" : "each in its"} own copy and with the instructions for its role. {one ? "Its conversation" : "Their conversations"} and unsaved edits come along.</p>
         <p>{one ? "The old session stops once the new agent runs. If Assieme can’t tell which session it is" : "Each old session stops once its new agent runs. If Assieme can’t tell which session is the old one"}, it leaves it running and tells you.</p>
         {error && <p className="improve-error" role="alert">{error}</p>}
       </div>
@@ -51,7 +51,7 @@ function BringIn({ team, agents, roles, onKeep, onBrought }: { team: string; age
   );
 }
 
-/** "An agent doesn't have the team rules" (Paper "Improve this team: states"): the person pastes the rules as the agent's next
+/** "An agent lacks Assieme's instructions" (Paper "Improve this team: states"): the person pastes them as the agent's next
  *  message, as Assieme can't write to an agent started outside it. */
 function PasteRules({ team, f, onClose, onCopied }: { team: string; f: Finding; onClose: () => void; onCopied: () => void }) {
   const [all, setAll] = useState(false);
@@ -61,16 +61,16 @@ function PasteRules({ team, f, onClose, onCopied }: { team: string; f: Finding; 
   const several = f.to.length > 1;
   return (
     <Sheet size="sm" onClose={onClose}
-      title={<>{several ? "Some agents don’t have the team rules" : "An agent doesn’t have the team rules"}
-        <span className="improve-sub"><code>{andList(f.to)}</code> in <code>{team}</code> started outside Assieme and {several ? "don’t" : "doesn’t"} have the team rules.</span></>}
+      title={<>{several ? "Some agents lack Assieme’s instructions" : "An agent lacks Assieme’s instructions"}
+        <span className="improve-sub"><code>{andList(f.to)}</code> in <code>{team}</code> started outside Assieme and {several ? "lack" : "lacks"} Assieme’s instructions.</span></>}
       actions={<>
         <TextAction onClick={onClose}>Not now</TextAction>
-        <Key kind="primary" onClick={() => void navigator.clipboard.writeText(f.copy!).then(onCopied, (e) => setError(errorText(e)))}>{n === 1 ? "Copy the rule" : "Copy the rules"}</Key>
+        <Key kind="primary" onClick={() => void navigator.clipboard.writeText(f.copy!).then(onCopied, (e) => setError(errorText(e)))}>{n === 1 ? "Copy the line" : "Copy the lines"}</Key>
       </>}>
       <div className="improve-confirm">
-        <p>Copy the {n} team {n === 1 ? "rule" : "rules"} and paste {n === 1 ? "it" : "them"} to {f.to.map((w, i) => <span key={w}>{i > 0 && ", "}<code>{w}</code></span>)} as {several ? "their" : "its"} next message.{n > 3 && !all ? " The first three:" : ""}</p>
+        <p>Copy the {n === 1 ? "line" : `${n} lines`} and paste {n === 1 ? "it" : "them"} to {f.to.map((w, i) => <span key={w}>{i > 0 && ", "}<code>{w}</code></span>)} as {several ? "their" : "its"} next message.{n > 3 && !all ? " The first three:" : ""}</p>
         <pre className="improve-code">{(all ? rules : rules.slice(0, 3)).join("\n")}</pre>
-        {n > 3 && <TextAction size="sm" className="improve-left" onClick={() => setAll(!all)}>{all ? "Show the first three" : `Show all ${n} rules`}</TextAction>}
+        {n > 3 && <TextAction size="sm" className="improve-left" onClick={() => setAll(!all)}>{all ? "Show the first three" : `Show all ${n} lines`}</TextAction>}
         {error && <p className="improve-error" role="alert">{error}</p>}
       </div>
     </Sheet>

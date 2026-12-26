@@ -192,7 +192,7 @@ export default function AddAgent({ team, roles, clis, onClose }: {
 
   return (
     <>
-      <SidePanel title={many ? "Add agents" : "Add agent"} subtitle={<>{many ? "Each joins" : "Joins"} <code>{team}</code> in its own copy, with the standard {kind} instructions and the team rules.</>} onClose={() => onClose(added)}
+      <SidePanel title={many ? "Add agents" : "Add agent"} subtitle={<>{many ? "Each joins" : "Joins"} <code>{team}</code> in its own copy, with the instructions for its role.</>} onClose={() => onClose(added)}
         icon={<Musician instrument={guessSeat(names[0]).musician} role={names[0]} state="idle" noDot />}
         footer={<>
           <TextAction onClick={() => onClose(added)}>Cancel</TextAction>

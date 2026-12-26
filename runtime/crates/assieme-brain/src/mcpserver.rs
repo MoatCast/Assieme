@@ -1053,7 +1053,7 @@ impl Server {
         done(self.with_yes(&peer, &question, "team.stop", json!({"team": p.team})).await)
     }
 
-    /// Create a draft team. It opens prefilled in Assieme's New team screen, where the person reviews it and clicks Start; this never starts agents. `project`: a git repository's full path. Each role: `name` (lower-case letters, digits, dashes), `agent` (claude or codex), `kind` (planner, builder, reviewer or tester: fills in the brief and checkout), `job` (one line), `parent` (who it reports to), and optional `brief`, `model`, `effort`. Team practices stay on unless `practices` turns a group or rule off by id; `steward` and `research-pairs` set to true add agents for bigger teams. `why`: one sentence the person sees. Runs without asking the person.
+    /// Create a draft team. It opens prefilled in Assieme's New team screen, where the person reviews it and clicks Start; this never starts agents. `project`: a git repository's full path. Each role: `name` (lower-case letters, digits, dashes), `agent` (claude or codex), `kind` (planner, builder, reviewer or tester: fills in the brief and checkout), `job` (one line), `parent` (who it reports to), and optional `brief`, `model`, `effort`. Assieme writes how each agent works into its instructions; `lines` on a role changes that: {changed: {rule id: text, empty to leave it out}, added: [text]}, with the ids of assieme://practices. In `practices`, `steward` and `research-pairs` set to true add agents for bigger teams. `why`: one sentence the person sees. Runs without asking the person.
     #[tool(annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false))]
     fn draft_team(&self, Parameters(p): Parameters<DraftTeam>) -> CallToolResult {
         let params =
@@ -1200,7 +1200,7 @@ impl ServerHandler for Server {
     ) -> Result<ListResourcesResult, ErrorData> {
         let item = |uri: &str, name: &str, mime: &str| Resource::new(uri, name).with_mime_type(mime);
         Ok(ListResourcesResult::with_all_items(vec![
-            item("assieme://practices", "Built-in team practices", "application/json"),
+            item("assieme://practices", "The lines Assieme writes for each role", "application/json"),
             item("assieme://role-templates", "Role templates", "text/markdown"),
             item("assieme://example-teams", "Example teams", "application/json"),
             item("assieme://numbers", "Real numbers on what worked", "text/markdown"),

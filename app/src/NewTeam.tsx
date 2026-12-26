@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import ConnectSheet from "./ConnectSheet";
 import { GET_DOCKER } from "./container";
+import Instructions, { forLines, GiveLines, useRulesLines, writtenFor } from "./Instructions";
+import Musician from "./Musician";
 import RoleMoreSheet from "./RoleMoreSheet";
 import { assignMusicians } from "./band";
 import {
   bringOverFind, containerOpen, fieldOf, folderSave, herdrFind, installTools, openLink, pickFolder, pickScript,
-  setTeamDefaults, startTeam, toolsFind, toolsSuggest, usageToday,
-  type AgentKind, type Limit, type Preset, type RoleDraft, type Settings, type Suggestion, type TeamDefaults, type TeamDraft, type TeamForm, type ToolItem,
+  setSetting, setTeamDefaults, startTeam, toolsFind, toolsSuggest, usageToday,
+  type AgentKind, type Level, type Limit, type Lines, type Preset, type RoleDraft, type Settings, type Suggestion, type TeamDefaults, type TeamDraft, type TeamForm, type ToolItem,
   type UsageToday, type WaitFor,
 } from "./bridge";
 import BriefEditor, { guessKind } from "./BriefEditor";
@@ -15,21 +17,22 @@ import EditAgents, { agentLabel, GROUP_FROM, type Imported } from "./EditAgents"
 import { useFolderSetup } from "./FolderSetup";
 import HelpMeChoose from "./HelpMeChoose";
 import InstallSheet from "./InstallSheet";
-import { AGENT_KINDS, canContain, isFullKind, kindName } from "./kinds";
+import { AGENT_KINDS, canContain, kindName } from "./kinds";
+import { ownLines, sameLines } from "./agentLines";
 import { clearDraft, loadDraft, saveDraft, type Saved } from "./newTeamDraft";
 import { useContainers, useDraftEdit, useNewTeamOptions, useProjectCheck } from "./newTeamHooks";
 import { type Describe, type Later, type TeamChange, code, folderMovesOn, folderUsable, keptWhen, laterLine, planLine, removeRole, restoreRole, type Removed, sizeLine, teamTitle, withDefaults } from "./newTeamSteps";
 import Offline from "./Offline";
-import PermissionsEditor, { defaultLevel, leads, levelOf } from "./PermissionsEditor";
+import PermissionsEditor, { defaultLevel, leads, levelAt, teamLevel } from "./PermissionsEditor";
 import ProjectStep, { base } from "./ProjectStep";
 import { folderSaveOn, remoteCheck, remoteMachines, startTeamOn } from "./remote";
 import { fadeIn, fadeOut } from "./setupFade";
 import SetupStage, { type SeatOnStage, type SetupScene } from "./SetupStage";
 import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
-import TeamRules, { changeable } from "./TeamRules";
+import { addedAgents, jobNow, levelLine, sideParts } from "./teamMay";
 import ToolPicker from "./ToolPicker";
-import { PLAIN_TEXT, Dropdown, InlineNote, Key, Sheet, TextAction, TextField, withCode } from "./ui";
+import { PLAIN_TEXT, Dropdown, InlineNote, Key, Segmented, Sheet, TextAction, TextField, withCode } from "./ui";
 import Details, { splitDetail } from "./Details";
 import { useSetupStatus } from "./useSetupStatus";
 import "./NewTeam.css";
@@ -42,7 +45,7 @@ const WHY: Record<string, string> = {
   "builder-reviewer": "one agent builds, and a second checks each change before you see it.",
   full: "a planner splits the work for 3 builders, a reviewer and a tester.",
 };
-type Page = "task" | "team" | "other" | "rules" | "bring";
+type Page = "task" | "team" | "other" | "bring";
 /** A message below the visible part of the page scrolls into view when it appears. */
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
 
@@ -51,8 +54,7 @@ export function badName(roles: RoleDraft[]): number {
   return roles.findIndex((r, i) => !NAME.test(r.name) || roles.findIndex((x) => x.name === r.name) !== i);
 }
 
-/** New team, the second half of Paper "Setup flow": Task (4) → Team and start (5), with Choose a different team (5e), Team rules
- *  (5f), Bring your team over (3, 6) and the draft dialogs (8a, 8b). It owns the form and the start.
+/** New team, the second half of Paper "Setup flow": Task (4) → Team and start (5), with Choose a different team (5e), Bring your team over (3, 6) and the draft dialogs (8a, 8b). It owns the form and the start.
  *  clis: null until the service has said which are installed. onBack: where Task's Back goes (the Ready check, when
  *  the first-run pages open it); without it Task has no Back. */
 /** The role's name if free, else role-2, role-3…: the name a new agent of that role gets. */
@@ -89,7 +91,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const setup = useSetupStatus(machine === null);
   const [page, setPage] = useState<Page>("task");
   const [script, setScript] = useState<string | null>(null); // the launch script chosen on the task page
-  const { offline, presets, last, recent, loaded, practices, models, kinds, perms, defaults, setDefaults } = useNewTeamOptions(retryMs, (p, s) => {
+  const { offline, presets, last, recent, loaded, models, kinds, perms, defaults, setDefaults, lines, setLines, jobs } = useNewTeamOptions(retryMs, (p, s) => {
     setPracticeOn({ ...(draft?.practices ?? p.practice_defaults ?? {}) });
     if (draft) return apply(draft);
     const first = p.presets.find((x) => x.id === "builder-reviewer") ?? p.presets[0];
@@ -128,6 +130,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const [briefOf, setBriefOf] = useState<number | null>(null);
   const [rulesOf, setRulesOf] = useState<number | null>(null);
   const [moreOf, setMoreOf] = useState<number | null>(null);
+  const [instructionsOf, setInstructionsOf] = useState<number | null>(null);
   const [teamName, setTeamName] = useState(""); // Rename team; empty: the service names it after the project
   const [renaming, setRenaming] = useState<string | null>(null); // the name being typed
   const [renameError, setRenameError] = useState("");
@@ -284,12 +287,9 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const cancel = () => (project && dirty ? setLeaving(true) : leave());
   const root = useRef<HTMLDivElement>(null);
   const escape = useRef(() => {});
-  const rulesWas = useRef(practiceOn); // the switches as Team rules opened, for Cancel
-  const openRules = () => { rulesWas.current = practiceOn; setPage("rules"); };
   escape.current = () => {
     if (asking || leaving) return;
-    if (page === "rules") { setPracticeOn(rulesWas.current); setPage("team"); } // Escape is Cancel: the switches go back
-    else if (page === "other") setPage("team");
+    if (page === "other") setPage("team");
     else if (page !== "bring") cancel();
   };
   const startKey = useRef<HTMLSpanElement>(null); // Team and start's keys
@@ -348,6 +348,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     setChosen("");
     // Panels and errors are held by the agent's place, which has changed.
     setMoreOf(null);
+    setInstructionsOf(null);
     setBriefOf(null);
     setRulesOf(null);
     setToolsOf(null);
@@ -373,7 +374,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     const lead = roles.find((r) => !r.parent)?.name ?? null;
     // the same coding agent, model and effort as the first: the person's own pick there beats the saved defaults
     const like = roles[0];
-    setRoles([...roles, fit([{ name: freeName("builder", roles), agent: like?.agent ?? installed[0]?.[0] ?? "claude",
+    const level = teamLevel(roles) ?? undefined; // the whole team's, when it has one
+    setRoles([...roles, fit([{ level, name: freeName("builder", roles), agent: like?.agent ?? installed[0]?.[0] ?? "claude",
       model: like?.model ?? null, effort: like?.effort ?? null, job: builder?.job ?? "Builds one piece at a time",
       checkout: "branch", parent: lead, brief: builder?.brief ?? "", kind: "builder" }], like ? null : defaults ?? null)[0]]);
     setRemoved(null);
@@ -386,6 +388,19 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     setDefaults(next);
     void Promise.resolve(setTeamDefaults(next)).catch((e) => setStartError(errorText(e)));
   };
+  /** The person's own lines of an agent: those it has here, else the ones they saved for its role. */
+  const kindOf = (r: RoleDraft) => (r.kind !== undefined ? r.kind : guessKind(r.name));
+  const linesOf = (r: RoleDraft): Lines | null => r.lines ?? lines[kindOf(r) ?? ""] ?? null;
+  const saveLines = (kind: string, l: Lines) => {
+    setLines({ ...lines, [kind]: l });
+    void Promise.resolve(setSetting(`lines.${kind}`, ownLines(l))).catch((e) => setStartError(errorText(e)));
+  };
+  const setLevel = (to: Level) => {
+    setRoles(roles.map((r) => ({ ...r, level: levelAt(to, r, roles), ...(to !== "full" && { secrets: undefined }) })));
+    setRoleErrors({});
+    touched();
+  };
+  const asked = useRulesLines(instructionsOf === null ? null : { roles: forLines(roles), practices: practiceOn, project });
   const pick = (p: Preset) => {
     setImported(null);
     setChosen(p.id);
@@ -409,7 +424,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const form = () => ({ project, task: task.trim(), roles, practices: practiceOn });
   // The change list names settings as the agents card's chips do.
   const describe: Describe = { label: (r) => agentLabel(r, models), level: (r) => r.level ?? defaultLevel(r),
-    kind: (r) => (r.kind !== undefined ? r.kind : guessKind(r.name)) };
+    kind: kindOf };
   const edits = useDraftEdit({ team: { roles, why, chosen }, form, installed, fit, defaults, describe, touched,
     replace: (to) => { setRoles(to.roles); setWhy(to.why); setChosen(to.chosen); setRemoved(null); } });
   const { words, setWords, changing, changeError, report, changeTeam, editors, editor } = edits;
@@ -427,6 +442,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     return { name: r.name, once: !noDocker(r) ? `${kindName(r.agent)} is signed in` : !b!.tool ? "Docker Desktop is installed"
       : !b!.running ? "Docker Desktop is running" : `the ${kindName(r.agent)} container is built` };
   });
+  const added = addedAgents(roles, practiceOn);
   const startCount = roles.length - later.length; // "Start 3 agents" counts those that start now
   // Antigravity without Assieme's team tools still starts; it gets them once connected (Paper 5d).
   const unlinked = roles.filter((r) => r.agent === "antigravity" && status?.agents.antigravity?.installed && status.agents.antigravity.connected === false);
@@ -439,7 +455,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
         cards: (imported.cards ?? []).map((c) => (roles.some((r) => r.name === c.role) ? c : { ...c, role: null })) }),
       origin: { tool: imported.tool ?? "herdr", label: imported.label ?? base(project) },
     } : {};
-    return { ...form(), roles: roles.map((r) => ({ ...ownBrief(r), wait_for: waitFor(r) })), ...brought,
+    return { ...form(), roles: roles.map((r) => ({ ...ownBrief(r), lines: linesOf(r) ?? {}, wait_for: waitFor(r) })), ...brought,
       ...(teamName.trim() ? { name: teamName.trim() } : {}),
       ...((check?.uncommitted || check?.private) && files.include && files.private.length ? { private_files: files.private } : {}) };
   };
@@ -515,6 +531,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     }
   };
 
+  /** Its job is one a role or a ready-made team comes with. */
+  const builtIn = (r: RoleDraft) => [...Object.values(kinds), ...presets.flatMap((p) => p.roles)].some((x) => x.job === r.job);
   const seats = assignMusicians(roles.map((r) => ({ kind: r.kind ?? guessKind(r.name), musician: r.musician })));
   const onStage: SeatOnStage[] = roles.map((r, i) => ({ role: r.name, instrument: seats[i].musician, blocked: { docker: "needs Docker", signin: "needs a sign-in" }[waitFor(r)?.kind as string] }));
   const scene: SetupScene = kept && asking ? { at: "kept" }
@@ -550,9 +568,6 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       onContinue={() => setPage("team")} onSkip={() => { setTask(""); setPage("team"); touched(); }}
       onBack={onBack} onCancel={cancel} />
   );
-  else if (page === "rules" && practices) body = (
-    <TeamRules practices={practices} value={practiceOn} onChange={(v) => { setPracticeOn(v); touched(); }} onDone={() => setPage("team")} />
-  );
   else if (page === "other") body = (
     <HelpMeChoose presets={presets} last={lastIn(last, project)} project={project} task={task} machine={machine} agent={installed[0]?.[0] ?? "claude"}
       stage={stage} onHelping={setHelping} onPick={pick} onSuggested={suggested} onBack={() => setPage("team")} onCancel={cancel} />
@@ -578,25 +593,22 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
         {renaming === null && <TextAction size="sm" onClick={() => setRenaming(teamName)}>Rename team</TextAction>}
       </div>
     );
-    // Named once, here: the agents whose coding agent Assieme can't watch.
-    const blind = roles.filter((r) => !isFullKind(r.agent));
-    const blindKinds = [...new Set(blind.map((r) => kindName(r.agent)))];
-    const stalled = !blind.length ? "Assieme gets a stalled agent going again and lists each fix in Activity."
-      : `Assieme gets a stalled agent going again, except ${andList(blind.map((r) => code(r.name)))}: it can’t tell when ${andList(blindKinds)} ${blindKinds.length === 1 ? "is" : "are"} stuck.`;
-    // The agent at the top with Full control merges (the brain's `preset::merges`); one below it can only push.
-    const full = roles.filter((r) => levelOf(r) === "full");
-    const mergers = full.filter((r) => !r.parent && (r.checkout !== "read-only" || leads(r.name, roles)));
-    const named = (rs: RoleDraft[]) => andList(rs.map((r) => code(r.name)));
-    const merging = mergers.length ? `${named(mergers)} ${mergers.length === 1 ? "merges and pushes" : "merge and push"} without asking you. You can take a merge out again in Activity.`
-      : full.length ? `Only you merge. ${named(full)} can push without asking you.` : "Only you merge, and pushing is blocked.";
-    const side = practices && (
+    const level = teamLevel(roles);
+    const head = (
+      <div className="agent-card-head">
+        <div><b>What this team may do</b><span>{withCode(levelLine(roles))}</span></div>
+        <Segmented label="What this team may do" value={level ?? ""} onChange={(to) => setLevel(to as Level)}
+          options={[{ value: "safe", label: "Safe" }, { value: "trusted", label: "Trusted" }, { value: "full", label: "Full control" }]} />
+      </div>
+    );
+    const parts = sideParts(roles, machine === null ? jobs : null);
+    const side = (
       <aside className="team-side" aria-label="What Assieme does for this team">
         <div className="team-side-title">What Assieme does for this team</div>
-        <div className="team-side-part"><b>Before they start</b>
-          <span>{`Each agent gets the team rules for its role. You can change all ${changeable(practices)}. `}
-            <TextAction size="sm" onClick={openRules}>See team rules</TextAction></span></div>
-        <div className="team-side-part"><b>While they work</b><span>{withCode(stalled)}</span></div>
-        <div className="team-side-part"><b>Always</b><span>{withCode(`Each agent works in its own copy. ${merging}`)}</span></div>
+        {parts.map((p, i) => (
+          <div key={p.title} className="team-side-part"><b>{p.title}</b><span>{withCode(p.text)}
+            {i === 0 && <>{" "}<TextAction size="sm" onClick={() => setInstructionsOf(Math.max(0, roles.findIndex((r) => !r.parent)))}>Read the instructions</TextAction></>}</span></div>
+        ))}
       </aside>
     );
     const blocked = !!imported?.running;
@@ -615,8 +627,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     const reached = !!today?.reached;
     const signinOnly = !startCount && signins.length > 0 && later.every((l) => waitFor(roles.find((r) => r.name === l.name)!)?.kind === "signin");
     const linked = unlinked.length ? `Until Antigravity is connected, ${andList(unlinked.map((r) => code(r.name)))} ${unlinked.length === 1 ? "runs" : "run"} without team tools.` : "";
-    const rest = [laterLine(later), linked, sizeLine(roles.length, GROUP_FROM)].filter(Boolean).join(" ");
-    const lines: ReactNode[] = blocked ? [...spend, `Once the team stops in ${tool}, you can start its ${agentsCount(roles.length)} here.`]
+    const rest = [laterLine(later), linked, sizeLine(roles.length + added, GROUP_FROM)].filter(Boolean).join(" ");
+    const lines: ReactNode[] = blocked ? [...spend, `Once the team stops in ${tool}, you can start its ${agentsCount(roles.length + added)} here.`]
       : offlineNow ? [<span className="warn">This Mac is offline.</span>,
           `${andList(needNet)} need${needNet.length === 1 ? "s" : ""} the internet. Start turns on again when the connection is back.`]
       : reached ? [<span className="warn">{`Daily limit reached: ${tokens(today!.used)} of ${tokens(today!.limit ?? today!.used)} tokens used today.`}</span>,
@@ -631,13 +643,16 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       <span className="setup-foot-keys" ref={startKey}>
         <Key onClick={() => setPage("other")}>Choose a different team</Key>
         <Key kind="primary" disabled={!startOn} onClick={() => void start()}>
-          {pending ? "Starting…" : `Start ${agentsCount(blocked ? roles.length : startCount)}`}</Key>
+          {pending ? "Starting…" : `Start ${agentsCount((blocked ? roles.length : startCount) + added)}`}</Key>
       </span>
     </>;
+    const steward = (on: boolean, label: string) => <>A steward answers the agents’ routine questions for you.{" "}
+      <TextAction onClick={() => { setPracticeOn({ ...practiceOn, steward: on }); touched(); }}>{label}</TextAction></>;
     const reviewer = roles.findIndex((r) => (r.kind ?? guessKind(r.name)) === "reviewer");
     const foot = roles.some(noDocker) ? null
-      : roles.length >= 4 && practiceOn.steward !== true ? <>A steward answers the agents’ routine questions for you.{" "}
-          <TextAction onClick={() => { setPracticeOn({ ...practiceOn, steward: true }); touched(); }}>Add a steward</TextAction></>
+      : practiceOn.steward === true ? steward(false, "Remove the steward")
+      // the lead answers the others at Full control
+      : roles.length >= 4 && level !== "full" && !roles.some((r) => r.name === "steward") ? steward(true, "Add a steward")
       : reviewer >= 0 && have?.codex && roles.every((r) => r.agent !== "codex") ? <>A second coding agent catches different mistakes.{" "}
           <TextAction onClick={() => edit(reviewer, { agent: "codex" })}>Use Codex for the reviewer</TextAction></>
       : null;
@@ -685,7 +700,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
             {/* The answer replaces every agent, so none can be changed while it is on its way. */}
             <div inert={changing} style={{ display: "contents" }}>
               <EditAgents roles={roles} seats={seats} installed={have ?? {}} models={models} kinds={kinds} tools={tools} listKey={listKey}
-                changed={report?.changed ?? []} notes={notes} roleErrors={roleErrors} foot={foot} first={!last}
+                changed={report?.changed ?? []} notes={notes} roleErrors={roleErrors} foot={foot} first={!last} jobOf={(r) => jobNow(r, roles, builtIn(r))}
+                head={head}
                 onEdit={edit} onAdd={add} onMore={setMoreOf} onInstall={(k) => setInstalling({ agent: k, start: "install" })}
                 onRules={setRulesOf} onToolPicker={setToolsOf} onDefaults={saveDefaults} />
             </div>
@@ -722,6 +738,8 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     );
   }
 
+  const reading = instructionsOf === null ? undefined : roles[instructionsOf];
+  const alike = reading && kindOf(reading) ? roles.filter((r) => r !== reading && kindOf(r) === kindOf(reading)) : [];
   return (
     <div ref={root} className={onBack ? "newteam-root" : "evening newteam-root"}>{/* in first run FirstRun's wrapper has the colours, so they blend from the step before */}
       {body}
@@ -738,11 +756,23 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
         onKeep={() => { saveDraft(snapshot()); leave(); }} />}
       {moreOf !== null && roles[moreOf] && (
         <RoleMoreSheet role={roles[moreOf]} roles={roles} musician={seats[moreOf].musician} project={project}
-          ownJob={![...Object.values(kinds), ...presets.flatMap((p) => p.roles)].some((x) => x.job === roles[moreOf].job)}
+          ownJob={!builtIn(roles[moreOf])}
           installed={have ?? {}} models={models} tools={tools} listKey={listKey} onInstall={(k) => setInstalling({ agent: k, start: "install" })}
           onToolPicker={() => setToolsOf(moreOf)} onDefaults={saveDefaults}
           onRemove={roles.length > 1 ? () => remove(moreOf) : undefined}
-          onEdit={(c) => edit(moreOf, c)} onBrief={() => setBriefOf(moreOf)} onClose={() => setMoreOf(null)} />
+          onEdit={(c) => edit(moreOf, c)} onBrief={() => setBriefOf(moreOf)} onInstructions={() => setInstructionsOf(moreOf)} onClose={() => setMoreOf(null)} />
+      )}
+      {reading && (
+        <Instructions key={reading.name} title={<>Instructions for <code>{reading.name}</code></>} subtitle="It reads this text before it starts. Edit, add or delete any line."
+          icon={<Musician instrument={seats[instructionsOf!].musician} state="idle" role={reading.name} noDot />} who={writtenFor({ ...reading, kind: kindOf(reading) }, roles)}
+          brief={reading.brief} onBrief={(brief) => edit(instructionsOf!, { brief })} lines={linesOf(reading)} onLines={(l) => edit(instructionsOf!, { lines: l })}
+          asked={asked} name={reading.name} onClose={() => setInstructionsOf(null)} links={<>
+            {alike.length > 0 && <GiveLines lines={linesOf(reading)} theirs={linesOf(alike.find((r) => !sameLines(linesOf(r), linesOf(reading))) ?? alike[0])}
+              label={`Use for ${andList(alike.map((r) => r.name))} too`} given={`${andList(alike.map((r) => r.name))} ${alike.length === 1 ? "has" : "have"} the same lines.`}
+              onGive={() => { setRoles(roles.map((r) => (alike.includes(r) ? { ...r, lines: linesOf(reading) ?? {} } : r))); touched(); }} />}
+            {kindOf(reading) && <GiveLines lines={linesOf(reading)} theirs={lines[kindOf(reading)!]} label={`Save as default for new ${kindOf(reading)}s`}
+              given={`Default for new ${kindOf(reading)}s.`} onGive={() => saveLines(kindOf(reading)!, linesOf(reading) ?? {})} />}
+          </>} />
       )}
       {briefOf !== null && roles[briefOf] && perms && (
         <BriefEditor role={roles[briefOf]} roles={roles} project={project} installed={installed} kinds={kinds} table={perms} asker={asker}

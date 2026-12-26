@@ -22,19 +22,11 @@ fn file(team: &str) -> PathBuf {
     crate::quiet::state_dir().join("briefs").join(format!("{}.json", safe(team)))
 }
 
-/// How many team rules the team in `folder` was started with; None without a readable team.toml.
-fn rule_count(folder: &Path) -> Option<usize> {
-    let file: toml::Table = toml::from_str(&std::fs::read_to_string(folder.join("team.toml")).ok()?).ok()?;
-    let chosen =
-        file.get("practices").map_or_else(|| Ok(Map::new()), |p| serde_json::from_value(serde_json::to_value(p)?));
-    Some(crate::preset::rule_total(&chosen.ok()?))
-}
-
 fn clip(text: &str, max: usize) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(max).collect()
 }
 
-/// `{goal, rules, decisions, rule_count}`; rule_count is the team rules it was started with, null without a team.toml.
+/// `{goal, rules, decisions}`.
 pub fn load(team: &str) -> Value {
     let got = crate::quiet::read_json(&file(team), json!({}));
     let decisions: Vec<&Value> = got["decisions"]
@@ -43,9 +35,7 @@ pub fn load(team: &str) -> Value {
         .flatten()
         .filter(|d| !util::text(d, "q").is_empty() && !util::text(d, "a").is_empty())
         .collect();
-    let rule_count =
-        Some(safe(team)).filter(|n| !n.starts_with('.')).and_then(|n| rule_count(&crate::newteam::teams_dir().join(n)));
-    json!({"goal": util::text(&got, "goal"), "rules": util::text(&got, "rules"), "decisions": decisions, "rule_count": rule_count})
+    json!({"goal": util::text(&got, "goal"), "rules": util::text(&got, "rules"), "decisions": decisions})
 }
 
 /// Reads the brief, lets `edit` change it (false: it did not), and writes it back.
@@ -183,21 +173,6 @@ pub fn text(team: &str, goal: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rule_count_is_the_rules_the_team_has_on() {
-        let dir = std::env::temp_dir().join(format!("brief-rules-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let team = "name = \"shop\"\n\n[[role]]\nname = \"dev\"\nagent = \"claude\"\njob = \"builds\"\n";
-        std::fs::write(dir.join("team.toml"), team).unwrap();
-        let all = crate::preset::rule_total(&Map::new());
-        assert!(all > crate::preset::rules_on(&Map::new()).len(), "the basics count too, as in New team");
-        assert_eq!(rule_count(&dir), Some(all));
-        std::fs::write(dir.join("team.toml"), format!("{team}\n[practices]\nreport-line = false\n")).unwrap();
-        assert_eq!(rule_count(&dir), Some(all - 1));
-        assert_eq!(rule_count(&dir.join("missing")), None);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
     /// Only what the person decided is told as theirs, and a new agent's first message has nothing else.
     #[test]

@@ -6,7 +6,7 @@ How to design a good team:
 - Mix Claude Code and Codex by strength: use what is installed, and a second kind of agent as reviewer catches different mistakes.
 - No routine wake-ups. Agents report when done, stuck or needing a decision, never on a timer. Wake-ups are the biggest waste: see assieme://numbers.
 - Workers report to one agent, their parent, and wait for work from it.
-- Keep the built-in team practices on unless the person asks otherwise (assieme://practices); drafts include them by default.
+- Assieme writes how each agent works for its role and permissions (assieme://practices). Change those lines only when the person asks.
 - Set an agent's model only for a reason, such as a cheaper one for reviews.
 
 Resources: assieme://role-templates, assieme://briefs/<kind>, assieme://example-teams, assieme://practices, assieme://numbers.

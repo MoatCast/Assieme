@@ -150,7 +150,7 @@ export const runFound = (team: string, on: boolean) => call<{ ok: boolean }>("te
 export const agentBringIn = (name: string) =>
   call<{ team: string; role: string; old?: "stopped" | "starting" | "asks" | "kept" }>("agent.bring_in", { name, stop_old: true }, 180);
 /** "Bring notes into Assieme?" (B3): every agent of a team found on this Mac starts again in Assieme, each in its own
- *  copy with the team rules, and each old session stops once its new agent runs. */
+ *  copy with the instructions for its role, and each old session stops once its new agent runs. */
 export const teamBringIn = (team: string) =>
   call<{ team: string; agents: number }>("team.bring_in", { team, stop_old: true }, 180);
 
@@ -187,6 +187,8 @@ export type RoleDraft = {
   /** At Full control only: it may read the folders with passwords and keys. */
   secrets?: boolean;
   rules?: Rule[];
+  /** The person's own changes to how it works; absent: Assieme's lines as they are. */
+  lines?: Lines | null;
   /** Runs in a container that sees only its own copy. */
   container?: boolean;
   /** That container may use this kind's sign-in from the Mac. */
@@ -205,6 +207,15 @@ export type RoleDraft = {
 };
 /** What a waiting agent waits for: its coding agent signed in, or Docker Desktop installed. */
 export type WaitFor = { kind: "signin"; agent: AgentKind } | { kind: "docker" };
+
+/** What the person changed in the lines Assieme writes in an agent's instructions. `changed`: by the line's id, "" for one they deleted.
+ *  `added`: their own lines, after Assieme's. Both hold "{ask}", "`{lead}`" and the like for the names of the team. */
+export type Lines = { changed?: Record<string, string>; added?: string[] };
+/** The lines Assieme writes for one agent, and what each of the words above stands for in its team. */
+export type AgentLines = { lines: { id: string; text: string }[]; words: [string, string][] };
+/** By the agent's name: for a team on a form, or for an agent of a running team with `change` applied to it. */
+export const rulesLines = (of: { roles: RoleDraft[]; practices: Record<string, boolean>; project: string } | { team: string; role: string; change: RoleChange }) =>
+  call<Record<string, AgentLines>>("rules.lines", of);
 
 /** "full": Full control, which also decides, merges and pushes without asking. */
 export type Level = "safe" | "read-only" | "trusted" | "full";
@@ -225,7 +236,7 @@ export type PracticeRule = { id: string; title: string; detail: string; note?: s
 export type PracticeGroup = { id: string; title: string; summary: string; detail: string; rules: PracticeRule[] };
 /** A preset for bigger teams: off unless its key is true. */
 export type BiggerPreset = { id: string; title: string; summary: string; detail: string };
-export type Practices = { groups: PracticeGroup[]; basics: { title: string; detail: string }[]; bigger: BiggerPreset[] };
+export type Practices = { groups: PracticeGroup[]; bigger: BiggerPreset[] };
 export type ScriptKind = "setup" | "run" | "archive";
 /** A team brought over from another tool (step 30) also carries its scripts, the ones the person said yes to, its
  *  task cards and where it came from. */
@@ -605,6 +616,7 @@ export type AgentDetail = {
   level?: string | null;
   secrets?: boolean;
   rules?: Rule[];
+  lines?: Lines | null;
   model?: string | null;
   effort?: string | null;
   project?: string;
@@ -629,7 +641,7 @@ export const agentStop = (team: string, role: string) => call<Done>("agent.stop"
 export const queueStartNow = (team: string, role: string) => call<Done>("queue.start_now", { team, role });
 export const agentRestart = (team: string, role: string) => call<Done>("agent.restart", { team, role });
 /** Only what the person changed. */
-export type RoleChange = Partial<{ brief: string; level: string; secrets: boolean; rules: Rule[]; agent: AgentKind; model: string | null;
+export type RoleChange = Partial<{ brief: string; level: string; secrets: boolean; rules: Rule[]; lines: Lines | null; agent: AgentKind; model: string | null;
   effort: string | null; tools_off: string[]; tools_new: boolean; musician: string }>;
 /** Changes an agent of a team; `when`: now, at its next task, or at its next start. */
 export const agentSetRole = (team: string, role: string, change: RoleChange) =>
@@ -656,7 +668,7 @@ export const agentTools = (team: string, role: string) => call<AgentTools>("agen
 
 // ---- Team brief
 /** `options` (B4): the answers the decision offered, for its inline Dropdown; absent when it had none. */
-export type TeamBriefData = { goal: string; rules: string; rule_count?: number | null;
+export type TeamBriefData = { goal: string; rules: string;
   decisions: { id: string; q: string; a: string; role: string; by: "you" | "agent"; ms: number; options?: string[] }[] };
 export const briefGet = (team: string) => call<TeamBriefData>("brief.get", { team });
 export const briefSave = (team: string, goal: string, rules: string) => call<TeamBriefData>("brief.save", { team, goal, rules });
@@ -701,7 +713,7 @@ export type ActivityRow = {
   remove?: boolean;
   /** A merge row: the agent removing it in its own copy, until that work is merged, discarded or the agent removed. */
   removing?: string | null;
-  /** A `start_copies` row: how many agents. A `start_rules` row: how many rules are on. */
+  /** A `start_copies` row: how many agents. A `start_rules` row: how many agents got their instructions. */
   count?: number;
   team?: string | null;
   kind?: ActivityKind;
@@ -1022,13 +1034,15 @@ export type TeamFinding = {
   /** A running agent whose copy has the file, for "Open in editor": the finder first. */
   address: string | null;
   at_ms: number; checks: FindingCheck[]; task: FindingTask | null; state: "open" | "fixed" | "ignored";
+  /** Open and without a task: the running agent to fix it; null when none can edit files. */
+  fixer: string | null;
 };
 /** `files_changed` is null while an agent works, and when a copy can't be read. */
 export type FindingsData = { findings: TeamFinding[]; files_changed: boolean | null };
 /** The command an agent ran before its check. */
 export type FindingStep = { step: number; at: string; program: string; title: string; command: string; output: string };
-/** A finding as the New task panel starts with it. */
-export type TaskDraft = { finding: number; title: string; notes: string; by: string; confirmedBy: string | null };
+/** A finding as the New task panel starts with it, on its `fixer`. */
+export type TaskDraft = { finding: number; title: string; notes: string; fixer: string | null; confirmedBy: string | null };
 export const findingsList = (team: string) => call<FindingsData>("findings.list", { team }, 60);
 /** `on` false is Undo. */
 export const findingIgnore = (team: string, id: number, on: boolean) => call<{ ok: boolean }>("findings.ignore", { team, id, on });
@@ -1130,11 +1144,13 @@ export type Settings = {
   /** Full test runs and builds at once on this Mac; 0 is no limit, absent is one. */
   heavy_jobs?: 0 | 1 | 2;
   defaults?: TeamDefaults;
+  /** The person's own lines for new agents of each role; a role without them gets Assieme's. */
+  lines?: Record<string, Lines>;
   /** "ladder" (the current rules) or "today" (the earlier rule), for suggestions to agents and for notifications. */
   ladder?: { nudges: "ladder" | "today"; attention: "ladder" | "today" };
   /** The This Mac menu's order: loose teams and folders of teams, each folder open or closed. Absent until set. */
   folders?: FolderEntry[];
-  /** B3: agents still to get the latest team rule change, at their next task ("Waiting: 4 agents get your latest change"). */
+  /** B3: agents still to get the latest change of their instructions, at their next task ("Waiting: 4 agents get your latest change"). */
   practices_pending?: number;
   /** B4, Getting started: the ticked rows, in the order they were ticked. The runtime ticks "steer" itself when a team is
    *  steered from Claude Code; the app ticks the rest with `setSetting("getting_started_done", …)`. */

@@ -3,11 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import {
   checkProject, containerBuild, containerStatus, draftEdit, fieldOf, getSettings, teamPresets, terminalState,
-  type AgentKind, type ContainerState, type KindInfo, type ModelOptions, type PermissionTable, type Practices, type Preset,
+  type AgentKind, type ContainerState, type KindInfo, type Lines, type ModelOptions, type PermissionTable, type Preset,
   type ProjectCheck, type RoleDraft, type Settings, type TeamForm,
 } from "./bridge";
 import { errorText } from "./format";
 import { editReport, type Describe, type TeamChange } from "./newTeamSteps";
+import { levelAt, teamLevel } from "./PermissionsEditor";
 import { checkProjectOn } from "./remote";
 import { usePoll } from "./usePoll";
 
@@ -23,11 +24,13 @@ export function useNewTeamOptions(retryMs: number, onLoaded: (p: Presets, s: Set
   const [last, setLast] = useState<LastTeam | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [practices, setPractices] = useState<Practices | null>(null);
   const [models, setModels] = useState<ModelOptions | null>(null);
   const [kinds, setKinds] = useState<Record<string, KindInfo>>({});
   const [perms, setPerms] = useState<PermissionTable | null>(null);
   const [defaults, setDefaults] = useState<Settings["defaults"]>(undefined);
+  // The person's own lines for each role, and how many full tests and builds run at once.
+  const [lines, setLines] = useState<Record<string, Lines>>({});
+  const [jobs, setJobs] = useState<0 | 1 | 2>(1);
 
   usePoll(async (live) => {
     let p: Presets, s: Settings | null;
@@ -42,17 +45,18 @@ export function useNewTeamOptions(retryMs: number, onLoaded: (p: Presets, s: Set
     setPresets(p.presets);
     setLast(p.last);
     setRecent(p.recent ?? []);
-    setPractices(p.practices);
     setModels(p.models);
     setKinds(p.kinds ?? {});
     setPerms(p.permissions ?? null);
     setDefaults(s?.defaults);
+    setLines(s?.lines ?? {});
+    setJobs(s?.heavy_jobs ?? 1);
     onLoaded(p, s);
     setLoaded(true);
     return false;
   }, retryMs, []);
 
-  return { offline, presets, last, recent, loaded, practices, models, kinds, perms, defaults, setDefaults };
+  return { offline, presets, last, recent, loaded, models, kinds, perms, defaults, setDefaults, lines, setLines, jobs };
 }
 
 /** The folder's unsaved files the team starts with: all of them, without the ones left out one by one, or none. `private`: files
@@ -174,8 +178,13 @@ export function useDraftEdit({ team, replace, form, installed, fit, defaults, de
     if (!words.trim() || changing) return;
     await change(editor?.[1] ?? "Assieme", async () => {
       const d = await draftEdit(form(), words.trim(), editor?.[0]);
-      // A new agent starts from Settings › Defaults for new teams; an agent already here keeps what the words left it.
-      const roles = d.roles.map((x) => fit([x], team.roles.some((o) => o.name === x.name) ? null : defaults ?? null)[0]);
+      // A new agent starts from Settings › Defaults for new teams, at the level the team has; an agent already here keeps what the words left it.
+      const level = teamLevel(team.roles);
+      const roles = d.roles.map((x) => {
+        if (team.roles.some((o) => o.name === x.name)) return fit([x], null)[0];
+        const added = fit([x], defaults ?? null)[0];
+        return level ? { ...added, level: levelAt(level, added, d.roles) } : added;
+      });
       return { roles, why: d.why || team.why };
     });
   };

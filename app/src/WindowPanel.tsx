@@ -42,7 +42,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   marks: { on: string[]; toggle: (role: string) => void };
   refresh: () => void; onSelect: (s: Selection) => void; onReview: (team: string, role: string) => void;
   onNewTeam: () => void; onNewTask: () => void; onOpenFixes: () => void;
-  onAddTasks?: (drafts: TaskDraft[]) => void; onOtherApps?: () => void;
+  onAddTasks?: (drafts: TaskDraft[], addAgent?: boolean) => void; onOtherApps?: () => void;
   /** Select an agent with typing in its terminal, or at its question; `focusTell` says so to its panel. */
   onMessage: (role: string) => void; focusTell?: number;
   onMerged?: (m: MergeResult) => void;
@@ -91,9 +91,9 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           onActivity={() => onSelect({ kind: "view", view: "activity" })} onMerged={onMerged} onNotice={onRemoved} />
       )}
       {!review && sel?.kind === "findings" && (findings ? (
-        <Findings key={team} team={team} data={findings} waiting={waiting} open={sel.finding} narrow={narrow}
+        <Findings key={team} team={team} data={findings} panes={map.panes} waiting={waiting} open={sel.finding} narrow={narrow}
           onOpen={(finding) => onSelect({ kind: "findings", finding })} onBack={() => onSelect({ kind: "view", view: "overview" })}
-          onAddTasks={(drafts) => onAddTasks?.(drafts)} onOpenBoard={() => onSelect({ kind: "view", view: "board" })}
+          onAddTasks={(drafts, addAgent) => onAddTasks?.(drafts, addAgent)} onOpenBoard={() => onSelect({ kind: "view", view: "board" })}
           onReview={(role) => onReview(team, role)} onRemoved={onRemoved} />
       ) : <p className="panel-loading" role="status"><Spinner label={null} />Opening {team}…</p>)}
       {view === "overview" && model.stopped && (

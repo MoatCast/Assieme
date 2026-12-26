@@ -1,12 +1,12 @@
-# The built-in team practices. One list feeds New team's Recommended setup, Settings, Improve this team and the
-# rules added to every agent's brief. A team's [practices] table turns a group or a single rule off by its id
-# (ids are unique across the file); a rule is given only when its group and itself are on. [[bigger]] presets are
-# off unless set to true.
+# The lines Assieme writes in every agent's instructions, one for each rule. The person can change or delete each of
+# them for one agent or a role, saved by the rule's id (`preset::Lines`), so never reuse an id. A team's [practices]
+# table turns on the presets for bigger teams, which are off unless true. Titles and details are for assistants
+# (assieme://practices).
 # `say`: the sentences of a rule. An agent gets those whose every word in `to` is true of it (`preset::traits`), and
 # false for a word with `!` before it. {lead} is the agent it reports to; {ask} is how it asks: the person, the team's
 # steward or a lead with Full control; {merger} is who merges; {reviewer} its reviewers; {base} the project's branch.
 # The words were tried with real agents on 26 December 2026: change them only with a new trial.
-version = 3
+version = 4
 
 [[group]]
 id = "reviews"
@@ -146,46 +146,6 @@ detail = "Unless the task asks for it, an agent does not force-push, spend money
 say = [
   { to = ["edits", "full"], text = "Unless the task asks for it, do not force-push, spend money, close programs you did not start, or delete branches, uncommitted changes or data you did not create." },
 ]
-
-[[basic]]
-title = "You decide who merges"
-detail = "Agents work in their own copy, and you merge their work in Review. Only a lead you give Full control merges without asking."
-
-[[basic]]
-title = "Each agent works in its own copy"
-detail = "Builders work on their own branch; the planner and reviewers only read, so no two agents edit the same files."
-
-[[basic]]
-title = "Agents tell their lead when they stop or make no progress"
-detail = "When an agent stops, is blocked or hits an error, their lead hears about it."
-
-[[basic]]
-title = "No message until an agent has finished starting"
-detail = "An agent gets its brief only after it reports its first status, so nothing is lost while it starts."
-
-[[basic]]
-title = "Waiting agents react to a change, not to a timer"
-detail = "Assieme checks every 5 minutes and tells the agent whether the change came, the wait ran out, or it failed."
-
-[[basic]]
-title = "Assieme reads an agent’s latest output before it acts"
-detail = "On every wake its state and recent output come first; a brief is never resent unread."
-
-[[basic]]
-title = "Full test runs and builds take turns"
-detail = "One at a time on this Mac, or as set in Settings › Teams. A waiting agent starts by itself."
-
-[[basic]]
-title = "A lost terminal comes back as a plain terminal, never as an agent without its instructions"
-detail = "Assieme brings the terminal back as a shell, and brings an agent back only with its full instructions."
-
-[[basic]]
-title = "Assieme never answers a permission request for you"
-detail = "Trust is yours to give, and Assieme only removes terminals it started."
-
-[[basic]]
-title = "Each agent’s model is set when it starts"
-detail = "Never with /model, which would change your own default."
 
 [[bigger]]
 id = "steward"

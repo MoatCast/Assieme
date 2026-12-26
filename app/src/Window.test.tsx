@@ -1081,7 +1081,7 @@ test("an agent that waits for you opens at its question", async () => {
   expect(document.activeElement!.textContent).toContain("Flag or main?");
 });
 
-test("Add task… on a finding fills the New task panel with its draft", async () => {
+test("Choose another agent… on a finding fills the New task panel with its draft", async () => {
   b.findingsList.mockResolvedValue({ findings: FOUR, files_changed: false });
   b.findingStep.mockResolvedValue(null);
   b.teamMap.mockResolvedValue(FINISHED);
@@ -1090,8 +1090,8 @@ test("Add task… on a finding fills the New task panel with its draft", async (
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "builder, 4 findings. Open Findings" }));
   await flush();
-  fireEvent.click(screen.getByRole("button", { name: "Add task…" }));
-  expect(onAddTasks).toHaveBeenCalledWith([expect.objectContaining({ finding: 1, title: "Fix: Sign-in accepts unlimited password attempts", by: "builder", confirmedBy: "reviewer" })]);
+  fireEvent.click(screen.getByRole("button", { name: "Choose another agent…" }));
+  expect(onAddTasks).toHaveBeenCalledWith([expect.objectContaining({ finding: 1, title: "Fix: Sign-in accepts unlimited password attempts", fixer: "builder", confirmedBy: "reviewer" })], undefined);
 });
 
 const overviewReads = () => {

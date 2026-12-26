@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import "./Explain.css";
 
-type Term = "team-rules" | "plan-limits";
+type Term = "plan-limits";
 
 const QUESTION: Record<Term, string> = {
-  "team-rules": "What are team rules?",
   "plan-limits": "What are plan limits?",
 };
 
 // From the power-tools spec § 5.
 export const EXPLAIN: Record<Term, string> = {
-  "team-rules": "Habits Assieme adds to each agent's instructions, so messages stay short and work stays safe. You can turn groups off for this team.",
   "plan-limits": "Your Claude or ChatGPT plan allows a certain amount of work every few hours. Agents wait when it runs out.",
 };
 

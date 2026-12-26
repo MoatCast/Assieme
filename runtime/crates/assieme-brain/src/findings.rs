@@ -382,6 +382,68 @@ fn ran_as(rows: &[Map<String, Value>], source: &str, row: usize, command: &str) 
     out
 }
 
+/// When the work done in this copy last changed each of these files, in seconds: an edit not committed yet, or a commit
+/// made here. A merge or a checkout that brought a change in doesn't count. A container agent's copy tells no commits.
+fn last_changed(cwd: &str, files: &[&str]) -> BTreeMap<String, i64> {
+    let paths: Vec<String> = files.iter().map(|f| format!(":(literal){f}")).collect();
+    let git = |args: &[&str]| {
+        let args: Vec<&str> = args.iter().copied().chain(["--"]).chain(paths.iter().map(String::as_str)).collect();
+        let out = crate::worktree::git(cwd, &args).ok().filter(|o| o.status.success());
+        out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+    };
+    let mut changed: BTreeMap<String, i64> = BTreeMap::new();
+    let mut note = |file: &str, at: i64| {
+        let last = changed.entry(file.to_string()).or_insert(at);
+        *last = at.max(*last);
+    };
+    let edited = git(&["diff", "--name-only", "--relative", "-z", "HEAD"]) + &git(&["ls-files", "--others", "-z"]);
+    for f in edited.split('\0').filter(|f| !f.is_empty()) {
+        let at = std::fs::metadata(Path::new(cwd).join(f)).and_then(|m| m.modified()).ok();
+        if let Some(at) = at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
+            note(f, i64::try_from(at.as_secs()).unwrap_or(0));
+        }
+    }
+    let mut commit = None; // the copy's own log of what it did, each commit followed by its files
+    for l in git(&["log", "-g", "--name-only", "--relative", "--format=%x01%ct %gs"]).lines() {
+        if let Some((at, did)) = l.strip_prefix('\u{1}').and_then(|l| l.split_once(' ')) {
+            commit = at.parse().ok().filter(|_| did.starts_with("commit") && !did.starts_with("commit (merge)"));
+        } else if let Some(at) = commit.filter(|_| !l.is_empty()) {
+            note(l, at);
+        }
+    }
+    changed
+}
+
+/// Gives each open finding without a task its `fixer`, the running agent to fix it; null when none can edit files. First
+/// the one that last changed the file, then the one that found the problem, then a free one.
+fn choose_fixers(findings: &mut [Value], panes: &[Value], rows: &[Value]) {
+    let can = |p: &&Value| {
+        p["live"] == true && p["reachable"] != false && p["edits"] != false && p["state"] != crate::panes::EXITED
+    };
+    let editors: Vec<&Value> = panes.iter().filter(can).collect();
+    let mut open: Vec<&mut Value> =
+        findings.iter_mut().filter(|f| f["state"] == "open" && f["task"].is_null()).collect();
+    let files: BTreeSet<String> = open.iter().map(|f| text(f, "file").to_string()).collect();
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    let changed = |p: &&Value| {
+        let cwd = rows.iter().find(|r| r["address"] == p["address"]).map_or("", |r| text(r, "cwd"));
+        // in a folder that agents share, whose change it was is not known
+        let shared = rows.iter().filter(|r| r["state"] == "live" && text(r, "cwd") == cwd).count() > 1;
+        if cwd.is_empty() || shared || files.is_empty() || editors.len() < 2 {
+            return BTreeMap::new();
+        }
+        last_changed(cwd, &files)
+    };
+    let changed: Vec<BTreeMap<String, i64>> = editors.iter().map(changed).collect();
+    for f in &mut open {
+        let best = editors.iter().zip(&changed).min_by_key(|(p, changed)| {
+            let last = changed.get(text(f, "file"));
+            (std::cmp::Reverse(last), p["role"] != f["by"], p["state"] != crate::panes::IDLE)
+        });
+        f["fixer"] = best.map_or(Value::Null, |(p, _)| p["role"].clone());
+    }
+}
+
 impl Board {
     /// The Findings page: each finding with its task as it is now, and whether the team changed any file.
     pub fn findings(&self, team: &str) -> Result<Value, BrainError> {
@@ -415,7 +477,8 @@ impl Board {
             f.as_object_mut().into_iter().for_each(|o| o.retain(|k, _| k != "card" && k != "ignored"));
             f
         };
-        let findings: Vec<Value> = all(team).into_iter().map(shown).collect();
+        let mut findings: Vec<Value> = all(team).into_iter().map(shown).collect();
+        choose_fixers(&mut findings, &panes, &rows);
         Ok(json!({"findings": findings, "files_changed": self.files_changed(team, &panes, &rows)}))
     }
 
@@ -921,6 +984,68 @@ mod tests {
         crate::tasks::r#move("crew", "2", "review", None, false, at(41)).unwrap();
         crate::tasks::discarded("crew", "builder", None, &[], at(50));
         assert_eq!(crate::tasks::board("crew")["cards"][1]["status"], "todo");
+    }
+
+    #[test]
+    fn the_fixer_last_changed_the_file_or_found_it_or_is_free() {
+        let c = crew();
+        c.found(); // by reviewer, which only reads
+        let fixer = |why: &str, want: Value| assert_eq!(c.list()["findings"][0]["fixer"], want, "{why}");
+        fixer("the only one that edits", json!("builder"));
+
+        let helper = c.copy("helper");
+        git(&c.project, &["worktree", "add", "-q", "-b", "assieme/crew/helper", helper.to_str().unwrap()]);
+        let states = |builder: &str, helper_is: &str| {
+            let mut rows = c.rows.clone();
+            rows[0]["status"]["state"] = json!(builder);
+            let mut row = rows[0].clone();
+            (row["address"], row["cwd"], row["labels"][team::ROLE]) =
+                (json!("t-helper"), json!(helper), json!("helper"));
+            row["status"]["state"] = json!(helper_is);
+            rows.push(row);
+            c.core.answer("terminal.list", json!({"terminals": rows}));
+        };
+        states("working", "idle");
+        fixer("a free one before a busy one", json!("helper"));
+        states("idle", "working");
+        fixer("the free one is builder", json!("builder"));
+
+        let edit = |copy: &Path, text: &str, at: u64| {
+            std::fs::write(copy.join("README"), text).unwrap();
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(at);
+            std::fs::File::options().write(true).open(copy.join("README")).unwrap().set_modified(at).unwrap();
+        };
+        edit(&helper, "helper's\n", 1000);
+        fixer("it has an edit to the file, though it is busy", json!("helper"));
+        edit(&c.copy("builder"), "builder's\n", 2000);
+        fixer("a later edit", json!("builder"));
+        git(&c.copy("builder"), &["checkout", "-q", "README"]);
+        git(&helper, &["commit", "-qam", "helper's"]);
+        states("idle", "working");
+        fixer("a commit", json!("helper"));
+        git(&c.copy("builder"), &["merge", "-q", "assieme/crew/helper"]);
+        fixer("a merge brings the change in, and is not builder's", json!("helper"));
+
+        c.board.add_new("crew", "Fix it", Some("helper"), "", &json!(1)).unwrap();
+        fixer("it has a task", Value::Null);
+        c.board.remove("crew", "1").unwrap();
+        c.terminal(0, |r| r["state"] = json!("finished"));
+        fixer("nobody that runs can edit", Value::Null);
+    }
+
+    #[test]
+    fn the_finder_fixes_a_file_nobody_changed() {
+        let c = crew();
+        let helper = c.copy("helper");
+        git(&c.project, &["worktree", "add", "-q", "-b", "assieme/crew/helper", helper.to_str().unwrap()]);
+        let mut rows = c.rows.clone();
+        let mut row = rows[0].clone();
+        (row["address"], row["cwd"], row["labels"][team::ROLE]) = (json!("t-helper"), json!(helper), json!("helper"));
+        row["status"]["state"] = json!("working");
+        rows.push(row);
+        c.core.answer("terminal.list", json!({"terminals": rows}));
+        report("crew", "helper", &[helper.to_str().unwrap()], &found("README", 1), None).unwrap();
+        assert_eq!(c.list()["findings"][0]["fixer"], "helper", "it found it, though builder is free");
     }
 
     /// A finding nobody confirmed fixed is open again once its card is removed.

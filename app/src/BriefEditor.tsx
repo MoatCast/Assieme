@@ -55,7 +55,7 @@ export default function BriefEditor({ role, roles, project, installed, kinds, ta
     // A template brief or job is replaced; anything the person wrote stays.
     const brief = !draft.brief.trim() || templates.some((x) => x.brief === draft.brief) ? t.brief : draft.brief;
     const job = !draft.job.trim() || templates.some((x) => x.job === draft.job) ? t.job : draft.job;
-    change({ kind: k, checkout: t.checkout, level: defaultLevel(t), brief, job });
+    change({ kind: k, checkout: t.checkout, level: defaultLevel(t), brief, job, lines: undefined });
   };
   const pickAgent = (a: AgentKind) => a !== draft.agent && change({ agent: a, model: null, effort: null });
 
@@ -178,7 +178,7 @@ export default function BriefEditor({ role, roles, project, installed, kinds, ta
             </div>
             <div className="editor-tip">
               <b>Added automatically</b>
-              <span>Team rules add the report line, stop rules and handoff format. You don’t need to write them.</span>
+              <span>Assieme also tells it how to test, report and ask. Read and change those lines with Edit under Instructions.</span>
             </div>
           </aside>
         </div>

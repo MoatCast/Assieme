@@ -68,17 +68,21 @@ export function verdict(f: TeamFinding): { mark: Mark | null; pre: string; role?
   return { mark: null, pre: "Not confirmed by another agent", post: "", mute: true };
 }
 
-export const punct = (s: string) => (/[.!?…]["”')]?$/.test(s) ? s : `${s}.`);
+const punct = (s: string) => (/[.!?…]["”')]?$/.test(s) ? s : `${s}.`);
 
 /** The New task panel filled in from a finding (frame 7). The sentence asking for a check is the panel's to add. */
 export function taskDraft(f: TeamFinding): TaskDraft {
   const said = confirmation(f);
   const by = !said ? "." : `, confirmed by ${said.by}${said.evidence ? `: “${said.evidence}”` : "."}`;
   return {
-    finding: f.id, title: `Fix: ${f.title}`, by: f.by, confirmedBy: said?.by ?? null,
+    finding: f.id, title: `Fix: ${f.title}`, fixer: f.fixer, confirmedBy: said?.by ?? null,
     notes: `${f.file}, line ${f.line}. ${PRIORITY[f.priority]} priority. ${punct(f.explanation)} Found by ${f.by}${by}`,
   };
 }
+
+/** The end of a fix's notes: whoever confirmed the problem checks the fix, unless that agent makes it. */
+export const askCheck = (checker: string | null | undefined, to: string | null) =>
+  (checker && checker !== to ? `When fixed, ask ${checker} to check it.` : "");
 
 const day = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 

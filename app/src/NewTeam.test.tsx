@@ -459,20 +459,64 @@ test("Continue on a draft for another machine checks its folder there", async ()
   expect(b.checkProject).not.toHaveBeenCalled();
 });
 
-test("Choose a different team picks a ready-made team; the side card says how many rules can change", async () => {
+test("Choose a different team picks a ready-made team, in the colours of the step it belongs to", async () => {
   await open();
   await toTeam();
-  screen.getByText(/Each agent gets the team rules for its role. You can change all 10/);
-  fireEvent.click(button("See team rules"));
-  fireEvent.click(screen.getByRole("switch", { name: "Fewer, cheaper messages" }));
-  fireEvent.click(button("Done"));
-  screen.getByText(/You can change all 10/);
   const colours = () => document.querySelector<HTMLElement>(".setup-page")!.dataset.colours;
   expect(colours()).toBe("team");
   fireEvent.click(button("Choose a different team"));
-  expect(colours()).toBe("team"); // Task's stage, in the colours of the step it belongs to
+  expect(colours()).toBe("team");
   fireEvent.click(button(/One agent/));
   screen.getByRole("heading", { name: "Builder" });
+});
+
+test("what the whole team may do is one choice, and an agent can differ from it", async () => {
+  await open();
+  await toTeam();
+  const level = (name: string) => within(screen.getByRole("radiogroup", { name: "What this team may do" })).getByRole("radio", { name });
+  expect(level("Safe")).toBeChecked();
+  fireEvent.click(level("Full control"));
+  screen.getByText("Do the whole job: install, push, merge and release. They decide without asking.");
+  expect(sideText()).toContain("builder merges it into your branch once reviewer approves and the full tests pass.");
+  screen.getByRole("button", { name: /^Permissions for builder: Full control/ });
+  screen.getByRole("button", { name: /^Permissions for reviewer: Read only/ });
+  fireEvent.click(level("Trusted"));
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => x.level)).toEqual(["trusted", "read-only"]);
+});
+
+test("a steward counts in Start and can be taken off again; at Full control it isn't offered", async () => {
+  b.teamPresets.mockResolvedValue({ presets: [{ id: "builder-reviewer", label: "B", roles: ["builder-1", "builder-2", "builder-3", "tester"].map((n) => r(n)) }],
+    practices: PRACTICES, last: null, models: MODELS, kinds: KINDS, permissions: TABLE, recent: ["/Users/me/shop"] });
+  await open();
+  await toTeam();
+  button("Start 4 agents");
+  fireEvent.click(button("Add a steward"));
+  button("Start 5 agents");
+  fireEvent.click(button("Remove the steward"));
+  button("Start 4 agents");
+  fireEvent.click(screen.getByRole("radio", { name: "Full control" }));
+  expect(screen.queryByRole("button", { name: "Add a steward" })).toBeNull();
+});
+
+test("a line written for one agent starts with it; Settings' lines for its role go to the other", async () => {
+  const saved = { changed: {}, added: ["Look at the tests first."] };
+  b.getSettings.mockResolvedValue({ lines: { reviewer: saved } });
+  b.rulesLines.mockResolvedValue({ builder: { lines: [], words: [] }, reviewer: { lines: [], words: [] } });
+  await open();
+  await toTeam();
+  fireEvent.click(button("Read the instructions"));
+  await flush();
+  const panel = within(screen.getByRole("dialog", { name: "Instructions for builder" }));
+  fireEvent.click(panel.getByRole("button", { name: "Add a line" }));
+  fireEvent.change(panel.getByLabelText("Your line"), { target: { value: "Write in English." } });
+  fireEvent.click(panel.getByRole("button", { name: "Save as default for new builders" }));
+  expect(b.setSetting).toHaveBeenCalledWith("lines.builder", { changed: {}, added: ["Write in English."] });
+  fireEvent.click(panel.getByRole("button", { name: "Done" }));
+  fireEvent.click(button("Start 2 agents"));
+  await flush();
+  expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => x.lines)).toEqual([{ changed: {}, added: ["Write in English."] }, saved]);
 });
 
 test("a remote machine's project is typed for it, checked there and started there", async () => {
@@ -574,7 +618,7 @@ test("Undo after a change in own words puts back the team, the chosen preset and
   await toTeam();
   // one header line (Paper 5): the reason, then how to change it; no two-questions block
   screen.getByText("Why this team: one agent builds, and a second checks each change before you see it. Click any setting to change it.");
-  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.getAllByRole("radiogroup")).toHaveLength(1); // what the team may do
   const words = screen.getByLabelText("Change the team in your own words");
   fireEvent.change(words, { target: { value: "add a tester" } });
   fireEvent.keyDown(words, { key: "Enter" });
@@ -778,16 +822,16 @@ test("Rename team names the team the service starts; focus starts on Start, and 
 });
 
 test.each([
-  ["you", undefined, undefined, "Only you merge, and pushing is blocked."],
-  ["you, while an agent under the lead pushes", undefined, "full", "Only you merge. builder can push without asking you."],
-  ["the lead with Full control", "full", "full", "planner merges and pushes without asking you. You can take a merge out again in Activity."],
+  ["you", undefined, undefined, "You read it and merge it. The agents can’t push."],
+  ["you, while an agent under the lead pushes", undefined, "full", "builder can push its own branch. You read and merge the rest, and the other agents can’t push."],
+  ["the lead with Full control", "full", "full", "planner merges it into your branch once the full tests pass. You can take a merge out again in Activity."],
 ] as const)("the side panel says who merges: %s", async (_, top, below, text) => {
   b.teamPresets.mockResolvedValue({ presets: [{ id: "builder-reviewer", label: "B",
     roles: [{ ...r("planner", { kind: "planner" }), checkout: "read-only", level: top }, { ...r("builder", { kind: "builder" }), parent: "planner", level: below }] }],
     practices: PRACTICES, last: null, models: MODELS, kinds: KINDS, permissions: TABLE, recent: [PROJECT] });
   await open();
   await toTeam();
-  expect(sideText()).toMatch(new RegExp(`${text}$`));
+  expect(sideText()).toMatch(new RegExp(`${text}(Still closed.*)?$`));
 });
 
 test("an Antigravity agent without team tools still starts; its row offers Connect, and Not now puts the note away (Paper 5d)", async () => {
@@ -916,8 +960,9 @@ test("an improved brief doesn't replace the brief the person wrote in the meanti
   fireEvent.click(button("More for reviewer"));
   fireEvent.click(button("Improve with Claude Code"));
   fireEvent.click(button("Edit"));
-  fireEvent.change(screen.getByLabelText("Brief for reviewer"), { target: { value: "Mine." } });
-  fireEvent.click(button("Save brief"));
+  fireEvent.click(button("You are reviewer."));
+  fireEvent.change(screen.getByLabelText("Its part of the task"), { target: { value: "Mine." } });
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Instructions for reviewer" })).getByRole("button", { name: "Done" }));
   await brief.answer({ brief: "Improved." });
   fireEvent.click(button("Done"));
   fireEvent.click(button("Start 2 agents"));

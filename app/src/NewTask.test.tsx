@@ -16,8 +16,8 @@ const card = { id: "9" } as BoardCard;
 
 const BASE = "auth/login.py, line 42. High priority. The sign-in endpoint checks every password it receives and never slows down or locks the account. Someone can try passwords until one works. Found by builder, confirmed by reviewer: “Sent 500 wrong passwords in a row. All 500 were checked.”";
 const CHECK = "When fixed, ask reviewer to check it.";
-const SIGN_IN: TaskDraft = { finding: 1, title: "Fix: Sign-in accepts unlimited password attempts", notes: BASE, by: "builder", confirmedBy: "reviewer" };
-const LOG: TaskDraft = { finding: 2, title: "Fix: Failed sign-ins write the password to the log", notes: "auth/login.py, line 57.", by: "builder", confirmedBy: "reviewer" };
+const SIGN_IN: TaskDraft = { finding: 1, title: "Fix: Sign-in accepts unlimited password attempts", notes: BASE, fixer: "builder", confirmedBy: "reviewer" };
+const LOG: TaskDraft = { finding: 2, title: "Fix: Failed sign-ins write the password to the log", notes: "auth/login.py, line 57.", fixer: "builder", confirmedBy: "reviewer" };
 
 const open = async (drafts?: TaskDraft[]) => {
   const close = vi.fn(), add = vi.fn();
@@ -43,13 +43,14 @@ beforeEach(() => {
   team(pane("builder"), pane("reviewer", { edits: false }));
 });
 
-test("one finding fills the panel in, on the agent that found it", async () => {
+test("one finding fills the panel in, on the agent that suits it, with Give it to focused", async () => {
   const { close } = await open([SIGN_IN]);
   expect(screen.getByRole("dialog", { name: "New task" })).toHaveTextContent("A card on shop’s board.");
   expect(screen.getByText("Filled in from the finding. Change it if you need to.")).toBeInTheDocument();
   expect(title().value).toBe(SIGN_IN.title);
   expect(notes().value).toBe(`${BASE} ${CHECK}`);
   expect(chosen()).toBe("builder");
+  await vi.waitFor(() => expect(screen.getByRole("button", { name: /^Give it to/ })).toHaveFocus());
   expect(says()).toBe("The card goes in To do. builder is told now and moves the card as it works.");
   fireEvent.click(key());
   await flush();
@@ -78,8 +79,8 @@ test.each([
   ["only reads", [SIGN_IN], [pane("builder", { edits: false }), pane("fixer")]],
   ["has stopped", [SIGN_IN], [pane("builder", { state: "exited" }), pane("fixer")]],
   ["has left the team", [SIGN_IN], [pane("fixer")]],
-  ["differs between the findings", [SIGN_IN, { ...LOG, by: "fixer" }], [pane("builder"), pane("fixer")]],
-])("starts on Not assigned yet when the finder %s", async (_, drafts, panes) => {
+  ["differs between the findings", [SIGN_IN, { ...LOG, fixer: "fixer" }], [pane("builder"), pane("fixer")]],
+])("starts on Not assigned yet when the suited agent %s", async (_, drafts, panes) => {
   team(...panes);
   await open(drafts);
   expect(chosen()).toBe("Not assigned yet");
@@ -368,7 +369,7 @@ test("New task keeps the sheet open with the reason when adding fails, and Escap
 test("the agent just added for a finding gets it, before its terminal is listed too", async () => {
   b.boardAdd.mockResolvedValue({ told: "not_running" });
   team(pane("reviewer", { edits: false }));
-  const drafts = [{ finding: 3, title: "Fix: sign-in", notes: "", by: "reviewer", confirmedBy: null }];
+  const drafts = [{ finding: 3, title: "Fix: sign-in", notes: "", fixer: "reviewer", confirmedBy: null }];
   const close = vi.fn();
   const { rerender } = render(<NewTask team="shop" drafts={drafts} picked="builder-4" onClose={close} onAddAgent={vi.fn()} />);
   await flush();

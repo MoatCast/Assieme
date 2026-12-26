@@ -21,7 +21,7 @@ vi.mock("./FirstRun", async () => {
 vi.mock("./Window", () => ({
   default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onAddTasks, onOtherApps, onHelp, onMerged, onDiscarded, onWaiting }: {
     onWaiting: (w: object[]) => void; team: string | null; opening: string | null; cutOff: { team: string }[]; onCutOffStarted: (t: string) => void; open: { role: string | null; view: string | null } | null; boardKey: number;
-    onNewTeam: () => void; onNewTask: () => void; onAddTasks: (d: object[]) => void; onOtherApps: () => void; onHelp?: () => void; onMerged: (m: object, of: string) => void; onDiscarded: (t: string, r: object | undefined, of: string) => void;
+    onNewTeam: () => void; onNewTask: () => void; onAddTasks: (d: object[], addAgent?: boolean) => void; onOtherApps: () => void; onHelp?: () => void; onMerged: (m: object, of: string) => void; onDiscarded: (t: string, r: object | undefined, of: string) => void;
   }) => (
     <div>
       <span>window for {team ?? "none"}</span>{opening && <span>opening {opening}</span>}<span>read {boardKey}</span>{open?.role && <span>selected {open.role}</span>}
@@ -32,7 +32,8 @@ vi.mock("./Window", () => ({
       <button type="button" onClick={onNewTask}>board new task</button>
       <button type="button" onClick={onOtherApps}>other apps</button>
       <button type="button" onClick={onHelp}>help getting started</button>
-      <button type="button" onClick={() => onAddTasks([{ finding: 1, title: "Fix: sign-in", notes: "", by: "b", confirmedBy: null }])}>add finding task</button>
+      <button type="button" onClick={() => onAddTasks([{ finding: 1, title: "Fix: sign-in", notes: "", fixer: "b", confirmedBy: null }])}>add finding task</button>
+      <button type="button" onClick={() => onAddTasks([{ finding: 1, title: "Fix: sign-in", notes: "", fixer: null, confirmedBy: null }], true)}>fix with a new agent</button>
       <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: null, undo: "u1", undo_until: new Date(new Date().setHours(38, 32, 0, 0)).toISOString() }, team ?? "")}>merge</button>
       <button type="button" onClick={() => onMerged({ role: "builder-1", base: "main", problem: "Couldn't clean up its copy: locked", undo: "u2" }, team ?? "")}>merge, archive fails</button>
       <button type="button" onClick={() => onMerged({ role: "tester", base: "main", problem: null, undo: "u3", committed: ["retry.py"] }, team ?? "")}>merge, edits committed</button>
@@ -192,6 +193,19 @@ test("findings fill the New task panel; it closes if the window moves to another
   fireEvent.click(screen.getByRole("button", { name: "add an agent for it" }));
   expect(screen.queryByText(/new task for/)).toBeNull();
   expect(screen.getByText("add agent to alpha: a")).toBeInTheDocument();
+});
+
+test("+ Add agent to fix it: the finding's task follows for the new agent, and not without one", async () => {
+  render(<Shell />);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "fix with a new agent" }));
+  expect(screen.getByText(/^add agent to beta/)).toBeInTheDocument();
+  expect(screen.queryByText(/^new task for/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "no agent added" }));
+  expect(screen.queryByText(/^new task for/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "fix with a new agent" }));
+  fireEvent.click(screen.getByRole("button", { name: "agent added" }));
+  expect(screen.getByText(/^new task for/).textContent).toBe("new task for beta: Fix: sign-in for builder-4");
 });
 
 test("+ Add agent from a finding's task: the task comes back with the person's words, and the new agent chosen", async () => {

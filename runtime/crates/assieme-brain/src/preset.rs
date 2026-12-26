@@ -2,7 +2,7 @@
 use crate::launch::d2;
 use crate::prelude::*;
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 pub const AGENTS: &[&str] = &["claude", "codex", "gemini", "opencode", "cursor", "antigravity"];
@@ -27,6 +27,57 @@ fn branch() -> String {
 
 fn yes() -> bool {
     true
+}
+
+/// What the person changed in the lines Assieme writes for an agent, and the lines of their own.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Lines {
+    /// By the id of the rule Assieme's line comes from; an empty text is a line they deleted.
+    pub changed: BTreeMap<String, String>,
+    pub added: Vec<String>,
+}
+
+const LINE_MAX: usize = 2000;
+
+impl Lines {
+    /// `v` as the person's lines; null is none. None: it is something else, or too much to give an agent.
+    pub fn read(v: &Value) -> Option<Lines> {
+        if v.is_null() {
+            return Some(Lines::default());
+        }
+        let l: Lines = serde_json::from_value(v.clone()).ok()?;
+        let fits = l.added.len() <= 50 && l.changed.len() <= 50;
+        (fits && l.changed.values().chain(&l.added).all(|t| t.chars().count() <= LINE_MAX)).then_some(l)
+    }
+
+    /// As it is saved: null when it changes no line.
+    pub fn saved(&self) -> Value {
+        let added: Vec<&String> = self.added.iter().filter(|t| !t.trim().is_empty()).collect();
+        if self.changed.is_empty() && added.is_empty() {
+            return Value::Null;
+        }
+        json!({"changed": self.changed, "added": added})
+    }
+
+    /// These lines after the default of the role went from `old` to `new`: a line that was the default's follows it, one
+    /// the person wrote for this agent stays.
+    pub fn follow(&self, old: &Lines, new: &Lines) -> Lines {
+        let mut out = self.clone();
+        for id in old.changed.keys().chain(new.changed.keys()) {
+            if self.changed.get(id) == old.changed.get(id) {
+                match new.changed.get(id) {
+                    Some(t) => out.changed.insert(id.clone(), t.clone()),
+                    None => out.changed.remove(id),
+                };
+            }
+        }
+        // the default's own added lines, in its order, then the agent's
+        out.added.retain(|t| !old.added.contains(t) && !new.added.contains(t));
+        let kept = |t: &&String| !old.added.contains(t) || self.added.contains(t);
+        out.added.splice(0..0, new.added.iter().filter(kept).cloned());
+        out
+    }
 }
 
 /// One role of a saved team. In team.toml `brief` names the brief's file.
@@ -72,6 +123,7 @@ pub struct Role {
     /// same on each role of a team, which is what keeps them when the team is saved again.
     pub private_files: Vec<String>,
     pub musician: Option<String>,
+    pub lines: Lines,
     /// Never saved: this start picks up the agent's last conversation (Restart with these).
     #[serde(skip)]
     pub cont: bool,
@@ -104,7 +156,7 @@ pub struct Team {
 }
 
 impl Team {
-    /// The branch its work goes into, for `rule_for`.
+    /// The branch its work goes into.
     pub fn base(&self) -> String {
         base_of(&self.name, &self.project, &self.roles)
     }
@@ -128,10 +180,6 @@ struct File {
 }
 
 pub const STEWARD: &str = "steward";
-/// The end of `assets/presets/briefs/planner.md`, and what a planner that decides by itself reads instead.
-const PLANNER_ASKS: &str =
-    "report to the person when the task is done or\nwhen a decision only they can make comes up.";
-const PLANNER_DECIDES: &str = "report to the person when the task is done.";
 /// The rest of it is in the first message (`stuck`).
 const STEWARD_LINE: &str =
     "Call report with stuck or need_decision only when steward tells you that it needs the person.";
@@ -184,7 +232,7 @@ fn parse_practices(text: &str) -> Value {
             g
         })
         .collect();
-    json!({"groups": groups, "basics": list("basic"), "bigger": list("bigger")})
+    json!({"groups": groups, "bigger": list("bigger")})
 }
 
 static DEFAULT_PRACTICES: LazyLock<Value> = LazyLock::new(|| parse_practices(PRACTICES));
@@ -202,31 +250,15 @@ fn id_of(v: &Value) -> &str {
     v["id"].as_str().unwrap_or("")
 }
 
-/// Every key a choice may hold: group, rule and bigger-team ids. A saved team or Settings can hold older ones too:
+/// Every key a team's or Settings' choice may hold: the presets for bigger teams. An older file can hold others too:
 /// they do nothing.
 pub fn keys() -> BTreeSet<String> {
-    let p = &*DEFAULT_PRACTICES;
-    let rules = arr(p, "groups").flat_map(|g| arr(g, "rules"));
-    arr(p, "groups").chain(rules).chain(arr(p, "bigger")).map(|x| id_of(x).to_string()).collect()
+    arr(&DEFAULT_PRACTICES, "bigger").map(|x| id_of(x).to_string()).collect()
 }
 
-fn on(chosen: &Map<String, Value>, id: &str) -> bool {
-    chosen.get(id) != Some(&Value::Bool(false))
-}
-
-/// The rules agents get: a rule is on when its group and itself are both on.
-pub fn rules_on(chosen: &Map<String, Value>) -> Vec<Value> {
-    let groups = arr(&DEFAULT_PRACTICES, "groups").filter(|g| on(chosen, id_of(g)));
-    groups.flat_map(|g| arr(g, "rules")).filter(|r| on(chosen, id_of(r))).cloned().collect()
-}
-
-/// How many rules a team follows: those on, and the basics that are always on. The number New team shows.
-pub fn rule_total(chosen: &Map<String, Value>) -> usize {
-    rules_on(chosen).len() + arr(&DEFAULT_PRACTICES, "basics").count()
-}
-
-pub fn rule_on(chosen: &Map<String, Value>, rule_id: &str) -> bool {
-    rules_on(chosen).iter().any(|r| id_of(r) == rule_id)
+/// The rules an agent's lines come from.
+fn rules() -> impl Iterator<Item = &'static Value> {
+    arr(&DEFAULT_PRACTICES, "groups").flat_map(|g| arr(g, "rules"))
 }
 
 /// Whether the agent changes files.
@@ -315,27 +347,82 @@ fn said(rule: &Value, traits: &BTreeSet<&str>, words: &[(&str, &str)]) -> Option
     (!texts.is_empty()).then(|| texts.join(" "))
 }
 
-/// What this rule tells an agent of the team; None when it is not for that agent. `base`: the branch the team's work
-/// goes into (`Team::base`).
-pub fn rule_for(rule: &Value, r: &Role, team: &[Role], base: &str) -> Option<String> {
+/// What stands in a line for the names of this team, and what it is for `r`. The app turns the person's own text back
+/// into these words when it becomes the default of a role. `base`: the branch the team's work goes into.
+pub fn words(r: &Role, team: &[Role], base: &str) -> Vec<(&'static str, String)> {
     let ask = asks(r, team)
         .map_or_else(|| "ask the person with `report`".into(), |a| format!("ask `{a}` with message_agent"));
     let merger = decider(r, team).map_or_else(|| "the person".into(), |a| format!("`{a}`"));
     let names: Vec<String> = reviewers(r, team).map(|n| format!("`{n}`")).collect();
-    let words = [
-        ("{lead}", r.parent.as_deref().unwrap_or("")),
-        ("{ask}", &ask),
-        ("{merger}", &merger),
-        ("{reviewer}", &crate::util::and_list(&names, names.len())),
-        ("{approves}", if names.len() == 1 { "approves" } else { "approve" }),
-        ("{base}", base),
-    ];
-    said(rule, &traits(r, team), &words)
+    let reviewer = if names.is_empty() { "the reviewer".into() } else { crate::util::and_list(&names, names.len()) };
+    vec![
+        ("{ask}", ask),
+        ("{reviewer}", reviewer),
+        ("`{lead}`", r.parent.as_deref().map_or_else(|| "the person".into(), |p| format!("`{p}`"))),
+        ("`{base}`", if base.is_empty() { "`main`".into() } else { format!("`{base}`") }),
+        ("{merger}", merger),
+        ("{approves}", if names.len() < 2 { "approves" } else { "approve" }.into()),
+    ]
 }
 
-/// What it tells an agent started outside Assieme, which has no team tools and is not in the queue.
-pub fn rule_outside(rule: &Value) -> Option<String> {
-    said(rule, &["edits", "runs-tests", "open-secrets"].into(), &[("{ask}", "ask the person")])
+/// The lines Assieme writes for `r`, each with the id of its rule. `base`: as for `words`.
+pub fn own_lines(r: &Role, team: &[Role], base: &str) -> Vec<(String, String)> {
+    let (traits, words) = (traits(r, team), words(r, team, base));
+    let words: Vec<(&str, &str)> = words.iter().map(|(w, is)| (*w, is.as_str())).collect();
+    rules().filter_map(|rule| Some((id_of(rule).to_string(), said(rule, &traits, &words)?))).collect()
+}
+
+/// `own` with the person's changes, then their added lines. A changed line that is not for this agent is left out: it
+/// counts again once the agent's level gives it that line.
+fn with_changes(own: Vec<(String, String)>, lines: &Lines, words: &[(&str, &str)]) -> Vec<(String, String)> {
+    let fill = |t: &str| {
+        let t = words.iter().fold(t.to_string(), |t, (word, is)| t.replace(word, is));
+        t.split_whitespace().collect::<Vec<_>>().join(" ") // one line stays one line
+    };
+    let own = own.into_iter().map(|(id, text)| {
+        let text = lines.changed.get(&id).map_or(text, |t| fill(t));
+        (id, text)
+    });
+    own.chain(lines.added.iter().map(|t| (String::new(), fill(t)))).filter(|(_, t)| !t.is_empty()).collect()
+}
+
+/// What an agent started outside Assieme is told, which has no team tools and is not in the queue: the lines of a
+/// builder, with the person's own changes to them.
+pub fn lines_outside(lines: &Lines) -> Vec<(String, String)> {
+    let is = ["edits", "runs-tests", "open-secrets"].into();
+    let words = [
+        ("{ask}", "ask the person"),
+        ("{reviewer}", "the reviewer"),
+        ("`{lead}`", "the person"),
+        ("`{base}`", "`main`"),
+    ];
+    let own = rules().filter_map(|rule| Some((id_of(rule).to_string(), said(rule, &is, &words)?))).collect();
+    with_changes(own, lines, &words)
+}
+
+/// The roles of a form or a saved team as they run: with the agents of the presets for bigger teams, and a level each.
+fn as_they_run(roles: Vec<Role>, chosen: &Map<String, Value>) -> Vec<Role> {
+    let mut roles = bigger(roles, chosen);
+    for r in &mut roles {
+        r.level.get_or_insert_with(|| default_level(&r.checkout).into());
+    }
+    roles
+}
+
+/// `rules.lines`: the lines Assieme writes for each agent of a team that is not saved like this yet, by its name:
+/// `{lines: [{id, text}], words: [[placeholder, name]]}`.
+pub fn lines_of(roles: Vec<Role>, chosen: &Map<String, Value>, name: &str, project: &str) -> Value {
+    if roles.is_empty() {
+        return json!({});
+    }
+    let team = as_they_run(roles, chosen);
+    let base = base_of(name, project, &team);
+    let one = |r: &Role| {
+        let lines: Vec<Value> =
+            own_lines(r, &team, &base).into_iter().map(|(id, text)| json!({"id": id, "text": text})).collect();
+        (r.name.clone(), json!({"lines": lines, "words": words(r, &team, &base)}))
+    };
+    Value::Object(team.iter().map(one).collect())
 }
 
 /// The branch the work of this team goes into; empty while no agent of it merges, as only those are told.
@@ -357,7 +444,7 @@ fn bigger(mut roles: Vec<Role>, chosen: &Map<String, Value>) -> Vec<Role> {
     if chose("research-pairs") {
         for i in 0..roles.len() {
             let (r, critic) = (&roles[i], format!("{}-critic", roles[i].name));
-            if RESEARCHER.is_match(&r.name) && !has(&roles, &critic) {
+            if RESEARCHER.is_match(&r.name) && !r.name.ends_with("-critic") && !has(&roles, &critic) {
                 added.push(Role {
                     brief: CRITIC.into(),
                     model: r.model.clone(),
@@ -475,22 +562,16 @@ pub fn load(folder: &Path, practices: bool) -> Result<Team, PresetError> {
             return Err(PresetError(format!("role '{}': parent '{p}' is not a role in this team", r.name)));
         }
     }
-    let mut roles = f.role;
+    let none = Map::new();
+    let mut roles = as_they_run(f.role, if practices { &f.practices } else { &none });
     if practices {
-        roles = bigger(roles, &f.practices);
-    }
-    for r in &mut roles {
-        r.level.get_or_insert_with(|| default_level(&r.checkout).into());
-    }
-    if practices {
-        let (on, team) = (rules_on(&f.practices), roles.clone());
+        let team = roles.clone();
         let base = base_of(&f.name, &project.display().to_string(), &team);
         for r in &mut roles {
-            if decides(r) {
-                r.brief = r.brief.replace(PLANNER_ASKS, PLANNER_DECIDES);
-            }
-            let lines: Vec<String> =
-                on.iter().filter_map(|rule| rule_for(rule, r, &team, &base)).map(|t| format!("- {t}")).collect();
+            let words = words(r, &team, &base);
+            let words: Vec<(&str, &str)> = words.iter().map(|(w, is)| (*w, is.as_str())).collect();
+            let all = with_changes(own_lines(r, &team, &base), &r.lines, &words);
+            let lines: Vec<String> = all.into_iter().map(|(_, t)| format!("- {t}")).collect();
             if !lines.is_empty() {
                 r.brief = format!("{}\n\n## Team practices\n\n{}\n", r.brief.trim_end_matches('\n'), lines.join("\n"));
             }
@@ -687,13 +768,6 @@ mod tests {
     }
 
     #[test]
-    fn a_planner_that_decides_by_itself_reports_only_the_end() {
-        let brief = include_str!("../assets/presets/briefs/planner.md");
-        assert!(brief.contains(PLANNER_ASKS), "the text to replace is in the brief");
-        assert!(!brief.replace(PLANNER_ASKS, PLANNER_DECIDES).contains("only they can make"));
-    }
-
-    #[test]
     fn every_word_that_chooses_a_sentence_is_a_known_one() {
         let known = [
             "edits",
@@ -709,17 +783,87 @@ mod tests {
             "full",
             "merges",
         ];
-        for rule in rules_on(&Map::new()) {
-            for word in arr(&rule, "say").flat_map(|s| arr(s, "to")).filter_map(Value::as_str) {
-                assert!(known.contains(&word.trim_start_matches('!')), "{word} in {}", id_of(&rule));
+        for rule in rules() {
+            for word in arr(rule, "say").flat_map(|s| arr(s, "to")).filter_map(Value::as_str) {
+                assert!(known.contains(&word.trim_start_matches('!')), "{word} in {}", id_of(rule));
             }
         }
     }
 
-    /// Settings and saved teams still name the rules from before 26 December 2026: the team loads without them.
+    /// Settings and saved teams still name the rules that had a switch: the team loads, with every line.
     #[test]
-    fn a_rule_that_is_off_or_no_longer_exists_is_not_given() {
-        let got = rules_of(&FULL, "no-push = true\ntwo-repairs = false\nmachine = false\nrefusal = false");
-        assert_eq!((got["planner"].len(), got["builder"].len(), got["reviewer"].len()), (1, 3, 2), "{got:?}");
+    fn a_critic_gets_no_critic_of_its_own() {
+        let on = Map::from_iter([("research-pairs".to_string(), json!(true))]);
+        let team = |names: &[&str]| -> Vec<String> {
+            bigger(names.iter().map(|n| Role::new(n, "claude")).collect(), &on).into_iter().map(|r| r.name).collect()
+        };
+        assert_eq!(team(&["researcher"]).len(), 2);
+        assert_eq!(team(&["researcher", "researcher-critic"]).len(), 2);
+    }
+
+    #[test]
+    fn a_switch_from_before_the_lines_could_be_edited_does_nothing() {
+        let old = "no-push = true\ntwo-repairs = false\nmachine = false\nrefusal = false";
+        assert_eq!(rules_of(&FULL, old), rules_of(&FULL, ""));
+    }
+
+    #[test]
+    fn the_persons_lines_take_the_place_of_assiemes() {
+        let mut team = FULL;
+        let lines = "[role.lines]\nadded = [\"Write commit messages\\n in English.\", \" \"]\n[role.lines.changed]\n\
+                     relevant-tests = \"Run the tests in `tests/login`, then {ask}. `{lead}` merges into `{base}`.\"\n\
+                     refusal = \"\"\npush = \"Push at noon.\"";
+        let builder = format!("{}\n{lines}", team[1].2);
+        team[1].2 = &builder;
+        let (was, got) = (rules_of(&FULL, ""), rules_of(&team, ""));
+        let tests = "Run the tests in `tests/login`, then ask the person with `report`. `planner` merges into `main`.";
+        let mine = "Write commit messages in English.";
+        // the push line is for a lead at Full control only, so its change waits
+        let b = &was["builder"];
+        assert_eq!(got["builder"], [b[0].as_str(), tests, &b[2], &b[4], mine]);
+        assert_eq!((&got["planner"], &got["reviewer"]), (&was["planner"], &was["reviewer"]));
+    }
+
+    #[test]
+    fn a_form_reads_the_lines_its_agents_would_get() {
+        let role = |name: &str, more: &str| -> Role {
+            toml::from_str(&format!("name = \"{name}\"\nagent = \"claude\"\n{more}")).unwrap()
+        };
+        let roles = || vec![role("planner", LEAD), role("builder", UNDER), role("reviewer", REVIEWS)];
+        let got = lines_of(roles(), &Map::new(), "", "/nowhere");
+        let ids = |r: &str| arr(&got[r], "lines").map(|l| id_of(l).to_string()).collect::<Vec<_>>();
+        assert_eq!(ids("planner"), ["no-weakening", "third-review", "refusal", "decide", "merge", "push"]);
+        assert!(got["planner"]["lines"][4]["text"].as_str().unwrap().contains("ask `reviewer` to review"), "{got}");
+        let words = got["builder"]["words"].as_array().unwrap();
+        assert!(words.contains(&json!(["`{lead}`", "`planner`"])), "{got}");
+        assert!(words.contains(&json!(["{ask}", "ask `planner` with message_agent"])), "{got}");
+        let steward = Map::from_iter([("steward".to_string(), json!(true))]);
+        assert!(lines_of(roles(), &steward, "", "/nowhere").get(STEWARD).is_some());
+    }
+
+    #[test]
+    fn an_agent_follows_its_roles_default_and_keeps_its_own_lines() {
+        let lines = |changed: &[(&str, &str)], added: &[&str]| Lines {
+            changed: changed.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            added: added.iter().map(|t| t.to_string()).collect(),
+        };
+        let old = lines(&[("cores", "A"), ("refusal", "B")], &["one", "two"]);
+        let new = lines(&[("cores", "C"), ("lockfile", "D")], &["three", "two"]);
+        assert_eq!(old.follow(&old, &new), new);
+        assert_eq!(new.follow(&new, &old), old, "and back");
+        let own = lines(&[("cores", "mine"), ("refusal", "B"), ("lockfile", "")], &["one", "own"]);
+        let want = lines(&[("cores", "mine"), ("lockfile", "")], &["three", "own"]);
+        assert_eq!(own.follow(&old, &new), want, "it had deleted \"two\"");
+        assert_eq!(Lines::default().follow(&Lines::default(), &new), new);
+    }
+
+    #[test]
+    fn lines_that_are_not_lines_are_refused() {
+        assert_eq!(Lines::read(&json!(null)), Some(Lines::default()));
+        assert_eq!(Lines::read(&json!({"added": ["x"]})).unwrap().saved(), json!({"changed": {}, "added": ["x"]}));
+        assert_eq!(Lines::read(&json!({"added": [" "]})).unwrap().saved(), Value::Null);
+        for bad in [json!("x"), json!({"added": [1]}), json!({"other": []}), json!({"added": ["x".repeat(2001)]})] {
+            assert_eq!(Lines::read(&bad), None, "{bad}");
+        }
     }
 }

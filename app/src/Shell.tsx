@@ -116,8 +116,8 @@ export default function Shell() {
   const [adding, setAdding] = useState(false);
   const [briefing, setBriefing] = useState(false);
   // The New task panel: the findings it is filled in from, none for an empty one, null while it is closed. `picked`: the agent
-  // just added for them; `away`: Add agent is open for them, and they come back after it.
-  const [cards, setCards] = useState<{ drafts: TaskDraft[] | Draft[]; picked?: string; away?: boolean } | null>(null);
+  // just added for them; `away`: Add agent is open for them, and they come back after it; `unseen`: only if one was added.
+  const [cards, setCards] = useState<{ drafts: TaskDraft[] | Draft[]; picked?: string; away?: boolean; unseen?: boolean } | null>(null);
   const tasking = cards && !cards.away ? cards : null;
   const [boardKey, setBoardKey] = useState(0);
   const [paletteKey, setPaletteKey] = useState(0);
@@ -538,7 +538,8 @@ export default function Shell() {
       {shown === "window" && (
         <div className="shell-page" inert={covered}>
           <Window team={team} opening={opening} cutOff={team ? cutOff.filter((t) => t.live) : cutOff} onCutOffStarted={startedTeam} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
-            onNewTeam={() => setCreating(true)} onNewTask={() => setCards({ drafts: [] })} onAddTasks={(drafts) => setCards({ drafts })}
+            onNewTeam={() => setCreating(true)} onNewTask={() => setCards({ drafts: [] })}
+            onAddTasks={(drafts, addAgent) => { setCards({ drafts, away: addAgent, unseen: addAgent }); if (addAgent) setAdding(true); }}
             onOtherApps={() => openSettings("apps")}
             onMerged={(m, of) => { setNotice(""); setMerged({ ...m, team: of }); void tickStep("review"); }} onDiscarded={(text, r, of) => { setNotice(""); setDiscarded(r?.undo ? { text, team: of, role: r.role, undo: r.undo } : null); if (!r?.undo) setNotice(text); }} undone={undone}
             onOpenFixes={() => openSettings("fixes")}
@@ -597,7 +598,7 @@ export default function Shell() {
       )}
       {adding && team && (
         <AddAgent team={team} roles={(snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").map((t) => t.role ?? t.address)}
-          clis={installedOf(snap?.clis)} onClose={([picked]) => { setAdding(false); setCards((c) => c && { drafts: c.drafts, picked }); }} />
+          clis={installedOf(snap?.clis)} onClose={([picked]) => { setAdding(false); setCards((c) => (c && (picked || !c.unseen) ? { drafts: c.drafts, picked } : null)); }} />
       )}
       {briefing && team && <TeamBrief team={team} onClose={() => setBriefing(false)} />}
       {tasking && team && (

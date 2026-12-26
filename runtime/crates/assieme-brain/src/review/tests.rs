@@ -4861,6 +4861,14 @@ fn a_failed_test_stops_an_agents_merge_also_when_only_the_two_together_fail() {
     let e = w.review.agent_merged("t1", "planner", "dev", &w.tip()).unwrap_err().message;
     assert!(e.starts_with("Not merged: Tests fail") && e.contains("with `main`"), "{e}");
     assert_eq!(w.main(), old);
+    let row = last_row(&w);
+    assert_eq!(
+        (&row["action"], &row["title"]),
+        (&json!("not_merged"), &json!("planner did not merge dev's work into main"))
+    );
+    assert_eq!((&row["agent"], &row["by"], &row["undo"]), (&json!("dev"), &json!("agent"), &json!(false)));
+    let reason = row["reason"].as_str().unwrap();
+    assert!(reason.starts_with("Tests fail") && reason.contains("with main"), "Activity shows it as is: {row}");
 }
 
 #[test]
@@ -4902,6 +4910,7 @@ fn a_conflict_goes_to_the_agent_and_the_lead_is_told() {
     commit(&w.project, "a.txt", "main\n");
     let e = w.review.agent_merged("t1", "planner", "dev", &w.tip()).unwrap_err().message;
     assert!(e.contains("conflicts with main in a.txt") && e.contains("asked `dev`"), "{e}");
+    assert_eq!(last_row(&w)["reason"], "It conflicts with main in a.txt.");
     let sent = w.core.calls("terminal.send");
     assert!(sent.iter().any(|p| p["text"].as_str().is_some_and(|t| t.contains("Edit them so that both changes work"))));
     assert!(git(w.dev.to_str().unwrap(), &["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).ok());

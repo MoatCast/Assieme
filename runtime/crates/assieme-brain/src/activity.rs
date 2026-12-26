@@ -12,7 +12,7 @@ const UNDO_S: f64 = 24.0 * 3600.0;
 pub const KEEP_DAYS: i64 = 30;
 const NO_WORDS: [&str; 2] = ["menu", "answer"]; // older rows of these held the agent's question: it stays out of what is shown
 const NEVER_WORDS: [&str; 1] = ["ask-changes"]; // older rows of this held a request, or a reviewer's note
-const EVERY_TEAM: [&str; 3] = ["fix_mode", "practice", "undo"]; // settings apply to all teams
+const EVERY_TEAM: [&str; 4] = ["fix_mode", "practice", "lines", "undo"]; // settings apply to all teams
 const TITLES: [(&str, &str); 18] = [
     ("interrupt", "Interrupted {}"),
     ("keys", "Pressed keys for {}"),
@@ -136,7 +136,7 @@ fn undo_kind(action: &str) -> Option<(&'static str, Option<f64>)> {
         "quiet" => Some(("Stop", None)),
         "add_agent" => Some(("Stop", Some(UNDO_S))),
         "merge" | "discard" => lock(&MERGES).is_some().then_some(("Undo", Some(UNDO_S))),
-        "tools" | "bringover" | "fix_mode" | "run_found" | "practice" => Some(("Undo", Some(UNDO_S))),
+        "tools" | "bringover" | "fix_mode" | "run_found" | "practice" | "lines" => Some(("Undo", Some(UNDO_S))),
         _ => None,
     }
 }
@@ -328,7 +328,7 @@ pub fn list_rows_of(
             "from": names.map(|n| n.0), "held_for": names.map(|n| n.1).or(held),
             "held_until": held.map_or(Value::Null, |_| hhmm(delivered(e, &entries[i + 1..]))),
             "count": e["count"],
-            "kind": match action { "finished" | "merge" | "discard" | "push" | "decision" => action, "menu" | "answer" => "answer", _ => "fix" },
+            "kind": match action { "not_merged" => "merge", "finished" | "merge" | "discard" | "push" | "decision" => action, "menu" | "answer" => "answer", _ => "fix" },
         });
         for k in ["from", "count"] {
             if row[k].is_null() {
@@ -525,7 +525,8 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<Value, BrainError> {
         }
         "fix_mode" => drop(settings::set_value(&format!("fixes.{}", s("fix")), &e["old"], None)?),
         "run_found" => drop(settings::set_value(&format!("run_found.{}", s("team")), &json!(is_set(&e["old"])), None)?),
-        "practice" => apply_practice(s("group"), is_set(&e["old"]), rt)?,
+        "practice" => drop(settings::set_value(&format!("practices.{}", s("group")), &json!(is_set(&e["old"])), None)?),
+        "lines" => drop(apply_lines(s("group"), &e["old"], rt)?),
         "add_agent" => {
             let info = rt.get(s("address"))?;
             let label = |k: &str| info["labels"][k].as_str().unwrap_or("");
@@ -555,105 +556,56 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<Value, BrainError> {
     Ok(Value::Null)
 }
 
-/// (title, rules it covers, whether running agents are told) for a group, rule or bigger-team key.
-pub fn practice_item(key: &str) -> (String, Vec<Value>, bool) {
-    let p = preset::practices(None);
-    for g in p["groups"].as_array().into_iter().flatten() {
-        if g["id"] == key {
-            return (text(g, "title").into(), g["rules"].as_array().cloned().unwrap_or_default(), true);
-        }
-        if let Some(r) = g["rules"].as_array().into_iter().flatten().find(|r| r["id"] == key) {
-            return (text(r, "title").into(), vec![r.clone()], true);
-        }
-    }
-    let b = p["bigger"].as_array().into_iter().flatten().find(|b| b["id"] == key);
-    (b.map_or(key, |b| text(b, "title")).into(), vec![], false)
-}
-
-/// How a rule change told to the running agents begins: held until each agent's next task.
-const PRACTICE_NOTE: &str = "assieme: the team practice \"";
-
-/// The agents still holding a team rule change for their next task.
-pub fn practices_pending() -> usize {
-    let held = quiet::held();
-    let to: BTreeSet<&str> = held
-        .values()
-        .flatten()
-        .filter(|n| n["text"].as_str().is_some_and(|t| t.starts_with(PRACTICE_NOTE)))
-        .filter_map(|n| n["to"].as_str())
-        .collect();
-    to.len()
-}
-
-fn apply_practice(key: &str, on: bool, rt: &Runtime) -> Result<(), BrainError> {
-    let chosen = |s: &Value| s["practices"].as_object().cloned().unwrap_or_default();
-    let before = chosen(&settings::load(None));
-    let after = chosen(&settings::set_value(&format!("practices.{key}"), &json!(on), None)?);
-    let (title, rules, tell) = practice_item(key);
-    // Agents hear only about rules whose real state changes: what new teams get (`preset::rule_on`), so a rule turned
-    // on inside a group that is off is saved for later but told to no one. A bigger-team preset shapes the next team only.
-    let rules: Vec<&Value> = rules
-        .iter()
-        .filter(|r| preset::rule_on(&after, text(r, "id")) != preset::rule_on(&before, text(r, "id")))
-        .collect();
-    if !tell || rules.is_empty() {
-        return Ok(());
-    }
-    let head = format!("{PRACTICE_NOTE}{title}\" is now {}.", if on { "on" } else { "off" });
-    let Ok(rows) = rt.list(&BTreeMap::new(), false) else { return Ok(()) }; // no core running means no agents to tell
-    let mut teams: BTreeMap<&str, Option<preset::Team>> = BTreeMap::new();
-    let mut notes: Vec<(&str, &str, String)> = vec![];
-    for r in rows.iter().filter(|r| r["state"] == "live" && is_set(&r["cwd"])) {
-        let (Some(name), role) = (r["labels"][team::TEAM].as_str(), text(&r["labels"], team::ROLE)) else { continue };
-        let tm = teams.entry(name).or_insert_with(|| {
-            newteam::team_folder(&newteam::teams_dir(), name).ok().and_then(|f| preset::load(&f, true).ok())
-        });
-        let found = tm.as_ref().and_then(|t| Some((t, t.roles.iter().find(|x| x.name == role)?)));
-        let said = |rule: &&&Value| match found {
-            Some((t, x)) => preset::rule_for(rule, x, &t.roles, &t.base()),
-            None => preset::rule_outside(rule), // its team's file is gone or unreadable
-        };
-        let list: Vec<String> = rules.iter().filter_map(|rule| said(&rule)).map(|t| format!("- {t}")).collect();
-        if list.is_empty() {
-            continue; // not a rule for this agent
-        }
-        let what = if on {
-            format!("From your next task, follow these:\n{}", list.join("\n"))
-        } else {
-            "You no longer need to follow it.".into()
-        };
-        notes.push((text(r, "address"), text(r, "cwd"), format!("{head} {what}")));
-    }
-    if let Err(e) = quiet::hold_for_all(&notes, rt) {
-        let was = before.get(key).cloned().unwrap_or(json!(true)); // a rule is on unless it was turned off
-        settings::set_value(&format!("practices.{key}"), &was, None)?;
-        return Err(BrainError::new(format!(
-            "Couldn't save the message to the running agents, so the practice stays as it was: {e}"
-        )));
-    }
-    Ok(())
-}
-
-/// Saved as New team's default; each running agent is told with its next turn, through quiet send.
-pub fn change_practice(
-    key: &str,
-    on: bool,
-    rt: &Runtime,
-    log: Option<&Path>,
-    now: Option<Timestamp>,
-) -> Result<Value, BrainError> {
-    let bigger = preset::practices(None)["bigger"].as_array().into_iter().flatten().any(|b| b["id"] == key);
-    let old = settings::load(None)["practices"].get(key).map_or(!bigger, is_set);
-    apply_practice(key, on, rt)?;
+/// A preset for bigger teams, on or off for the next team that starts.
+pub fn change_practice(key: &str, on: bool, log: Option<&Path>, now: Option<Timestamp>) -> Result<Value, BrainError> {
+    let old = is_set(&settings::load(None)["practices"][key]);
+    settings::set_value(&format!("practices.{key}"), &json!(on), None)?;
+    let presets = preset::practices(None);
+    let found = presets["bigger"].as_array().into_iter().flatten().find(|b| b["id"] == key);
     let extra = Map::from_iter([("group".into(), json!(key)), ("old".into(), json!(old)), ("new".into(), json!(on))]);
-    let title = practice_item(key).0;
     Ok(live::record(live::Record {
         action: "practice",
-        agent: &title,
+        agent: found.map_or(key, |b| text(b, "title")),
         reason: "You changed this in Settings.",
         log,
         now,
         extra,
+        ..Default::default()
+    }))
+}
+
+fn apply_lines(kind: &str, new: &Value, rt: &Runtime) -> Result<Value, BrainError> {
+    let read = |v: &Value| preset::Lines::read(v).unwrap_or_default();
+    let old = settings::load(None)["lines"][kind].clone();
+    let saved = read(new).saved();
+    let key = format!("lines.{kind}");
+    settings::set_value(&key, &saved, None)?;
+    if let Err(e) = crate::agenttools::follow_default(&newteam::teams_dir(), rt, kind, &read(&old), &read(&saved)) {
+        settings::set_value(&key, &old, None)?;
+        return Err(e);
+    }
+    Ok(old)
+}
+
+/// The person's own lines for the agents of a role: what new agents start with, and the running ones follow at their
+/// next task.
+pub fn change_lines(
+    kind: &str,
+    new: &Value,
+    rt: &Runtime,
+    log: Option<&Path>,
+    now: Option<Timestamp>,
+) -> Result<Value, BrainError> {
+    let old = apply_lines(kind, new, rt)?;
+    let title = format!("Changed the instructions for new {kind}s");
+    let extra = json!({"group": kind, "old": old, "title": title});
+    Ok(live::record(live::Record {
+        action: "lines",
+        agent: kind,
+        reason: "You changed this. Running agents get it at their next task.",
+        log,
+        now,
+        extra: extra.as_object().cloned().unwrap_or_default(),
         ..Default::default()
     }))
 }
@@ -859,74 +811,6 @@ mod tests {
         assert_eq!(undo("a2", &rt, Some(&log), now)["detail"], "This has already stopped.");
     }
 
-    /// The agents were not told, so the practice stays as it was and Activity has no row; its Undo likewise.
-    #[test]
-    fn a_practice_whose_notes_cannot_be_saved_is_not_changed() {
-        let _env = lock(&ENV);
-        let tmp = Temp::new();
-        tmp.set_env();
-        let (sock, log) = (tmp.0.join("core.sock"), tmp.0.join("actions.jsonl"));
-        let row = |t: &str| json!({"address": t, "state": "live", "cwd": format!("/w/{t}"), "labels": {"assieme.team": "crew"}});
-        let rows = json!({"terminals": [row("t1"), row("t2")]});
-        let _core = crate::testkit::FakeCore::start(&sock, [("terminal.list", rows)].into());
-        let rt = Runtime::new("t", Some(sock));
-        let is_on = || settings::load(None)["practices"].get("messages").is_none_or(is_set);
-        let in_the_way = quiet::path(&["held.tmp"]); // what is written first, beside held.json, is a folder
-        std::fs::create_dir_all(&in_the_way).unwrap();
-        let change = || change_practice("messages", false, &rt, Some(&log), None);
-        assert!(change().unwrap_err().message.starts_with("Couldn't save the message to the running agents"));
-        assert!(is_on() && entries(Some(&log), None).is_empty());
-
-        std::fs::remove_dir(&in_the_way).unwrap();
-        let id = change().unwrap()["id"].as_str().unwrap().to_string();
-        assert_eq!((is_on(), practices_pending()), (false, 2));
-        std::fs::create_dir_all(&in_the_way).unwrap();
-        assert_eq!(undo(&id, &rt, Some(&log), None)["ok"], false);
-        assert!(!is_on());
-        std::fs::remove_dir(&in_the_way).unwrap();
-        assert_eq!(undo(&id, &rt, Some(&log), None)["ok"], true, "it can be tried again");
-        assert!(is_on());
-    }
-
-    /// Each running agent hears a rule in the words for its role, and only when the rule is for it.
-    #[test]
-    fn a_rule_change_reaches_the_agents_it_is_for_in_their_own_words() {
-        let _env = lock(&ENV);
-        let tmp = Temp::new();
-        tmp.set_env();
-        let dir = newteam::teams_dir().join("crew");
-        std::fs::create_dir_all(&dir).unwrap();
-        let role = |name: &str, more: &str| {
-            std::fs::write(dir.join(format!("{name}.md")), "Work.").unwrap();
-            format!("[[role]]\nname = \"{name}\"\nagent = \"claude\"\n{more}\n")
-        };
-        let read = "checkout = \"read-only\"";
-        let roles = [
-            role("planner", read),
-            role("builder", "parent = \"planner\""),
-            role("reviewer", &format!("{read}\nparent = \"planner\"")),
-        ];
-        std::fs::write(dir.join("team.toml"), format!("name = \"crew\"\n{}", roles.concat())).unwrap();
-        let row = |r: &str| {
-            json!({"address": r, "state": "live", "cwd": format!("/w/{r}"),
-                   "labels": {"assieme.team": "crew", "assieme.role": r}})
-        };
-        let sock = tmp.0.join("core.sock");
-        let rows = json!({"terminals": [row("planner"), row("builder"), row("reviewer")]});
-        let _core = crate::testkit::FakeCore::start(&sock, [("terminal.list", rows)].into());
-        let rt = Runtime::new("t", Some(sock));
-        let log = tmp.0.join("actions.jsonl");
-        change_practice("report-line", false, &rt, Some(&log), None).unwrap();
-        change_practice("report-line", true, &rt, Some(&log), None).unwrap();
-        let held = quiet::held();
-        let told = |to: &str, words: &str| {
-            held.values().flatten().filter(|n| n["to"] == to && text(n, "text").contains(words)).count()
-        };
-        assert_eq!((told("builder", "no longer"), told("builder", "tell `planner` which")), (1, 1));
-        assert_eq!((told("reviewer", "no longer"), told("reviewer", "send `planner` the verdict")), (1, 1));
-        assert_eq!(told("planner", ""), 0, "it reports to nobody");
-    }
-
     /// A held message names both agents, and says when it was delivered: the first delivery between the same folders.
     #[test]
     fn a_held_message_names_both_agents_and_its_end() {
@@ -978,18 +862,5 @@ mod tests {
             &[json!({"id": "s", "at": "2026-12-21T11:00:00Z", "action": "start_copies", "team": "t", "count": 2})],
         );
         assert_eq!(list_rows(Some("t"), "all", Some(&log), Some(ts("2026-12-21T12:00:00Z")))["rows"][0]["count"], 2);
-    }
-
-    /// "Waiting: 4 agents get your latest change at their next task": agents with a rule change still held.
-    #[test]
-    fn counts_the_agents_still_to_get_a_rule_change() {
-        let _env = lock(&ENV);
-        let tmp = Temp::new();
-        tmp.set_env();
-        let note = |to: &str, text: &str| json!({"id": to, "why": "assieme", "to": to, "to_cwd": format!("/w/{to}"), "text": text, "at": 1.0});
-        let rule = "assieme: the team practice \"Small steps\" is now on.";
-        let notes = json!([note("t1", rule), note("t1", rule), note("t2", rule), note("t3", "assieme: a plain note")]);
-        quiet::write_json(&quiet::path(&["held.json"]), &notes).unwrap();
-        assert_eq!(practices_pending(), 2);
     }
 }

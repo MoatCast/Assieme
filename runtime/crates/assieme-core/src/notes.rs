@@ -38,7 +38,7 @@ fn stuck(t: &Terminal) -> bool {
     blocked(t) || says(t, "error")
 }
 
-/// The last lines a plain program wrote, for its exit note: blanks dropped,
+/// The last lines a program wrote, for its note: blanks dropped,
 /// long lines cut, no control characters (the note is typed in).
 fn last_lines(text: &str) -> Vec<String> {
     const LINES: usize = 20;
@@ -52,6 +52,15 @@ fn last_lines(text: &str) -> Vec<String> {
         .collect();
     lines.reverse();
     lines
+}
+
+/// It ended or hit an error and said nothing about why, so its note shows its last lines. A parent that is an agent often
+/// may not run the `asm read` the note names.
+fn unexplained(t: &Terminal) -> bool {
+    if t.is_live() {
+        return says(t, "error") && t.status.as_ref().is_some_and(|s| s.msg.trim().is_empty());
+    }
+    !t.reported || (t.exit_code != Some(0) && t.reason.as_deref() != Some("killed"))
 }
 
 /// A parent can take a note: a live agent not on a dialog (typing could answer
@@ -85,8 +94,8 @@ pub fn untagged(text: &str) -> String {
 
 /// What a child can't say itself: it is blocked, it hit an error, or it is
 /// gone. Everything else it reports with asm send. `address`: the child as
-/// its parent calls it (`rohan/t7` from another machine). `last`: the last
-/// lines of a plain program that ended, shown before where to read more.
+/// its parent calls it (`rohan/t7` from another machine). `last`: its last
+/// lines when they are what says why, shown before where to read more.
 fn note(t: &Terminal, address: &str, last: &[String]) -> String {
     let status = t.status.as_ref();
     let (what, look) = if blocked(t) {
@@ -122,8 +131,8 @@ impl Core {
     fn note_for(&self, st: &State, id: u32, address: &str) -> String {
         let t = &st.reg.terminals[&id];
         // Any end the parent hasn't seen is news, a success too: a background
-        // build that worked is what it waits to hear. A plain program's shows its last lines.
-        let last = match !t.is_live() && !t.reported {
+        // build that worked is what it waits to hear.
+        let last = match unexplained(t) {
             true => last_lines(&self.screen_text(st, id).unwrap_or_default()),
             false => Vec::new(),
         };
@@ -390,7 +399,13 @@ mod tests {
         );
         t.status.as_mut().unwrap().msg.clear();
         assert_eq!(note(t, "t1", &[]), "<asm>t1 reviewer hit an error. See: asm read t1</asm>");
+        assert!(unexplained(t), "an error without a word: its last lines say why");
+        t.status.as_mut().unwrap().msg = "rate limited".into();
+        assert!(!unexplained(t));
+        (t.reported, t.status) = (true, None);
+        assert!(!unexplained(t), "it works");
         r.finish(id, Some(3), None, "exited", 1);
+        assert!(unexplained(&r.terminals[&id]), "an agent that failed");
         assert_eq!(
             note(&r.terminals[&id], "rohan/t1", &[]),
             "<asm>rohan/t1 reviewer exited (exit 3). Read: asm read rohan/t1</asm>"
@@ -402,6 +417,7 @@ mod tests {
             "<asm>t1 reviewer exited (exit 3). Last lines:\na\nb[201~\tc\nRead: asm read t1</asm>"
         );
         r.terminals.get_mut(&id).unwrap().reason = Some("killed".into());
+        assert!(!unexplained(&r.terminals[&id]), "stopped on purpose");
         assert_eq!(
             note(&r.terminals[&id], "t1", &[]),
             "<asm>t1 reviewer was stopped on purpose, so leave it stopped. Read: asm read t1</asm>"

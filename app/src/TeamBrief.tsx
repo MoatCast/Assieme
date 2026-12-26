@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { briefAnswer, briefGet, briefRemove, briefSave, fieldOf, type TeamBriefData } from "./bridge";
-import { EXPLAIN } from "./Explain";
 import { Dropdown, Key, SidePanel, TextAction, TextField } from "./ui";
 import "./Sheets.css";
 
@@ -20,7 +19,6 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
   const [constraints, setConstraints] = useState("");
   const [removed, setRemoved] = useState<string[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({}); // changed answers, sent on Save with the rest
-  const [rules, setRules] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const saving = useRef(false);
@@ -64,9 +62,7 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
       <div className="sp-field">
         <label htmlFor="brief-constraints" className="sp-mute">Constraints</label>
         <TextField id="brief-constraints" lines={2} value={constraints} disabled={!brief} onChange={setConstraints} />
-        <span className="sp-mute">Constraints for this team only. The <TextAction size="sm" aria-expanded={rules} onClick={() => setRules(!rules)}>
-          {brief?.rule_count == null ? "team rules" : `${brief.rule_count} team rules`}</TextAction> apply as well.</span>
-        {rules && <span className="sp-hint" role="note">{EXPLAIN["team-rules"]}</span>}
+        <span className="sp-mute">Constraints for this team only. Each agent’s own instructions apply as well.</span>
       </div>
       <div>
         <div className="sp-head">

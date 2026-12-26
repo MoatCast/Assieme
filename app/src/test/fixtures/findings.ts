@@ -16,7 +16,7 @@ export const finding = (over: Partial<TeamFinding> = {}): TeamFinding => ({
   id: 1, title: "Sign-in accepts unlimited password attempts", priority: "high", file: "auth/login.py", line: 42,
   explanation: "The sign-in endpoint checks every password it receives and never slows down or locks the account. Someone can try passwords until one works.",
   code: { from: 42, lines: ["def sign_in(email, password):", "    user = find_user(email)"] },
-  by: "builder", address: "t-builder", at_ms: at(14, 19), checks: [check()], task: null, state: "open", ...over,
+  by: "builder", address: "t-builder", at_ms: at(14, 19), checks: [check()], task: null, state: "open", fixer: "builder", ...over,
 });
 
 /** Frame 2's four, as the brain sends them: oldest first. */

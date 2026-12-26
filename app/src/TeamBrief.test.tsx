@@ -6,7 +6,7 @@ vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import TeamBrief, { when } from "./TeamBrief";
 
-const BRIEF = { goal: "Ship retries", rules: "No API changes", rule_count: 14, decisions: [
+const BRIEF = { goal: "Ship retries", rules: "No API changes", decisions: [
   { id: "d1", q: "Flag or main?", a: "Behind a flag", role: "planner", by: "you", ms: Date.now() },
   { id: "d2", q: "Which Python?", a: "3.12 only", role: "tester", by: "agent", ms: 0 }] };
 const open = async () => {
@@ -31,7 +31,7 @@ test("shows the goal, the rules and each decision with who asked", async () => {
   expect(screen.getByText("planner")).toBeInTheDocument();
   expect(when(Date.now())).toMatch(/^today at \d\d:\d\d$/);
   expect(when(Date.now() - 864e5)).toBe("yesterday");
-  expect(document.body.textContent).toContain("Constraints for this team only. The 14 team rules apply as well.");
+  expect(document.body.textContent).toContain("Constraints for this team only. Each agent’s own instructions apply as well.");
   expect(when(0)).not.toMatch(/today/);
 });
 

@@ -10,11 +10,11 @@ import { errorText } from "./format";
 
 /** More › for one agent (Paper 5b): its coding agent, tools, job, instructions, files, who it reports to and where it runs. Changes apply
  *  as they are made, to this agent on this team only. */
-export default function RoleMoreSheet({ role, roles, ownJob, musician, project, onEdit, onBrief, onClose, onToolPicker, onRemove, ...menus }: {
+export default function RoleMoreSheet({ role, roles, ownJob, musician, project, onEdit, onBrief, onInstructions, onClose, onToolPicker, onRemove, ...menus }: {
   role: RoleDraft; roles: RoleDraft[]; musician: Instrument; project: string;
   /** Its job is not one a role or preset comes with. */
   ownJob: boolean;
-  onEdit: (c: Partial<RoleDraft>) => void; onBrief: () => void; onClose: () => void; onToolPicker: () => void;
+  onEdit: (c: Partial<RoleDraft>) => void; onBrief: () => void; onInstructions: () => void; onClose: () => void; onToolPicker: () => void;
   /** Left out for the team's last agent. */
   onRemove?: () => void;
 } & Pick<MenuProps, "installed" | "models" | "tools" | "listKey" | "onInstall" | "onDefaults">) {
@@ -48,7 +48,7 @@ export default function RoleMoreSheet({ role, roles, ownJob, musician, project, 
         <div><dt>Instructions</dt><dd>
           <p className="more-brief">{role.brief || "None yet."}</p>
           <span className="more-actions">
-            <TextAction onClick={onBrief}>Edit</TextAction>
+            <TextAction onClick={onInstructions}>Edit</TextAction>
             <TextAction disabled={improving} onClick={() => void improve()}>{improving ? `Improving with ${kind}…` : `Improve with ${kind}`}</TextAction>
           </span>
           {error && <p className="row-error" role="alert">{error}</p>}
