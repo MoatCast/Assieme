@@ -50,7 +50,7 @@ export const steps = [
   {
     title: 'Describe the task',
     text: 'Write what you want done. Start with a builder to write the code and a reviewer to check it, or let Assieme suggest a team like this one.',
-    alt: 'The New team page in Assieme: a planner, two builders, a tester and a reviewer, each with its coding agent and its permissions.',
+    alt: 'The New team page in Assieme: a planner, two builders, a reviewer and a tester, each with its coding agent and its permissions. Above them is the choice Safe, Trusted or Full control.',
   },
   {
     title: 'The team works in parallel',

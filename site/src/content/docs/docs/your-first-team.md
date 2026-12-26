@@ -52,7 +52,7 @@ Assieme suggests two agents:
 | `builder` | Writes the change in its own copy of the project, on its own branch | Safe: edits its own copy and runs tests |
 | `reviewer` | Reads the change and reports problems | Read only: cannot edit files |
 
-![The team page for five agents: a planner, two builders, a tester and a reviewer, each with its coding agent and permissions. Below them is a field to change the team in your own words.](../../assets/readme/new-team.webp)
+![The team page for five agents: a planner, two builders, a reviewer and a tester, each with its coding agent and permissions. Above them is a choice of what the team may do: Safe, Trusted or Full control. Below them is a field to change the team in your own words.](../../assets/readme/new-team.webp)
 
 *This example shows a larger team.*
 

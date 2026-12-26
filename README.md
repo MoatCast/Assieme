@@ -44,7 +44,7 @@ raises a hand when it needs you.
 <table>
 <tr>
 <td width="50%" valign="top">
-<a href="assets/readme/new-team.webp"><img src="assets/readme/new-team.webp" alt="A new team for the task: a planner, two builders, a reviewer and a tester, each with its coding agent and permissions. Below it, a field to change the team in your own words, and what Assieme does for the team."></a>
+<a href="assets/readme/new-team.webp"><img src="assets/readme/new-team.webp" alt="A new team for the task: a planner, two builders, a reviewer and a tester, each with its coding agent and permissions. Above them, a choice of what the team may do: Safe, Trusted or Full control. Below them, a field to change the team in your own words, and what Assieme does for the team."></a>
 <br><strong>1. Start a team</strong><br>
 Describe the task and start with a builder and a reviewer, or let Assieme suggest a team for the task. Change it in
 your own words before it starts.
