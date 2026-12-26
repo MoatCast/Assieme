@@ -90,6 +90,21 @@ test("Have builder fix it gives the open finding to that agent in one click, and
   expect(foot()?.textContent).toContain("builder was told at 14:33.");
 });
 
+test("findings being given to agents stay as they were until each agent was told", async () => {
+  const { again } = await show(FOUR);
+  const told: (() => void)[] = [];
+  b.boardAdd.mockImplementation(() => new Promise((done) => { told.push(() => done({ card: {}, told: "now" })); }));
+  fireEvent.click(button("Have builder fix it"));
+  // a poll in between: the card is there, the message is still on its way
+  await again([finding({ task: task({ told: "not_running", told_ms: null }), fixer: null }), ...FOUR.slice(1)]);
+  expect(document.body.textContent).not.toMatch(/told/);
+  expect(button("Have builder fix it")).toBeDisabled();
+  told[0]();
+  await flush();
+  await again([finding({ task: task(), fixer: null }), ...FOUR.slice(1)]);
+  expect(foot()?.textContent).toContain("builder was told at 14:33.");
+});
+
 test("the note asks only a running agent that doesn't make the fix", async () => {
   const own = finding({ fixer: "reviewer" });
   const first = await show([own], { panes: [pane("reviewer")] });

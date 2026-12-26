@@ -71,7 +71,10 @@ export default function Findings({ team, data, panes, waiting, open, narrow, onO
   /** A notice about a removed task, held by the window so it stays while the page is left. */
   onRemoved: (notice: ReactNode) => void;
 }) {
-  const items = sorted(data.findings);
+  const busy = useRef(false); // a second click before React re-renders must not add them again
+  // Being given to an agent: shown as they were until the findings say who was told, since "wasn't told" would be untrue.
+  const [fixing, setFixing] = useState<TeamFinding[]>([]);
+  const items = sorted(data.findings.map((f) => fixing.find((x) => x.id === f.id) ?? f));
   const openOnes = items.filter(isOpen);
   const chosenByPerson = items.find((f) => f.id === open);
   // the finding on show stays through polls, also when a more urgent one arrives
@@ -85,10 +88,10 @@ export default function Findings({ team, data, panes, waiting, open, narrow, onO
   const chosen = items.filter((f) => ticked.has(f.id) && choosable(f));
   useEffect(() => { // one that got a task or was fixed stays unticked, also if it opens again
     setTicked((t) => {
-      const still = [...t].filter((id) => data.findings.some((f) => f.id === id && choosable(f)));
+      const still = [...t].filter((id) => items.some((f) => f.id === id && choosable(f)));
       return still.length === t.size ? t : new Set(still);
     });
-  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, fixing]); // eslint-disable-line react-hooks/exhaustive-deps
   const tick = (id: number, on: boolean) => setTicked((t) => {
     const next = new Set(t);
     if (on) next.add(id);
@@ -111,13 +114,11 @@ export default function Findings({ team, data, panes, waiting, open, narrow, onO
     }
   };
   const running = panes.filter((p) => p.state !== "exited");
-  const busy = useRef(false); // a second click before React re-renders must not add them again
-  const [fixing, setFixing] = useState(false);
-  useEffect(() => { if (!busy.current) setFixing(false); }, [data]); // until the findings say who has them
+  useEffect(() => { if (!busy.current) setFixing([]); }, [data]);
   const fix = async (fs: TeamFinding[]) => {
     if (busy.current) return;
     busy.current = true;
-    setFixing(true);
+    setFixing(fs);
     setError("");
     const why = new Set<string>();
     for (const f of fs) {
@@ -132,7 +133,7 @@ export default function Findings({ team, data, panes, waiting, open, narrow, onO
     busy.current = false;
     if (why.size) {
       setError([...why].join(" "));
-      setFixing(false);
+      setFixing([]);
     }
     if (why.size < fs.length) void tickStep("board");
     refreshFindings();
@@ -258,7 +259,7 @@ export default function Findings({ team, data, panes, waiting, open, narrow, onO
       </div>
       {error && <p className="findings-error" role="alert">{error}</p>}
       <Foot chosen={narrow && shown ? [] : chosen} current={listOnly ? undefined : current} team={team} waiting={waiting}
-        fixing={fixing} noEditor={running.length > 0 && running.every((p) => p.edits === false)} onFix={(fs) => void fix(fs)}
+        fixing={fixing.length > 0} noEditor={running.length > 0 && running.every((p) => p.edits === false)} onFix={(fs) => void fix(fs)}
         onAdd={(fs, addAgent) => onAddTasks(fs.map(taskDraft), addAgent)} onIgnore={(fs) => void ignore(fs.map((f) => f.id), true)}
         onClear={() => setTicked(new Set())} onOpenBoard={onOpenBoard} onReview={onReview} onRemove={(f, t) => void remove(f, t)} />
     </div>
