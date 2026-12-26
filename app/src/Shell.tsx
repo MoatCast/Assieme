@@ -197,7 +197,10 @@ export default function Shell() {
   // show "The team has stopped" there, instead of the window jumping to another team. It goes when the team does.
   // A team being started counts at once: waiting for its terminals showed the old team for seconds (L3).
   const startingTeams = (snap?.starting ?? []).filter((s) => !s.done).map((s) => s.team);
-  const keep = !!picked && (names.includes(picked) || startingTeams.includes(picked) || (snap?.teams ?? []).some((t) => t.team === picked));
+  // A team cut off by a quit or a restart is let go: its offer shows, not a team the person stopped.
+  const cutOff = snap?.cut_off ?? [];
+  const keep = !!picked && (names.includes(picked) || startingTeams.includes(picked) || (snap?.teams ?? []).some((t) => t.team === picked)
+    && !cutOff.some((t) => t.team === picked && t.cause !== "stopped"));
   const team = keep ? picked : neediest;
   const opening = !team && awaiting ? justStarted : null;
   const shownTeam = team ?? opening;
@@ -345,7 +348,6 @@ export default function Shell() {
   // another runs is offered in its menu; with no team running the panel offers it in full.
   const machines = teamsByMachine(snap, names, listed);
   const elsewhere = machines.flatMap(([, g]) => g.teams).filter((t) => t.name !== team);
-  const cutOff = snap?.cut_off ?? [];
   const stoppedTeams = team ? cutOff.filter((t) => !t.live) : [];
   const failedRuns = snap?.failed_schedules ?? [];
   const news = slotOf(elsewhere.filter((t) => t.needs > 0).map((t) => t.name), failedRuns, stoppedTeams);
@@ -455,6 +457,7 @@ export default function Shell() {
           : <div className="menu-cut-off" role="presentation"><code>{t}</code><span>{hint}</span></div>}
         <MenuItem indent detail={n === 1 ? "1 agent goes back to its conversation and edits." : `${n} agents go back to their conversations and edits.`}
           onSelect={() => act(() => bringTeamBack(t))}>Bring the team back</MenuItem>
+        <MenuItem indent onSelect={() => act(() => teamStartAgain(t), () => startedTeam(t))}>Start fresh</MenuItem>
         <MenuItem indent onSelect={() => act(() => teamLeaveStopped(t))}>Leave it stopped</MenuItem>
       </div>
     );
@@ -521,6 +524,7 @@ export default function Shell() {
           <div className="shell-actions">
             {started && <button type="button" className="bar-action" disabled={away} onClick={brief}>Team brief</button>}
             {started && <Key size="sm" disabled={away} onClick={() => setAdding(true)}>+ Add agent</Key>}
+            {!shownTeam && cutOff.length > 0 && <Key size="sm" onClick={() => setCreating(true)}>New team</Key>}
             {settingsButton}
           </div>
         </div>

@@ -3,12 +3,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { asked, type Answer } from "./answers";
 import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamBringBack, teamStartAgain, type CutOffTeam, type DiscardResult, type MergeResult, type RecentTeam, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import { useDelivery } from "./MessageWaiting";
-import WindowPanel, { ReadyToReview } from "./WindowPanel";
-import AgentList, { VIEWS, type Selection, type View } from "./AgentList";
+import WindowPanel from "./WindowPanel";
+import AgentList, { VIEWS, WaitingWork, type Selection, type View } from "./AgentList";
 import CutOff, { reason } from "./CutOff";
 import CommandPalette, { type PaletteAction } from "./CommandPalette";
-import Stage from "./Stage";
-import { AssiemeBadge, Key, MenuItem, Sheet, Spinner, TextAction } from "./ui";
+import { Key, MenuItem, Sheet, Spinner, TextAction } from "./ui";
 import { MoreMenu, StartFresh } from "./AgentPanelMenu";
 import Offline from "./Offline";
 import PlanBars from "./PlanBars";
@@ -17,6 +16,7 @@ import { names } from "./StopTeamSheet";
 import { useFindings } from "./Findings";
 import { isOpen } from "./findingText";
 import { listModel, teamFinished, type ListModel } from "./listModel";
+import { waitingInOrder } from "./mergeOrder";
 import { useMarks } from "./marks";
 import { useTeamMap } from "./useTeamMap";
 import { useWindowKeys } from "./useWindowKeys";
@@ -170,7 +170,8 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   const model = useMemo(() => map && listModel(map, waiting, starting, recent, new Date(), findings?.findings, !!narrow, cut, mergedAt),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [map, waiting, starting, JSON.stringify(recent), findings, narrow, cut, passed, team]);
-  const { sel, select: show, reviewing, review: onReview, closeReview, showMerged } = useWindowSelection({ model, team, open, waiting, undone, refresh });
+  const queue = useMemo(() => (team ? waiting : waitingInOrder(waiting)), [team, waiting]); // no team runs: the To review list
+  const { sel, select: show, reviewing, review: onReview, closeReview, showMerged } = useWindowSelection({ model, team, open, waiting: queue, undone, refresh });
   useEffect(() => { if (undone) unpass(undone.team ?? team ?? "", undone.role); }, [undone]); // eslint-disable-line react-hooks/exhaustive-deps -- once an undo
   const merged = (m: MergeResult, of: string) => {
     showMerged(m, of);
@@ -287,26 +288,25 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   if (!team && !opening) {
     const empty: ListModel = { starting: false, startingCount: 0, stopped: true, needs: [], working: [], paused: [], done: [], stale: false, toReview: 0, order: [], failed: null, notStarted: [] };
     // Keyed so it's read again when an offer goes: Leave it stopped moves the team there.
-    const recent = <RecentTeams key={cutOff.map((t) => t.team).join("\n")} starting={starting} onStarted={onCutOffStarted} />;
+    const waits = <div className="list-empty">
+      <WaitingWork rows={queue} open={reviewing} onReview={onReview} />
+      <RecentTeams key={cutOff.map((t) => t.team).join("\n")} starting={starting} onStarted={onCutOffStarted} />
+    </div>;
     return (
       <div className="window" data-narrow={narrow}>
         <div className="window-list">
-          <AgentList model={empty} selected={{ kind: "view", view: "overview" }} onSelect={() => {}} empty={recent}
+          <AgentList model={empty} selected={{ kind: "view", view: "overview" }} onSelect={() => {}} empty={waits}
             start={<GettingStarted team={false} onHelp={onHelp} folded={false} open={{ first_team: onNewTeam, steer: onOtherApps }} />} />
         </div>
         <div className="window-panel">
           {reviewPanel || (
-            <div className="panel-start">
-              <Stage />
-              <div className={`panel-start-body${cutOff.length ? " panel-start-offer" : ""}`}>
-                {cutOff.length ? offer : <>
-                  <h2>Start a team</h2>
-                  <p>Pick a folder and describe the work. Assieme starts the agents, each in its own terminal and its own copy of the project, and fixes
-                    problems on its own while they work.</p>
-                </>}
-                <div><Key kind={cutOff.length ? "secondary" : "primary"} onClick={onNewTeam}>New team</Key></div>
-                <ReadyToReview title="Ready to review from stopped teams" rows={waiting} onReview={onReview} />
-              </div>
+            <div className="panel-empty">
+              {cutOff.length ? offer : <>
+                <h2>Start a team</h2>
+                <p>Pick a folder and describe the work. Assieme starts the agents, each in its own terminal and its own copy of the project, and fixes
+                  problems on its own while they work.</p>
+                <div className="panel-empty-buttons"><Key kind="primary" onClick={onNewTeam}>New team</Key></div>
+              </>}
             </div>
           )}
         </div>
@@ -330,8 +330,8 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   // the team's own task, its first card, is what the whole team does, not one of the Board's
   const openTasks = (map.open_tasks ?? 0) - (map.own_task_open ? 1 : 0);
   const views: Record<View, string> = {
-    overview: model.failed ? "Not started" : startingNow ? "Starting" : watchOnly ? "Watching only" : openFindings ? plural(openFindings, "finding")
-      : fixed ? `${fixed} fixed today` : findings && !findings.findings.length ? "No findings yet" : "",
+    overview: model.failed ? "Not started" : startingNow ? "Starting" : watchOnly ? "Watching only" : model.stopped ? "" // its panel lists the findings
+      : openFindings ? plural(openFindings, "finding") : fixed ? `${fixed} fixed today` : findings && !findings.findings.length ? "No findings yet" : "",
     terminals: model.failed ? "None running" : startingNow ? `${model.startingCount} starting` : watchOnly ? "0 in Assieme" : live ? `${live} ${finished ? "open" : "running"}` : "None running",
     board: openTasks ? plural(openTasks, "open task") : "No open tasks",
     activity: lastActivity(map.last_at, map.last_day),
@@ -358,7 +358,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
         <WindowPanel team={team} map={map} model={model} sel={sel} waiting={waiting} starting={starting} answeredAt={answeredAt} offline={offline}
           failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} full={full} setFull={setFull}
           answers={answers} onAnswer={onAnswer} delivery={delivery} boardKey={boardKey} marks={marks} refresh={refresh} onSelect={select} onReview={onReview}
-          onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => merged(m, team)} past={past} onPass={(role) => pass(team, role)}
+          onNewTeam={onNewTeam} onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => merged(m, team)} past={past} onPass={(role) => pass(team, role)}
           findings={findings} cut={cut} narrow={!!narrow} onAddTasks={onAddTasks} onOtherApps={onOtherApps} onMessage={message} focusTell={told ? telling.nonce : undefined} onRemoved={setNotice} />
       </div>
       {notice}
@@ -420,9 +420,7 @@ function RecentTeams({ starting, onStarted }: { starting: Starting[]; onStarted:
                   <StartFresh onSelect={fresh} />
                 </MoreMenu>
               )}</div>
-            <p>Stopped at {t.stopped_at}{t.tasks_done ? ` with ${plural(t.tasks_done, "task")} done` : ""}.</p>
-            {t.bring_back && !!t.asks?.length && <p className="waiting">{names(t.asks)} will ask {t.asks.length === 1 ? "its question" : "their questions"} again</p>}
-            {!!t.fixed && <p className="fixed"><AssiemeBadge />Assieme fixed {plural(t.fixed, "problem")}</p>}
+            <p>Stopped at {t.stopped_at}{t.bring_back && !!t.asks?.length && <>. <span className="waiting">{names(t.asks)} will ask {t.asks.length === 1 ? "its question" : "their questions"} again</span></>}</p>
           </div>
         );
       })}

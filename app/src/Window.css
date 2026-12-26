@@ -8,11 +8,28 @@
 .window-panel { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: auto; background: var(--color-surface);
   border-radius: var(--radius-panel); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.panel-empty { display: flex; flex-direction: column; align-items: center; gap: var(--spacing-3); width: var(--size-sheet); max-width: calc(100% - var(--spacing-6) * 2);
-  margin: auto; padding: var(--spacing-6) 0; text-align: center; }
+/* The panel's middle: Start a team, a cut-off team's offer, a stopped team. */
+.panel-empty { display: flex; flex-direction: column; align-items: center; gap: var(--spacing-3); width: 100%; box-sizing: border-box;
+  margin: auto; padding: var(--spacing-7); text-align: center; }
 .panel-empty h2 { margin: 0; color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); }
+.panel-empty > p { max-width: var(--size-sheet-md); }
 .panel-empty p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
-.panel-empty-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--spacing-3); margin-top: var(--spacing-1_5); }
+.panel-empty-buttons { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--spacing-3); }
+.panel-empty > .panel-empty-buttons { padding-top: var(--spacing-2); }
+/* Paper "Team overview: the team has stopped": its musicians at 2x. */
+.panel-stopped { gap: var(--spacing-6); }
+.panel-stopped code { font-family: var(--font-code); }
+.stopped-band { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--spacing-4); }
+.stopped-band:empty { display: none; }
+.stopped-band .musician { zoom: 2; }
+.stopped-what { display: flex; flex-direction: column; gap: var(--spacing-2); }
+.stopped-next { display: flex; flex-direction: column; gap: var(--spacing-4); }
+.stopped-next p { color: var(--color-text-mute); }
+.stopped-work { width: 100%; max-width: 640px; margin-top: var(--spacing-2); border-top: 1px solid var(--color-border); text-align: left; }
+.stopped-work .findings-line { padding-inline: 0; }
+.stopped-review { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2) 0; border-bottom: 1px solid var(--color-border); }
+.stopped-review p { flex: 1; min-width: 0; color: var(--color-text); }
+.stopped-review code { font-weight: 500; }
 .panel-offline, .panel-away { margin: var(--spacing-4) var(--spacing-6) 0; }
 /* Board and Activity already sit on the panel's sheet: no second frame inside it. */
 .window-panel .board, .window-panel .activity { padding: 0; }

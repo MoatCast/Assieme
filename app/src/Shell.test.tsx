@@ -261,8 +261,10 @@ test("the offer shows with and without a running team, and a team brought back i
   await flush();
   expect(screen.getByText("window for none")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "offer for delta" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "New team" })).toBeInTheDocument(); // in the top bar: the offer has the main button
   act(() => snap.report!(SNAP([row("alpha", "a")], { cut_off: [{ team: "delta", ...cut }] })));
   expect(screen.getByText("window for alpha")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "New team" })).toBeNull();
   // with a team running, a team stopped in full is offered in the team menu (Paper "Team cut off")
   expect(screen.queryByRole("button", { name: "offer for delta" })).toBeNull();
   b.teamBringBack.mockResolvedValue({ team: "delta" });
@@ -280,6 +282,23 @@ test("the offer shows with and without a running team, and a team brought back i
   expect(switcher().textContent).toBe("delta");
 });
 
+test("a window that opens again on a team that was cut off shows its offer; one the person stopped stays", async () => {
+  window.history.replaceState(null, "", "/?team=gamma");
+  const ended = [row("gamma", "a", "idle", "exited")];
+  const cut = (cause: "quit" | "stopped") => SNAP(ended, { cut_off: [{ team: "gamma", cause, live: 0, agents: [] }] });
+  try {
+    snap.current = cut("quit");
+    render(<Shell />);
+    await flush();
+    expect(screen.getByText("window for none")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "offer for gamma" })).toBeInTheDocument();
+    act(() => snap.report!(cut("stopped")));
+    expect(screen.getByText("window for gamma")).toBeInTheDocument();
+  } finally {
+    window.history.replaceState(null, "", "/");
+  }
+});
+
 test("Leave it stopped, in the team menu, leaves that team alone; stopped by a restart, its row says so", async () => {
   snap.current = SNAP([row("alpha", "a")], { cut_off: [{ team: "docs-site", cause: "mac_restart", live: 0, agents: [{ role: "b", was: "working", then: "carry_on", unsaved: true, problem: null }, { role: "c", was: "working", then: "carry_on", unsaved: false, problem: null }] }] });
   b.teamLeaveStopped.mockResolvedValue({});
@@ -287,11 +306,16 @@ test("Leave it stopped, in the team menu, leaves that team alone; stopped by a r
   await flush();
   fireEvent.click(switcher());
   const group = screen.getByRole("group", { name: "docs-site, Stopped at restart" });
-  expect(within(group).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Bring the team back 2 agents go back to their conversations and edits.", "Leave it stopped"]);
+  expect(within(group).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Bring the team back 2 agents go back to their conversations and edits.", "Start fresh", "Leave it stopped"]);
   fireEvent.click(within(group).getByRole("menuitem", { name: "Leave it stopped" }));
   await flush();
   expect(b.teamLeaveStopped).toHaveBeenCalledWith("docs-site");
   expect(b.teamBringBack).not.toHaveBeenCalledWith("docs-site");
+  b.teamStartAgain.mockReset().mockResolvedValue({ team: "docs-site" });
+  fireEvent.click(switcher());
+  fireEvent.click(screen.getByRole("menuitem", { name: "Start fresh" }));
+  await flush();
+  expect(b.teamStartAgain).toHaveBeenCalledExactlyOnceWith("docs-site");
 });
 
 test("a team only partly back keeps its offer above the panel, not in the top bar", async () => {

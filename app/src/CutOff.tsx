@@ -1,19 +1,18 @@
-// The offer to bring back a team that was cut off (Paper "Main window", "Team cut off", 14 Dec).
+// The offer to bring back a team that was cut off (Paper "Main window", "Team cut off", 26 Dec).
 import { useEffect, useState } from "react";
 import { agentStartFresh, teamBringBack, teamLeaveStopped, teamStartAgain, type CutOffAgent, type CutOffTeam } from "./bridge";
 import { agentsCount, errorText } from "./format";
-import { MoreMenu, StartFresh } from "./AgentPanelMenu";
-import { Key, TextAction } from "./ui";
+import { Face } from "./AgentList";
+import { Key, TextAction, withCode } from "./ui";
 import "./CutOff.css";
 
 const CAUSE = { mac_restart: "stopped when your Mac restarted.", quit: "stopped when you quit Assieme.", unexpected: "stopped unexpectedly.",
   stopped: "didn’t come back." };
-const WAS = { asking: "Was asking you", working: "Was working", waiting: "Was waiting for work", paused: "Was paused" };
 
 function will({ was, then, unsaved }: CutOffAgent) {
-  const next = then === "brief" ? "Will start with its brief" : then === "wait" ? (was === "paused" ? "Will stay paused" : "Will wait")
-    : was === "asking" ? "Will ask again" : "Will carry on";
-  return unsaved ? `${next}. Has edits` : next;
+  if (then === "brief") return "Will start with its brief";
+  if (then === "wait") return was === "paused" ? "Will stay paused" : "Will wait for work";
+  return was === "asking" ? "Will ask its question again" : unsaved ? "Will carry on with its edits" : "Will carry on";
 }
 
 /** Why this agent can't return, or that it can, always naming it. */
@@ -62,69 +61,64 @@ function Offer({ cut, full, several, onStarted }: { cut: CutOffTeam; full: boole
 
   // VoiceOver hears who a button acts on, where the same words are there more than once
   const named = (words: string) => (several ? `${words}, ${team}` : undefined);
-  const stuck = (a: CutOffAgent) => {
-    const of = (words: string) => `${words}, ${a.role}${several ? ` in ${team}` : ""}`;
-    const back = a.problem ? "Try again" : "Bring it back";
-    return (
-      <li key={a.role} className="cut-off-stuck">
-        <p><code>{a.role}</code>{reason(a).slice(a.role.length)}</p>
-        <TextAction aria-label={of("Leave it stopped")} disabled={busy} onClick={() => void run("", () => teamLeaveStopped(team, a.role), `${a.role} stays stopped.`, false)}>Leave it stopped</TextAction>
-        {a.problem?.fresh
-          ? <Key aria-label={of("Start it fresh")} disabled={busy} onClick={() => void run(`Starting ${a.role} fresh…`, () => agentStartFresh(team, a.role), `Starting ${a.role} fresh. It stays listed here if it can’t start.`)}>Start it fresh</Key>
-          : <Key aria-label={of(back)} disabled={busy} onClick={() => void bringBack()}>{back}</Key>}
-      </li>
-    );
-  };
-  const rows = (
-    <ul>
-      {agents.map((a) => (live || a.problem ? stuck(a) : (
-        <li key={a.role}><code>{a.role}</code><span className="was">{WAS[a.was]}</span><span>{will(a)}</span></li>
-      )))}
-    </ul>
-  );
+  const of = (words: string, a: CutOffAgent) => `${words}, ${a.role}${several ? ` in ${team}` : ""}`;
+  const fresh = (a: CutOffAgent) => run(`Starting ${a.role} fresh…`, () => agentStartFresh(team, a.role), `Starting ${a.role} fresh. It stays listed here if it can’t start.`);
   const outcome = <>
     {error && <p className="cut-off-error" role="alert">{error}</p>}
     <p className="cut-off-said" role="status">{said}</p>
   </>;
-  const primary = <Key kind="primary" aria-label={named("Bring the team back")} disabled={busy} onClick={() => void bringBack()}>Bring the team back</Key>;
-  const more = <MoreMenu label={`More for ${team}`} disabled={busy}><StartFresh onSelect={() => void startFresh()} /></MoreMenu>;
-  const leaveAll = <TextAction aria-label={named("Leave it stopped")} disabled={busy} onClick={() => void leave()}>Leave it stopped</TextAction>;
 
   if (live) return (
     <section className="cut-off-strip cut-off-partial">
-      <div className="cut-off-head"><div>
-        <h2>{agentsCount(agents.length)} in <code>{team}</code> didn’t come back.</h2>
-        <p>{agentsCount(live)} {live === 1 ? "is" : "are"} running again. {agents.length === 1 ? "The other waits" : "The others wait"} for you.</p>
-      </div></div>
-      {rows}{outcome}
-    </section>
-  );
-
-  const title = <h2><code>{team}</code> {CAUSE[cut.cause]}</h2>;
-  const able = agents.filter((a) => !a.problem).length;
-  const can = able === 0 ? "" : able === 1 ? "1 agent can go back to its conversation." : `${able} agents can go back to their conversations.`;
-  if (full) return (
-    <section className="cut-off-team">
-      {title}
-      <p>{agents.length === 1 ? "1 agent was running." : `${agents.length} agents were running.`}{" "}
-        {able < agents.length ? can : `${able === 1 ? "It" : "Each"} can go back to its own conversation, with its edits.`}</p>
-      {rows}
-      <div className="cut-off-keys">{primary}{leaveAll}{more}</div>
+      <h2>{agentsCount(agents.length)} in <code>{team}</code> didn’t come back.</h2>
+      <p>{agentsCount(live)} {live === 1 ? "is" : "are"} running again. {agents.length === 1 ? "The other waits" : "The others wait"} for you.</p>
+      <ul>
+        {agents.map((a) => {
+          const back = a.problem ? "Try again" : "Bring it back";
+          return (
+            <li key={a.role} className="cut-off-stuck">
+              <p><code>{a.role}</code>{reason(a).slice(a.role.length)}</p>
+              <TextAction aria-label={of("Leave it stopped", a)} disabled={busy} onClick={() => void run("", () => teamLeaveStopped(team, a.role), `${a.role} stays stopped.`, false)}>Leave it stopped</TextAction>
+              {a.problem?.fresh
+                ? <Key aria-label={of("Start it fresh", a)} disabled={busy} onClick={() => void fresh(a)}>Start it fresh</Key>
+                : <Key aria-label={of(back, a)} disabled={busy} onClick={() => void bringBack()}>{back}</Key>}
+            </li>
+          );
+        })}
+      </ul>
       {outcome}
     </section>
   );
-  const open = toggled ?? able < agents.length; // a reason it didn't return is never hidden at first
+
+  const able = agents.filter((a) => !a.problem).length;
+  const open = full || (toggled ?? able < agents.length); // a reason it didn't return is never hidden at first
   return (
-    <section className="cut-off-strip">
-      <div className="cut-off-head">
-        <div>
-          {title}
-          <p>{can} <button type="button" className="cut-off-toggle" aria-label={named(open ? "Hide agents" : "Show agents")} aria-expanded={open} onClick={() => setToggled(!open)}>
-            {open ? "Hide agents" : "Show agents"} <span aria-hidden="true">{open ? "⌃" : "⌄"}</span></button></p>
-        </div>
-        <div className="cut-off-keys">{leaveAll}{primary}{more}</div>
+    <section className={full ? "cut-off-team" : "cut-off-strip"}>
+      <h2><code>{team}</code> {CAUSE[cut.cause]}</h2>
+      <p>{able > 0 && `${able < agents.length ? `${able} of ` : ""}${agentsCount(agents.length)} can go back to ${able === 1 ? "its conversation" : "their conversations"} and edits. `}
+        {!full && <button type="button" className="cut-off-toggle" aria-label={named(open ? "Hide agents" : "Show agents")} aria-expanded={open} onClick={() => setToggled(!open)}>
+          {open ? "Hide agents" : "Show agents"} <span aria-hidden="true">{open ? "⌃" : "⌄"}</span></button>}</p>
+      {open && (
+        <ul className="cut-off-agents">
+          {agents.map((a) => (
+            <li key={a.role}>
+              <Face team={team} role={a.role} pose="exited" />
+              <span className="row-lines">
+                <code className="row-name">{a.role}</code>
+                <span className={a.problem ? "row-line needs" : "row-line"}>{a.problem?.why === "conversation" ? "Its conversation was not found" : a.problem ? withCode(a.problem.text) : will(a)}</span>
+              </span>
+              {a.problem && (a.problem.fresh
+                ? <TextAction size="sm" align="end" aria-label={of("Start it fresh", a)} disabled={busy} onClick={() => void fresh(a)}>Start it fresh</TextAction>
+                : <TextAction size="sm" align="end" aria-label={of("Try again", a)} disabled={busy} onClick={() => void bringBack()}>Try again</TextAction>)}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="cut-off-keys">
+        <Key kind="primary" aria-label={named("Bring the team back")} disabled={busy} onClick={() => void bringBack()}>Bring the team back</Key>
+        <TextAction size="sm" aria-label={named("Start fresh")} disabled={busy} onClick={() => void startFresh()}>Start fresh</TextAction>
+        <TextAction size="sm" aria-label={named("Leave it stopped")} disabled={busy} onClick={() => void leave()}>Leave it stopped</TextAction>
       </div>
-      {open && rows}
       {outcome}
     </section>
   );

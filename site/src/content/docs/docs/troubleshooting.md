@@ -92,14 +92,14 @@ When you restart your Mac, or quit Assieme and stop its agents, Assieme offers t
 open it.
 
 - **Bring the team back** returns each agent to its own conversation, with its changes.
-- **Start fresh**, in the **•••** menu, gives each agent a new conversation on the same copy. Uncommitted changes stay.
+- **Start fresh** gives each agent a new conversation on the same copy. Uncommitted changes stay.
 - **Leave it stopped** starts no agent. Finished work stays in Review.
 
 Only Claude Code and Codex can return to a conversation. Click **Bring the team back** first. An agent that cannot
 return then shows the reason and **Start it fresh** in its row.
 
-If you stopped the team yourself, open it and click **Bring back**. If no agent can return to its conversation, the
-button is **Start fresh**. For one agent that you stopped, select it and click **Bring back**, or **Start again** if it
+If you stopped the team yourself, open it and click **Bring back**. If no agent can return to its conversation,
+only **Start fresh** is offered. For one agent that you stopped, select it and click **Bring back**, or **Start again** if it
 cannot return to its conversation.
 
 If the rest of the team runs again, an agent that did not return is in **Needs you**. When its copy is on the wrong

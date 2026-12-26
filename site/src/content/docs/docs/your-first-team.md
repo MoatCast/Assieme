@@ -193,7 +193,8 @@ you have not merged stays in each agent's copy, ready to review.
 When no team is running, the list shows your **Recent teams**. Click **Bring back** beside one. Claude Code and Codex
 agents return to their own conversations and changes, and an agent that was waiting for your answer asks its question
 again. To give every agent a new conversation instead, open the team's **•••** menu and choose **Start fresh**. If only
-**Start fresh** is offered, Assieme cannot return that team to its conversations.
+**Start fresh** is offered, Assieme cannot return that team to its conversations. Work you have not merged is under
+**To review**, above the recent teams.
 
 To bring back one agent that you stopped, select it and click **Bring back**.
 

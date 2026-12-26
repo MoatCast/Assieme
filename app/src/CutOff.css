@@ -1,42 +1,35 @@
-/* Paper "Team cut off: the offer, no team running", "…another team runs" and "…strip states" (14 Dec). */
+/* Paper "Team cut off: the offer, no team running", "…another team runs", "…strip states" and "Narrow window 750: cut off" (26 Dec). */
 .cut-off { flex-shrink: 0; overflow-wrap: anywhere; }
 .cut-off code { font-family: var(--font-code); }
 .cut-off :is(h2, p, ul) { margin: 0; }
-.cut-off ul { padding: 0; list-style: none; border-bottom: 1px solid var(--cut-off-line); }
-.cut-off li { display: flex; align-items: center; gap: var(--spacing-4); padding: var(--spacing-2) 0; border-top: 1px solid var(--cut-off-line);
-  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.cut-off li code { color: var(--color-text); font-weight: 500; }
-.cut-off li > code { flex-shrink: 0; width: 120px; }
-.cut-off li .was { flex-shrink: 0; width: 180px; color: var(--color-text-mute); }
-.cut-off li p { flex: 1; min-width: 0; }
-.cut-off .cut-off-stuck { padding: var(--spacing-3) 0; }
-.cut-off .cut-off-stuck .ui-key { flex-shrink: 0; width: 132px; }
-.cut-off .ui-text-action { flex-shrink: 0; font-size: var(--text-sm); }
-.cut-off-keys { display: flex; align-items: center; gap: var(--spacing-3); }
+.cut-off ul { padding: 0; list-style: none; }
+.cut-off p { color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
+.cut-off .ui-text-action { flex-shrink: 0; }
+.cut-off-agents { display: flex; flex-direction: column; gap: var(--spacing-2); }
+.cut-off-agents li { display: flex; align-items: center; gap: var(--spacing-3); }
+.cut-off-agents .row-line { -webkit-line-clamp: none; } /* the whole reason: no card says it elsewhere */
+.cut-off-keys { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3); }
 
-/* The first team, in full, where no team runs. */
-.cut-off-full { display: flex; flex-direction: column; gap: var(--spacing-3); width: 100%; max-width: 720px; }
-.cut-off-team { --cut-off-line: var(--color-border); display: flex; flex-direction: column; gap: var(--spacing-2); }
-.cut-off-team h2 { color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); }
-.cut-off-team > p { color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
-.cut-off-team ul { margin-top: var(--spacing-2); }
+/* The first team, in full, where no team runs: one column in the panel's middle, read from the left. */
+.cut-off-full { display: flex; flex-direction: column; gap: var(--spacing-6); width: 100%; max-width: 640px; text-align: left; }
+.cut-off-team { display: flex; flex-direction: column; gap: var(--spacing-2); }
+.cut-off-team h2 { color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); text-wrap: balance; }
+.cut-off-team .cut-off-agents { padding-block: var(--spacing-4); }
 .cut-off-team .cut-off-keys { padding: var(--spacing-3) 0 var(--spacing-1); }
 
 /* A strip at the top of another team's panel; a card under the first team. */
-.cut-off-strip { --cut-off-line: var(--color-border-strong); display: flex; flex-direction: column; gap: var(--spacing-3); padding: var(--spacing-3) var(--spacing-7);
+.cut-off-strip { display: flex; flex-direction: column; gap: var(--spacing-3); padding: var(--spacing-3) var(--spacing-7);
   background: var(--color-raised); border-bottom: 1px solid var(--color-border-strong); }
-.cut-off-full .cut-off-strip { border: 0; border-radius: var(--radius-card); }
+.cut-off-full .cut-off-strip { padding: var(--spacing-4); border: 0; border-radius: var(--radius-card); }
 .cut-off-strip h2 { color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.cut-off-strip p { color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
-.cut-off-partial { gap: var(--spacing-2); padding-block: var(--spacing-4); }
-.cut-off .cut-off-partial ul { border-bottom: 0; }
-.cut-off-head { display: flex; align-items: center; gap: var(--spacing-3); }
-.cut-off-head > :first-child { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
-.cut-off-head .cut-off-keys { flex-shrink: 0; gap: var(--spacing-4); }
+.cut-off-strip > h2 + p { margin-top: calc(var(--spacing-0_5) - var(--spacing-3)); }
+.cut-off-partial { padding-block: var(--spacing-4); }
+.cut-off-stuck { display: flex; align-items: center; gap: var(--spacing-4); padding: var(--spacing-3) 0; border-top: 1px solid var(--color-border-strong); }
+.cut-off-stuck p { flex: 1; min-width: 0; }
+.cut-off-stuck code { color: var(--color-text); font-weight: 500; }
+.cut-off-stuck .ui-key { flex-shrink: 0; width: 132px; }
 .cut-off-toggle { padding: 0; border: 0; background: none; cursor: pointer; color: inherit; font: inherit; }
 .cut-off-toggle:hover { color: var(--color-text); }
 .cut-off-toggle:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.cut-off :is(.cut-off-error, .cut-off-said) { font-size: var(--text-sm); line-height: var(--leading-body); }
 .cut-off .cut-off-error { color: var(--color-needs-you-text); }
-.cut-off .cut-off-said { color: var(--color-text-soft); }
 .cut-off-said:empty { position: absolute; } /* stays for VoiceOver, takes no gap */

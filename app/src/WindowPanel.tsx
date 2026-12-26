@@ -1,9 +1,10 @@
 // The window's right side: what the selected row shows, with the review and the notices above it.
 import { pickFolder, teamBringBack, teamSetProject, teamStartAgain, type CutOffTeam, type FindingsData, type MergeResult, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import Activity from "./Activity";
+import { guessSeat, useBand } from "./band";
+import Musician from "./Musician";
 import type { Selection } from "./AgentList";
 import AgentPanel from "./AgentPanel";
-import { MoreMenu, StartFresh } from "./AgentPanelMenu";
 import type { Answer } from "./answers";
 import Board from "./Board";
 import Findings from "./Findings";
@@ -11,7 +12,7 @@ import type { Past } from "./FinishedCard";
 import { FindingsLine } from "./ResultCard";
 import { heldFor } from "./FixRow";
 import { helpedRoles } from "./NewTask";
-import { agentsCount, clock, dayKey, errorText } from "./format";
+import { agentsCount, clock, dayKey, errorText, plural } from "./format";
 import { shortPath } from "./ProjectStep";
 import { isOpen } from "./findingText";
 import { agentFinished, bare, failedStart, ran, type ListModel } from "./listModel";
@@ -26,7 +27,7 @@ import { useState, type ReactNode } from "react";
 import Unreachable from "./Unreachable";
 
 export default function WindowPanel({ team, map, model, sel, waiting, starting, answeredAt, offline, failure, setFailure, failed, review, full, setFull,
-  answers, onAnswer, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTask, onOpenFixes, onMerged, past, onPass,
+  answers, onAnswer, delivery, boardKey, marks, refresh, onSelect, onReview, onNewTeam, onNewTask, onOpenFixes, onMerged, past, onPass,
   findings, cut, narrow, onAddTasks, onOtherApps, onMessage, focusTell, onRemoved }: {
   team: string; map: TeamMap; model: ListModel; sel: Selection | null; waiting: ReviewWaiting[]; starting: Starting[]; answeredAt?: number; offline: boolean;
   failure: string; setFailure: (text: string) => void; failed: (e: unknown) => void;
@@ -39,7 +40,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   boardKey: number;
   marks: { on: string[]; toggle: (role: string) => void };
   refresh: () => void; onSelect: (s: Selection) => void; onReview: (team: string, role: string) => void;
-  onNewTask: () => void; onOpenFixes: () => void;
+  onNewTeam: () => void; onNewTask: () => void; onOpenFixes: () => void;
   onAddTasks?: (drafts: TaskDraft[]) => void; onOtherApps?: () => void;
   /** Select an agent with typing in its terminal, or at its question; `focusTell` says so to its panel. */
   onMessage: (role: string) => void; focusTell?: number;
@@ -54,14 +55,10 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   /** A notice that outlives its page: a task removed from the Findings page, an old session that may still run. */
   onRemoved: (notice: ReactNode) => void;
 }) {
-  const [startingAgain, setStartingAgain] = useState<string | null>(null); // the team, as this panel stays for the next one
   const startAgain = async (call: (team: string) => Promise<unknown>) => {
     setFailure("");
-    setStartingAgain(team);
     await call(team).then(refresh, failed);
-    setStartingAgain((t) => (t === team ? null : t));
   };
-  const canReturn = map.panes.some((p) => p.can_return);
   const selectedPane = sel?.kind === "agent" ? map.panes.find((p) => p.role === sel.role) ?? bare(sel.role) : null;
   const waitsFor = map.waiting?.find((w) => w.role === selectedPane?.role && !selectedPane.live)?.for ?? null;
   const view = !review && sel?.kind === "view" ? sel.view : null;
@@ -99,20 +96,8 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           onReview={(role) => onReview(team, role)} onRemoved={onRemoved} />
       ) : <p className="panel-loading" role="status"><Spinner label={null} />Opening {team}…</p>)}
       {view === "overview" && model.stopped && (
-        <div className="panel-empty">
-          <h2>{`${map.panes.length === 1 ? map.panes[0].role : `All ${map.panes.length} agents`} stopped at ${map.run?.stopped_at ?? ""}.`.replace(" at .", ".")}</h2>
-          {map.run && <p>{[ran(map.run.minutes), `Assieme fixed ${map.run.fixed === 1 ? "1 problem" : `${map.run.fixed} problems`}`,
-            map.run.tasks_done && `${map.run.tasks_done === 1 ? "1 task" : `${map.run.tasks_done} tasks`} done`].filter(Boolean).join(" · ")}</p>}
-          <div className="panel-empty-buttons">
-            <Key kind="primary" disabled={startingAgain === team} onClick={() => void startAgain(canReturn ? teamBringBack : teamStartAgain)}>
-              {startingAgain === team ? "Starting…" : canReturn ? "Bring back" : "Start fresh"}</Key>
-            <Key onClick={() => onSelect({ kind: "view", view: "activity" })}>Open Activity</Key>
-            {canReturn && <MoreMenu label={`More for ${team}`} disabled={startingAgain === team}><StartFresh onSelect={() => void startAgain(teamStartAgain)} /></MoreMenu>}
-          </div>
-          {findings && <FindingsLine all={findings.findings} onOpen={onFindings} />}
-          {/* the stop sheet promised their work stays in their copies, ready to review */}
-          <ReadyToReview title="Ready to review" rows={waiting.filter((w) => w.team === team)} onReview={onReview} />
-        </div>
+        <TeamStopped key={team} team={team} map={map} findings={findings} waiting={waiting} onStart={startAgain} onNewTeam={onNewTeam}
+          onFindings={() => onFindings()} onReview={onReview} />
       )}
       {view === "overview" && !model.stopped && !model.failed && (
         <TeamOverview team={team} map={map} model={model} findings={findings} waiting={waiting} starting={model.starting} answeredAt={answeredAt}
@@ -134,19 +119,56 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
   );
 }
 
-/** Work waiting in agents' copies, each with Review (Paper "Main window: no team running"). Nothing when there is none. */
-export function ReadyToReview({ title, rows, onReview }: { title: string; rows: ReviewWaiting[]; onReview: (team: string, role: string) => void }) {
-  if (!rows.length) return null;
+/** Paper "Team overview: the team has stopped" (26 Dec): what happened, and what comes next. */
+function TeamStopped({ team, map, findings, waiting, onStart, onNewTeam, onFindings, onReview }: {
+  team: string; map: TeamMap; findings: FindingsData | null; waiting: ReviewWaiting[];
+  onStart: (call: (team: string) => Promise<unknown>) => Promise<void>;
+  onNewTeam: () => void; onFindings: () => void; onReview: (team: string, role: string) => void;
+}) {
+  const [doing, setDoing] = useState<string | null>(null);
+  const band = useBand(team);
+  const { panes, run } = map;
+  const canReturn = panes.some((p) => p.can_return);
+  const one = panes.length === 1;
+  const work = waiting.filter((w) => w.team === team);
+  const start = (words: string, call: (team: string) => Promise<unknown>) => {
+    setDoing(words);
+    void onStart(call).finally(() => setDoing(null));
+  };
+  const key = (words: string) => (doing === words ? "Starting…" : words);
   return (
-    <section className="panel-start-review" aria-label={title}>
-      <h3>{title}</h3>
-      {rows.map((w) => (
-        <div className="panel-start-row" key={`${w.team}/${w.role}`}>
-          <span className="grow"><code>{w.role}</code><small>{`${w.team}, ${w.ahead === 1 ? "1 change" : `${w.ahead} changes`}`}</small></span>
-          <TextAction onClick={() => onReview(w.team, w.role)}>Review ›</TextAction>
+    <div className="panel-empty panel-stopped">
+      <div className="stopped-band">
+        {panes.slice(0, 6).map((p) => <Musician key={p.role} instrument={(band[p.role] ?? guessSeat(p.role)).musician} role={p.role} state="exited" noDot />)}
+      </div>
+      <div className="stopped-what">
+        <h2><code>{team}</code> stopped{run?.stopped_at ? ` at ${run.stopped_at}` : ""}.</h2>
+        <p>{[agentsCount(panes.length), !!run?.minutes && ran(run.minutes), run?.fixed && `Assieme fixed ${plural(run.fixed, "problem")}`,
+          run?.tasks_done && `${plural(run.tasks_done, "task")} done`].filter(Boolean).join(" · ")}</p>
+      </div>
+      <div className="stopped-next">
+        <div className="panel-empty-buttons">
+          <Key kind="primary" onClick={onNewTeam}>New team</Key>
+          {canReturn && <Key disabled={!!doing} onClick={() => start("Bring back", teamBringBack)}>{key("Bring back")}</Key>}
+          {canReturn ? <TextAction size="sm" disabled={!!doing} onClick={() => start("Start fresh", teamStartAgain)}>{key("Start fresh")}</TextAction>
+            : <Key disabled={!!doing} onClick={() => start("Start fresh", teamStartAgain)}>{key("Start fresh")}</Key>}
         </div>
-      ))}
-    </section>
+        <p>{canReturn && <>Bring back continues {one ? "its conversation" : "their conversations"}.<br /></>}
+          Start fresh gives the same task to {canReturn ? (one ? "a new one" : "new ones") : one ? "a new conversation" : "new conversations"}.</p>
+      </div>
+      {(work.length > 0 || findings?.findings.some(isOpen)) && (
+        <div className="stopped-work">
+          {findings && <FindingsLine all={findings.findings} onOpen={onFindings} />}
+          {/* the stop sheet promised their work stays in their copies, ready to review */}
+          {work.map((w) => (
+            <div className="stopped-review" key={w.role}>
+              <p><code>{w.role}</code>, {plural(w.ahead, "change")} to review</p>
+              <TextAction size="sm" align="end" aria-label={`Review ${w.role}`} onClick={() => onReview(w.team, w.role)}>Review ›</TextAction>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

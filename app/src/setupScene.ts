@@ -98,7 +98,7 @@ const podium = (covered = false) => prop(covered ? "podium-covered" : "podium", 
 const conductor = (motion: string, kind: Kind, extra: Partial<Layer> = {}) =>
   who("conductor", `conductor/${motion}`, kind, ...PODIUM, { over: PODIUM_AT[1], flip: true, ...extra });
 
-/** Front-row instruments sit nearest the podium; then the middle, then the back (Stage.tsx's SEATS). */
+/** Front-row instruments sit nearest the podium; then the middle, then the back. */
 const ROW: Record<string, number> = { piano: 0, pianist: 0, violin: 0, cello: 0, bass: 0, harp: 0,
   reviewer: 1, flute: 1, clarinet: 1, trumpet: 2, horn: 2, tuba: 2, timpani: 2 };
 

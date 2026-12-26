@@ -29,8 +29,8 @@ export function useWindowSelection({ model, team, open, waiting, undone, refresh
   const applied = useRef<number | null>(null); // the link from outside already acted on
   const sel = chosen && chosen.team === team ? chosen.sel : null;
 
-  const live = useRef({ model, team, sel, reviewing });
-  live.current = { model, team, sel, reviewing };
+  const live = useRef({ model, team, sel, reviewing, waiting });
+  live.current = { model, team, sel, reviewing, waiting };
 
   const select = (s: Selection) => {
     if (!team) return;
@@ -46,8 +46,12 @@ export function useWindowSelection({ model, team, open, waiting, undone, refresh
   /** A change of team `of` was merged: the next change in merge order opens, not the agent that just stopped. A merge can
    *  answer after the person left its review or card, and then what they opened since stays. */
   const showMerged = (m: MergeResult, of: string) => {
-    const { model, team, sel, reviewing } = live.current;
+    const { model, team, sel, reviewing, waiting } = live.current;
     if (reviewing ? reviewing.team !== of || reviewing.role !== m.role : team !== of || sel?.kind !== "agent" || sel.role !== m.role) return;
+    if (!team) { // no team runs: the next in the To review list
+      const after = waiting[waiting.findIndex((w) => w.team === of && w.role === m.role) + 1];
+      return after ? review(after.team, after.role) : setReviewing(null);
+    }
     const flat = (model?.order ?? []).flatMap((s) => s.roles);
     const next = flat.includes(m.role) ? flat.filter((r) => r !== m.role)[flat.indexOf(m.role)] : undefined;
     if (next && team === of) setChosen({ team, sel: { kind: "agent", role: next } });

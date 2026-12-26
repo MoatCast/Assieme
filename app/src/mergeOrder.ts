@@ -2,6 +2,8 @@
 // first, in the order they finished; then each set that shares files, the one to take first on top. A suggestion from
 // file overlap only: changes to different files can still clash in meaning, and the merge check says so.
 
+import type { ReviewWaiting } from "./bridge";
+
 export type Change = { role: string; at: number; files: string[] };
 /** One stop of the order: a change alone, or changes sharing `files`, `roles[0]` to take first and `why`. */
 export type Step = { roles: string[]; files: string[]; why: string | null };
@@ -37,3 +39,10 @@ export function shares(change: Change, all: Change[]): string | null {
   if (!files.length) return null;
   return files.length === 1 ? `\`${files[0]}\`` : `\`${files[0]}\` and ${files.length - 1} more`;
 }
+
+/** Work of several teams, one team after another, each in its merge order. */
+export const waitingInOrder = (waiting: ReviewWaiting[]): ReviewWaiting[] => [...new Set(waiting.map((w) => w.team))].flatMap((team) => {
+  const mine = waiting.filter((w) => w.team === team);
+  const roles = mergeOrder(mine.map((w) => ({ role: w.role, at: w.at ?? 0, files: w.files ?? [] }))).flatMap((s) => s.roles);
+  return roles.map((r) => mine.find((w) => w.role === r)!);
+});

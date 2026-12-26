@@ -2,6 +2,8 @@
 // musician, then the views pinned under a rule. A big team nests its agents in groups ("big team with groups").
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { guessSeat, useBand } from "./band";
+import type { ReviewWaiting } from "./bridge";
+import { plural } from "./format";
 import Musician from "./Musician";
 import { isGroup, type Group, type ListModel, type Row } from "./listModel";
 import { Flag } from "./marks";
@@ -23,12 +25,12 @@ export const VIEWS: { view: View; label: string; key: string }[] = [
 ];
 
 /** The agent's musician, its saved instrument or the guess from its name, at 1× (40 × 52; needs you rises above). */
-function Face({ team, row }: { team?: string | null; row: Row }) {
+export function Face({ team, role, pose, done }: { team?: string | null; role: string; pose: string; done?: boolean }) {
   const band = useBand(team);
-  const seat = band[row.role] ?? guessSeat(row.role);
+  const seat = band[role] ?? guessSeat(role);
   return (
-    <span className={row.dot === "done" ? "row-face done" : "row-face"} aria-hidden="true">
-      <Musician instrument={seat.musician} state={row.pose} role={row.role} />
+    <span className={done ? "row-face done" : "row-face"} aria-hidden="true">
+      <Musician instrument={seat.musician} state={pose} role={role} />
     </span>
   );
 }
@@ -48,7 +50,7 @@ function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | nu
     <div className={marked ? "list-item marked" : "list-item"} style={{ "--name": row.role.length } as CSSProperties}>
       <button type="button" className={cls.filter(Boolean).join(" ")} aria-label={marked ? `${row.spoken}, marked for follow-up` : row.spoken} aria-current={selected ? "true" : undefined}
         data-entry={`agent:${row.role}`} onClick={() => onSelect({ kind: "agent", role: row.role })}>
-        <Face team={team} row={row} />
+        <Face team={team} role={row.role} pose={row.pose} done={row.dot === "done"} />
         <span className="row-lines">
           <span className="row-name" title={row.role}>{row.role}</span>
           {/* a findings line is drawn by the button over this empty line: a button can't sit inside another */}
@@ -110,6 +112,25 @@ function Section({ team, label, cls, items, selected, marks, onSelect, at, actio
       {items.map((x) => isGroup(x)
         ? <GroupRows key={`g:${x.name}`} team={team} group={x} marks={marks} selected={selected} onSelect={onSelect} />
         : <AgentRow key={x.role} team={team} row={x} marks={marks} selected={isAgent(selected, x.role)} onSelect={onSelect} />)}
+    </div>
+  );
+}
+
+/** With no team running: the work waiting in stopped teams' copies, in the order to review it. */
+export function WaitingWork({ rows, open, onReview }: { rows: ReviewWaiting[]; open: { team: string; role: string } | null; onReview: (team: string, role: string) => void }) {
+  if (!rows.length) return null;
+  return (
+    <div className="list-section">
+      <div className="list-label-row"><div className="list-label">To review · {rows.length}</div>
+        {rows.length > 1 && <button type="button" className="list-label-action" onClick={() => onReview(rows[0].team, rows[0].role)}>Review in order ›</button>}</div>
+      {rows.map((w) => {
+        const changes = plural(w.ahead, "change");
+        return (
+          <AgentRow key={`${w.team}/${w.role}`} team={w.team} selected={open?.team === w.team && open.role === w.role} onSelect={() => onReview(w.team, w.role)}
+            row={{ role: w.role, dot: "done", pose: "done", tone: "ink", line: `\`${w.team}\`, ${changes.replace(" ", "\u00a0")}\u00a0›`,
+              right: "", spinner: false, review: w.ahead, spoken: `${w.role}, ${w.team}, ${changes} to review`, waited: 0 }} />
+        );
+      })}
     </div>
   );
 }

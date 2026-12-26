@@ -1,4 +1,0 @@
-/* The empty stage over "Start a team": the 445 × 100 art scaled to the panel's width in whole pixels. */
-.stage { position: relative; width: 100%; overflow: clip; flex-shrink: 0; }
-.stage-art { position: absolute; top: 0; width: 445px; height: 100px; transform-origin: 0 0; }
-.stage-art img { position: absolute; left: 0; top: 0; image-rendering: pixelated; user-select: none; }
