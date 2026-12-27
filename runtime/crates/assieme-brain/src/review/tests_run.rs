@@ -1,6 +1,9 @@
 //! Running an agent's tests: which command, where, with what limits, and what the result says.
 use super::*;
 
+/// Each makes its folder a Python project of its own.
+const PYTEST_FILES: [&str; 4] = ["pytest.ini", "tox.ini", "pyproject.toml", "setup.py"];
+
 /// The project's test command, read from what is in its folder; None when there isn't one we can run.
 pub fn test_command(path: &Path) -> Option<Vec<String>> {
     let has = |name: &str| path.join(name).is_file();
@@ -10,7 +13,7 @@ pub fn test_command(path: &Path) -> Option<Vec<String>> {
         cmd(&["just", "test"])
     } else if has("uv.lock") {
         cmd(&["uv", "run", "pytest", "-q"])
-    } else if has("pytest.ini") || has("tox.ini") || has("pyproject.toml") || has("setup.py") {
+    } else if PYTEST_FILES.iter().any(|f| has(f)) {
         cmd(&["python3", "-m", "pytest", "-q"])
     } else if has("package.json") {
         let package = std::fs::read_to_string(path.join("package.json"))
@@ -66,8 +69,9 @@ pub(super) fn just_recipe(path: &Path, names: &[&'static str]) -> Option<&'stati
 
 /// The test commands that cover the changed files, each with its folder relative to `path`, and the folders whose
 /// package has tests Assieme can't run. A file's command is the nearest one in its folder or above it; a Cargo package
-/// inside a workspace whose root has its own recipe runs that recipe. A `package.json` with no runnable test script
-/// stops the climb: its tests are that package's, not a parent's. A file with no command above it is left out.
+/// inside a workspace whose root has its own recipe runs that recipe, and a bare folder of Python tests runs with the
+/// pytest project above it. A `package.json` with no runnable test script stops the climb: its tests are that
+/// package's, not a parent's. A file with no command above it is left out.
 pub(crate) fn nearest_test(path: &Path, changed: &[String]) -> (Vec<(PathBuf, Vec<String>)>, Vec<PathBuf>) {
     let (mut runs, mut blocked) = (BTreeMap::new(), BTreeSet::new());
     for file in changed {
@@ -78,8 +82,11 @@ pub(crate) fn nearest_test(path: &Path, changed: &[String]) -> (Vec<(PathBuf, Ve
         }
         loop {
             if let Some(cmd) = test_command(&path.join(&dir)) {
-                let (dir, cmd) =
-                    if cmd[0] == "cargo" { workspace_recipe(path, &dir).unwrap_or((dir, cmd)) } else { (dir, cmd) };
+                let (dir, cmd) = if cmd[0] == "cargo" {
+                    workspace_recipe(path, &dir).unwrap_or((dir, cmd))
+                } else {
+                    pytest_project(path, dir, cmd)
+                };
                 runs.insert(dir, cmd);
                 break;
             }
@@ -102,6 +109,17 @@ pub(super) fn workspace_recipe(path: &Path, dir: &Path) -> Option<(PathBuf, Vec<
         toml.lines().any(|l| l.trim() == "[workspace]")
     })?;
     test_command(&path.join(root)).filter(|cmd| cmd[0] != "cargo").map(|cmd| (root.to_path_buf(), cmd))
+}
+
+/// The folder and command that run the tests of `dir`: when it only holds test files, those of the nearest folder above
+/// with a command, if that is pytest too.
+fn pytest_project(path: &Path, mut dir: PathBuf, mut cmd: Vec<String>) -> (PathBuf, Vec<String>) {
+    while cmd[0] == "python3" && !PYTEST_FILES.iter().any(|f| path.join(&dir).join(f).is_file()) {
+        let above = dir.ancestors().skip(1).find_map(|a| Some((a.to_path_buf(), test_command(&path.join(a))?)));
+        let Some(above) = above.filter(|(_, cmd)| cmd.iter().any(|w| w == "pytest")) else { break };
+        (dir, cmd) = above;
+    }
+    (dir, cmd)
 }
 
 /// A folder as the Checks list names it.

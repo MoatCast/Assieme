@@ -206,6 +206,31 @@ fn the_test_command_nearest_the_changed_files_runs() {
 }
 
 #[test]
+fn a_folder_of_tests_runs_with_the_pytest_project_above_it() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path();
+    let write = |f: &str| {
+        std::fs::create_dir_all(p.join(f).parent().unwrap()).unwrap();
+        std::fs::write(p.join(f), "").unwrap();
+    };
+    let near = |files: &[&str]| {
+        let (runs, _) = nearest_test(p, &files.iter().map(|f| f.to_string()).collect::<Vec<_>>());
+        runs.into_iter().map(|(dir, cmd)| format!("{}: {}", dir.display(), cmd.join(" "))).collect::<Vec<_>>()
+    };
+    let changed = ["shelf.py", "tests/test_shelf.py", "tests/unit/test_one.py"];
+    changed.iter().for_each(|f| write(f));
+    assert_eq!(near(&changed), [": python3 -m pytest -q"], "one project, though no file says so");
+    write("uv.lock");
+    assert_eq!(near(&changed), [": uv run pytest -q"]);
+    write("tools/tests/test_tool.py");
+    write("tools/pytest.ini");
+    assert_eq!(near(&["tools/tests/test_tool.py"]), ["tools: python3 -m pytest -q"], "the nearest project's");
+    write("web/go.mod");
+    write("web/tests/test_page.py");
+    assert_eq!(near(&["web/tests/test_page.py"]), ["web/tests: python3 -m pytest -q"], "no other tool runs them");
+}
+
+#[test]
 fn the_projects_own_test_recipe_runs_with_build_limits() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
