@@ -101,25 +101,10 @@ pub(super) fn note_heavy(agent: &mut Agent, command: &str, ts: Timestamp, call_i
     }
 }
 
-pub(super) fn note_failure(agent: &mut Agent, text: &str, ts: Timestamp, label: &str, command: &str) {
-    if let Some(sig) = detect::failure_sig(text) {
-        let check = detect::check_of(command, agent.cwd.as_deref());
-        agent.failures.push(Failure { check, at: ts, sig, turn_start: agent.turn_start, label: label.into() });
-    }
-}
-
 /// Codex's answer for a command that has not ended; the last form is what its own scripts print.
 static STILL_RUNS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"Process running with session ID|Script running with cell ID|(?i)session_id\W{1,3}\d").unwrap()
 });
-
-/// A command that passed ends the failures of the same check: going on from there is no loop.
-fn note_pass(agent: &mut Agent, command: &str) {
-    if !agent.failures.is_empty() && !command.is_empty() {
-        let check = detect::check_of(command, agent.cwd.as_deref());
-        agent.failures.retain(|f| f.check != check);
-    }
-}
 
 /// Whose message it is. Notes Assieme held and delivers as one batch carry no marker: they are their first sender's.
 fn giver(text: &str) -> String {
@@ -577,7 +562,6 @@ pub(super) fn read_claude(
             for b in blocks.iter().filter(|b| is(b, "tool_result")) {
                 let id = id_of(b.get("tool_use_id"));
                 let tool = agent.pop(&id);
-                agent.heavy_end.insert(id, ts);
                 let result = or_obj(o.get("toolUseResult")).ok().flatten();
                 if let (Some(task), Some(Call { command: cmd, .. })) = (get_str(result, "backgroundTaskId"), &tool) {
                     let out = get_str(result, "backgroundOutputPath").unwrap_or("");
@@ -595,18 +579,12 @@ pub(super) fn read_claude(
                 let Some(Call { name, label, command: cmd }) = tool else { continue };
                 note_fill(agent, ts, &name, &cmd, size_of(b.get("content")));
                 if !get_true(Some(b), "is_error") {
-                    if get_str(result, "backgroundTaskId").is_none() {
-                        note_pass(agent, &cmd); // one sent to the background still runs
-                    }
                     continue;
                 }
                 if crate::rules::REFUSED.is_match(&out) {
                     let rules = rules_for(agent.cwd.as_deref().unwrap_or(""));
                     let (why, advice) = crate::rules::explain(&out, &name, &cmd, &rules, None);
                     agent.refused.push(Refusal { at: ts, label, why, advice });
-                } else if name == "Bash" && !get_true(Some(o), "toolDenialBeforeRun") {
-                    // a command the person said no to never ran, so it is no failure to go in circles on
-                    note_failure(agent, &out, ts, &label, &cmd);
                 }
             }
         }
@@ -703,7 +681,6 @@ pub(super) fn read_codex(
             Some("function_call_output" | "custom_tool_call_output") => {
                 let id = id_of(get(p, "call_id"));
                 let tool = agent.pop(&id);
-                agent.heavy_end.insert(id, ts);
                 let out = output_text(get(p, "output"))?;
                 let Some(Call { name, label, command: mut cmd }) = tool else { continue };
                 if ["wait", "write_stdin"].contains(&name.as_str()) || crate::shell::only_looks(&cmd) {
@@ -719,12 +696,6 @@ pub(super) fn read_codex(
                         why: "Codex sandbox or approval".into(),
                         advice: String::new(),
                     });
-                } else if detect::codex_failed(&out) {
-                    let inner = crate::shell::commands_of(Some(&cmd));
-                    let label = inner.first().map_or(label, |c| command_label("Bash", c, show_text));
-                    note_failure(agent, &out, ts, &label, &cmd);
-                } else if crate::reviewer::facts::CODEX_EXIT_0.is_match(&out) {
-                    note_pass(agent, &cmd);
                 }
             }
             Some("token_count") if get(p, "info").is_some_and(Value::is_object) => {

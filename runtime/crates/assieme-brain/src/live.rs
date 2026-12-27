@@ -395,7 +395,7 @@ pub fn suggest(
     }
     let warnings = crate::detect::live_findings(agents, now);
     for w in &warnings {
-        // F6, F7: told once per agent, after any refusal loop
+        // F6: told once per agent, after any refusal loop
         let agent = w["agent"].as_str().unwrap_or("");
         let what = w["what"].as_str().unwrap_or("").to_string();
         if let Some(message) = w["message"].as_str().filter(|m| !m.is_empty()) {

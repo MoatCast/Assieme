@@ -28,7 +28,6 @@ pub const REPEAT_MIN_SECONDS: f64 = 180.0;
 pub const LOOP_TURNS: usize = 3;
 pub const LOOP_TOTAL: usize = 3;
 pub const LOOP_WINDOW: f64 = 2.0 * 3600.0;
-pub const LOOP_LIVE: f64 = 30.0 * 60.0;
 pub const REVIEW_ROUNDS: usize = 5;
 pub const FIX_CYCLES: i64 = 5;
 
@@ -163,14 +162,6 @@ pub fn heavy_runs(command: &str, extra: &[String]) -> Vec<(String, bool, String)
 pub(crate) fn just_tests(words: &[String]) -> Option<&str> {
     let recipe = words.get(1).filter(|_| base_name(&words[0]) == "just")?;
     (recipe == "test" || recipe == "check" || recipe.starts_with("test-")).then_some(recipe)
-}
-
-/// What a command checks: the program of its test run or build, so a narrower run counts as the same check; else the
-/// command itself, hashed.
-pub(crate) fn check_of(command: &str, cwd: Option<&str>) -> String {
-    let extra = project_heavy(cwd);
-    let run = commands_of(Some(command)).iter().find_map(|c| heavy_runs(c, &extra).into_iter().next());
-    run.map_or_else(|| crate::ladder::nudge::command_key(command), |r| r.2)
 }
 
 /// Where a project lists its own heavy commands.
@@ -379,9 +370,8 @@ pub(crate) fn loops<T: Clone + Eq + Hash>(
     out
 }
 
-fn loop_finding(agent: &str, (label, times): &(String, Vec<Timestamp>), mut extra: Value) -> Value {
+fn loop_finding(agent: &str, (label, times): &(String, Vec<Timestamp>)) -> Value {
     let history: Vec<String> = times[times.len().saturating_sub(3)..].iter().map(|t| at(*t)).collect();
-    extra["count"] = json!(times.len());
     finding(
         "loop",
         Some(agent),
@@ -392,7 +382,7 @@ fn loop_finding(agent: &str, (label, times): &(String, Vec<Timestamp>), mut extr
         ),
         "Each try costs time and tokens".into(),
         "Have it try a different approach",
-        extra,
+        json!({"count": times.len()}),
     )
 }
 
@@ -569,7 +559,7 @@ fn loop_findings(
     for (name, ss) in per {
         let rows: Vec<_> = ss.iter().flat_map(|s| s.failures.iter().cloned()).collect();
         fail_total += rows.len();
-        findings.extend(loops(&rows).iter().map(|x| loop_finding(name, x, json!({}))));
+        findings.extend(loops(&rows).iter().map(|x| loop_finding(name, x)));
     }
     type Round<'a> = (&'a str, &'a str, Option<&'a str>); // (sender, agent, branch)
     let mut round_times: Vec<(Round, Vec<Timestamp>)> = vec![];
@@ -739,45 +729,6 @@ pub fn live_findings(agents: &[Agent], now: Timestamp) -> Vec<Value> {
     let active: Vec<&Agent> = agents.iter().filter(|a| a.state != crate::status::EXITED).collect();
     let memory_full = crate::settings::threshold("memory_full"); // read once, not per agent
     for a in &active {
-        let failures: Vec<_> =
-            a.failures.iter().map(|f| (f.at, f.sig.clone(), f.turn_start, f.label.clone())).collect();
-        // one that has stopped is not retrying: a message would only wake it
-        let retrying = matches!(a.state.as_str(), crate::status::WORKING | crate::status::STUCK);
-        for x in loops(&failures).iter().filter(|x| retrying && secs(now, *x.1.last().unwrap()) <= LOOP_LIVE) {
-            let message = format!(
-                "assieme: `{}` has failed {} times with similar output, and has not passed in between. If you have \
-                 already changed your approach, carry on. If not, say what you have tried, then try a different one.",
-                x.0,
-                x.1.len()
-            );
-            out.push(loop_finding(
-                &a.name,
-                x,
-                json!({"label": "Ask it to try another way", "message": message, "since": x.1[0].to_string()}),
-            ));
-        }
-        let mut full: Vec<(&str, Vec<f64>)> = vec![];
-        for h in a.heavy.iter().filter(|h| h.full && h.at >= now - jiff::SignedDuration::from_hours(1)) {
-            slot(&mut full, h.label.as_str()).push(secs(a.heavy_end.get(&h.call_id).copied().unwrap_or(now), h.at));
-        }
-        for (label, times) in
-            full.iter().filter(|(_, t)| t.len() >= FULL_REPEATS && t.iter().sum::<f64>() >= REPEAT_MIN_SECONDS)
-        {
-            let n = times.len();
-            let hour = now - jiff::SignedDuration::from_hours(1);
-            let first = a.heavy.iter().filter(|h| h.full && h.at >= hour && h.label == *label).map(|h| h.at).min();
-            let first = first.unwrap_or(now);
-            out.push(finding(
-                "repeats",
-                Some(&a.name),
-                format!("{}: full suite ({label}) x{n} this hour", a.name),
-                "A full run costs the most time and machine, and a narrow run usually answers the question".into(),
-                "Have it run only the tests for what it changed",
-                json!({"label": "Ask it to run fewer tests", "count": n, "since": first.to_string(), "message": format!("assieme: you have run the \
-                       full suite {n} times this hour. From now on run a narrow run for the files you changed, and the \
-                       full suite once before you finish.")}),
-            ));
-        }
         // a memory size only when the log proves it: Codex states it, and a Claude Code agent past 200K has 1M
         let known = if a.source == "codex" {
             a.context_limit.filter(|l| *l != 0)
