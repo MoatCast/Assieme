@@ -50,7 +50,7 @@ Describe the task and start with a builder and a reviewer, or let Assieme sugges
 your own words before it starts.
 </td>
 <td width="50%" valign="top">
-<a href="assets/readme/needs-you.gif"><img src="assets/readme/needs-you.gif" alt="builder-2 asks whether a discount code should work in capitals and small letters alike. A click on Yes, both work answers it. The agent then updates the code, runs the tests and finishes."></a>
+<a href="assets/readme/needs-you.gif"><img src="assets/readme/needs-you.gif" alt="builder-2 asks whether a discount code should work in capitals and small letters alike. A click on Yes, both work answers it. The agent then updates the code and finishes, with 1 change to review and 42 tests that pass together with main."></a>
 <br><strong>2. Answer when an agent asks</strong><br>
 An agent with a question goes to the top of the list. Answer with one click, or write a reply.
 </td>
@@ -63,7 +63,7 @@ Each problem has its file, its priority and whether another agent confirmed it. 
 finding. Turn a problem into a task for an agent.
 </td>
 <td width="50%" valign="top">
-<a href="assets/readme/merge.gif"><img src="assets/readme/merge.gif" alt="A review of builder-2's change: 42 of 42 tests passed, there are no conflicts, and its tests passed after its last edit. After a click on Merge, Assieme asks to commit the person's own edits first, shows each step, and then offers Undo, which reverses both."></a>
+<a href="assets/readme/merge.gif"><img src="assets/readme/merge.gif" alt="A review of builder-2's change: 42 tests pass together with main, and it lists the three changed files. After a click on Merge into main, Assieme asks to commit the person's own edits first, shows each step, and then offers Undo, which reverses both."></a>
 <br><strong>4. Check the work and merge it</strong><br>
 Assieme runs your tests on the change together with your branch, and shows whether the agent's own run passed after
 its last edit. Your uncommitted edits do not block a merge: Assieme commits them once you agree. One Undo reverses both,
