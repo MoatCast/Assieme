@@ -574,11 +574,7 @@ fn a_returning_agent_is_told_once_that_the_rules_changed() {
     let k = with_reviewer();
     let l = live(&k, &[("lead", "idle"), ("builder", "idle")]);
     brain_of(&k, &l.rt).stop_agent("shop", "builder").unwrap();
-    // a record written by 0.8.0 names no version
-    let file = quiet::state_dir().join("conversations.json");
-    let mut record = quiet::read_json(&file, Value::Null);
-    record["teams"]["shop"]["roles"]["builder"].as_object_mut().unwrap().remove("practices");
-    quiet::write_json(&file, &record).unwrap();
+    from_0_8_0(&["builder"]);
     let back_again = || {
         brain_of(&k, &l.rt).stop_agent("shop", "builder").unwrap();
         bring_back(&k, &l, "builder", false);
@@ -595,6 +591,58 @@ fn a_returning_agent_is_told_once_that_the_rules_changed() {
     quiet::forget_delivered(&held).unwrap();
     back_again();
     assert!(held_for("t-new-3").is_empty());
+}
+
+/// Their records as 0.8.0 wrote them: they name no version of the rules.
+fn from_0_8_0(roles: &[&str]) {
+    let file = quiet::state_dir().join("conversations.json");
+    let mut record = quiet::read_json(&file, Value::Null);
+    for role in roles {
+        record["teams"]["shop"]["roles"][role].as_object_mut().unwrap().remove("practices").unwrap();
+    }
+    quiet::write_json(&file, &record).unwrap();
+}
+
+/// How many messages are held for each of these agents, in the terminal it has now.
+fn held_each<const N: usize>(roles: [&str; N]) -> [usize; N] {
+    roles.map(|r| held_for(entry(r)["address"].as_str().unwrap()).len())
+}
+
+/// The lead and the builder have 0.8.0's rules, codexer the present ones; only the lead is stopped and brought back.
+fn held_after_the_lead_alone_returns(fresh: bool) -> [usize; 3] {
+    let k = with_reviewer();
+    let l = live(&k, &[("lead", "idle"), ("builder", "idle"), ("codexer", "idle")]);
+    brain_of(&k, &l.rt).stop_agent("shop", "lead").unwrap();
+    from_0_8_0(&["lead", "builder"]);
+    bring_back(&k, &l, "lead", fresh);
+    assert_eq!(entry("builder")["practices"], 5);
+    held_each(["lead", "builder", "codexer"])
+}
+
+/// 27 Dec: an app update leaves the team running, so one agent that returns must not be alone with the new rules.
+#[test]
+fn running_teammates_get_the_new_rules_when_one_agent_returns() {
+    assert_eq!(held_after_the_lead_alone_returns(false), [1, 1, 0]);
+}
+
+#[test]
+fn running_teammates_get_the_new_rules_when_one_agent_starts_fresh() {
+    assert_eq!(held_after_the_lead_alone_returns(true), [0, 1, 0]);
+}
+
+#[test]
+fn a_whole_team_that_returns_is_told_once_each() {
+    let k = with_reviewer();
+    let agents = ["lead", "builder", "codexer"];
+    let l = live(&k, &agents.map(|r| (r, "idle")));
+    for r in agents {
+        brain_of(&k, &l.rt).stop_agent("shop", r).unwrap();
+    }
+    from_0_8_0(&agents);
+    let s = starter(&k, &l.rt);
+    s.return_to("shop", None, false).unwrap();
+    crate::agent_start::wait_done(&s);
+    assert_eq!(held_each(agents), [1, 1, 1]);
 }
 
 #[test]

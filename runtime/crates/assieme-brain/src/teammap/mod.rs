@@ -157,12 +157,6 @@ impl Drop for Brought {
     }
 }
 
-/// Whether a terminal's agent went on with an earlier conversation, as its command says.
-fn resumed(row: &Value) -> bool {
-    let argv = row["argv"].as_array().into_iter().flatten();
-    argv.filter_map(Value::as_str).any(|a| ["--resume", "--continue", "resume"].contains(&a))
-}
-
 impl Olds {
     fn row(&self, action: &str, title: &str, why: &str) {
         live::record(live::Record {
@@ -1158,7 +1152,7 @@ impl Brain {
             }
             let rows: Vec<Value> = names.iter().filter_map(|n| self.live_row(&olds.team, n)).collect();
             let mut briefed = rows.iter().filter(|r| r["labels"][team::BRIEFED] == "1");
-            if briefed.clone().any(|r| !resumed(r)) {
+            if briefed.clone().any(|r| !comeback::resumed(r)) {
                 break Some("The new agent started without the conversation, so the old one keeps running.");
             }
             if briefed.by_ref().count() == names.len() {

@@ -562,9 +562,22 @@ pub(crate) fn started(
         Some(_) => (still_to_tell(folder, role_name, address, &was, &saved), ""),
         None => (to_tell(folder, role_name, &was, &saved), ""),
     };
-    match tell(rt, address, cwd, brief.as_deref(), why) {
-        Ok(()) => comeback::has_present_rules(&tm.name, role_name),
-        Err(e) => eprintln!("brain: {role_name} wasn't told its new instructions ({})", e.message),
+    let hold =
+        |name: &str, address: &str, cwd: &str, brief: Option<&str>, why: &str| match tell(rt, address, cwd, brief, why)
+        {
+            Ok(()) => comeback::has_present_rules(&tm.name, name),
+            Err(e) => eprintln!("brain: {name} wasn't told its new instructions ({})", e.message),
+        };
+    hold(role_name, address, cwd, brief.as_deref(), why);
+    // a teammate that runs on with other rules would not fit this one, which now has the present ones
+    let rows = rt.list(&BTreeMap::from([(team::TEAM.to_string(), tm.name.clone())]), false).unwrap_or_default();
+    for (name, brief) in instructions(folder) {
+        let Some(row) = live_row(&rows, &name).filter(|_| name != role_name) else { continue };
+        let at = text(row, "address");
+        let other = |(_, e): (String, comeback::Entry)| e.address == at && e.practices != *preset::PRACTICES_VERSION;
+        if comeback::known(&tm.name, &name).is_some_and(other) {
+            hold(&name, at, text(row, "cwd"), Some(&brief), BY_RULES);
+        }
     }
     let x = Changed { role: role_name.into(), address: address.into(), created_ms, was, ..Changed::default() };
     let waits = x.was != saved;

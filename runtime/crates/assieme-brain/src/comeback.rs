@@ -225,7 +225,7 @@ impl Seen<'_> {
         if !self.is(e) {
             // shortcut: a conversation continued in a terminal with no entry before counts as old, and is told the
             // rules once more; the version would have to be on the terminal to know better
-            let practices = if continues(&self.row["argv"]) { e.practices } else { *preset::PRACTICES_VERSION };
+            let practices = if resumed(self.row) { e.practices } else { *preset::PRACTICES_VERSION };
             *e = Entry { address: self.address.into(), created_ms: self.created_ms, practices, ..Entry::default() };
             e.session = self.label();
         }
@@ -248,9 +248,10 @@ impl Seen<'_> {
     }
 }
 
-/// Whether the terminal was started to go on with an earlier conversation.
-fn continues(argv: &Value) -> bool {
-    argv.as_array().is_some_and(|a| a.iter().any(|x| matches!(x.as_str(), Some("--resume" | "--continue" | "resume"))))
+/// Whether a terminal's agent went on with an earlier conversation, as its command says.
+pub(crate) fn resumed(row: &Value) -> bool {
+    let argv = row["argv"].as_array().into_iter().flatten();
+    argv.filter_map(Value::as_str).any(|a| ["--resume", "--continue", "resume"].contains(&a))
 }
 
 /// The newest conversation prompted in this terminal that is the agent's own, unless it is the one recorded.
