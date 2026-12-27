@@ -15,9 +15,10 @@ This page explains how the comparison works. [Review and merge](./review-and-mer
 | What the agent did | Facts about its tests and edits | The agent's own log, and git | Yes |
 | What the agent said | A warning for each claim in its last message that its steps or changes do not support | An AI model lists the claims. Assieme checks them | No |
 
-The review shows both in one list, **What `builder` did**: warnings first, then what Assieme cannot tell, then the
-checks that passed. Both parts work for Claude Code and Codex. For an agent in a container, Assieme reads no log and
-shows neither part. If it cannot find the log of another agent, it shows only what git knows and gives the reason.
+The review shows both among its other checks. Each warning, and each fact that Assieme cannot tell, has its own line. The
+checks that passed share one line: click it to see them all. Both parts work for Claude Code and Codex. For an agent in
+a container, Assieme reads no log and shows neither part. If it cannot find the log of another agent, it shows only what
+git knows and gives the reason.
 
 ## What the agent did
 
@@ -26,14 +27,14 @@ No AI model takes part here. Assieme reads the steps of the agent's last piece o
 | Fact | A warning means |
 |---|---|
 | Tests after the last edit | The tests failed, or Assieme saw no test command that it recognises after the last edit. It knows common commands such as `npm test`, `cargo test` and `pytest`, but not a script of your own |
-| Files changed outside its edits | A file changed, but not through the agent's edit steps. A script or a formatter can do this. When there is no such file, the review does not show this line |
+| Files changed outside its edits | A file changed, but not through the agent's edit steps. A script or a formatter can do this. The warning is on the file's own row. If a command that the agent ran may have changed the file, the row says that Assieme cannot tell |
 | Skipped and deleted tests | The change adds a common skip marker, such as `it.skip` or `@pytest.mark.skip`, to a test file, or deletes a test file. Assieme looks only in files and folders named as tests |
 
 Click a line with **›** to see what it is based on: a command and its output, a file in the changes, or the agent's
 message.
 
-When the evidence is not clear, Assieme says **Cannot tell**. For example, the agent may have cut the test output with
-`| tail`, or left the tests running in the background. Click **Run the tests now** if it is offered.
+When the evidence is not clear, Assieme says **Cannot tell**. For example, the agent may have cut the output of a passing
+test run with `| tail`, or left the tests running in the background. Click **Run the tests now** if it is offered.
 
 ## What the agent said
 
@@ -74,9 +75,6 @@ named as tests, so for a test elsewhere the warning can end with **but the chang
 A claim that the steps or changes support is not listed. This needs clear evidence. For example, if the agent says that
 all tests pass but ran only one test file, you see **but no step shows it**.
 
-The checks in the review also count these claims, such as **2 claims have no evidence**. Click **Show ›** to open the
-first one.
-
 ## Choose who reads the message
 
 The first time you review finished work, Assieme asks **Check what agents say against what they did?** Choose a model
@@ -86,7 +84,8 @@ and click **Check claims**:
   1234, 11434, 8080 or 1337. It has no cost, and the message stays on your Mac.
 - **Your Claude plan**, if Claude Code is installed. The text of the agent's last message goes to Anthropic, including
   any code the agent quotes in it. The changed files do not. Assieme usually makes one call for each version of a change
-  you review. It makes another if the agent has worked or replied since, or if the last call failed. The limit is 50
+  you review. It makes another if the agent has worked or replied since, or if the last call failed. A [connected
+  session](./control-from-claude-code-or-codex.md) that reads the evidence can also start the call. The limit is 50
   calls a day, and it makes none while your plan is at its limit.
 - **A model on another computer of yours**, in a server that asks for a key, such as LM Studio or llama.cpp. Pair the
   computer first, in **Settings › Privacy › Pair a computer…**, with its IP address and key. The computer must be on
@@ -105,15 +104,16 @@ offers the models and the Claude plan it finds on it.
 
 - **It does not judge the code.** A change can match every claim and still be wrong. Read it, or ask a reviewer agent.
 - **Its results do not stop a merge.** You decide. An [agent that merges for
-  you](./review-and-merge.md#when-an-agent-merges-for-you) does not wait for them. There is one wait for you: if the
-  agent says that a test already fails on your main branch, Assieme runs the tests there, and you can merge when the run
-  ends. This check needs no model.
+  you](./review-and-merge.md#when-an-agent-merges-for-you) does not wait for them. There is one wait for you: while
+  Assieme checks whether failing tests [also fail on your main
+  branch](./review-and-merge.md#when-the-tests-also-fail-on-main), you cannot merge. This check needs no model.
 - **It does not find every claim.** It checks at most eight in each message, and reads only the first 40 sentences or
   4,000 characters. It leaves out a sentence with a word such as "not", "no" or "without", even "All tests pass without
   errors". "No uncommitted changes" is an exception and is checked.
 
-If a line is wrong, click it to open it, then click **This warning is wrong**, or **This check is wrong** for a check
-that passed. The line moves to the end of the list and no longer counts as a warning. Click **Undo** to take this back.
+If a warning is wrong, click its line, or the file it is about, then click **This warning is wrong**. For a check that
+passed, open the line for the passed checks and click **This check is wrong** beside it. A warning that you marked moves
+to the passed checks and no longer needs your attention. Click **Undo** there to take this back.
 Assieme records it on the machine where the team runs, normally your Mac, without the text of the message.
 
 ## Next step

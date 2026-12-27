@@ -73,12 +73,12 @@ export const steps = [
 export const watching = [
   { title: 'No progress', text: 'After 10 minutes, Assieme asks the agent to try another way.' },
   { title: 'Still stuck', text: 'After 10 more minutes, Assieme asks you what to do.' },
-  { title: 'Full memory', text: 'The agent summarises its conversation before the next task.' },
+  { title: 'Full memory', text: 'If you turn this on, the agent summarises its conversation to make room.' },
   { title: 'Needless messages', text: 'Assieme holds routine messages that bring no new work.' },
   { title: 'You decide', text: 'Set each kind of fix to run, ask you first or stay off.' },
 ];
 export const merging = [
-  { title: 'Your tests', text: 'Assieme runs them on the agent’s last commit.' },
+  { title: 'Your tests', text: 'Assieme runs them on the agent’s work together with your branch.' },
   { title: 'Findings', text: 'One agent reports a problem, and another can confirm it.' },
   { title: 'Your own edits', text: 'Assieme lists uncommitted edits and asks before it merges.' },
   { title: 'Undo', text: 'One click reverses the merge, for up to 24 hours.' },

@@ -76,7 +76,10 @@ The list on the left groups the agents by what they need from you:
 | **Paused** | The team has reached its [daily limit](./limits-and-schedules.md), or you chose to keep the agent paused. It continues after midnight |
 | **Done** or **To review** | The agent has finished. **To review** means it has changes for you to read |
 
-Click an agent to see its live terminal. You can close the window: the agents keep running, and Assieme stays in the
+Click an agent to see its live terminal. If a Claude Code or Codex agent started subagents, the list shows how many are
+running. Click **Show history** above the terminal to see the task of each one and how long it has run.
+
+You can close the window: the agents keep running, and Assieme stays in the
 menu bar.
 
 An agent that shows "Waits to run the full tests" is waiting for its turn, because [full tests and builds run one at a
@@ -131,13 +134,15 @@ Every fix is listed in **Activity**, with its result.
 When the builder finishes, it sends its change to the reviewer. Wait until the reviewer has finished too, so that you
 see its comments. Then select the builder and click **Review changes**.
 
-Assieme now runs your project's tests on the change. If another full test run or a build is going on, it shows "Waiting
-to run the tests…" first. If it cannot find the test command, it asks you for it once.
+Assieme now runs your project's tests on the change together with the newest version of your branch. If another full test
+run or a build is going on, it shows "Waiting to run the tests…" first. If it cannot find the test command, it asks you
+for it once.
 
 Check three places before you merge:
 
-1. **The checks:** whether the tests pass, and whether the change conflicts with your branch.
-2. **What builder did:** whether the agent ran the tests after its last edit, and whether it skipped or deleted any.
+1. **The checks:** whether the tests pass, whether the change conflicts with your branch, and whether the builder skipped
+   or deleted tests. What needs your attention comes first. Click a line with **›** to see its details.
+2. **The files:** a note on a file's row, such as **Existing test changed**.
 3. **The diff:** the changed lines, with the reviewer's comments beside them.
 
 Assieme can show what the builder did, and the reviewer's comments, only for Claude Code and Codex agents that do not

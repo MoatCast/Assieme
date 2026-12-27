@@ -114,6 +114,7 @@ message, then click **Try again**.
 | It is in **Needs you** | Select it, then answer it or [help it](./answer-agents.md) |
 | It shows a permission request again and again | Click **Always allow for this agent**, if it is offered. If not, [add a rule](./permissions-and-privacy.md#allow-or-block-one-command) for the agent. It applies from its next task |
 | It shows **Waiting for builder** | This is normal: it waits for that agent's work |
+| "Stopped, `steward` is settling it" | Wait. The [steward](./answer-agents.md#let-a-steward-answer-routine-questions) answers the agent, or asks you |
 | It shows "Waits to run the full tests" or "Waits to run a build" | This is normal: [full tests and builds take turns](./limits-and-schedules.md#full-tests-and-builds-take-turns). It starts by itself after 9 minutes at most. To start it at once, select the agent and click **Start it now** |
 | "Stopped: Codex plan limit reached, back at 14:00" (with your coding agent and time) | Your plan is used up. The agent continues when the plan resets |
 | It is paused at a daily limit | [Allow more tokens](./limits-and-schedules.md#when-a-team-reaches-its-limit), or wait until midnight |
@@ -132,8 +133,9 @@ agents do not work on the same task.
 
 ## Tests do not run
 
-Assieme runs the tests in a temporary copy of the agent's last commit. It links the installed packages (`node_modules`,
-`.venv` or `venv`) from the agent's copy. Other files that git ignores, such as `.env`, are missing.
+Assieme runs the tests in a temporary copy of the agent's last commit, combined with the newest version of your branch.
+It links the installed packages (`node_modules`, `.venv` or `venv`) from the agent's copy. Other files that git ignores,
+such as `.env`, are missing.
 
 If you see "Waiting to run the tests…", another full test run or a build is going on this Mac. The tests start by
 themselves.
@@ -143,6 +145,7 @@ themselves.
 | Assieme does not know your test command | Type it when Assieme asks in Review |
 | `package.json` has no test script, or its packages are not installed | Ask the agent to add the script, or install the packages in the agent's copy, then open Review again |
 | The tests need a file that git ignores, such as `.env` | Ask the agent to make the tests work without it, or merge after you test the change yourself |
+| "No test ran", or every test was skipped | Check the test command and its settings. This does not count as a pass, but Assieme does not ask you to confirm before it merges |
 | The agent works in a container | Assieme does not run its tests on your Mac. Ask the agent to run them |
 
 When the tests did not run, Assieme asks you to confirm before it merges.
@@ -157,6 +160,7 @@ When the tests did not run, Assieme asks you to confirm before it merges.
   unstage it, then merge again.
 - **The merge changes a file that git ignores in your project folder.** Move that file, then merge again.
 - **Your project folder is in the middle of another merge.** Finish that merge first.
+- **Your branch has changed since the tests ran.** Open the review again to test the change together with it, then merge.
 - **The undo is refused.** Undo keeps your newer edits, unless they change the same lines as the merge. Then click
   **Show the lines**, change those lines back, and undo again. If a file is in the way, move it, then undo again.
 - **Undo has ended**, because 24 hours have passed, the merge was pushed, the branch has newer commits, or the agent has

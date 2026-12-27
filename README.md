@@ -65,8 +65,9 @@ finding. Turn a problem into a task for an agent.
 <td width="50%" valign="top">
 <a href="assets/readme/merge.gif"><img src="assets/readme/merge.gif" alt="A review of builder-2's change: 42 of 42 tests passed, there are no conflicts, and its tests passed after its last edit. After a click on Merge, Assieme asks to commit the person's own edits first, shows each step, and then offers Undo, which reverses both."></a>
 <br><strong>4. Check the work and merge it</strong><br>
-Assieme runs your tests and shows whether the agent's own run passed after its last edit. Your uncommitted edits do
-not block a merge: Assieme commits them once you agree. One Undo reverses both, for up to 24 hours.
+Assieme runs your tests on the change together with your branch, and shows whether the agent's own run passed after
+its last edit. Your uncommitted edits do not block a merge: Assieme commits them once you agree. One Undo reverses both,
+for up to 24 hours.
 </td>
 </tr>
 </table>

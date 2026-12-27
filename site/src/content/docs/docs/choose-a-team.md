@@ -19,13 +19,14 @@ the page starts with that team instead. To choose another, click **Choose a diff
 
 - **One agent.** A builder does the whole task.
 - **Builder and reviewer.** The builder writes the change. The reviewer reads it and reports problems, but cannot edit.
-- **Full team.** A planner splits the work and hands it to three builders. A reviewer reads their changes, and a tester
-  writes tests and runs the full suite. That is six agents.
+- **Full team.** A planner splits the work and hands it to three builders. They send finished work straight to the
+  reviewer, and the planner hears about it when the reviewer approves it. A tester writes tests and runs the full suite.
+  That is six agents.
 
 In the project of your most recent team, the page also offers **Same as last time**.
 
-**Help me choose** asks your own Claude Code or Codex to read the task and suggest a team. This uses a small part of
-your plan.
+**Help me choose** asks your own Claude Code or Codex to read the task and suggest a team, or one agent if that is
+enough. This uses a small part of your plan.
 
 ## When to add an agent
 
