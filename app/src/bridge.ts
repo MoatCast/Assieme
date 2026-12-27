@@ -518,8 +518,8 @@ export type TeamMap = {
   /** The list's views: the board's open tasks and the time of the last Activity row. */
   open_tasks?: number;
   /** The board's tasks without the team's own first card, which `open_tasks` does count: done, in Review, and all. Absent when
-   *  there are no others. */
-  tasks?: { done: number; review: number; total: number };
+   *  there are no others. `todo`: the titles still in To do; an older brain sends none. */
+  tasks?: { done: number; review: number; total: number; todo?: string[] };
   /** The team's own task, its first card, is one of `open_tasks`. */
   own_task_open?: boolean;
   /** Minutes since the running team's first agent started; null once it stopped. */
@@ -766,6 +766,12 @@ export type ReviewCheck = { id: string; state: "ok" | "bad" | "warn" | "running"
   command?: string; passed?: number; failed?: number; ask?: boolean;
   /** Missing when the test program printed no count. */
   skipped?: number;
+  /** The run ended well, but no test passed or failed in it: its state stays "ok", so it can merge, and it is no pass. */
+  none_ran?: boolean;
+  /** A run was stopped, or one failed and others did not run: "bad". */
+  unfinished?: boolean;
+  /** Beside `unfinished`: no folder's run failed (format.ts `didNotFinish`). Missing when one did, or from an older service. */
+  none_failed?: boolean;
   /** The first failing test. */
   named?: string;
   /** The branch it merges into, when that has commits the agent's copy lacks: the tests ran on the two together. */
@@ -783,6 +789,8 @@ export type ReviewData = {
   files: { path: string; add: number; del: number; binary: boolean; missing: boolean; test_changed?: boolean }[];
   diff: string;
   too_big: boolean;
+  /** Git could not make the diff, so `diff` is empty and `files` may be: not a branch without changes. */
+  unread?: boolean;
   checks: ReviewCheck[];
   notes: ReviewNote[];
   agent: { live: boolean; working: boolean; address: string | null };
@@ -811,12 +819,16 @@ export type ReviewData = {
 };
 /** "Assieme is running test_retry_jitter on main": `tests` names them; `failing` counts the ones that fail on the branch.
  *  `covers`: proven that every test that failed on the branch is one of `tests` and fails on main too, so the card may
- *  merge. `others`: how many failed on the branch besides them, null when not known. */
+ *  merge. `others`: how many failed on the branch besides them, null when not known. `both`: how many of those that
+ *  failed on the branch the agent named and are known to fail on main too. `same`: a mismatch whose one failed test is
+ *  the one the agent named. */
 export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_tell"; tests: string[]; failing: number;
-  covers?: boolean; others?: number | null };
-/** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any. */
+  covers?: boolean; others?: number | null; both?: number | null; same?: boolean };
+/** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any,
+ *  with `tested` as in `Headline` and `none_ran`, `unfinished` and `none_failed` as in `ReviewCheck`. */
 export type ReviewWaiting = { machine?: string; team: string; project: string; role: string; branch: string; ahead: number; tip?: string; at?: number;
-  files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null; on?: string } | null };
+  files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null; on?: string;
+    tested?: "together" | "earlier" | "conflict" | null; none_ran?: boolean | null; unfinished?: boolean | null; none_failed?: boolean | null } | null };
 /** `undo_until` (B1): ISO, "You can undo it until tomorrow, 14:32." `committed`: the person's own edits the merge
  *  committed first; Undo reverses both. */
 export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean;
@@ -931,7 +943,12 @@ export type Headline = { tip: string; committed: string; uncommitted: boolean; l
     with?: string;
     /** Missing when the test program printed no count. */
     skipped?: number;
+    /** As in `ReviewCheck`. */
+    none_ran?: boolean;
+    none_failed?: boolean;
     tested?: "together" | "earlier" | "conflict" } | null;
+  /** `tests` is null because Assieme could not run them, as without a test command: no result will come by itself. */
+  not_run?: boolean;
   claim_check?: ClaimCheck | null;
   /** The starting branch, or a full commit id when that branch is gone. */
   base?: string;

@@ -358,10 +358,10 @@ test("Done lists changes to review in finish order, each with its tests and file
   const w = (role: string, at: number, files: string[], tests: ReturnType<typeof waitingFor>["tests"] = null) =>
     ({ ...waitingFor(role, 2), at, files, tests });
   const m = model(MAP({ panes: ["builder-4", "codex-1", "builder-2", "tester"].map((r) => pane(r, { state: "idle" })) }), [
-    w("builder-4", 400, ["launch.rs", "a.rs"], { state: "ok", passed: 9, failed: 0 }),
+    w("builder-4", 400, ["launch.rs", "a.rs"], { state: "ok", passed: 9, failed: 0, tested: "together" }),
     w("codex-1", 300, ["x", "y", "z", "w"], { state: "bad", passed: 210, failed: 2 }),
-    w("builder-2", 200, ["launch.rs"], { state: "ok", passed: 9, failed: 0 }),
-    w("tester", 100, ["t1", "t2", "t3"], { state: "ok", passed: 9, failed: 0 }),
+    w("builder-2", 200, ["launch.rs"], { state: "ok", passed: 9, failed: 0, tested: "together" }),
+    w("tester", 100, ["t1", "t2", "t3"], { state: "ok", passed: 9, failed: 0, tested: "together" }),
   ], [], {});
   expect((m.done as Row[]).map((r) => [r.role, r.line, r.share])).toEqual([
     ["tester", "2 changes to review ›", undefined],
@@ -381,6 +381,20 @@ test("a change whose tests failed says how many, of all where that is known", ()
   expect(line(2, null)).toBe("2 tests failed · 4 files");
   expect(line(1, null)).toBe("1 test failed · 4 files");
   expect(line(null, null)).toBe("Tests failed · 4 files");
+});
+
+test("a result that is no pass of the change as it merges now counts its changes, as one without tests", () => {
+  const line = (tests: ReturnType<typeof waitingFor>["tests"], files = ["a"]) => (model(MAP({ panes: [pane("t", { state: "idle" }), pane("u", { state: "idle" })] }),
+    [{ ...waitingFor("t", 3), at: 2, files: ["a"], tests }, { ...waitingFor("u", 1), at: 1, files }], [], {}).done as Row[]).find((r) => r.role === "t")!.line;
+  const ok = { state: "ok" as const, passed: 9, failed: 0 };
+  expect(line({ ...ok, tested: "together" })).toBe("Tests passed");
+  for (const tests of [ok, { ...ok, tested: "earlier" as const }, { ...ok, tested: "conflict" as const }, { ...ok, tested: "together" as const, none_ran: true },
+    { state: "bad" as const, passed: null, failed: null, unfinished: true, none_failed: true }]) {
+    expect(line(tests)).toBe("3 changes");
+    expect(line(tests, ["b"])).toBe("3 changes to review ›");
+  }
+  expect(line({ state: "bad", passed: 9, failed: 1, unfinished: true })).toBe("1 of 10 tests failed");
+  expect(line({ state: "bad", passed: null, failed: null, unfinished: true })).toBe("Tests failed");
 });
 
 test("a change not tested yet counts its changes", () => {

@@ -129,6 +129,7 @@ test.each<[string, Partial<ReviewerNote>]>([
   ["Cannot tell whether tests passed after its last edit", { facts: [fact("tests", "cannot_tell", "project_command")] }],
   ["Cannot tell whether tests passed after its last edit", { facts: [fact("tests", "cannot_tell", "unclean_run")] }],
   ["Cannot tell whether tests passed after its last edit", { facts: [fact("tests", "cannot_tell", "no_summary")] }],
+  ["Cannot tell whether tests passed after its last edit", { facts: [fact("tests", "cannot_tell", "no_run")] }],
   ["Cannot tell whether tests passed after its last edit: the run went to a file it never read", { facts: [fact("tests", "cannot_tell", "unread_file")] }],
   ["Cannot tell whether tests passed after its last edit: the run was still going in the background", { facts: [fact("tests", "cannot_tell", "background")] }],
   ["Cannot tell whether tests passed after its last edit: the output was cut by | tail", { facts: [fact("tests", "cannot_tell", "piped", { files: ["tail"] })] }],
@@ -141,7 +142,7 @@ test.each<[string, Partial<ReviewerNote>]>([
   ["test_retry.py was deleted", { facts: [fact("skip_markers", "mismatch", "deleted", { files: ["test_retry.py"] })] }],
   ["a.py, b.py were deleted", { facts: [fact("skip_markers", "mismatch", "deleted", { files: ["a.py", "b.py"] })] }],
   ["Cannot tell whether tests were skipped or deleted: a file’s name could not be read", { facts: [fact("skip_markers", "cannot_tell", "unreadable_path")] }],
-  ["Cannot tell whether tests were skipped or deleted: the changes are too large to read", { facts: [fact("skip_markers", "cannot_tell", "too_big")] }],
+  ["Cannot tell whether tests were skipped or deleted: the changes are too large or could not be read", { facts: [fact("skip_markers", "cannot_tell", "too_big")] }],
   ["Its copy has no changes left out of the commit", { facts: [fact("working_tree", "matches", "clean")] }],
   ["Its copy has changes left out of the commit", { facts: [fact("working_tree", "mismatch", "uncommitted")] }],
   ["Shares launch.rs with codex-1’s change", { facts: [fact("shared_files", "mismatch", "shared", { files: ["launch.rs"], with: "codex-1" })] }],
@@ -152,11 +153,31 @@ test.each<[string, Partial<ReviewerNote>]>([
   expect(texts(over)).toEqual([text]);
 });
 
-test("tests in the same step as the last edit are not also reported as a claim no step shows", () => {
-  const same = texts({ facts: [fact("tests", "cannot_tell", "same_step")], claims: [claim("cannot_tell")] });
-  expect(same).toEqual(["Cannot tell whether tests passed after its last edit: both were in the same step"]);
-  expect(texts({ facts: [fact("tests", "cannot_tell", "no_summary")], claims: [claim("cannot_tell")] }))
-    .toContain("Said “All tests pass”, but no step shows it");
+test.each([
+  ["piped", { files: ["tail"] }], ["background", {}], ["same_step", {}], ["unread_file", { files: ["out.log"] }],
+  ["no_summary", {}], ["unclean_run", {}],
+])("a tests claim is not also listed when a test ran and the tests line can’t tell: %s", (state, over) => {
+  const list = texts({ facts: [fact("tests", "cannot_tell", state, over)], claims: [claim("cannot_tell")] });
+  expect(list).toHaveLength(1);
+  expect(list[0]).toMatch(/^Cannot tell whether tests passed/);
+});
+
+test.each<[string, Partial<ReviewerNote>]>([
+  ["no test ran", { facts: [fact("tests", "mismatch", "none_ran")] }],
+  ["a run failed", { facts: [fact("tests", "mismatch", "failed")] }],
+  ["only a project’s own command ran", { facts: [fact("tests", "cannot_tell", "project_command")] }],
+  ["there is no tests line", { facts: [] }],
+  ["the test command ran no test", { facts: [fact("tests", "cannot_tell", "no_run")] }],
+  ["the tests line’s state is not known", { facts: [fact("tests", "cannot_tell", "a_later_state")] }],
+])("a tests claim no step shows is still listed when %s", (_, over) => {
+  expect(texts({ ...over, claims: [claim("cannot_tell")] })).toContain("Said “All tests pass”, but no step shows it");
+});
+
+test("a claim a step contradicts, or about another check, is listed beside a tests line that can’t tell", () => {
+  const facts = [fact("tests", "cannot_tell", "piped", { files: ["tail"] })];
+  expect(texts({ facts, claims: [claim("mismatch")] })).toContain("Said “All tests pass”, but the changes show otherwise");
+  expect(texts({ facts, claims: [claim("cannot_tell", { claim: { kind: "builds", sentence: 2 }, sentence_text: "It builds" })] }))
+    .toContain("Said “It builds”, but no step shows it");
 });
 
 test("one list, each line with its mark, and › when it opens; what passed is one line", async () => {
@@ -164,7 +185,7 @@ test("one list, each line with its mark, and › when it opens; what passed is o
   expect(said()).toEqual([
     "Note: tests/conftest.py changed, but no step by tester edited it›", // not among the files listed here
     "Note: Said “Updated the gateway timeout”, but no step shows it›",
-    "Cannot tell: Cannot tell whether tests were skipped or deleted: the changes are too large to read",
+    "Cannot tell: Cannot tell whether tests were skipped or deleted: the changes are too large or could not be read",
     "Passed: Other checks passed›",
   ]);
   expect(b.reviewerNote).toHaveBeenCalledWith("shop", "tester", "abc", true);

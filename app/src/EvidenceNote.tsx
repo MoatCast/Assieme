@@ -39,7 +39,7 @@ const MISSING = (m: NonNullable<ReviewerNote["missing"]>) => `Its steps and clai
   copy_gone: "its copy moved or was removed",
 }[m.why]}.`;
 
-const TOO_BIG = "the changes are too large to read";
+const TOO_BIG = "the changes are too large or could not be read";
 const UNREADABLE = "a file’s name could not be read";
 
 /** Repo paths in the code face, then "and N more". */
@@ -49,6 +49,9 @@ function files(f: Fact): ReactNode {
 }
 
 const CANNOT = "Cannot tell whether tests passed after its last edit";
+
+/** The tests states where a test command ran and its result could not be told. */
+const UNREAD = ["same_step", "piped", "background", "unread_file", "no_summary", "unclean_run"];
 
 /** ", 708 of 708" after a run whose summary was read: passed of total, or failed of total. */
 const counted = (f: Fact, n: number | undefined) => (n !== undefined && f.total ? `, ${n} of ${f.total}` : "");
@@ -62,6 +65,7 @@ function factText(f: Fact, role: string): ReactNode {
     none_ran: "No tests ran after its last edit",
     project_command: CANNOT,
     unclean_run: CANNOT,
+    no_run: CANNOT,
     no_summary: CANNOT,
     unread_file: `${CANNOT}: the run went to a file it never read`,
     piped: <>{CANNOT}: the output was cut by <code>| {f.text.files[0]}</code></>,
@@ -112,8 +116,8 @@ export function evidenceRows(note: ReviewerNote, role: string): Evidence[] {
     key: f.kind + (f.with ?? ""), line: f.kind, mark: f.mark, row: f.cites[0]?.row ?? null, text: factText(f, role), wrong: !!f.wrong,
     open: factOpen(f),
   }));
-  // tests in the same step as the last edit: "no step shows it" would say the same, and wrongly
-  const sameStep = note.facts.some((f) => f.kind === "tests" && f.state === "same_step");
+  // a test command ran and the tests line says its result can't be told; any other state keeps the claim
+  const unread = note.facts.some((f) => f.kind === "tests" && f.mark === "cannot_tell" && UNREAD.includes(f.state));
   const claims = (note.claims ?? []).map((c, i): Evidence => {
     const step = c.mark === "mismatch" && c.row !== null ? c.step : undefined;
     return {
@@ -121,7 +125,7 @@ export function evidenceRows(note: ReviewerNote, role: string): Evidence[] {
       text: <>Said “{c.sentence_text}”, but {step ? `step ${step} shows otherwise` : c.mark === "mismatch" ? "the changes show otherwise" : "no step shows it"}</>,
       open: step ? { step, at: c.at } : note.message ? { message: note.message.row, at: note.message.at } : undefined,
     };
-  }).filter((c) => c.mark !== "matches" && !(sameStep && c.line === "tests_pass" && c.mark === "cannot_tell"));
+  }).filter((c) => c.mark !== "matches" && !(unread && c.line === "tests_pass" && c.mark === "cannot_tell"));
   const order = (e: Evidence) => (e.wrong ? 3 : warns(e) ? 0 : e.mark === "cannot_tell" ? 1 : 2);
   return [...facts, ...claims].sort((a, b) => order(a) - order(b));
 }

@@ -251,6 +251,110 @@ fn a_result_says_how_many_tests_were_skipped() {
     assert_eq!((&partly["state"], &partly["skipped"]), (&json!("bad"), &Value::Null), "web's tests did not run");
 }
 
+/// Exit code 0 is no pass when no test ran. The state stays "ok", so a project without tests can still merge.
+#[test]
+fn a_run_without_a_test_does_not_say_that_tests_pass() {
+    let run = |cmd: &str, out: &str| test_result(&[cmd.to_string(), "test".into()], 0, out);
+    let empty = "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    let ignored = "test result: ok. 0 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out\n";
+    for (cmd, out, text) in [
+        ("cargo", empty, "No test ran"),
+        ("cargo", ignored, "All 5 tests were skipped"),
+        ("just", ignored, "All 5 tests were skipped"),
+        ("cargo", "test result: ok. 0 passed; 0 failed; 1 ignored\n", "The only test was skipped"),
+        ("cargo", "     Summary [ 0.004s] 0 tests run: 0 passed, 3 skipped\n", "All 3 tests were skipped"),
+        ("uv", "==== 5 skipped in 0.12s ====\n", "All 5 tests were skipped"),
+        ("npm", " Test Files  1 skipped (1)\n      Tests  5 skipped (5)\n", "All 5 tests were skipped"),
+        ("npm", "Test Suites: 1 skipped, 0 of 1 total\nTests:       5 skipped, 5 total\n", "All 5 tests were skipped"),
+        // skipped while they ran, as Vitest 5.1.0 prints it: only the file passed
+        ("npm", " Test Files  1 passed (1)\n      Tests  2 skipped (2)\n", "All 2 tests were skipped"),
+        ("npm", "Test Suites: 1 passed, 1 total\nTests:       2 todo, 2 total\n", "No test ran"),
+        ("npm", " Test Files  1 skipped (1)\n      Tests  no tests\n", "No test ran"),
+        ("npm", "No test files found, exiting with code 0\n", "No test ran"),
+        ("npm", "No tests found, exiting with code 0\n", "No test ran"),
+        ("npx", "Running 2 tests using 1 worker\n\n  2 skipped\n", "All 2 tests were skipped"),
+        ("node", "\u{2139} tests 0\n\u{2139} pass 0\n\u{2139} fail 0\n\u{2139} skipped 0\n", "No test ran"),
+        ("node", "# tests 2\n# pass 0\n# fail 0\n# skipped 2\n", "All 2 tests were skipped"),
+        ("bun", " 0 pass\n 3 skip\n 0 fail\nRan 3 tests across 1 file. [5.00ms]\n", "All 3 tests were skipped"),
+        ("go", "?   \texample.com/a\t[no test files]\n", "No test ran"),
+        ("go", "?   \texample.com/a\t[no test files]\nok  \texample.com/b\t0.5s [no tests to run]\n", "No test ran"),
+        ("go", "ok  \texample.com/b\t(cached) [no tests to run]\n", "No test ran"),
+        ("python3", "sssss\nRan 5 tests in 0.000s\n\nOK (skipped=5)\n", "All 5 tests were skipped"),
+        ("make", "s\nRan 1 test in 0.000s\n\nOK (skipped=1)\n", "The only test was skipped"),
+        ("python3", "Ran 0 tests in 0.000s\n\nOK\n", "No test ran"),
+        ("make", "Ran 2 tests in 0.1s\n\nOK (skipped=2)\n==== 3 skipped in 0.1s ====\n", "All 5 tests were skipped"),
+    ] {
+        let r = run(cmd, out);
+        assert_eq!((&r["state"], &r["text"], &r["none_ran"]), (&json!("ok"), &json!(text), &json!(true)), "{out}");
+    }
+    for (cmd, out, text) in [
+        ("go", "ok  \texample.com/a\t0.5s\n?   \texample.com/b\t[no test files]\n", "Tests pass"),
+        ("go", "ok  \texample.com/a\t0.5s\nok  \texample.com/b\t0.1s [no tests to run]\n", "Tests pass"),
+        ("make", "all good\n", "Tests pass"),
+        ("make", "40 checks ok, 0 failed\n", "Tests pass"),
+        ("cargo", &format!("test result: ok. 3 passed; 0 failed\n{empty}"), "Tests pass, 3 of 3"),
+        // the last count of a task runner is the doc tests' own
+        ("just", &format!("test result: ok. 3 passed; 0 failed\n{empty}"), "Tests pass"),
+        ("npm", "  4 passing (9ms)\nTests:       2 skipped, 2 total\n", "Tests pass"),
+        ("uv", "==== 2 skipped, 1 xfailed in 0.1s ====\n", "Tests pass"),
+        ("python3", "Ran 5 tests in 0.000s\n\nOK (skipped=4)\n", "Tests pass"),
+        ("python3", "Ran 3 tests in 0.1s\n\nOK\n", "Tests pass"),
+        ("make", "Ran 2 tests in 0.1s\n\nOK (skipped=2)\nRan 3 tests in 0.1s\n\nOK\n", "Tests pass"),
+    ] {
+        let r = run(cmd, out);
+        assert_eq!((&r["text"], &r["none_ran"]), (&json!(text), &Value::Null), "{out}");
+    }
+    // Python 3.12 and later end with 5 when unittest finds no test
+    let found_none = test_result(&["python3".to_string()], 5, "Ran 0 tests in 0.000s\n\nNO TESTS RAN\n");
+    assert_eq!((&found_none["text"], &found_none["none_ran"]), (&json!("No test ran"), &json!(true)));
+    let beside = "Ran 3 tests in 0.1s\n\nOK\nRan 0 tests in 0.000s\n\nNO TESTS RAN\n";
+    assert_eq!(test_result(&["make".to_string()], 5, beside)["state"], "bad", "never a pass with an exit code of 5");
+}
+
+/// A test file that did not load has no test to count, and is a failure all the same.
+#[test]
+fn a_test_file_that_did_not_load_is_a_failure() {
+    let load = "Error: spawn: command not found\n";
+    for (rc, out, counts) in [
+        (1, " Test Files  1 failed (1)\n      Tests  no tests\n", None),
+        (1, " Test Files  1 failed (1)\n", None),
+        (1, "Test Suites: 1 failed, 1 total\nTests:       0 total\n", None),
+        (1, " Test Files  1 failed | 1 passed (2)\n      Tests  5 passed (5)\n", Some((5, 0))),
+        // `| tee test.log` ends with 0 also then
+        (0, " Test Files  1 failed | 1 passed (2)\n      Tests  2 passed (2)\n", Some((2, 0))),
+        (0, " Test Files  1 failed (1)\n      Tests  no tests\n", None),
+    ] {
+        let got = test_result(&["npm".to_string(), "test".into()], rc, &format!("{load}{out}"));
+        assert_eq!(
+            (&got["state"], &got["text"], &got["none_ran"]),
+            (&json!("bad"), &json!("Tests fail"), &Value::Null)
+        );
+        assert_eq!(got["passed"].as_i64().zip(got["failed"].as_i64()), counts, "files are not tests: {out}");
+    }
+    // `vitest run; missing-tool` ends with 127, but its tests ran
+    let out = " Test Files  1 failed (1)\n      Tests  no tests\nsh: missing-tool: command not found\n";
+    assert_eq!(test_result(&["npm".to_string(), "test".into()], 127, out)["text"], "Tests fail");
+}
+
+/// Beside a folder whose tests passed, one without a test is not named as passing.
+#[test]
+fn folders_without_a_test_are_not_said_to_pass() {
+    let at = |dir: &str, out: &str| (PathBuf::from(dir), test_result(&["uv".to_string()], 0, out));
+    let all = combine(vec![at("a", "2 skipped in 0.1s\n"), at("b", "3 skipped in 0.1s\n")], &[]);
+    assert_eq!((&all["state"], &all["none_ran"]), (&json!("ok"), &json!(true)));
+    assert_eq!((&all["text"], &all["skipped"]), (&json!("All 5 tests were skipped in a, b"), &json!(5)));
+    let one = combine(vec![at("a", "2 skipped in 0.1s\n")], &[]);
+    assert_eq!((&one["text"], &one["none_ran"]), (&json!("a: All 2 tests were skipped"), &json!(true)));
+    let mixed = combine(vec![at("a", "3 passed in 0.1s\n"), at("b", "2 skipped in 0.1s\n")], &[]);
+    assert_eq!((&mixed["text"], &mixed["none_ran"]), (&json!("Tests pass in a"), &Value::Null));
+    assert_eq!(mixed["detail"], "No test ran in b.");
+    let blocked = |r: Vec<(PathBuf, Value)>| combine(r, &["web".into()])["detail"].as_str().unwrap().to_string();
+    let said = blocked(vec![at("a", "3 passed in 0.1s\n"), at("b", "2 skipped in 0.1s\n")]);
+    assert!(said.starts_with("Tests pass in a. No test ran in b. web has a package.json"), "{said}");
+    let said = blocked(vec![at("b", "2 skipped in 0.1s\n")]);
+    assert!(said.starts_with("No test ran in b. web has a package.json"), "{said}");
+}
+
 /// A failure in one folder does not hide that another folder's tests did not end or did not run.
 #[test]
 fn a_failure_beside_tests_that_did_not_run_is_unfinished() {
@@ -259,15 +363,98 @@ fn a_failure_beside_tests_that_did_not_run_is_unfinished() {
     let beside = |web: Value| combine(vec![failed(), (PathBuf::from("web"), web)], &[]);
     let mut stopped = check("bad", "Tests took over 15 minutes, so they were stopped", "");
     stopped["unfinished"] = json!(true);
+    stopped["none_failed"] = json!(true);
+    let broken = || test_result(&cmd, 1, "SyntaxError: invalid syntax\n");
     let got = [
-        beside(stopped),
+        beside(stopped.clone()),
         beside(check("none", "Couldn't run the tests", "")),
         combine(vec![failed()], &[PathBuf::from("web")]),
         beside(test_result(&cmd, 0, "3 passed in 0.1s\n")),
+        combine(vec![(PathBuf::from("web"), stopped.clone()), failed()], &[]),
+        combine(vec![(PathBuf::from("web"), broken()), failed()], &[]),
     ];
     assert!(got.iter().all(|v| v["text"] == "api: 1 of 10 tests fail"), "{got:?}");
     let unfinished = got.map(|v| v["unfinished"] == true);
-    assert_eq!(unfinished, [true, true, true, false], "stopped, not started, blocked, passed");
+    let cases = "stopped, not started, blocked, passed, stopped first, failed without a count first";
+    assert_eq!(unfinished, [true, true, true, false, true, false], "{cases}");
+
+    // a run that failed without a count is a failure too, also after one that was stopped
+    let web = |v: Value| (PathBuf::from("web"), v);
+    let api = || (PathBuf::from("api"), broken());
+    for got in [
+        combine(vec![api(), web(stopped.clone())], &[]),
+        combine(vec![web(stopped.clone()), api()], &[]),
+        combine(vec![api()], &["web".into()]),
+    ] {
+        assert_eq!((&got["text"], &got["unfinished"]), (&json!("api: Tests fail"), &json!(true)), "{got}");
+        assert_eq!(got["none_failed"], Value::Null, "{got}");
+    }
+    for got in [combine(vec![web(stopped.clone())], &["api".into()]), combine(vec![web(stopped.clone())], &[])] {
+        assert_eq!((&got["unfinished"], &got["none_failed"]), (&json!(true), &json!(true)), "{got}");
+    }
+
+    // `| tee log` ends with 0 also after a failure: that pass is never said in place of a worse result
+    let piped = || (PathBuf::from("api"), test_result(&cmd, 0, "1 failed, 9 passed in 0.1s\n"));
+    for (v, state, text) in [
+        (broken(), "bad", "web: Tests fail"),
+        (stopped, "bad", "web: Tests took over 15 minutes, so they were stopped"),
+        (check("none", "Couldn't run the tests", ""), "none", "Couldn't run the tests in web"),
+    ] {
+        for got in [combine(vec![piped(), web(v.clone())], &[]), combine(vec![web(v.clone()), piped()], &[])] {
+            assert_eq!((&got["state"], &got["text"]), (&json!(state), &json!(text)), "{got}");
+        }
+    }
+    assert_eq!(combine(vec![piped()], &["web".into()])["state"], "none");
+}
+
+/// Of two folders' results and a folder that could not run, the worst decides the state, in either order.
+#[test]
+fn a_combined_result_is_as_bad_as_its_worst() {
+    let run = |rc, out: &str| test_result(&["pytest".to_string()], rc, out);
+    let mut stopped = check("bad", "Tests took over 15 minutes, so they were stopped", "");
+    stopped["unfinished"] = json!(true);
+    stopped["none_failed"] = json!(true);
+    let results = [
+        ("passed", 0, run(0, "3 passed in 0.1s\n")),
+        ("passed with a failed count", 0, run(0, "1 failed, 9 passed in 0.1s\n")),
+        ("no test ran", 0, run(0, "2 skipped in 0.1s\n")),
+        ("could not start", 1, run(127, "pytest: command not found\n")),
+        ("failed", 2, run(1, "1 failed, 9 passed in 0.1s\n")),
+        ("failed without a count", 2, run(1, "SyntaxError: invalid syntax\n")),
+        ("stopped", 2, stopped),
+    ];
+    let states = ["ok", "none", "bad"];
+    for (a, a_rank, api) in &results {
+        assert_eq!(api["state"], states[*a_rank], "{a}");
+        for (b, b_rank, web) in &results {
+            for blocked in [vec![], vec![PathBuf::from("lib")]] {
+                let worst = *a_rank.max(b_rank).max(&blocked.len());
+                let got = combine(vec![("api".into(), api.clone()), ("web".into(), web.clone())], &blocked);
+                assert_eq!(got["state"], states[worst], "{a}, {b}, blocked {blocked:?}: {got}");
+            }
+        }
+    }
+}
+
+/// A pass whose output counted a failed test keeps its counts beside the other folders.
+#[test]
+fn a_pass_with_a_failed_count_keeps_its_counts() {
+    let at = |dir: &str, out: &str| (PathBuf::from(dir), test_result(&["pytest".to_string()], 0, out));
+    let api = || at("api", "1 failed, 9 passed in 0.1s\n");
+    for (out, said) in [("3 passed in 0.1s\n", "Tests pass in web. "), ("2 skipped in 0.1s\n", "")] {
+        let web = || at("web", out);
+        for results in [vec![api(), web()], vec![web(), api()]] {
+            let got = combine(results.clone(), &[]);
+            assert_eq!(
+                (&got["state"], &got["text"], &got["failed"]),
+                (&json!("ok"), &json!("api: Tests pass, 9 of 10"), &json!(1))
+            );
+            let got = combine(results, &["lib".into()]);
+            let detail = got["detail"].as_str().unwrap();
+            assert_eq!(got["state"], "none");
+            assert!(detail.starts_with(&format!("{said}api: Tests pass, 9 of 10. ")), "{detail}");
+        }
+    }
 }
 
 #[test]
@@ -463,6 +650,89 @@ fn waiting_reuses_its_answer_until_a_ref_moves() {
     assert_eq!((&tested["state"], &tested["on"]), (&json!("ok"), &json!(w.tip())), "the commit the run was on");
     sh(&w.project, &["merge", "-q", "--ff-only", &format!("assieme/{}/dev", w.team)]);
     assert_eq!(w.review.waiting(), Vec::<Value>::new());
+}
+
+/// The team's card and the agent list say what a result is still worth, without more git calls while nothing moves.
+#[test]
+fn a_waiting_row_says_when_its_result_no_longer_holds() {
+    let w = world("t1", false);
+    let calls = || GIT_CALLS.with(|c| c.replace(0));
+    let two = w.project.join(".assieme/worktrees/two");
+    sh(&w.project, &["worktree", "add", "-q", "-b", "assieme/t1/two", two.to_str().unwrap()]);
+    commit(&w.dev, "a.txt", "a\n");
+    commit(&two, "b.txt", "b\n");
+    w.tested("dev", "ok");
+    w.tested("two", "ok");
+    let row = |role: &str| w.review.waiting().iter().find(|r| r["role"] == role).unwrap()["tests"].clone();
+    assert_eq!((&row("dev")["tested"], &row("two")["tested"]), (&json!("together"), &json!("together")));
+    calls();
+    w.review.waiting();
+    assert_eq!(calls(), 1, "a row that did not change adds no git call");
+    // the same commit tested again, on something else
+    let key = (w.project.display().to_string(), sh(&two, &["rev-parse", "HEAD"]));
+    lock(&w.review.state).tests.insert(key, json!({"state": "ok", "on": w.tip(), "none_ran": true}));
+    assert_eq!((&row("two")["tested"], &row("two")["none_ran"]), (&json!("earlier"), &json!(true)));
+    w.tested("two", "ok");
+    sh(&w.project, &["merge", "-q", "--ff-only", "assieme/t1/dev"]);
+    assert_eq!(row("two")["tested"], "earlier", "the first merge made the second result old");
+    let mut stopped = check("bad", "Tests took over 15 minutes, so they were stopped", "");
+    stopped["unfinished"] = json!(true);
+    let key = (w.project.display().to_string(), sh(&two, &["rev-parse", "HEAD"]));
+    lock(&w.review.state).tests.insert(key, stopped);
+    assert_eq!(row("two")["unfinished"], true);
+}
+
+/// The board says of a pass what the team's card says, by the same judgement, and asks git no more for it.
+#[test]
+fn a_board_card_says_when_its_result_no_longer_holds() {
+    let w = world("t1", false);
+    let calls = || GIT_CALLS.with(|c| c.replace(0));
+    let two = w.project.join(".assieme/worktrees/two");
+    sh(&w.project, &["worktree", "add", "-q", "-b", "assieme/t1/two", two.to_str().unwrap()]);
+    commit(&w.dev, "a.txt", "a\n");
+    commit(&two, "b.txt", "b\n");
+    let card = || w.review.card("t1", "two").unwrap()["tests"].clone();
+    calls();
+    card();
+    let untested = calls();
+    w.tested("two", "ok");
+    let key = (w.project.display().to_string(), sh(&two, &["rev-parse", "HEAD"]));
+    let set = |k: &str, v: Value| lock(&w.review.state).tests.get_mut(&key).unwrap()[k] = v;
+    set("text", json!("Tests pass, 9 of 9"));
+    let holds = json!({"state": "ok", "text": "Tests pass, 9 of 9"});
+    w.review.waiting();
+    calls();
+    assert_eq!(card(), holds);
+    assert_eq!(calls(), untested, "the row's judgement is the card's: no git call more");
+    sh(&w.project, &["merge", "-q", "--ff-only", "assieme/t1/dev"]);
+    assert_eq!(card(), json!({"state": "none", "text": "Tests passed earlier"}));
+    calls();
+    card();
+    assert_eq!(calls(), untested, "and it keeps its own for the row");
+    set("state", json!("bad"));
+    set("text", json!("1 of 9 tests fail"));
+    assert_eq!(card(), json!({"state": "bad", "text": "1 of 9 tests fail"}), "a failure keeps its row");
+}
+
+/// With edits saved for the team, the person's folder decides what the merge goes on top of: only that is asked again.
+#[test]
+fn a_waiting_row_follows_the_saved_edits() {
+    let w = saved_world("saved-row");
+    let calls = || GIT_CALLS.with(|c| c.replace(0));
+    w.tested("dev", "ok");
+    let row = || w.review.waiting()[0]["tests"]["tested"].clone();
+    assert_eq!(row(), "together");
+    calls();
+    w.review.plan(w.project.to_str().unwrap(), "main", &w.tip()).unwrap();
+    let plan = calls();
+    assert_eq!(row(), "together");
+    assert_eq!(calls(), 1 + plan, "only what tells whether the saved edits moved");
+    let card = || w.review.card(&w.team, "dev").unwrap()["tests"]["state"].clone();
+    assert_eq!(card(), "ok");
+    let tested = calls();
+    lock(&w.review.state).tests.clear();
+    assert_eq!(card(), "none");
+    assert_eq!(tested, calls() + plan, "a card adds no more than a row");
 }
 
 /// No test command in the project: the Review asks once per team, and the chosen command then runs (§15).
@@ -1752,6 +2022,8 @@ fn work_that_conflicts_with_main_was_tested_alone() {
     let (project, tip) = (w.project.display().to_string(), w.tip());
     let stored = w.review.stored_tests(&project, &tip).unwrap();
     assert_eq!(w.review.tested_state("t1", "dev", &tip, &stored), Some("conflict"));
+    let card = w.review.card("t1", "dev").unwrap()["tests"].clone();
+    assert_eq!(card, json!({"state": "none", "text": "Tested on its own branch only"}));
 }
 
 /// The branch holds all of main, but a merge first commits the edits saved for the team, and those conflict with it.
@@ -1778,6 +2050,12 @@ fn work_that_conflicts_with_the_saved_edits_was_tested_alone() {
     let stored = w.review.stored_tests(&project, &tip).unwrap();
     let refused = w.review.merged("t1", "two", &tip, false, &[]).unwrap_err().message;
     assert_eq!(w.review.tested_state("t1", "two", &tip, &stored), Some("conflict"), "{refused}");
+    let row = || w.review.waiting().iter().find(|r| r["role"] == "two").unwrap()["tests"]["tested"].clone();
+    assert_eq!(row(), "conflict");
+    // changed since, the saved edits are no longer committed first: no ref moved, and the row follows
+    std::fs::write(w.project.join("other"), "changed since\n").unwrap();
+    assert_eq!(w.review.tested_state("t1", "two", &tip, &stored), Some("together"));
+    assert_eq!(row(), "together");
 }
 
 /// Git can't read the person's checkout, so it is not known what the merge goes on top of.
@@ -2178,6 +2456,20 @@ fn get_with_run_tests_starts_them() {
     assert_eq!(got["checks"][0]["state"], "running");
 }
 
+/// A project without tests can merge, and neither the board nor the review calls it passed.
+#[test]
+fn work_whose_run_had_no_test_merges_without_a_pass() {
+    let w = world("no-tests", false);
+    commit(&w.dev, "Makefile", "test:\n\t@echo 'test result: ok. 0 passed; 0 failed; 5 ignored'\n");
+    w.review.get(&w.team, "dev", false, true).unwrap();
+    finished(&w, w.project.to_str().unwrap(), &w.tip());
+    let got = w.review.get(&w.team, "dev", false, false).unwrap()["checks"][0].clone();
+    assert_eq!((&got["state"], &got["none_ran"]), (&json!("ok"), &json!(true)), "{got}");
+    let card = w.review.card(&w.team, "dev").unwrap()["tests"].clone();
+    assert_eq!(card, json!({"state": "none", "text": "All 5 tests were skipped"}));
+    assert_eq!(w.merge().unwrap()["problem"], Value::Null);
+}
+
 #[test]
 fn a_test_run_that_panics_ends_as_bad() {
     let w = world("panics", false);
@@ -2191,7 +2483,7 @@ fn a_test_run_that_panics_ends_as_bad() {
     assert_eq!(got["state"], "bad");
     assert_eq!(got["text"], "Couldn't finish the tests");
     assert_eq!(got["detail"], "The test run stopped unexpectedly. Run the tests again.");
-    assert_eq!(got["unfinished"], true);
+    assert_eq!((&got["unfinished"], &got["none_failed"]), (&json!(true), &json!(true)));
     assert_eq!(w.review.tests_check("t", &project, &path, &tip, None, &[], true, true)["state"], "running");
 
     // an extra run beside a failed one: the failure and its text stay
@@ -2200,6 +2492,49 @@ fn a_test_run_that_panics_ends_as_bad() {
     let got = w.review.stored_tests(&project, "other").unwrap();
     assert_eq!((&got["text"], &got["detail"]), (&json!("1 of 2 tests fail"), &json!("E boom")), "{got}");
     assert_eq!(got["extra"]["text"], "Couldn't finish the tests");
+}
+
+/// A run stopped at the time limit says that the tests did not finish, with no count of failed tests to show.
+#[test]
+fn a_stopped_run_reaches_the_card_as_unfinished() {
+    let w = world("stopped", false);
+    commit(&w.dev, "a.txt", "a\n");
+    let (project, tip) = (w.project.display().to_string(), w.tip());
+    let runs = [(PathBuf::new(), vec!["sleep".to_string(), "20".into()])];
+    GIT_LIMIT.with(|l| l.set(Some(Duration::from_secs(4))));
+    tests_run::run_tests(&w.review.state, &project, w.dev.to_str().unwrap(), [&tip, &tip], &runs, &[], None);
+    GIT_LIMIT.with(|l| l.set(None));
+    let stored = w.review.stored_tests(&project, &tip).unwrap();
+    assert_eq!(stored["text"], "Tests took over 15 minutes, so they were stopped", "{stored}");
+    let card = || w.review.card(&w.team, "dev").unwrap()["tests"]["state"].clone();
+    assert_eq!(card(), "none", "no failure mark on the board without a failed test");
+    assert_eq!(w.review.waiting()[0]["tests"]["none_failed"], true);
+    lock(&w.review.state).tests.get_mut(&(project, tip)).unwrap()["none_failed"] = Value::Null;
+    assert_eq!(card(), "bad", "another folder's run failed");
+    assert_eq!(w.review.waiting()[0]["tests"]["none_failed"], Value::Null);
+    let branch = w.review.note_branch(&w.team, "dev").unwrap();
+    let h = crate::reviewer::note::headline(&w.team, "dev", branch, Some(stored), &[], Timestamp::now());
+    assert_eq!(h["unchecked"], json!(["tests"]));
+    let stopped = json!({"by": "assieme", "state": "failed", "passed": null, "total": null, "none_failed": true});
+    assert_eq!(h["tests"], stopped);
+}
+
+/// A diff that git could not make is not one without changes: the card says it did not read them, and the review opens.
+#[test]
+fn changes_that_git_cannot_read_are_not_no_changes() {
+    let w = world("unread", false);
+    commit(&w.dev, "a.txt", "a\n");
+    assert_eq!(got(&w)["unread"], false);
+    assert!(w.review.note_branch(&w.team, "dev").unwrap().diff.is_some());
+    let blob = sh(&w.dev, &["rev-parse", "HEAD:a.txt"]);
+    std::fs::remove_file(w.project.join(".git/objects").join(&blob[..2]).join(&blob[2..])).unwrap();
+    let branch = w.review.note_branch(&w.team, "dev").unwrap();
+    assert_eq!(branch.diff, None);
+    let h = crate::reviewer::note::headline(&w.team, "dev", branch, None, &[], Timestamp::now());
+    assert_eq!(h["unchecked"], json!(["tests", "changes"]));
+    let got = got(&w);
+    assert_eq!((&got["unread"], &got["too_big"], &got["diff"]), (&json!(true), &json!(false), &json!("")));
+    assert!(!got["checks"].as_array().unwrap().is_empty());
 }
 
 #[test]
@@ -2532,23 +2867,23 @@ fn a_claim_covers_a_branch_only_when_every_failing_test_fails_on_main_too() {
     let none = Value::Null;
     #[rustfmt::skip]
     let cases = [
-        ("the same test", format!("{x}1 failed, 9 passed"), format!("{x}1 failed, 10 passed"), one, true, none.clone()),
-        ("both named", format!("{x}{y}2 failed"), format!("{y}{x}2 failed, 3 passed"), two, true, none.clone()),
-        ("two more", format!("{x}1 failed"), format!("{x}{y}{z}3 failed, 648 passed"), one, false, json!(2)),
-        ("one passed, another failed", format!("{x}{y}2 failed"), format!("{x}{z}2 failed"), two, false, json!(1)),
-        ("a named one passed", format!("{x}{y}2 failed"), format!("{x}1 failed"), two, false, none.clone()),
-        ("another file's", format!("{x}1 failed"), "FAILED t/b.py::test_x\n1 failed".into(), one, false, json!(1)),
-        ("a file did not load", format!("{x}1 failed"), format!("{x}ERROR t/b.py\n1 failed, 1 error"), one, false, none.clone()),
-        ("no count", format!("{x}1 failed"), x.into(), one, false, none.clone()),
-        ("cut off", format!("{x}1 failed"), format!("{x}3 failed"), one, false, none.clone()),
-        ("a named file", format!("{x}1 failed"), format!("{x}{y}2 failed"), "t/a.test.ts already fails on main.", false, none),
+        ("the same test", format!("{x}1 failed, 9 passed"), format!("{x}1 failed, 10 passed"), one, true, none.clone(), json!(1)),
+        ("both named", format!("{x}{y}2 failed"), format!("{y}{x}2 failed, 3 passed"), two, true, none.clone(), json!(2)),
+        ("two more", format!("{x}1 failed"), format!("{x}{y}{z}3 failed, 648 passed"), one, false, json!(2), json!(1)),
+        ("one passed, another failed", format!("{x}{y}2 failed"), format!("{x}{z}2 failed"), two, false, json!(1), json!(1)),
+        ("a named one passed", format!("{x}{y}2 failed"), format!("{x}1 failed"), two, false, none.clone(), json!(1)),
+        ("another file's", format!("{x}1 failed"), "FAILED t/b.py::test_x\n1 failed".into(), one, false, json!(1), Value::Null),
+        ("a file did not load", format!("{x}1 failed"), format!("{x}ERROR t/b.py\n1 failed, 1 error"), one, false, none.clone(), Value::Null),
+        ("no count", format!("{x}1 failed"), x.into(), one, false, none.clone(), Value::Null),
+        ("cut off", format!("{x}1 failed"), format!("{x}3 failed"), one, false, none.clone(), Value::Null),
+        ("a named file", format!("{x}1 failed"), format!("{x}{y}2 failed"), "t/a.test.ts already fails on main.", false, none, Value::Null),
     ];
-    for (case, main, branch, report, covers, others) in cases {
+    for (case, main, branch, report, covers, others, both) in cases {
         let named = |out: String| if case == "a named file" { out.replace("a.py", "a.test.ts") } else { out };
         let c = claim_after(&w, &named(main), &named(branch), report);
         assert_eq!(
-            (&c["state"], &c["covers"], &c["others"]),
-            (&json!("matches"), &json!(covers), &others),
+            (&c["state"], &c["covers"], &c["others"], &c["both"]),
+            (&json!("matches"), &json!(covers), &others, &both),
             "{case}: {c}"
         );
         let merged = w.review.merged(&w.team, "dev", &w.tip(), false, &[]);
@@ -2557,6 +2892,29 @@ fn a_claim_covers_a_branch_only_when_every_failing_test_fails_on_main_too() {
         } else {
             assert_eq!(merged.unwrap_err().message, "The tests have not passed on this branch.", "{case}");
         }
+    }
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
+/// `same` only when the one test that failed is the one test the agent named, and that one passes on main.
+#[test]
+fn a_mismatch_is_of_the_failed_test_only_when_that_is_the_one_named() {
+    let _env = lock(&crate::testkit::ENV);
+    let w = world("same", false);
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    let (x, y) = ("FAILED t/a.py::test_x - no\n", "FAILED t/a.py::test_y - no\n");
+    let (one, two) = ("test_x already fails on main.", "test_x and test_y already fail on main.");
+    let main = "PASSED t/a.py::test_x\nPASSED t/a.py::test_y\n10 passed";
+    for (case, branch, report, same) in [
+        ("the same test", format!("{x}1 failed, 9 passed"), one, true),
+        ("another one", format!("{y}1 failed, 9 passed"), one, false),
+        ("one more", format!("{x}{y}2 failed, 8 passed"), one, false),
+        ("two named", format!("{x}1 failed, 9 passed"), two, false),
+        ("cut off", format!("{x}3 failed, 7 passed"), one, false),
+    ] {
+        let c = claim_after(&w, main, &branch, report);
+        assert_eq!((&c["state"], &c["same"]), (&json!("mismatch"), &json!(same)), "{case}: {c}");
     }
     unsafe { std::env::remove_var("XDG_STATE_HOME") };
 }

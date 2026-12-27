@@ -61,10 +61,30 @@ static TEST_NAME: LazyLock<regex::Regex> =
 /// The result of a runner whose skipped tests are not counted here, so a count beside it would be too low: a Go package,
 /// also with a task runner's prefix before it (Go prints none), unittest's `skipped=2`, Mocha's and RSpec's `2 pending`,
 /// and the `Skipped: 2` of PHPUnit, Maven and dotnet.
-static UNCOUNTED: LazyLock<regex::Regex> = LazyLock::new(|| {
-    let go = r"(?m)(?:^|[ \t])(?:ok|FAIL)[ \t]+\S+[ \t]+(?:\d+\.\d+s|\(cached\))";
-    regex::Regex::new(&format!(r"{go}|skipped=\d|\b\d+ pending\b|Skipped:\s+[1-9]")).unwrap()
+static UNCOUNTED: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(&format!(r"{GO_PACKAGE}|skipped=\d|\b\d+ pending\b|Skipped:\s+[1-9]")).unwrap());
+const GO_PACKAGE: &str = r"(?m)(?:^|[ \t])(?:ok|FAIL)[ \t]+\S+[ \t]+(?:\d+\.\d+s|\(cached\))";
+static GO_RAN: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(GO_PACKAGE).unwrap());
+/// A count above 0 of tests that ran, also from the runners whose counts are not shown: Mocha, RSpec, unittest (Bun's
+/// `Ran 3 tests across` counts skipped ones), PHPUnit, Maven and dotnet.
+static SOME_RAN: LazyLock<regex::Regex> = LazyLock::new(|| {
+    let after = r"[#ℹ] (?:pass|fail|cancelled) |Passed:\s*|Tests run:\s*|\bOK \(";
+    regex::Regex::new(&format!(
+        r"\b[1-9]\d* (?:x?pass|x?fail|flaky|example)|(?:{after})[1-9]|\bRan [1-9]\d* tests? in "
+    ))
+    .unwrap()
 });
+/// What a runner prints when no test passed: "0 failed" alone does not say so, as other checks may have run.
+static NONE_FOUND: LazyLock<regex::Regex> = LazyLock::new(|| {
+    let go = r"\[no test files\]|\[no tests to run\]";
+    regex::Regex::new(&format!(
+        r"{go}|No tests? (?:files? )?found|Tests:?\s+(?:0 total|no tests|\d+ todo)|Ran 0 tests|\b0 pass(?:ed|ing)"
+    ))
+    .unwrap()
+});
+/// unittest's result, with how many tests it ran, the skipped ones among them, and how many it skipped.
+static UNITTEST_SKIPPED: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"\bRan (\d+) tests? in \S+\s+OK \(skipped=(\d+)\)").unwrap());
 static RAN: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\d+ (?:passed|failed)").unwrap());
 /// A result of skipped tests alone: Playwright's own line, or the total of a suite that skipped them all.
 static ONLY_SKIPPED: LazyLock<regex::Regex> =
@@ -135,15 +155,22 @@ pub fn has_check(command: &str, extra: &[String]) -> bool {
 /// Whether `output` shows a test result that agrees with how the run ended.
 pub fn shows_tests(output: &str, passed: bool) -> bool {
     let (ok, failed) = counts("cargo", output); // every crate's result, not the last one's
-    if passed { ok > 0 && failed == 0 } else { failed > 0 }
+    let failed = failed > 0 || file_failed(output);
+    if passed { ok > 0 && !failed } else { failed }
+}
+
+/// The words of each test segment of `command`, without those of the programs around them.
+pub fn test_segments(command: &str, extra: &[String]) -> Vec<Vec<String>> {
+    let parts = parts(command).unwrap_or_default().into_iter();
+    parts.map(|(words, _)| words).filter(|words| is_test(words, extra)).collect()
 }
 
 /// The words of `command`'s test segment when it has exactly one, whatever the runner: only then can a summary or a log
 /// speak for the whole command.
 pub fn only_test(command: &str, extra: &[String]) -> Option<Vec<String>> {
-    let mut tests = parts(command)?.into_iter().filter(|(words, _)| is_test(words, extra));
+    let mut tests = test_segments(command, extra).into_iter();
     let (first, second) = (tests.next(), tests.next());
-    first.filter(|_| second.is_none()).map(|(words, _)| words)
+    first.filter(|_| second.is_none())
 }
 
 /// One command the person typed, as Assieme runs it: an optional `cd folder &&`, then one program with its words.
@@ -297,8 +324,48 @@ fn nextest(output: &str) -> Option<String> {
     ran.then(|| output.lines().filter(own).collect::<Vec<_>>().join("\n"))
 }
 
+/// Vitest's and Jest's counts of test files, which are not counts of tests: a file whose tests were all skipped passed.
+fn counts_files(line: &str) -> bool {
+    line.contains("Test Files") || line.contains("Test Suites")
+}
+
+fn without_files(output: &str) -> String {
+    output.lines().filter(|l| !counts_files(l)).collect::<Vec<_>>().join("\n")
+}
+
+/// Whether Vitest or Jest says that a test file failed. One that did not load has no failed test to count. Reads only a
+/// whole summary line, after a task runner's prefix or a line number. A passing test that logs one, or whose title ends
+/// in one, reads as a failure.
+pub fn file_failed(output: &str) -> bool {
+    static FAILED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?m)^(?:.*[:\]|→\t-])?\s*(?:Test Files\s+[1-9]\d* failed(?: \| .*)? \(\d+\)|Test Suites:\s+[1-9]\d* failed, .*\d+ total)\s*$",
+        )
+        .unwrap()
+    });
+    FAILED.is_match(output)
+}
+
+/// Whether a runner's own summary line says that tests failed. For output whose exit status says nothing: unlike
+/// `counts`, a log line or a title that mentions failures does not count. Any such line does, not only the last.
+pub fn summary_failed(output: &str) -> bool {
+    static LINE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        let n = r"[1-9]\d*";
+        let cargo = format!(r"test result: FAILED\. \d+ passed; {n} failed");
+        let nextest = format!(r"Summary \[[^\]\n]*\].*\b{n} failed");
+        let js = format!(r"(?:Tests +|Tests:.*?\b){n} failed");
+        // pytest's line, and Playwright's `N failed`: nothing but counts and the time
+        let other = r"\d+ (?:passed|skipped|errors?|warnings?|deselected|xfailed|xpassed|rerun)";
+        let time = r"(?: in [\d.]+s)?(?: \([^)\n]*\))?";
+        let counts = format!(r"(?:=+ )?(?:{other}, )*{n} failed(?:, {other})*{time}(?: =+)?[ \t\r]*$");
+        regex::Regex::new(&format!(r"(?m)^[ \t]*(?:{cargo}|{nextest}|{js}|{counts})")).expect("a fixed pattern")
+    });
+    let text = crate::preview::ANSI.replace_all(output, "");
+    LINE.is_match(&text) || summary(&text).is_some_and(|(_, failed)| failed > 0) || file_failed(&text)
+}
+
 /// Tests passed and failed in a run's output. A Cargo workspace prints one result per crate; other runners end on the
-/// total (Vitest's file count comes first).
+/// total.
 pub fn counts(program: &str, output: &str) -> (i64, i64) {
     let count = |word: &str, text: &str| -> i64 {
         let pattern = regex::Regex::new(&format!(r"(\d+) {word}")).expect("a pattern");
@@ -306,7 +373,7 @@ pub fn counts(program: &str, output: &str) -> (i64, i64) {
         if program == "cargo" { found.iter().sum() } else { found.last().copied().unwrap_or(0) }
     };
     let kept = if program == "cargo" { nextest(output) } else { None };
-    let output = kept.as_deref().unwrap_or(output);
+    let output = &without_files(kept.as_deref().unwrap_or(output));
     let results = |text: &str| (count("passed", text), count("failed", text));
     let Some((passed, failed)) = summary(output) else { return results(output) };
     // another runner's results add to Node's or Bun's, so neither hides the other's failures
@@ -316,15 +383,40 @@ pub fn counts(program: &str, output: &str) -> (i64, i64) {
 
 /// Tests skipped, from the same summary lines; None when a runner prints no such count, or no result was read.
 pub fn skipped(output: &str) -> Option<i64> {
+    skips(output).filter(|(_, counted)| *counted).map(|(n, _)| n)
+}
+
+/// How many tests were skipped (0 when not known) in the output of a run that says that no test passed or failed;
+/// None when one did, or when the output does not say.
+pub fn none_ran(output: &str) -> Option<i64> {
+    let output = without_files(output);
+    let text = TEST_NAME.replace_all(&output, "");
+    let mut all = 0; // skipped in unittest's results that skipped every test, which are taken out of the text
+    let text = UNITTEST_SKIPPED.replace_all(&text, |c: &regex::Captures| {
+        let of = |i: usize| c[i].parse::<i64>().ok().filter(|n| *n > 0);
+        match of(1).filter(|n| of(2) == Some(*n)) {
+            Some(n) => {
+                all += n;
+                String::new()
+            }
+            None => c[0].to_string(),
+        }
+    });
+    let ran = |l: &str| SOME_RAN.is_match(l) || (GO_RAN.is_match(l) && !l.contains("[no tests to run]"));
+    let said = |l: &str| [&SUMMARY, &ONLY_SKIPPED, &NONE_FOUND].iter().any(|r| r.is_match(l));
+    let none = !text.lines().any(ran) && (all > 0 || text.lines().any(said));
+    none.then(|| all + skips(&text).map_or(0, |(n, _)| n))
+}
+
+/// The sum of the skipped tests, and whether a result of tests that ran was read beside it.
+fn skips(output: &str) -> Option<(i64, bool)> {
     let text = TEST_NAME.replace_all(output, "");
     if UNCOUNTED.is_match(&text) {
         return None;
     }
     let kept = nextest(&text);
     let (mut skipped, mut counted) = (0, false);
-    // Vitest and Jest count skipped files as well
-    let files = |l: &&str| l.contains("Test Files") || l.contains("Test Suites");
-    for line in kept.as_deref().unwrap_or(&text).lines().filter(|l| !files(l)) {
+    for line in kept.as_deref().unwrap_or(&text).lines().filter(|l| !counts_files(l)) {
         let ran = RAN.is_match(line);
         counted |= ran || SUMMARY.is_match(line);
         let of = if ran || ONLY_SKIPPED.is_match(line) { &SKIPPED } else { &SKIP_LINE };
@@ -332,7 +424,7 @@ pub fn skipped(output: &str) -> Option<i64> {
             skipped += c.get(1).or(c.get(2))?.as_str().parse::<i64>().ok()?;
         }
     }
-    counted.then_some(skipped)
+    Some((skipped, counted))
 }
 
 #[cfg(test)]
@@ -514,6 +606,37 @@ mod tests {
             ("\u{2714} says 7 skipped (1ms)\n\u{2139} pass 1\n\u{2139} fail 0\n\u{2139} skipped 0\n", Some(0)),
         ] {
             assert_eq!(skipped(out), want, "{out}");
+        }
+    }
+
+    /// Only the runner's own line counts, not a line of a passing test that has its words in it.
+    #[test]
+    fn a_failed_test_file_is_read_from_the_summary_line() {
+        for line in [
+            " Test Files  1 failed (1)",
+            " Test Files  2 failed | 1 passed | 1 skipped (4)",
+            "Test Suites: 1 failed, 1 passed, 2 total",
+            "Test Suites: 1 failed, 1 of 3 total",
+            "web:test:  Test Files  1 failed | 1 passed (2)",
+            "packages/web test:  Test Files  1 failed (1)",
+            "[web]  Test Files  1 failed (1)",
+            "    12\u{2192} Test Files  1 failed (1)",
+            "    12\t Test Files  1 failed (1)",
+            "19- Test Files  1 failed | 1 passed (2)",
+            "test.log- Test Files  1 failed | 1 passed (2)",
+        ] {
+            assert!(file_failed(&format!("a\n{line}\nb\n")), "{line}");
+        }
+        for line in [
+            " Test Files  2 passed (2)",
+            "Test Suites: 1 skipped, 1 passed, 2 total",
+            " \u{2713} src/counts.test.ts > reads \"Test Files  1 failed | 1 passed (2)\" 3ms",
+            " \u{2713} src/counts.test.ts > reads: Test Files  1 failed (1) 3ms",
+            "No Test Files found in 3 folders, 1 failed",
+            "expected Test Suites: 1 failed",
+            "Test Files changed, 1 failed (1)",
+        ] {
+            assert!(!file_failed(line), "{line}");
         }
     }
 

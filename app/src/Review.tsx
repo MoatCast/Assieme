@@ -14,7 +14,7 @@ import { anyPassed, arrange, CheckLines, ChecksPane, Counts, FileList, MarkedWro
 import { ranTogether } from "./ReviewTests";
 import { Breadcrumb, InlineNote, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, TextAction, TextField } from "./ui";
 import "./Review.css";
-import { andList, clock, errorText, NOT_YET, plural } from "./format";
+import { andList, clock, errorText, NOT_YET, plural, didNotFinish } from "./format";
 import { fileList, MergeFailed, Refusal, undoUntil, undoWhen, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
 
@@ -73,7 +73,7 @@ export function footer(d: ReviewData, s: { comments: number; edits: string[]; un
   const merging = <>Merging adds {me}’s {d.files.length ? plural(d.files.length, "file") : plural(d.ahead, "change")} to {base}{d.agent.live && <> and stops {me}</>}. You can undo it until {s.until}.</>;
   if (s.comments) return first("comments", merging, false);
   const tests = bad("tests");
-  if (tests) return first("tests", <>{tests.failed ? `${tests.failed} of ${tests.failed + (tests.passed ?? 0)} tests fail` : "The tests fail"}. You can still merge, after a confirmation.</>, false);
+  if (tests) return first("tests", <>{tests.failed ? `${tests.failed} of ${tests.failed + (tests.passed ?? 0)} tests fail` : didNotFinish(tests) ? "Some tests did not finish" : "The tests fail"}. You can still merge, after a confirmation.</>, false);
   const on = { next: null, mergeKind: "primary" as const, mergeOff: false };
   const ignored = d.ignored ?? [];
   if (ignored.length) return { ...on, line: <>This merge changes {fileList(ignored)} in your project folder, which git ignores. Move {ignored.length > 1 ? "them" : "it"} first: Merge can’t take {ignored.length > 1 ? "them" : "it"}.</> };
@@ -226,7 +226,9 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       </div>
     );
 
-  const lines = arrange(data, evidenceNote);
+  // no test ran, or a run was stopped: neither a pass nor a failure to show. What Merge asks still reads the service's own state
+  const shown = { ...data, checks: data.checks.map((c) => (c.none_ran || didNotFinish(c) ? { ...c, state: "none" as const } : c)) };
+  const lines = arrange(shown, evidenceNote);
   const files = notedFiles(data, lines.outside);
   const file = files.find((f) => f.path === picked) ?? files.find((f) => f.path === first.current) ?? files[0];
   if (file) first.current ??= file.path;
@@ -289,7 +291,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const wrongKey = shownRow && (shownRow.wrong ? <MarkedWrong e={shownRow} busy={busy} onUndo={() => setWrong(shownRow, true)} />
     : <TextAction size="sm" align="end" disabled={busy} onClick={() => setWrong(shownRow, false)}>This {called(shownRow)} is wrong</TextAction>);
   // the checks that opened as failing may pass by now
-  const pane = !proof?.startsWith("check:") ? null : data.checks.some((c) => `check:${c.id}` === proof && c.state !== "ok") ? proof : anyPassed(data, lines) ? PASSED : null;
+  const pane = !proof?.startsWith("check:") ? null : shown.checks.some((c) => `check:${c.id}` === proof && c.state !== "ok") ? proof : anyPassed(shown, lines) ? PASSED : null;
   const outside = file && lines.outside?.files.includes(file.path) ? lines.outside.e : undefined;
   const others = outside ? lines.outside!.files.filter((p) => p !== file!.path) : []; // the mark covers these too
   const saved = data.saved ?? [];
@@ -305,7 +307,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const until = undoUntil();
   const failing = testCheck?.failed ?? 0;
   const where = testCheck?.with ? `together with ${testCheck.with}` : "in this copy";
-  const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} ${where}` : `The tests fail ${where}`;
+  const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} ${where}` : didNotFinish(testCheck) ? "Some tests did not finish" : `The tests fail ${where}`;
   const foot = footer(data, { comments: open, edits: data.uncommitted ?? [], until, asked: !!handed });
   const resolve = () => void hand(() => reviewResolve(team, role), true);
   const commit = () => void (data.unsaved === "commit" ? act(async () => { await reviewCommitUnsaved(team, role, data.tip); refresh(); })
@@ -350,11 +352,11 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
 
   const choosing = evidenceNote?.state === "ready" && (evidenceNote.claims_state === "choose" || reopened);
   const summary = <>
-    <CheckLines data={data} note={evidenceNote} lines={lines} open={pane ?? proof} choosing={choosing} readingSaid={foot.reading} follow={follow}
+    <CheckLines data={shown} note={evidenceNote} lines={lines} open={pane ?? proof} choosing={choosing} readingSaid={foot.reading} follow={follow}
       compare={(other) => link(`Compare with ${other} ›`, () => void show(() => reviewCompare(team, role, other)))}
       onOpen={openRow} onCheck={openChecks} onAgain={again} onTestsStarted={() => refresh()} onTestsSet={() => refresh()} />
     {m.failed && <MergeFailed failed={m.failed} />}
-    <FileList files={files} open={file?.path} shows={!pane && !view} onPick={pick} />
+    <FileList files={files} unread={data.unread} open={file?.path} shows={!pane && !view} onPick={pick} />
     {evidenceNote && choosing && <ClaimChoice key={data.tip} team={team} note={evidenceNote} reopened={reopened} onReopened={setReopened} onAgain={again} />}
   </>;
 
@@ -387,10 +389,11 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           </aside>
         )}
         <main className="review-main">
-          {pane ? <ChecksPane data={data} note={evidenceNote} lines={lines} open={pane} at={checkedAt} busy={busy} load={stepOf} onProblem={(e) => setProblem(words(e))} onMark={setWrong} onBack={back} />
+          {pane ? <ChecksPane data={shown} note={evidenceNote} lines={lines} open={pane} at={checkedAt} busy={busy} load={stepOf} onProblem={(e) => setProblem(words(e))} onMark={setWrong} onBack={back} />
             : view ? ("diff" in view ? <ViewPane view={view} onBack={back} /> : <StepPane step={view} end={wrongKey} onBack={back} />) : (
             <>
               {data.too_big && <p className="diff-message">This diff is too big to show here. Open it in your editor.</p>}
+              {data.unread && <p className="diff-message">Assieme couldn’t read the changes. Open Review again to try again.</p>}
               {file && (
                 <>
                   <div className="file-head">
@@ -412,7 +415,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                             actions={<TextAction size="sm" align="start" disabled={busy} onClick={() => setWrong(outside, false)}>This warning is wrong</TextAction>} />}
                     </div>
                   )}
-                  {!data.too_big && <FileDiff data={data} path={file.path} line={cited?.file === file.path ? cited.line : undefined} busy={busy} onNote={note} />}
+                  {!data.too_big && !data.unread && <FileDiff data={data} path={file.path} line={cited?.file === file.path ? cited.line : undefined} busy={busy} onNote={note} />}
                 </>
               )}
             </>

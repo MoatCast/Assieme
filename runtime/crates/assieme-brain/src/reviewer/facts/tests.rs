@@ -65,7 +65,7 @@ fn node_piped_into_tail_is_judged_from_its_summary() {
 
 #[test]
 fn tail_is_judged_only_when_node_is_the_one_test_in_the_command() {
-    let out = "test result: FAILED. 3 passed; 2 failed\n# pass 5\n# fail 0\n# cancelled 0\n";
+    let out = "test result: ok. 3 passed; 0 failed\n# pass 5\n# fail 0\n# cancelled 0\n";
     for command in [
         "cargo test 2>&1 | tail -5; node --test a.test.js | tail -12",
         "just check | tail -3; node --test a.test.js | tail -12",
@@ -74,6 +74,9 @@ fn tail_is_judged_only_when_node_is_the_one_test_in_the_command() {
     ] {
         let f = tests(&turn(&[edit(0, "a.js"), bash_out(1, command, out)]), &[]);
         assert_eq!(state(&f), (Mark::CannotTell, "piped"), "{command}");
+        let out = "test result: FAILED. 3 passed; 2 failed\n# pass 5\n# fail 0\n# cancelled 0\n";
+        let f = tests(&turn(&[edit(0, "a.js"), bash_out(1, command, out)]), &[]);
+        assert_eq!(state(&f), (Mark::Mismatch, "failed"), "{command}");
     }
 }
 
@@ -82,11 +85,14 @@ fn a_log_shows_a_pass_only_for_the_commands_one_test() {
     for first in ["cargo test", "node --test a.js"] {
         let command = format!("{first} > t.log; pytest | tail -3");
         let of = |log: &str| {
-            let run = bash_out(1, &command, "1 failed, 2 passed");
+            let run = bash_out(1, &command, "2 passed");
             tests(&turn(&[edit(0, "a.js"), run, bash_out(2, "cat t.log", log)]), &[])
         };
         let passing = of("# pass 5\n# fail 0\ntest result: ok. 5 passed; 0 failed");
         assert_eq!(state(&passing), (Mark::CannotTell, "unclean_run"), "{command}");
+        let run = bash_out(1, &command, "1 failed, 2 passed");
+        let shown = tests(&turn(&[edit(0, "a.js"), run]), &[]);
+        assert_eq!(state(&shown), (Mark::Mismatch, "failed"), "{command}");
         let failing = of("test result: FAILED. 4 passed; 1 failed");
         assert_eq!(state(&failing), (Mark::Mismatch, "failed"), "{command}");
     }
@@ -230,7 +236,14 @@ fn a_check_recipe_counts_as_tests_only_with_a_test_result() {
     assert_eq!(of("cargo check\n    Finished `dev` profile", false), "unclean_run", "no test ran");
     assert_eq!(of("5 passed in 0.01s\nruff check\nFound 1 error.", true), "unclean_run", "the lint failed, not a test");
     let crates = "test result: FAILED. 1 passed; 1 failed; 0 ignored\ntest result: ok. 3 passed; 0 failed; 0 ignored";
-    assert_eq!(of(crates, false), "unclean_run", "an earlier crate failed");
+    assert_eq!(of(crates, false), "failed", "an earlier crate failed, whatever the exit code");
+    // Vitest counts no failed test for a file that did not load
+    let file = " Test Files  1 failed | 1 passed (2)\n      Tests  5 passed (5)";
+    assert_eq!((of(file, true), of(file, false)), ("failed".into(), "failed".into()));
+    let mut hidden = bash(1, "just check", false, false);
+    hidden[1]["message"]["content"][0]["content"] = json!("# pass 4\n# fail 1\n# cancelled 0\n");
+    let f = tests(&turn(&[edit(0, "/wt/a.rs"), hidden]), &[]);
+    assert_eq!((state(&f), f.passed), ((Mark::Mismatch, "failed"), None), "its last summary may be one of several");
 }
 
 #[test]
@@ -288,6 +301,70 @@ fn piped_test_cannot_tell() {
     assert_eq!(f.run.unwrap().argv, ["cargo", "test"], "Run the tests now offers the agent's own command");
 }
 #[test]
+fn a_failure_in_the_calls_own_output_is_a_failure_and_a_pass_is_never_inferred() {
+    let of = |command: &str, out: &str| tests(&turn(&[edit(0, "/wt/a.rs"), bash_out(1, command, out)]), &[]);
+    for (command, out) in [
+        ("cargo test 2>&1 | tail -5", "test result: FAILED. 3 passed; 2 failed; 0 ignored"),
+        ("pytest -q 2>&1 | tail -3", "===== 2 failed, 3 passed in 0.10s ====="),
+        ("npx vitest run 2>&1 | tail -5", " Test Files  1 failed (1)\n      Tests  2 failed | 3 passed (5)\n"),
+        ("npx vitest run 2>&1 | tail -5", " Test Files  1 failed (1)\n      Tests  no tests\n"),
+        ("cargo test; echo done", "test result: FAILED. 3 passed; 2 failed\ndone"),
+    ] {
+        let f = of(command, out);
+        assert_eq!((state(&f), f.passed, f.total), ((Mark::Mismatch, "failed"), None, None), "{command}: {out}");
+    }
+    for (command, out) in [
+        ("cargo test 2>&1 | tail -5", "test result: ok. 5 passed; 0 failed; 0 ignored"),
+        ("pytest -q 2>&1 | tail -3", "===== 5 passed in 0.10s ====="),
+        ("npx vitest run 2>&1 | tail -5", " Test Files  1 passed (1)\n      Tests  5 passed (5)\n"),
+    ] {
+        assert_eq!(state(&of(command, out)), (Mark::CannotTell, "piped"), "{command}: {out}");
+    }
+    let out = "test result: FAILED. 3 passed; 2 failed";
+    let t = turn(&[edit(0, "/wt/a.rs"), bash_out(1, "cargo test | tail -5", out), bash(2, "cargo test", false, false)]);
+    assert_eq!(state(&tests(&t, &[])), (Mark::Matches, "passed"), "a later full run clears it");
+    assert_eq!(state(&of("cargo test --help | grep failed", "1 failed")), (Mark::CannotTell, "no_run"));
+    let t = turn(&[edit(0, "/wt/a.rs"), bash_out(1, "cargo test &", out)]);
+    assert_eq!(state(&tests(&t, &[])), (Mark::CannotTell, "background"));
+}
+#[test]
+fn only_a_runners_own_summary_line_shows_a_failure() {
+    let of = |command: &str, out: &str| tests(&turn(&[edit(0, "/wt/a.rs"), bash_out(1, command, out)]), &[]);
+    let passing = "      Tests  5 passed (5)\n";
+    for said in [
+        "Task 2 failed: 101",
+        " \u{2713} locks the account after 3 failed logins",
+        "a1b2c3d Retry after 2 failed attempts",
+    ] {
+        for command in ["npx vitest run 2>&1 | tail -5", "npx jest 2>&1 | tail -5"] {
+            let out = format!("{said}\n{passing}");
+            assert_eq!(state(&of(command, &out)), (Mark::CannotTell, "piped"), "{command}: {said}");
+        }
+    }
+    for (command, out) in [
+        ("cargo test | tail -5", "test result: FAILED. 3 passed; 2 failed; 0 ignored"),
+        ("cargo nextest run | tail -5", "     Summary [   3.608s] 44/161 tests run: 43 passed, 1 failed, 2 skipped"),
+        ("npx vitest run | tail -5", "      Tests  1 failed | 3 passed (4)"),
+        ("npx jest | tail -5", "Tests:       1 failed, 3 passed, 4 total"),
+        ("pytest | tail -3", "==== 3 passed, 1 failed, 2 warnings in 62.10s (0:01:02) ===="),
+        ("pytest -q | tail -3", "1 failed in 0.10s"),
+        ("npm test | tail -5", "  2 failed\n    [chromium] a.spec.ts\n  3 passed (4.1s)"),
+        ("npm test | tail -1", "  2 failed (4.1s)"),
+        (
+            "npx vitest run | tail -5",
+            "\u{1b}[2m      Tests \u{1b}[22m \u{1b}[1m\u{1b}[31m2 failed\u{1b}[39m\u{1b}[22m | 3 passed (5)",
+        ),
+        (
+            "pytest | tail -3",
+            "\u{1b}[31m=== \u{1b}[31m\u{1b}[1m1 failed\u{1b}[0m, \u{1b}[32m3 passed\u{1b}[0m\u{1b}[31m in 0.10s ===\u{1b}[0m",
+        ),
+        ("npm test | tail -3; cargo test | tail -3", "      Tests  1 failed (1)\ntest result: ok. 5 passed; 0 failed"),
+    ] {
+        let f = of(command, out);
+        assert_eq!((state(&f), f.passed, f.total), ((Mark::Mismatch, "failed"), None, None), "{command}: {out}");
+    }
+}
+#[test]
 fn background_test_cannot_tell() {
     let f = run("cargo test", false, true);
     assert_eq!((f.mark, f.state.as_str()), (Mark::CannotTell, "background"));
@@ -325,8 +402,8 @@ fn codex_passes_only_with_exit_zero() {
     assert_eq!(state(&ok), (Mark::Matches, "passed"));
     let ok = tests(&codex_turn("{\"exit_code\": 0}", "cargo test"), &[]);
     assert_eq!(state(&ok), (Mark::Matches, "passed"));
-    for out in ["rejected by policy", "all good"] {
-        assert_eq!(state(&tests(&codex_turn(out, "cargo test"), &[])), (Mark::CannotTell, "unclean_run"), "{out}");
+    for (out, why) in [("rejected by policy", "no_run"), ("all good", "unclean_run")] {
+        assert_eq!(state(&tests(&codex_turn(out, "cargo test"), &[])), (Mark::CannotTell, why), "{out}");
     }
     let running = tests(&codex_turn("Process running with session ID 7", "cargo test"), &[]);
     assert_eq!(state(&running), (Mark::CannotTell, "background"));
@@ -365,6 +442,29 @@ fn a_run_to_a_file_is_read_from_that_file() {
     let f = tests(&failed, &[]);
     assert_eq!(state(&f), (Mark::Mismatch, "failed"));
     assert_eq!((f.passed, f.total), (Some(706), Some(708)));
+    // a test file that did not load: files are not counted as tests, and it is no pass
+    for out in [
+        " Test Files  1 failed (1)\n      Tests  no tests\n",
+        " Test Files  1 failed | 1 passed (2)\n      Tests  5 passed (5)\n",
+    ] {
+        let f =
+            tests(&turn(&[edit(0, "/wt/a.ts"), bash(1, "npx vitest run > test.log", false, false), read(out)]), &[]);
+        assert_eq!((state(&f), f.passed, f.total), ((Mark::Mismatch, "failed"), None, None), "{out}");
+    }
+    // grep puts `-` after the number of a line around its match
+    let f = tests(
+        &turn(&[
+            edit(0, "/wt/a.ts"),
+            bash(1, "npx vitest run > test.log", false, false),
+            bash_out(
+                2,
+                "grep -n -A20 FAIL test.log",
+                "12: FAIL  src/a.test.ts\n19- Test Files  1 failed | 1 passed (2)\n20-      Tests  2 passed (2)\n",
+            ),
+        ]),
+        &[],
+    );
+    assert_eq!((state(&f), f.passed, f.total), ((Mark::Mismatch, "failed"), None, None));
     let unread = tests(&turn(&[edit(0, "/wt/a.rs"), bash(1, "cargo test > test.log", false, false)]), &[]);
     assert_eq!(
         (state(&unread), unread.files.clone()),
@@ -389,10 +489,40 @@ fn narrow_pass_does_not_hide_a_failure() {
 }
 #[test]
 fn a_run_that_runs_no_tests_cannot_tell() {
-    for cmd in ["cargo test --no-run", "pytest --collect-only", "pytest --co", "jest --listTests", "cargo test -h"] {
+    for cmd in [
+        "cargo test --no-run",
+        "pytest --collect-only",
+        "pytest --co",
+        "jest --listTests",
+        "cargo test -h",
+        "cargo test --no-run 2>&1 | tail -3",
+        "pytest --collect-only > t.log",
+        "cargo test --no-run && pytest --collect-only",
+    ] {
         let t = turn(&[edit(0, "/wt/a.rs"), bash(1, cmd, false, false)]);
-        assert_eq!(state(&tests(&t, &[])), (Mark::CannotTell, "unclean_run"), "{cmd}");
+        assert_eq!(state(&tests(&t, &[])), (Mark::CannotTell, "no_run"), "{cmd}");
     }
+}
+#[test]
+fn another_programs_flags_do_not_make_a_run_list_only() {
+    assert_eq!(state(&run("cargo test | grep -h x", false, false)), (Mark::CannotTell, "piped"));
+    assert_eq!(
+        state(&run("cargo test --no-run && cargo test | tail -3", false, false)),
+        (Mark::CannotTell, "unclean_run")
+    );
+}
+#[test]
+fn a_refused_call_or_one_with_no_result_ran_no_test() {
+    let refused = tests(&codex_turn("rejected by policy", "cargo test 2>&1 | tail -5"), &[]);
+    assert_eq!(state(&refused), (Mark::CannotTell, "no_run"));
+    let call = |background| {
+        let [asked, _] = bash(1, "cargo test", false, background);
+        let rows: Vec<Map<String, Value>> =
+            edit(0, "/wt/a.rs").iter().chain([&asked]).map(|v| v.as_object().unwrap().clone()).collect();
+        tests(&Turn { end: rows.len() - 1, rows, source: "claude", start: 0, last_edit: 0 }, &[])
+    };
+    assert_eq!(state(&call(false)), (Mark::CannotTell, "no_run"));
+    assert_eq!(state(&call(true)), (Mark::CannotTell, "background"));
 }
 #[test]
 fn a_subagent_after_the_test_cannot_tell() {

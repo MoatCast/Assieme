@@ -583,6 +583,7 @@ pub(crate) fn headline(
     now: Timestamp,
 ) -> Value {
     let short: String = b.tip.chars().take(8).collect();
+    let not_run = stored.as_ref().is_some_and(|t| t["state"] == "none" && t["untested"] != true);
     let stored = stored.filter(|t| t["state"] == "ok" || t["state"] == "bad");
     let ended = stored.as_ref().filter(|t| t["unfinished"] != true);
     let mut unchecked = vec![];
@@ -612,6 +613,11 @@ pub(crate) fn headline(
                 run[key] = v.clone();
             }
         }
+        for key in ["none_ran", "none_failed"] {
+            if t[key] == true {
+                run[key] = json!(true);
+            }
+        }
         run
     });
     let mut lint = false;
@@ -636,8 +642,12 @@ pub(crate) fn headline(
         let claim = claims::Claim { kind: ClaimKind::LintPasses, sentence: 0, path: None };
         lint = claims::check(&claim, &[], &turn, &branch).mark == Mark::Matches;
     }
-    json!({"team": team, "role": role, "tip": b.tip, "committed": short, "uncommitted": b.uncommitted == Some(true),
-           "base": b.base, "tests": tests, "lint": lint, "unchecked": unchecked})
+    let mut out = json!({"team": team, "role": role, "tip": b.tip, "committed": short,
+        "uncommitted": b.uncommitted == Some(true), "base": b.base, "tests": tests, "lint": lint, "unchecked": unchecked});
+    if not_run && tests.is_none() {
+        out["not_run"] = json!(true); // no result will come by itself
+    }
+    out
 }
 
 /// The newest main session of (team, role).

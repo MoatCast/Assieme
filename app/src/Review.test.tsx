@@ -181,6 +181,10 @@ test("the opened checks name the skipped tests, the commit, a lint that passed a
     .toEqual(["pytest: Tests pass", "Not checked: the project’s other tests"]);
   expect(await pane({ state: "bad", text: "api: 1 of 10 tests fail", passed: 9, failed: 1 }, { unchecked: ["tests"] }))
     .toEqual(["No conflicts with main", "Not checked: the project’s other tests"]);
+  // a test file that did not load has no failed test to count
+  expect(await pane({ state: "bad", text: "api: Tests fail", unfinished: true }, { unchecked: ["tests"] }))
+    .toEqual(["No conflicts with main", "Not checked: the project’s other tests"]);
+  expect(await pane({ none_ran: true, text: "No test ran" }, { unchecked: ["skipped"] })).toEqual(["No conflicts with main"]);
   // with no work left to merge, or tests that ran on the two together, newer commits are not missing
   expect(await pane({ skipped: 3 }, { unchecked: ["combined"] }, { ahead: 0 })).toEqual([run, "No conflicts with main"]);
   expect(await pane({ skipped: 3, with: "main" }, { unchecked: ["combined"] })).toEqual([`${run}, together with main`, "No conflicts with main"]);
@@ -315,6 +319,31 @@ test("tests of several folders keep the folder's name", async () => {
   await open();
   await click(/Tests pass/);
   expect(document.querySelector(".pane-check")!.textContent).toBe("Tests pass in app, runtime on commit abc");
+});
+
+test("a pass keeps the folder where no test ran, and a failed test its command hid", async () => {
+  const pass = async (over: object) => {
+    cleanup();
+    b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [{ ...OK[0], ...over }, OK[1]] as ReviewData["checks"] }));
+    await open();
+    const said = lines();
+    await click(/^Passed/);
+    return [...said, paneChecks()[0]];
+  };
+  expect(await pass({ text: "Tests pass in a", detail: "No test ran in b.", skipped: 2 }))
+    .toEqual(["Passed: Tests pass, no conflicts›", "Tests pass in a on commit abc, 2 skipped in total. No test ran in b."]);
+  expect(await pass({ text: "api: Tests pass, 9 of 10", passed: 9, failed: 1 }))
+    .toEqual(["Passed: api: Tests pass, 9 of 10, no conflicts›", "api: Tests pass, 9 of 10 on commit abc"]);
+});
+
+test("a run of several folders without a result says that it was together with main", async () => {
+  for (const over of [{ state: "ok", none_ran: true }, { state: "bad", unfinished: true, none_failed: true }]) {
+    b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [{ ...OK[0], text: "No result in a, b", with: "main", ...over }, OK[1]] as ReviewData["checks"] }));
+    await open();
+    await click(/No result in a, b/);
+    expect(paneChecks()).toEqual(["No result in a, b. Assieme ran the tests together with main on commit abc"]);
+    cleanup();
+  }
 });
 
 test("a warning about two files names the other one, for one mark covers both", async () => {
@@ -1272,6 +1301,62 @@ test("the narrow review has the same lines and files, and folds the preview", ()
   expect(screen.getByText("Check what agents say against what they did?")).toBeVisible();
   expect(document.querySelector(".review-foot")!.textContent).not.toContain("Discard");
 }));
+
+test("changes that could not be read are said so, never as no changes, and the checks and Discard stay", async () => {
+  for (const files of [[], DATA.files]) {
+    b.reviewGet.mockResolvedValue(withChecks({ unread: true, diff: "", files, notes: [], checks: COUNTED }));
+    await open();
+    expect([...document.querySelectorAll(".diff-message, .nothing")].map((m) => m.textContent)).toEqual(["Assieme couldn’t read the changes. Open Review again to try again."]);
+    expect(lines()).toEqual(["Passed: 212 tests pass, no conflicts›"]);
+    expect(screen.getByRole("button", { name: "Discard builder-1’s work…" })).toBeEnabled();
+    cleanup();
+  }
+});
+
+test("a run without a test is not shown as passed, also in a narrow review, and its work can merge", async () => {
+  const none = (id: string, text: string) => ({ id, state: "ok", text, detail: "", command: "cargo test", none_ran: true });
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [none("tests", "All 5 tests were skipped"), none("extra-tests", "cargo test: No test ran"), OK[1]] as ReviewData["checks"] }));
+  b.reviewerNote.mockResolvedValue(testsNote("failed", "mismatch"));
+  const shown = () => {
+    expect(lines().slice(0, 2)).toEqual(["Not checked: All 5 tests were skipped›", "Not checked: cargo test: No test ran"]);
+    expect(lines().slice(2, -1).join()).toMatch(/fail/); // the agent's own run
+    expect(lines().slice(-1)).toEqual(["Passed: No conflicts›"]);
+    expect(mergeKey()).toBeEnabled();
+  };
+  await open();
+  shown();
+  await click(/All 5 tests were skipped/);
+  expect(paneChecks()).toEqual(["All 5 tests were skipped. Assieme ran cargo test on commit abc"]);
+  fireEvent.click(mergeKey());
+  await flush();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  cleanup();
+  await narrowly(async () => { await open(); shown(); });
+});
+
+test("a stopped run is not said to have failed tests; a failure beside it is", async () => {
+  const STOPPED = bad("tests", "Tests took over 15 minutes, so they were stopped", { command: "just check", unfinished: true, none_failed: true });
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [STOPPED, OK[1]] as ReviewData["checks"] }));
+  b.reviewerNote.mockResolvedValue(testsNote("passed"));
+  await open();
+  expect(footLine()).toContain("Some tests did not finish. You can still merge, after a confirmation.");
+  expect(lines()).toEqual(["Not checked: Tests took over 15 minutes, so they were stopped›", "Passed: No conflicts›"]);
+  await click("Merge into main");
+  expect(screen.getByRole("dialog", { name: "Some tests did not finish" })).toBeInTheDocument();
+  cleanup();
+  const fails: [string, object, string][] = [
+    ["1 of 10 tests fail", { passed: 9, failed: 1, unfinished: true }, "1 of 10 tests fail. "],
+    ["Tests fail", { passed: 5, failed: 0 }, "The tests fail. "], // a test file that did not load has no failed test to count
+    ["api: Tests fail", { unfinished: true }, "The tests fail. "],
+  ];
+  for (const [text, over, said] of fails) {
+    b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [bad("tests", text, { command: "just check", ...over }), OK[1]] as ReviewData["checks"] }));
+    await open();
+    expect(footLine()).toContain(said);
+    expect(lines()[0]).toContain(`Problem: ${text}, but builder-1’s last run passed›`);
+    cleanup();
+  }
+});
 
 test("the narrow review opens the preview's section when it did not start", () => narrowly(async () => {
   b.previewList.mockResolvedValue([{ team: "shop", role: "builder-1", project: "/p", state: "failed", url: null, reason: "npm run dev stopped." }] as never);

@@ -21,7 +21,8 @@ const FILE: &str = "previews.json";
 const SCRIPTS: [&str; 3] = ["dev", "start", "serve"];
 const INSTALL_SCRIPTS: [&str; 4] = ["preinstall", "install", "postinstall", "prepare"]; // what a package install runs
 
-static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").expect("a fixed pattern"));
+pub(crate) static ANSI: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").expect("a fixed pattern"));
 static MISSING: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?m)(?:^|\s)([\w@./-]+): command not found|Cannot find (?:module|package) '([^']+)'|No module named '?([\w.]+)")
         .expect("a fixed pattern")

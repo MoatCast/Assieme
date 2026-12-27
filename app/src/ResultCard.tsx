@@ -5,7 +5,7 @@ import { agentWork, type AgentWork, type FindingsData, type ReviewWaiting, type 
 import { cut } from "./FinishedCard";
 import { FindingVerdict } from "./Findings";
 import { countLine, isOpen, PRIORITY, sorted, unmergedFixes } from "./findingText";
-import { clock, plural } from "./format";
+import { andList, clock, passes, plural, didNotFinish } from "./format";
 import { isGroup, type ListModel } from "./listModel";
 import { Key, StatusMark, TextAction, withCode } from "./ui";
 import { usePoll } from "./usePoll";
@@ -63,6 +63,9 @@ export default function ResultCard({ team, map, model, data, waiting, onFindings
   const title = (role: string) => reports.find((w) => w.role === role)?.task?.trim();
   const fixes = unmergedFixes(data?.findings ?? [], mine.map((w) => w.role)).filter((f) => f.priority === "high").length;
 
+  const todo = map.tasks?.todo ?? [];
+  const named = todo.length > 2 ? [...todo.slice(0, 2), `${todo.length - 2} more`] : todo;
+
   return (
     <section className="result" aria-label="Result">
       <div className="result-card">
@@ -70,6 +73,7 @@ export default function ResultCard({ team, map, model, data, waiting, onFindings
           <div className="result-words">
             {work[0]?.finished_at && <p className="result-finished">Finished at {work[0].finished_at}</p>}
             <h3>{headline}</h3>
+            {todo.length > 0 && <p className="result-note result-todo">{todo.length} of {plural(map.tasks!.total, "task")} {todo.length === 1 ? "is" : "are"} still in To do: {andList(named)}</p>}
             {fixes > 0 && <p className="result-note">Includes {plural(fixes, "high priority fix", "high priority fixes")}, not merged yet</p>}
           </div>
           <div className="result-keys">
@@ -112,11 +116,14 @@ export default function ResultCard({ team, map, model, data, waiting, onFindings
 
 function Tests({ tests }: { tests: ReviewWaiting["tests"] }) {
   if (!tests) return null;
-  const passed = tests.state === "ok";
+  const [mark, text] = tests.state === "bad" && !didNotFinish(tests) ? ["failed" as const, tests.failed ? `${plural(tests.failed, "test")} failed` : "Tests failed"]
+    : passes(tests) ? ["done" as const, "Tests pass"]
+    : ["pending" as const, tests.state === "bad" ? "Some tests did not finish" : tests.none_ran ? "No test ran"
+      : tests.tested === "earlier" ? "Tests passed earlier" : "Tested on its own branch only"];
   return (
     <span className="result-tests">
-      <StatusMark state={passed ? "done" : "failed"} />
-      {passed ? "Tests pass" : tests.failed ? `${plural(tests.failed, "test")} failed` : "Tests failed"}
+      <StatusMark state={mark} />
+      {text}
     </span>
   );
 }

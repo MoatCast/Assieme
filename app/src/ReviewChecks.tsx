@@ -37,18 +37,23 @@ function passedText(checks: ReviewCheck[]): ReactNode {
   const ok = (id: string) => checks.find((c) => c.id === id && c.state === "ok");
   const [tests, conflicts] = [ok("tests"), ok("conflicts")];
   if (!tests) return conflicts ? "No conflicts" : "Other checks passed";
-  const pass = tests.passed ? `${plural(tests.passed, "test")} ${tests.passed === 1 ? "passes" : "pass"}` : "Tests pass";
+  // a command can end well after a failed test: the service's words have both counts
+  const pass = tests.failed ? tests.text : tests.passed ? `${plural(tests.passed, "test")} ${tests.passed === 1 ? "passes" : "pass"}` : "Tests pass";
   return tests.with ? <>{pass}{together(tests)}</> : conflicts ? `${pass}, no conflicts` : pass;
 }
+
+/** A run without a pass or a failure of its own: what Assieme ran is its proof. */
+const byAssieme = (c: ReviewCheck) => c.state === "none" && !!(c.command || c.with) && !!(c.none_ran || c.unfinished);
 
 /** The tests as the opened checks say them: who ran what, on which commit. Runs in several folders have no one command:
  *  the service's words name the folders. */
 function ranText(c: ReviewCheck, tip: string): ReactNode {
+  if (byAssieme(c)) return <>{c.text}. Assieme ran {c.command ? <code>{c.command}</code> : "the tests"}{together(c)} on commit <code>{tip.slice(0, 8)}</code></>;
   if (c.state !== "ok" && c.state !== "bad") return c.text;
   const says = c.command && c.state === "ok" && c.passed ? `${c.passed} of ${c.passed + (c.failed ?? 0)} tests pass` : c.text;
   return <>
     {says}{c.command && c.skipped ? `, ${c.skipped} skipped` : ""}{c.command && <>, run by Assieme with <code>{c.command}</code></>} on
-    commit <code>{tip.slice(0, 8)}</code>{c.with && ","}{together(c)}{!c.command && c.skipped ? `, ${c.skipped} skipped in total` : ""}
+    commit <code>{tip.slice(0, 8)}</code>{c.with && ","}{together(c)}{!c.command && c.skipped ? `, ${c.skipped} skipped in total` : ""}{c.state === "ok" && c.detail && `. ${c.detail}`}
   </>;
 }
 
@@ -58,11 +63,11 @@ function notChecked(h: Headline | null, data: ReviewData): string | null {
   // a full commit id stands for a starting branch that is gone: it is never shown as a branch name
   const base = !h?.base || /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(h.base) ? "the starting branch" : `\`${h.base}\``;
   const says = {
-    // the agent's own command, or a failure counted in another folder, has its line already
-    tests: data.checks.some((c) => c.id === "extra-tests") || (tests?.state === "bad" && tests.failed) ? "the project’s other tests" : "the tests",
+    // the agent's own command, or a failure in another folder, has its line already
+    tests: data.checks.some((c) => c.id === "extra-tests") || tests?.state === "bad" ? "the project’s other tests" : "the tests",
     combined: `the tests together with ${base}’s newest commits`, skipped: "how many tests were skipped", changes: "the changes",
   };
-  const not = (h?.unchecked ?? []).filter((u) => !(u === "tests" && tests?.state === "running") && !(u === "combined" && (tests?.with || !data.ahead)));
+  const not = (h?.unchecked ?? []).filter((u) => !(u === "tests" && tests?.state === "running") && !(u === "combined" && (tests?.with || !data.ahead)) && !(u === "skipped" && tests?.none_ran));
   return not.length ? `Not checked: ${andList(not.map((u) => says[u]))}` : null;
 }
 
@@ -163,7 +168,7 @@ export function CheckLines({ data, note, lines, open, choosing, readingSaid, fol
     const fails = c.id === "tests" && c.state === "bad";
     const disagree = fails && !c.with && lines.beside && !lines.beside.wrong && lastRun(note) === "passed";
     return (
-      <Line key={key} look={MARKS[c.state]} on={open === key} onOpen={fails || c.detail.trim() ? () => onCheck(key) : undefined} below={follow(c)}>
+      <Line key={key} look={MARKS[c.state]} on={open === key} onOpen={fails || c.detail.trim() || (c.id === "tests" && byAssieme(c)) ? () => onCheck(key) : undefined} below={follow(c)}>
         {fails ? <>{c.text}{together(c)}{disagree && <>, but <code>{data.role}</code>’s last run passed</>}</> : rich(c.id, c.text)}
       </Line>
     );
@@ -274,8 +279,9 @@ export const MarkedWrong = ({ e, busy, onUndo }: { e: Evidence; busy: boolean; o
 const FEW = 5;
 
 /** One list of the changed files, each with what is known about it under its path. */
-export function FileList({ files, open, shows, onPick }: {
+export function FileList({ files, unread, open, shows, onPick }: {
   files: { path: string; add: number; del: number; note: ReactNode }[]; open: string | undefined;
+  unread?: boolean; // git could not list them all
   shows: boolean; // its changes show now, not a check or a step
   onPick: (path: string) => void;
 }) {
@@ -292,7 +298,7 @@ export function FileList({ files, open, shows, onPick }: {
         </button>
       ))}
       {shown.length < files.length && <TextAction size="sm" className="all-files" onClick={() => setAll(true)}>Show all {files.length} files</TextAction>}
-      {files.length === 0 && <p className="nothing">No changes yet.</p>}
+      {files.length === 0 && !unread && <p className="nothing">No changes yet.</p>}
     </div>
   );
 }

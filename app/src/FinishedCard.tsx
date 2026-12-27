@@ -4,7 +4,7 @@ import type { Step } from "./mergeOrder";
 import { HELD } from "./MessageWaiting";
 import { CheckRow, Key, QuestionCard, TextAction, type CardTone, withCode } from "./ui";
 import "./FinishedCard.css";
-import { andList, errorText, plural } from "./format";
+import { andList, didNotFinish, errorText, plural } from "./format";
 import { ranTogether } from "./ReviewTests";
 import { MergeFailed, Refusal, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
@@ -33,27 +33,24 @@ export function proof(h: Headline, role: string): Proof | null {
   const name = h.base && !/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(h.base) ? <code>{h.base}</code> : null;
   const main = name ?? "the starting branch";
   const failed = t?.total ? t.total - (t.passed ?? 0) : 0;
-  const some: Proof = { state: "pending", text: "Some tests did not finish" };
-  // a run that was stopped is stored as failed, and says nothing of the work
-  if (t?.state === "failed" && !failed && h.unchecked?.includes("tests")) return some;
+  if (didNotFinish(t)) return { state: "pending", text: "Some tests did not finish" };
   // a claim is the agent's words alone: without a failed run no test is known to have failed
   if (t && (t.state === "failed" || (t.state === "passed" && failed > 0))) {
     const fail = failed > 0 ? `${failed} of ${t.total} tests failed` : "Tests fail";
-    const others = besides(c);
     if (c?.state === "pending") return { state: "running", text: <>{fail}, checking on {main}</> };
     if (c?.state === "matches" && c.covers) return { state: "note", text: <>{fail}, on {main} too</> };
-    if (others) return { state: "failed", text: <>{fail}, {others} of them not on {main}</> };
-    if (c?.state === "mismatch") return { state: "failed", text: <>{fail}, but not on {main}</> };
+    if (besides(c) && c?.both && failed > 0) return { state: "failed", text: <>{fail}, {c.both} of them on {main} too</> };
+    if (c?.state === "mismatch") return { state: "failed", text: c.same ? <>{fail}, but not on {main}</> : <>{fail}, and one that <code>{role}</code> named passes on {main}</> };
     return { state: "failed", text: fail };
   }
   const not = h.unchecked;
   if (!not) return null;
-  if (t?.state !== "passed") return { state: "pending", text: "No test result yet" };
+  if (t?.none_ran) return { state: "pending", text: !t.skipped ? "No test ran" : t.skipped === 1 ? "The only test was skipped" : `All ${t.skipped} tests were skipped` };
+  if (t?.state !== "passed") return { state: "pending", text: h.not_run ? "The tests did not run" : "No test result yet" };
   if (t.by === "agent") return { state: "pending", text: <>Tested by <code>{role}</code>, not yet by Assieme</> };
-  if (not.includes("tests")) return some;
   if (t.tested === "conflict") return { state: "note", warn: true, text: <>Conflicts with {main}, so tested without it</> };
   if (t.tested === "earlier") return { state: "note", warn: true, text: <>{name ?? "The starting branch"} changed after the tests ran</> };
-  if (not.includes("changes")) return { state: "pending", text: "The changes are too large for Assieme to read" };
+  if (not.includes("changes")) return { state: "pending", text: "The changes are too large or could not be read" };
   if (t.tested !== "together" || not.includes("combined") || !name) return { state: "pending", text: "Tested on its own branch only" };
   const n = t.total;
   return { state: "done", text: <>{n === 1 ? "1 test passes" : n ? `${n} tests pass` : "Tests pass"} together with {name}</>,
