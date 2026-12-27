@@ -228,6 +228,24 @@ fn files_written_and_tested_in_one_shell_step_give_no_false_warning() {
 }
 
 #[test]
+fn a_shell_write_in_another_session_of_the_agent_gives_no_false_warning() {
+    let w = world();
+    let path = w.dir.path().join("other.jsonl");
+    write(&path, &bash(1, "cat > src/y.rs <<'EOF'\nb\nEOF", ""));
+    for subagent in [true, false] {
+        let mut work = w.work("abc");
+        let diff = format!("{DIFF}{}", DIFF.replace("x.rs", "y.rs"));
+        work.changed = crate::reviewer::facts::changed_files(&diff);
+        work.diff = Some(diff);
+        let other = Session { path: path.clone(), source: "claude", subagent, cwd: WT.into(), started: None };
+        work.sessions.insert(0, other);
+        let n = note(w.env(Source::None, None, json!({})), &w.queue, "t", "builder", "abc", work, false);
+        let f = &n["facts"][1];
+        assert_eq!((&f["mark"], &f["state"]), (&json!("cannot_tell"), &json!("shell_step")), "subagent: {subagent}");
+    }
+}
+
+#[test]
 fn one_claim_call_per_key() {
     let w = world();
     let (open, gate) = mpsc::channel();

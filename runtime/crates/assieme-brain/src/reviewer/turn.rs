@@ -174,7 +174,10 @@ pub(crate) fn shell_edit(command: &str, file: &str) -> bool {
     // only where a command starts: `pip install -r requirements.txt` writes no such file. Apart from `TARGET`, whose
     // match may end on the separator this one starts with
     static INSTALL: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r#"(?:^|[;&|(\n])\s*install\s+[^;&|\n]*[ \t]['"]?([^\s'";&|<>()]+)"#).unwrap()
+        regex::Regex::new(
+            r#"(?:^|[;&|(\n]|\b(?:sudo|then|do|else)\s)\s*(?:/\S*/)?install\s+[^;&|\n]*[ \t]['"]?([^\s'";&|<>()]+)"#,
+        )
+        .unwrap()
     });
     let anywhere = (IN_PLACE.is_match(command) || PYTHON.is_match(command)) && names_file(command, file);
     let mut targets = TARGET.captures_iter(command).chain(INSTALL.captures_iter(command));

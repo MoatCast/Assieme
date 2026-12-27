@@ -336,11 +336,23 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
         Read::Working => return empty("working"),
         Read::NotFound => return git_only("no_edits"),
     };
-    let edited: Vec<(String, usize)> =
-        work.sessions.iter().flat_map(|s| turn::edits(&turn::rows(&[s]), &s.cwd, &work.worktree)).collect();
+    let (mut edited, mut elsewhere) = (vec![], vec![]);
+    for s in &work.sessions {
+        let rows = turn::rows(&[s]);
+        edited.extend(turn::edits(&rows, &s.cwd, &work.worktree));
+        // the newest session's shell steps are in `turn`
+        if s.path != main.path {
+            let calls = turn::raw(&rows).calls;
+            let shell = |f: &&String| calls.iter().any(|c| c.change.is_none() && turn::shell_edit(&c.command, f));
+            elsewhere.extend(work.changed.iter().filter(shell).cloned());
+        }
+    }
     let diff = work.diff.as_deref();
-    let facts =
-        vec![facts::tests(&turn, &work.extra), facts::outside_edits(&edited, &turn, diff), facts::skip_markers(diff)];
+    let facts = vec![
+        facts::tests(&turn, &work.extra),
+        facts::outside_edits(&edited, &turn, diff, &elsewhere),
+        facts::skip_markers(diff),
+    ];
     let (message, said) = claims::closing_message(&turn).unzip();
     let sentences: Vec<String> =
         claims::sentences(&said.unwrap_or_default()).iter().map(|s| window::scrub_secrets(s)).collect();

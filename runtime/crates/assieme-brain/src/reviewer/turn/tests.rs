@@ -200,6 +200,9 @@ fn shell_edits_are_writes_that_name_the_file() {
         "install -m 644 /tmp/n.rs runtime/crates/x/src/newteam.rs",
         "cargo build && install /tmp/n.rs newteam.rs",
         "install /tmp/a.rs a.rs\ninstall /tmp/n.rs newteam.rs",
+        "sudo install -m 644 /tmp/n.rs newteam.rs",
+        "/usr/bin/install /tmp/n.rs newteam.rs",
+        "if true; then install /tmp/n.rs newteam.rs; fi",
     ] {
         assert!(shell_edit(command, f), "{command}");
     }
@@ -216,6 +219,7 @@ fn shell_edits_are_writes_that_name_the_file() {
         "cargo install --path runtime/crates/x/src/newteam.rs",
         "cargo test && pip install newteam.rs",
         "cargo test && pip install -r newteam.rs",
+        "sudo pip install -r newteam.rs",
     ] {
         assert!(!shell_edit(command, f), "{command}");
     }
