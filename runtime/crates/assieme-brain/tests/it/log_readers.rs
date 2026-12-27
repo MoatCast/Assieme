@@ -47,8 +47,6 @@ fn agent(a: &Agent) -> Value {
            "refused": a.refused.iter().map(|r| json!([t(r.at), r.label, r.why, r.advice])).collect::<Vec<_>>(),
            "context_limit": a.context_limit,
            "heavy": a.heavy.iter().map(|h| json!([t(h.at), h.kind, h.full, h.label, h.call_id])).collect::<Vec<_>>(),
-           "heavy_end": a.heavy_end.iter().map(|(k, v)| json!([k, t(*v)])).collect::<Vec<_>>(),
-           "failures": a.failures.iter().map(|f| json!([t(f.at), f.sig, ot(f.turn_start), f.label])).collect::<Vec<_>>(),
            "samples": a.samples.iter().map(|(x, n)| json!([t(*x), n])).collect::<Vec<_>>()})
 }
 
@@ -64,13 +62,6 @@ fn as_kept(v: &Value, key: &str) -> Value {
                 })
                 .collect(),
         ),
-        ("heavy_end", Value::Array(rows)) => {
-            let mut rows: Vec<Value> =
-                rows.iter().map(|r| json!([r[0].as_str().unwrap_or(""), r[1].clone()])).collect();
-            rows.sort_by_key(|r| r[0].as_str().unwrap_or("").to_string());
-            rows.dedup_by(|a, b| a[0] == b[0]);
-            Value::Array(rows)
-        }
         ("heavy", Value::Array(rows)) => Value::Array(
             rows.iter()
                 .map(|r| {
