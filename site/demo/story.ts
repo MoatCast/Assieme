@@ -94,18 +94,18 @@ function pane(role: string, agent: string) {
 
 function activity() {
   const rows: any[] = [], s = t();
-  if (s > HELPED) {
-    const ok = s > MOVING;
-    rows.push({ id: "f1", at: at(HELPED), day: day(), title: "Asked builder-1 to try another way", reason: "It had no saved edit or passing test for 10 min.", by: "auto", ok: true,
-      action: "nudge", undo: null, agent: "builder-1", outcome: ok ? "fixed" : "checking", outcome_at: ok ? at(MOVING) : null, check_until: at(HELPED + 600 / SPEED),
-      measured: { minutes: 10, what: "no saved edit or passing test", tokens: null }, problem: "stuck", sent: SENT, team: TEAM, kind: "fix" });
-  }
   rows.unshift({ id: "f2", at: at(HELD), day: day(), title: "Held planner's routine notes until reviewer was free", reason: "9% of today's tokens went on these wake-ups.", by: "auto", ok: true,
     action: "quiet", undo: null, agent: "planner to reviewer", from: "planner", held_for: "reviewer", held_until: finished() ? at(answeredAt! + DONE_AFTER) : null, outcome: "fixed", outcome_at: at(HELD), check_until: null,
     measured: { what: "Repeated wake-ups with no work", minutes: null, tokens: null }, problem: null, team: TEAM, kind: "fix" });
   if (answeredAt !== null) rows.unshift({ id: "a1", at: at(answeredAt), day: day(), title: `Answered builder-2: ${answer}`, reason: QUESTION.text, by: "you", ok: true, action: "answer", undo: null,
     agent: "builder-2", outcome: null, outcome_at: null, check_until: null, measured: null, problem: null, team: TEAM, kind: "answer",
     undo_ended: sinceAnswer() > 5 ? `builder-2 read it at ${at(answeredAt + 5)}.` : null });
+  if (s > HELPED) {
+    const ok = s > MOVING;
+    rows.unshift({ id: "f1", at: at(HELPED), day: day(), title: "Asked builder-1 to try another way", reason: "It had no saved edit or passing test for 10 min.", by: "auto", ok: true,
+      action: "nudge", undo: null, agent: "builder-1", outcome: ok ? "fixed" : "checking", outcome_at: ok ? at(MOVING) : null, check_until: at(HELPED + 600 / SPEED),
+      measured: { minutes: 10, what: "no saved edit or passing test", tokens: null }, problem: "stuck", sent: SENT, team: TEAM, kind: "fix" });
+  }
   if (mergedAt !== null) rows.unshift({ id: "m1", at: at(mergedAt), day: day(), title: "Merged builder-2’s work into main", reason: "", by: "you", ok: true, action: "merge",
     undo: { label: "Undo" }, undo_until: tomorrow(), agent: "builder-2", outcome: null, outcome_at: null, check_until: null, measured: null, problem: null, team: TEAM, kind: "merge" });
   return rows;
@@ -118,7 +118,7 @@ function map() {
   const need = panes.filter((p) => p.state === "asking").length;
   return { team: TEAM, found: false, stopped: false, title: need ? "1 agent needs you" : "All quiet", subtitle: "", panes, strip: [],
     nodes: panes.map((p) => ({ role: p.role, state: p.state, since_s: p.since_s, agent: p.agent, parent: p.role === "planner" ? null : "planner", group: null })),
-    edges: [edge("planner", "builder-1", 2), edge("planner", "builder-2", 2), edge("planner", "tester", 1), ...(t() > TESTED ? [edge("tester", "planner", 1)] : []), { ...edge("planner", "reviewer", 3), empty: 3 }, ...(sinceAnswer() > B1_AFTER ? [edge("builder-1", "planner", 1)] : []), ...(finished() ? [edge("builder-2", "reviewer", 1), edge("builder-2", "planner", 1)] : []), ...(sinceAnswer() > CHECKS_AFTER ? [edge("reviewer", "tester", 1)] : []), ...(reviewed() ? [edge("reviewer", "planner", 1), edge("tester", "reviewer", 1)] : [])],
+    edges: [edge("planner", "builder-1", 2), edge("planner", "builder-2", 2), edge("planner", "tester", 1), ...(t() > TESTED ? [edge("tester", "planner", 1)] : []), { ...edge("planner", "reviewer", 3), empty: 3 }, ...(sinceAnswer() > B1_AFTER ? [edge("builder-1", "planner", 1)] : []), ...(finished() ? [edge("builder-2", "reviewer", 1)] : []), ...(sinceAnswer() > CHECKS_AFTER ? [edge("reviewer", "tester", 1)] : []), ...(reviewed() ? [edge("reviewer", "planner", 1), edge("tester", "reviewer", 1)] : [])],
     waits: [], groups: null, tips: [], done, fixes_today: { fixed: done.filter((r) => r.outcome === "fixed").length, checking: done.filter((r) => r.outcome === "checking").length },
     run: null, open_tasks: 3 - (mergedAt !== null ? 1 : 0) - (t() > TESTED ? 1 : 0), running_min: Math.floor((Date.now() - day0) / 60000), started_ms: day0, last_at: activity()[0]?.at ?? null, last_day: activity()[0]?.day ?? null,
     spend: null, limits: {}, shares: {}, spend_ready: true, budget: { limit: 6_000_000, allowed: null, used: Math.round(900_000 + t() * 14_000), agents: {}, warn_at: null, at_limit: "pause" } };
@@ -143,7 +143,7 @@ const STEPS: Record<string, number> = { planner: 1, "builder-1": 2, "builder-2":
 function handovers() {
   const a = answeredAt ?? 1e9, START = (day0 - t0) / 1000 / SPEED;
   const all: [number, string, string][] = [[START + 3, "planner", "builder-1"], [START + 3, "planner", "builder-2"], [START + 4, "planner", "tester"], [TESTED, "tester", "planner"],
-    [a + B1_AFTER, "builder-1", "planner"], [a + DONE_AFTER, "builder-2", "reviewer"], [a + DONE_AFTER, "builder-2", "planner"], [a + CHECKS_AFTER, "reviewer", "tester"], [a + REVIEWED_AFTER, "reviewer", "planner"]];
+    [a + B1_AFTER, "builder-1", "planner"], [a + DONE_AFTER, "builder-2", "reviewer"], [a + CHECKS_AFTER, "reviewer", "tester"], [a + REVIEWED_AFTER, "reviewer", "planner"]];
   return all.filter(([s]) => s <= t()).map(([s, from, to]) => ({ from, to, at: when(s) }));
 }
 
