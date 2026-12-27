@@ -662,7 +662,8 @@ fn newest(reviews: &Review, team: &str, role: &str, tip: &str) -> Result<Session
 
 const NOT_FOUND: &str = "Assieme could not find this agent's steps.";
 
-/// `reviewer.note`, `reviewer.step`, `reviewer.wrong` and `reviewer.later`; only the app calls them, with the key.
+/// `reviewer.note`, `.step` and `.headline`, which an assistant may read too, and the app's own `reviewer.wrong` and
+/// `reviewer.later`.
 pub fn handlers(reviews: Arc<Review>) -> Handlers {
     #[derive(Deserialize, Default)]
     #[serde(default)]
