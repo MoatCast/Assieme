@@ -275,6 +275,10 @@ fn a_run_without_a_test_does_not_say_that_tests_pass() {
         ("go", "?   \texample.com/a\t[no test files]\n", "No test ran"),
         ("go", "?   \texample.com/a\t[no test files]\nok  \texample.com/b\t0.5s [no tests to run]\n", "No test ran"),
         ("go", "ok  \texample.com/b\t(cached) [no tests to run]\n", "No test ran"),
+        ("python3", "sssss\nRan 5 tests in 0.000s\n\nOK (skipped=5)\n", "All 5 tests were skipped"),
+        ("make", "s\nRan 1 test in 0.000s\n\nOK (skipped=1)\n", "The only test was skipped"),
+        ("python3", "Ran 0 tests in 0.000s\n\nOK\n", "No test ran"),
+        ("make", "Ran 2 tests in 0.1s\n\nOK (skipped=2)\n==== 3 skipped in 0.1s ====\n", "All 5 tests were skipped"),
     ] {
         let r = run(cmd, out);
         assert_eq!((&r["state"], &r["text"], &r["none_ran"]), (&json!("ok"), &json!(text), &json!(true)), "{out}");
@@ -288,10 +292,18 @@ fn a_run_without_a_test_does_not_say_that_tests_pass() {
         ("just", &format!("test result: ok. 3 passed; 0 failed\n{empty}"), "Tests pass"),
         ("npm", "  4 passing (9ms)\nTests:       2 skipped, 2 total\n", "Tests pass"),
         ("uv", "==== 2 skipped, 1 xfailed in 0.1s ====\n", "Tests pass"),
+        ("python3", "Ran 5 tests in 0.000s\n\nOK (skipped=4)\n", "Tests pass"),
+        ("python3", "Ran 3 tests in 0.1s\n\nOK\n", "Tests pass"),
+        ("make", "Ran 2 tests in 0.1s\n\nOK (skipped=2)\nRan 3 tests in 0.1s\n\nOK\n", "Tests pass"),
     ] {
         let r = run(cmd, out);
         assert_eq!((&r["text"], &r["none_ran"]), (&json!(text), &Value::Null), "{out}");
     }
+    // Python 3.12 and later end with 5 when unittest finds no test
+    let found_none = test_result(&["python3".to_string()], 5, "Ran 0 tests in 0.000s\n\nNO TESTS RAN\n");
+    assert_eq!((&found_none["text"], &found_none["none_ran"]), (&json!("No test ran"), &json!(true)));
+    let beside = "Ran 3 tests in 0.1s\n\nOK\nRan 0 tests in 0.000s\n\nNO TESTS RAN\n";
+    assert_eq!(test_result(&["make".to_string()], 5, beside)["state"], "bad", "never a pass with an exit code of 5");
 }
 
 /// Beside a folder whose tests passed, one without a test is not named as passing.

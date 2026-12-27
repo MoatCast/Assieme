@@ -246,15 +246,17 @@ pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
         }
         v
     };
-    if rc == 0 {
-        if let Some(n) = crate::reviewer::runs::none_ran(output).filter(|_| total == 0) {
-            let mut v = with_counts(check("ok", &none_ran_text(Some(n)), "")); // "ok": it can merge
-            v["none_ran"] = json!(true);
-            if n > 0 {
-                v["skipped"] = json!(n);
-            }
-            return v;
+    // unittest ends with 5 when it found no test, from Python 3.12
+    let ended_well = rc == 0 || (rc == 5 && output.lines().any(|l| l == "NO TESTS RAN"));
+    if let Some(n) = crate::reviewer::runs::none_ran(output).filter(|_| ended_well && total == 0) {
+        let mut v = with_counts(check("ok", &none_ran_text(Some(n)), "")); // "ok": it can merge
+        v["none_ran"] = json!(true);
+        if n > 0 {
+            v["skipped"] = json!(n);
         }
+        return v;
+    }
+    if rc == 0 {
         let text = if total > 0 { format!("Tests pass, {passed} of {total}") } else { "Tests pass".into() };
         return with_counts(check("ok", &text, ""));
     }

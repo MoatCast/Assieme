@@ -82,6 +82,9 @@ static NONE_FOUND: LazyLock<regex::Regex> = LazyLock::new(|| {
     ))
     .unwrap()
 });
+/// unittest's result, with how many tests it ran, the skipped ones among them, and how many it skipped.
+static UNITTEST_SKIPPED: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"\bRan (\d+) tests? in \S+\s+OK \(skipped=(\d+)\)").unwrap());
 static RAN: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\d+ (?:passed|failed)").unwrap());
 /// A result of skipped tests alone: Playwright's own line, or the total of a suite that skipped them all.
 static ONLY_SKIPPED: LazyLock<regex::Regex> =
@@ -301,10 +304,21 @@ pub fn skipped(output: &str) -> Option<i64> {
 /// None when one did, or when the output does not say.
 pub fn none_ran(output: &str) -> Option<i64> {
     let text = TEST_NAME.replace_all(output, "");
+    let mut all = 0; // skipped in unittest's results that skipped every test, which are taken out of the text
+    let text = UNITTEST_SKIPPED.replace_all(&text, |c: &regex::Captures| {
+        let of = |i: usize| c[i].parse::<i64>().ok().filter(|n| *n > 0);
+        match of(1).filter(|n| of(2) == Some(*n)) {
+            Some(n) => {
+                all += n;
+                String::new()
+            }
+            None => c[0].to_string(),
+        }
+    });
     let ran = |l: &str| SOME_RAN.is_match(l) || (GO_RAN.is_match(l) && !l.contains("[no tests to run]"));
     let said = |l: &str| [&RAN, &SUMMARY, &ONLY_SKIPPED, &NONE_FOUND].iter().any(|r| r.is_match(l));
-    let none = !text.lines().any(ran) && text.lines().any(said);
-    none.then(|| skips(output).map_or(0, |(n, _)| n))
+    let none = !text.lines().any(ran) && (all > 0 || text.lines().any(said));
+    none.then(|| all + skips(&text).map_or(0, |(n, _)| n))
 }
 
 /// The sum of the skipped tests, and whether a result of tests that ran was read beside it.
