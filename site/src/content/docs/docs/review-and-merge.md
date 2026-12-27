@@ -43,8 +43,8 @@ also names what Assieme did not check.
 
 Assieme runs the tests when you open the review, in a temporary copy of the project. The copy combines the agent's last
 commit with the newest version of the branch that receives the change, so a problem that appears only when the two meet
-shows before you merge. If the two conflict, Assieme tests the agent's commit without your branch, and the agent's card
-says so.
+shows before you merge. If the two conflict, Assieme tests the agent's commit without your branch. If those tests
+pass, the agent's card says **Conflicts with `main`, so tested without it**.
 
 The tests run on your Mac with your permissions, and stop after 15 minutes. If another full test run or a build is going
 on, the tests line says **Waiting to run the tests…**, because [full tests and builds take
@@ -66,13 +66,15 @@ When tests fail, Assieme checks whether the same tests also fail on your branch 
 by itself if your tests run with pytest or cargo-nextest and the output names every failing test. It also checks when an
 agent names a test and says that it already fails on your main branch. It does neither for an agent in a container.
 
-The result follows the number of failures, in the review and on the agent's card:
+The result follows the number of failures in the review. The agent's card shows the same result, with "failed" instead of
+"fail":
 
 | Result | What it means |
 |---|---|
 | **3 of 212 tests fail, on `main` too** | Every failing test also fails without the agent's work. You can merge without an extra question |
 | **3 of 212 tests fail, 2 of them on `main` too** | One failure is new. **Ask builder to fix it** asks only for that one |
-| **3 of 212 tests fail, but not on `main`** | The tests pass without the agent's work |
+| **3 of 212 tests fail, but not on `main`** | None of these tests fails without the agent's work. A test that the agent added may not exist there |
+| **3 of 212 tests fail, and one that `builder` named passes on `main`** | The agent said that this test already failed on your branch, but it passes there |
 
 If Assieme cannot tell, the line shows only the failures.
 
@@ -158,8 +160,11 @@ Your own uncommitted edits do not stop a merge, unless they change the same line
 
 If the tests failed, did not run or are still running, or the agent is still working, Assieme asks you to confirm. Click
 **Merge anyway** to continue, or **Not yet** to go back. When Assieme can count the failures, the button gives the
-number, such as **Merge with 2 failing tests**. It does not ask about failing tests if [all of them also fail on your
-branch](#when-the-tests-also-fail-on-main), or if no test ran or all were skipped, so read the tests line first.
+number, such as **Merge with 2 failing tests**.
+
+Assieme does not ask because of the tests if [every failing test also fails on your
+branch](#when-the-tests-also-fail-on-main), or if the tests line says **No test ran** or that all tests were skipped.
+Read that line before you merge. If pytest reports that it found no tests, Assieme does ask.
 
 ### Merge with your own uncommitted edits
 

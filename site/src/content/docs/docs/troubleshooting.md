@@ -146,9 +146,10 @@ themselves.
 | `package.json` has no test script, or its packages are not installed | Ask the agent to add the script, or install the packages in the agent's copy, then open Review again |
 | The tests need a file that git ignores, such as `.env` | Ask the agent to make the tests work without it, or merge after you test the change yourself |
 | "No test ran", or every test was skipped | Check the test command and its settings. This does not count as a pass, but Assieme does not ask you to confirm before it merges |
+| "No tests found" | pytest found no tests. Check the test command and its folder |
 | The agent works in a container | Assieme does not run its tests on your Mac. Ask the agent to run them |
 
-When the tests did not run, Assieme asks you to confirm before it merges.
+When Assieme could not run the tests, or pytest found none, it asks you to confirm before it merges.
 
 ## You cannot merge or undo
 

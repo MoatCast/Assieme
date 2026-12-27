@@ -98,7 +98,7 @@ in these situations:
   once. Claude Code then puts your text back in the prompt. In Codex, press **↑** in the prompt until your text is back.
 - **The agent is asking you a question.** The message goes in after you answer.
 - **The agent is paused.** The message goes in when the agent continues.
-- **The agent is still starting.** A message from another agent goes in after the agent has started and has its brief.
+- **The agent is still starting.** The message goes in after the agent has its brief.
 
 ### Use the Board
 

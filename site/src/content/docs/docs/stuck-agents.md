@@ -18,7 +18,7 @@ true of any agent in a container.
 | **No progress** | An agent that can edit has worked for 10 minutes without a saved edit or a passing test. Any agent has been silent for 10 minutes in the middle of its work | Tells it to try a different approach, or to say what is blocking it |
 | **Memory that keeps filling up** | An agent without progress has filled its memory three times in 15 minutes | Tells it to read less at a time |
 | **Hung command** | Claude Code only: a command in the background has had no output and used no processor time for 20 minutes | Tells the agent to stop the command and run it again |
-| **Memory full** | An idle agent that exchanges messages with others has used more than 75% of its memory, and at least 150,000 tokens | Nothing by default, as small details can be lost. If you turn this fix on, Assieme sends `/compact`, which shortens the conversation |
+| **Memory full** | An idle agent that exchanges messages with others has used more than 75% of its memory, and at least 150,000 tokens | This fix is off by default, as small details can be lost. If you turn it on, Assieme sends `/compact`, which shortens the conversation |
 | **Messages with no new work** | One agent's messages keep waking another that then has no work to do | Holds routine messages so that they do not wake the other agent. They arrive when it is next working, or after 20 minutes. Questions always go through |
 
 "Memory" here means the agent's context: the part of the conversation it can still use.
@@ -101,6 +101,9 @@ Open **Settings › Fixes**. Each fix has three settings:
 | **Automatic** | Applies the fix and lists it in Activity. This is the default, except for **Memory full** |
 | **Ask first** | Shows the problem in **Needs you**, with a button that applies the fix |
 | **Off** | Does not apply or offer the fix. It lists the problem in Activity. This is the default for **Memory full** |
+
+If you installed Assieme before version 0.9.0, **Memory full** keeps the setting you had. That is **Automatic**, unless you
+changed it.
 
 **No progress** also covers **Memory that keeps filling up** and **Hung command** in the table above. Its time can be 5
 to 120 minutes; the default is 10. The limit for **Memory full** can be 50% to 95%; the default is 75%. The fix never

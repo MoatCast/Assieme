@@ -129,8 +129,9 @@ draft again.
 
 ## What the session can see
 
-A connected session can read your agents' terminals and changes when you ask about them. That text goes to Anthropic or
-OpenAI, as the rest of the session does. See the [privacy policy](./privacy-policy.md).
+A connected session can read your agents' terminals, changes and recorded steps when you ask about them. A recorded step
+is a command with the end of its output, or an agent's message. That text goes to Anthropic or OpenAI, as the rest of the
+session does. See the [privacy policy](./privacy-policy.md).
 
 If you chose a model to [check what agents say](./how-it-checks-claims.md#choose-who-reads-the-message), a session that
 reads the evidence can start that check. The model then gets the agent's last message, as when you open the review.
