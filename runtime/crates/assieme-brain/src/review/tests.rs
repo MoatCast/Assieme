@@ -230,6 +230,28 @@ fn the_projects_own_test_recipe_runs_with_build_limits() {
 }
 
 #[test]
+fn a_result_says_how_many_tests_were_skipped() {
+    let cmd = ["pytest".to_string()];
+    assert_eq!(test_result(&cmd, 0, "3 passed, 2 skipped in 0.1s\n")["skipped"], 2);
+    assert_eq!(test_result(&cmd, 1, "1 failed, 2 passed, 1 skipped in 0.1s\n")["skipped"], 1);
+    assert_eq!(test_result(&["go".into(), "test".into()], 0, "ok  \tpkg\t0.01s\n")["skipped"], Value::Null);
+    let one = |out: &str| test_result(&cmd, 0, out);
+    let two = |b: Value| {
+        combine(vec![(PathBuf::from("a"), one("3 passed, 2 skipped in 0.1s\n")), (PathBuf::from("b"), b)], &[])
+    };
+    assert_eq!(two(one("1 passed, 1 skipped in 0.1s\n"))["skipped"], 3);
+    assert_eq!(two(check("ok", "Tests pass", ""))["skipped"], Value::Null, "one of them is unknown");
+    assert_eq!(
+        two(test_result(&cmd, 1, "1 failed, 2 passed, 1 skipped in 0.1s\n"))["skipped"],
+        3,
+        "also when one fails"
+    );
+    let failed = test_result(&cmd, 1, "1 failed, 2 passed in 0.1s\n");
+    let partly = combine(vec![(PathBuf::from("a"), failed)], &[PathBuf::from("web")]);
+    assert_eq!((&partly["state"], &partly["skipped"]), (&json!("bad"), &Value::Null), "web's tests did not run");
+}
+
+#[test]
 fn each_changed_package_is_tested_or_named() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path();
@@ -409,6 +431,9 @@ fn waiting_reuses_its_answer_until_a_ref_moves() {
     assert_eq!(calls(), 1);
     commit(&w.dev, "b.txt", "b\n");
     assert_eq!(w.review.waiting()[0]["ahead"], 2);
+    w.tested("dev", "ok");
+    let tested = w.review.waiting()[0]["tests"].clone();
+    assert_eq!((&tested["state"], &tested["on"]), (&json!("ok"), &json!(w.tip())), "the commit the run was on");
     sh(&w.project, &["merge", "-q", "--ff-only", &format!("assieme/{}/dev", w.team)]);
     assert_eq!(w.review.waiting(), Vec::<Value>::new());
 }
@@ -1642,8 +1667,11 @@ fn review_tests_the_work_together_with_main() {
     finished(&w, &project, &tip);
     let alone = look(true);
     assert_eq!((&alone["state"], &alone["with"]), (&json!("ok"), &Value::Null), "main has not moved: {alone}");
+    let state = || w.review.tested_state("t1", "dev", &tip, &w.review.stored_tests(&project, &tip).unwrap());
+    assert_eq!(state(), Some("together"), "the branch holds all of main");
 
     commit(&w.project, "b.txt", "b\n");
+    assert_eq!(state(), Some("earlier"));
     let main = w.main();
     let e = w.review.merged("t1", "dev", &tip, false, &[]).unwrap_err().message;
     assert!(e.starts_with("main has changed since the tests ran."), "{e}");
@@ -1652,6 +1680,7 @@ fn review_tests_the_work_together_with_main() {
     finished(&w, &project, &tip);
     let both = look(true);
     assert_eq!((&both["state"], &both["with"]), (&json!("bad"), &json!("main")), "{both}");
+    assert_eq!(state(), Some("together"));
     let e = w.review.merged("t1", "dev", &tip, false, &[]).unwrap_err().message;
     assert_eq!(e, "The tests have not passed on this branch together with main.");
     assert_eq!(w.main(), main);
@@ -1672,6 +1701,43 @@ fn review_tests_the_work_together_with_main() {
     // once it is merged, main can move without another run
     w.review.merged("t1", "dev", &tip, true, &[]).unwrap();
     commit(&w.project, "c.txt", "c\n");
+}
+
+#[test]
+fn work_that_conflicts_with_main_was_tested_alone() {
+    let w = world("t1", false);
+    commit(&w.dev, "a.txt", "dev\n");
+    commit(&w.project, "a.txt", "main\n");
+    w.tested("dev", "ok");
+    let (project, tip) = (w.project.display().to_string(), w.tip());
+    let stored = w.review.stored_tests(&project, &tip).unwrap();
+    assert_eq!(w.review.tested_state("t1", "dev", &tip, &stored), Some("conflict"));
+}
+
+/// The branch holds all of main, but a merge first commits the edits saved for the team, and those conflict with it.
+#[test]
+fn work_that_conflicts_with_the_saved_edits_was_tested_alone() {
+    let w = world("t1", false);
+    let project = w.project.display().to_string();
+    std::fs::write(w.project.join(".git/info/exclude"), ".assieme/\n").unwrap();
+    commit(&w.project, "mine", "one\n");
+    std::fs::write(w.project.join("mine"), "saved\n").unwrap();
+    std::fs::write(w.project.join("other"), "saved\n").unwrap();
+    crate::setup::folder_save(&project).unwrap();
+    let tm = Team { name: w.team.clone(), project: project.clone(), ..Team::default() };
+    let role = Role { name: "two".into(), checkout: "branch".into(), ..Role::default() };
+    let two = worktree::ensure(&tm, &role).unwrap();
+    let two = Path::new(&two);
+    commit(two, "b", "b\n");
+    std::fs::write(w.project.join("mine"), "main\n").unwrap();
+    sh(&w.project, &["commit", "-q", "-m", "mine", "--", "mine"]);
+    sh(two, &["merge", "-q", "-s", "ours", "--no-edit", "main"]);
+    commit(two, "mine", "agent\n");
+    w.tested("two", "ok");
+    let tip = sh(two, &["rev-parse", "HEAD"]);
+    let stored = w.review.stored_tests(&project, &tip).unwrap();
+    let refused = w.review.merged("t1", "two", &tip, false, &[]).unwrap_err().message;
+    assert_eq!(w.review.tested_state("t1", "two", &tip, &stored), Some("conflict"), "{refused}");
 }
 
 /// The merge takes the commit the person saw, whichever way main is merged into.
@@ -1852,6 +1918,9 @@ fn work_goes_back_to_the_branch_it_started_from() {
         (&json!(1), &json!("feature")),
         "the work still shows, and only the work"
     );
+    w.tested("two", "ok");
+    let stored = w.review.stored_tests(w.project.to_str().unwrap(), &tip).unwrap();
+    assert_eq!(w.review.tested_state(&w.team, "two", &tip, &stored), None, "no branch to be tested with");
     assert_eq!(w.main(), main);
 }
 
@@ -2067,6 +2136,7 @@ fn a_test_run_that_panics_ends_as_bad() {
     assert_eq!(got["state"], "bad");
     assert_eq!(got["text"], "Couldn't finish the tests");
     assert_eq!(got["detail"], "The test run stopped unexpectedly. Run the tests again.");
+    assert_eq!(got["unfinished"], true);
     assert_eq!(w.review.tests_check("t", &project, &path, &tip, None, &[], true, true)["state"], "running");
 
     // an extra run beside a failed one: the failure and its text stay

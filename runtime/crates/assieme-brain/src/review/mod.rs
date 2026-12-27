@@ -458,9 +458,10 @@ impl Review {
     fn with_tests(&self, project: &str, row: &Value) -> Value {
         let mut row = row.clone();
         let stored = self.stored_tests(project, row["tip"].as_str().unwrap_or(""));
-        row["tests"] = stored
-            .filter(|t| t["state"] == "ok" || t["state"] == "bad")
-            .map_or(Value::Null, |t| json!({"state": t["state"], "passed": t["passed"], "failed": t["failed"]}));
+        row["tests"] = stored.filter(|t| t["state"] == "ok" || t["state"] == "bad").map_or(
+            Value::Null,
+            |t| json!({"state": t["state"], "passed": t["passed"], "failed": t["failed"], "on": t["on"]}),
+        );
         row
     }
 

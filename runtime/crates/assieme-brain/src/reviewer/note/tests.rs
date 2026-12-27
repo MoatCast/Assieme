@@ -155,6 +155,30 @@ fn the_headline_prefers_assiemes_run_then_the_agents() {
     let h = headline("t", "builder", branch(), Some(running), &s, Timestamp::now());
     assert_eq!((&h["tests"]["by"], &h["tests"]["state"]), (&json!("agent"), &json!("passed")));
     assert_eq!(headline("t", "builder", branch(), None, &[], Timestamp::now())["tests"], Value::Null);
+
+    let of = |stored: Option<Value>| headline("t", "builder", branch(), stored, &s, Timestamp::now());
+    let run = |over: Value| {
+        let mut t = json!({"state": "ok", "passed": 5, "failed": 0, "skipped": 2, "tested": "together"});
+        t.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
+        Some(t)
+    };
+    let h = of(run(json!({})));
+    assert_eq!(
+        (&h["base"], &h["tests"]["skipped"], &h["tests"]["tested"]),
+        (&json!("main"), &json!(2), &json!("together"))
+    );
+    assert_eq!(h["unchecked"], json!([]));
+    assert_eq!(of(run(json!({"tested": "earlier", "skipped": null})))["unchecked"], json!(["combined", "skipped"]));
+    assert_eq!(of(run(json!({"tested": "conflict"})))["unchecked"], json!(["combined"]));
+    assert_eq!(of(run(json!({"tested": null})))["unchecked"], json!(["combined"]), "unknown is never shown as good");
+    let stopped = of(run(json!({"state": "bad", "unfinished": true})));
+    assert_eq!((&stopped["unchecked"], &stopped["tests"]["tested"]), (&json!(["tests"]), &Value::Null));
+    assert_eq!(stopped["tests"]["skipped"], Value::Null);
+    assert_eq!(of(None)["unchecked"], json!(["tests"]), "the agent's own run is not Assieme's");
+    let mut big = branch();
+    big.diff = None;
+    let h = headline("t", "builder", big, run(json!({})), &s, Timestamp::now());
+    assert_eq!(h["unchecked"], json!(["changes"]));
 }
 
 #[test]

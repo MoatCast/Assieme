@@ -604,11 +604,15 @@ fn queued(pane_list: &mut [Value], rows: &[Value], now: Timestamp) {
     }
 }
 
-/// The Board's tasks as the team's header counts them, without the team's own first card; None when it has no others.
+/// The Board's tasks as the team's header counts them, with the titles of those still in To do, oldest first; without
+/// the team's own first card. None when it has no others.
 fn task_counts(cards: &[Value]) -> Option<Value> {
-    let others: Vec<&Value> = cards.iter().filter(|c| c["own"] != true).collect();
+    let mut others: Vec<&Value> = cards.iter().filter(|c| c["own"] != true).collect();
+    others.sort_by_key(|c| c["ms"].as_i64());
+    let todo: Vec<&Value> = others.iter().filter(|c| c["status"] == "todo").map(|c| &c["title"]).collect();
     let count = |status: &str| others.iter().filter(|c| c["status"] == status).count();
-    (!others.is_empty()).then(|| json!({"done": count("done"), "review": count("review"), "total": others.len()}))
+    (!others.is_empty())
+        .then(|| json!({"done": count("done"), "review": count("review"), "total": others.len(), "todo": todo}))
 }
 
 /// How the team's run stands, and the Activity rows of what was done for the person.

@@ -58,6 +58,18 @@ static SUMMARY: LazyLock<regex::Regex> = LazyLock::new(|| {
 static TEST_NAME: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"(?m)^\s*(?:\d+[\t→]\s*)?(?:[✔✖▶﹣]|(?:not )?ok \d|# Subtest:).*$").unwrap());
 
+/// A Go package's result, also with a task runner's prefix before it: Go prints no count of skipped tests.
+static GO_PACKAGE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?m)(?:^|[ \t])(?:ok|FAIL)[ \t]+\S+[ \t]+(?:\d+\.\d+s|\(cached\))").unwrap());
+static RAN: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\d+ (?:passed|failed)").unwrap());
+/// A result of skipped tests alone: Playwright's own line, or the total of a suite that skipped them all.
+static ONLY_SKIPPED: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"^[\s=]*\d+ skipped(?:\s*$| in )|Tests:?\s+\d+ skipped").unwrap());
+static SKIPPED: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(\d+) (?:skipped|ignored)").unwrap());
+/// Node's (`# skipped 1`) and Bun's (` 2 skip`) own lines.
+static SKIP_LINE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?:^|\s)(?:[#ℹ] skipped (\d+)|(\d+) skip)\s*$").unwrap());
+
 /// The command's segments, each with the separator after it (`&&`, `|`, `;`, `&`, or "" at the end).
 fn parts(command: &str) -> Option<Vec<(Vec<String>, String)>> {
     let sep = |t: &str| !t.is_empty() && t.chars().all(|c| ";&|()\n".contains(c));
@@ -234,6 +246,14 @@ pub fn summary(output: &str) -> Option<(i64, i64)> {
     }
 }
 
+/// nextest's output without the result lines of a failed test's own output, which it shows indented; None when nextest
+/// did not run.
+fn nextest(output: &str) -> Option<String> {
+    let own = |l: &&str| !(l.starts_with(' ') && l.trim_start().starts_with("test result:"));
+    let ran = output.lines().any(|l| l.trim_start().starts_with("Summary ["));
+    ran.then(|| output.lines().filter(own).collect::<Vec<_>>().join("\n"))
+}
+
 /// Tests passed and failed in a run's output. A Cargo workspace prints one result per crate; other runners end on the
 /// total (Vitest's file count comes first).
 pub fn counts(program: &str, output: &str) -> (i64, i64) {
@@ -242,16 +262,34 @@ pub fn counts(program: &str, output: &str) -> (i64, i64) {
         let found: Vec<i64> = pattern.captures_iter(text).filter_map(|c| c[1].parse().ok()).collect();
         if program == "cargo" { found.iter().sum() } else { found.last().copied().unwrap_or(0) }
     };
-    // nextest shows a failed test's own output indented, with a result line of its own
-    let nextest = program == "cargo" && output.lines().any(|l| l.trim_start().starts_with("Summary ["));
-    let own = |l: &&str| !(l.starts_with(' ') && l.trim_start().starts_with("test result:"));
-    let kept = nextest.then(|| output.lines().filter(own).collect::<Vec<_>>().join("\n"));
+    let kept = if program == "cargo" { nextest(output) } else { None };
     let output = kept.as_deref().unwrap_or(output);
     let results = |text: &str| (count("passed", text), count("failed", text));
     let Some((passed, failed)) = summary(output) else { return results(output) };
     // another runner's results add to Node's or Bun's, so neither hides the other's failures
     let other = results(&TEST_NAME.replace_all(output, ""));
     (passed + other.0, failed + other.1)
+}
+
+/// Tests skipped, from the same summary lines; None when a runner prints no such count, or no result was read.
+pub fn skipped(output: &str) -> Option<i64> {
+    let text = TEST_NAME.replace_all(output, "");
+    if GO_PACKAGE.is_match(&text) {
+        return None;
+    }
+    let kept = nextest(&text);
+    let (mut skipped, mut counted) = (0, false);
+    // Vitest and Jest count skipped files as well
+    let files = |l: &&str| l.contains("Test Files") || l.contains("Test Suites");
+    for line in kept.as_deref().unwrap_or(&text).lines().filter(|l| !files(l)) {
+        let ran = RAN.is_match(line);
+        counted |= ran || SUMMARY.is_match(line);
+        let of = if ran || ONLY_SKIPPED.is_match(line) { &SKIPPED } else { &SKIP_LINE };
+        for c in of.captures_iter(line) {
+            skipped += c.get(1).or(c.get(2))?.as_str().parse::<i64>().ok()?;
+        }
+    }
+    counted.then_some(skipped)
 }
 
 #[cfg(test)]
@@ -397,5 +435,49 @@ mod tests {
         let inner = "    test result: FAILED. 0 passed; 1 failed; 0 ignored\n     Summary [ 0.009s] 3 tests run: 2 passed, 1 failed, 0 skipped\n";
         assert_eq!(counts("cargo", inner), (2, 1));
         assert_eq!(counts("vitest", "Test Files 2 passed\nTests 40 passed"), (40, 0));
+    }
+
+    #[test]
+    fn skipped_tests_are_counted_from_the_summary_lines() {
+        for (out, want) in [
+            (
+                "test result: ok. 3 passed; 0 failed; 2 ignored; 0 measured\ntest result: ok. 1 passed; 0 failed; 1 ignored\n",
+                Some(3),
+            ),
+            (
+                "    test result: ok. 1 passed; 0 failed; 9 ignored\n     Summary [ 0.009s] 3 tests run: 3 passed, 4 skipped\n",
+                Some(4),
+            ),
+            (" Test Files  1 passed | 1 skipped (2)\n      Tests  3 passed | 2 skipped (5)\n", Some(2)),
+            ("Test Suites: 1 skipped, 1 passed, 2 total\nTests:       2 skipped, 3 passed, 5 total\n", Some(2)),
+            ("==== 3 passed, 2 skipped in 0.12s ====\n", Some(2)),
+            ("3 passed in 0.12s\n", Some(0)),
+            ("\u{2139} pass 5\n\u{2139} fail 0\n\u{2139} skipped 1\n", Some(1)),
+            (" 5 pass\n 2 skip\n 0 fail\n", Some(2)),
+            ("  2 skipped\n  3 passed (4.5s)\n", Some(2)),
+            (
+                "web:test:  Test Files  1 passed | 1 skipped (2)\nweb:test:       Tests  3 passed | 2 skipped (5)\n",
+                Some(2),
+            ),
+            ("ok  \texample.com/pkg\t0.01s\n", None),
+            ("Tests:       2 skipped, 3 passed, 5 total\nok  \texample.com/pkg\t0.01s\n", None),
+            ("\u{2714} says 7 skipped (1ms)\n\u{2139} pass 1\n\u{2139} fail 0\n\u{2139} skipped 0\n", Some(0)),
+        ] {
+            assert_eq!(skipped(out), want, "{out}");
+        }
+    }
+
+    /// Beside another suite's result, one that skipped all of its tests still counts: never 0.
+    #[test]
+    fn a_suite_with_only_skipped_tests_still_counts() {
+        for only in [
+            "2 skipped in 0.12s",
+            "==== 2 skipped in 0.12s ====",
+            "      Tests  2 skipped (2)",
+            "Tests:       2 skipped, 2 total",
+        ] {
+            assert_eq!(skipped(only), None, "no test ran: {only}");
+            assert_eq!(skipped(&format!("3 passed in 0.12s\n{only}\n")), Some(2), "{only}");
+        }
     }
 }
