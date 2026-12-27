@@ -97,6 +97,9 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("review.test_command", "Shows the team's test command, or the one its agents ran most today.", &[("team", "team name")], false),
     ("review.set_test_command", "Sets the command Assieme runs to test this team's work.", &[("team", "team name"), ("command", "one command, such as just check")], true),
     ("review.run_tests", "Runs this test command on the team's machine, on the agent's last commit, combined with the branch it merges into. review.get shows the result.", &[("team", "team name"), ("role", "agent name in the team"), ("command", "the test command, such as cd app && npm test")], true),
+    ("reviewer.headline", "Shows in short what was tested on an agent's last commit, and in `unchecked` what Assieme could not check.", &[("team", "team name"), ("role", "agent name in the team")], false),
+    ("reviewer.note", "Compares what an agent did and said with its recorded steps and git: tests after its last edit, files no step edited, tests switched off, and claims without a step. If the person chose a model for claim checks, it is asked once per commit, within its daily limit.", &[("team", "team name"), ("role", "agent name in the team"), ("tip", "the commit shown by review.get")], false),
+    ("reviewer.step", "Shows one step that reviewer.note cites: the command and the end of its output, or the agent's message.", &[("team", "team name"), ("role", "agent name in the team"), ("tip", "the commit shown by review.get"), ("row", "the row reviewer.note gives")], false),
     ("reviewer.sources", "Lists the models that can check an agent's work before review.", &[], false),
     ("reviewer.status", "Shows which model checks reviews, and whether it answers.", &[], false),
     ("reviewer.choose", "Chooses the model that checks reviews. A computer on the network is paired in Settings first.", &[("source", "one from reviewer.sources, or {\"kind\": \"none\"}")], true),
@@ -268,7 +271,7 @@ mod tests {
         for name in ["review.set_test_command", "review.run_tests", "reviewer.choose", "logs.clear"] {
             assert!(asks(name), "{name}");
         }
-        for name in ["review.test_command", "reviewer.sources", "reviewer.status"] {
+        for name in ["review.test_command", "reviewer.sources", "reviewer.status", "reviewer.note", "reviewer.step"] {
             assert!(CATALOGUE.get(name).is_some_and(|a| !a.changes), "{name}");
         }
     }

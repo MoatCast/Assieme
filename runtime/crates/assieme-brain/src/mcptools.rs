@@ -31,6 +31,13 @@ fn pane(p: &Value) -> Value {
     if p["dismissed"] == true {
         out["dismissed"] = true.into();
     }
+    if p["settling"] == true {
+        out["settling"] = true.into();
+    }
+    let running = p["subagents"].as_array().map_or(0, |s| s.iter().filter(|s| s["state"] == "running").count());
+    if running > 0 {
+        out["subagents_running"] = running.into();
+    }
     if let Some(fix) = p["fix"].as_object() {
         let buttons = fix["buttons"].as_array().cloned().unwrap_or_default();
         let labels = |kinds: &[&str], key: &str| -> Vec<Value> {
@@ -787,6 +794,14 @@ impl Tools {
             Some(b) => {
                 self.brain.act(team, role, p["fix"]["id"].as_str().unwrap_or(""), b["id"].as_str().unwrap_or(""), by)
             }
+            None if action == "compact"
+                && p["memory_full"] == true
+                && crate::settings::load(None)["fixes"][action] == "off" =>
+            {
+                Ok(json!({"ok": false, "detail": format!(
+                    "{role}'s memory is filling up, but Memory full is off in Settings › Fixes. If the person wants this \
+                     fix, set fixes.compact to ask or auto with settings.set.")}))
+            }
             None => Ok(json!({"ok": false, "detail": format!("{role} doesn't need this right now.")})),
         }
     }
@@ -1275,6 +1290,39 @@ pub(crate) mod tests {
     fn row(state: &str) -> Value {
         json!({"address": "t2", "state": "live", "created_ms": 1, "status": {"state": state}, "turn": 4,
             "labels": {"assieme.team": "crew", "assieme.role": "b", "assieme.briefed": "1"}, "argv": ["claude"]})
+    }
+
+    #[test]
+    fn a_row_says_who_settles_a_stop_and_how_many_subagents_run() {
+        let one = |state: &str| json!({"task": "Read the docs", "state": state, "seconds": 5});
+        let got =
+            pane(&json!({"role": "b", "settling": true, "subagents": [one("running"), one("done"), one("silent")]}));
+        assert_eq!((&got["settling"], &got["subagents_running"]), (&json!(true), &json!(1)));
+        let plain = pane(&json!({"role": "b", "subagents": [one("done")]}));
+        assert!(plain.get("settling").is_none() && plain.get("subagents_running").is_none(), "{plain}");
+    }
+
+    /// Memory full is off unless the person turned it on: "doesn't need this" would be false.
+    #[test]
+    fn a_full_memory_is_named_when_its_fix_is_off() {
+        let _env = lock(&ENV);
+        let at = jiff::Timestamp::now().to_string();
+        let log = |tokens: u64| {
+            [
+                json!({"type": "user", "uuid": "1", "timestamp": at, "cwd": "$CWD", "message": {"role": "user", "content": "Go."}}),
+                json!({"type": "assistant", "uuid": "2", "timestamp": at, "cwd": "$CWD", "message": {"role": "assistant", "id": "m",
+                    "model": "claude-haiku-4-5", "stop_reason": "end_turn", "content": [{"type": "text", "text": "Done."}],
+                    "usage": {"input_tokens": tokens, "output_tokens": 5}}}),
+            ]
+        };
+        let ask = |tokens: u64| {
+            let (tools, _core, _tmp) = crew(row("idle"), &box_below(), &log(tokens));
+            tools.fix("crew", "b", "compact", "assistant").unwrap()
+        };
+        let full = ask(190_000);
+        assert_eq!(full["ok"], false);
+        assert!(full["detail"].as_str().unwrap().contains("Memory full is off in Settings"), "{full}");
+        assert_eq!(ask(1_000)["detail"], "b doesn't need this right now.");
     }
 
     fn box_below() -> String {

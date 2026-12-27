@@ -55,7 +55,7 @@ Settings instead.
 - **Answer and steer.** "Tell the builder to keep the old API." "Answer the reviewer: yes, both formats."
 - **Design a team.** "Design an Assieme team for this project." The session asks up to four questions, then drafts the
   team. The draft opens in Assieme, where you check it and start it.
-- **Review and merge.** "Show me what the builder changed." "Run its tests, then merge it."
+- **Review and merge.** "Show me what the builder changed." "What did Assieme not check?" "Run its tests, then merge it."
 - **Change a setting.** "Limit the team to 3 million tokens a day." "Run this every Monday morning."
 
 The session can do almost all the work that the Assieme app can. Say the team's name if you run more than one. In Codex,
