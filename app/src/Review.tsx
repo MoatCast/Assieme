@@ -5,13 +5,14 @@ import {
   reviewNote, reviewPullRequest, reviewUnsaved, reviewerStep,
   type DiscardResult, type MergeResult, type ReviewCheck, type ReviewData, type ReviewView,
 } from "./bridge";
-import { called, EvidenceNote, evidenceRows, useNote, type Evidence } from "./EvidenceNote";
+import { called, ClaimChoice, evidenceRows, useNote, type Evidence } from "./EvidenceNote";
 import { discardLine, unmergedFixes } from "./findingText";
 import { HELD } from "./MessageWaiting";
 import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "./ReviewDiff";
 import { PreviewGroup, usePreviews } from "./Preview";
-import { ranTogether, TestQuestion, testsSub } from "./ReviewTests";
-import { AssiemeBadge, Breadcrumb, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, StatusMark, TextAction, TextField, type Mark } from "./ui";
+import { anyPassed, arrange, CheckLines, ChecksPane, Counts, FileList, MarkedWrong, notedFiles, PASSED, rich } from "./ReviewChecks";
+import { ranTogether } from "./ReviewTests";
+import { Breadcrumb, InlineNote, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, TextAction, TextField } from "./ui";
 import "./Review.css";
 import { andList, clock, errorText, NOT_YET, plural } from "./format";
 import { fileList, MergeFailed, Refusal, undoUntil, undoWhen, useMerge } from "./useMerge";
@@ -19,30 +20,6 @@ import { usePoll } from "./usePoll";
 
 const Refused = ({ text }: { text: string }) => <div className="refused"><div><Refusal text={text} /></div></div>;
 const words = (e: unknown) => (isNotAvailableYet(e) ? NOT_YET : errorText(e));
-
-/** Paper's StatusMark for each check; the label is what a screen reader says before the check's words. */
-const MARKS: Record<ReviewCheck["state"], { state: Mark; label: string }> = {
-  ok: { state: "done", label: "Passed" }, bad: { state: "failed", label: "Problem" }, warn: { state: "note", label: "Note" },
-  running: { state: "checking", label: "Running" }, none: { state: "note", label: "Not checked" },
-};
-
-/** File names inside a check's words are set in the code face, as in Paper. */
-function rich(id: string, text: string): ReactNode {
-  const conflicts = id === "conflicts" && text.match(/^(Conflicts with )(\S+) in (.+)$/);
-  if (conflicts) return <>{conflicts[1]}<code>{conflicts[2]}</code> in <code>{conflicts[3]}</code></>;
-  const also = text.match(/^(\S+) also changed (.+)$/);
-  if (also) return <><code>{also[1]}</code> also changed <code>{also[2]}</code></>;
-  const dirty = text.match(/^(\S+)( has uncommitted edits in its copy| is still reading)$/);
-  if (dirty) return <><code>{dirty[1]}</code>{dirty[2]}</>;
-  return text;
-}
-
-/** A check that passed, in the few words a narrow review has room for (Paper "Narrow window 750: review"). */
-const short = (c: ReviewCheck) => ({
-  tests: c.passed ? `${c.passed} of ${c.passed + (c.failed ?? 0)} tests passed` : "Tests passed",
-  conflicts: "No conflicts",
-  "own-files": "Test files only",
-}[c.id] ?? c.text);
 
 /** What the narrow review keeps folded, so the diff is near the top. */
 function Fold({ title, open, onOpen, children }: { title: ReactNode; open?: boolean; onOpen?: (open: boolean) => void; children: ReactNode }) {
@@ -54,37 +31,16 @@ function Fold({ title, open, onOpen, children }: { title: ReactNode; open?: bool
   );
 }
 
-function ReviewCheckRow({ check, links, sub }: { check: ReviewCheck; links?: ReactNode; sub?: ReactNode }) {
-  const mark = MARKS[check.state];
-  const [open, setOpen] = useState(false);
-  const detail = check.detail.trim(); // a test program's whole error: its first line, until asked for
-  const [line] = detail.split("\n");
-  const long = line !== detail || detail.length > 60;
-  return (
-    <>
-      <div className={`check check-${check.state}`}>
-        <span className="check-mark"><StatusMark state={mark.state} label={mark.label} /></span>
-        <div className="check-body"><span>{rich(check.id, check.text)}{sub}</span>{links}</div>
-      </div>
-      {detail && <pre className={long && !open ? "check-detail folded" : "check-detail"}>{open ? detail : line}</pre>}
-      {long && <TextAction size="sm" align="start" className="check-more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide details" : "Show details"}</TextAction>}
-    </>
-  );
-}
-
 /** Below this width the panel stacks, as Paper "Narrow window 750: review": a summary strip over the diff. */
 const NARROW = 640;
 
 export { undoWhen };
 
-/** The files an open review lists before "Show all 14 files". */
-const FEW = 5;
-
 /** The line above Merge and the keys beside it, from Paper "Review: footer": the first reason wins. `next` is the ivory
  *  key, or "changes", the brown one beside an ivory Merge. `asked`: the agent was asked to commit, finish or resolve. */
 export function footer(d: ReviewData, s: { comments: number; edits: string[]; until: string; asked: boolean }): {
   line: ReactNode; spin?: boolean; next: "resolve" | "commit" | "finish" | "comments" | "tests" | "changes" | null;
-  mergeKind: "primary" | "secondary"; mergeOff: boolean;
+  mergeKind: "primary" | "secondary"; mergeOff: boolean; reading?: boolean;
 } {
   const me = <code>{d.role}</code>;
   const base = <code>{d.base}</code>;
@@ -122,7 +78,7 @@ export function footer(d: ReviewData, s: { comments: number; edits: string[]; un
   const ignored = d.ignored ?? [];
   if (ignored.length) return { ...on, line: <>This merge changes {fileList(ignored)} in your project folder, which git ignores. Move {ignored.length > 1 ? "them" : "it"} first: Merge can’t take {ignored.length > 1 ? "them" : "it"}.</> };
   if (s.edits.length) return { ...on, line: <>You have uncommitted edits in {s.edits.length > 3 ? `${s.edits.length} files` : fileList(s.edits)}. Merge asks to commit them first.</> };
-  if (d.reading) return { ...on, mergeKind: "secondary", line: <><code>{d.reading}</code> is still reading. You can merge now, and undo it until {s.until}.</> };
+  if (d.reading) return { ...on, reading: true, mergeKind: "secondary", line: <><code>{d.reading}</code> is still reading. You can merge now, and undo it until {s.until}.</> };
   return { ...on, line: merging, next: "changes" };
 }
 
@@ -156,12 +112,11 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const [view, setView] = useState<ReviewView | OpenStep | null>(null);
   const page = useRef<(() => Promise<ReviewView>) | null>(null); // reads the open page of edits or conflicts again
   const [cited, setCited] = useState<{ file: string; line: number } | null>(null); // the diff line a note's citation opened
-  const [proof, setProof] = useState<string | null>(null); // the evidence row whose proof shows in the main pane
+  const [proof, setProof] = useState<string | null>(null); // the line whose proof shows in the main pane
+  const first = useRef<string | null>(null); // the file that opened first: a later note on another one does not move the reader
   const [narrow, setNarrow] = useState(false);
   const [handed, setHanded] = useState<{ working: boolean; at: number } | null>(null); // the agent was asked to commit, finish or resolve
   const [reopened, setReopened] = useState(false); // the choice of who checks claims, from the menu
-  const [unfolded, setUnfolded] = useState(false); // narrow: the evidence is
-  const [all, setAll] = useState(false); // every file is listed
   const [mergeTip, setMergeTip] = useState(""); // the commit the question about the tests was asked for
   const [reopens, setReopens] = useState(""); // the findings this work fixes, which a discard opens again
   const root = useRef<HTMLDivElement>(null);
@@ -271,9 +226,10 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       </div>
     );
 
-  const file = data.files.find((f) => f.path === picked) ?? data.files[0];
-  const few = data.files.slice(0, FEW);
-  const shown = all ? data.files : !file || few.includes(file) ? few : [...few.slice(0, -1), file];
+  const lines = arrange(data, evidenceNote);
+  const files = notedFiles(data, lines.outside);
+  const file = files.find((f) => f.path === picked) ?? files.find((f) => f.path === first.current) ?? files[0];
+  if (file) first.current ??= file.path;
   const check = (id: string) => data.checks.find((c) => c.id === id);
   const testCheck = check("tests");
   const tests = testCheck?.state;
@@ -308,6 +264,12 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const back = () => { page.current = null; setView(null); setProof(null); };
   const pick = (path: string) => { back(); setCited(null); setPicked(path); };
   const rows = evidenceNote ? evidenceRows(evidenceNote, role) : [];
+  const stepOf = async (e: Evidence): Promise<OpenStep> => {
+    const o = e.open!;
+    const s = await reviewerStep(team, role, data.tip, o.message ?? e.row!);
+    return { ...s, n: o.step ?? 0, when: o.at ?? null, by: o.message === undefined ? undefined : role };
+  };
+  const openChecks = (key: string) => { back(); setProof(key); };
   /** A row of the evidence opens its proof: a file of the diff, a step, or the agent's message. */
   const openRow = (e: Evidence) => {
     const o = e.open!;
@@ -318,15 +280,18 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     }
     void act(async () => {
       page.current = null;
-      const s = await reviewerStep(team, role, data.tip, o.message ?? e.row!);
-      setView({ ...s, n: o.step ?? 0, when: o.at ?? null, by: o.message === undefined ? undefined : role });
+      setView(await stepOf(e));
       setProof(e.key);
     });
   };
   const shownRow = rows.find((e) => e.key === proof);
-  const wrongKey = shownRow && !shownRow.wrong && (
-    <TextAction size="sm" align="end" disabled={busy} onClick={() => void act(() => mark(shownRow))}>This {called(shownRow)} is wrong</TextAction>
-  );
+  const setWrong = (e: Evidence, undo: boolean) => void act(() => mark(e, undo));
+  const wrongKey = shownRow && (shownRow.wrong ? <MarkedWrong e={shownRow} busy={busy} onUndo={() => setWrong(shownRow, true)} />
+    : <TextAction size="sm" align="end" disabled={busy} onClick={() => setWrong(shownRow, false)}>This {called(shownRow)} is wrong</TextAction>);
+  // the checks that opened as failing may pass by now
+  const pane = !proof?.startsWith("check:") ? null : data.checks.some((c) => `check:${c.id}` === proof && c.state !== "ok") ? proof : anyPassed(data, lines) ? PASSED : null;
+  const outside = file && lines.outside?.files.includes(file.path) ? lines.outside.e : undefined;
+  const others = outside ? lines.outside!.files.filter((p) => p !== file!.path) : []; // the mark covers these too
   const saved = data.saved ?? [];
   const pullRequest = () => act(async () => {
     setDialog(null); // a refusal shows on the review
@@ -383,42 +348,15 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   };
   const discardLabel = `Discard ${role}’s work…`;
 
-  const agentRun = evidenceNote?.facts.find((f) => f.kind === "tests");
-  const checks = data.checks.map((c) => narrow && c.state === "ok" && !(c.id === "tests" && agentRun?.state === "failed")
-    ? <ReviewCheckRow key={c.id} check={{ ...c, text: short(c), detail: "" }} />
-    : c.id === "own-files" && c.state === "warn"
-    ? c.text.split("; ").map((seg) => {
-      const other = seg.match(/^(\S+) also changed/)?.[1];
-      return <ReviewCheckRow key={seg} check={{ ...c, text: seg }}
-        links={other && link(`Compare with ${other} ›`, () => void show(() => reviewCompare(team, role, other)))} />;
-    })
-    : c.id === "tests" && c.ask ? <TestQuestion key={c.id} team={team} onSet={() => refresh()} />
-    : <ReviewCheckRow key={c.id} check={c} links={follow(c)} sub={c.id === "tests" ? testsSub(c, role, agentRun, () => openRow(rows.find((e) => e.line === "tests")!)) : undefined} />);
-  const comments = open > 0 && (
-    <div className="check check-warn">
-      <span className="check-mark"><StatusMark state="note" label="Note" /></span>
-      <div className="check-body"><span>{plural(open, "reviewer comment")} open</span></div>
-      {link("Show ›", () => pick(data.notes[0].file))}
-    </div>
-  );
-  const unproven = evidenceNote?.claims_state === "ready" ? rows.filter((e) => e.key.startsWith("claim") && !e.wrong) : [];
-  const claims = unproven.length > 0 && (
-    <div className="check check-warn">
-      <span className="check-mark"><StatusMark state="note" label="Note" /></span>
-      <div className="check-body"><span>{plural(unproven.length, "claim")} {unproven.length === 1 ? "has" : "have"} no evidence</span></div>
-      {unproven[0].open && link("Show ›", () => openRow(unproven[0]))}
-    </div>
-  );
-  const evidence = evidenceNote && (
-    <EvidenceNote key={data.tip} team={team} role={role} note={evidenceNote} open={proof} onOpen={openRow} onUndo={(e) => void act(() => mark(e, true))}
-      onAgain={again} reopened={reopened} onReopened={setReopened} onTestsStarted={() => refresh()} />
-  );
-  const counts = (f: { add: number; del: number }) => (
-    <span className="count">{f.add > 0 && <i className="add">+{f.add}</i>} {f.del > 0 && <i className="del">−{f.del}</i>}</span>
-  );
-  const checkedLine = checkedAt && (
-    <div className="checked"><AssiemeBadge /><span>Checked by Assieme at {checkedAt}{narrow && <> · {plural(data.ahead, "change")} · {plural(data.files.length, "file")}</>}</span></div>
-  );
+  const choosing = evidenceNote?.state === "ready" && (evidenceNote.claims_state === "choose" || reopened);
+  const summary = <>
+    <CheckLines data={data} note={evidenceNote} lines={lines} open={pane ?? proof} choosing={choosing} readingSaid={foot.reading} follow={follow}
+      compare={(other) => link(`Compare with ${other} ›`, () => void show(() => reviewCompare(team, role, other)))}
+      onOpen={openRow} onCheck={openChecks} onAgain={again} onTestsStarted={() => refresh()} onTestsSet={() => refresh()} />
+    {m.failed && <MergeFailed failed={m.failed} />}
+    <FileList files={files} open={file?.path} shows={!pane && !view} onPick={pick} />
+    {evidenceNote && choosing && <ClaimChoice key={data.tip} team={team} note={evidenceNote} reopened={reopened} onReopened={setReopened} onAgain={again} />}
+  </>;
 
   return (
     <div className={`review${narrow ? " narrow" : ""}`} ref={root}>
@@ -427,7 +365,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         <MenuButton label={<Dots />} className="ui-icon-button" ariaLabel="More" align="end" width={312}>
           <MenuItem onSelect={() => askFor("")}>Ask for changes…</MenuItem>
           <MenuItem disabled={busy || data.ahead === 0} onSelect={() => (saved.length ? setDialog("pull") : void pullRequest())}>Open pull request</MenuItem>
-          {evidenceNote?.state === "ready" && <MenuItem onSelect={() => { setReopened(true); setUnfolded(true); }}>Choose who checks claims…</MenuItem>}
+          {evidenceNote?.state === "ready" && <MenuItem onSelect={() => setReopened(true)}>Choose who checks claims…</MenuItem>}
           {narrow && <MenuItem disabled={busy} onSelect={discard}>{discardLabel}</MenuItem>}
         </MenuButton>
       </div>
@@ -435,57 +373,29 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       <div className="review-body">
         {narrow ? (
           <div className="review-strip">
-            {checkedLine}
-            <div className="strip-checks">{claims}{checks}{comments}</div>
-            {m.failed && <MergeFailed failed={m.failed} />}
-            {evidence && <Fold title={<>What <code>{role}</code> did</>} open={unfolded} onOpen={setUnfolded}>{evidence}</Fold>}
+            {summary}
             <Fold title="Preview" open={pv.of(team, role)?.state === "failed" || undefined}><PreviewGroup team={team} role={role} pv={pv} /></Fold>
-            <div className="strip-files" role="group" aria-label="Files">
-              {data.files.map((f) => (
-                <button key={f.path} type="button" className={`file-chip${f === file ? " on" : ""}`} aria-current={f === file} title={f.path}
-                  onClick={() => pick(f.path)}>
-                  <span className="file-path">{f.path.split("/").pop()}</span>{counts(f)}
-                </button>
-              ))}
-            </div>
           </div>
         ) : (
           <aside className="review-side">
             <div className="side-group title">
               {title ? <h1 className="named">{title}</h1> : <h1>{role}</h1>}
-              <div className="by">By <code>{role}</code>, on its own copy<br />{plural(data.ahead, "change")} · {plural(data.files.length, "file")}</div>
+              <div className="by">By <code>{role}</code> · {plural(data.ahead, "change")}</div>
             </div>
-            <div className="side-group">
-              {checkedLine}
-              {claims}
-              {checks}
-              {comments}
-              {m.failed && <MergeFailed failed={m.failed} />}
-            </div>
-            <div className="side-group files">
-              <h2>Files</h2>
-              {shown.map((f) => (
-                <button key={f.path} type="button" className={`file${f === file ? " on" : ""}`} aria-current={f === file}
-                  onClick={() => pick(f.path)}>
-                  <span className="file-path">{f.path}</span>{counts(f)}
-                </button>
-              ))}
-              {shown.length < data.files.length && <TextAction size="sm" className="all-files" onClick={() => setAll(true)}>Show all {data.files.length} files</TextAction>}
-              {data.files.length === 0 && <p className="nothing">No changes yet.</p>}
-            </div>
-            {evidence}
+            {summary}
             <PreviewGroup team={team} role={role} pv={pv} />
           </aside>
         )}
         <main className="review-main">
-          {view ? ("diff" in view ? <ViewPane view={view} onBack={back} /> : <StepPane step={view} end={wrongKey} onBack={back} />) : (
+          {pane ? <ChecksPane data={data} note={evidenceNote} lines={lines} open={pane} at={checkedAt} busy={busy} load={stepOf} onProblem={(e) => setProblem(words(e))} onMark={setWrong} onBack={back} />
+            : view ? ("diff" in view ? <ViewPane view={view} onBack={back} /> : <StepPane step={view} end={wrongKey} onBack={back} />) : (
             <>
               {data.too_big && <p className="diff-message">This diff is too big to show here. Open it in your editor.</p>}
               {file && (
                 <>
                   <div className="file-head">
                     <span className="file-name">{file.path}</span>
-                    {counts(file)}
+                    <Counts {...file} />
                     <div className="grow" />
                     {wrongKey}
                     <TextAction size="sm" align="end" disabled={file.missing} onClick={() => act(() => {
@@ -493,6 +403,14 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                       return reviewEditor(team, role, file.path, parsed ? firstLine(parsed.hunks) : undefined);
                     })}>Open in editor</TextAction>
                   </div>
+                  {outside && (
+                    <div className="file-warning">
+                      {outside.wrong
+                        ? <InlineNote tone="neutral" text="You marked this warning wrong" actions={<TextAction size="sm" align="start" disabled={busy} onClick={() => setWrong(outside, true)}>Undo</TextAction>} />
+                        : <InlineNote tone="note" mark="note" text={<>No step by <code>{role}</code> edited this file{others.map((p, i) => <span key={p}>{i < others.length - 1 ? ", " : " or "}<code>{p}</code></span>)}</>}
+                            actions={<TextAction size="sm" align="start" disabled={busy} onClick={() => setWrong(outside, false)}>This warning is wrong</TextAction>} />}
+                    </div>
+                  )}
                   {!data.too_big && <FileDiff data={data} path={file.path} line={cited?.file === file.path ? cited.line : undefined} busy={busy} onNote={note} />}
                 </>
               )}

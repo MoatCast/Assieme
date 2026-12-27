@@ -3759,6 +3759,32 @@ fn only_test_files_say_so() {
     assert!(check_of(&w, "own-files").is_none());
 }
 
+/// Only a test that was there and lost lines says so: not a new test, one that grew, or other code.
+#[test]
+fn a_changed_test_says_so() {
+    let w = world("changed-test", false);
+    std::fs::create_dir(w.project.join("tests")).unwrap();
+    for f in ["tests/test_old.py", "tests/test_grown.py", "tests/test_gone.py", "pay.py"] {
+        commit(&w.project, f, "one\ntwo\n");
+    }
+    sh(&w.dev, &["merge", "-q", "main"]);
+    commit(&w.dev, "tests/test_old.py", "one\n2\n");
+    commit(&w.dev, "tests/test_grown.py", "one\ntwo\nthree\n");
+    commit(&w.dev, "tests/test_new.py", "a test of its own\n");
+    commit(&w.dev, "pay.py", "one\n2\n");
+    sh(&w.dev, &["rm", "-q", "tests/test_gone.py"]);
+    sh(&w.dev, &["commit", "-q", "-m", "gone"]);
+    let got = w.review.get(&w.team, "dev", false, false).unwrap();
+    let said: Vec<&str> = got["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["test_changed"] == true)
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(said, ["tests/test_old.py"], "{got}");
+}
+
 // Found by the review of the whole branch, 24 December.
 
 /// `n` calls of a git filter work, then it fails, as one whose server or disk is gone.

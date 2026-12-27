@@ -499,6 +499,9 @@ impl Review {
         let too_big = diff.len() > MAX_DIFF;
         for f in &mut files {
             f["missing"] = json!(!Path::new(&path).join(f["path"].as_str().unwrap_or("")).is_file());
+            // lines are gone from a test that was there: the tests that pass may ask for less than before
+            let test = crate::reviewer::facts::test_path(f["path"].as_str().unwrap_or(""));
+            f["test_changed"] = json!(test && f["del"].as_i64() > Some(0) && f["missing"] == false);
         }
         let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
         let (goes_to, noted) = (self.goes_to(&project, &branch), worktree::started_from(&project, &branch));
