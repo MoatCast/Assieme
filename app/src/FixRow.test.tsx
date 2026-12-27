@@ -30,7 +30,7 @@ test("the outcome sits under the sentence, with a mark as well as a colour", () 
 
 test("the agent is named once when the measurement names it too", () => {
   const measured = { ...fixRow("a", "fixed", "13:02").measured!, what: "a is going in circles: `Bash: date` failed 3 times", minutes: null, tokens: null };
-  render(<FixRow row={fixRow("a", "fixed", "13:02", { action: "tell", title: "Told a why a command is blocked", measured })} />);
+  render(<FixRow row={fixRow("a", "fixed", "13:02", { action: "tell", title: "Asked a to wait for another agent's heavy job", measured })} />);
   expect(screen.getByTestId("fix-text").textContent).toMatch(/^a is going in circles: Bash: date failed 3 times → /);
 });
 

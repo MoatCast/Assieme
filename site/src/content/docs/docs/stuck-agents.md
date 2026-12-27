@@ -16,10 +16,8 @@ true of any agent in a container.
 | Problem | How Assieme recognises it | What it does |
 |---|---|---|
 | **No progress** | An agent that can edit has worked for 10 minutes without a saved edit or a passing test. Any agent has been silent for 10 minutes in the middle of its work | Tells it to try a different approach, or to say what is blocking it |
-| **Repeated command** | A reviewer or planner runs the same command four times in a row | Tells it to stop, say what it wants to achieve, and try another way |
 | **Hung command** | Claude Code only: a command in the background has had no output and used no processor time for 20 minutes | Tells the agent to stop the command and run it again |
-| **Memory full** | An idle agent that exchanges messages with others has used more than 75% of its memory, and at least 150,000 tokens | Sends `/compact`, which shortens the conversation |
-| **Refused commands** | The agent's permissions refused the same command twice in 30 minutes | Tells it not to retry or to reach the same result another way, but to carry on with its other work or ask you |
+| **Memory full** | An idle agent that exchanges messages with others has used more than 75% of its memory, and at least 150,000 tokens | Nothing by default, as small details can be lost. If you turn this fix on, Assieme sends `/compact`, which shortens the conversation |
 | **Messages with no new work** | One agent's messages keep waking another that then has no work to do | Holds routine messages so that they do not wake the other agent. They arrive when it is next working, or after 20 minutes. Questions always go through |
 
 "Memory" here means the agent's context: the part of the conversation it can still use.
@@ -27,37 +25,33 @@ true of any agent in a container.
 A background command that is silent for 10 minutes puts its agent in **Needs you**. Assieme tells the agent to rerun it
 only after 20 minutes, and only if the command uses no processor time.
 
-A builder that repeats a command is not stuck while it still saves edits or passes tests. Running the same test after
-each edit is normal work.
+An agent that repeats a command is not stuck for that reason alone. Running the same test after each edit is normal
+work.
 
 An agent that waits for [its turn to run the full tests or a
 build](./limits-and-schedules.md#full-tests-and-builds-take-turns) is not stuck either. The time it waits does not
 count.
 
-Under the **Refused commands** setting, Assieme also sends a message to an agent that:
-
-- runs a command that fails three times with similar output within two hours, with no pass in between
-- runs the same full test command three times in an hour, for at least 3 minutes in total
-- runs a full test or build at the same time as another agent, unless the queue let it start
-
-It sends each message once for the same cause.
+Assieme also sends one message to an agent that runs a full test or build at the same time as another agent, unless the
+queue let it start. The message asks it to wait for the other agent before it starts another one. This message has no
+setting.
 
 ## What happens after a fix
 
-Each problem gets one attempt. For the first three problems in the table, the agent's card shows what Assieme noticed
+Each problem gets one attempt. For **No progress** and **Hung command**, the agent's card shows what Assieme noticed
 and what it did while it waits for the result. Click **Show the message Assieme sent** to read the exact words, or
 **Stop the fix** to handle the problem yourself.
 
 When the agent makes progress, the fix is marked **Fixed**. After about 10 minutes without progress, it is marked
 **Still stuck**, and the next step depends on the agent:
 
-- **It is silent, or repeats the same command.** Assieme pauses it and moves it to **Needs you**. The card shows what
-  the agent was doing and how many tokens it used.
+- **It is silent.** Assieme pauses it and moves it to **Needs you**. The card shows what the agent was doing and how many
+  tokens it used.
 - **It is still working.** Assieme leaves it running and keeps it in **Needs you**. Many agents in this state finish by
   themselves, so open the terminal before you interrupt.
 
-These steps apply to the first three problems. The other fixes are listed in **Activity**. If a **Memory full** or
-**Refused commands** fix does not work, Assieme marks it **Still stuck** there and does not pause the agent.
+The other fixes are listed in **Activity**. If a **Memory full** fix does not work, Assieme marks it **Still stuck**
+there and does not pause the agent.
 
 If a command hangs again within three hours of a rerun, Assieme does not repeat the fix. It asks you.
 
@@ -98,11 +92,11 @@ Open **Settings › Fixes**. Each fix has three settings:
 
 | Setting | What Assieme does |
 |---|---|
-| **Automatic** | Applies the fix and lists it in Activity. This is the default |
+| **Automatic** | Applies the fix and lists it in Activity. This is the default, except for **Memory full** |
 | **Ask first** | Shows the problem in **Needs you**, with a button that applies the fix |
-| **Off** | Does not apply or offer the fix. It lists the problem in Activity |
+| **Off** | Does not apply or offer the fix. It lists the problem in Activity. This is the default for **Memory full** |
 
-**No progress** covers the first three problems in the table above. Its time can be 5 to 120 minutes; the default is 10.
+**No progress** also covers **Hung command** in the table above. Its time can be 5 to 120 minutes; the default is 10.
 The limit for **Memory full** can be 50% to 95%; the default is 75%. The fix never runs below 150,000 tokens, so a limit
 under 75% has no effect on an agent with a 200,000-token context.
 

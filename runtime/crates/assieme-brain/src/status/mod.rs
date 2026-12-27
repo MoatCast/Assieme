@@ -51,10 +51,6 @@ pub struct Agent {
     /// The calls still open, in the order they started, by tool id. A missing id or name is "", a missing label "?".
     pub pending: Vec<(String, Call)>,
     pub cmds: Vec<String>,
-    /// When the first of the same commands in a row at the end of `cmds` ran.
-    // shortcut: only in the part of the log read, so a longer run seems to start later at each look; keep the earlier
-    // start in `kept`, as for `progress`, if that proves common
-    pub repeats_since: Option<Timestamp>,
     /// Codex: the command that still ran when its call was answered; a later look at it brings its result.
     // shortcut: only the newest one; key by session id once agents run several long commands at once
     pub running: Option<String>,
@@ -106,7 +102,7 @@ pub struct Agent {
     pub fills: Vec<Fill>,
     /// Since when its memory keeps filling up while it makes no progress (`no_progress`).
     pub filling: Option<Timestamp>,
-    /// Where being stuck counts from while its calls go on: its first repeated command, or its last progress.
+    /// Where being stuck counts from while its calls go on: its last progress.
     pub stalled: Option<Timestamp>,
 }
 
@@ -135,13 +131,12 @@ pub struct Fill {
     pub size: usize,
 }
 
-/// A refused call: when, its label, who refused it and the advice they gave.
+/// A refused call: when, its label and who refused it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Refusal {
     pub at: Timestamp,
     pub label: String,
     pub why: String,
-    pub advice: String,
 }
 
 /// A heavy job the agent started: its kind (test, build, ...), whether it ran the full suite, and its tool id.
@@ -196,7 +191,6 @@ fn subagent_meta(log: &Path) -> Value {
     std::fs::read_to_string(log.with_extension("meta.json")).ok().and_then(|t| loads(&t)).unwrap_or_default()
 }
 
-pub const REPEATS: usize = 4; // the same command this many times in a row within one turn
 pub const GRACE: f64 = 120.0; // a message this old that started no turn is "work waiting"
 pub const SUBAGENT_WINDOW: f64 = 3600.0; // unfinished subagents older than this are abandoned, not running
 
@@ -222,16 +216,6 @@ const VALUE_FLAGS: [&str; 5] = ["--if", "--output", "--timeout", "--children", "
 impl Agent {
     pub fn new(name: &str, source: &str, path: &Path) -> Agent {
         Agent { name: name.into(), source: source.into(), path: path.into(), state: IDLE.into(), ..Agent::default() }
-    }
-
-    /// It ran `cmds` at `ts`.
-    fn ran(&mut self, ts: Timestamp, cmds: Vec<String>) {
-        for cmd in cmds {
-            if self.cmds.last() != Some(&cmd) {
-                self.repeats_since = Some(ts);
-            }
-            self.cmds.push(cmd);
-        }
     }
 
     /// The first call still open.
@@ -296,12 +280,6 @@ fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64, held: Option<Time
                 None => format!("no reply for {} (stuck, or the session closed)", ago(age)),
             };
         }
-        _ if agent.cmds.len() >= REPEATS
-            && agent.cmds[agent.cmds.len() - REPEATS..].iter().all(|c| *c == agent.cmds[agent.cmds.len() - 1]) =>
-        {
-            (agent.state, agent.stalled) = (STUCK.into(), agent.repeats_since);
-            agent.detail = format!("same command x{REPEATS}: {}", tool.map_or("Bash".into(), |t| t.label));
-        }
         Some(Call { label, .. }) => agent.detail = format!("running {label}"),
         None => agent.detail = "thinking".into(),
     }
@@ -341,26 +319,21 @@ fn memory_fills(a: &Agent, since: Timestamp, now: Timestamp) -> Option<(String, 
 }
 
 /// "No progress" (19 Dec) for an agent that can edit: its calls go on for `quiet` seconds after its last saved edit or
-/// passing test, counted from `start` at the earliest. A repeated command alone is no longer enough; silence still is.
+/// passing test, counted from `start` at the earliest.
 /// `finish` alone judges any other agent, as a reviewer or planner never edits.
 // shortcut: an agent that polls a long build counts too, and gets one message; use the ladder's polling check if that
 // proves common
 pub fn no_progress(a: &mut Agent, start: Timestamp, quiet: f64, now: Timestamp) {
     let Some(p) = a.progress else { return };
     let since = p.since.max(start).max(crate::queue::held_until(&session_id(a)).unwrap_or(Timestamp::MIN));
-    let long = secs(p.called, since) >= quiet;
-    let repeats = a.state == STUCK && a.detail.starts_with("same command");
-    if repeats && !long {
-        (a.state, a.stalled) = (WORKING.into(), None);
-        a.detail = a.tool().map_or("thinking".into(), |t| format!("running {}", t.label));
-    } else if long && (repeats || (a.state == WORKING && a.detail != "waiting")) {
-        match memory_fills(a, since, now) {
-            Some((full, first)) => (a.detail, a.filling) = (full, Some(first)),
-            None if !repeats => a.detail = NO_PROGRESS.into(),
-            None => {}
-        }
-        (a.state, a.stalled) = (STUCK.into(), Some(since));
+    if a.state != WORKING || a.detail == "waiting" || secs(p.called, since) < quiet {
+        return;
     }
+    match memory_fills(a, since, now) {
+        Some((full, first)) => (a.detail, a.filling) = (full, Some(first)),
+        None => a.detail = NO_PROGRESS.into(),
+    }
+    (a.state, a.stalled) = (STUCK.into(), Some(since));
 }
 
 /// How much context this agent can hold, or None if its log doesn't say. Claude Code's is 200K, or 1M once a session
@@ -1551,8 +1524,8 @@ mod reader_tests {
         };
         assert_eq!(read(&[test, look, look, look, look]), (WORKING.into(), "running exec: write_stdin".into(), 1));
         assert_eq!(read(&[test, empty, empty, empty, empty]).2, 1);
-        assert_eq!(read(&[typed; 4]).0, STUCK, "the same text sent again is a repeat");
-        assert_eq!(read(&[test; 4]), (STUCK.into(), "same command x4: exec: just".into(), 4));
+        assert_eq!(read(&[typed; 4]).2, 4, "text sent to it is a command");
+        assert_eq!(read(&[test; 4]), (WORKING.into(), "running exec: just".into(), 4), "a repeat alone is not stuck");
         let shell = crate::adapters::codex_label("exec_command", "python tools.py", false);
         assert_eq!(shell, "exec_command: python", "a shell command is no script");
     }

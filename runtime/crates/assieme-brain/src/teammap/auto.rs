@@ -176,16 +176,6 @@ pub(super) fn detail_of(
            "wakers": a.map_or(vec![], |a| wakers(a, &alias, now)), "empty_wakes": empty_wakes})
 }
 
-/// Whether the ladder's nudges take over today's fix: while they reach an agent kind (stage arms or live, and not
-/// switched back to today's rule), today's same-command nudge is the ladder's `repeat_same`. Its other nudges stay.
-pub(super) fn ladder_takes(action: &str, sent: &str, kind: &str, st: &Value, stages: &Value) -> bool {
-    use crate::ladder::nudge::{Stage, kind_of, stage_of};
-    action == "nudge"
-        && sent == live::SAME_COMMAND_NUDGE
-        && settings::ladder_on(st, "nudges")
-        && matches!(stage_of(stages, "nudges", Some(kind_of(kind))), Stage::Arms | Stage::Live)
-}
-
 /// Carry out the fixes switched to automatic on teams started in Assieme. Only buttons that are fixes: a question is
 /// the person's to answer. One attempt per problem (`fixes::untried`), measured as it starts. `tokens` is
 /// (team, role) -> (tokens now, tokens when the problem began).
@@ -199,20 +189,16 @@ pub(super) fn run_automatic(
     let mut out = vec![];
     let _one = lock(&fixes::LOCK); // a failed try counts as the attempt too
     let mut entries = live::recent_actions(None, 500);
-    let stages = crate::ladder::nudge::load_stages(&quiet::state_dir());
     for (name, built) in views {
         for p in objects(built, "panes") {
             for b in p["fix"]["buttons"].as_array().into_iter().flatten() {
                 let action = text(b, "action");
                 if b["kind"] != "action"
                     || b["ask"] == true // a second hang of a rerun command: the person's to decide
-                    || st["fixes"][action] != "auto"
+                    || (action != "tell" && st["fixes"][action] != "auto") // a warning has no setting
                     || (action == "compact" && p["memory_full"] != true)
                 {
                     continue; // asking can come sooner; doing it without asking waits until memory really is full
-                }
-                if ladder_takes(action, text(b, "send"), text(&p, "agent"), st, &stages) {
-                    continue;
                 }
                 let role = text(&p, "role");
                 let started = status::parse_ts(&b["since"])
@@ -229,17 +215,13 @@ pub(super) fn run_automatic(
                 if let Some(pct) = p["memory_pct"].as_i64().filter(|_| action == "compact") {
                     measured["memory_pct"] = json!(pct);
                 }
-                if let Some(times) = fixes::refused_times(sent) {
-                    measured["times"] = json!(times);
-                }
                 let mut extra = Map::from_iter([
                     ("problem".into(), json!(key)),
-                    ("refused".into(), json!(fixes::refused_command(sent))),
                     ("measured".into(), measured),
                     ("check_until".into(), json!(fixes::check_until(now, &p))),
                 ]);
                 if action == "nudge" {
-                    extra.insert("sent".into(), json!(sent)); // a nudge's words are the same for every agent; a tell's can name a refused command
+                    extra.insert("sent".into(), json!(sent)); // a nudge's words are the same for every agent
                 }
                 if let Some(t) = b["title"].as_str() {
                     extra.insert("title".into(), json!(t)); // the Activity line: "Told builder-2 to stop and rerun …"
@@ -312,7 +294,6 @@ pub(super) fn list_off(views: &BTreeMap<String, Value>, now: Timestamp) -> Vec<V
                 }
                 let what = match fix {
                     "compact" => "memory full",
-                    "tell" => "a refused command",
                     _ => "no progress",
                 };
                 let title = format!("Left {role} as it was: {what}");
@@ -456,8 +437,7 @@ mod tests {
         let pane = json!({"role": "dev", "agent": "claude", "address": "t7", "since_s": 600, "fix": {"text": "Stuck.",
             "buttons": [{"id": "b", "kind": "action", "action": "tell", "send": "Try another way"}]}});
         let views = BTreeMap::from([("shop".to_string(), json!({"panes": [pane]}))]);
-        let tick =
-            || run_automatic(&views, &json!({"fixes": {"tell": "auto"}}), &rt, status::now_utc(), &Tokens::new());
+        let tick = || run_automatic(&views, &json!({"fixes": {}}), &rt, status::now_utc(), &Tokens::new());
 
         core.refuse("terminal.send", "draft", assieme_core::input::DRAFT);
         assert!(tick().is_empty());
@@ -473,7 +453,7 @@ mod tests {
                 "buttons": [{"id": "b", "kind": "action", "action": "tell", "send": "Try another way",
                              "since": "2026-12-22T00:00:30Z"}]}});
             let views = BTreeMap::from([("shop".to_string(), json!({"panes": [pane]}))]);
-            run_automatic(&views, &json!({"fixes": {"tell": "auto"}}), &rt, status::now_utc(), &Tokens::new()).len()
+            run_automatic(&views, &json!({"fixes": {}}), &rt, status::now_utc(), &Tokens::new()).len()
         };
         assert_eq!((later(600), later(5)), (1, 0), "said once");
     }
@@ -503,13 +483,6 @@ mod tests {
         assert!(measured("tell", "Try another way", full).get("memory_pct").is_none(), "not what this fix is about");
     }
 
-    #[test]
-    fn a_refused_command_row_keeps_its_count() {
-        let sent = "assieme: `git push` has been refused 3 times by a rule. Do not retry it.";
-        assert_eq!(measured("tell", sent, json!({}))["times"], 3);
-        assert!(measured("tell", "Try another way", json!({})).get("times").is_none());
-    }
-
     /// Settings › Fixes › Ask first: "Assieme asks you before it acts". What an agent that still runs has is asked too,
     /// until the person answered; a fix that runs by itself never asks.
     #[test]
@@ -529,17 +502,17 @@ mod tests {
         let tips =
             [json!({"id": "dev>lead", "from": "dev", "to": "lead", "share": 0.4, "from_cwd": "/a", "to_cwd": "/b"})];
         let ask = |p: Value, mode: &str| {
-            let st = json!({"fixes": {"compact": mode, "tell": mode, "quiet": mode}});
+            let st = json!({"fixes": {"compact": mode, "nudge": mode, "quiet": mode}});
             let mut panes = [p];
             ask_first("shop", &mut panes, &tips, &st, now);
             let [p] = panes;
             (needs_you(&p), p)
         };
-        assert!(ask(pane("working", "tell", false), "ask").0);
+        assert!(ask(pane("working", "nudge", false), "ask").0);
         assert!(ask(pane("idle", "compact", true), "ask").0);
         assert!(!ask(pane("idle", "compact", false), "ask").0, "its memory isn't full yet");
-        assert!(!ask(pane("working", "tell", false), "auto").0 && !ask(quiet_one.clone(), "auto").0);
-        let mut far = pane("working", "tell", false);
+        assert!(!ask(pane("working", "nudge", false), "auto").0 && !ask(quiet_one.clone(), "auto").0);
+        let mut far = pane("working", "nudge", false);
         far["reachable"] = json!(false);
         assert!(!ask(far, "ask").0, "Assieme can't act on it");
 
@@ -554,8 +527,8 @@ mod tests {
         // "Not a problem" closes it, and so does the answer
         crate::panes::dismiss("shop", "dev", text(&held, "key"), None, None);
         assert!(!ask(quiet_one, "ask").0);
-        live::record(live::Record { action: "tell", agent: "dev", team: Some("shop"), ..Default::default() });
-        assert!(!ask(pane("working", "tell", false), "ask").0, "told a moment ago");
+        live::record(live::Record { action: "nudge", agent: "dev", team: Some("shop"), ..Default::default() });
+        assert!(!ask(pane("working", "nudge", false), "ask").0, "told a moment ago");
         assert!(ask(pane("idle", "compact", true), "ask").0, "another problem");
     }
 

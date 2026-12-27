@@ -115,12 +115,12 @@ yourself.
 
 Assieme steps in when an agent that can edit has not saved an edit or passed a test for 10 minutes. It sends the agent a
 message: try a different approach, or say what is blocking you. Reviewers and planners do not edit, so Assieme steps in
-when one of them is silent for 10 minutes or runs the same command four times in a row.
+when one of them is silent for 10 minutes.
 
 Assieme checks again about 10 minutes later. What happens next depends on the agent:
 
-- **It has gone silent, or keeps running the same command.** Assieme pauses it and moves it to **Needs you**. Click
-  **Give it a hint** to tell it what to change, or **Resume without a hint**.
+- **It has gone silent.** Assieme pauses it and moves it to **Needs you**. Click **Give it a hint** to tell it what to
+  change, or **Resume without a hint**.
 - **It is still working, without an edit or a passing test.** Assieme leaves it running and keeps it in **Needs you**.
   Open its terminal and decide whether it needs help.
 

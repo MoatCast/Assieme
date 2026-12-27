@@ -19,7 +19,7 @@ const TITLES: [(&str, &str); 18] = [
     ("quiet", "Started holding notes from {}"),
     ("compact", "Freed up memory for {}"),
     ("nudge", "Asked {} to try another way"),
-    ("tell", "Told {} why a command is blocked"),
+    ("tell", "Asked {} to wait for another agent's heavy job"),
     ("add_agent", "Added {}"),
     ("menu", "You answered {}"),
     ("start_waiting", "Started {}"),
@@ -33,10 +33,9 @@ const TITLES: [(&str, &str); 18] = [
     ("setup", "Ran the team setup for {}"),
     ("archive-script", "Ran the team archive script for {}"),
 ];
-const FIX_NAMES: [(&str, &str); 4] = [
+const FIX_NAMES: [(&str, &str); 3] = [
     ("nudge", "Ask stuck agents to try another way"),
     ("compact", "Free up memory between tasks"),
-    ("tell", "Explain blocked commands"),
     ("quiet", "Hold routine notes until the receiver is free"),
 ];
 /// Files Assieme wrote whole into a folder.
@@ -715,9 +714,9 @@ mod tests {
                 row("read", "answer", json!({"held": "h0"})),
                 row("set", "fix_mode", json!({"fix": "nudge", "old": "ask", "new": "off"})),
                 row("o", "outcome", json!({"of": "set", "result": "fixed"})),
-                row("taken", "fix_mode", json!({"fix": "tell", "old": "ask", "new": "off"})),
+                row("taken", "fix_mode", json!({"fix": "compact", "old": "ask", "new": "off"})),
                 row("u", "undo", json!({"of": "taken"})),
-                row("failed", "fix_mode", json!({"fix": "tell", "old": "ask", "new": "off", "ok": false})),
+                row("failed", "fix_mode", json!({"fix": "compact", "old": "ask", "new": "off", "ok": false})),
                 row("added", "add_agent", json!({"address": "t9"})),
             ],
         );

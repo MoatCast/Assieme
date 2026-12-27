@@ -7,7 +7,6 @@ import { Head, Row } from "./parts";
 const FIXES = [
   ["nudge", "No progress", "Ask the agent to try another way when it has no saved edit or passing test for {quiet_minutes} min."],
   ["compact", "Memory full", "Free up an agent’s memory when it is idle and its memory is over {memory_full} full."],
-  ["tell", "Refused commands", "Explain why a command is blocked when an agent keeps retrying it."],
 ] as const;
 const QUIET = ["quiet", "Messages with no new work", "Hold routine messages until the other agent is working, for up to 20 minutes. Questions always go straight through."] as const;
 const MODES: { mode: FixMode; label: string; says: string }[] = [

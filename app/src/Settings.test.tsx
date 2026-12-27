@@ -9,7 +9,7 @@ import Settings from "./Settings";
 import { flush } from "./test/helpers";
 
 const VALUES = {
-  fixes: { nudge: "ask", compact: "auto", tell: "ask", quiet: "ask" }, fixes_notice: false, practices: {}, notify: { needs_you: true, stalls: true, finished: true },
+  fixes: { nudge: "ask", compact: "auto", quiet: "ask" }, fixes_notice: false, practices: {}, notify: { needs_you: true, stalls: true, finished: true },
   show_commands: false, groups: {}, first_run_done: true,
 };
 const open = async (section?: string) => {
@@ -156,7 +156,7 @@ const pick = async (title: string, mode: string) => {
 
 test("a fix's menu names its mode, and choosing one saves it", async () => {
   await open("Fixes");
-  expect(screen.getAllByRole("button", { name: /Ask first$/ }).length).toBe(3);
+  expect(screen.getAllByRole("button", { name: /Ask first$/ }).length).toBe(2);
   expect(screen.getByRole("button", { name: "Memory full Automatic" })).toBeInTheDocument();
   await pick("No progress", "Automatic");
   expect(b.setSetting).toHaveBeenCalledWith("fixes.nudge", "auto");
@@ -164,12 +164,12 @@ test("a fix's menu names its mode, and choosing one saves it", async () => {
   expect(b.setSetting).toHaveBeenLastCalledWith("fixes.nudge", "off");
 });
 
-test("Fixes lists four modes, and the menu says what each one does", async () => {
-  b.getSettings.mockResolvedValue({ ...VALUES, fixes: { nudge: "auto", compact: "auto", tell: "off", quiet: "auto" } });
+test("Fixes lists three fixes, and the menu says what each one does", async () => {
+  b.getSettings.mockResolvedValue({ ...VALUES, fixes: { nudge: "auto", compact: "off", quiet: "auto" } });
   await open("Fixes");
-  expect(screen.getAllByRole("button", { name: /Automatic$/ }).length).toBe(3);
-  expect(screen.getByRole("button", { name: "Refused commands Off" })).toBeInTheDocument();
-  for (const t of ["No progress", "Memory full", "Refused commands", "Messages with no new work"]) expect(screen.getAllByText(t).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole("button", { name: /Automatic$/ }).length).toBe(2);
+  expect(screen.getByRole("button", { name: "Memory full Off" })).toBeInTheDocument();
+  for (const t of ["No progress", "Memory full", "Messages with no new work"]) expect(screen.getAllByText(t).length).toBeGreaterThan(0);
   fireEvent.click(screen.getByRole("button", { name: /^No progress / }));
   screen.getByText("Assieme asks you before it acts");
   screen.getByText("Assieme does not act; it lists the problem in Activity");

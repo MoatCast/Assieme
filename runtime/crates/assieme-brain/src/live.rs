@@ -1,12 +1,11 @@
 //! Suggestions for each alert, the Activity log, and notifications.
-use crate::adapters::secs;
 use crate::prelude::*;
 use crate::quiet::isoformat;
 use crate::status::{self, ago};
 use serde_json::json;
 
 pub const NOTIFY_MAX_AGE: i64 = 2 * 3600; // older items are shown, but never pop up a notification
-pub const REFUSAL_WINDOW: i64 = 30 * 60; // two refusals of the same command within this window trigger the breaker
+pub const REFUSAL_WINDOW: i64 = 30 * 60; // two refusals of the same command within this window are said on its card
 pub const COMPACT_AT: i64 = 150_000; // suggest compacting an idle agent whose context is at least this big
 
 /// Held while a log is appended to or rewritten, so a row written meanwhile is never lost.
@@ -229,8 +228,8 @@ fn find<'a>(agents: &'a [Agent], name: &str) -> Option<&'a Agent> {
     if near.len() == 1 { Some(near[0]) } else { None }
 }
 
-/// Today's nudge for an agent that runs the same command again and again: the ladder's `repeat_same` covers it.
-pub const SAME_COMMAND_NUDGE: &str = "assieme: you have run the same command several times in a row. Stop retrying \
+/// Sent until 27 December 2026 to an agent that ran the same command again and again: older logs still hold it.
+const SAME_COMMAND_NUDGE: &str = "assieme: you have run the same command several times in a row. Stop retrying \
                                       it. Say what you are trying to do, then try a different approach.";
 
 /// The nudge for an agent that works on without progress (`status::no_progress`).
@@ -254,8 +253,6 @@ pub const RERUN: &str = "assieme: your background command has had no output and 
 fn nudge_text(a: &Agent) -> &'static str {
     if a.filling.is_some() {
         MEMORY_NUDGE
-    } else if a.detail.starts_with("same command") {
-        SAME_COMMAND_NUDGE
     } else if a.detail == status::NO_PROGRESS {
         NO_PROGRESS_NUDGE
     } else if a.detail.starts_with("subagent") {
@@ -268,7 +265,7 @@ fn nudge_text(a: &Agent) -> &'static str {
 }
 
 /// Alerts -> suggestions, most urgent first: stall blockers, what waits on you, stuck agents, lost messages,
-/// refusal loops, then oversized contexts. `done`: `[agent, action]` pairs carried out recently, kept hidden.
+/// heavy jobs at the same time, then oversized contexts. `done`: `[agent, action]` pairs carried out recently, kept hidden.
 /// Each suggestion is `{text, agent, address, action, message, hint, yours, pair, label}`.
 pub fn suggest(
     agents: &[Agent],
@@ -366,36 +363,9 @@ pub fn suggest(
         ));
     }
     let now = now.unwrap_or_else(crate::status::now_utc);
-    for a in agents.iter().filter(|a| a.state != status::EXITED) {
-        // A5: the second refusal of the same command is the moment to stop the loop
-        type Refusal<'a> = ((&'a str, &'a str), (usize, &'a str)); // (label, why) -> (count, advice)
-        let mut recent: Vec<Refusal> = vec![];
-        for status::Refusal { at: ts, label, why, advice } in &a.refused {
-            if secs(now, *ts) <= REFUSAL_WINDOW as f64 {
-                match recent.iter_mut().find(|(k, _)| *k == (label.as_str(), why.as_str())) {
-                    Some((_, v)) => *v = (v.0 + 1, advice),
-                    None => recent.push(((label, why), (1, advice))),
-                }
-            }
-        }
-        if let Some(((label, why), (n, advice))) = recent.into_iter().find(|(_, (n, _))| *n >= 2) {
-            let fix = if advice.is_empty() { String::new() } else { format!(". Rule fix: {advice}") };
-            add(suggestion(
-                format!("{}: `{label}` refused {n} times by {why}{fix}", a.name),
-                &a.name,
-                addr.get(&a.name),
-                Some("tell"),
-                &format!(
-                    "assieme: `{label}` has been refused {n} times by {why}. Do not retry it, and do not reach \
-                     the same result another way unless the refusal names an allowed way. Carry on with your other \
-                     work, or ask the owner if you really need it."
-                ),
-            ));
-        }
-    }
     let warnings = crate::detect::live_findings(agents, now);
     for w in &warnings {
-        // F6: told once per agent, after any refusal loop
+        // F6: told once per agent
         let agent = w["agent"].as_str().unwrap_or("");
         let what = w["what"].as_str().unwrap_or("").to_string();
         if let Some(message) = w["message"].as_str().filter(|m| !m.is_empty()) {

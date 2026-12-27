@@ -5,7 +5,7 @@
 //! agent's screen, and suggested answers to a plain-word question (`Answers`).
 use crate::prelude::*;
 use crate::util::{lock, text};
-use crate::{adapters, brief, budget, fixes, launch, live, prompts, reports, settings, status, team};
+use crate::{adapters, brief, budget, launch, live, prompts, reports, settings, status, team};
 use serde_json::json;
 use sha1::{Digest, Sha1};
 
@@ -412,19 +412,10 @@ fn shell_what(cmd: &str) -> String {
 fn why_from_detail(detail: &str, command: Option<&str>) -> (String, Option<String>) {
     static SILENT: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"^silent (\d+ (?:min|h)), last (.+)$").expect("a fixed pattern"));
-    static SAME: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^same command x(\d+): (.+)$").expect("a fixed pattern"));
     static NO_REPLY: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"^no reply for (\d+ (?:min|h))").expect("a fixed pattern"));
     if let Some(c) = SILENT.captures(detail) {
         return (format!("No output for {} after `{}`.", &c[1], command.unwrap_or(&c[2])), None);
-    }
-    if let Some(c) = SAME.captures(detail) {
-        let what = command.unwrap_or(&c[2]);
-        return (
-            format!("It ran `{what}` {} times in a row.", &c[1]),
-            Some(format!("keep running `{what}` again and again")),
-        );
     }
     if let Some(c) = NO_REPLY.captures(detail) {
         return (format!("No reply for {}: stuck, or the session closed.", &c[1]), None);
@@ -435,7 +426,7 @@ fn why_from_detail(detail: &str, command: Option<&str>) -> (String, Option<Strin
     if detail.is_empty() { (String::new(), None) } else { (format!("{}.", cap(detail)), None) }
 }
 
-/// Two refusals of the same command in the breaker's window: (command, who refused it).
+/// Two refusals of the same command within `REFUSAL_WINDOW`: (command, who refused it).
 fn refusal_pair(a: &Agent, now: Timestamp) -> Option<(&str, &str)> {
     let recent: Vec<(&str, &str)> = a
         .refused
@@ -635,21 +626,11 @@ pub fn view(
         if let Some(rep) = &report {
             state = if rep["state"] == "need_decision" { ASKING } else { STUCK };
         }
-        let refusals: Vec<Value> = a.map_or(vec![], |a| {
-            let window = (live::REFUSAL_WINDOW + fixes::CHECK_S) as f64;
-            a.refused
-                .iter()
-                .filter(|x| (now - x.at).as_secs_f64() <= window)
-                .map(|x| json!([stamp(x.at), x.label]))
-                .collect()
-        });
         let mut p = json!({
             "role": role, "agent": kind, "address": address, "state": state, "since_s": since(r, a, state, now),
             "detail": "", "live": state != EXITED, "fix": null, "command": null,
             "memory_full": a.is_some_and(|a| status::memory_limit(a).is_some_and(|l| a.context as f64 > l as f64 * memory_full)),
             "memory_pct": a.and_then(memory_pct), // brain-only: what a compact row says
-            // for fixes::check_outcomes only: Brain::map strips it, as a label can hold command arguments
-            "refused": refusals,
             "turn_at": a.and_then(|a| a.turn_start).map(stamp), // brain-only too
             // brain-only: a teammate's message started the turn, not the person
             "turn_from_agent": a.and_then(|a| a.turn_by.as_deref()).is_some_and(|b| b != crate::model::HUMAN),
@@ -905,8 +886,7 @@ pub fn view(
                     "nudge" if filling => "Ask it to read less at a time",
                     "nudge" if state == STUCK => "Ask it to try another way",
                     "nudge" => "Nudge",
-                    "compact" => "Compact",
-                    _ => "Tell it to stop retrying",
+                    _ => "Compact",
                 });
                 if p["detail"] == "" {
                     p["detail"] = json!(cap_but(role, &said));
@@ -1598,12 +1578,6 @@ mod trust_tests {
         assert_eq!(pane(agent(400, "working", "thinking"), true, 7200)["state"], "working", "not yet");
         assert_eq!(pane(agent(720, "working", "thinking"), false, 7200)["state"], "working", "a reviewer never edits");
         assert_eq!(pane(agent(720, "working", "thinking"), true, 300)["state"], "working", "it started again since");
-        // the same command 4 times: a problem only without progress, for an agent that can edit
-        let same = "same command x4: Bash";
-        assert_eq!(pane(agent(400, "stuck", same), true, 7200)["state"], "working");
-        assert_eq!(pane(agent(400, "stuck", same), false, 7200)["state"], "stuck");
-        let p = pane(agent(720, "stuck", same), true, 7200);
-        assert_eq!((&p["state"], &p["moving"]), (&json!("stuck"), &json!(false)), "{p}");
         assert_eq!(pane(agent(400, "stuck", "silent 12 min, last Bash"), true, 7200)["state"], "stuck", "silence");
     }
 
@@ -1845,29 +1819,6 @@ mod trust_tests {
         for said in [Some(40), Some(3), None] {
             let p = hooked("claude", &cwd, &agents, 40, said);
             assert_eq!(p["state"], "asking", "{said:?} {p}");
-        }
-    }
-
-    /// A reviewer never edits, so its repeated command alone is the problem: one problem from the first of them, or it
-    /// is nudged again after each new one.
-    #[test]
-    fn a_command_repeated_once_more_is_the_same_problem() {
-        let call = |s: i64, cmd: &str| {
-            json!({"type": "assistant", "timestamp": at(s), "message": {"stop_reason": "tool_use", "content": [
-                {"type": "tool_use", "id": format!("u{s}"), "name": "Bash", "input": {"command": cmd}}]}})
-        };
-        let mut rows = vec![
-            json!({"type": "user", "timestamp": at(900), "cwd": "$CWD", "message": {"content": "Review it."}}),
-            call(800, "git diff"),
-        ];
-        rows.extend([600, 500, 400, 300].map(|s| call(s, "git status")));
-        for more in [None, Some(call(100, "git status"))] {
-            rows.extend(more);
-            let (_d, cwd, agents) = read_logs(&rows, &[]);
-            let p = hooked("claude", &cwd, &agents, 900, None);
-            assert_eq!(p["state"], "stuck", "{p}");
-            let since = p["since_s"].as_i64().unwrap();
-            assert!((600..620).contains(&since), "{since}: {p}");
         }
     }
 
@@ -2134,9 +2085,6 @@ mod needs_tests {
 
     #[test]
     fn why_lines_come_from_the_evidence() {
-        let (why, cause) = why_from_detail("same command x4: Bash: zig", Some("zig"));
-        assert_eq!(why, "It ran `zig` 4 times in a row.");
-        assert_eq!(cause.as_deref(), Some("keep running `zig` again and again"));
         assert_eq!(
             why_from_detail("silent 25 min, last Bash: node", Some("node")).0,
             "No output for 25 min after `node`."

@@ -27,7 +27,7 @@ const show = async (map: TeamMap, over: Partial<Parameters<typeof TeamOverview>[
   await flush();
   return { ...props, view };
 };
-const SETTINGS = { fixes: { nudge: "auto", compact: "auto", tell: "auto", quiet: "auto" }, practices: {},
+const SETTINGS = { fixes: { nudge: "auto", compact: "off", quiet: "auto" }, practices: {},
   notify: { needs_you: true, stalls: true, finished: true }, show_commands: false, groups: {}, first_run_done: true };
 
 beforeEach(() => {
@@ -136,7 +136,7 @@ test("a team without findings says where they appear; no problems is claimed onl
 });
 
 test("with the fixes off Assieme doesn't say that it fixes problems", async () => {
-  b.getSettings.mockResolvedValue({ ...SETTINGS, fixes: { nudge: "off", compact: "off", tell: "off", quiet: "off" } });
+  b.getSettings.mockResolvedValue({ ...SETTINGS, fixes: { nudge: "off", compact: "off", quiet: "off" } });
   await show(MAP({ panes: [pane("a")] }));
   expect(screen.queryByText(/Assieme fixes it/)).toBeNull();
   expect(chosen().getByRole("button", { name: "Automatic fixes: off ›" })).toBeInTheDocument();
@@ -385,7 +385,7 @@ test("the notice about automatic fixes stands first until it is closed, for good
   b.setSetting.mockResolvedValue(SETTINGS);
   const props = await show(MAP({ panes: [pane("a")] }));
   expect(parts()[0]).toBe(".overview-notice");
-  expect(document.querySelector(".overview-notice")!.textContent).toContain("Assieme now fixes problems on its own: agents making no progress, full memory, refused commands. If a fix doesn’t work, it pauses the agent and asks you. Each fix is listed below.");
+  expect(document.querySelector(".overview-notice")!.textContent).toContain("Assieme now fixes problems on its own: agents making no progress and messages with no new work. If a fix doesn’t work, it pauses the agent and asks you. Each fix is listed below.");
   fireEvent.click(button("Change in Settings › Fixes"));
   expect(props.onOpenFixes).toHaveBeenCalled();
   await answer("Close notice");

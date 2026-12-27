@@ -86,8 +86,8 @@ you, with no setup.
 - **Prevents needless wake-ups.** Each message makes an agent read its whole memory again. When one agent keeps waking
   another that has no new work, Assieme holds its routine messages for up to 20 minutes and delivers them together.
   Questions go straight through.
-- **Frees up memory.** When an idle agent's memory is over 75% full, Assieme has the agent summarise it to make room.
-- **Stops repeated refusals.** An agent that keeps trying a blocked command is told why it is blocked.
+- **Can free up memory.** When an idle agent's memory is over 75% full, Assieme can have the agent summarise it to make
+  room. This is off until you turn it on, as small details can be lost.
 - **Runs full tests in turn.** Full test runs and builds of all teams on this Mac wait in one queue.
 - **Starts every agent with good habits.** Each agent gets instructions for its role and permissions: a builder
   runs only the tests that matter until the work is done, never weakens a test, and asks after five failed fixes.
