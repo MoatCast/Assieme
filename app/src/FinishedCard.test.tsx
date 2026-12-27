@@ -171,6 +171,8 @@ test.each<[string, Headline, string | null, string?, string?, boolean?]>([
   ["still running", head({}, { state: "running" as "passed" }), "pending", "No test result yet"],
   ["the agent's own run", head({}, { by: "agent" }), "pending", "Tested by builder-2, not yet by Assieme"],
   ["did not finish", head({ unchecked: ["tests"] }), "pending", "Some tests did not finish"],
+  ["stopped after 15 minutes", head({ unchecked: ["tests"] }, { state: "failed", passed: null, total: null }), "pending", "Some tests did not finish"],
+  ["a failure beside a run that was stopped", head({ unchecked: ["tests"] }, { state: "failed", passed: 9, total: 10 }), "failed", "1 of 10 tests failed"],
   ["conflict", head({ unchecked: ["combined"] }, { tested: "conflict" }), "note", "Conflicts with main, so tested without it", undefined, true],
   ["main changed", head({ unchecked: ["combined"] }, { tested: "earlier" }), "note", "main changed after the tests ran", undefined, true],
   ["base gone and changed", head({ base: HEX }, { tested: "earlier" }), "note", "The starting branch changed after the tests ran", undefined, true],

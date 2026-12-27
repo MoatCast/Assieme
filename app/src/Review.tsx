@@ -5,7 +5,7 @@ import {
   reviewNote, reviewPullRequest, reviewUnsaved, reviewerStep,
   type DiscardResult, type MergeResult, type ReviewCheck, type ReviewData, type ReviewView,
 } from "./bridge";
-import { called, ClaimChoice, evidenceRows, useNote, type Evidence } from "./EvidenceNote";
+import { called, ClaimChoice, evidenceRows, useNote, warns, type Evidence } from "./EvidenceNote";
 import { discardLine, unmergedFixes } from "./findingText";
 import { HELD } from "./MessageWaiting";
 import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "./ReviewDiff";
@@ -407,7 +407,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                     <div className="file-warning">
                       {outside.wrong
                         ? <InlineNote tone="neutral" text="You marked this warning wrong" actions={<TextAction size="sm" align="start" disabled={busy} onClick={() => setWrong(outside, true)}>Undo</TextAction>} />
-                        : <InlineNote tone="note" mark="note" text={<>No step by <code>{role}</code> edited this file{others.map((p, i) => <span key={p}>{i < others.length - 1 ? ", " : " or "}<code>{p}</code></span>)}</>}
+                        : <InlineNote {...(warns(outside) ? { tone: "note", mark: "note" } : { tone: "neutral" })}
+                            text={<>{warns(outside) ? "No step by" : "Cannot tell whether"} <code>{role}</code> edited this file{others.map((p, i) => <span key={p}>{i < others.length - 1 ? ", " : " or "}<code>{p}</code></span>)}{!warns(outside) && `: a shell step names ${others.length ? "them" : "it"}`}</>}
                             actions={<TextAction size="sm" align="start" disabled={busy} onClick={() => setWrong(outside, false)}>This warning is wrong</TextAction>} />}
                     </div>
                   )}

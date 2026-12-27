@@ -79,7 +79,7 @@ function factText(f: Fact, role: string): ReactNode {
     unreadable_path: `Cannot tell whether its steps made every change: ${UNREADABLE}`,
     shell_step: <>Cannot tell whether its steps made every change: a shell step names {files(f)}</>,
   } : {
-    none_added: "No tests skipped or deleted",
+    none_added: "No test was removed or switched off",
     added: <>Skip added in {files(f)}</>,
     deleted: <>{files(f)} {many ? "were" : "was"} deleted</>,
     too_big: `Cannot tell whether tests were skipped or deleted: ${TOO_BIG}`,

@@ -33,6 +33,9 @@ export function proof(h: Headline, role: string): Proof | null {
   const name = h.base && !/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(h.base) ? <code>{h.base}</code> : null;
   const main = name ?? "the starting branch";
   const failed = t?.total ? t.total - (t.passed ?? 0) : 0;
+  const some: Proof = { state: "pending", text: "Some tests did not finish" };
+  // a run that was stopped is stored as failed, and says nothing of the work
+  if (t?.state === "failed" && !failed && h.unchecked?.includes("tests")) return some;
   // a claim is the agent's words alone: without a failed run no test is known to have failed
   if (t && (t.state === "failed" || (t.state === "passed" && failed > 0))) {
     const fail = failed > 0 ? `${failed} of ${t.total} tests failed` : "Tests fail";
@@ -47,7 +50,7 @@ export function proof(h: Headline, role: string): Proof | null {
   if (!not) return null;
   if (t?.state !== "passed") return { state: "pending", text: "No test result yet" };
   if (t.by === "agent") return { state: "pending", text: <>Tested by <code>{role}</code>, not yet by Assieme</> };
-  if (not.includes("tests")) return { state: "pending", text: "Some tests did not finish" };
+  if (not.includes("tests")) return some;
   if (t.tested === "conflict") return { state: "note", warn: true, text: <>Conflicts with {main}, so tested without it</> };
   if (t.tested === "earlier") return { state: "note", warn: true, text: <>{name ?? "The starting branch"} changed after the tests ran</> };
   if (not.includes("changes")) return { state: "pending", text: "The changes are too large for Assieme to read" };
@@ -127,7 +130,7 @@ function Queue({ role, queue }: { role: string; queue: ReviewQueue }) {
 }
 
 /** Paper "finished card": the number of changes, one line of what was tested, then the agent's words. */
-export default function FinishedCard({ team, role, at, ahead, tip, summary, preview, tone = "neutral", keys, onReview, onFindings, onMerged, queue, tested }: {
+export default function FinishedCard({ team, role, at, ahead, tip, summary, preview, tone = "neutral", keys, onReview, onFindings, onMerged, queue, tested, stopped }: {
   team: string;
   role: string;
   at: string | null;
@@ -143,6 +146,7 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
   /** A merge from the card, once the claim check has answered. */
   onMerged?: (m: MergeResult) => void;
   queue?: ReviewQueue;
+  stopped?: boolean; // it stopped before it was done, and the steward is settling that
   tested?: string; // Assieme's last test run of the change: a new one reads the headline again
 }) {
   const [headline, setHeadline] = useState<Headline | null | undefined>(ahead ? undefined : null); // undefined while it is read
@@ -184,6 +188,7 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
     {short !== words && <> <TextAction className="finished-more" onClick={() => setMore(!more)}>{more ? "Less" : "More"}</TextAction></>}
   </>;
   const question = ahead ? `${plural(ahead, "change")} to review${headline?.uncommitted ? " · uncommitted edits" : ""}` : words && said;
+  const ended = stopped ? "stopped" : "finished";
   const stale = !!tip && !!headline && headline.tip !== tip; // read for another commit: its line says nothing about this one
   const fact = ahead > 0 && headline && !stale ? proof(headline, role) : null;
   const all = queue ? queued(queue) : [];
@@ -193,7 +198,7 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
       {/* the wrapper keeps the "Tell" field, which a needs or note card right in the panel hides */}
       <div className="finished">
         <QuestionCard testId="card" tone={tone === "neutral" && fact?.warn ? "note" : tone} question={question}
-          label={[at ? `\`${role}\` finished at ${at}` : `\`${role}\` finished`, preview].filter(Boolean).join(" · ")}
+          label={[at ? `\`${role}\` ${ended} at ${at}` : `\`${role}\` ${ended}`, preview].filter(Boolean).join(" · ")}
           actions={<>
             {ahead > 0 && <Key kind="primary" onClick={onReview}>Review changes</Key>}
             {!ahead && onFindings && <Key kind="primary" onClick={onFindings}>View findings</Key>}

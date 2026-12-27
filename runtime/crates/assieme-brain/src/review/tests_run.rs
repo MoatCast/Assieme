@@ -130,7 +130,12 @@ pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Va
     let named = |(dir, v): &(PathBuf, Value)| {
         let mut v = v.clone();
         if results.len() > 1 || !blocked.is_empty() || !dir.as_os_str().is_empty() {
-            v["text"] = json!(format!("{}: {}", place(dir), v["text"].as_str().unwrap_or("")));
+            let (text, top) = (v["text"].as_str().unwrap_or(""), dir.as_os_str().is_empty());
+            v["text"] = json!(match v["state"].as_str() {
+                Some("none") => format!("{text} in {}", place(dir)),
+                _ if top => format!("Top folder: {text}"),
+                _ => format!("{}: {text}", place(dir)),
+            });
         }
         v
     };

@@ -352,7 +352,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     const n = review?.ahead ?? 0;
     const at = work?.finished_at ?? (pane.since_s != null ? clock(new Date(Date.now() - pane.since_s * 1000)) : null);
     return (
-      <FinishedCard team={team} role={role} at={at} ahead={n} tip={review?.tip} tested={review?.tests ? JSON.stringify(review.tests) : undefined} summary={work?.summary ?? null}
+      <FinishedCard team={team} role={role} at={at} stopped={pane.settling} ahead={n} tip={review?.tip} tested={review?.tests ? JSON.stringify(review.tests) : undefined} summary={work?.summary ?? null}
         preview={p?.state === "running" ? `Preview running at ${host(p)}` : p?.state === "failed" ? "The preview didn’t start" : ""}
         tone={p?.state === "failed" ? "note" : "neutral"} onReview={() => onReview(team, role)} onMerged={onMerged} queue={queue} onFindings={onFindings}
         keys={<>

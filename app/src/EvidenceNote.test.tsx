@@ -136,7 +136,7 @@ test.each<[string, Partial<ReviewerNote>]>([
   ["Cannot tell whether its steps made every change: a shell step names a.py", { facts: [fact("outside_edits", "cannot_tell", "shell_step", { files: ["a.py"] })] }],
   ["conftest.py changed, but no step by tester edited it", { facts: [fact("outside_edits", "mismatch", "outside", { files: ["conftest.py"] })] }],
   ["a.py, b.py and 2 more changed, but no step by tester edited them", { facts: [fact("outside_edits", "mismatch", "outside", { files: ["a.py", "b.py"], more: 2 })] }],
-  ["No tests skipped or deleted", { facts: [fact("skip_markers", "matches", "none_added")] }],
+  ["No test was removed or switched off", { facts: [fact("skip_markers", "matches", "none_added")] }],
   ["Skip added in test_retry.py", { facts: [fact("skip_markers", "mismatch", "added", { files: ["test_retry.py"] })] }],
   ["test_retry.py was deleted", { facts: [fact("skip_markers", "mismatch", "deleted", { files: ["test_retry.py"] })] }],
   ["a.py, b.py were deleted", { facts: [fact("skip_markers", "mismatch", "deleted", { files: ["a.py", "b.py"] })] }],

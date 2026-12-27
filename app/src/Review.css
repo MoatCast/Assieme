@@ -44,7 +44,7 @@
 .review .check-line > button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .review .check-line .opens { flex-shrink: 0; color: var(--color-text-soft); }
 .review .ui-check.failed .text { color: var(--color-needs-you-text); }
-.review .check-line .ui-check.pending .text { color: var(--color-text); } /* only the ring is mute: it cannot tell, it is not off */
+.review .check-line .ui-check.pending .text, .review .pane-check:not(.wrong) .ui-check.pending .text { color: var(--color-text); } /* only the ring is mute: it cannot tell, it is not off */
 .review .check-below { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-1); padding: var(--spacing-1) 0 0 22px; }
 .review .check-below:empty { display: none; }
 .review .check-below .check-link { margin-left: calc(-1 * var(--spacing-2)); }
@@ -71,6 +71,7 @@
 .review .file.on { background: var(--color-raised); color: var(--color-text); }
 .review .file-line { display: flex; justify-content: space-between; align-items: baseline; gap: var(--spacing-2); }
 .review .file-note { color: var(--color-note-text); }
+.review .file-note .unsure { color: var(--color-text-soft); } /* it cannot tell: not a warning */
 .review .file-note code { font-family: var(--font-code); }
 .review .file-path { font-family: var(--font-code); min-width: 0; }
 .review .count { flex-shrink: 0; white-space: nowrap; font: var(--text-xs)/var(--leading-xs) var(--font-code); }

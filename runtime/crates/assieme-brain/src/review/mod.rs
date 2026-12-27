@@ -523,7 +523,10 @@ impl Review {
         let mut checks = vec![tests];
         if let Some(mut x) = extra {
             // the command names its folder already
-            let said = x["text"].as_str().unwrap_or("").rsplit(": ").next().unwrap_or("").to_string();
+            let mut said = x["text"].as_str().unwrap_or("").rsplit(": ").next().unwrap_or("").to_string();
+            if x["state"] == "none" {
+                said.truncate(said.find(" in ").unwrap_or(said.len()));
+            }
             x["text"] = json!(format!("{}: {said}", x["command"].as_str().unwrap_or("")));
             x["id"] = json!("extra-tests");
             checks.push(x);

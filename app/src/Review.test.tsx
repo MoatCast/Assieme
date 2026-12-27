@@ -80,6 +80,7 @@ beforeEach(() => {
   b.reviewPullRequest.mockResolvedValue({ url: "https://example.test/pull/7" });
   b.openLink.mockResolvedValue(undefined);
   b.reviewerNote.mockRejectedValue(new Error("no method reviewer.note")); // the note's own tests are in EvidenceNote.test.tsx
+  b.reviewerHeadline.mockRejectedValue(new Error("no method reviewer.headline"));
 });
 afterEach(() => {
   cleanup();
@@ -132,7 +133,7 @@ test("the passed line opens the checks: Assieme's run, the rest, the agent's own
   expect(document.querySelector(".step-head")!.textContent).toMatch(/^‹Changes\/Checks\d\d:\d\dRead: the 13:02 session$/);
   const pane = [...document.querySelectorAll(".pane-check")].map((l) => l.textContent);
   expect(pane).toEqual([
-    "212 of 212 tests pass, run by Assieme with just check", "No conflicts with main", "Changes test files only", "No tests skipped or deleted",
+    "212 of 212 tests pass, run by Assieme with just check on commit abc", "No conflicts with main", "Changes test files only", "No test was removed or switched off",
     "Tests passed after builder-1’s last edit, in step 38This check is wrong",
   ]);
   expect(screen.getByRole("heading", { name: "Ran a command" })).toBeInTheDocument();
@@ -145,6 +146,106 @@ test("the passed line opens the checks: Assieme's run, the rest, the agent's own
   await flush();
   expect(document.querySelector(".pane-check")).toBeNull();
   expect(document.querySelector(".check-line")).not.toHaveClass("on");
+});
+
+const paneChecks = () => [...document.querySelectorAll(".pane-check")].map((l) => l.textContent);
+test("the opened checks name the skipped tests, the commit, a lint that passed and what was not checked", async () => {
+  const tip = "4f2a91c0d1e2f3";
+  const pane = async (tests: object, headline: object | null, over: Partial<ReviewData> = {}) => {
+    cleanup();
+    b.reviewGet.mockResolvedValue(withChecks({ notes: [], tip, checks: [{ ...COUNTED[0], ...tests }, OK[1]] as ReviewData["checks"], ...over }));
+    if (headline) b.reviewerHeadline.mockResolvedValue({ tip, base: "main", lint: false, ...headline });
+    else b.reviewerHeadline.mockRejectedValue(new Error("no method reviewer.headline"));
+    await open();
+    await click(/^Passed/);
+    return paneChecks();
+  };
+  const run = "212 of 212 tests pass, 3 skipped, run by Assieme with just check on commit 4f2a91c0";
+  const NEWER = "Not checked: the tests together with main’s newest commits";
+  expect(await pane({ skipped: 3, with: "main" }, { lint: true, unchecked: [] }))
+    .toEqual([`${run}, together with main`, "No conflicts with main", "Lint passed in builder-1’s session"]);
+  expect(b.reviewerHeadline).toHaveBeenLastCalledWith("shop", "builder-1");
+  expect(await pane({ skipped: 3 }, { unchecked: ["combined"] })).toEqual([run, "No conflicts with main", NEWER]);
+  // no count is unknown, never 0
+  expect(await pane({}, { unchecked: ["combined", "skipped", "changes"] })).toEqual([
+    "212 of 212 tests pass, run by Assieme with just check on commit 4f2a91c0", "No conflicts with main", `${NEWER}, how many tests were skipped and the changes`]);
+  // a starting branch that is gone is a commit id: never shown as a branch
+  expect((await pane({}, { unchecked: ["combined"], base: "a".repeat(40) }, { base: "release" })).pop())
+    .toBe("Not checked: the tests together with the starting branch’s newest commits");
+  // tests that still run are not "not checked"; without them the line is about them
+  expect(await pane({ state: "running", text: "Running the tests…" }, { unchecked: ["tests"] })).toEqual(["No conflicts with main"]);
+  expect(await pane({ state: "none", text: "Couldn't run the tests" }, { unchecked: ["tests"] })).toEqual(["No conflicts with main", "Not checked: the tests"]);
+  // the agent's own command passed when Assieme ran it, but the project's tests did not run
+  const extra = { id: "extra-tests", state: "ok", text: "pytest: Tests pass", detail: "" };
+  expect(await pane({}, { unchecked: ["tests"] }, { checks: [{ ...OK[0], state: "none", text: "Couldn't run the tests" }, extra] as ReviewData["checks"] }))
+    .toEqual(["pytest: Tests pass", "Not checked: the project’s other tests"]);
+  expect(await pane({ state: "bad", text: "api: 1 of 10 tests fail", passed: 9, failed: 1 }, { unchecked: ["tests"] }))
+    .toEqual(["No conflicts with main", "Not checked: the project’s other tests"]);
+  // with no work left to merge, or tests that ran on the two together, newer commits are not missing
+  expect(await pane({ skipped: 3 }, { unchecked: ["combined"] }, { ahead: 0 })).toEqual([run, "No conflicts with main"]);
+  expect(await pane({ skipped: 3, with: "main" }, { unchecked: ["combined"] })).toEqual([`${run}, together with main`, "No conflicts with main"]);
+  // a headline of another commit says nothing about this one; an older service has none
+  expect(await pane({ skipped: 0 }, { tip: "ffff", lint: true, unchecked: ["tests"] })).toHaveLength(2);
+  expect(await pane({ skipped: 0 }, {})).toEqual([run.replace(", 3 skipped", ""), "No conflicts with main"]);
+  expect(await pane({ skipped: 0 }, null)).toHaveLength(2);
+});
+
+test("the opened checks ask again when the tests or the agent's turn end, and drop the old answer at once", async () => {
+  const answer = (over: object) => ({ tip: "abc", base: "main", lint: false, unchecked: [], ...over });
+  const running = { ...COUNTED[0], state: "running", text: "Running the tests…" };
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [running, OK[1]] as ReviewData["checks"], agent: { ...DATA.agent, working: true } }));
+  b.reviewerHeadline.mockResolvedValue(answer({ unchecked: ["tests"] }));
+  await open();
+  await click(/^Passed/);
+  let say = (_: object) => {};
+  b.reviewerHeadline.mockReturnValue(new Promise((done) => { say = done; }));
+  b.reviewGet.mockResolvedValue(withChecks({ checks: COUNTED.slice(0, 2), agent: { ...DATA.agent, working: true } }));
+  await later();
+  expect(paneChecks()).toHaveLength(2); // the tests passed: the answer from before says that they did not run
+  say(answer({ unchecked: ["skipped"] }));
+  await flush();
+  expect(paneChecks().pop()).toBe("Not checked: how many tests were skipped");
+  b.reviewerHeadline.mockResolvedValue(answer({ lint: true }));
+  b.reviewGet.mockResolvedValue(withChecks({ checks: COUNTED.slice(0, 2) }));
+  await later();
+  expect(paneChecks().pop()).toBe("Lint passed in builder-1’s session");
+});
+
+test("the opened checks ask again when main starts to conflict", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ checks: COUNTED.slice(0, 2) }));
+  b.reviewerHeadline.mockResolvedValue({ tip: "abc", base: "main", lint: false, unchecked: [] });
+  await open();
+  await click(/^Passed/);
+  expect(paneChecks()).toHaveLength(2);
+  b.reviewerHeadline.mockResolvedValue({ tip: "abc", base: "main", lint: false, unchecked: ["combined"] });
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [COUNTED[0], bad("conflicts", "Conflicts with main in a.py")] as ReviewData["checks"] }));
+  await later();
+  expect(paneChecks().pop()).toBe("Not checked: the tests together with main’s newest commits");
+});
+
+test("a read that failed is tried again", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ checks: COUNTED }));
+  await open();
+  await click(/^Passed/);
+  expect(paneChecks()).toHaveLength(3);
+  b.reviewerHeadline.mockResolvedValue({ tip: "abc", base: "main", lint: true, unchecked: [] });
+  await later();
+  expect(paneChecks()).toHaveLength(4);
+});
+
+test("a file that a shell step names is a quiet note on its row, and above its changes", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [] }));
+  b.reviewerNote.mockResolvedValue(evidenceNote({ facts: [{ kind: "outside_edits", mark: "cannot_tell", state: "shell_step", more: 0, text: { files: ["config.py"] }, cites: [cite(5, 2)] }] }));
+  await open();
+  expect(fileRows()[0]).toEqual(["config.py", "Cannot tell whether builder-1 edited it"]);
+  expect(document.querySelector(".file-note .unsure")).toBeTruthy(); // not in a warning's colour
+  expect(lines()).toHaveLength(1);
+  await click(/^config\.py/);
+  const above = () => document.querySelector(".file-warning")!.textContent;
+  expect(above()).toBe("Cannot tell whether builder-1 edited this file: a shell step names itThis warning is wrong");
+  await click("This warning is wrong");
+  expect(b.reviewerWrong).toHaveBeenCalledWith("shop", "builder-1", "abc", "outside_edits", "cannot_tell", 5, false);
+  expect(above()).toBe("You marked this warning wrongUndo");
 });
 
 test("failing tests open their output and the agent's last run; without the other branch, the line says that the two disagree", async () => {
@@ -160,7 +261,7 @@ test("failing tests open their output and the agent's last run; without the othe
   await open();
   await click(/2 of 212 tests fail together with main/);
   expect([...document.querySelectorAll(".pane-check")].map((l) => l.textContent)).toEqual([
-    "2 of 212 tests fail together with main, run by Assieme with just check", "Tests passed after builder-1’s last edit, in step 38This check is wrong"]);
+    "2 of 212 tests fail, run by Assieme with just check on commit abc, together with main", "Tests passed after builder-1’s last edit, in step 38This check is wrong"]);
   expect(document.querySelector(".step-output")!.textContent).toBe("E boom\n  at retry.py:12");
   expect(screen.getByText("212 passed")).toBeInTheDocument();
 });
@@ -205,15 +306,15 @@ test("a reviewer at work has a line, until the footer says it", async () => {
 });
 
 test("tests of several folders keep the folder's name", async () => {
-  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [bad("tests", "runtime: 2 of 5 tests fail", { passed: 3, failed: 2, detail: "E boom" }), OK[1]] as ReviewData["checks"] }));
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [bad("tests", "runtime: 2 of 5 tests fail", { passed: 3, failed: 2, skipped: 7, detail: "E boom" }), OK[1]] as ReviewData["checks"] }));
   await open();
   await click(/runtime: 2 of 5 tests fail/);
-  expect(document.querySelector(".pane-check")!.textContent).toBe("runtime: 2 of 5 tests fail");
+  expect(document.querySelector(".pane-check")!.textContent).toBe("runtime: 2 of 5 tests fail on commit abc, 7 skipped in total");
   cleanup();
   b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [{ ...OK[0], text: "Tests pass in app, runtime" }] as ReviewData["checks"] }));
   await open();
   await click(/Tests pass/);
-  expect(document.querySelector(".pane-check")!.textContent).toBe("Tests pass in app, runtime");
+  expect(document.querySelector(".pane-check")!.textContent).toBe("Tests pass in app, runtime on commit abc");
 });
 
 test("a warning about two files names the other one, for one mark covers both", async () => {

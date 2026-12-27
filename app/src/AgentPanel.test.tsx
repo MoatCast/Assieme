@@ -460,6 +460,11 @@ test("finished with work to review: Review changes and the preview controls", as
   expect(b.openLink).toHaveBeenCalledWith("http://localhost:5173");
 });
 
+test("a stopped agent that the steward is settling did not finish", async () => {
+  await show(pane("tester", { state: "idle", since_s: 540, settling: true }), { review: waitingFor("tester", 3) });
+  expect(cardLabel()).toBe("tester stopped at 14:20");
+});
+
 test("finished without the agent's own words says how many changes are ready", async () => {
   await show(pane("tester", { state: "waiting", since_s: 540 }), { review: waitingFor("tester", 3) });
   expect(screen.getByText("3 changes to review")).toBeInTheDocument();

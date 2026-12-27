@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { reviewRunTests, type Fact, type ReviewCheck, type ReviewData, type ReviewerNote } from "./bridge";
+import { reviewerHeadline, reviewRunTests, type Fact, type Headline, type ReviewCheck, type ReviewData, type ReviewerNote } from "./bridge";
 import { called, evidenceRows, LOOK, NoteState, warns, type Evidence } from "./EvidenceNote";
-import { errorText, plural } from "./format";
+import { andList, errorText, plural } from "./format";
 import { StepBody, useEscape, type OpenStep } from "./ReviewDiff";
 import { TestQuestion } from "./ReviewTests";
-import { Breadcrumb, StatusMark, TextAction } from "./ui";
+import { Breadcrumb, StatusMark, TextAction, withCode } from "./ui";
+import { usePoll } from "./usePoll";
 
 /** Review's left side, from Paper "Review: each fact once": what needs attention, one line each, then one line for what
  *  passed. A line opens its proof beside it. */
@@ -16,6 +17,7 @@ const MARKS: Record<ReviewCheck["state"], Look> = {
   running: { state: "checking", label: "Running" }, none: { state: "note", label: "Not checked" },
 };
 const WRONG: Look = { state: "pending", label: "Marked wrong" };
+const NOT_CHECKED: Look = { state: "pending", label: "Note" };
 const lookOf = (e: Evidence): Look => (e.wrong ? WRONG : warns(e) ? LOOK.mismatch : LOOK[e.mark]);
 
 /** File and branch names inside a check's words are set in the code face, as in Paper. */
@@ -39,13 +41,29 @@ function passedText(checks: ReviewCheck[]): ReactNode {
   return tests.with ? <>{pass}{together(tests)}</> : conflicts ? `${pass}, no conflicts` : pass;
 }
 
-/** The tests as the opened checks say them: who ran what. Runs in several folders have no one command: the service's
- *  words name the folders. */
-function ranText(c: ReviewCheck): ReactNode {
+/** The tests as the opened checks say them: who ran what, on which commit. Runs in several folders have no one command:
+ *  the service's words name the folders. */
+function ranText(c: ReviewCheck, tip: string): ReactNode {
   if (c.state !== "ok" && c.state !== "bad") return c.text;
-  if (!c.command) return <>{c.text}{together(c)}</>;
-  const says = c.state === "ok" && c.passed ? `${c.passed} of ${c.passed + (c.failed ?? 0)} tests pass` : c.text;
-  return <>{says}{together(c)}, run by Assieme with <code>{c.command}</code></>;
+  const says = c.command && c.state === "ok" && c.passed ? `${c.passed} of ${c.passed + (c.failed ?? 0)} tests pass` : c.text;
+  return <>
+    {says}{c.command && c.skipped ? `, ${c.skipped} skipped` : ""}{c.command && <>, run by Assieme with <code>{c.command}</code></>} on
+    commit <code>{tip.slice(0, 8)}</code>{c.with && ","}{together(c)}{!c.command && c.skipped ? `, ${c.skipped} skipped in total` : ""}
+  </>;
+}
+
+/** What Assieme did not check, in one line; null when it checked all of it, or an older service does not say. */
+function notChecked(h: Headline | null, data: ReviewData): string | null {
+  const tests = data.checks.find((c) => c.id === "tests");
+  // a full commit id stands for a starting branch that is gone: it is never shown as a branch name
+  const base = !h?.base || /^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(h.base) ? "the starting branch" : `\`${h.base}\``;
+  const says = {
+    // the agent's own command, or a failure counted in another folder, has its line already
+    tests: data.checks.some((c) => c.id === "extra-tests") || (tests?.state === "bad" && tests.failed) ? "the project’s other tests" : "the tests",
+    combined: `the tests together with ${base}’s newest commits`, skipped: "how many tests were skipped", changes: "the changes",
+  };
+  const not = (h?.unchecked ?? []).filter((u) => !(u === "tests" && tests?.state === "running") && !(u === "combined" && (tests?.with || !data.ahead)));
+  return not.length ? `Not checked: ${andList(not.map((u) => says[u]))}` : null;
 }
 
 /** Where each row of the evidence shows. */
@@ -55,13 +73,13 @@ export type Lines = {
   passed: Evidence[];
   /** The agent's own last run, when it belongs to Assieme's failing run. */
   beside?: Evidence;
-  /** The files no step of the agent edited: a note on each file's row, in place of a line. */
+  /** The files no step of the agent edited, or that only a shell step names: a note on each file's row, in place of a line. */
   outside?: { e: Evidence; files: string[] };
 };
 export function arrange(data: ReviewData, note: ReviewerNote | null): Lines {
   if (!note) return { attention: [], passed: [] };
   const all = evidenceRows(note, data.role);
-  const fact = note.facts.find((f) => f.kind === "outside_edits" && f.mark === "mismatch");
+  const fact = note.facts.find((f) => f.kind === "outside_edits" && (f.mark === "mismatch" || f.state === "shell_step"));
   // more files than it names, or one the review does not list: it stays a line
   const named = fact && !fact.more && fact.text.files.every((p) => data.files.some((f) => f.path === p));
   const outside = named ? all.find((e) => e.line === "outside_edits") : undefined;
@@ -195,6 +213,17 @@ export function ChecksPane({ data, note, lines, open, at, busy, load, onProblem,
     if (own) load(own).then((s) => !stopped && setStep(s), (e: unknown) => !stopped && onProblem(e));
     return () => { stopped = true; };
   }, [open, own?.row, data.tip]); // eslint-disable-line react-hooks/exhaustive-deps -- the rest is new on every render
+  // asked again when the tests end or run on newer commits, when the starting branch begins to conflict, and when the agent's turn ends: its lint is read from it
+  const ran = data.checks.find((c) => c.id === "tests");
+  const about = [data.team, data.role, data.tip, ran?.state, ran?.with, data.checks.find((c) => c.id === "conflicts")?.state, data.agent.working].join();
+  const [got, setGot] = useState<{ about: string; headline: Headline } | null>(null);
+  usePoll(async (live) => {
+    const h = await reviewerHeadline(data.team, data.role).catch(() => null); // a failed read is tried again
+    if (h && live()) setGot({ about, headline: h });
+    return h?.tip === data.tip ? false : undefined;
+  }, 5000, [about], !one);
+  const headline = got?.about === about && got.headline.tip === data.tip ? got.headline : null;
+  const not = !one && notChecked(headline, data);
   // the agent's run stands last, next to its step
   const inOrder = [...rows.filter((e) => !e.wrong && e.line !== "tests"), ...rows.filter((e) => !e.wrong && e.line === "tests"), ...rows.filter((e) => e.wrong)];
   const detail = one?.detail.trim();
@@ -210,12 +239,14 @@ export function ChecksPane({ data, note, lines, open, at, busy, load, onProblem,
       </div>
       <div className="step-area">
         <div className={`pane-checks${detail || step ? " over" : ""}`}>
-          {checks.map((c) => <PaneCheck key={c.id} look={MARKS[c.state]}>{c.id === "tests" ? ranText(c) : rich(c.id, c.text)}</PaneCheck>)}
+          {checks.map((c) => <PaneCheck key={c.id} look={MARKS[c.state]}>{c.id === "tests" ? ranText(c, data.tip) : rich(c.id, c.text)}</PaneCheck>)}
           {inOrder.map((e) => (
             <PaneCheck key={e.key} look={lookOf(e)} wrong={e.wrong}
               end={!e.wrong && e.open && <TextAction size="sm" align="end" disabled={busy} onClick={() => onMark(e, false)}>This {called(e)} is wrong</TextAction>}
               below={e.wrong && <MarkedWrong e={e} busy={busy} onUndo={() => onMark(e, true)} />}>{e.text}</PaneCheck>
           ))}
+          {!one && headline?.lint && <PaneCheck look={MARKS.ok}>Lint passed in <code>{data.role}</code>’s session</PaneCheck>}
+          {not && <PaneCheck look={NOT_CHECKED}>{withCode(not)}</PaneCheck>}
         </div>
         {detail && <pre className="step-output wraps">{detail}</pre>}
         {step && <StepBody step={step} foot={`Step ${step.n}${step.at ?? step.when ? ` at ${step.at ?? step.when}` : ""}, as the agent’s session recorded it: the last 4,000 characters of its output, with keys hidden. Esc or ‹ Changes goes back to the diff.`} />}
@@ -278,7 +309,7 @@ export function notedFiles(data: ReviewData, outside: Lines["outside"]) {
     const unseen = outside && !outside.e.wrong && outside.files.includes(f.path);
     const parts: ReactNode[] = [
       f.test_changed && "Existing test changed",
-      unseen && <>No step by <code>{data.role}</code> edited it</>,
+      unseen && (warns(outside.e) ? <>No step by <code>{data.role}</code> edited it</> : <span className="unsure">Cannot tell whether <code>{data.role}</code> edited it</span>),
       comments > 0 && plural(comments, "comment"),
     ].filter(Boolean);
     return { ...f, rank: f.test_changed || comments ? 0 : unseen ? 1 : 2, note: parts.length ? parts.map((p, j) => <span key={j}>{j > 0 && " · "}{p}</span>) : null };
