@@ -322,8 +322,10 @@ fn names(command: &str, path: &str) -> bool {
     })
 }
 
-/// Fact 2: files the branch diff changed that none of the agent's edit calls wrote.
-pub fn outside_edits(edited: &[(String, usize)], turn: &Turn, diff: Option<&str>) -> Fact {
+/// Fact 2: files the branch diff changed that none of the agent's edit calls wrote. The ones no shell step may have
+/// written either are named first; when a shell step may have written each of them, the fact cannot tell. `elsewhere`:
+/// the files a shell step in another of the agent's sessions may have written.
+pub fn outside_edits(edited: &[(String, usize)], turn: &Turn, diff: Option<&str>, elsewhere: &[String]) -> Fact {
     let Some(diff) = diff else { return fact(FactKind::OutsideEdits, Mark::CannotTell, "too_big") };
     if quoted_header(diff) {
         return fact(FactKind::OutsideEdits, Mark::CannotTell, "unreadable_path");
@@ -334,12 +336,19 @@ pub fn outside_edits(edited: &[(String, usize)], turn: &Turn, diff: Option<&str>
         return fact(FactKind::OutsideEdits, Mark::Matches, "all_from_edits");
     }
     let calls = turn::raw(&turn.rows).calls;
+    let shell_step = |f: &str| calls.iter().find(|c| c.change.is_none() && turn::shell_edit(&c.command, f));
+    let unwritten: Vec<String> =
+        outside.iter().filter(|f| shell_step(f).is_none() && !elsewhere.contains(f)).cloned().collect();
+    let (mark, state, outside) = if unwritten.is_empty() {
+        (Mark::CannotTell, "shell_step", outside)
+    } else {
+        (Mark::Mismatch, "outside", unwritten)
+    };
     let cites = outside[..outside.len().min(LISTED)]
         .iter()
         .map(|f| {
-            // the shell step that wrote it, else one that names it and changes files
-            let shell = calls.iter().find(|c| c.change.is_none() && turn::shell_edit(&c.command, f));
-            let step = shell.or_else(|| {
+            // the shell step that may have written it, else one that names it and changes files
+            let step = shell_step(f).or_else(|| {
                 calls.iter().find(|c| {
                     c.change.is_none()
                         && names(&c.command, f)
@@ -353,7 +362,7 @@ pub fn outside_edits(edited: &[(String, usize)], turn: &Turn, diff: Option<&str>
         files: outside.iter().take(LISTED).cloned().collect(),
         more: outside.len().saturating_sub(LISTED),
         cites,
-        ..fact(FactKind::OutsideEdits, Mark::Mismatch, "outside")
+        ..fact(FactKind::OutsideEdits, mark, state)
     }
 }
 

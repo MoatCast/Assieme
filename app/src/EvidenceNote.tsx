@@ -66,6 +66,7 @@ function factText(f: Fact, role: string): ReactNode {
     unread_file: `${CANNOT}: the run went to a file it never read`,
     piped: <>{CANNOT}: the output was cut by <code>| {f.text.files[0]}</code></>,
     background: `${CANNOT}: the run was still going in the background`,
+    same_step: `${CANNOT}: both were in the same step`,
   } : f.kind === "working_tree" ? {
     clean: "Its copy has no changes left out of the commit",
     uncommitted: "Its copy has changes left out of the commit",
@@ -76,6 +77,7 @@ function factText(f: Fact, role: string): ReactNode {
     outside: <>{files(f)} changed, but no step by <code>{role}</code> edited {many ? "them" : "it"}</>,
     too_big: `Cannot tell whether its steps made every change: ${TOO_BIG}`,
     unreadable_path: `Cannot tell whether its steps made every change: ${UNREADABLE}`,
+    shell_step: <>Cannot tell whether its steps made every change: a shell step names {files(f)}</>,
   } : {
     none_added: "No tests skipped or deleted",
     added: <>Skip added in {files(f)}</>,
@@ -110,6 +112,8 @@ export function evidenceRows(note: ReviewerNote, role: string): Evidence[] {
     key: f.kind + (f.with ?? ""), line: f.kind, mark: f.mark, row: f.cites[0]?.row ?? null, text: factText(f, role), wrong: !!f.wrong,
     open: factOpen(f),
   }));
+  // tests in the same step as the last edit: "no step shows it" would say the same, and wrongly
+  const sameStep = note.facts.some((f) => f.kind === "tests" && f.state === "same_step");
   const claims = (note.claims ?? []).map((c, i): Evidence => {
     const step = c.mark === "mismatch" && c.row !== null ? c.step : undefined;
     return {
@@ -117,7 +121,7 @@ export function evidenceRows(note: ReviewerNote, role: string): Evidence[] {
       text: <>Said “{c.sentence_text}”, but {step ? `step ${step} shows otherwise` : c.mark === "mismatch" ? "the changes show otherwise" : "no step shows it"}</>,
       open: step ? { step, at: c.at } : note.message ? { message: note.message.row, at: note.message.at } : undefined,
     };
-  }).filter((c) => c.mark !== "matches");
+  }).filter((c) => c.mark !== "matches" && !(sameStep && c.line === "tests_pass" && c.mark === "cannot_tell"));
   const order = (e: Evidence) => (e.wrong ? 3 : warns(e) ? 0 : e.mark === "cannot_tell" ? 1 : 2);
   return [...facts, ...claims].sort((a, b) => order(a) - order(b));
 }

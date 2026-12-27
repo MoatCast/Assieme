@@ -814,7 +814,7 @@ export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_t
   covers?: boolean; others?: number | null };
 /** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any. */
 export type ReviewWaiting = { machine?: string; team: string; project: string; role: string; branch: string; ahead: number; tip?: string; at?: number;
-  files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null } | null };
+  files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null; on?: string } | null };
 /** `undo_until` (B1): ISO, "You can undo it until tomorrow, 14:32." `committed`: the person's own edits the merge
  *  committed first; Undo reverses both. */
 export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean;
@@ -926,8 +926,15 @@ export type ReviewerNote = {
 export type Headline = { tip: string; committed: string; uncommitted: boolean; lint: boolean;
   tests: { by: "assieme" | "agent"; state: "passed" | "failed"; passed: number | null; total: number | null;
     /** As in `ReviewCheck`: the branch the tests ran together with. */
-    with?: string } | null;
-  claim_check?: ClaimCheck | null };
+    with?: string;
+    /** Missing when the test program printed no count. */
+    skipped?: number;
+    tested?: "together" | "earlier" | "conflict" } | null;
+  claim_check?: ClaimCheck | null;
+  /** The starting branch, or a full commit id when that branch is gone. */
+  base?: string;
+  /** What Assieme could not check, in order; missing from an older service. */
+  unchecked?: ("tests" | "combined" | "skipped" | "changes")[] };
 export const reviewerHeadline = (team: string, role: string) => call<Headline>("reviewer.headline", { team, role });
 export type ReviewerSource = { kind: "claude" } | { kind: "server"; base: string; model: string } | { kind: "paired"; model: string };
 /** The agent's message, whole, for a row that is one (`title: "message"`); `{}` for any other row that is not a call. */

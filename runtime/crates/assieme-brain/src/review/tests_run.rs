@@ -124,7 +124,8 @@ pub(super) fn blocked_check(blocked: &[PathBuf]) -> Value {
 }
 
 /// One result from each folder's run: a failure first, then a run that couldn't finish, then the packages that
-/// couldn't run. A result names its folder when it is not the top folder's alone.
+/// couldn't run. A result names its folder when it is not the top folder's alone. Its skipped tests are those of all
+/// runs, and left out when one did not say. `unfinished` when a run was stopped, or one failed and others did not run.
 pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Value {
     let named = |(dir, v): &(PathBuf, Value)| {
         let mut v = v.clone();
@@ -133,22 +134,30 @@ pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Va
         }
         v
     };
-    if let Some(bad) = results.iter().find(|(_, v)| v["state"] == "bad") {
-        return named(bad);
-    }
-    if let Some(other) = results.iter().find(|(_, v)| v["state"] != "ok") {
-        return named(other);
-    }
+    let first = |state: fn(&Value) -> bool| results.iter().find(|(_, v)| state(&v["state"]));
     let ran: Vec<&Path> = results.iter().map(|(d, _)| d.as_path()).collect();
-    if !blocked.is_empty() {
+    let mut out = if let Some(stopped) = first(|s| s == "bad").or(first(|s| s != "ok")) {
+        named(stopped)
+    } else if !blocked.is_empty() {
         let mut v = blocked_check(blocked);
         v["detail"] = json!(format!("Tests pass in {}. {}", places(&ran), v["detail"].as_str().unwrap_or("")));
-        return v;
+        v
+    } else if let [one] = &results[..] {
+        named(one)
+    } else {
+        check("ok", &format!("Tests pass in {}", places(&ran)), "")
+    };
+    let skipped: Option<i64> = results.iter().map(|(_, v)| v["skipped"].as_i64()).sum();
+    match skipped.filter(|_| blocked.is_empty()) {
+        Some(n) => out["skipped"] = json!(n),
+        None => drop(out.as_object_mut().and_then(|o| o.remove("skipped"))),
     }
-    match &results[..] {
-        [one] => named(one),
-        _ => check("ok", &format!("Tests pass in {}", places(&ran)), ""),
+    let any = |key: &str, is: Value| results.iter().any(|(_, v)| v[key] == is);
+    let not_run = !blocked.is_empty() || any("state", json!("none"));
+    if any("unfinished", json!(true)) || (out["state"] == "bad" && not_run) {
+        out["unfinished"] = json!(true);
     }
+    out
 }
 
 /// What a test run gets besides the person's own variables: four build jobs, and the light nextest profile where the
@@ -213,9 +222,16 @@ pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
         let why = why.map_or(String::new(), |l| format!(": {}", l.trim()));
         return check("none", "Couldn't run the tests", &format!("`{}` didn't start{why}\n{AGAIN}", cmd.join(" ")));
     }
+    let with_counts = |v: Value| {
+        let mut v = counted(v, passed, failed);
+        if let Some(n) = crate::reviewer::runs::skipped(output) {
+            v["skipped"] = json!(n);
+        }
+        v
+    };
     if rc == 0 {
         let text = if total > 0 { format!("Tests pass, {passed} of {total}") } else { "Tests pass".into() };
-        return counted(check("ok", &text, ""), passed, failed);
+        return with_counts(check("ok", &text, ""));
     }
     let lines: Vec<&str> = output.trim().lines().collect();
     let tail = lines[lines.len().saturating_sub(15)..].join("\n");
@@ -224,7 +240,14 @@ pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
     if let Some(name) = first_failing(output).filter(|_| failed > 0) {
         bad["named"] = json!(name);
     }
-    counted(bad, passed, failed)
+    with_counts(bad)
+}
+
+/// A run that ended before its tests did: it says nothing of the work.
+fn unfinished(text: &str, detail: &str) -> Value {
+    let mut v = check("bad", text, detail);
+    v["unfinished"] = json!(true);
+    v
 }
 
 /// The first failing test the output names, without its path; its file when only that is named.
@@ -299,7 +322,7 @@ pub(super) fn run_guarded(
 ) {
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
         let mut stopped =
-            check("bad", "Couldn't finish the tests", "The test run stopped unexpectedly. Run the tests again.");
+            unfinished("Couldn't finish the tests", "The test run stopped unexpectedly. Run the tests again.");
         stopped["on"] = json!(on);
         store(state, project, tip, kept, stopped);
         git(project, &["worktree", "remove", "--force", &format!("{project}/.assieme/test-runs/{on}")]);
@@ -439,7 +462,7 @@ pub(super) fn run_tests(
                 .map(|(dir, cmd, ran)| {
                     let one = match ran {
                         Ok(Some((rc, output))) => test_result(&cmd, rc, &output),
-                        Ok(None) => check("bad", "Tests took over 15 minutes, so they were stopped", ""),
+                        Ok(None) => unfinished("Tests took over 15 minutes, so they were stopped", ""),
                         Err(e) => test_result(&cmd, 127, &e),
                     };
                     (dir, one)
@@ -549,11 +572,32 @@ impl Review {
         }
     }
 
+    /// What the result `stored` of the commit `tip` was of: `tip` as it merges now ("together"), an earlier version of
+    /// the two ("earlier"), or `tip` alone, as it conflicts with its branch ("conflict"). None when that can't be told.
+    pub(crate) fn tested_state(&self, team: &str, role: &str, tip: &str, stored: &Value) -> Option<&'static str> {
+        let (project, _, branch, _) = self.worktree(team, role).ok()?;
+        let to = self.goes_to(&project, &branch).ok()?;
+        let onto = self.onto(&project, &to, tip)?;
+        let now = tested_on(&project, &onto, tip);
+        if !is_on(&project, stored, tip, &now) {
+            return Some("earlier");
+        }
+        if now != tip || git(&project, &["merge-base", "--is-ancestor", &onto, tip]).ok() {
+            return Some("together");
+        }
+        conflicts(&project, &onto, tip).filter(|files| !files.is_empty()).map(|_| "conflict")
+    }
+
     /// [`tested_on`] for the branch a merge of `branch` goes into, or for `base` when that is not known.
     pub(super) fn combined(&self, project: &str, branch: &str, base: &str, tip: &str) -> String {
         let to = self.goes_to(project, branch).unwrap_or_else(|_| base.into());
-        let onto = self.plan(project, &to, tip).ok().and_then(|p| p.onto).unwrap_or(to);
-        tested_on(project, &onto, tip)
+        tested_on(project, &self.onto(project, &to, tip).unwrap_or(to), tip)
+    }
+
+    /// What a merge of `tip` into the branch `to` goes on top of: `to`, or `to` with the edits saved for the team.
+    /// None when git can't tell.
+    fn onto(&self, project: &str, to: &str, tip: &str) -> Option<String> {
+        self.plan(project, to, tip).ok().map(|p| p.onto.unwrap_or_else(|| to.into()))
     }
 
     /// Runs the tests of `tip`, on the commit `on`, in the background; its check holds "running" until they end.

@@ -314,7 +314,7 @@ fn edited() -> Vec<(String, usize)> {
 #[test]
 fn outside_edits_lists_by_full_path() {
     let t = two_steps(bash(1, "ls", false, false));
-    let f = outside_edits(&edited(), &t, Some(&diff(&["a/mod.rs", "b/mod.rs"])));
+    let f = outside_edits(&edited(), &t, Some(&diff(&["a/mod.rs", "b/mod.rs"])), &[]);
     assert_eq!((f.mark, f.state.as_str()), (Mark::Mismatch, "outside"));
     assert_eq!(f.files, ["b/mod.rs"]);
 }
@@ -322,9 +322,9 @@ fn outside_edits_lists_by_full_path() {
 fn outside_edits_cites_only_a_naming_step() {
     let d = diff(&["a/mod.rs", "b/mod.rs"]);
     let named = two_steps(bash(1, "sed -i s/a/b/ b/mod.rs", false, false));
-    assert_eq!(outside_edits(&edited(), &named, Some(&d)).cites[0].row, Some(2));
+    assert_eq!(outside_edits(&edited(), &named, Some(&d), &[]).cites[0].row, Some(2));
     let read_only = two_steps(bash(1, "ls b/mod.rs", false, false));
-    assert_eq!(outside_edits(&edited(), &read_only, Some(&d)).cites[0].row, None);
+    assert_eq!(outside_edits(&edited(), &read_only, Some(&d), &[]).cites[0].row, None);
 }
 #[test]
 fn outside_edits_cites_the_shell_step_that_wrote_it() {
@@ -334,26 +334,44 @@ fn outside_edits_cites_the_shell_step_that_wrote_it() {
         bash(1, "cat runtime/b/new.rs", false, false),
         bash(2, "cd runtime && perl -0pi -e 's/a/b/' b/new.rs", false, false),
     ]);
-    let f = outside_edits(&edited(), &t, Some(&d));
-    assert_eq!((state(&f), f.cites[0].row), ((Mark::Mismatch, "outside"), Some(4)));
+    let f = outside_edits(&edited(), &t, Some(&d), &[]);
+    assert_eq!((state(&f), f.cites[0].row), ((Mark::CannotTell, "shell_step"), Some(4)));
+}
+#[test]
+fn a_file_no_step_wrote_is_named_before_one_a_shell_step_may_have() {
+    let d = diff(&["a/mod.rs", "b/new.rs", "conftest.py"]);
+    let t = two_steps(bash(1, "cd b && printf x > new.rs", false, false));
+    let f = outside_edits(&edited(), &t, Some(&d), &[]);
+    assert_eq!((state(&f), f.files.as_slice()), ((Mark::Mismatch, "outside"), ["conftest.py".to_string()].as_slice()));
+    let f = outside_edits(&edited(), &t, Some(&diff(&["a/mod.rs", "b/new.rs"])), &[]);
+    assert_eq!((state(&f), f.cites[0].row), ((Mark::CannotTell, "shell_step"), Some(2)));
+}
+#[test]
+fn a_shell_step_of_another_session_may_have_written_it() {
+    let t = two_steps(bash(1, "ls", false, false));
+    let elsewhere = ["b/new.rs".to_string()];
+    let f = outside_edits(&edited(), &t, Some(&diff(&["a/mod.rs", "b/new.rs"])), &elsewhere);
+    assert_eq!((state(&f), f.cites[0].row), ((Mark::CannotTell, "shell_step"), None));
+    let f = outside_edits(&edited(), &t, Some(&diff(&["a/mod.rs", "b/new.rs", "conftest.py"])), &elsewhere);
+    assert_eq!((state(&f), f.files.as_slice()), ((Mark::Mismatch, "outside"), ["conftest.py".to_string()].as_slice()));
 }
 #[test]
 fn outside_edits_caps_at_three() {
     let t = two_steps(bash(1, "ls", false, false));
     let d = diff(&["a/mod.rs", "1.rs", "2.rs", "3.rs", "4.rs", "5.rs"]);
-    let f = outside_edits(&edited(), &t, Some(&d));
+    let f = outside_edits(&edited(), &t, Some(&d), &[]);
     assert_eq!((f.files.len(), f.more), (3, 2));
 }
 #[test]
 fn outside_edits_ignores_uncommitted() {
     let t = two_steps(bash(1, "ls", false, false));
-    let f = outside_edits(&edited(), &t, Some(""));
+    let f = outside_edits(&edited(), &t, Some(""), &[]);
     assert_eq!((f.mark, f.state.as_str()), (Mark::Matches, "all_from_edits"));
 }
 #[test]
 fn outside_edits_too_big() {
     let t = two_steps(bash(1, "ls", false, false));
-    let f = outside_edits(&edited(), &t, None);
+    let f = outside_edits(&edited(), &t, None, &[]);
     assert_eq!((f.mark, f.state.as_str()), (Mark::CannotTell, "too_big"));
 }
 
@@ -362,16 +380,16 @@ fn quoted_header_cannot_tell() {
     let d =
         "diff --git \"a/x\\\"y.rs\" \"b/x\\\"y.rs\"\n--- \"a/x\\\"y.rs\"\n+++ \"b/x\\\"y.rs\"\n@@ -1 +1 @@\n-a\n+b\n";
     let t = two_steps(bash(1, "ls", false, false));
-    assert_eq!(state(&outside_edits(&edited(), &t, Some(d))), (Mark::CannotTell, "unreadable_path"));
+    assert_eq!(state(&outside_edits(&edited(), &t, Some(d), &[])), (Mark::CannotTell, "unreadable_path"));
     assert_eq!(state(&skip_markers(Some(d))), (Mark::CannotTell, "unreadable_path"));
 }
 #[test]
 fn cite_needs_the_whole_path() {
     let d = diff(&["a/mod.rs", "b/mod.rs"]);
     let t = two_steps(bash(1, "sed -i s/a/b/ ab/mod.rs", false, false));
-    assert_eq!(outside_edits(&edited(), &t, Some(&d)).cites[0].row, None);
+    assert_eq!(outside_edits(&edited(), &t, Some(&d), &[]).cites[0].row, None);
     let t = two_steps(bash(1, "sed -i s/a/b/ ./b/mod.rs", false, false));
-    assert_eq!(outside_edits(&edited(), &t, Some(&d)).cites[0].row, Some(2));
+    assert_eq!(outside_edits(&edited(), &t, Some(&d), &[]).cites[0].row, Some(2));
 }
 #[test]
 fn ignore_with_a_reason_is_caught() {

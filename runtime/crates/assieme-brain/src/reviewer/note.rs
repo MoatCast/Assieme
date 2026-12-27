@@ -336,11 +336,23 @@ pub(crate) fn note(env: Arc<Env>, queue: &Queue, team: &str, role: &str, tip: &s
         Read::Working => return empty("working"),
         Read::NotFound => return git_only("no_edits"),
     };
-    let edited: Vec<(String, usize)> =
-        work.sessions.iter().flat_map(|s| turn::edits(&turn::rows(&[s]), &s.cwd, &work.worktree)).collect();
+    let (mut edited, mut elsewhere) = (vec![], vec![]);
+    for s in &work.sessions {
+        let rows = turn::rows(&[s]);
+        edited.extend(turn::edits(&rows, &s.cwd, &work.worktree));
+        // the newest session's shell steps are in `turn`
+        if s.path != main.path {
+            let calls = turn::raw(&rows).calls;
+            let shell = |f: &&String| calls.iter().any(|c| c.change.is_none() && turn::shell_edit(&c.command, f));
+            elsewhere.extend(work.changed.iter().filter(shell).cloned());
+        }
+    }
     let diff = work.diff.as_deref();
-    let facts =
-        vec![facts::tests(&turn, &work.extra), facts::outside_edits(&edited, &turn, diff), facts::skip_markers(diff)];
+    let facts = vec![
+        facts::tests(&turn, &work.extra),
+        facts::outside_edits(&edited, &turn, diff, &elsewhere),
+        facts::skip_markers(diff),
+    ];
     let (message, said) = claims::closing_message(&turn).unzip();
     let sentences: Vec<String> =
         claims::sentences(&said.unwrap_or_default()).iter().map(|s| window::scrub_secrets(s)).collect();
@@ -560,7 +572,8 @@ fn live(reviews: &Arc<Review>, team: &str, role: &str, tip: &str, retry: bool) -
 }
 
 /// The finished card's first line (§24): the commit, the tests (Assieme's run of this commit when there is one, else
-/// the agent's last run after its last edit) and a lint that passed. No model and no test run.
+/// the agent's last run after its last edit), a lint that passed and what Assieme did not check. No model and no test
+/// run. `stored` has `tested`, the run's `Review::tested_state`.
 pub(crate) fn headline(
     team: &str,
     role: &str,
@@ -570,12 +583,34 @@ pub(crate) fn headline(
     now: Timestamp,
 ) -> Value {
     let short: String = b.tip.chars().take(8).collect();
-    let mut tests = stored.filter(|t| t["state"] == "ok" || t["state"] == "bad").map(|t| {
+    let stored = stored.filter(|t| t["state"] == "ok" || t["state"] == "bad");
+    let ended = stored.as_ref().filter(|t| t["unfinished"] != true);
+    let mut unchecked = vec![];
+    match ended {
+        None => unchecked.push("tests"),
+        Some(t) => {
+            if t["tested"] != "together" {
+                unchecked.push("combined");
+            }
+            if t["skipped"].is_null() {
+                unchecked.push("skipped");
+            }
+        }
+    }
+    if b.diff.is_none() {
+        unchecked.push("changes");
+    }
+    let mut tests = stored.as_ref().map(|t| {
         let (passed, failed) = (t["passed"].as_i64(), t["failed"].as_i64());
         let mut run = json!({"by": "assieme", "state": if t["state"] == "ok" { "passed" } else { "failed" },
                "passed": passed, "total": passed.zip(failed).map(|(p, f)| p + f)});
         if t["on"].as_str().is_some_and(|on| on != b.tip) {
             run["with"] = json!(b.base); // as in the review: it ran on the two together
+        }
+        for key in ["skipped", "tested"] {
+            if let Some(v) = ended.map(|t| &t[key]).filter(|v| !v.is_null()) {
+                run[key] = v.clone();
+            }
         }
         run
     });
@@ -602,7 +637,7 @@ pub(crate) fn headline(
         lint = claims::check(&claim, &[], &turn, &branch).mark == Mark::Matches;
     }
     json!({"team": team, "role": role, "tip": b.tip, "committed": short, "uncommitted": b.uncommitted == Some(true),
-           "tests": tests, "lint": lint})
+           "base": b.base, "tests": tests, "lint": lint, "unchecked": unchecked})
 }
 
 /// The newest main session of (team, role).
@@ -639,7 +674,10 @@ pub fn handlers(reviews: Arc<Review>) -> Handlers {
     let r = reviews.clone();
     let head = typed(move |p: P| {
         let b = r.note_branch(&p.team, &p.role)?;
-        let stored = r.stored_tests(&b.project, &b.tip);
+        let mut stored = r.stored_tests(&b.project, &b.tip);
+        if let Some(t) = stored.as_mut().filter(|t| t["state"] == "ok" || t["state"] == "bad") {
+            t["tested"] = json!(r.tested_state(&p.team, &p.role, &b.tip, t));
+        }
         let home = PathBuf::from(crate::rules::home());
         let since = turn::branch_born(&b.project, &b.branch).unwrap_or(Timestamp::UNIX_EPOCH);
         let sessions = if crate::worktree::is_clone(&b.path) {

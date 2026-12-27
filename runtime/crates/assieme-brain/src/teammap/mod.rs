@@ -2312,8 +2312,15 @@ mod saved_team_tests {
             tasks::r#move("crew", text(&c, "id"), status, None, false, None).unwrap();
         }
         let built = brain.map("crew").unwrap();
-        assert_eq!(built["tasks"], json!({"done": 1, "review": 1, "total": 4}), "{built}");
+        assert_eq!(built["tasks"], json!({"done": 1, "review": 1, "total": 4, "todo": ["Metrics"]}), "{built}");
         assert_eq!((&built["open_tasks"], &built["own_task_open"]), (&json!(4), &json!(true)), "{built}");
+        // a removed card that comes back goes to the end of the board, not of this list
+        let later = Timestamp::now() + jiff::SignedDuration::from_hours(1);
+        tasks::add("crew", "Traces", None, "you", Some(later)).unwrap();
+        let metrics = objects(&tasks::board("crew"), "cards").into_iter().find(|c| c["title"] == "Metrics").unwrap();
+        tasks::remove("crew", text(&metrics, "id")).unwrap();
+        tasks::undo("crew", text(&metrics, "id"), None).unwrap();
+        assert_eq!(brain.map("crew").unwrap()["tasks"]["todo"], json!(["Metrics", "Traces"]), "oldest first");
     }
 
     #[test]
