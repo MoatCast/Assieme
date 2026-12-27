@@ -135,19 +135,27 @@ pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Va
         v
     };
     let first = |state: fn(&Value) -> bool| results.iter().find(|(_, v)| state(&v["state"]));
-    let ran: Vec<&Path> = results.iter().map(|(d, _)| d.as_path()).collect();
+    let skipped: Option<i64> = results.iter().map(|(_, v)| v["skipped"].as_i64()).sum();
+    let (empty, ran): (Vec<_>, Vec<_>) = results.iter().partition(|(_, v)| v["none_ran"] == true);
+    let [empty, ran] = [empty, ran].map(|of| of.into_iter().map(|(d, _)| d.as_path()).collect::<Vec<_>>());
+    let without = if empty.is_empty() { String::new() } else { format!("No test ran in {}.", places(&empty)) };
     let mut out = if let Some(stopped) = first(|s| s == "bad").or(first(|s| s != "ok")) {
         named(stopped)
     } else if !blocked.is_empty() {
         let mut v = blocked_check(blocked);
-        v["detail"] = json!(format!("Tests pass in {}. {}", places(&ran), v["detail"].as_str().unwrap_or("")));
+        let pass = if ran.is_empty() { String::new() } else { format!("Tests pass in {}.", places(&ran)) };
+        let said = [&pass, &without, v["detail"].as_str().unwrap_or("")];
+        v["detail"] = json!(said.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" "));
         v
     } else if let [one] = &results[..] {
         named(one)
+    } else if ran.is_empty() {
+        let mut v = check("ok", &format!("{} in {}", none_ran_text(skipped), places(&empty)), "");
+        v["none_ran"] = json!(true);
+        v
     } else {
-        check("ok", &format!("Tests pass in {}", places(&ran)), "")
+        check("ok", &format!("Tests pass in {}", places(&ran)), &without)
     };
-    let skipped: Option<i64> = results.iter().map(|(_, v)| v["skipped"].as_i64()).sum();
     match skipped.filter(|_| blocked.is_empty()) {
         Some(n) => out["skipped"] = json!(n),
         None => drop(out.as_object_mut().and_then(|o| o.remove("skipped"))),
@@ -206,6 +214,15 @@ const LOCKFILES: &[&str] = &[
     ":(glob)**/requirements*.txt",
 ];
 
+/// What a run in which no test passed or failed says; `skipped`: how many were skipped, when known.
+fn none_ran_text(skipped: Option<i64>) -> String {
+    match skipped.unwrap_or(0) {
+        0 => "No test ran".into(),
+        1 => "The only test was skipped".into(),
+        n => format!("All {n} tests were skipped"),
+    }
+}
+
 /// What a finished test run means, in words for the Checks list.
 pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
     if rc == 5 && cmd.iter().any(|c| c == "pytest") {
@@ -230,6 +247,14 @@ pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
         v
     };
     if rc == 0 {
+        if let Some(n) = crate::reviewer::runs::none_ran(output).filter(|_| total == 0) {
+            let mut v = with_counts(check("ok", &none_ran_text(Some(n)), "")); // "ok": it can merge
+            v["none_ran"] = json!(true);
+            if n > 0 {
+                v["skipped"] = json!(n);
+            }
+            return v;
+        }
         let text = if total > 0 { format!("Tests pass, {passed} of {total}") } else { "Tests pass".into() };
         return with_counts(check("ok", &text, ""));
     }

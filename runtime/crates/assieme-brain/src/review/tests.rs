@@ -251,6 +251,68 @@ fn a_result_says_how_many_tests_were_skipped() {
     assert_eq!((&partly["state"], &partly["skipped"]), (&json!("bad"), &Value::Null), "web's tests did not run");
 }
 
+/// Exit code 0 is no pass when no test ran. The state stays "ok", so a project without tests can still merge.
+#[test]
+fn a_run_without_a_test_does_not_say_that_tests_pass() {
+    let run = |cmd: &str, out: &str| test_result(&[cmd.to_string(), "test".into()], 0, out);
+    let empty = "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    let ignored = "test result: ok. 0 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out\n";
+    for (cmd, out, text) in [
+        ("cargo", empty, "No test ran"),
+        ("cargo", ignored, "All 5 tests were skipped"),
+        ("just", ignored, "All 5 tests were skipped"),
+        ("cargo", "test result: ok. 0 passed; 0 failed; 1 ignored\n", "The only test was skipped"),
+        ("cargo", "     Summary [ 0.004s] 0 tests run: 0 passed, 3 skipped\n", "All 3 tests were skipped"),
+        ("uv", "==== 5 skipped in 0.12s ====\n", "All 5 tests were skipped"),
+        ("npm", " Test Files  1 skipped (1)\n      Tests  5 skipped (5)\n", "All 5 tests were skipped"),
+        ("npm", "Test Suites: 1 skipped, 0 of 1 total\nTests:       5 skipped, 5 total\n", "All 5 tests were skipped"),
+        ("npm", "No test files found, exiting with code 0\n", "No test ran"),
+        ("npm", "No tests found, exiting with code 0\n", "No test ran"),
+        ("npx", "Running 2 tests using 1 worker\n\n  2 skipped\n", "All 2 tests were skipped"),
+        ("node", "\u{2139} tests 0\n\u{2139} pass 0\n\u{2139} fail 0\n\u{2139} skipped 0\n", "No test ran"),
+        ("node", "# tests 2\n# pass 0\n# fail 0\n# skipped 2\n", "All 2 tests were skipped"),
+        ("bun", " 0 pass\n 3 skip\n 0 fail\nRan 3 tests across 1 file. [5.00ms]\n", "All 3 tests were skipped"),
+        ("go", "?   \texample.com/a\t[no test files]\n", "No test ran"),
+        ("go", "?   \texample.com/a\t[no test files]\nok  \texample.com/b\t0.5s [no tests to run]\n", "No test ran"),
+        ("go", "ok  \texample.com/b\t(cached) [no tests to run]\n", "No test ran"),
+    ] {
+        let r = run(cmd, out);
+        assert_eq!((&r["state"], &r["text"], &r["none_ran"]), (&json!("ok"), &json!(text), &json!(true)), "{out}");
+    }
+    for (cmd, out, text) in [
+        ("go", "ok  \texample.com/a\t0.5s\n?   \texample.com/b\t[no test files]\n", "Tests pass"),
+        ("go", "ok  \texample.com/a\t0.5s\nok  \texample.com/b\t0.1s [no tests to run]\n", "Tests pass"),
+        ("make", "all good\n", "Tests pass"),
+        ("cargo", &format!("test result: ok. 3 passed; 0 failed\n{empty}"), "Tests pass, 3 of 3"),
+        // the last count of a task runner is the doc tests' own
+        ("just", &format!("test result: ok. 3 passed; 0 failed\n{empty}"), "Tests pass"),
+        ("npm", "  4 passing (9ms)\nTests:       2 skipped, 2 total\n", "Tests pass"),
+        ("uv", "==== 2 skipped, 1 xfailed in 0.1s ====\n", "Tests pass"),
+    ] {
+        let r = run(cmd, out);
+        assert_eq!((&r["text"], &r["none_ran"]), (&json!(text), &Value::Null), "{out}");
+    }
+}
+
+/// Beside a folder whose tests passed, one without a test is not named as passing.
+#[test]
+fn folders_without_a_test_are_not_said_to_pass() {
+    let at = |dir: &str, out: &str| (PathBuf::from(dir), test_result(&["uv".to_string()], 0, out));
+    let all = combine(vec![at("a", "2 skipped in 0.1s\n"), at("b", "3 skipped in 0.1s\n")], &[]);
+    assert_eq!((&all["state"], &all["none_ran"]), (&json!("ok"), &json!(true)));
+    assert_eq!((&all["text"], &all["skipped"]), (&json!("All 5 tests were skipped in a, b"), &json!(5)));
+    let one = combine(vec![at("a", "2 skipped in 0.1s\n")], &[]);
+    assert_eq!((&one["text"], &one["none_ran"]), (&json!("a: All 2 tests were skipped"), &json!(true)));
+    let mixed = combine(vec![at("a", "3 passed in 0.1s\n"), at("b", "2 skipped in 0.1s\n")], &[]);
+    assert_eq!((&mixed["text"], &mixed["none_ran"]), (&json!("Tests pass in a"), &Value::Null));
+    assert_eq!(mixed["detail"], "No test ran in b.");
+    let blocked = |r: Vec<(PathBuf, Value)>| combine(r, &["web".into()])["detail"].as_str().unwrap().to_string();
+    let said = blocked(vec![at("a", "3 passed in 0.1s\n"), at("b", "2 skipped in 0.1s\n")]);
+    assert!(said.starts_with("Tests pass in a. No test ran in b. web has a package.json"), "{said}");
+    let said = blocked(vec![at("b", "2 skipped in 0.1s\n")]);
+    assert!(said.starts_with("No test ran in b. web has a package.json"), "{said}");
+}
+
 /// A failure in one folder does not hide that another folder's tests did not end or did not run.
 #[test]
 fn a_failure_beside_tests_that_did_not_run_is_unfinished() {
@@ -2155,6 +2217,20 @@ fn get_with_run_tests_starts_them() {
     with_makefile(&w);
     let got = w.review.get(&w.team, "dev", false, true).unwrap();
     assert_eq!(got["checks"][0]["state"], "running");
+}
+
+/// A project without tests can merge, and neither the board nor the review calls it passed.
+#[test]
+fn work_whose_run_had_no_test_merges_without_a_pass() {
+    let w = world("no-tests", false);
+    commit(&w.dev, "Makefile", "test:\n\t@echo 'test result: ok. 0 passed; 0 failed; 5 ignored'\n");
+    w.review.get(&w.team, "dev", false, true).unwrap();
+    finished(&w, w.project.to_str().unwrap(), &w.tip());
+    let got = w.review.get(&w.team, "dev", false, false).unwrap()["checks"][0].clone();
+    assert_eq!((&got["state"], &got["none_ran"]), (&json!("ok"), &json!(true)), "{got}");
+    let card = w.review.card(&w.team, "dev").unwrap()["tests"].clone();
+    assert_eq!(card, json!({"state": "none", "text": "All 5 tests were skipped"}));
+    assert_eq!(w.merge().unwrap()["problem"], Value::Null);
 }
 
 #[test]

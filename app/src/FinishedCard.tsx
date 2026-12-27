@@ -45,6 +45,7 @@ export function proof(h: Headline, role: string): Proof | null {
   }
   const not = h.unchecked;
   if (!not) return null;
+  if (t?.none_ran) return { state: "pending", text: !t.skipped ? "No test ran" : t.skipped === 1 ? "The only test was skipped" : `All ${t.skipped} tests were skipped` };
   if (t?.state !== "passed") return { state: "pending", text: "No test result yet" };
   if (t.by === "agent") return { state: "pending", text: <>Tested by <code>{role}</code>, not yet by Assieme</> };
   if (not.includes("tests")) return { state: "pending", text: "Some tests did not finish" };

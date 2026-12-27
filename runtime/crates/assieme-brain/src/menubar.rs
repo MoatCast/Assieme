@@ -647,18 +647,12 @@ impl Menubar {
                 .reviews
                 .get(text(w, "team"), text(w, "role"), false, false)
                 .ok()
-                .and_then(|r| {
-                    r["checks"].as_array()?.iter().find(|c| c["id"] == "tests").map(|c| text(c, "state").to_string())
-                })
-                .unwrap_or("none".into());
-            if tests == "running" && age < TESTS_WAIT_S {
+                .and_then(|r| r["checks"].as_array()?.iter().find(|c| c["id"] == "tests").cloned())
+                .unwrap_or_default();
+            if tests["state"] == "running" && age < TESTS_WAIT_S {
                 continue;
             }
-            let said = match tests.as_str() {
-                "ok" => " Tests pass.",
-                "bad" => " Tests fail.",
-                _ => "",
-            };
+            let said = tests_said(&tests);
             let body = format!("{} finished “{}”.{said}", text(w, "role"), text(w, "subject"));
             out.push((
                 key,
@@ -892,9 +886,31 @@ fn iso(t: Timestamp) -> String {
     out
 }
 
+/// What the "Ready to review" notification says of the tests; empty when no run ended.
+fn tests_said(tests: &Value) -> &'static str {
+    match tests["state"].as_str() {
+        Some("ok") if tests["none_ran"] == true => " No test ran.",
+        Some("ok") => " Tests pass.",
+        Some("bad") => " Tests fail.",
+        _ => "",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_notification_says_how_the_tests_went_only_as_far_as_they_ran() {
+        for (tests, said) in [
+            (json!({"state": "ok"}), " Tests pass."),
+            (json!({"state": "ok", "none_ran": true}), " No test ran."),
+            (json!({"state": "bad", "failed": 1}), " Tests fail."),
+            (json!({"state": "none"}), ""),
+        ] {
+            assert_eq!(tests_said(&tests), said, "{tests}");
+        }
+    }
 
     #[test]
     fn today_counts_only_teams_assieme_runs() {

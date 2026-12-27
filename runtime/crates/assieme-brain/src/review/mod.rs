@@ -589,9 +589,12 @@ impl Review {
         let (tip, files, ahead) =
             (tip(&project, &branch), self.files(&project, &from, &branch), self.ahead(&project, &base, &from, &branch));
         let sum = |k: &str| files.iter().map(|f| f[k].as_i64().unwrap_or(0)).sum::<i64>();
-        let tests = (ahead > 0)
-            .then(|| self.tests_check(team, &project, &path, &tip, None, &[], false, false))
-            .map(|t| json!({"state": t["state"], "text": t["text"]}));
+        let tests =
+            (ahead > 0).then(|| self.tests_check(team, &project, &path, &tip, None, &[], false, false)).map(|t| {
+                // "none": no tick for a run without a test
+                let state = if t["none_ran"] == true { json!("none") } else { t["state"].clone() };
+                json!({"state": state, "text": t["text"]})
+            });
         let notes: Vec<Value> = self.notes(&project, role, &branch).iter().map(|n| n["author"].clone()).collect();
         Some(
             json!({"ahead": ahead, "files": files.len(), "add": sum("add"), "del": sum("del"), "tests": tests, "notes": notes}),

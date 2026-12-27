@@ -384,7 +384,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const discardLabel = `Discard ${role}’s work…`;
 
   const agentRun = evidenceNote?.facts.find((f) => f.kind === "tests");
-  const checks = data.checks.map((c) => narrow && c.state === "ok" && !(c.id === "tests" && agentRun?.state === "failed")
+  const checks = data.checks.map((c) => (c.none_ran ? { ...c, state: "none" as const } : c)).map((c) => narrow && c.state === "ok" && !(c.id === "tests" && agentRun?.state === "failed")
     ? <ReviewCheckRow key={c.id} check={{ ...c, text: short(c), detail: "" }} />
     : c.id === "own-files" && c.state === "warn"
     ? c.text.split("; ").map((seg) => {

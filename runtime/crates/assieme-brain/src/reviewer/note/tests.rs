@@ -171,6 +171,9 @@ fn the_headline_prefers_assiemes_run_then_the_agents() {
     assert_eq!(of(run(json!({"tested": "earlier", "skipped": null})))["unchecked"], json!(["combined", "skipped"]));
     assert_eq!(of(run(json!({"tested": "conflict"})))["unchecked"], json!(["combined"]));
     assert_eq!(of(run(json!({"tested": null})))["unchecked"], json!(["combined"]), "unknown is never shown as good");
+    assert_eq!(h["tests"]["none_ran"], Value::Null);
+    let h = of(run(json!({"passed": null, "failed": null, "none_ran": true})));
+    assert_eq!((&h["tests"]["state"], &h["tests"]["none_ran"]), (&json!("passed"), &json!(true)));
     let stopped = of(run(json!({"state": "bad", "unfinished": true})));
     assert_eq!((&stopped["unchecked"], &stopped["tests"]["tested"]), (&json!(["tests"]), &Value::Null));
     assert_eq!(stopped["tests"]["skipped"], Value::Null);

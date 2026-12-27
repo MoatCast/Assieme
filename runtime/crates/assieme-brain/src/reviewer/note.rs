@@ -612,6 +612,9 @@ pub(crate) fn headline(
                 run[key] = v.clone();
             }
         }
+        if t["none_ran"] == true {
+            run["none_ran"] = json!(true);
+        }
         run
     });
     let mut lint = false;

@@ -982,6 +982,27 @@ test("a run that disagrees with Assieme's keeps its full words in a narrow revie
   expect(strip()[0]).toBe("Tests pass, 212 of 212Assieme’s run passed 212 of 212; builder-1’s last run failed");
 }));
 
+test("a run without a test is not shown as passed, also in a narrow review, and its work can merge", async () => {
+  const none = (id: string, text: string) => ({ id, state: "ok", text, detail: "", command: "cargo test", none_ran: true });
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [none("tests", "All 5 tests were skipped"), none("extra-tests", "cargo test: No test ran"), OK[1]] as ReviewData["checks"] }));
+  b.reviewerNote.mockResolvedValue(testsNote("failed"));
+  const shown = () => {
+    const row = screen.getByText("All 5 tests were skipped").closest(".check")!;
+    expect([row, screen.getByText("cargo test: No test ran").closest(".check")!].map((r) => r.className)).toEqual(["check check-none", "check check-none"]);
+    expect(within(row as HTMLElement).getByLabelText("Not checked")).toBeInTheDocument();
+    expect(row.textContent).not.toMatch(/pass/);
+    expect(mergeKey()).toBeEnabled();
+  };
+  await open();
+  shown();
+  expect(document.querySelector(".check-sub")!.textContent).toBe("Assieme ran cargo test · builder-1’s last run failed, step 38");
+  fireEvent.click(mergeKey());
+  await flush();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  cleanup();
+  await narrowly(async () => { await open(); shown(); });
+});
+
 test("the narrow review folds the evidence and the preview", () => narrowly(async () => {
   b.reviewerNote.mockResolvedValue(evidenceNote());
   await open();

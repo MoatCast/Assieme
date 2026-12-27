@@ -758,6 +758,8 @@ export const budgetWarnAt = (team: string, percent: number | null) => call<TeamM
 /** A tests check may carry the command Assieme ran ("just check"), its counts, and `ask` when no command was found. */
 export type ReviewCheck = { id: string; state: "ok" | "bad" | "warn" | "running" | "none"; text: string; detail: string;
   command?: string; passed?: number; failed?: number; ask?: boolean;
+  /** The run ended well, but no test passed or failed in it: its state stays "ok", so it can merge, and it is no pass. */
+  none_ran?: boolean;
   /** The first failing test. */
   named?: string;
   /** The branch it merges into, when that has commits the agent's copy lacks: the tests ran on the two together. */
@@ -922,6 +924,8 @@ export type Headline = { tip: string; committed: string; uncommitted: boolean; l
     with?: string;
     /** Missing when the test program printed no count. */
     skipped?: number;
+    /** As in `ReviewCheck`. */
+    none_ran?: boolean;
     tested?: "together" | "earlier" | "conflict" } | null;
   claim_check?: ClaimCheck | null;
   /** The starting branch, or a full commit id when that branch is gone. */

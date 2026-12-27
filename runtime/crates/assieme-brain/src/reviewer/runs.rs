@@ -61,9 +61,26 @@ static TEST_NAME: LazyLock<regex::Regex> =
 /// The result of a runner whose skipped tests are not counted here, so a count beside it would be too low: a Go package,
 /// also with a task runner's prefix before it (Go prints none), unittest's `skipped=2`, Mocha's and RSpec's `2 pending`,
 /// and the `Skipped: 2` of PHPUnit, Maven and dotnet.
-static UNCOUNTED: LazyLock<regex::Regex> = LazyLock::new(|| {
-    let go = r"(?m)(?:^|[ \t])(?:ok|FAIL)[ \t]+\S+[ \t]+(?:\d+\.\d+s|\(cached\))";
-    regex::Regex::new(&format!(r"{go}|skipped=\d|\b\d+ pending\b|Skipped:\s+[1-9]")).unwrap()
+static UNCOUNTED: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(&format!(r"{GO_PACKAGE}|skipped=\d|\b\d+ pending\b|Skipped:\s+[1-9]")).unwrap());
+const GO_PACKAGE: &str = r"(?m)(?:^|[ \t])(?:ok|FAIL)[ \t]+\S+[ \t]+(?:\d+\.\d+s|\(cached\))";
+static GO_RAN: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(GO_PACKAGE).unwrap());
+/// A count above 0 of tests that ran, also from the runners whose counts are not shown: Mocha, RSpec, unittest (Bun's
+/// `Ran 3 tests across` counts skipped ones), PHPUnit, Maven and dotnet.
+static SOME_RAN: LazyLock<regex::Regex> = LazyLock::new(|| {
+    let after = r"[#ℹ] (?:pass|fail|cancelled) |Passed:\s*|Tests run:\s*|\bOK \(";
+    regex::Regex::new(&format!(
+        r"\b[1-9]\d* (?:x?pass|x?fail|flaky|example)|(?:{after})[1-9]|\bRan [1-9]\d* tests? in "
+    ))
+    .unwrap()
+});
+/// What a runner prints when it found no test, besides counts of 0.
+static NONE_FOUND: LazyLock<regex::Regex> = LazyLock::new(|| {
+    let go = r"\[no test files\]|\[no tests to run\]";
+    regex::Regex::new(&format!(
+        r"{go}|No tests? (?:files? )?found|Tests:?\s+(?:0 total|\d+ todo)|Ran 0 tests|\b0 passing"
+    ))
+    .unwrap()
 });
 static RAN: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\d+ (?:passed|failed)").unwrap());
 /// A result of skipped tests alone: Playwright's own line, or the total of a suite that skipped them all.
@@ -277,6 +294,21 @@ pub fn counts(program: &str, output: &str) -> (i64, i64) {
 
 /// Tests skipped, from the same summary lines; None when a runner prints no such count, or no result was read.
 pub fn skipped(output: &str) -> Option<i64> {
+    skips(output).filter(|(_, counted)| *counted).map(|(n, _)| n)
+}
+
+/// How many tests were skipped (0 when not known) in the output of a run that says that no test passed or failed;
+/// None when one did, or when the output does not say.
+pub fn none_ran(output: &str) -> Option<i64> {
+    let text = TEST_NAME.replace_all(output, "");
+    let ran = |l: &str| SOME_RAN.is_match(l) || (GO_RAN.is_match(l) && !l.contains("[no tests to run]"));
+    let said = |l: &str| [&RAN, &SUMMARY, &ONLY_SKIPPED, &NONE_FOUND].iter().any(|r| r.is_match(l));
+    let none = !text.lines().any(ran) && text.lines().any(said);
+    none.then(|| skips(output).map_or(0, |(n, _)| n))
+}
+
+/// The sum of the skipped tests, and whether a result of tests that ran was read beside it.
+fn skips(output: &str) -> Option<(i64, bool)> {
     let text = TEST_NAME.replace_all(output, "");
     if UNCOUNTED.is_match(&text) {
         return None;
@@ -293,7 +325,7 @@ pub fn skipped(output: &str) -> Option<i64> {
             skipped += c.get(1).or(c.get(2))?.as_str().parse::<i64>().ok()?;
         }
     }
-    counted.then_some(skipped)
+    Some((skipped, counted))
 }
 
 #[cfg(test)]

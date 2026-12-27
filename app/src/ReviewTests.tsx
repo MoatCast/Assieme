@@ -25,7 +25,7 @@ export function testsSub(c: ReviewCheck, role: string, agent: Fact | undefined,
     ? <button type="button" className="check-step" onClick={onStep}>step {cite.step}</button>
     : null;
   const parts: ReactNode[] = [];
-  if (mine && (c.command || c.with)) parts.push(<>Assieme ran {c.command ? <code>{c.command}</code> : "the tests"}{c.with && <> together with <code>{c.with}</code></>}</>);
+  if ((mine || c.none_ran) && (c.command || c.with)) parts.push(<>Assieme ran {c.command ? <code>{c.command}</code> : "the tests"}{c.with && <> together with <code>{c.with}</code></>}</>);
   if (theirs) parts.push(<><code>{role}</code>’s last run {theirs}{mine === theirs ? " too" : ""}{step && <>, {step}</>}</>);
   if (!parts.length) return null;
   return <span className="check-sub">{parts.map((p, i) => <span key={i}>{i > 0 && " · "}{p}</span>)}</span>;
