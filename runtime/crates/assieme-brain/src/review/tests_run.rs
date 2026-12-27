@@ -230,7 +230,9 @@ pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
     }
     let (passed, failed) = crate::reviewer::runs::counts(&cmd[0], output);
     let total = passed + failed;
-    if rc == 127 || (rc != 0 && total == 0 && CANT_START.is_match(output)) {
+    if rc == 127
+        || (rc != 0 && total == 0 && !crate::reviewer::runs::file_failed(output) && CANT_START.is_match(output))
+    {
         // a real failure may log those words too. The line that says what is missing, and what to do about it.
         let why = output
             .lines()

@@ -266,6 +266,10 @@ fn a_run_without_a_test_does_not_say_that_tests_pass() {
         ("uv", "==== 5 skipped in 0.12s ====\n", "All 5 tests were skipped"),
         ("npm", " Test Files  1 skipped (1)\n      Tests  5 skipped (5)\n", "All 5 tests were skipped"),
         ("npm", "Test Suites: 1 skipped, 0 of 1 total\nTests:       5 skipped, 5 total\n", "All 5 tests were skipped"),
+        // skipped while they ran, as Vitest 5.1.0 prints it: only the file passed
+        ("npm", " Test Files  1 passed (1)\n      Tests  2 skipped (2)\n", "All 2 tests were skipped"),
+        ("npm", "Test Suites: 1 passed, 1 total\nTests:       2 todo, 2 total\n", "No test ran"),
+        ("npm", " Test Files  1 skipped (1)\n      Tests  no tests\n", "No test ran"),
         ("npm", "No test files found, exiting with code 0\n", "No test ran"),
         ("npm", "No tests found, exiting with code 0\n", "No test ran"),
         ("npx", "Running 2 tests using 1 worker\n\n  2 skipped\n", "All 2 tests were skipped"),
@@ -287,6 +291,7 @@ fn a_run_without_a_test_does_not_say_that_tests_pass() {
         ("go", "ok  \texample.com/a\t0.5s\n?   \texample.com/b\t[no test files]\n", "Tests pass"),
         ("go", "ok  \texample.com/a\t0.5s\nok  \texample.com/b\t0.1s [no tests to run]\n", "Tests pass"),
         ("make", "all good\n", "Tests pass"),
+        ("make", "40 checks ok, 0 failed\n", "Tests pass"),
         ("cargo", &format!("test result: ok. 3 passed; 0 failed\n{empty}"), "Tests pass, 3 of 3"),
         // the last count of a task runner is the doc tests' own
         ("just", &format!("test result: ok. 3 passed; 0 failed\n{empty}"), "Tests pass"),
@@ -304,6 +309,25 @@ fn a_run_without_a_test_does_not_say_that_tests_pass() {
     assert_eq!((&found_none["text"], &found_none["none_ran"]), (&json!("No test ran"), &json!(true)));
     let beside = "Ran 3 tests in 0.1s\n\nOK\nRan 0 tests in 0.000s\n\nNO TESTS RAN\n";
     assert_eq!(test_result(&["make".to_string()], 5, beside)["state"], "bad", "never a pass with an exit code of 5");
+}
+
+/// A test file that did not load has no test to count, and is a failure all the same.
+#[test]
+fn a_test_file_that_did_not_load_is_a_failure() {
+    let load = "Error: spawn: command not found\n";
+    for (out, counts) in [
+        (" Test Files  1 failed (1)\n      Tests  no tests\n", None),
+        (" Test Files  1 failed (1)\n", None),
+        ("Test Suites: 1 failed, 1 total\nTests:       0 total\n", None),
+        (" Test Files  1 failed | 1 passed (2)\n      Tests  5 passed (5)\n", Some((5, 0))),
+    ] {
+        let got = test_result(&["npm".to_string(), "test".into()], 1, &format!("{load}{out}"));
+        assert_eq!(
+            (&got["state"], &got["text"], &got["none_ran"]),
+            (&json!("bad"), &json!("Tests fail"), &Value::Null)
+        );
+        assert_eq!(got["passed"].as_i64().zip(got["failed"].as_i64()), counts, "files are not tests: {out}");
+    }
 }
 
 /// Beside a folder whose tests passed, one without a test is not named as passing.

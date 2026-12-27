@@ -260,6 +260,15 @@ fn a_run_to_a_file_is_read_from_that_file() {
     let f = tests(&failed, &[]);
     assert_eq!(state(&f), (Mark::Mismatch, "failed"));
     assert_eq!((f.passed, f.total), (Some(706), Some(708)));
+    // a test file that did not load: files are not counted as tests, and it is no pass
+    for out in [
+        " Test Files  1 failed (1)\n      Tests  no tests\n",
+        " Test Files  1 failed | 1 passed (2)\n      Tests  5 passed (5)\n",
+    ] {
+        let f =
+            tests(&turn(&[edit(0, "/wt/a.ts"), bash(1, "npx vitest run > test.log", false, false), read(out)]), &[]);
+        assert_eq!((state(&f), f.passed, f.total), ((Mark::Mismatch, "failed"), None, None), "{out}");
+    }
     let unread = tests(&turn(&[edit(0, "/wt/a.rs"), bash(1, "cargo test > test.log", false, false)]), &[]);
     assert_eq!(
         (state(&unread), unread.files.clone()),

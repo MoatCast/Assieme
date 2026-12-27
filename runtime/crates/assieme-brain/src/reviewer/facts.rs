@@ -163,8 +163,8 @@ struct FromFile {
     /// The read's row.
     row: usize,
     file: String,
-    passed: i64,
-    failed: i64,
+    /// Tests passed and failed; None when only a test file failed.
+    counts: Option<(i64, i64)>,
 }
 
 /// A test call that wrote to a file, judged from the first later read of that file: a summary with failures fails, one
@@ -174,15 +174,17 @@ fn from_file(turn: &Turn, calls: &[turn::Call], call: &turn::Call, extra: &[Stri
     let Out::File(file) = run.out else { return None };
     let read = runs::reads(turn, calls, call.row, &file)?;
     let program = run.command.map(|c| c.program()).unwrap_or_default();
-    let (passed, failed) = runs::counts(&program, &read.result.as_ref()?.0);
-    let state = if failed > 0 {
+    let output = &read.result.as_ref()?.0;
+    let (passed, failed) = runs::counts(&program, output);
+    let state = if failed > 0 || runs::file_failed(output) {
         Run::Failed
     } else if passed > 0 && runs::only_test(&call.command, extra).is_some() {
         Run::Passed
     } else {
         return None;
     };
-    Some(FromFile { run: state, row: read.row, file, passed, failed })
+    let counts = (failed > 0 || state == Run::Passed).then_some((passed, failed));
+    Some(FromFile { run: state, row: read.row, file, counts })
 }
 
 /// Node's runner piped into `tail`: the kept end of its output is the runner's own summary, so the run is judged from
@@ -262,8 +264,8 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
         if let Some(r) = cited.and_then(|(.., r)| r.as_ref()) {
             return Fact {
                 files: vec![r.file.clone()],
-                passed: Some(r.passed),
-                total: Some(r.passed + r.failed),
+                passed: r.counts.map(|(passed, _)| passed),
+                total: r.counts.map(|(passed, failed)| passed + failed),
                 ..make(mark, state, r.row)
             };
         }

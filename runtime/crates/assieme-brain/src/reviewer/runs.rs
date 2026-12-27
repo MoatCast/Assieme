@@ -74,11 +74,11 @@ static SOME_RAN: LazyLock<regex::Regex> = LazyLock::new(|| {
     ))
     .unwrap()
 });
-/// What a runner prints when it found no test, besides counts of 0.
+/// What a runner prints when no test passed: "0 failed" alone does not say so, as other checks may have run.
 static NONE_FOUND: LazyLock<regex::Regex> = LazyLock::new(|| {
     let go = r"\[no test files\]|\[no tests to run\]";
     regex::Regex::new(&format!(
-        r"{go}|No tests? (?:files? )?found|Tests:?\s+(?:0 total|\d+ todo)|Ran 0 tests|\b0 passing"
+        r"{go}|No tests? (?:files? )?found|Tests:?\s+(?:0 total|no tests|\d+ todo)|Ran 0 tests|\b0 pass(?:ed|ing)"
     ))
     .unwrap()
 });
@@ -278,8 +278,23 @@ fn nextest(output: &str) -> Option<String> {
     ran.then(|| output.lines().filter(own).collect::<Vec<_>>().join("\n"))
 }
 
+/// Vitest's and Jest's counts of test files, which are not counts of tests: a file whose tests were all skipped passed.
+fn counts_files(line: &str) -> bool {
+    line.contains("Test Files") || line.contains("Test Suites")
+}
+
+fn without_files(output: &str) -> String {
+    output.lines().filter(|l| !counts_files(l)).collect::<Vec<_>>().join("\n")
+}
+
+/// Whether Vitest or Jest says that a test file failed. One that did not load has no failed test to count.
+pub fn file_failed(output: &str) -> bool {
+    static FAILED: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\b[1-9]\d* failed").unwrap());
+    output.lines().any(|l| counts_files(l) && FAILED.is_match(l))
+}
+
 /// Tests passed and failed in a run's output. A Cargo workspace prints one result per crate; other runners end on the
-/// total (Vitest's file count comes first).
+/// total.
 pub fn counts(program: &str, output: &str) -> (i64, i64) {
     let count = |word: &str, text: &str| -> i64 {
         let pattern = regex::Regex::new(&format!(r"(\d+) {word}")).expect("a pattern");
@@ -287,7 +302,7 @@ pub fn counts(program: &str, output: &str) -> (i64, i64) {
         if program == "cargo" { found.iter().sum() } else { found.last().copied().unwrap_or(0) }
     };
     let kept = if program == "cargo" { nextest(output) } else { None };
-    let output = kept.as_deref().unwrap_or(output);
+    let output = &without_files(kept.as_deref().unwrap_or(output));
     let results = |text: &str| (count("passed", text), count("failed", text));
     let Some((passed, failed)) = summary(output) else { return results(output) };
     // another runner's results add to Node's or Bun's, so neither hides the other's failures
@@ -303,7 +318,8 @@ pub fn skipped(output: &str) -> Option<i64> {
 /// How many tests were skipped (0 when not known) in the output of a run that says that no test passed or failed;
 /// None when one did, or when the output does not say.
 pub fn none_ran(output: &str) -> Option<i64> {
-    let text = TEST_NAME.replace_all(output, "");
+    let output = without_files(output);
+    let text = TEST_NAME.replace_all(&output, "");
     let mut all = 0; // skipped in unittest's results that skipped every test, which are taken out of the text
     let text = UNITTEST_SKIPPED.replace_all(&text, |c: &regex::Captures| {
         let of = |i: usize| c[i].parse::<i64>().ok().filter(|n| *n > 0);
@@ -316,7 +332,7 @@ pub fn none_ran(output: &str) -> Option<i64> {
         }
     });
     let ran = |l: &str| SOME_RAN.is_match(l) || (GO_RAN.is_match(l) && !l.contains("[no tests to run]"));
-    let said = |l: &str| [&RAN, &SUMMARY, &ONLY_SKIPPED, &NONE_FOUND].iter().any(|r| r.is_match(l));
+    let said = |l: &str| [&SUMMARY, &ONLY_SKIPPED, &NONE_FOUND].iter().any(|r| r.is_match(l));
     let none = !text.lines().any(ran) && (all > 0 || text.lines().any(said));
     none.then(|| all + skips(&text).map_or(0, |(n, _)| n))
 }
@@ -329,9 +345,7 @@ fn skips(output: &str) -> Option<(i64, bool)> {
     }
     let kept = nextest(&text);
     let (mut skipped, mut counted) = (0, false);
-    // Vitest and Jest count skipped files as well
-    let files = |l: &&str| l.contains("Test Files") || l.contains("Test Suites");
-    for line in kept.as_deref().unwrap_or(&text).lines().filter(|l| !files(l)) {
+    for line in kept.as_deref().unwrap_or(&text).lines().filter(|l| !counts_files(l)) {
         let ran = RAN.is_match(line);
         counted |= ran || SUMMARY.is_match(line);
         let of = if ran || ONLY_SKIPPED.is_match(line) { &SKIPPED } else { &SKIP_LINE };
