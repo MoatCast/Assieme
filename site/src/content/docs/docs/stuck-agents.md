@@ -16,6 +16,7 @@ true of any agent in a container.
 | Problem | How Assieme recognises it | What it does |
 |---|---|---|
 | **No progress** | An agent that can edit has worked for 10 minutes without a saved edit or a passing test. Any agent has been silent for 10 minutes in the middle of its work | Tells it to try a different approach, or to say what is blocking it |
+| **Memory that keeps filling up** | An agent without progress has filled its memory three times in 15 minutes | Tells it to read less at a time |
 | **Hung command** | Claude Code only: a command in the background has had no output and used no processor time for 20 minutes | Tells the agent to stop the command and run it again |
 | **Memory full** | An idle agent that exchanges messages with others has used more than 75% of its memory, and at least 150,000 tokens | Nothing by default, as small details can be lost. If you turn this fix on, Assieme sends `/compact`, which shortens the conversation |
 | **Messages with no new work** | One agent's messages keep waking another that then has no work to do | Holds routine messages so that they do not wake the other agent. They arrive when it is next working, or after 20 minutes. Questions always go through |
@@ -38,7 +39,7 @@ setting.
 
 ## What happens after a fix
 
-Each problem gets one attempt. For **No progress** and **Hung command**, the agent's card shows what Assieme noticed
+Each problem gets one attempt. For the first three problems in the table, the agent's card shows what Assieme noticed
 and what it did while it waits for the result. Click **Show the message Assieme sent** to read the exact words, or
 **Stop the fix** to handle the problem yourself.
 
@@ -49,6 +50,8 @@ When the agent makes progress, the fix is marked **Fixed**. After about 10 minut
   tokens it used.
 - **It is still working.** Assieme leaves it running and keeps it in **Needs you**. Many agents in this state finish by
   themselves, so open the terminal before you interrupt.
+
+If an agent's memory still fills up 15 minutes after Assieme's message, Assieme pauses it, also when it is working.
 
 The other fixes are listed in **Activity**. If a **Memory full** fix does not work, Assieme marks it **Still stuck**
 there and does not pause the agent.
@@ -64,6 +67,9 @@ agents wait until it continues. On its card, click one of these:
   running. Start it with `make db` first."
 - **Resume without a hint** when you have no advice to give. Assieme tells the agent to carry on and to try a different
   approach. To let it continue as it was, say so in a hint.
+
+If its memory kept filling up and another agent gives it its work, the buttons are different. Click **Ask planner to
+split its task** (the button names that agent) to get the work in smaller parts, or **Resume as it is**.
 
 You can also type in its terminal. The pause ends when the agent starts working again.
 
@@ -96,9 +102,9 @@ Open **Settings › Fixes**. Each fix has three settings:
 | **Ask first** | Shows the problem in **Needs you**, with a button that applies the fix |
 | **Off** | Does not apply or offer the fix. It lists the problem in Activity. This is the default for **Memory full** |
 
-**No progress** also covers **Hung command** in the table above. Its time can be 5 to 120 minutes; the default is 10.
-The limit for **Memory full** can be 50% to 95%; the default is 75%. The fix never runs below 150,000 tokens, so a limit
-under 75% has no effect on an agent with a 200,000-token context.
+**No progress** also covers **Memory that keeps filling up** and **Hung command** in the table above. Its time can be 5
+to 120 minutes; the default is 10. The limit for **Memory full** can be 50% to 95%; the default is 75%. The fix never
+runs below 150,000 tokens, so a limit under 75% has no effect on an agent with a 200,000-token context.
 
 Under **Messages with no new work**, you can add or remove a pair of agents whose routine messages should wait.
 

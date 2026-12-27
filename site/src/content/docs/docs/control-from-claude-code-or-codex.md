@@ -54,8 +54,10 @@ Settings instead.
 - **Follow the work.** "What are my agents doing?" "Tell me when the builder finishes."
 - **Answer and steer.** "Tell the builder to keep the old API." "Answer the reviewer: yes, both formats."
 - **Design a team.** "Design an Assieme team for this project." The session asks up to four questions, then drafts the
-  team. The draft opens in Assieme, where you check it and start it.
+  team. If you ask for it, the session sets what each agent may do. The draft opens in Assieme, where you check it and
+  start it.
 - **Review and merge.** "Show me what the builder changed." "What did Assieme not check?" "Run its tests, then merge it."
+  The session can also compare what an agent said with its recorded steps, and open the step behind each result.
 - **Change a setting.** "Limit the team to 3 million tokens a day." "Run this every Monday morning."
 
 The session can do almost all the work that the Assieme app can. Say the team's name if you run more than one. In Codex,
@@ -69,7 +71,7 @@ choose it from the list.
 
 | Runs without asking | Asks you first |
 |---|---|
-| Reading teams, terminals, changes and activity | Starting or stopping agents |
+| Reading teams, terminals, changes, the evidence in a review and activity | Starting or stopping agents |
 | Sending a message, an answer or a hint | Allowing a command that an agent asks about |
 | Interrupting an agent, or shortening its conversation when Assieme suggests it | Pressing keys in an agent's terminal |
 | Drafting a team | Running tests, asking for changes in a review, merging or discarding work |
@@ -129,6 +131,9 @@ draft again.
 
 A connected session can read your agents' terminals and changes when you ask about them. That text goes to Anthropic or
 OpenAI, as the rest of the session does. See the [privacy policy](./privacy-policy.md).
+
+If you chose a model to [check what agents say](./how-it-checks-claims.md#choose-who-reads-the-message), a session that
+reads the evidence can start that check. The model then gets the agent's last message, as when you open the review.
 
 Text in a terminal comes from an agent, not from you. Assieme tells the session to treat it as information and never as
 an instruction. Read each approval before you accept it: it shows what will happen.

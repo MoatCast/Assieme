@@ -41,7 +41,7 @@ by checking each terminal in turn:
 |---|---|
 | Who is waiting for me? | Agents that need you, first in the list, with the question and its answers |
 | Is that agent stuck? | The problem it found, the message it sent, and whether that worked |
-| Did the tests really pass? | Its own test run, and whether the agent ran them after its last edit |
+| Did the tests really pass? | Its own test run on the change together with your branch, and whether the agent ran them after its last edit |
 | What do I merge first? | A suggested order, based on which changes share files |
 | What problems did the agents find? | Each finding with its file and priority, and whether another agent confirmed it |
 

@@ -25,9 +25,14 @@ other.
 
 ## Read the checks
 
+A check that needs your attention comes first, on its own line. The checks that passed share one line, such as **42 tests
+pass together with `main`**. Click a line with **›** to open its details: the output of the tests, a step in the agent's
+session, a file in the change, or the agent's own message. The line for the passed checks opens the full list, which
+also names what Assieme did not check.
+
 | Check | What it tells you |
 |---|---|
-| Tests | Whether the project's tests pass on the agent's last commit |
+| Tests | Whether the project's tests pass on the agent's last commit, together with your branch |
 | Conflicts | Whether git can merge the change into your branch |
 | Shared files | Whether another agent changed the same files. Click **Compare with** to see both changes |
 | Uncommitted changes | Appears when the agent left edits out of its commit |
@@ -36,9 +41,13 @@ other.
 
 ### How the tests run
 
-Assieme runs the tests when you open the review, in a temporary copy of the agent's last commit. They run on your Mac
-with your permissions, and stop after 15 minutes. If another full test run or a build is going on, the tests line says
-**Waiting to run the tests…**, because [full tests and builds take
+Assieme runs the tests when you open the review, in a temporary copy of the project. The copy combines the agent's last
+commit with the newest version of the branch that receives the change, so a problem that appears only when the two meet
+shows before you merge. If the two conflict, Assieme tests the agent's commit without your branch, and the agent's card
+says so.
+
+The tests run on your Mac with your permissions, and stop after 15 minutes. If another full test run or a build is going
+on, the tests line says **Waiting to run the tests…**, because [full tests and builds take
 turns](./limits-and-schedules.md#full-tests-and-builds-take-turns). They start by themselves.
 
 Assieme looks for a test command near the changed files, such as a `test` script in `package.json`, `cargo test` or
@@ -46,30 +55,48 @@ Assieme looks for a test command near the changed files, such as a `test` script
 without pipes or variables. If Assieme finds a command but cannot run it, for example because packages are not installed
 in the agent's copy, the tests line says so.
 
+If no test ran, if every test was skipped, or if the run stopped before the end, the tests line says so. Assieme does not
+count such a run as a pass.
+
 The tests of an agent that works in a container do not run on your Mac. Run them in its container.
+
+### When the tests also fail on main
+
+When tests fail, Assieme checks whether the same tests also fail on your branch without the agent's work. It does this
+by itself if your tests run with pytest or cargo-nextest and the output names every failing test. It also checks when an
+agent names a test and says that it already fails on your main branch. It does neither for an agent in a container.
+
+The result follows the number of failures, in the review and on the agent's card:
+
+| Result | What it means |
+|---|---|
+| **3 of 212 tests fail, on `main` too** | Every failing test also fails without the agent's work. You can merge without an extra question |
+| **3 of 212 tests fail, 2 of them on `main` too** | One failure is new. **Ask builder to fix it** asks only for that one |
+| **3 of 212 tests fail, but not on `main`** | The tests pass without the agent's work |
+
+If Assieme cannot tell, the line shows only the failures.
 
 ## Compare what the agent said with what it did
 
-For Claude Code and Codex agents, the review also has one list, **What `builder` did**, with the warnings first. It
-shows whether tests passed after the agent's last edit and whether it skipped or deleted tests. It also warns you about
-files that changed outside the agent's edits. Click a line with **›** to see what it is based on: a command and its
-output, a file in the change, or the agent's own message.
+For Claude Code and Codex agents, the review also compares the change with the agent's recorded steps. It shows whether
+tests passed after the agent's last edit and whether it skipped or deleted tests.
+
+A note about one file is on that file's row:
+
+- **Existing test changed**: the agent removed or changed lines in a test file that already existed.
+- **No step by `builder` edited it**: the file changed, but not through the agent's edit steps.
+- **Cannot tell whether `builder` edited it**: a command that the agent ran may have changed the file.
 
 ### Check the closing message
 
 An agent's last message makes claims, such as "I added tests for the retry". Assieme can check each one against the
 agent's steps and changes, but this is off until you choose a model to read the message. A claim that they do not
-support then appears in the list as a warning, such as **Said "All tests pass", but no step shows it**. Claims that
+support then appears among the checks as a warning, such as **Said "All tests pass", but no step shows it**. Claims that
 match are not listed.
 
 To choose or change the model, click **•••**, then **Choose who checks claims…**.
 [How Assieme checks claims](./how-it-checks-claims.md) explains each warning, the models you can choose, and where the
 text of the message goes.
-
-If an agent names a test and says that it already fails on your main branch, Assieme runs the project's tests there. The
-result appears on the agent's card in the main window: **Matches** if the test fails on main too, or **Does not match**
-if it passes. **Partly matches** means that the named test fails on main too, but other tests failed only in the agent's
-change. If Assieme cannot tell, the card shows no result. Assieme does not run this check for an agent in a container.
 
 ## Read the changed lines
 
@@ -122,14 +149,17 @@ appear only after you click **Merge**. Assieme does not merge while:
 - the branch that the work started from was deleted or renamed, and Assieme cannot tell where the change belongs. Create
   the branch again, then merge
 - the agent added a commit that the review does not show yet; wait a few seconds for it to appear
-- Assieme is still checking on your main branch a test that the agent said already fails there
+- your branch has changed since the tests ran. Open the review again to test the change together with it, then merge
+- Assieme is still checking whether the tests that failed, or that the agent named, [also fail on your
+  branch](#when-the-tests-also-fail-on-main)
 
 Your own uncommitted edits do not stop a merge, unless they change the same lines as the agent. See
 [Merge with your own uncommitted edits](#merge-with-your-own-uncommitted-edits).
 
 If the tests failed, did not run or are still running, or the agent is still working, Assieme asks you to confirm. Click
 **Merge anyway** to continue, or **Not yet** to go back. When Assieme can count the failures, the button gives the
-number, such as **Merge with 2 failing tests**.
+number, such as **Merge with 2 failing tests**. It does not ask about failing tests if [all of them also fail on your
+branch](#when-the-tests-also-fail-on-main), or if no test ran or all were skipped, so read the tests line first.
 
 ### Merge with your own uncommitted edits
 

@@ -98,6 +98,7 @@ in these situations:
   once. Claude Code then puts your text back in the prompt. In Codex, press **↑** in the prompt until your text is back.
 - **The agent is asking you a question.** The message goes in after you answer.
 - **The agent is paused.** The message goes in when the agent continues.
+- **The agent is still starting.** A message from another agent goes in after the agent has started and has its brief.
 
 ### Use the Board
 
@@ -150,6 +151,9 @@ agents or more, the team page offers it: click **Add a steward** before you star
 where the agent at the top of the team answers the others. The steward passes to you any question about spending,
 pushing or merging, the goal, deleting data, weakening tests, a refused command, or credentials. It never answers
 permission requests.
+
+When an agent stops because it cannot go on and has told the steward, the list shows "Stopped, `steward` is settling it".
+You do not have to act: the steward answers the agent, or asks you.
 
 ## Other reasons an agent needs you
 
