@@ -242,6 +242,18 @@ fn a_look_during_a_bring_back_leaves_the_agent_cut() {
     assert_eq!(entry("lead")["address"], "t9");
 }
 
+/// A restart by hand goes on with the conversation and its old rules; a fresh start has the present ones.
+#[test]
+fn a_new_terminal_has_the_present_rules_unless_it_continues() {
+    for (argv, version) in [(json!(["claude"]), 5), (json!(["claude", "--continue"]), 0)] {
+        let w = world();
+        let mut lead = alive("lead", "t1");
+        lead["argv"] = argv;
+        w.look("a", &[lead]);
+        assert_eq!(entry("lead")["practices"], version);
+    }
+}
+
 #[test]
 fn a_core_that_does_not_answer_decides_nothing() {
     use assieme_brain::{answers::Answers, teammap::Brain};

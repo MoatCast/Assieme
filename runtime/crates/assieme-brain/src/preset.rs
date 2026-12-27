@@ -240,6 +240,12 @@ fn parse_practices(text: &str) -> Value {
 
 static DEFAULT_PRACTICES: LazyLock<Value> = LazyLock::new(|| parse_practices(PRACTICES));
 
+/// The version of the built-in `practices.toml`: an agent keeps the rules its conversation started with.
+pub static PRACTICES_VERSION: LazyLock<u32> = LazyLock::new(|| {
+    let data: Value = toml::from_str(PRACTICES).unwrap_or_default();
+    data["version"].as_u64().and_then(|v| v.try_into().ok()).unwrap_or_default()
+});
+
 /// `practices.toml`, compiled into the binary, unless `path` names another.
 pub fn practices(path: Option<&Path>) -> Value {
     path.map_or_else(|| DEFAULT_PRACTICES.clone(), |p| parse_practices(&std::fs::read_to_string(p).unwrap_or_default()))

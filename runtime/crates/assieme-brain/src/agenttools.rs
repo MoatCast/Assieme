@@ -105,6 +105,9 @@ const TOLD: &str = "Your instructions changed";
 /// After `TOLD` when they follow from a change of another agent: a change of its own that is taken back leaves these.
 const BY_TEAM: &str = " because the team changed";
 
+/// After `TOLD` when Assieme's own rules are other than those the conversation started with.
+const BY_RULES: &str = " because Assieme's rules changed";
+
 /// One change of settings at a time, also against an agent that is about to restart with them.
 pub(crate) static CHANGING: Mutex<()> = Mutex::new(());
 
@@ -171,7 +174,7 @@ fn still_to_tell(
     was: &Map<String, Value>,
     now: &Map<String, Value>,
 ) -> Option<String> {
-    let unread = told(address).iter().any(by_team);
+    let unread = told(address).iter().any(by_others);
     if unread && !restarts(was, now).1 { instructions(folder).remove(role) } else { to_tell(folder, role, was, now) }
 }
 
@@ -186,8 +189,13 @@ fn with_instructions(mut was: Map<String, Value>, now: &Map<String, Value>) -> M
     was
 }
 
-fn by_team(n: &Value) -> bool {
-    text(n, "text").strip_prefix(TOLD).is_some_and(|t| t.starts_with(BY_TEAM))
+fn marked(n: &Value, why: &str) -> bool {
+    text(n, "text").strip_prefix(TOLD).is_some_and(|t| t.starts_with(why))
+}
+
+/// A held message that its own settings don't account for.
+fn by_others(n: &Value) -> bool {
+    marked(n, BY_TEAM) || marked(n, BY_RULES)
 }
 
 /// The messages about its instructions held for the agent in this terminal.
@@ -241,9 +249,10 @@ pub fn follow_default(
 }
 
 /// Holds one message with these instructions for the agent, in the place of an earlier one it has not read.
-fn tell(rt: &Runtime, address: &str, cwd: &str, brief: Option<&str>, team: bool) -> Result<(), BrainError> {
+fn tell(rt: &Runtime, address: &str, cwd: &str, brief: Option<&str>, why: &str) -> Result<(), BrainError> {
     let old = told(address);
-    let why = if team || old.iter().any(by_team) { BY_TEAM } else { "" };
+    let kept = || [BY_TEAM, BY_RULES].into_iter().find(|w| old.iter().any(|n| marked(n, w))).unwrap_or("");
+    let why = if why.is_empty() { kept() } else { why };
     let gone = if old.is_empty() { Ok(()) } else { quiet::forget_delivered(&old) };
     let held = |b: &str| {
         quiet::hold_for_all(&[(address, cwd, format!("{TOLD}{why}. From your next task, follow these:\n\n{b}"))], rt)
@@ -279,7 +288,7 @@ pub(crate) fn others_follow<T>(folder: &Path, rt: &Runtime, role: &str, save: im
         let live = live_row(&rows, name).map(|r| (text(r, "address").to_string(), text(r, "cwd").to_string()));
         let place = live.or_else(|| comeback::known(&team, name).map(|(_, e)| (e.address, e.folder)));
         let Some((address, cwd)) = place else { continue };
-        if let Err(e) = tell(rt, &address, &cwd, Some(brief), true) {
+        if let Err(e) = tell(rt, &address, &cwd, Some(brief), BY_TEAM) {
             eprintln!("brain: {name} wasn't told its new instructions ({})", e.message);
         }
     }
@@ -418,8 +427,8 @@ fn apply(
         let Some((address, created_ms, cwd)) = &place else { return Ok((false, when)) };
         let brief = still_to_tell(&folder, role_name, address, &was, &saved);
         // one that doesn't run is told of its own change once it is back
-        let brief = brief.filter(|_| live.is_some() || told(address).iter().any(by_team));
-        tell(rt, address, cwd, brief.as_deref(), false)?;
+        let brief = brief.filter(|_| live.is_some() || told(address).iter().any(by_others));
+        tell(rt, address, cwd, brief.as_deref(), "")?;
         let x = Changed {
             role: role_name.into(),
             address: address.clone(),
@@ -528,14 +537,15 @@ pub(crate) fn to_restart(folder: &Path, team_name: &str, rows: &[Value], now_ms:
 }
 
 /// The agent runs at `address` since a moment, started with the settings `with`. What it still has to get waits on:
-/// its instructions when its conversation `goes_on` (`before`: what it had there), and any change made meanwhile.
+/// its instructions when its conversation goes on, which `had` the rules of that version (`before`: what it had there),
+/// and any change made meanwhile.
 pub(crate) fn started(
     folder: &Path,
     rt: &Runtime,
     role_name: &str,
     (address, created_ms, cwd): (&str, u64, &str),
     with: &Map<String, Value>,
-    goes_on: bool,
+    had: Option<u32>,
     before: Option<&Changed>,
 ) {
     let _one = lock(&CHANGING);
@@ -546,13 +556,15 @@ pub(crate) fn started(
         was = with_instructions(was, &x.was);
     }
     // a new conversation starts with all its lines
-    let brief = if goes_on {
-        still_to_tell(folder, role_name, address, &was, &saved)
-    } else {
-        to_tell(folder, role_name, &was, &saved)
+    let other_rules = had.is_some_and(|v| v != *preset::PRACTICES_VERSION) && !restarts(&was, &saved).1;
+    let (brief, why) = match had {
+        Some(_) if other_rules => (instructions(folder).remove(role_name), BY_RULES),
+        Some(_) => (still_to_tell(folder, role_name, address, &was, &saved), ""),
+        None => (to_tell(folder, role_name, &was, &saved), ""),
     };
-    if let Err(e) = tell(rt, address, cwd, brief.as_deref(), false) {
-        eprintln!("brain: {role_name} wasn't told its new instructions ({})", e.message);
+    match tell(rt, address, cwd, brief.as_deref(), why) {
+        Ok(()) => comeback::has_present_rules(&tm.name, role_name),
+        Err(e) => eprintln!("brain: {role_name} wasn't told its new instructions ({})", e.message),
     }
     let x = Changed { role: role_name.into(), address: address.into(), created_ms, was, ..Changed::default() };
     let waits = x.was != saved;

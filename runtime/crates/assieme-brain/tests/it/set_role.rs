@@ -524,23 +524,77 @@ fn a_stopped_agent_changes_at_its_next_start() {
     assert_eq!(started(&l.core).len(), 1, "restarted for settings it has");
 }
 
-/// 27 Dec: the builder's report no longer goes to the reviewer, so its stopped lead has to ask for the reviews again.
-#[test]
-fn a_stopped_agent_learns_what_the_team_changed_once_it_is_back() {
+/// `three`, with a reviewer: the builder sends it its commits, so the lead does not ask for the reviews.
+fn with_reviewer() -> Kit {
     let k = three();
     let file = k.teams.join("shop/team.toml");
     let text = std::fs::read_to_string(&file).unwrap();
     let reviews = "name = \"codexer\"\nkind = \"reviewer\"\ncheckout = \"read-only\"";
     std::fs::write(&file, text.replace("name = \"codexer\"", reviews)).unwrap();
+    k
+}
+
+fn bring_back(k: &Kit, l: &Live, role: &str, fresh: bool) {
+    let s = starter(k, &l.rt);
+    s.return_to("shop", Some(role), fresh).unwrap();
+    crate::agent_start::wait_done(&s);
+}
+
+fn held_for(address: &str) -> Vec<Value> {
+    quiet::held().into_values().flatten().filter(|n| n["to"] == address).collect()
+}
+
+/// The lead is stopped, and the team changes before it is back.
+fn changed_while_the_lead_was_stopped(fresh: bool) -> Vec<Value> {
+    let k = with_reviewer();
     let l = live(&k, &[("lead", "idle"), ("builder", "idle")]);
     brain_of(&k, &l.rt).stop_agent("shop", "lead").unwrap();
     l.change(&k, "builder", json!({"lines": {"changed": {"report-line": "Tell `{lead}`."}}})).unwrap();
-    let s = starter(&k, &l.rt);
-    s.return_to("shop", Some("lead"), false).unwrap();
-    crate::agent_start::wait_done(&s);
-    let held: Vec<String> =
-        quiet::held().into_values().flatten().filter(|n| n["to"] == "t-new-1").map(|n| n["text"].to_string()).collect();
-    assert!(held.len() == 1 && held[0].contains("ask `codexer` to review its commit"), "{held:?}");
+    bring_back(&k, &l, "lead", fresh);
+    held_for("t-new-1")
+}
+
+/// 27 Dec: the builder's report no longer goes to the reviewer, so its stopped lead has to ask for the reviews again.
+#[test]
+fn a_stopped_agent_learns_what_the_team_changed_once_it_is_back() {
+    let held = changed_while_the_lead_was_stopped(false);
+    assert!(held.len() == 1 && held[0].to_string().contains("ask `codexer` to review its commit"), "{held:?}");
+}
+
+/// A new conversation starts with all its lines, the changed ones too.
+#[test]
+fn a_stopped_agent_that_starts_fresh_is_told_nothing_more() {
+    let held = changed_while_the_lead_was_stopped(true);
+    assert!(held.is_empty(), "{held:?}");
+}
+
+/// 27 Dec: a team started by 0.8.0 goes on in conversations that hold 0.8.0's rules.
+#[test]
+fn a_returning_agent_is_told_once_that_the_rules_changed() {
+    let k = with_reviewer();
+    let l = live(&k, &[("lead", "idle"), ("builder", "idle")]);
+    brain_of(&k, &l.rt).stop_agent("shop", "builder").unwrap();
+    // a record written by 0.8.0 names no version
+    let file = quiet::state_dir().join("conversations.json");
+    let mut record = quiet::read_json(&file, Value::Null);
+    record["teams"]["shop"]["roles"]["builder"].as_object_mut().unwrap().remove("practices");
+    quiet::write_json(&file, &record).unwrap();
+    let back_again = || {
+        brain_of(&k, &l.rt).stop_agent("shop", "builder").unwrap();
+        bring_back(&k, &l, "builder", false);
+    };
+    bring_back(&k, &l, "builder", false);
+    let held = held_for("t-new-1");
+    let report = "When a commit is done, send it to `codexer`";
+    assert!(held.len() == 1 && held[0].to_string().contains(report), "{held:?}");
+    assert_eq!(entry("builder")["practices"], 5);
+    // stopped again before its next task: it still has to read them
+    back_again();
+    let held = held_for("t-new-2");
+    assert!(held.len() == 1 && held[0].to_string().contains(report), "{held:?}");
+    quiet::forget_delivered(&held).unwrap();
+    back_again();
+    assert!(held_for("t-new-3").is_empty());
 }
 
 #[test]
