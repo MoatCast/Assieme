@@ -125,7 +125,7 @@ pub(super) fn blocked_check(blocked: &[PathBuf]) -> Value {
 
 /// One result from each folder's run: a failure first, then a run that couldn't finish, then the packages that
 /// couldn't run. A result names its folder when it is not the top folder's alone. Its skipped tests are those of all
-/// runs, and left out when one did not say.
+/// runs, and left out when one did not say. `unfinished` when a run was stopped, or one failed and others did not run.
 pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Value {
     let named = |(dir, v): &(PathBuf, Value)| {
         let mut v = v.clone();
@@ -151,6 +151,11 @@ pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Va
     match skipped.filter(|_| blocked.is_empty()) {
         Some(n) => out["skipped"] = json!(n),
         None => drop(out.as_object_mut().and_then(|o| o.remove("skipped"))),
+    }
+    let any = |key: &str, is: Value| results.iter().any(|(_, v)| v[key] == is);
+    let not_run = !blocked.is_empty() || any("state", json!("none"));
+    if any("unfinished", json!(true)) || (out["state"] == "bad" && not_run) {
+        out["unfinished"] = json!(true);
     }
     out
 }
@@ -572,7 +577,7 @@ impl Review {
     pub(crate) fn tested_state(&self, team: &str, role: &str, tip: &str, stored: &Value) -> Option<&'static str> {
         let (project, _, branch, _) = self.worktree(team, role).ok()?;
         let to = self.goes_to(&project, &branch).ok()?;
-        let onto = self.onto(&project, &to, tip);
+        let onto = self.onto(&project, &to, tip)?;
         let now = tested_on(&project, &onto, tip);
         if !is_on(&project, stored, tip, &now) {
             return Some("earlier");
@@ -586,12 +591,13 @@ impl Review {
     /// [`tested_on`] for the branch a merge of `branch` goes into, or for `base` when that is not known.
     pub(super) fn combined(&self, project: &str, branch: &str, base: &str, tip: &str) -> String {
         let to = self.goes_to(project, branch).unwrap_or_else(|_| base.into());
-        tested_on(project, &self.onto(project, &to, tip), tip)
+        tested_on(project, &self.onto(project, &to, tip).unwrap_or(to), tip)
     }
 
     /// What a merge of `tip` into the branch `to` goes on top of: `to`, or `to` with the edits saved for the team.
-    fn onto(&self, project: &str, to: &str, tip: &str) -> String {
-        self.plan(project, to, tip).ok().and_then(|p| p.onto).unwrap_or_else(|| to.into())
+    /// None when git can't tell.
+    fn onto(&self, project: &str, to: &str, tip: &str) -> Option<String> {
+        self.plan(project, to, tip).ok().map(|p| p.onto.unwrap_or_else(|| to.into()))
     }
 
     /// Runs the tests of `tip`, on the commit `on`, in the background; its check holds "running" until they end.

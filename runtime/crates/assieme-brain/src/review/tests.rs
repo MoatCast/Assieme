@@ -251,6 +251,25 @@ fn a_result_says_how_many_tests_were_skipped() {
     assert_eq!((&partly["state"], &partly["skipped"]), (&json!("bad"), &Value::Null), "web's tests did not run");
 }
 
+/// A failure in one folder does not hide that another folder's tests did not end or did not run.
+#[test]
+fn a_failure_beside_tests_that_did_not_run_is_unfinished() {
+    let cmd = ["pytest".to_string()];
+    let failed = || (PathBuf::from("api"), test_result(&cmd, 1, "1 failed, 9 passed in 0.1s\n"));
+    let beside = |web: Value| combine(vec![failed(), (PathBuf::from("web"), web)], &[]);
+    let mut stopped = check("bad", "Tests took over 15 minutes, so they were stopped", "");
+    stopped["unfinished"] = json!(true);
+    let got = [
+        beside(stopped),
+        beside(check("none", "Couldn't run the tests", "")),
+        combine(vec![failed()], &[PathBuf::from("web")]),
+        beside(test_result(&cmd, 0, "3 passed in 0.1s\n")),
+    ];
+    assert!(got.iter().all(|v| v["text"] == "api: 1 of 10 tests fail"), "{got:?}");
+    let unfinished = got.map(|v| v["unfinished"] == true);
+    assert_eq!(unfinished, [true, true, true, false], "stopped, not started, blocked, passed");
+}
+
 #[test]
 fn each_changed_package_is_tested_or_named() {
     let d = tempfile::tempdir().unwrap();
@@ -1738,6 +1757,21 @@ fn work_that_conflicts_with_the_saved_edits_was_tested_alone() {
     let stored = w.review.stored_tests(&project, &tip).unwrap();
     let refused = w.review.merged("t1", "two", &tip, false, &[]).unwrap_err().message;
     assert_eq!(w.review.tested_state("t1", "two", &tip, &stored), Some("conflict"), "{refused}");
+}
+
+/// Git can't read the person's checkout, so it is not known what the merge goes on top of.
+#[test]
+fn a_merge_that_cannot_be_planned_was_not_tested_together() {
+    let w = world("t1", false);
+    commit(&w.dev, "a.txt", "a\n");
+    w.tested("dev", "ok");
+    let (project, tip) = (w.project.display().to_string(), w.tip());
+    let stored = w.review.stored_tests(&project, &tip).unwrap();
+    let state = || w.review.tested_state("t1", "dev", &tip, &stored);
+    assert_eq!(state(), Some("together"));
+    std::fs::write(w.project.join(".git/index"), "damaged").unwrap();
+    assert!(w.review.plan(&project, "main", &tip).is_err());
+    assert_eq!(state(), None);
 }
 
 /// The merge takes the commit the person saw, whichever way main is merged into.

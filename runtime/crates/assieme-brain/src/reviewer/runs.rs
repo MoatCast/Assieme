@@ -58,13 +58,17 @@ static SUMMARY: LazyLock<regex::Regex> = LazyLock::new(|| {
 static TEST_NAME: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"(?m)^\s*(?:\d+[\t→]\s*)?(?:[✔✖▶﹣]|(?:not )?ok \d|# Subtest:).*$").unwrap());
 
-/// A Go package's result, also with a task runner's prefix before it: Go prints no count of skipped tests.
-static GO_PACKAGE: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"(?m)(?:^|[ \t])(?:ok|FAIL)[ \t]+\S+[ \t]+(?:\d+\.\d+s|\(cached\))").unwrap());
+/// The result of a runner whose skipped tests are not counted here, so a count beside it would be too low: a Go package,
+/// also with a task runner's prefix before it (Go prints none), unittest's `skipped=2`, Mocha's and RSpec's `2 pending`,
+/// and the `Skipped: 2` of PHPUnit, Maven and dotnet.
+static UNCOUNTED: LazyLock<regex::Regex> = LazyLock::new(|| {
+    let go = r"(?m)(?:^|[ \t])(?:ok|FAIL)[ \t]+\S+[ \t]+(?:\d+\.\d+s|\(cached\))";
+    regex::Regex::new(&format!(r"{go}|skipped=\d|\b\d+ pending\b|Skipped:\s+[1-9]")).unwrap()
+});
 static RAN: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\d+ (?:passed|failed)").unwrap());
 /// A result of skipped tests alone: Playwright's own line, or the total of a suite that skipped them all.
 static ONLY_SKIPPED: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"^[\s=]*\d+ skipped(?:\s*$| in )|Tests:?\s+\d+ skipped").unwrap());
+    LazyLock::new(|| regex::Regex::new(r"^[\s=]*\d+ skipped(?:\s*$|,| in )|Tests:?\s+\d+ skipped").unwrap());
 static SKIPPED: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(\d+) (?:skipped|ignored)").unwrap());
 /// Node's (`# skipped 1`) and Bun's (` 2 skip`) own lines.
 static SKIP_LINE: LazyLock<regex::Regex> =
@@ -274,7 +278,7 @@ pub fn counts(program: &str, output: &str) -> (i64, i64) {
 /// Tests skipped, from the same summary lines; None when a runner prints no such count, or no result was read.
 pub fn skipped(output: &str) -> Option<i64> {
     let text = TEST_NAME.replace_all(output, "");
-    if GO_PACKAGE.is_match(&text) {
+    if UNCOUNTED.is_match(&text) {
         return None;
     }
     let kept = nextest(&text);
@@ -461,6 +465,8 @@ mod tests {
             ),
             ("ok  \texample.com/pkg\t0.01s\n", None),
             ("Tests:       2 skipped, 3 passed, 5 total\nok  \texample.com/pkg\t0.01s\n", None),
+            ("OK (skipped=12)\n      Tests  3 passed (3)\n", None),
+            ("  4 passing (9ms)\n  2 pending\n\n  3 passed (4.5s)\n", None),
             ("\u{2714} says 7 skipped (1ms)\n\u{2139} pass 1\n\u{2139} fail 0\n\u{2139} skipped 0\n", Some(0)),
         ] {
             assert_eq!(skipped(out), want, "{out}");
@@ -473,11 +479,13 @@ mod tests {
         for only in [
             "2 skipped in 0.12s",
             "==== 2 skipped in 0.12s ====",
+            "2 skipped, 1 warning in 0.12s",
             "      Tests  2 skipped (2)",
             "Tests:       2 skipped, 2 total",
         ] {
             assert_eq!(skipped(only), None, "no test ran: {only}");
             assert_eq!(skipped(&format!("3 passed in 0.12s\n{only}\n")), Some(2), "{only}");
         }
+        assert_eq!(skipped("2 skipped, 3 passed in 0.12s\n"), Some(2), "counted once");
     }
 }
