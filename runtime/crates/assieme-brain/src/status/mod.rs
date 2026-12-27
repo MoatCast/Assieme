@@ -63,6 +63,8 @@ pub struct Agent {
     pub sent_at: Option<Timestamp>,
     /// (time, sender) messages from other agents that started a turn
     pub wakes: Vec<(Timestamp, String)>,
+    /// (time, sender) messages from other agents that reached it in the middle of a turn
+    pub heard: Vec<(Timestamp, String)>,
     pub waits_on: Vec<String>,
     pub peers: BTreeSet<String>,
     pub thread: Option<String>,
@@ -75,6 +77,8 @@ pub struct Agent {
     pub started_in: Option<String>,
     /// The question its last reply ends with. In memory only: the person's card shows it.
     pub asked: Option<String>,
+    /// Its last reply starts with "Stopped:": it could not go on. In memory only, as `asked`.
+    pub said_stop: bool,
     /// The choices of each question in its last call of Claude Code's question tool. In memory only, as `asked`.
     pub choices: Vec<Vec<String>>,
     /// Who started its turn: "subagent" when its own background job ended.
@@ -177,6 +181,31 @@ pub fn session_id(a: &Agent) -> String {
         ("codex", Some(t)) => t.clone(),
         _ => a.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
     }
+}
+
+/// How an agent's last reply starts when it could not go on, by its rules; the group is the reason.
+pub(crate) static STOPPED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?is)^\W*stopped:\W*(.*)").expect("a fixed pattern"));
+
+/// What a subagent works on: the description Claude Code keeps beside its log, or the task's name in Codex's own path
+/// for it ("/root/find_callers"), else the nickname Codex gave it.
+pub fn subagent_task(a: &Agent) -> String {
+    let named = if a.source == "codex" {
+        let row = first_row(&a.path).unwrap_or_default();
+        let spawn = &row["payload"]["source"]["subagent"]["thread_spawn"];
+        let task = spawn["agent_path"].as_str().map(|p| util::base_name(p).replace('_', " "));
+        task.or_else(|| spawn["agent_nickname"].as_str().map(String::from))
+    } else {
+        subagent_meta(&a.path)["description"].as_str().map(String::from)
+    };
+    let named = named.unwrap_or_default();
+    let mut letters = named.trim().chars();
+    letters.next().map_or("Subagent".into(), |c| c.to_uppercase().chain(letters).collect())
+}
+
+/// What Claude Code keeps beside a subagent's log: its description, and `finished` once it is done.
+fn subagent_meta(log: &Path) -> Value {
+    std::fs::read_to_string(log.with_extension("meta.json")).ok().and_then(|t| loads(&t)).unwrap_or_default()
 }
 
 pub const REPEATS: usize = 4; // the same command this many times in a row within one turn
@@ -409,6 +438,14 @@ pub fn collect(
             for sp in children {
                 let (mut child, _) = claude(&sp)?;
                 child.name = format!("{}/sub", names[d]);
+                // its log often ends with a tool result, as if it went on; one resumed later writes on after the mark
+                // (its last row, not the file's time: old logs are touched later without a new row)
+                let last = child.last.map_or(0.0, crate::adapters::seconds);
+                let marked = mtime(&sp.with_extension("meta.json")) + 5.0 > last;
+                if child.state == WORKING && marked && subagent_meta(&sp)["finished"] == true {
+                    (child.state, child.ended) = (IDLE.into(), child.last);
+                    child.pending.clear();
+                }
                 if child.last.is_some() {
                     out.push(child);
                 }
@@ -889,6 +926,108 @@ mod collect_cache_tests {
         codex(root, "rollout-2.jsonl", &cwd, "th2", spawn);
     }
 
+    #[test]
+    fn a_subagent_is_named_by_its_task() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().join("work");
+        claude(d.path(), "-a-one", &cwd);
+        let task = |i: usize| subagent_task(&run(d.path(), None)[i].children[0]);
+        assert_eq!(task(0), "Subagent", "nothing names it");
+        let meta = d.path().join("claude/-a-one/s1/subagents/agent-a.meta.json");
+        std::fs::write(meta, json!({"agentType": "Explore", "description": "Find every caller"}).to_string()).unwrap();
+        assert_eq!(task(0), "Find every caller");
+        codex(d.path(), "rollout-1.jsonl", &cwd, "th1", json!("cli"));
+        let spawned = |more: Value| {
+            let mut spawn = json!({"parent_thread_id": "th1"});
+            spawn.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            codex(d.path(), "rollout-2.jsonl", &cwd, "th2", json!({"subagent": {"thread_spawn": spawn}}));
+            task(1)
+        };
+        assert_eq!(spawned(json!({"agent_path": "/root/find_callers", "agent_nickname": "Euclid"})), "Find callers");
+        assert_eq!(spawned(json!({"agent_path": null, "agent_nickname": "Euclid"})), "Euclid");
+    }
+
+    /// Most subagents' logs end with a tool result, as if they went on: Claude Code's own mark says they are done.
+    #[test]
+    fn a_subagent_marked_finished_is_done_until_it_is_resumed() {
+        let d = tempfile::tempdir().unwrap();
+        claude(d.path(), "-a-one", &d.path().join("work"));
+        let log = d.path().join("claude/-a-one/s1/subagents/agent-a.jsonl");
+        let state = || {
+            let a = run(d.path(), None).remove(0);
+            (a.children[0].state.clone(), a.children[0].ended.is_some(), a.state)
+        };
+        assert_eq!(state(), (WORKING.into(), false, WAITING_ON_SUBAGENTS.into()));
+        std::fs::write(log.with_extension("meta.json"), json!({"finished": true}).to_string()).unwrap();
+        assert_eq!(state(), (IDLE.into(), true, IDLE.into()));
+        let set = |ago: u64| {
+            let to = std::time::SystemTime::now() - std::time::Duration::from_secs(ago);
+            std::fs::File::options()
+                .append(true)
+                .open(log.with_extension("meta.json"))
+                .unwrap()
+                .set_modified(to)
+                .unwrap();
+        };
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::File::options().append(true).open(&log).unwrap().set_modified(later).unwrap();
+        assert_eq!(state().0, IDLE, "a touch adds no work");
+        set(150); // before its next row, 2 minutes ago
+        let mut more = bash("ls");
+        more["timestamp"] = json!(at(2));
+        append(&log, more);
+        assert_eq!(state().0, WORKING, "its log went on after the mark");
+    }
+
+    /// The log's last 512 KB are read: a longer turn began above them.
+    #[test]
+    fn the_start_of_a_long_turn_is_remembered() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("claude/-a-one/s1.jsonl");
+        write(&p, &[user(&d.path().join("work"))]);
+        let start = run(d.path(), None)[0].turn_start;
+        assert!(start.is_some());
+        let mut long = done();
+        long["message"]["content"] = json!("x".repeat(TAIL_BYTES as usize));
+        for _ in 0..3 {
+            // a finished command: the reader looks no further back
+            let result = json!({"type": "user", "timestamp": at(3), "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}});
+            [long.clone(), bash("ls"), result, done()].into_iter().for_each(|r| append(&p, r));
+            assert_eq!(run(d.path(), None)[0].turn_start, start);
+        }
+    }
+
+    #[test]
+    fn a_reply_that_starts_with_stopped_is_a_stop_until_the_next_turn() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = d.path().join("work");
+        let p = d.path().join("claude/-a-one/s1.jsonl");
+        let mut stop = done();
+        stop["message"]["content"][0]["text"] = json!("**Stopped:** no API key.");
+        write(&p, &[user(&cwd), stop]);
+        assert!(run(d.path(), None)[0].said_stop);
+        append(&p, user(&cwd));
+        assert!(!run(d.path(), None)[0].said_stop);
+        append(&p, done());
+        assert!(!run(d.path(), None)[0].said_stop);
+        let said = |text: &str| {
+            let row = |t: &str, p: Value| json!({"timestamp": at(5), "type": t, "payload": p});
+            let codex = d.path().join("codex/2026/12/08/rollout-1.jsonl");
+            write(
+                &codex,
+                &[
+                    json!({"type": "session_meta", "payload": {"id": "th1", "cwd": cwd, "source": "cli"}}),
+                    row("event_msg", json!({"type": "task_started"})),
+                    row("response_item", json!({"type": "message", "role": "assistant", "content": [{"text": text}]})),
+                    row("event_msg", json!({"type": "task_complete"})),
+                ],
+            );
+            run(d.path(), None)[1].said_stop
+        };
+        assert!(said("Stopped: the tests need a database."));
+        assert!(!said("The server stopped: I started it again."));
+    }
+
     /// Its helper runs in the foreground: its own log is silent until the helper is done.
     #[test]
     fn an_agent_waiting_for_a_working_helper_is_not_stuck() {
@@ -1352,6 +1491,14 @@ mod reader_tests {
         let held = crate::quiet::batch_text(&[json!({"from": "reviewer", "text": "Tests pass."})]);
         let started = json!({"type": "user", "timestamp": "2026-12-22T12:35:00Z", "message": {"content": &held}});
         assert_eq!(claude(&[started]).work_for.as_deref(), Some("reviewer"), "a held note is its sender's");
+        let heard = |row: Value| claude(&[row]).heard.into_iter().map(|(_, by)| by).collect::<Vec<_>>();
+        assert_eq!(heard(queued("human", from_builder)), ["builder"]);
+        assert_eq!(heard(queued("human", &held)), ["reviewer"]);
+        assert_eq!(heard(queued("human", "Should add.js stay as it is?")), Vec::<String>::new());
+        assert_eq!(
+            heard(queued("task-notification", "<task-notification>\n<task-id>b1</task-id>")),
+            Vec::<String>::new()
+        );
         for (row, by) in [
             (queued("human", "Should add.js stay as it is?"), HUMAN),
             (queued("human", from_builder), "builder"), // a teammate's, typed into the terminal
@@ -1431,6 +1578,24 @@ mod reader_tests {
         let path = d.path().join("log.jsonl");
         std::fs::write(&path, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
         recent_actions(&path, source, false, 10, asking).into_iter().map(|(_, t)| t).collect()
+    }
+
+    #[test]
+    fn starting_subagents_is_a_step_and_repeats_are_counted() {
+        let ts = "2026-12-11T14:00:00Z";
+        let call = |name: &str, input: Value| {
+            json!({"type": "assistant", "timestamp": ts, "message": {"content": [
+                {"type": "tool_use", "id": name, "name": name, "input": input}]}})
+        };
+        let one = call("Agent", json!({"description": "Find every caller"}));
+        assert_eq!(actions_of("claude", std::slice::from_ref(&one), false), ["Started a subagent"]);
+        let older = call("Task", json!({}));
+        let edit = call("Edit", json!({"file_path": "/x/retry.py"}));
+        let all = [edit, one.clone(), one, older];
+        assert_eq!(actions_of("claude", &all, false), ["Started 3 subagents", "Edited retry.py"]);
+        let codex = json!({"timestamp": ts, "payload": {"type": "function_call", "name": "spawn_agent",
+                           "call_id": "c1", "arguments": "{\"task_name\": \"find_callers\"}"}});
+        assert_eq!(actions_of("codex", &[codex], false), ["Started a subagent"]);
     }
 
     /// §25: repeats fold, and commits and test runs are named, with the test run's count from its output.

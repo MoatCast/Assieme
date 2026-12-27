@@ -10,7 +10,6 @@ use crate::server::on;
 use crate::teammap::{KIND_NAMES, needs_you, stopped_at};
 use crate::util::{lock, text};
 use crate::{live, panes, quiet, settings, status};
-use regex::Regex;
 use serde_json::json;
 use std::fmt::Write as _;
 
@@ -532,7 +531,6 @@ impl Menubar {
     }
 
     fn stops(&self, teams: &Teams, ready_roles: &BTreeSet<(String, String)>, plan_limits: &Value) -> Events {
-        static STOPPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)^\W*stopped:\W*(.*)").unwrap());
         let by_assieme = crate::comeback::stopped_by_assieme(); // also a restart, a move, or a stop that failed partway
         let mut yours = live::recent_actions(None, 200);
         // an agent goes on after its lead merged its work
@@ -549,23 +547,7 @@ impl Menubar {
         };
         let mut out = vec![];
         for (name, built, matched) in teams {
-            let steward = panes_of(built)
-                .find(|p| {
-                    p["role"] == crate::preset::STEWARD
-                        && [panes::IDLE, panes::WORKING, panes::ASKING].contains(&text(p, "state"))
-                        && p["paused_by_fix"] != true
-                        && p["fix"]["budget"].is_null()
-                        && plan_limits[text(p, "agent")]["reached"] != true
-                })
-                .and_then(|p| matched.get(text(p, "address")));
-            // The steward got a message of this agent's last turn, and was not done with it before the agent stopped: it
-            // settles the stop, or calls report itself.
-            let settles = |role: &str, a: &Agent| {
-                steward.is_some_and(|s| {
-                    let told = s.wakes.iter().any(|(at, by)| by == role && a.turn_start.is_some_and(|t| *at >= t));
-                    told && s.ended.zip(a.ended).is_none_or(|(s, a)| s >= a)
-                })
-            };
+            let steward = panes::steward(panes_of(built), matched, plan_limits);
             for p in panes_of(built) {
                 if p["since_s"].as_i64().is_none_or(|s| s > live::NOTIFY_MAX_AGE) || p["paused_by_fix"] == true {
                     continue; // no age: an old terminal this app has never seen, not news; a paused agent isn't done
@@ -573,8 +555,8 @@ impl Menubar {
                 let (role, address) = (text(p, "role"), text(p, "address"));
                 let agent = (p["state"] == panes::IDLE).then(|| matched.get(address)).flatten();
                 let said = agent.map(|a| self.last_words(a));
-                let said = said.as_deref().and_then(|w| STOPPED.captures(w)).map(|c| c[1].to_string());
-                if said.is_some() && agent.is_some_and(|a| settles(role, a)) {
+                let said = said.as_deref().and_then(|w| status::STOPPED.captures(w)).map(|c| c[1].to_string());
+                if said.is_some() && agent.zip(steward).is_some_and(|(a, s)| panes::told(s, role, a)) {
                     continue;
                 }
                 let (key, body) = if let Some(said) = said {

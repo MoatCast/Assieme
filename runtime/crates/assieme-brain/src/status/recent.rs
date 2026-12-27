@@ -80,6 +80,8 @@ fn not_allowed(step: &str) -> String {
     format!("Not allowed to {}", to.unwrap_or_else(|| step.into()))
 }
 
+const SUBAGENT: &str = "Started a subagent";
+
 /// Repeats in a row fold into one line: "Ran git 4 times", at the newest one's time.
 pub(super) fn fold(steps: Vec<(Timestamp, String)>) -> Vec<(Timestamp, String)> {
     let mut out: Vec<(Timestamp, String, usize)> = vec![];
@@ -89,7 +91,12 @@ pub(super) fn fold(steps: Vec<(Timestamp, String)>) -> Vec<(Timestamp, String)> 
             _ => out.push((ts, text, 1)),
         }
     }
-    out.into_iter().map(|(ts, t, n)| (ts, if n > 1 { format!("{t} {n} times") } else { t })).collect()
+    let said = |t: String, n: usize| match n {
+        1 => t,
+        _ if t == SUBAGENT => format!("Started {n} subagents"),
+        _ => format!("{t} {n} times"),
+    };
+    out.into_iter().map(|(ts, t, n)| (ts, said(t, n))).collect()
 }
 
 /// An agent's last few commands and edits, newest first, as (time, plain words). Program and file names only unless
@@ -122,6 +129,8 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize, aski
                     by_id.insert(id_of(p.get("call_id")), out.len() - 1);
                 } else if name == Some("apply_patch") {
                     out.push((ts, "Edited files".into()));
+                } else if name == Some("spawn_agent") {
+                    out.push((ts, SUBAGENT.into()));
                 } else if let (Some("exec"), Some(Value::String(js))) = (name, raw) {
                     // Codex code mode: one JavaScript script per call; the commands it runs are what it did
                     let ran = if js.contains("tools.") { crate::shell::commands_of(Some(js)) } else { vec![] };
@@ -162,6 +171,8 @@ pub fn recent_actions(path: &Path, source: &str, show_text: bool, n: usize, aski
                         .find(|v| util::is_set(v))
                         .map_or("a file".into(), as_text);
                     out.push((ts, format!("Edited {}", util::base_name(&file))));
+                } else if matches!(name, "Agent" | "Task") {
+                    out.push((ts, SUBAGENT.into()));
                 } else {
                     continue;
                 }

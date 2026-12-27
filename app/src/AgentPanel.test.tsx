@@ -66,6 +66,22 @@ test.each([
   expect(screen.getByText(says)).toBeInTheDocument();
 });
 
+test("the subagents it started stand above what it did, each with its state and time", async () => {
+  await show(pane("builder-3", { subagents: [
+    { task: "Find every caller of `retry`", state: "running", seconds: 245 },
+    { task: "Read the timeout rules", state: "silent", seconds: 720 },
+    { task: "List the tests", state: "done", seconds: 20 },
+  ] }));
+  const list = screen.getByTestId("subagents");
+  expect(within(list).getByRole("heading").textContent).toBe("Subagents builder-3 started");
+  expect([...list.querySelectorAll(".ui-check")].map((r) => r.textContent)).toEqual([
+    "In progress: Find every caller of retry 4 min", "Note: Read the timeout rules No output, 12 min", "Done: List the tests under 1 min"]);
+  expect(list.nextElementSibling).toBe(screen.getByTestId("agent-did"));
+  cleanup();
+  await show(pane("builder-3"));
+  expect(screen.queryByTestId("subagents")).toBeNull();
+});
+
 test("an agent that waits for its turn says who runs and until when, and starts on a click", async () => {
   const queued = (over: object) => pane("builder-3", { state: "working", detail: "Waits to run the full tests",
     queued: { what: "test", label: "pytest", at: "14:40", behind: { role: "builder-1", what: "test", review: false }, ...over } });

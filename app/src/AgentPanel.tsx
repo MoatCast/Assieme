@@ -491,6 +491,13 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
         )}
         {beside && history && (
           <div className="panel-side">
+            {pane.subagents && (
+              <section data-testid="subagents">
+                <h3>Subagents <code>{role}</code> started</h3>
+                {pane.subagents.map((s, i) => <CheckRow key={i} state={s.state === "silent" ? "note" : s.state}
+                  detail={`${s.state === "silent" ? "No output, " : ""}${s.seconds < 60 ? "under 1 min" : `${Math.round(s.seconds / 60)} min`}`}>{s.task}</CheckRow>)}
+              </section>
+            )}
             <section data-testid="agent-did">
               <h3>What <code>{role}</code> did</h3>
               {(d?.recent ?? []).map((r, i) => <div className="did-row" key={i}><span className="did-at">{r.at}</span><span><Recent text={r.text} /></span></div>)}

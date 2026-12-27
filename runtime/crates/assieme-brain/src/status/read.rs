@@ -271,6 +271,11 @@ pub(super) fn kept(
     {
         p.since = p.since.min(was.since); // the last progress has left the tail: still where an earlier reading saw it
     }
+    // a long turn's prompt leaves the tail too
+    // shortcut: a brain that has just started does not know when such a turn began, until the next one
+    if agent.turn_start.is_none() {
+        agent.turn_start = lock(&READ).get(&key).filter(|k| k.ino == ino).and_then(|k| k.agent.turn_start);
+    }
     // one full memory takes megabytes of log, so the fills an earlier reading saw have left the tail too
     // shortcut: a brain that has just started counts from its first reading
     if let Some(k) = lock(&READ).get(&key).filter(|k| k.ino == ino) {
@@ -450,6 +455,12 @@ pub(super) fn read_claude(
         if let Some(prompt) = queued.map(|a| &a["prompt"]) {
             let text = prompt.as_str().map_or_else(|| prompt.to_string(), String::from);
             shells_ended(agent, &text);
+            let by = giver(&text);
+            if ![HUMAN, "subagent"].contains(&by.as_str())
+                && let Some(ts) = o.get("timestamp").and_then(crate::model::parse_ts)
+            {
+                agent.heard.push((ts, by));
+            }
             // the person wrote mid-turn: a question at its end is for them, whoever started the turn
             if o["attachment"]["origin"]["kind"] == "human" && giver(&text) == HUMAN {
                 (agent.turn_by, agent.work_for) = (Some(HUMAN.into()), Some(HUMAN.into()));
@@ -496,6 +507,7 @@ pub(super) fn read_claude(
             if let Some(last) = texts.last() {
                 // only the question it ends with is kept, never the rest of the text
                 agent.asked = crate::prompts::asked_in(last);
+                agent.said_stop = STOPPED.is_match(last);
                 agent.ask_since = Some(ts);
             }
             if blocks.iter().any(|b| is(b, "tool_use")) {
@@ -556,6 +568,7 @@ pub(super) fn read_claude(
             shells_ended(agent, &text);
             if !text.is_empty() {
                 agent.turn_start = Some(ts);
+                agent.said_stop = false;
                 agent.cmds.clear();
                 agent.pending.clear();
                 (agent.asked, agent.ask_since) = (None, None);
@@ -645,12 +658,14 @@ pub(super) fn read_codex(
                 let text = text.trim_end_matches(char::is_whitespace);
                 if !text.is_empty() {
                     agent.asked = crate::prompts::asked_in(text);
+                    agent.said_stop = STOPPED.is_match(text);
                     agent.ask_since = Some(ts);
                 }
             }
             Some("task_started") => {
                 (agent.state, agent.ended, agent.error) = (WORKING.into(), None, None);
                 agent.turn_start = Some(ts);
+                agent.said_stop = false;
                 agent.cmds.clear();
                 agent.pending.clear();
             }
