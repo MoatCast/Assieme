@@ -98,10 +98,10 @@ pub struct Agent {
     pub samples: Vec<(Timestamp, i64)>,
     /// Claude Code's shells still running in the background.
     pub background: Vec<BackgroundShell>,
-    /// When the log showed its turn end (Claude Code's end_turn or an Esc, Codex's task_complete or turn_aborted);
+    /// When the log showed its turn end (Claude Code's end_turn, an error or an Esc, Codex's task_complete or turn_aborted);
     /// None while a turn runs, and when the end isn't in the part of the log read (a long Codex turn's start is not).
     pub ended: Option<Timestamp>,
-    /// Codex's own words when an error ended its last turn (a model it can't use); a plan's limit is told elsewhere.
+    /// The agent's own words when an error ended its last turn (a model it can't use). Without Codex's for a plan's limit.
     pub error: Option<String>,
     pub progress: Option<crate::ladder::events::Progress>,
     /// What went into its memory in the last hour of its log, oldest first.
