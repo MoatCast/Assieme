@@ -193,7 +193,8 @@ Assieme has no account, no telemetry and no server. Your code goes only to:
 - **The coding agents you run**, under the terms of your plan with each one.
 - **Your git remote**, when you push or open a pull request, or when an agent with Full control pushes.
 - **A machine you connect over SSH**, when agents run there.
-- **An assistant you connect**, such as a Claude Code session. It can read your agents' terminals when you ask it to.
+- **An assistant you connect**, such as a Claude Code session. It can read your agents' terminals,
+  changes and recorded steps when you ask it to.
 - **A computer you pair** to check what agents say. It gets the closing message of an agent. Without Tailscale, the
   connection is not encrypted.
 
