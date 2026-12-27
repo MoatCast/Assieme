@@ -760,7 +760,7 @@ export type ReviewCheck = { id: string; state: "ok" | "bad" | "warn" | "running"
   command?: string; passed?: number; failed?: number; ask?: boolean;
   /** The run ended well, but no test passed or failed in it: its state stays "ok", so it can merge, and it is no pass. */
   none_ran?: boolean;
-  /** A run was stopped, or one failed and others did not run: "bad", also with no test known to fail (format.ts `stopped`). */
+  /** A run was stopped, or one failed and others did not run: "bad", also with no test known to fail (format.ts `didNotFinish`). */
   unfinished?: boolean;
   /** The first failing test. */
   named?: string;
@@ -811,9 +811,11 @@ export type ReviewData = {
  *  the one the agent named. */
 export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_tell"; tests: string[]; failing: number;
   covers?: boolean; others?: number | null; both?: number | null; same?: boolean };
-/** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any. */
+/** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any,
+ *  with `tested` as in `Headline` and `none_ran` and `unfinished` as in `ReviewCheck`. */
 export type ReviewWaiting = { machine?: string; team: string; project: string; role: string; branch: string; ahead: number; tip?: string; at?: number;
-  files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null; on?: string } | null };
+  files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null; on?: string;
+    tested?: "together" | "earlier" | "conflict" | null; none_ran?: boolean | null; unfinished?: boolean | null } | null };
 /** `undo_until` (B1): ISO, "You can undo it until tomorrow, 14:32." `committed`: the person's own edits the merge
  *  committed first; Undo reverses both. */
 export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean;

@@ -4,7 +4,7 @@ import type { ActivityRow, CutOffTeam, Pane, ReviewWaiting, StartCause, Starting
 import { isOpen } from "./findingText";
 import { kindName } from "./kinds";
 import { mergeOrder, shares, type Change, type Step } from "./mergeOrder";
-import { clock, lowerFirst, plural, tokens } from "./format";
+import { clock, lowerFirst, passes, plural, didNotFinish, tokens } from "./format";
 import { returnReason } from "./NeedsCards";
 
 export type Tone = "needs" | "assieme" | "fixed" | "mute" | "ink" | "limit" | "held";
@@ -168,7 +168,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     const t = w.tests;
     const file = shares(changes.find((c) => c.role === role)!, changes);
     const share = file ? `shares ${file}` : undefined;
-    if (t?.state !== "bad") return share ? { line: t ? "Tests passed" : plural(n, "change"), share, at: w.at } : all;
+    if (t?.state !== "bad" || didNotFinish(t)) return share ? { line: passes(t) ? "Tests passed" : plural(n, "change"), share, at: w.at } : all;
     if (t.failed && t.passed !== null) return { line: `${t.failed} of ${t.failed + t.passed} tests failed`, share, at: w.at };
     const failed = t.failed ? `${plural(t.failed, "test")} failed` : "Tests failed";
     return { line: share ? failed : `${failed} · ${plural(w.files.length, "file")}`, share, at: w.at };

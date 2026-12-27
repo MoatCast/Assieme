@@ -25,7 +25,7 @@ import GettingStarted, { tickStep } from "./GettingStarted";
 import "./Window.css";
 import "./WindowPanels.css";
 import type { Past } from "./FinishedCard";
-import { clock, dayKey, errorText, plural } from "./format";
+import { clock, dayKey, errorText, plural, didNotFinish } from "./format";
 
 const FIXED_SHOWS_MIN = 10;
 
@@ -183,7 +183,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   const past = passed.flatMap((p): Past[] => {
     if (p.team !== team || !p.merged !== !!model?.order.some((s) => s.roles.includes(p.role))) return [];
     const tests = waiting.find((w) => w.team === team && w.role === p.role)?.tests;
-    const why = tests?.state !== "bad" ? "" : tests.failed ? `: ${plural(tests.failed, "test")} failed` : ": tests failed";
+    const why = tests?.state !== "bad" ? "" : tests.failed ? `: ${plural(tests.failed, "test")} failed` : didNotFinish(tests) ? ": some tests did not finish" : ": tests failed";
     return [{ role: p.role, text: p.merged ? `Merged at ${p.merged}` : `Left for later${why}` }];
   });
 

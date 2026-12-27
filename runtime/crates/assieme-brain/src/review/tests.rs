@@ -519,6 +519,51 @@ fn waiting_reuses_its_answer_until_a_ref_moves() {
     assert_eq!(w.review.waiting(), Vec::<Value>::new());
 }
 
+/// The team's card and the agent list say what a result is still worth, without more git calls while nothing moves.
+#[test]
+fn a_waiting_row_says_when_its_result_no_longer_holds() {
+    let w = world("t1", false);
+    let calls = || GIT_CALLS.with(|c| c.replace(0));
+    let two = w.project.join(".assieme/worktrees/two");
+    sh(&w.project, &["worktree", "add", "-q", "-b", "assieme/t1/two", two.to_str().unwrap()]);
+    commit(&w.dev, "a.txt", "a\n");
+    commit(&two, "b.txt", "b\n");
+    w.tested("dev", "ok");
+    w.tested("two", "ok");
+    let row = |role: &str| w.review.waiting().iter().find(|r| r["role"] == role).unwrap()["tests"].clone();
+    assert_eq!((&row("dev")["tested"], &row("two")["tested"]), (&json!("together"), &json!("together")));
+    calls();
+    w.review.waiting();
+    assert_eq!(calls(), 1, "a row that did not change adds no git call");
+    // the same commit tested again, on something else
+    let key = (w.project.display().to_string(), sh(&two, &["rev-parse", "HEAD"]));
+    lock(&w.review.state).tests.insert(key, json!({"state": "ok", "on": w.tip(), "none_ran": true}));
+    assert_eq!((&row("two")["tested"], &row("two")["none_ran"]), (&json!("earlier"), &json!(true)));
+    w.tested("two", "ok");
+    sh(&w.project, &["merge", "-q", "--ff-only", "assieme/t1/dev"]);
+    assert_eq!(row("two")["tested"], "earlier", "the first merge made the second result old");
+    let mut stopped = check("bad", "Tests took over 15 minutes, so they were stopped", "");
+    stopped["unfinished"] = json!(true);
+    let key = (w.project.display().to_string(), sh(&two, &["rev-parse", "HEAD"]));
+    lock(&w.review.state).tests.insert(key, stopped);
+    assert_eq!(row("two")["unfinished"], true);
+}
+
+/// With edits saved for the team, the person's folder decides what the merge goes on top of: only that is asked again.
+#[test]
+fn a_waiting_row_follows_the_saved_edits() {
+    let w = saved_world("saved-row");
+    let calls = || GIT_CALLS.with(|c| c.replace(0));
+    w.tested("dev", "ok");
+    let row = || w.review.waiting()[0]["tests"]["tested"].clone();
+    assert_eq!(row(), "together");
+    calls();
+    w.review.plan(w.project.to_str().unwrap(), "main", &w.tip()).unwrap();
+    let plan = calls();
+    assert_eq!(row(), "together");
+    assert_eq!(calls(), 1 + plan, "only what tells whether the saved edits moved");
+}
+
 /// No test command in the project: the Review asks once per team, and the chosen command then runs (§15).
 #[test]
 fn a_teams_chosen_test_command_runs_in_place_of_none() {
@@ -1819,6 +1864,12 @@ fn work_that_conflicts_with_the_saved_edits_was_tested_alone() {
     let stored = w.review.stored_tests(&project, &tip).unwrap();
     let refused = w.review.merged("t1", "two", &tip, false, &[]).unwrap_err().message;
     assert_eq!(w.review.tested_state("t1", "two", &tip, &stored), Some("conflict"), "{refused}");
+    let row = || w.review.waiting().iter().find(|r| r["role"] == "two").unwrap()["tests"]["tested"].clone();
+    assert_eq!(row(), "conflict");
+    // changed since, the saved edits are no longer committed first: no ref moved, and the row follows
+    std::fs::write(w.project.join("other"), "changed since\n").unwrap();
+    assert_eq!(w.review.tested_state("t1", "two", &tip, &stored), Some("together"));
+    assert_eq!(row(), "together");
 }
 
 /// Git can't read the person's checkout, so it is not known what the merge goes on top of.

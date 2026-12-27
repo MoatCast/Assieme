@@ -32,7 +32,7 @@ beforeEach(() => {
 });
 
 const texts = (selector: string) => [...document.querySelectorAll(selector)].map((e) => e.textContent);
-const change = (role: string, files: number, tests: ReviewWaiting["tests"] = { state: "ok", passed: 9, failed: 0 }): ReviewWaiting =>
+const change = (role: string, files: number, tests: ReviewWaiting["tests"] = { state: "ok", passed: 9, failed: 0, tested: "together" }): ReviewWaiting =>
   ({ ...waitingFor(role, 1), files: Array.from({ length: files }, (_, i) => `${role}-${i}.py`), tests });
 const MEANS = FOUR[0].explanation;
 
@@ -95,6 +95,21 @@ test("failed tests say how many, and unknown tests say nothing", async () => {
     [change("builder", 2, { state: "bad", passed: 7, failed: 2 }), change("reviewer", 1, null)]);
   expect(texts(".result-changes li")).toEqual(["reviewer1 change1 file", "builder1 change2 files2 tests failed"]);
   expect(document.querySelectorAll(".result-changes .ui-mark")).toHaveLength(1);
+});
+
+test.each<[string, NonNullable<ReviewWaiting["tests"]>, string, boolean]>([
+  ["together with main now", { state: "ok", passed: 9, failed: 0, tested: "together" }, "Tests pass", false],
+  ["before main changed", { state: "ok", passed: 9, failed: 0, tested: "earlier" }, "Tests passed earlier", true],
+  ["without main, as they conflict", { state: "ok", passed: 9, failed: 0, tested: "conflict" }, "Tested on its own branch only", true],
+  ["by an older service", { state: "ok", passed: 9, failed: 0 }, "Tested on its own branch only", true],
+  ["with no test in them", { state: "ok", passed: null, failed: null, tested: "together", none_ran: true }, "No test ran", true],
+  ["and stopped", { state: "bad", passed: null, failed: null, tested: "together", unfinished: true }, "Some tests did not finish", true],
+  ["and stopped after a failure", { state: "bad", passed: 7, failed: 2, tested: "together", unfinished: true }, "2 tests failed", false],
+  ["and failed without counts", { state: "bad", passed: null, failed: null, tested: "together" }, "Tests failed", false],
+])("the team's card says of tests that ran %s", async (_, tests, text, neutral) => {
+  await show({ findings: [], files_changed: true }, [change("builder", 2, tests)]);
+  expect(texts(".result-tests")).toEqual([text]);
+  expect(!!document.querySelector(".result-tests .ui-spinner.pending")).toBe(neutral);
 });
 
 test("a stopped agent's change has a row too", async () => {

@@ -324,6 +324,18 @@ pub(super) fn is_on(project: &str, t: &Value, tip: &str, on: &str) -> bool {
     ran == on || git(project, &["diff", "--quiet", ran, on, "--"]).ok()
 }
 
+/// [`Review::tested_state`] when a merge of `tip` goes on top of `onto`.
+pub(super) fn tested_on_top(project: &str, onto: &str, tip: &str, stored: &Value) -> Option<&'static str> {
+    let now = tested_on(project, onto, tip);
+    if !is_on(project, stored, tip, &now) {
+        return Some("earlier");
+    }
+    if now != tip || git(project, &["merge-base", "--is-ancestor", onto, tip]).ok() {
+        return Some("together");
+    }
+    conflicts(project, onto, tip).filter(|files| !files.is_empty()).map(|_| "conflict")
+}
+
 /// Stores how a run of `tip` ended. `kept`: what stands instead when another command ran, with that run as its `extra`:
 /// a failure whatever the other command says, any other result only beside a pass.
 fn store(state: &Mutex<State>, project: &str, tip: &str, kept: Option<Value>, mut result: Value) {
@@ -602,15 +614,7 @@ impl Review {
     pub(crate) fn tested_state(&self, team: &str, role: &str, tip: &str, stored: &Value) -> Option<&'static str> {
         let (project, _, branch, _) = self.worktree(team, role).ok()?;
         let to = self.goes_to(&project, &branch).ok()?;
-        let onto = self.onto(&project, &to, tip)?;
-        let now = tested_on(&project, &onto, tip);
-        if !is_on(&project, stored, tip, &now) {
-            return Some("earlier");
-        }
-        if now != tip || git(&project, &["merge-base", "--is-ancestor", &onto, tip]).ok() {
-            return Some("together");
-        }
-        conflicts(&project, &onto, tip).filter(|files| !files.is_empty()).map(|_| "conflict")
+        tested_on_top(&project, &self.onto(&project, &to, tip)?, tip, stored)
     }
 
     /// [`tested_on`] for the branch a merge of `branch` goes into, or for `base` when that is not known.
@@ -621,7 +625,7 @@ impl Review {
 
     /// What a merge of `tip` into the branch `to` goes on top of: `to`, or `to` with the edits saved for the team.
     /// None when git can't tell.
-    fn onto(&self, project: &str, to: &str, tip: &str) -> Option<String> {
+    pub(super) fn onto(&self, project: &str, to: &str, tip: &str) -> Option<String> {
         self.plan(project, to, tip).ok().map(|p| p.onto.unwrap_or_else(|| to.into()))
     }
 

@@ -5,7 +5,7 @@ import { agentWork, type AgentWork, type FindingsData, type ReviewWaiting, type 
 import { cut } from "./FinishedCard";
 import { FindingVerdict } from "./Findings";
 import { countLine, isOpen, PRIORITY, sorted, unmergedFixes } from "./findingText";
-import { andList, clock, plural } from "./format";
+import { andList, clock, passes, plural, didNotFinish } from "./format";
 import { isGroup, type ListModel } from "./listModel";
 import { Key, StatusMark, TextAction, withCode } from "./ui";
 import { usePoll } from "./usePoll";
@@ -116,11 +116,14 @@ export default function ResultCard({ team, map, model, data, waiting, onFindings
 
 function Tests({ tests }: { tests: ReviewWaiting["tests"] }) {
   if (!tests) return null;
-  const passed = tests.state === "ok";
+  const [mark, text] = tests.state === "bad" && !didNotFinish(tests) ? ["failed" as const, tests.failed ? `${plural(tests.failed, "test")} failed` : "Tests failed"]
+    : passes(tests) ? ["done" as const, "Tests pass"]
+    : ["pending" as const, tests.state === "bad" ? "Some tests did not finish" : tests.none_ran ? "No test ran"
+      : tests.tested === "earlier" ? "Tests passed earlier" : "Tested on its own branch only"];
   return (
     <span className="result-tests">
-      <StatusMark state={passed ? "done" : "failed"} />
-      {passed ? "Tests pass" : tests.failed ? `${plural(tests.failed, "test")} failed` : "Tests failed"}
+      <StatusMark state={mark} />
+      {text}
     </span>
   );
 }

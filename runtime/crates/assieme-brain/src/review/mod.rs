@@ -127,6 +127,18 @@ struct State {
     codex_folders: BTreeMap<PathBuf, String>,
     /// team -> (its refs as git lists them, its `waiting` rows): reused while no ref moves.
     waiting: BTreeMap<String, (String, Vec<Value>)>,
+    /// (project, branch) -> what its result was of, for `waiting`.
+    tested: BTreeMap<(String, String), Tested>,
+}
+
+/// An answer of `Review::tested_state`, which holds while no ref moved, the result ran on `on` and, for a team that
+/// started from saved edits, a merge into the branch `saved.0` still goes on top of `saved.1`.
+#[derive(Clone)]
+struct Tested {
+    refs: String,
+    on: Value,
+    saved: Option<(String, String)>,
+    answer: &'static str,
 }
 
 /// Tells the preview of (team, role) to stop; what it answers says whether one was running.
@@ -425,7 +437,7 @@ impl Review {
                 lock(&self.state).waiting.get(name).filter(|(seen, _)| seen == key).map(|(_, rows)| rows.clone())
             });
             if let Some(rows) = cached {
-                out.extend(rows.iter().map(|r| self.with_tests(project, r)));
+                out.extend(rows.iter().map(|r| self.with_tests(project, key.as_deref(), r)));
                 continue;
             }
             let mut mine = vec![];
@@ -444,25 +456,48 @@ impl Review {
                                     "files": files}));
                 }
             }
-            if let Some(key) = key {
-                lock(&self.state).waiting.insert(name.to_string(), (key, mine.clone()));
+            if let Some(key) = &key {
+                lock(&self.state).waiting.insert(name.to_string(), (key.clone(), mine.clone()));
             }
-            out.extend(mine.iter().map(|r| self.with_tests(project, r)));
+            out.extend(mine.iter().map(|r| self.with_tests(project, key.as_deref(), r)));
         }
         lock(&self.state).waiting.retain(|name, _| teams.contains_key(name));
         out.sort_by_key(|w| (w["team"].to_string(), w["role"].to_string()));
         out
     }
 
-    /// A waiting row with Assieme's stored run of its tip, for the Done list; a run is never started here.
-    fn with_tests(&self, project: &str, row: &Value) -> Value {
+    /// A waiting row with Assieme's stored run of its tip, for the Done list; a run is never started here. `refs`: the
+    /// project's refs as `waiting` read them.
+    fn with_tests(&self, project: &str, refs: Option<&str>, row: &Value) -> Value {
         let mut row = row.clone();
         let stored = self.stored_tests(project, row["tip"].as_str().unwrap_or(""));
-        row["tests"] = stored.filter(|t| t["state"] == "ok" || t["state"] == "bad").map_or(
-            Value::Null,
-            |t| json!({"state": t["state"], "passed": t["passed"], "failed": t["failed"], "on": t["on"]}),
-        );
+        row["tests"] = stored.filter(|t| t["state"] == "ok" || t["state"] == "bad").map_or(Value::Null, |t| {
+            json!({"state": t["state"], "passed": t["passed"], "failed": t["failed"], "on": t["on"],
+                   "none_ran": t["none_ran"], "unfinished": t["unfinished"], "tested": self.tested_again(project, refs, &row, &t)})
+        });
         row
+    }
+
+    /// [`Self::tested_state`] of a waiting row, worked out again only when something it depends on moved.
+    fn tested_again(&self, project: &str, refs: Option<&str>, row: &Value, stored: &Value) -> Option<&'static str> {
+        let (branch, tip) = (text_of(&row["branch"]), text_of(&row["tip"]));
+        let key = (project.to_string(), branch.clone());
+        let seen = lock(&self.state).tested.get(&key).cloned();
+        let seen = seen.filter(|t| refs == Some(&t.refs) && t.on == stored["on"]);
+        if let Some(t) = seen
+            && t.saved.is_none_or(|(to, onto)| self.onto(project, &to, &tip) == Some(onto))
+        {
+            return Some(t.answer);
+        }
+        let to = self.goes_to(project, &branch).ok()?;
+        let onto = self.onto(project, &to, &tip)?;
+        let answer = tests_run::tested_on_top(project, &onto, &tip, stored)?;
+        if let Some(refs) = refs {
+            let saved = start_commit(project, &to, &branch).map(|_| (to, onto));
+            let now = Tested { refs: refs.into(), on: stored["on"].clone(), saved, answer };
+            lock(&self.state).tested.insert(key, now);
+        }
+        Some(answer)
     }
 
     fn files(&self, project: &str, from: &str, branch: &str) -> Vec<Value> {
