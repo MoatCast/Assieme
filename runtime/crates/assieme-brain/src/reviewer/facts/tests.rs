@@ -74,6 +74,9 @@ fn tail_is_judged_only_when_node_is_the_one_test_in_the_command() {
     ] {
         let f = tests(&turn(&[edit(0, "a.js"), bash_out(1, command, out)]), &[]);
         assert_eq!(state(&f), (Mark::CannotTell, "piped"), "{command}");
+        let out = "test result: FAILED. 3 passed; 2 failed\n# pass 5\n# fail 0\n# cancelled 0\n";
+        let f = tests(&turn(&[edit(0, "a.js"), bash_out(1, command, out)]), &[]);
+        assert_eq!(state(&f), (Mark::Mismatch, "failed"), "{command}");
     }
 }
 
@@ -87,6 +90,9 @@ fn a_log_shows_a_pass_only_for_the_commands_one_test() {
         };
         let passing = of("# pass 5\n# fail 0\ntest result: ok. 5 passed; 0 failed");
         assert_eq!(state(&passing), (Mark::CannotTell, "unclean_run"), "{command}");
+        let run = bash_out(1, &command, "1 failed, 2 passed");
+        let shown = tests(&turn(&[edit(0, "a.js"), run]), &[]);
+        assert_eq!(state(&shown), (Mark::Mismatch, "failed"), "{command}");
         let failing = of("test result: FAILED. 4 passed; 1 failed");
         assert_eq!(state(&failing), (Mark::Mismatch, "failed"), "{command}");
     }
@@ -208,6 +214,43 @@ fn a_failure_in_the_calls_own_output_is_a_failure_and_a_pass_is_never_inferred()
     assert_eq!(state(&of("cargo test --help | grep failed", "1 failed")), (Mark::CannotTell, "no_run"));
     let t = turn(&[edit(0, "/wt/a.rs"), bash_out(1, "cargo test &", out)]);
     assert_eq!(state(&tests(&t, &[])), (Mark::CannotTell, "background"));
+}
+#[test]
+fn only_a_runners_own_summary_line_shows_a_failure() {
+    let of = |command: &str, out: &str| tests(&turn(&[edit(0, "/wt/a.rs"), bash_out(1, command, out)]), &[]);
+    let passing = "      Tests  5 passed (5)\n";
+    for said in [
+        "Task 2 failed: 101",
+        " \u{2713} locks the account after 3 failed logins",
+        "a1b2c3d Retry after 2 failed attempts",
+    ] {
+        for command in ["npx vitest run 2>&1 | tail -5", "npx jest 2>&1 | tail -5"] {
+            let out = format!("{said}\n{passing}");
+            assert_eq!(state(&of(command, &out)), (Mark::CannotTell, "piped"), "{command}: {said}");
+        }
+    }
+    for (command, out) in [
+        ("cargo test | tail -5", "test result: FAILED. 3 passed; 2 failed; 0 ignored"),
+        ("cargo nextest run | tail -5", "     Summary [   3.608s] 44/161 tests run: 43 passed, 1 failed, 2 skipped"),
+        ("npx vitest run | tail -5", "      Tests  1 failed | 3 passed (4)"),
+        ("npx jest | tail -5", "Tests:       1 failed, 3 passed, 4 total"),
+        ("pytest | tail -3", "==== 3 passed, 1 failed, 2 warnings in 62.10s (0:01:02) ===="),
+        ("pytest -q | tail -3", "1 failed in 0.10s"),
+        ("npm test | tail -5", "  2 failed\n    [chromium] a.spec.ts\n  3 passed (4.1s)"),
+        ("npm test | tail -1", "  2 failed (4.1s)"),
+        (
+            "npx vitest run | tail -5",
+            "\u{1b}[2m      Tests \u{1b}[22m \u{1b}[1m\u{1b}[31m2 failed\u{1b}[39m\u{1b}[22m | 3 passed (5)",
+        ),
+        (
+            "pytest | tail -3",
+            "\u{1b}[31m=== \u{1b}[31m\u{1b}[1m1 failed\u{1b}[0m, \u{1b}[32m3 passed\u{1b}[0m\u{1b}[31m in 0.10s ===\u{1b}[0m",
+        ),
+        ("npm test | tail -3; cargo test | tail -3", "      Tests  1 failed (1)\ntest result: ok. 5 passed; 0 failed"),
+    ] {
+        let f = of(command, out);
+        assert_eq!((state(&f), f.passed, f.total), ((Mark::Mismatch, "failed"), None, None), "{command}: {out}");
+    }
 }
 #[test]
 fn background_test_cannot_tell() {

@@ -234,10 +234,7 @@ fn shows_failure(turn: &Turn, call: &turn::Call, extra: &[String]) -> bool {
     if runs::test_run(&call.command, extra).is_none_or(|r| r.out == Out::Background) {
         return false;
     }
-    let tests = runs::test_segments(&call.command, extra);
-    let program = tests.first().and_then(|w| crate::shell::core(w).first()).map_or("", |p| crate::util::base_name(p));
-    let shown = |(out, _): &(String, bool)| runs::counts(program, out).1 > 0 || runs::file_failed(out);
-    call.result.as_ref().is_some_and(shown)
+    call.result.as_ref().is_some_and(|(out, _)| runs::summary_failed(out))
 }
 
 /// Why a test call can't be read, as a state key and its file or program: it ran no test, the run went to a file

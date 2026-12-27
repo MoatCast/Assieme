@@ -306,6 +306,24 @@ pub fn file_failed(output: &str) -> bool {
     FAILED.is_match(output)
 }
 
+/// Whether a runner's own summary line says that tests failed. For output whose exit status says nothing: unlike
+/// `counts`, a log line or a title that mentions failures does not count. Any such line does, not only the last.
+pub fn summary_failed(output: &str) -> bool {
+    static LINE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        let n = r"[1-9]\d*";
+        let cargo = format!(r"test result: FAILED\. \d+ passed; {n} failed");
+        let nextest = format!(r"Summary \[[^\]\n]*\].*\b{n} failed");
+        let js = format!(r"(?:Tests +|Tests:.*?\b){n} failed");
+        // pytest's line, and Playwright's `N failed`: nothing but counts and the time
+        let other = r"\d+ (?:passed|skipped|errors?|warnings?|deselected|xfailed|xpassed|rerun)";
+        let time = r"(?: in [\d.]+s)?(?: \([^)\n]*\))?";
+        let counts = format!(r"(?:=+ )?(?:{other}, )*{n} failed(?:, {other})*{time}(?: =+)?[ \t\r]*$");
+        regex::Regex::new(&format!(r"(?m)^[ \t]*(?:{cargo}|{nextest}|{js}|{counts})")).expect("a fixed pattern")
+    });
+    let text = crate::preview::ANSI.replace_all(output, "");
+    LINE.is_match(&text) || summary(&text).is_some_and(|(_, failed)| failed > 0) || file_failed(&text)
+}
+
 /// Tests passed and failed in a run's output. A Cargo workspace prints one result per crate; other runners end on the
 /// total.
 pub fn counts(program: &str, output: &str) -> (i64, i64) {
