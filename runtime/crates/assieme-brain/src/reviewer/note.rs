@@ -613,8 +613,10 @@ pub(crate) fn headline(
                 run[key] = v.clone();
             }
         }
-        if t["none_ran"] == true {
-            run["none_ran"] = json!(true);
+        for key in ["none_ran", "none_failed"] {
+            if t[key] == true {
+                run[key] = json!(true);
+            }
         }
         run
     });

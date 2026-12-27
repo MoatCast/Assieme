@@ -103,7 +103,8 @@ test.each<[string, NonNullable<ReviewWaiting["tests"]>, string, boolean]>([
   ["without main, as they conflict", { state: "ok", passed: 9, failed: 0, tested: "conflict" }, "Tested on its own branch only", true],
   ["by an older service", { state: "ok", passed: 9, failed: 0 }, "Tested on its own branch only", true],
   ["with no test in them", { state: "ok", passed: null, failed: null, tested: "together", none_ran: true }, "No test ran", true],
-  ["and stopped", { state: "bad", passed: null, failed: null, tested: "together", unfinished: true }, "Some tests did not finish", true],
+  ["and stopped", { state: "bad", passed: null, failed: null, tested: "together", unfinished: true, none_failed: true }, "Some tests did not finish", true],
+  ["and failed without counts beside others that did not run", { state: "bad", passed: null, failed: null, tested: "together", unfinished: true }, "Tests failed", false],
   ["and stopped after a failure", { state: "bad", passed: 7, failed: 2, tested: "together", unfinished: true }, "2 tests failed", false],
   ["and failed without counts", { state: "bad", passed: null, failed: null, tested: "together" }, "Tests failed", false],
 ])("the team's card says of tests that ran %s", async (_, tests, text, neutral) => {

@@ -4,7 +4,7 @@ import type { Step } from "./mergeOrder";
 import { HELD } from "./MessageWaiting";
 import { CheckRow, Key, QuestionCard, TextAction, type CardTone, withCode } from "./ui";
 import "./FinishedCard.css";
-import { andList, errorText, plural } from "./format";
+import { andList, didNotFinish, errorText, plural } from "./format";
 import { ranTogether } from "./ReviewTests";
 import { MergeFailed, Refusal, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
@@ -33,7 +33,7 @@ export function proof(h: Headline, role: string): Proof | null {
   const name = h.base && !/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(h.base) ? <code>{h.base}</code> : null;
   const main = name ?? "the starting branch";
   const failed = t?.total ? t.total - (t.passed ?? 0) : 0;
-  if (t?.by === "assieme" && h.unchecked?.includes("tests") && failed <= 0) return { state: "pending", text: "Some tests did not finish" };
+  if (didNotFinish(t)) return { state: "pending", text: "Some tests did not finish" };
   // a claim is the agent's words alone: without a failed run no test is known to have failed
   if (t && (t.state === "failed" || (t.state === "passed" && failed > 0))) {
     const fail = failed > 0 ? `${failed} of ${t.total} tests failed` : "Tests fail";

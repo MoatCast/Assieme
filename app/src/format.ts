@@ -8,8 +8,8 @@ export const NOT_YET = "This action isn’t available yet. Update Assieme to use
 
 /** "1 task", "3 tasks"; a plural that isn't just an "s" is passed as `many`. */
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-/** A test run that did not finish and in which no test is known to fail: it is not said to have failed. */
-export const didNotFinish = (t?: { unfinished?: boolean | null; failed?: number | null } | null) => !!t?.unfinished && !t.failed;
+/** Tests that did not finish, where no run failed: they are not said to have failed. An older service does not tell. */
+export const didNotFinish = (t?: { none_failed?: boolean | null } | null) => !!t?.none_failed;
 /** A pass of the change as it merges now, in which a test ran: only that is shown as "Tests pass". */
 export const passes = (t?: { state: string; tested?: string | null; none_ran?: boolean | null } | null) =>
   t?.state === "ok" && t.tested === "together" && !t.none_ran;

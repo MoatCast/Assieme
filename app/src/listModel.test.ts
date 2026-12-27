@@ -370,11 +370,12 @@ test("a result that is no pass of the change as it merges now counts its changes
   const ok = { state: "ok" as const, passed: 9, failed: 0 };
   expect(line({ ...ok, tested: "together" })).toBe("Tests passed");
   for (const tests of [ok, { ...ok, tested: "earlier" as const }, { ...ok, tested: "conflict" as const }, { ...ok, tested: "together" as const, none_ran: true },
-    { state: "bad" as const, passed: null, failed: null, unfinished: true }]) {
+    { state: "bad" as const, passed: null, failed: null, unfinished: true, none_failed: true }]) {
     expect(line(tests)).toBe("3 changes");
     expect(line(tests, ["b"])).toBe("3 changes to review ›");
   }
   expect(line({ state: "bad", passed: 9, failed: 1, unfinished: true })).toBe("1 of 10 tests failed");
+  expect(line({ state: "bad", passed: null, failed: null, unfinished: true })).toBe("Tests failed");
 });
 
 test("a change not tested yet counts its changes", () => {

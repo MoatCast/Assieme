@@ -471,7 +471,7 @@ impl Review {
         let stored = self.stored_tests(project, &tip);
         row["tests"] = stored.filter(|t| t["state"] == "ok" || t["state"] == "bad").map_or(Value::Null, |t| {
             json!({"state": t["state"], "passed": t["passed"], "failed": t["failed"], "on": t["on"],
-                   "none_ran": t["none_ran"], "unfinished": t["unfinished"], "tested": self.tested_again(project, refs, &branch, &tip, &t)})
+                   "none_ran": t["none_ran"], "unfinished": t["unfinished"], "none_failed": t["none_failed"], "tested": self.tested_again(project, refs, &branch, &tip, &t)})
         });
         row
     }
@@ -634,9 +634,8 @@ impl Review {
         let sum = |k: &str| files.iter().map(|f| f[k].as_i64().unwrap_or(0)).sum::<i64>();
         let tests =
             (ahead > 0).then(|| self.tests_check(team, &project, &path, tip, None, &[], false, false)).map(|t| {
-                // "none": no tick for a run without a test, and no failure for a stopped one without a failed test
-                let stopped = t["unfinished"] == true && t["failed"].as_i64().unwrap_or(0) == 0;
-                if t["none_ran"] == true || stopped {
+                // "none": no tick for a run without a test, and no failure for a stopped one
+                if t["none_ran"] == true || t["none_failed"] == true {
                     return json!({"state": "none", "text": t["text"]});
                 }
                 if t["state"] != "ok" {

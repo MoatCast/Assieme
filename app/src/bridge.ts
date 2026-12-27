@@ -760,8 +760,10 @@ export type ReviewCheck = { id: string; state: "ok" | "bad" | "warn" | "running"
   command?: string; passed?: number; failed?: number; ask?: boolean;
   /** The run ended well, but no test passed or failed in it: its state stays "ok", so it can merge, and it is no pass. */
   none_ran?: boolean;
-  /** A run was stopped, or one failed and others did not run: "bad", also with no test known to fail (format.ts `didNotFinish`). */
+  /** A run was stopped, or one failed and others did not run: "bad". */
   unfinished?: boolean;
+  /** Beside `unfinished`: no folder's run failed (format.ts `didNotFinish`). Missing when one did, or from an older service. */
+  none_failed?: boolean;
   /** The first failing test. */
   named?: string;
   /** The branch it merges into, when that has commits the agent's copy lacks: the tests ran on the two together. */
@@ -814,10 +816,10 @@ export type ReviewData = {
 export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_tell"; tests: string[]; failing: number;
   covers?: boolean; others?: number | null; both?: number | null; same?: boolean };
 /** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any,
- *  with `tested` as in `Headline` and `none_ran` and `unfinished` as in `ReviewCheck`. */
+ *  with `tested` as in `Headline` and `none_ran`, `unfinished` and `none_failed` as in `ReviewCheck`. */
 export type ReviewWaiting = { machine?: string; team: string; project: string; role: string; branch: string; ahead: number; tip?: string; at?: number;
   files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null; on?: string;
-    tested?: "together" | "earlier" | "conflict" | null; none_ran?: boolean | null; unfinished?: boolean | null } | null };
+    tested?: "together" | "earlier" | "conflict" | null; none_ran?: boolean | null; unfinished?: boolean | null; none_failed?: boolean | null } | null };
 /** `undo_until` (B1): ISO, "You can undo it until tomorrow, 14:32." `committed`: the person's own edits the merge
  *  committed first; Undo reverses both. */
 export type MergeResult = { role: string; base: string; problem: string | null; undo: string; preview_stopped?: boolean;
@@ -934,6 +936,7 @@ export type Headline = { tip: string; committed: string; uncommitted: boolean; l
     skipped?: number;
     /** As in `ReviewCheck`. */
     none_ran?: boolean;
+    none_failed?: boolean;
     tested?: "together" | "earlier" | "conflict" } | null;
   /** `tests` is null because Assieme could not run them, as without a test command: no result will come by itself. */
   not_run?: boolean;

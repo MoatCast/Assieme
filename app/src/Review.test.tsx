@@ -1019,7 +1019,7 @@ test("a run without a test is not shown as passed, also in a narrow review, and 
 });
 
 test("a stopped run is not said to have failed tests; a failure beside it is", async () => {
-  const STOPPED = bad("tests", "Tests took over 15 minutes, so they were stopped", { command: "just check", unfinished: true });
+  const STOPPED = bad("tests", "Tests took over 15 minutes, so they were stopped", { command: "just check", unfinished: true, none_failed: true });
   b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [STOPPED, OK[1]] as ReviewData["checks"] }));
   b.reviewerNote.mockResolvedValue(testsNote("passed"));
   await open();
@@ -1029,10 +1029,15 @@ test("a stopped run is not said to have failed tests; a failure beside it is", a
   await click("Merge into main");
   expect(screen.getByRole("dialog", { name: "Some tests did not finish" })).toBeInTheDocument();
   cleanup();
-  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [{ ...STOPPED, passed: 9, failed: 1 }, OK[1]] as ReviewData["checks"] }));
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [{ ...STOPPED, passed: 9, failed: 1, none_failed: undefined }, OK[1]] as ReviewData["checks"] }));
   await open();
   expect(document.querySelector(".review-foot")!.textContent).toContain("1 of 10 tests fail. ");
   expect(document.querySelector(".check-sub")!.textContent).toMatch(/^Assieme’s run failed 1 of 10/);
+  expect(document.querySelector(".check-sub")!.closest(".check")).toHaveClass("check-bad");
+  cleanup();
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [bad("tests", "api: Tests fail", { command: "just check", unfinished: true }), OK[1]] as ReviewData["checks"] }));
+  await open();
+  expect(document.querySelector(".review-foot")!.textContent).toContain("The tests fail. ");
   expect(document.querySelector(".check-sub")!.closest(".check")).toHaveClass("check-bad");
 });
 

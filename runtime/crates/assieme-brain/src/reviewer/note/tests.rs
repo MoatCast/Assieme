@@ -177,6 +177,7 @@ fn the_headline_prefers_assiemes_run_then_the_agents() {
     let stopped = of(run(json!({"state": "bad", "unfinished": true})));
     assert_eq!((&stopped["unchecked"], &stopped["tests"]["tested"]), (&json!(["tests"]), &Value::Null));
     assert_eq!(stopped["tests"]["skipped"], Value::Null);
+    assert_eq!(stopped["tests"]["none_failed"], Value::Null, "a run failed beside what did not finish");
     assert_eq!(of(None)["unchecked"], json!(["tests"]), "the agent's own run is not Assieme's");
     let none = |over: Value| {
         let mut t = json!({"state": "none", "text": "Couldn't run the tests"});

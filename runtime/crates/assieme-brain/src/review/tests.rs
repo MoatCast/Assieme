@@ -357,15 +357,35 @@ fn a_failure_beside_tests_that_did_not_run_is_unfinished() {
     let beside = |web: Value| combine(vec![failed(), (PathBuf::from("web"), web)], &[]);
     let mut stopped = check("bad", "Tests took over 15 minutes, so they were stopped", "");
     stopped["unfinished"] = json!(true);
+    stopped["none_failed"] = json!(true);
+    let broken = || test_result(&cmd, 1, "SyntaxError: invalid syntax\n");
     let got = [
-        beside(stopped),
+        beside(stopped.clone()),
         beside(check("none", "Couldn't run the tests", "")),
         combine(vec![failed()], &[PathBuf::from("web")]),
         beside(test_result(&cmd, 0, "3 passed in 0.1s\n")),
+        combine(vec![(PathBuf::from("web"), stopped.clone()), failed()], &[]),
+        combine(vec![(PathBuf::from("web"), broken()), failed()], &[]),
     ];
     assert!(got.iter().all(|v| v["text"] == "api: 1 of 10 tests fail"), "{got:?}");
     let unfinished = got.map(|v| v["unfinished"] == true);
-    assert_eq!(unfinished, [true, true, true, false], "stopped, not started, blocked, passed");
+    let cases = "stopped, not started, blocked, passed, stopped first, failed without a count first";
+    assert_eq!(unfinished, [true, true, true, false, true, false], "{cases}");
+
+    // a run that failed without a count is a failure too, also after one that was stopped
+    let web = |v: Value| (PathBuf::from("web"), v);
+    let api = || (PathBuf::from("api"), broken());
+    for got in [
+        combine(vec![api(), web(stopped.clone())], &[]),
+        combine(vec![web(stopped.clone()), api()], &[]),
+        combine(vec![api()], &["web".into()]),
+    ] {
+        assert_eq!((&got["text"], &got["unfinished"]), (&json!("api: Tests fail"), &json!(true)), "{got}");
+        assert_eq!(got["none_failed"], Value::Null, "{got}");
+    }
+    for got in [combine(vec![web(stopped.clone())], &["api".into()]), combine(vec![web(stopped)], &[])] {
+        assert_eq!((&got["unfinished"], &got["none_failed"]), (&json!(true), &json!(true)), "{got}");
+    }
 }
 
 #[test]
@@ -2373,7 +2393,7 @@ fn a_test_run_that_panics_ends_as_bad() {
     assert_eq!(got["state"], "bad");
     assert_eq!(got["text"], "Couldn't finish the tests");
     assert_eq!(got["detail"], "The test run stopped unexpectedly. Run the tests again.");
-    assert_eq!(got["unfinished"], true);
+    assert_eq!((&got["unfinished"], &got["none_failed"]), (&json!(true), &json!(true)));
     assert_eq!(w.review.tests_check("t", &project, &path, &tip, None, &[], true, true)["state"], "running");
 
     // an extra run beside a failed one: the failure and its text stay
@@ -2398,12 +2418,15 @@ fn a_stopped_run_reaches_the_card_as_unfinished() {
     assert_eq!(stored["text"], "Tests took over 15 minutes, so they were stopped", "{stored}");
     let card = || w.review.card(&w.team, "dev").unwrap()["tests"]["state"].clone();
     assert_eq!(card(), "none", "no failure mark on the board without a failed test");
-    lock(&w.review.state).tests.get_mut(&(project, tip)).unwrap()["failed"] = json!(1);
-    assert_eq!(card(), "bad");
+    assert_eq!(w.review.waiting()[0]["tests"]["none_failed"], true);
+    lock(&w.review.state).tests.get_mut(&(project, tip)).unwrap()["none_failed"] = Value::Null;
+    assert_eq!(card(), "bad", "another folder's run failed");
+    assert_eq!(w.review.waiting()[0]["tests"]["none_failed"], Value::Null);
     let branch = w.review.note_branch(&w.team, "dev").unwrap();
     let h = crate::reviewer::note::headline(&w.team, "dev", branch, Some(stored), &[], Timestamp::now());
     assert_eq!(h["unchecked"], json!(["tests"]));
-    assert_eq!(h["tests"], json!({"by": "assieme", "state": "failed", "passed": null, "total": null}));
+    let stopped = json!({"by": "assieme", "state": "failed", "passed": null, "total": null, "none_failed": true});
+    assert_eq!(h["tests"], stopped);
 }
 
 /// A diff that git could not make is not one without changes: the card says it did not read them, and the review opens.

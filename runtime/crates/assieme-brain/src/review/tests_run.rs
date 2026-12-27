@@ -123,9 +123,10 @@ pub(super) fn blocked_check(blocked: &[PathBuf]) -> Value {
     check("none", "Couldn't run the tests", &detail)
 }
 
-/// One result from each folder's run: a failure first, then a run that couldn't finish, then the packages that
-/// couldn't run. A result names its folder when it is not the top folder's alone. Its skipped tests are those of all
-/// runs, and left out when one did not say. `unfinished` when a run was stopped, or one failed and others did not run.
+/// One result from each folder's run: a failure first, the one with failed tests before the others, then a run that was
+/// stopped, then one that couldn't start, then the packages that couldn't run. A result names its folder when it is not
+/// the top folder's alone. Its skipped tests are those of all runs, and left out when one did not say. `unfinished` when
+/// a run was stopped, or one failed and others did not run; `none_failed` beside it when no folder's run failed.
 pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Value {
     let named = |(dir, v): &(PathBuf, Value)| {
         let mut v = v.clone();
@@ -134,13 +135,17 @@ pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Va
         }
         v
     };
-    let first = |state: fn(&Value) -> bool| results.iter().find(|(_, v)| state(&v["state"]));
+    let first = |is: fn(&Value) -> bool| results.iter().find(|(_, v)| is(v));
+    let worst = first(|v| v["failed"].as_i64() > Some(0))
+        .or(first(|v| v["state"] == "bad" && v["none_failed"] != true))
+        .or(first(|v| v["state"] == "bad"))
+        .or(first(|v| v["state"] != "ok"));
     let skipped: Option<i64> = results.iter().map(|(_, v)| v["skipped"].as_i64()).sum();
     let (empty, ran): (Vec<_>, Vec<_>) = results.iter().partition(|(_, v)| v["none_ran"] == true);
     let [empty, ran] = [empty, ran].map(|of| of.into_iter().map(|(d, _)| d.as_path()).collect::<Vec<_>>());
     let without = if empty.is_empty() { String::new() } else { format!("No test ran in {}.", places(&empty)) };
-    let mut out = if let Some(stopped) = first(|s| s == "bad").or(first(|s| s != "ok")) {
-        named(stopped)
+    let mut out = if let Some(worst) = worst {
+        named(worst)
     } else if !blocked.is_empty() {
         let mut v = blocked_check(blocked);
         let pass = if ran.is_empty() { String::new() } else { format!("Tests pass in {}.", places(&ran)) };
@@ -276,6 +281,7 @@ pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
 fn unfinished(text: &str, detail: &str) -> Value {
     let mut v = check("bad", text, detail);
     v["unfinished"] = json!(true);
+    v["none_failed"] = json!(true);
     v
 }
 

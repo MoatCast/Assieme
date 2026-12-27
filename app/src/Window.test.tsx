@@ -1279,7 +1279,7 @@ test("the merge order keeps what Next left for later, with its failed tests, and
 
 test("a change left for later whose tests were stopped is not said to have failed", async () => {
   const { rerender, props } = await queueOf("tester", "docs", "api");
-  b.reviewWaiting.mockResolvedValue(waitsFor("tester", "docs", "api").map((w) => ({ ...w, tests: { state: "bad", failed: null, unfinished: true } })));
+  b.reviewWaiting.mockResolvedValue(waitsFor("tester", "docs", "api").map((w) => ({ ...w, tests: { state: "bad", failed: null, unfinished: true, none_failed: true } })));
   rerender(<Window {...props} pollMs={100001} />);
   await flush();
   const passed = ["tester", "docs", "api"].find((r) => inPanel()!.includes(r))!;
