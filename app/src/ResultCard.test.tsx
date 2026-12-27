@@ -182,3 +182,23 @@ test("the last agent finished without a report: its own last activity is the fin
     expect(screen.getByText("Finished at 14:38")).toBeInTheDocument();
   } finally { vi.useRealTimers(); }
 });
+
+test("tasks still in To do are named, and an older brain names none", async () => {
+  const line = async (tasks: object | undefined) => {
+    const m = { ...map, tasks } as typeof map;
+    const r = render(<ResultCard team="shop" map={m} model={listModel(m, [], [], {})} data={{ findings: [], files_changed: false }} waiting={[]}
+      onFindings={vi.fn()} onReview={vi.fn()} onTerminal={vi.fn()} />);
+    await flush();
+    const out = r.container.querySelector(".result-todo")?.textContent ?? null;
+    r.unmount();
+    return out;
+  };
+  const counts = { done: 1, review: 0, total: 5 };
+  expect(await line({ ...counts, todo: ["Add CSV export"] })).toBe("1 of 5 tasks is still in To do: Add CSV export");
+  expect(await line({ done: 0, review: 0, total: 1, todo: ["Add CSV export"] })).toBe("1 of 1 task is still in To do: Add CSV export");
+  expect(await line({ ...counts, todo: ["A", "B"] })).toBe("2 of 5 tasks are still in To do: A and B");
+  expect(await line({ ...counts, todo: ["A", "B", "C", "D"] })).toBe("4 of 5 tasks are still in To do: A, B and 2 more");
+  expect(await line({ ...counts, todo: [] })).toBeNull();
+  expect(await line(counts)).toBeNull();
+  expect(await line(undefined)).toBeNull();
+});

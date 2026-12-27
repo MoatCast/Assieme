@@ -512,8 +512,8 @@ export type TeamMap = {
   /** The list's views: the board's open tasks and the time of the last Activity row. */
   open_tasks?: number;
   /** The board's tasks without the team's own first card, which `open_tasks` does count: done, in Review, and all. Absent when
-   *  there are no others. */
-  tasks?: { done: number; review: number; total: number };
+   *  there are no others. `todo`: the titles still in To do; an older brain sends none. */
+  tasks?: { done: number; review: number; total: number; todo?: string[] };
   /** The team's own task, its first card, is one of `open_tasks`. */
   own_task_open?: boolean;
   /** Minutes since the running team's first agent started; null once it stopped. */
