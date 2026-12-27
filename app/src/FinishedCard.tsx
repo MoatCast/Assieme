@@ -33,8 +33,9 @@ export function proof(h: Headline, role: string): Proof | null {
   const name = h.base && !/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(h.base) ? <code>{h.base}</code> : null;
   const main = name ?? "the starting branch";
   const failed = t?.total ? t.total - (t.passed ?? 0) : 0;
-  if (t ? t.state === "failed" || (t.state === "passed" && failed > 0) : c) {
-    const fail = failed > 0 ? `${failed} of ${t!.total} tests failed` : "Tests fail";
+  // a claim is the agent's words alone: without a failed run no test is known to have failed
+  if (t && (t.state === "failed" || (t.state === "passed" && failed > 0))) {
+    const fail = failed > 0 ? `${failed} of ${t.total} tests failed` : "Tests fail";
     const others = besides(c);
     if (c?.state === "pending") return { state: "running", text: <>{fail}, checking on {main}</> };
     if (c?.state === "matches" && c.covers) return { state: "note", text: <>{fail}, on {main} too</> };

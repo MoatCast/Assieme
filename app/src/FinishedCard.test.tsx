@@ -153,11 +153,17 @@ test.each<[string, Headline, string | null, string?, string?, boolean?]>([
   ["failed, no counts", head({}, { state: "failed", ...counts }), "failed", "Tests fail"],
   ["failed outside its tests", head({}, { state: "failed", passed: 14, total: 14 }), "failed", "Tests fail"],
   ["older brain, failed", failed(undefined, { unchecked: undefined, base: undefined }), "failed", "1 of 651 tests failed"],
-  ["claim, no counts, pending", failed({}, { tests: null }), "running", "Tests fail, checking on main"],
-  ["claim, no counts, covers", failed({ state: "matches", covers: true }, { tests: null }), "note", "Tests fail, on main too"],
-  ["claim, no counts, others", failed({ state: "matches", others: 2 }, { tests: null }), "failed", "Tests fail, 2 of them not on main"],
-  ["claim, no counts, mismatch", failed({ state: "mismatch" }, { tests: null }), "failed", "Tests fail, but not on main"],
-  ["claim, no counts, cannot tell", failed({ state: "cannot_tell" }, { tests: null }), "failed", "Tests fail"],
+  ["claim, no result, pending", failed({}, { tests: null }), "pending", "No test result yet"],
+  ["claim, no result, covers", failed({ state: "matches", covers: true }, { tests: null }), "pending", "No test result yet"],
+  ["claim, no result, others", failed({ state: "matches", others: 2 }, { tests: null }), "pending", "No test result yet"],
+  ["claim, no result, mismatch", failed({ state: "mismatch" }, { tests: null }), "pending", "No test result yet"],
+  ["claim, no result, cannot tell", failed({ state: "cannot_tell" }, { tests: null }), "pending", "No test result yet"],
+  ["claim, no counts, pending", head({ claim_check: { state: "pending", tests: ["t"], failing: 1 } }, { state: "failed", ...counts }), "running", "Tests fail, checking on main"],
+  ["claim, no counts, covers", head({ claim_check: { state: "matches", tests: ["t"], failing: 1, covers: true } }, { state: "failed", ...counts }), "note", "Tests fail, on main too"],
+  ["claim, no counts, others", head({ claim_check: { state: "matches", tests: ["t"], failing: 1, others: 2 } }, { state: "failed", ...counts }), "failed", "Tests fail, 2 of them not on main"],
+  ["claim, no counts, mismatch", head({ claim_check: { state: "mismatch", tests: ["t"], failing: 1 } }, { state: "failed", ...counts }), "failed", "Tests fail, but not on main"],
+  ["claim, no counts, cannot tell", head({ claim_check: { state: "cannot_tell", tests: ["t"], failing: 1 } }, { state: "failed", ...counts }), "failed", "Tests fail"],
+  ["claim, no result, older brain", failed({}, { unchecked: undefined, tests: null }), null],
   ["claim, base gone", failed({ state: "matches", covers: true }, { base: HEX }), "note", "1 of 651 tests failed, on the starting branch too"],
   ["older brain, passed", head({ unchecked: undefined, base: undefined }, { tested: undefined, skipped: undefined }), null],
   ["older brain, no result", head({ unchecked: undefined }, null), null],
@@ -236,6 +242,11 @@ test("a pending line is said as not checked, not as not started", async () => {
   expect(screen.getByRole("button", { name: /^Not checked: ?Tested on its own branch only/ })).toBeInTheDocument();
 });
 
+test("one change is counted in the singular", async () => {
+  await show({ ahead: 1 });
+  expect(question()).toBe("1 change to review");
+});
+
 test("the facts are read again when a test run ends", async () => {
   const props = { team: "shop", role: "builder-2", at: "14:05", ahead: 2, tip: "7a43a7a9ff", summary: WORDS, preview: "", keys: null, onReview };
   const { rerender } = render(<FinishedCard {...props} />);
@@ -265,11 +276,12 @@ test("a check on main that ends while the card is open shows its result, without
 });
 
 test("the claim check: Checking on main… while the tests run there, then Merge into main, or the agent is asked to fix it", async () => {
-  const head = { tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, base: "main", tests: null };
+  const head = { tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, base: "main",
+    tests: { by: "assieme" as const, state: "failed" as const, passed: 650, total: 651 } };
   b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "pending", tests: ["test_retry_jitter"], failing: 1 } });
   const onMerged = vi.fn();
   await show({ onMerged });
-  expect(line()).toBe("Tests fail, checking on main");
+  expect(line()).toBe("1 of 651 tests failed, checking on main");
   expect(screen.getByRole("button", { name: "Review changes" }).className).toContain("primary");
   expect(screen.getByRole("button", { name: "Checking on main…" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: /^Merge/ })).toBeNull();
@@ -278,15 +290,14 @@ test("the claim check: Checking on main… while the tests run there, then Merge
   b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "matches", covers: true, tests: ["test_retry_jitter"], failing: 1 } });
   b.reviewMerge.mockResolvedValue({ role: "builder-2", base: "main", problem: null, undo: "u1" });
   await show({ onMerged });
-  expect(line()).toBe("Tests fail, on main too");
+  expect(line()).toBe("1 of 651 tests failed, on main too");
   fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
   await flush();
   expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-2", "7a43a7a9ff", false);
   expect(onMerged).toHaveBeenCalledWith({ role: "builder-2", base: "main", problem: null, undo: "u1" });
   document.body.innerHTML = "";
 
-  b.reviewerHeadline.mockResolvedValue({ ...head, tests: { by: "assieme", state: "failed", passed: 650, total: 651 },
-    claim_check: { state: "mismatch", tests: ["test_retry_jitter"], failing: 1 } });
+  b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "mismatch", tests: ["test_retry_jitter"], failing: 1 } });
   b.reviewAsk.mockResolvedValue({ restarted: false });
   b.reviewMerge.mockClear();
   await show({ onMerged });
