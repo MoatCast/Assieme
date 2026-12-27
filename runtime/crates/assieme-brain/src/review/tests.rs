@@ -2605,23 +2605,23 @@ fn a_claim_covers_a_branch_only_when_every_failing_test_fails_on_main_too() {
     let none = Value::Null;
     #[rustfmt::skip]
     let cases = [
-        ("the same test", format!("{x}1 failed, 9 passed"), format!("{x}1 failed, 10 passed"), one, true, none.clone()),
-        ("both named", format!("{x}{y}2 failed"), format!("{y}{x}2 failed, 3 passed"), two, true, none.clone()),
-        ("two more", format!("{x}1 failed"), format!("{x}{y}{z}3 failed, 648 passed"), one, false, json!(2)),
-        ("one passed, another failed", format!("{x}{y}2 failed"), format!("{x}{z}2 failed"), two, false, json!(1)),
-        ("a named one passed", format!("{x}{y}2 failed"), format!("{x}1 failed"), two, false, none.clone()),
-        ("another file's", format!("{x}1 failed"), "FAILED t/b.py::test_x\n1 failed".into(), one, false, json!(1)),
-        ("a file did not load", format!("{x}1 failed"), format!("{x}ERROR t/b.py\n1 failed, 1 error"), one, false, none.clone()),
-        ("no count", format!("{x}1 failed"), x.into(), one, false, none.clone()),
-        ("cut off", format!("{x}1 failed"), format!("{x}3 failed"), one, false, none.clone()),
-        ("a named file", format!("{x}1 failed"), format!("{x}{y}2 failed"), "t/a.test.ts already fails on main.", false, none),
+        ("the same test", format!("{x}1 failed, 9 passed"), format!("{x}1 failed, 10 passed"), one, true, none.clone(), json!(1)),
+        ("both named", format!("{x}{y}2 failed"), format!("{y}{x}2 failed, 3 passed"), two, true, none.clone(), json!(2)),
+        ("two more", format!("{x}1 failed"), format!("{x}{y}{z}3 failed, 648 passed"), one, false, json!(2), json!(1)),
+        ("one passed, another failed", format!("{x}{y}2 failed"), format!("{x}{z}2 failed"), two, false, json!(1), json!(1)),
+        ("a named one passed", format!("{x}{y}2 failed"), format!("{x}1 failed"), two, false, none.clone(), json!(1)),
+        ("another file's", format!("{x}1 failed"), "FAILED t/b.py::test_x\n1 failed".into(), one, false, json!(1), Value::Null),
+        ("a file did not load", format!("{x}1 failed"), format!("{x}ERROR t/b.py\n1 failed, 1 error"), one, false, none.clone(), Value::Null),
+        ("no count", format!("{x}1 failed"), x.into(), one, false, none.clone(), Value::Null),
+        ("cut off", format!("{x}1 failed"), format!("{x}3 failed"), one, false, none.clone(), Value::Null),
+        ("a named file", format!("{x}1 failed"), format!("{x}{y}2 failed"), "t/a.test.ts already fails on main.", false, none, Value::Null),
     ];
-    for (case, main, branch, report, covers, others) in cases {
+    for (case, main, branch, report, covers, others, both) in cases {
         let named = |out: String| if case == "a named file" { out.replace("a.py", "a.test.ts") } else { out };
         let c = claim_after(&w, &named(main), &named(branch), report);
         assert_eq!(
-            (&c["state"], &c["covers"], &c["others"]),
-            (&json!("matches"), &json!(covers), &others),
+            (&c["state"], &c["covers"], &c["others"], &c["both"]),
+            (&json!("matches"), &json!(covers), &others, &both),
             "{case}: {c}"
         );
         let merged = w.review.merged(&w.team, "dev", &w.tip(), false, &[]);
@@ -2630,6 +2630,29 @@ fn a_claim_covers_a_branch_only_when_every_failing_test_fails_on_main_too() {
         } else {
             assert_eq!(merged.unwrap_err().message, "The tests have not passed on this branch.", "{case}");
         }
+    }
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
+/// `same` only when the one test that failed is the one test the agent named, and that one passes on main.
+#[test]
+fn a_mismatch_is_of_the_failed_test_only_when_that_is_the_one_named() {
+    let _env = lock(&crate::testkit::ENV);
+    let w = world("same", false);
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    let (x, y) = ("FAILED t/a.py::test_x - no\n", "FAILED t/a.py::test_y - no\n");
+    let (one, two) = ("test_x already fails on main.", "test_x and test_y already fail on main.");
+    let main = "PASSED t/a.py::test_x\nPASSED t/a.py::test_y\n10 passed";
+    for (case, branch, report, same) in [
+        ("the same test", format!("{x}1 failed, 9 passed"), one, true),
+        ("another one", format!("{y}1 failed, 9 passed"), one, false),
+        ("one more", format!("{x}{y}2 failed, 8 passed"), one, false),
+        ("two named", format!("{x}1 failed, 9 passed"), two, false),
+        ("cut off", format!("{x}3 failed, 7 passed"), one, false),
+    ] {
+        let c = claim_after(&w, main, &branch, report);
+        assert_eq!((&c["state"], &c["same"]), (&json!("mismatch"), &json!(same)), "{case}: {c}");
     }
     unsafe { std::env::remove_var("XDG_STATE_HOME") };
 }

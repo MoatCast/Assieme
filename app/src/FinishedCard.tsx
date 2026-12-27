@@ -37,11 +37,10 @@ export function proof(h: Headline, role: string): Proof | null {
   // a claim is the agent's words alone: without a failed run no test is known to have failed
   if (t && (t.state === "failed" || (t.state === "passed" && failed > 0))) {
     const fail = failed > 0 ? `${failed} of ${t.total} tests failed` : "Tests fail";
-    const others = besides(c);
     if (c?.state === "pending") return { state: "running", text: <>{fail}, checking on {main}</> };
     if (c?.state === "matches" && c.covers) return { state: "note", text: <>{fail}, on {main} too</> };
-    if (others) return { state: "failed", text: <>{fail}, {others} of them not on {main}</> };
-    if (c?.state === "mismatch") return { state: "failed", text: <>{fail}, but not on {main}</> };
+    if (besides(c) && c?.both && failed > 0) return { state: "failed", text: <>{fail}, {c.both} of them on {main} too</> };
+    if (c?.state === "mismatch") return { state: "failed", text: c.same ? <>{fail}, but not on {main}</> : <>{fail}, and one that <code>{role}</code> named passes on {main}</> };
     return { state: "failed", text: fail };
   }
   const not = h.unchecked;

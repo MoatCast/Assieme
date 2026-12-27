@@ -164,7 +164,8 @@ impl Review {
     /// The agent's "already failing on main" claim and how its check stands, or Null when its last report makes no
     /// such claim. The check runs once per commit of the base branch, in the background; "pending" until it ends.
     /// `covers`: proven that every test that failed on the branch is one it named and fails on the base branch too.
-    /// `others`: how many tests failed here besides, when known.
+    /// `others`: how many tests failed here besides, when known. `both`: how many of those that failed here it named and
+    /// are proven to fail there. `same`: the one test that failed here is the one it named, which passes there.
     pub(crate) fn claim_check(&self, team: &str, role: &str) -> Value {
         self.claim_check_at(team, role, None)
     }
@@ -185,14 +186,18 @@ impl Review {
             self.runs_for(team, &path, &changed)
         };
         let shown = |c: &Checked| {
-            let (mut covers, mut others) = (false, 0);
+            let (mut covers, mut others, mut both) = (false, 0, 0);
+            let here: Vec<&str> =
+                stored["failing"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            let same = c.state == "mismatch"
+                && failed == Some(1)
+                && matches!((&tests[..], &here[..]), ([name], [id]) if is_named(name, id));
             if c.state == "matches" {
-                let here: Vec<&str> =
-                    stored["failing"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
                 let named = |id: &str| tests.iter().any(|t| is_named(t, id));
                 // a test of the same name in another file is another test
                 let there = |id: &str| c.failing.is_empty() || c.failing.iter().any(|f| f == id);
                 let besides = here.iter().filter(|id| !(named(id) && there(id))).count() as i64;
+                both = here.iter().filter(|id| named(id) && c.failing.iter().any(|f| f == *id)).count();
                 covers = !here.is_empty()
                     && besides == 0
                     && !c.failing.is_empty()
@@ -206,7 +211,7 @@ impl Review {
                 others = if tests.iter().any(is_file) { 0 } else { besides };
             }
             json!({"state": c.state, "tests": tests, "failing": failed.unwrap_or(tests.len() as i64), "covers": covers,
-                   "others": Some(others).filter(|n| *n > 0)})
+                   "others": Some(others).filter(|n| *n > 0), "both": Some(both).filter(|n| *n > 0), "same": same})
         };
         let ended = |state| Checked { state, ..Default::default() };
         let main = tip(&project, &base);

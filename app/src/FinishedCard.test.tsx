@@ -142,9 +142,12 @@ const HEX = "c0ffee7a43a7a9c0ffee7a43a7a9c0ffee7a43a7";
 test.each<[string, Headline, string | null, string?, string?, boolean?]>([
   ["claim pending", failed({}), "running", "1 of 651 tests failed, checking on main"],
   ["claim matches and covers", failed({ state: "matches", covers: true }), "note", "1 of 651 tests failed, on main too"],
-  ["claim matches some", head({ claim_check: { state: "matches", tests: ["t"], failing: 3, covers: false, others: 2 } }, { state: "failed", passed: 648, total: 651 }),
-    "failed", "3 of 651 tests failed, 2 of them not on main"],
-  ["claim does not match", failed({ state: "mismatch" }), "failed", "1 of 651 tests failed, but not on main"],
+  ["claim matches some", head({ claim_check: { state: "matches", tests: ["t"], failing: 3, covers: false, others: 2, both: 1 } }, { state: "failed", passed: 648, total: 651 }),
+    "failed", "3 of 651 tests failed, 1 of them on main too"],
+  ["claim matches some, not known which", head({ claim_check: { state: "matches", tests: ["t"], failing: 3, covers: false, others: 2 } }, { state: "failed", passed: 648, total: 651 }),
+    "failed", "3 of 651 tests failed"],
+  ["claim does not match", failed({ state: "mismatch", same: true }), "failed", "1 of 651 tests failed, but not on main"],
+  ["claim does not match, another failed", failed({ state: "mismatch" }), "failed", "1 of 651 tests failed, and one that builder-2 named passes on main"],
   ["claim cannot tell", failed({ state: "cannot_tell" }), "failed", "1 of 651 tests failed"],
   ["claim not proven", failed({ state: "matches", others: null }), "failed", "1 of 651 tests failed"],
   ["failed", failed(), "failed", "1 of 651 tests failed"],
@@ -160,8 +163,8 @@ test.each<[string, Headline, string | null, string?, string?, boolean?]>([
   ["claim, no result, cannot tell", failed({ state: "cannot_tell" }, { tests: null }), "pending", "No test result yet"],
   ["claim, no counts, pending", head({ claim_check: { state: "pending", tests: ["t"], failing: 1 } }, { state: "failed", ...counts }), "running", "Tests fail, checking on main"],
   ["claim, no counts, covers", head({ claim_check: { state: "matches", tests: ["t"], failing: 1, covers: true } }, { state: "failed", ...counts }), "note", "Tests fail, on main too"],
-  ["claim, no counts, others", head({ claim_check: { state: "matches", tests: ["t"], failing: 1, others: 2 } }, { state: "failed", ...counts }), "failed", "Tests fail, 2 of them not on main"],
-  ["claim, no counts, mismatch", head({ claim_check: { state: "mismatch", tests: ["t"], failing: 1 } }, { state: "failed", ...counts }), "failed", "Tests fail, but not on main"],
+  ["claim, no counts, others", head({ claim_check: { state: "matches", tests: ["t"], failing: 1, others: 2, both: 1 } }, { state: "failed", ...counts }), "failed", "Tests fail"],
+  ["claim, no counts, mismatch", head({ claim_check: { state: "mismatch", tests: ["t"], failing: 1 } }, { state: "failed", ...counts }), "failed", "Tests fail, and one that builder-2 named passes on main"],
   ["claim, no counts, cannot tell", head({ claim_check: { state: "cannot_tell", tests: ["t"], failing: 1 } }, { state: "failed", ...counts }), "failed", "Tests fail"],
   ["claim, no result, older brain", failed({}, { unchecked: undefined, tests: null }), null],
   ["claim, base gone", failed({ state: "matches", covers: true }, { base: HEX }), "note", "1 of 651 tests failed, on the starting branch too"],
@@ -305,7 +308,7 @@ test("the claim check: Checking on main… while the tests run there, then Merge
   expect(onMerged).toHaveBeenCalledWith({ role: "builder-2", base: "main", problem: null, undo: "u1" });
   document.body.innerHTML = "";
 
-  b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "mismatch", tests: ["test_retry_jitter"], failing: 1 } });
+  b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "mismatch", same: true, tests: ["test_retry_jitter"], failing: 1 } });
   b.reviewAsk.mockResolvedValue({ restarted: false });
   b.reviewMerge.mockClear();
   await show({ onMerged });
@@ -375,10 +378,10 @@ const claimed = (claim: object, passed = 648) => ({ tip: "7a43a7a9ff", committed
   tests: { by: "assieme" as const, state: "failed" as const, passed, total: 651 }, claim_check: { state: "matches" as const, tests: ["test_x"], failing: 651 - passed, covers: false, ...claim } });
 
 test("a claim that names only some of the failing tests partly matches: no Merge, and the agent is asked to fix the others", async () => {
-  b.reviewerHeadline.mockResolvedValue(claimed({ others: 2 }));
+  b.reviewerHeadline.mockResolvedValue(claimed({ others: 2, both: 1 }));
   b.reviewAsk.mockResolvedValue({ restarted: false });
   await show({ onMerged: vi.fn() });
-  expect(line()).toBe("3 of 651 tests failed, 2 of them not on main");
+  expect(line()).toBe("3 of 651 tests failed, 1 of them on main too");
   expect(document.querySelector(".finished-proof .ui-check")).toHaveClass("failed");
   expect(screen.queryByRole("button", { name: /^Merge/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Ask builder-2 to fix them" }));
@@ -388,10 +391,10 @@ test("a claim that names only some of the failing tests partly matches: no Merge
 });
 
 test("one other failing test, beside two the agent named", async () => {
-  b.reviewerHeadline.mockResolvedValue(claimed({ others: 1, tests: ["test_x", "test_y"] }));
+  b.reviewerHeadline.mockResolvedValue(claimed({ others: 1, both: 2, tests: ["test_x", "test_y"] }));
   b.reviewAsk.mockResolvedValue({ restarted: false });
   await show({ onMerged: vi.fn() });
-  expect(line()).toBe("3 of 651 tests failed, 1 of them not on main");
+  expect(line()).toBe("3 of 651 tests failed, 2 of them on main too");
   fireEvent.click(screen.getByRole("button", { name: "Ask builder-2 to fix it" }));
   await flush();
   expect(b.reviewAsk).toHaveBeenCalledWith("shop", "builder-2", "3 of 651 tests fail. `test_x` and `test_y` also fail on main. Please fix the other one and commit.");

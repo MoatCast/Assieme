@@ -806,9 +806,11 @@ export type ReviewData = {
 };
 /** "Assieme is running test_retry_jitter on main": `tests` names them; `failing` counts the ones that fail on the branch.
  *  `covers`: proven that every test that failed on the branch is one of `tests` and fails on main too, so the card may
- *  merge. `others`: how many failed on the branch besides them, null when not known. */
+ *  merge. `others`: how many failed on the branch besides them, null when not known. `both`: how many of those that
+ *  failed on the branch the agent named and are known to fail on main too. `same`: a mismatch whose one failed test is
+ *  the one the agent named. */
 export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_tell"; tests: string[]; failing: number;
-  covers?: boolean; others?: number | null };
+  covers?: boolean; others?: number | null; both?: number | null; same?: boolean };
 /** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any. */
 export type ReviewWaiting = { machine?: string; team: string; project: string; role: string; branch: string; ahead: number; tip?: string; at?: number;
   files?: string[]; tests?: { state: "ok" | "bad"; passed: number | null; failed: number | null; on?: string } | null };
