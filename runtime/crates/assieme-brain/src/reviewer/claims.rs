@@ -178,7 +178,7 @@ fn fixes(words: &[String]) -> bool {
 /// Whether `command` runs a lint with `--fix` or `--write`.
 fn fix_run(command: &str) -> bool {
     crate::shell::segments(command).unwrap_or_default().iter().any(|seg| {
-        let words = crate::shell::core(seg);
+        let words = crate::shell::past_uvx(seg);
         is_lint(&program_text(words)) && fixes(words)
     })
 }
@@ -189,7 +189,7 @@ fn fix_run(command: &str) -> bool {
 fn checks_run(command: &str, kind: ClaimKind, extra: &[String]) -> Vec<(String, Option<PathBuf>)> {
     let (mut dir, mut out) = (Some(PathBuf::new()), vec![]);
     for seg in crate::shell::segments(command).unwrap_or_default() {
-        let words = crate::shell::core(&seg);
+        let words = crate::shell::past_uvx(&seg);
         if words.first().is_some_and(|w| w == "cd") {
             dir = match words.get(1) {
                 Some(to) if words.len() == 2 && !to.starts_with(['-', '~', '$']) => dir.map(|d| d.join(to)),
@@ -343,16 +343,36 @@ const TEST_STARTS: [&str; 34] = [
 /// Files beside tests that hold no test: data, text and pictures.
 const NOT_CODE: &str = "json jsonl yaml yml toml txt md csv tsv xml html snap lock png jpg jpeg gif webp svg pdf";
 
-/// Whether the diff removes `path`: deleted, or renamed to another one.
-fn removes(diff: &str, path: &str) -> bool {
+/// The files the diff removes: deleted, or renamed to another one.
+fn removed(diff: &str) -> impl Iterator<Item = &str> {
     let mut file = "";
-    diff.lines().any(|l| {
+    diff.lines().filter_map(move |l| {
         if let Some(rest) = l.strip_prefix("diff --git a/") {
             file = rest.split_once(" b/").map_or(rest, |(_, new)| new);
         }
-        (l.starts_with("deleted file mode") && is_path(file, path))
-            || l.strip_prefix("rename from ").is_some_and(|old| is_path(old, path))
+        if l.starts_with("deleted file mode") { Some(file) } else { l.strip_prefix("rename from ") }
     })
+}
+
+/// Whether the diff removes the file `path`.
+fn removes(diff: &str, path: &str) -> bool {
+    removed(diff).any(|f| is_path(f, path))
+}
+
+/// Whether the folder `path` is gone: the diff removes a file of it, and the agent's copy has no such folder, nor one
+/// at `path` itself. None when the copy can't be read or still has one, which may hold files the diff does not name.
+fn removes_folder(diff: &str, path: &str, worktree: &str) -> Option<bool> {
+    let path = path.trim_end_matches('/');
+    let mut folders = removed(diff)
+        .flat_map(|f| Path::new(f).ancestors().skip(1))
+        .filter(|d| d.to_str().is_some_and(|d| !d.is_empty() && is_path(d, path)))
+        .peekable();
+    if folders.peek().is_none() {
+        return Some(false);
+    }
+    let top = Path::new(worktree);
+    let gone = |d: &Path| top.join(d).symlink_metadata().is_err();
+    (top.is_dir() && gone(Path::new(path)) && folders.all(gone)).then_some(true)
 }
 
 /// Whether an added line defines a test; None when code was added beside tests in a form Assieme doesn't know.
@@ -428,10 +448,10 @@ pub fn check(claim: &Claim, facts: &[Fact], turn: &Turn, branch: &Branch) -> Che
             let calls = turn::raw(&turn.rows[..=turn.end]).calls;
             let said = claim.sentence.checked_sub(1).and_then(|i| branch.sentences.get(i));
             // the full suite, or the very run the sentence reports. A Codex script runs several commands in one step
-            let shown = calls.iter().filter(|c| Some(c.row) == row).any(|c| {
-                crate::detect::heavy_runs(&c.command, extra).iter().any(|r| r.0 == "test" && r.1)
-                    || said.is_some_and(|s| reports(s, &c.command, extra))
-            });
+            let shown = calls
+                .iter()
+                .filter(|c| Some(c.row) == row)
+                .any(|c| facts::full(&calls, c, extra) || said.is_some_and(|s| reports(s, &c.command, extra)));
             match fact.mark {
                 Mark::Matches if shown => done(Mark::Matches, row),
                 // no test ran: no step shows the claim either way; a failed run is still a mismatch
@@ -459,7 +479,9 @@ pub fn check(claim: &Claim, facts: &[Fact], turn: &Turn, branch: &Branch) -> Che
             None => done(Mark::CannotTell, None),
         },
         ClaimKind::Removed => match path {
-            Some(p) => said(diff.map(|d| removes(d, p))),
+            Some(p) => {
+                said(diff.and_then(|d| if removes(d, p) { Some(true) } else { removes_folder(d, p, branch.worktree) }))
+            }
             None => done(Mark::CannotTell, None),
         },
     }

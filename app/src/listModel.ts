@@ -72,6 +72,12 @@ export const missing = (cut: CutOffTeam | undefined, panes: Pane[]) =>
 export const startsOnce = (w: WaitFor) => w.kind === "docker" ? "Starts once Docker is running and its container is built"
   : `Starts once ${kindName(w.agent)} is signed in`;
 
+/** ", 2 subagents": those that run now, after what the agent is doing. */
+function withSubagents(p: Pane) {
+  const n = p.subagents?.filter((s) => s.state === "running").length;
+  return n ? `, ${plural(n, "subagent")}` : "";
+}
+
 /** The question in a few words: the first sentence that asks, else the first one, cut at 40 characters. */
 function short(q: string) {
   const all = plain(q).split(/(?<=[?.!])\s/);
@@ -87,6 +93,7 @@ export function stateWord(p: Pane, helping: boolean, review: boolean): string {
   if (p.state === "stuck") return "No progress";
   if (p.state === "at-limit") return "Waiting for a limit";
   if (p.waiting) return "Message held"; // as its row
+  if (p.settling) return "Stopped"; // as its row
   if (review) return "To review";
   if (p.state === "working") return "Working";
   if (p.state === "waiting") return "Has work waiting"; // as needsLine
@@ -248,9 +255,10 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     const fixed = fixedAt ? { line: `Fixed by Assieme at ${fixedAt}`, tone: "fixed" as Tone } : null; // the row draws the done mark
     // only the person can let it in, so it leads; the agent keeps its section and its place
     const held = p.waiting ? { line: "Message held: your unsent text", tone: "held" as Tone } : null;
-    const lead = held ?? fixed;
+    const settling = p.settling ? { line: "Stopped, `steward` is settling it", tone: "held" as Tone } : null;
+    const lead = held ?? fixed ?? settling;
     if (p.state === "working") {
-      working.push(row(p.role, "working", lead?.line ?? (p.reading ? `Reading \`${p.reading}\`’s changes` : plain(p.detail || "Working")), lead?.tone ?? "mute", "working"));
+      working.push(row(p.role, "working", lead?.line ?? (p.reading ? `Reading \`${p.reading}\`’s changes` : plain(p.detail || "Working")) + withSubagents(p), lead?.tone ?? "mute", "working"));
     } else {
       if (p.briefed === false && p.brief_coming) { // its start stopped at a prompt, or it isn't ready: the brief follows
         working.push(row(p.role, "working", held?.line ?? "Hasn’t had its brief yet", held?.tone ?? "mute", "working", { pose: "idle", spinner: false }));
@@ -262,7 +270,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
       }
       const n = review.get(p.role) ?? null;
       const parent = waitsForParent(p, map);
-      if (!n && !fixed && parent) {
+      if (!n && !fixed && (settling || parent)) {
         working.push(row(p.role, "working", lead?.line ?? `Waiting for ${parent}`, lead?.tone ?? "mute", "working", { pose: "idle", spinner: false }));
         continue;
       }

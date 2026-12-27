@@ -1,12 +1,13 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { CheckedClaim, Fact, ReviewerNote } from "./bridge";
+import type { CheckedClaim, Fact, ReviewData, ReviewerNote } from "./bridge";
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
-import { EvidenceNote, evidenceRows, useNote, type Evidence } from "./EvidenceNote";
+import { ClaimChoice, evidenceRows, useNote } from "./EvidenceNote";
+import { arrange, CheckLines } from "./ReviewChecks";
 import { flush } from "./test/helpers";
 
 const FACTS: ReviewerNote["facts"] = [
@@ -29,16 +30,18 @@ const READY: ReviewerNote = {
 };
 const onOpen = vi.fn();
 const onTestsStarted = vi.fn();
-/** The review around the note: it reads the note, opens a row's proof, and its menu opens the choice again. */
+const DATA = { team: "shop", role: "tester", files: [], checks: [], notes: [] } as unknown as ReviewData;
+/** The review around the note: it reads the note, opens a line's proof, and its menu opens the choice again. */
 function Host() {
-  const { note, again, mark } = useNote("shop", "tester", "abc");
+  const { note, again } = useNote("shop", "tester", "abc");
   const [reopened, setReopened] = useState(false);
-  const [open, setOpen] = useState<Evidence | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const choosing = note?.state === "ready" && (note.claims_state === "choose" || reopened);
   return <>
     <button type="button" onClick={() => setReopened(true)}>Choose who checks claims…</button>
-    <button type="button" onClick={() => void mark(open!)}>Wrong</button>
-    {note && <EvidenceNote team="shop" role="tester" note={note} open={open?.key} onOpen={(e) => { setOpen(e); onOpen(e.key, e.open); }} onUndo={(e) => void mark(e, true)}
-      onAgain={again} reopened={reopened} onReopened={setReopened} onTestsStarted={onTestsStarted} />}
+    <CheckLines data={DATA} note={note} lines={arrange(DATA, note)} open={open} choosing={choosing} follow={() => null} compare={() => null}
+      onOpen={(e) => { setOpen(e.key); onOpen(e.key, e.open); }} onCheck={setOpen} onAgain={again} onTestsStarted={onTestsStarted} onTestsSet={() => {}} />
+    {note && choosing && <ClaimChoice team="shop" note={note} reopened={reopened} onReopened={setReopened} onAgain={again} />}
   </>;
 }
 const show = async () => {
@@ -48,8 +51,8 @@ const show = async () => {
 /** The innermost element whose whole text, across its links and code, is `text`. */
 const is = (text: string) => (_: string, el: Element | null) =>
   el?.textContent === text && ![...el.children].some((c) => c.textContent === text);
-/** Each row of the list in order: its mark, what it says, and › when it opens its proof. */
-const rows = () => [...document.querySelectorAll(".evidence-row")];
+/** Each line of the list in order: its mark, what it says, and › when it opens its proof. */
+const rows = () => [...document.querySelectorAll(".check-line")];
 const said = () => rows().map((l) => `${l.querySelector("[role=img]")?.getAttribute("aria-label")}: ${l.textContent}`);
 const row = (text: string) => rows().find((l) => l.textContent!.startsWith(text))!;
 
@@ -119,8 +122,8 @@ test("evidenceRows: a row opens the file when no step wrote it, and stays closed
 });
 
 test.each<[string, Partial<ReviewerNote>]>([
-  ["Tests passed after its last edit", { facts: [fact("tests", "matches", "passed")] }],
-  ["Tests passed after its last edit, 708 of 708", { facts: [fact("tests", "matches", "passed", { passed: 708, total: 708 })] }],
+  ["Tests passed after tester’s last edit", { facts: [fact("tests", "matches", "passed")] }],
+  ["Tests passed after tester’s last edit, in step 38", { facts: [fact("tests", "matches", "passed", { passed: 708, total: 708, cites: at(80, 38) })] }],
   ["Tests failed after its last edit, 2 of 212", { facts: [fact("tests", "mismatch", "failed", { passed: 210, total: 212 })] }],
   ["No tests ran after its last edit", { facts: [fact("tests", "mismatch", "none_ran")] }],
   ["Cannot tell whether tests passed after its last edit", { facts: [fact("tests", "cannot_tell", "project_command")] }],
@@ -134,7 +137,7 @@ test.each<[string, Partial<ReviewerNote>]>([
   ["Cannot tell whether its steps made every change: a shell step names a.py", { facts: [fact("outside_edits", "cannot_tell", "shell_step", { files: ["a.py"] })] }],
   ["conftest.py changed, but no step by tester edited it", { facts: [fact("outside_edits", "mismatch", "outside", { files: ["conftest.py"] })] }],
   ["a.py, b.py and 2 more changed, but no step by tester edited them", { facts: [fact("outside_edits", "mismatch", "outside", { files: ["a.py", "b.py"], more: 2 })] }],
-  ["No new skips or deleted test files", { facts: [fact("skip_markers", "matches", "none_added")] }],
+  ["No test was removed or switched off", { facts: [fact("skip_markers", "matches", "none_added")] }],
   ["Skip added in test_retry.py", { facts: [fact("skip_markers", "mismatch", "added", { files: ["test_retry.py"] })] }],
   ["test_retry.py was deleted", { facts: [fact("skip_markers", "mismatch", "deleted", { files: ["test_retry.py"] })] }],
   ["a.py, b.py were deleted", { facts: [fact("skip_markers", "mismatch", "deleted", { files: ["a.py", "b.py"] })] }],
@@ -177,26 +180,24 @@ test("a claim a step contradicts, or about another check, is listed beside a tes
     .toContain("Said “It builds”, but no step shows it");
 });
 
-test("one heading and one list, each row with its mark, and › when it opens", async () => {
+test("one list, each line with its mark, and › when it opens; what passed is one line", async () => {
   await show();
-  expect(screen.getByText(is("What tester did"))).toBeInTheDocument();
-  expect(screen.queryByText(is("What tester said"))).toBeNull();
   expect(said()).toEqual([
-    "Note: tests/conftest.py changed, but no step by tester edited it›",
+    "Note: tests/conftest.py changed, but no step by tester edited it›", // not among the files listed here
     "Note: Said “Updated the gateway timeout”, but no step shows it›",
     "Cannot tell: Cannot tell whether tests were skipped or deleted: the changes are too large or could not be read",
-    "Passed: Tests passed after its last edit›",
+    "Passed: Other checks passed›",
   ]);
   expect(b.reviewerNote).toHaveBeenCalledWith("shop", "tester", "abc", true);
 });
 
-test("a row opens its step, or the agent's message, and is raised while it shows", async () => {
+test("a line opens its step, or the agent's message, and is raised while it shows", async () => {
   await show();
-  fireEvent.click(row("Tests passed").querySelector("button")!);
-  expect(onOpen).toHaveBeenLastCalledWith("tests", { step: 38, at: "14:27" });
-  expect(rows().map((l) => l.classList.contains("on"))).toEqual([false, false, false, true]);
   fireEvent.click(row("Said").querySelector("button")!);
   expect(onOpen).toHaveBeenLastCalledWith("claim1", { message: 90, at: "14:30" });
+  expect(rows().map((l) => l.classList.contains("on"))).toEqual([false, true, false, false]);
+  fireEvent.click(row("tests/conftest.py").querySelector("button")!);
+  expect(onOpen).toHaveBeenLastCalledWith("outside_edits", { step: 22, at: "14:11" });
   expect(row("Cannot tell").querySelector("button")).toBeNull(); // no proof to open
 });
 
@@ -204,20 +205,7 @@ test("an agent's sentence shows as text, never as markup", async () => {
   b.reviewerNote.mockResolvedValue({ ...READY, claims: [claim("cannot_tell", { sentence_text: "<img src=x onerror=alert(1)> and `code`" })] });
   await show();
   expect(screen.getByText(is("Said “<img src=x onerror=alert(1)> and `code`”, but no step shows it"))).toBeInTheDocument();
-  expect(document.querySelector(".evidence img")).toBeNull();
-});
-
-test("a warning marked wrong moves to the end with Undo, which brings it back", async () => {
-  await show();
-  fireEvent.click(row("tests/conftest.py").querySelector("button")!);
-  fireEvent.click(screen.getByRole("button", { name: "Wrong" }));
-  await flush();
-  expect(b.reviewerWrong).toHaveBeenCalledWith("shop", "tester", "abc", "outside_edits", "mismatch", 41, false);
-  expect(said().slice(-1)[0]).toBe("Marked wrong: tests/conftest.py changed, but no step by tester edited it›You marked this warning wrongUndo");
-  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
-  await flush();
-  expect(b.reviewerWrong).toHaveBeenLastCalledWith("shop", "tester", "abc", "outside_edits", "mismatch", 41, true);
-  expect(said()[0]).toBe("Note: tests/conftest.py changed, but no step by tester edited it›");
+  expect(document.querySelector(".check-line img")).toBeNull();
 });
 
 test("a mark that could not be saved leaves the row where it was", async () => {
@@ -228,12 +216,6 @@ test("a mark that could not be saved leaves the row where it was", async () => {
   await flush();
   await expect(mark!(evidenceRows(READY, "tester")[0])).rejects.toMatch(/could not save/);
   expect(screen.queryByText("true")).toBeNull();
-});
-
-test("a mark read back from the note shows, with a passed row's own words", async () => {
-  b.reviewerNote.mockResolvedValue({ ...READY, claims: [], facts: [{ ...FACTS[0], wrong: true }] });
-  await show();
-  expect(said()).toEqual(["Marked wrong: Tests passed after its last edit›You marked this check wrongUndo"]);
 });
 
 test("the facts show at once; the claims that need attention join them", async () => {
@@ -367,12 +349,6 @@ test("the plan's source line names its cap", async () => {
   expect(screen.getByText("One call per review opened, up to 20 a day")).toBeInTheDocument();
 });
 
-test("another main session is named in the heading", async () => {
-  b.reviewerNote.mockResolvedValue({ ...READY, session: { started: "13:02" } });
-  await show();
-  expect(screen.getByText("Read: the 13:02 session")).toBeInTheDocument();
-});
-
 test("a working note asks again until the agent finishes", async () => {
   const working = { ...NOTE, state: "working" as const, facts: [], claims_state: "off" as const, source: null };
   b.reviewerNote.mockResolvedValueOnce(working).mockResolvedValue(READY);
@@ -442,11 +418,9 @@ test("steps not found: the note keeps what git knows and says why the rest is mi
     ],
   } satisfies ReviewerNote);
   await show();
-  expect(screen.getByText("from git only")).toBeInTheDocument();
   expect(said()).toEqual([
     "Note: Shares launch.rs with codex-1’s change›",
-    "Passed: No new skips or deleted test files",
-    "Passed: Its copy has no changes left out of the commit",
+    "Passed: Other checks passed›",
   ]);
   expect(screen.getByText("Its steps and claims are missing: no session log was written in its copy after 13:02.")).toBeInTheDocument();
   expect(screen.queryByText("Assieme could not find this agent’s steps")).toBeNull();

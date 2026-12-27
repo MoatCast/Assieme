@@ -208,6 +208,27 @@ fn a_renamed_file_is_gone_from_its_old_path() {
 }
 
 #[test]
+fn a_folder_is_gone_when_its_files_are_and_the_copy_has_it_no_more() {
+    let copy = tempfile::tempdir().unwrap();
+    let moved = "diff --git a/tests/a.py b/a.py\nsimilarity index 100%\nrename from tests/a.py\nrename to a.py\n";
+    let deleted = "diff --git a/sub/tests/b.py b/sub/tests/b.py\ndeleted file mode 100644\n";
+    let wt = copy.path().to_str().unwrap();
+    let mark = |path: &str, diff: &str, worktree: &str| {
+        let branch = Branch { worktree, ..at(Some(diff)) };
+        check(&claim(ClaimKind::Removed, Some(path)), &[], &turn(&[edit(0)]), &branch).mark
+    };
+    for (path, diff) in [("tests", moved), ("tests/", moved), ("tests", deleted), ("sub/tests", deleted)] {
+        assert_eq!(mark(path, diff, wt), Mark::Matches, "{path}");
+    }
+    assert_eq!(mark("docs", moved, wt), Mark::Mismatch, "no file of it is gone");
+    assert_eq!(mark("est", moved, wt), Mark::Mismatch, "a part of a name is not a folder");
+    assert_eq!(mark("tests", moved, WT), Mark::CannotTell, "the copy can't be read");
+    std::fs::create_dir(copy.path().join("tests")).unwrap();
+    assert_eq!(mark("tests", deleted, wt), Mark::CannotTell, "another folder of that name went, not the top one");
+    assert_eq!(mark("tests", moved, wt), Mark::CannotTell, "files that did not change may be left in it");
+}
+
+#[test]
 fn committed_needs_ahead_and_clean() {
     let c = claim(ClaimKind::Committed, None);
     let t = turn(&[edit(0)]);
@@ -215,6 +236,15 @@ fn committed_needs_ahead_and_clean() {
     assert_eq!(at(0, false), Mark::Mismatch);
     assert_eq!(at(2, true), Mark::Mismatch);
     assert_eq!(at(2, false), Mark::Matches);
+}
+
+#[test]
+fn a_full_justfile_recipe_shows_that_the_tests_pass() {
+    assert_eq!(run(ClaimKind::TestsPass, "just test", false).mark, Mark::Matches);
+    assert_eq!(run(ClaimKind::TestsPass, "uvx pytest", false).mark, Mark::Matches);
+    assert_eq!(run(ClaimKind::TestsPass, "just test", true).mark, Mark::Mismatch);
+    assert_eq!(run(ClaimKind::TestsPass, "just test one", false).mark, Mark::CannotTell, "one part of the tests");
+    assert_eq!(run(ClaimKind::TestsPass, "just test-one", false).mark, Mark::CannotTell, "one part of the tests");
 }
 
 #[test]
@@ -262,8 +292,13 @@ fn project_commands_are_passed_to_the_run_classes() {
 
 #[test]
 fn lint_passes_needs_a_clean_lint_run_after_the_last_edit() {
-    for command in ["just lint", "cargo clippy --all-targets -- -D warnings", "cd app && npm run lint", "ruff check ."]
-    {
+    for command in [
+        "just lint",
+        "cargo clippy --all-targets -- -D warnings",
+        "cd app && npm run lint",
+        "ruff check .",
+        "uvx ruff check .",
+    ] {
         assert_eq!(run(ClaimKind::LintPasses, command, false).mark, Mark::Matches, "{command}");
     }
     assert_eq!(run(ClaimKind::LintPasses, "just lint", true).mark, Mark::Mismatch);

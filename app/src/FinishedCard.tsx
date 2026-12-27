@@ -127,7 +127,7 @@ function Queue({ role, queue }: { role: string; queue: ReviewQueue }) {
 }
 
 /** Paper "finished card": the number of changes, one line of what was tested, then the agent's words. */
-export default function FinishedCard({ team, role, at, ahead, tip, summary, preview, tone = "neutral", keys, onReview, onFindings, onMerged, queue, tested }: {
+export default function FinishedCard({ team, role, at, ahead, tip, summary, preview, tone = "neutral", keys, onReview, onFindings, onMerged, queue, tested, stopped }: {
   team: string;
   role: string;
   at: string | null;
@@ -143,6 +143,7 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
   /** A merge from the card, once the claim check has answered. */
   onMerged?: (m: MergeResult) => void;
   queue?: ReviewQueue;
+  stopped?: boolean; // it stopped before it was done, and the steward is settling that
   tested?: string; // Assieme's last test run of the change: a new one reads the headline again
 }) {
   const [headline, setHeadline] = useState<Headline | null | undefined>(ahead ? undefined : null); // undefined while it is read
@@ -184,6 +185,7 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
     {short !== words && <> <TextAction className="finished-more" onClick={() => setMore(!more)}>{more ? "Less" : "More"}</TextAction></>}
   </>;
   const question = ahead ? `${plural(ahead, "change")} to review${headline?.uncommitted ? " · uncommitted edits" : ""}` : words && said;
+  const ended = stopped ? "stopped" : "finished";
   const stale = !!tip && !!headline && headline.tip !== tip; // read for another commit: its line says nothing about this one
   const fact = ahead > 0 && headline && !stale ? proof(headline, role) : null;
   const all = queue ? queued(queue) : [];
@@ -193,7 +195,7 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
       {/* the wrapper keeps the "Tell" field, which a needs or note card right in the panel hides */}
       <div className="finished">
         <QuestionCard testId="card" tone={tone === "neutral" && fact?.warn ? "note" : tone} question={question}
-          label={[at ? `\`${role}\` finished at ${at}` : `\`${role}\` finished`, preview].filter(Boolean).join(" · ")}
+          label={[at ? `\`${role}\` ${ended} at ${at}` : `\`${role}\` ${ended}`, preview].filter(Boolean).join(" · ")}
           actions={<>
             {ahead > 0 && <Key kind="primary" onClick={onReview}>Review changes</Key>}
             {!ahead && onFindings && <Key kind="primary" onClick={onFindings}>View findings</Key>}

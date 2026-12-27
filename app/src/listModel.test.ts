@@ -50,6 +50,25 @@ test("spoken name", () => {
   expect(soon.needs[0].spoken).toMatch(/, 1 minute$/);
 });
 
+test("the row of a working agent counts the subagents that run", () => {
+  const sub = (state: "running" | "silent" | "done") => ({ task: "Find every caller", state, seconds: 60 });
+  const line = (over: Parameters<typeof pane>[1]) => (model(MAP({ panes: [pane("builder", over)] }), [], [], {}).working[0] as Row).line;
+  expect(line({ detail: "Running the tests", subagents: [sub("running"), sub("running"), sub("done")] })).toBe("Running the tests, 2 subagents");
+  expect(line({ detail: "", subagents: [sub("running"), sub("silent")] })).toBe("Working, 1 subagent");
+  expect(line({ detail: "", subagents: [sub("silent")] })).toBe("Working");
+  expect(line({ detail: "", reading: "builder", subagents: [sub("running")] })).toBe("Reading `builder`’s changes, 1 subagent");
+});
+
+test("an agent that stopped is with the steward while the steward settles it", () => {
+  const settling = pane("builder", { state: "idle", settling: true });
+  const m = model(MAP({ panes: [settling, pane("steward")] }), [], [], {});
+  expect(m.done).toEqual([]);
+  expect(m.working[0]).toMatchObject({ role: "builder", line: "Stopped, `steward` is settling it", tone: "held", pose: "idle", spinner: false });
+  const changed = model(MAP({ panes: [settling, pane("steward")] }), [waitingFor("builder", 3)], [], {});
+  expect(changed.done[0]).toMatchObject({ role: "builder", line: "Stopped, `steward` is settling it", tone: "held", review: 3 });
+  expect(stateWord(settling, false, false)).toBe("Stopped");
+});
+
 test("a stuck agent with a fix being checked is under Working, in Assieme's words", () => {
   const m = model(MAP({ panes: [pane("builder-3", { state: "stuck" })], done: [fixRow("builder-3", "checking", "14:22")] }), [], [], {});
   expect(m.needs).toEqual([]);

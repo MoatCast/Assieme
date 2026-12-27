@@ -71,8 +71,8 @@ function DiffTable({ file, hunks, widgets, selected = [] }: {
             return [
               ...(hidden > 0 ? [
                 <Decoration key={`gap-${h.content}`} className="unchanged">
-                  <span className="unchanged-mark">⋯</span>
-                  <span>{plural(hidden, "unchanged line")}</span>
+                  {/* one child: a second one puts the words in the number column, letter under letter */}
+                  <span><span className="unchanged-mark">⋯</span>{plural(hidden, "unchanged line")}</span>
                 </Decoration>,
               ] : []),
               <Hunk key={h.content} hunk={h} />,
@@ -113,9 +113,8 @@ export type OpenStep = ReviewerStep & { n: number; when: string | null; by?: str
 const RAN = ["Bash", "exec_command"];
 const EDITED = ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"];
 
-/** Paper "Main window: a step opened from the evidence note (row D, 8 Dec)", in place of the diff. */
-/** `end`: at the end of its head, "This warning is wrong". */
-export function StepPane({ step, onBack, back = "Changes", end }: { step: OpenStep; onBack: () => void; back?: "Changes" | "Findings"; end?: ReactNode }) {
+/** Escape goes back from a page shown in place of the diff. */
+export function useEscape(onBack: () => void) {
   const leave = useRef(onBack);
   leave.current = onBack;
   useEffect(() => {
@@ -127,8 +126,30 @@ export function StepPane({ step, onBack, back = "Changes", end }: { step: OpenSt
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+}
+
+/** What a step did and the end of its output, or an agent's message. */
+export function StepBody({ step, foot }: { step: OpenStep; foot: string }) {
   const title = step.title === undefined ? null
     : RAN.includes(step.title) ? "Ran a command" : EDITED.includes(step.title) ? "Edited a file" : step.title;
+  return <>
+    {title === null ? <p className="step-missing">Assieme could not find this {step.by ? "message" : "step"}</p> : step.by ? <p className="step-message">{step.output}</p> : (
+      <>
+        <div className="step-title">
+          <h2>{title}</h2>
+          {step.command && <code>{step.command}</code>}
+        </div>
+        {step.output && <pre className="step-output">{step.output}</pre>}
+      </>
+    )}
+    <p className="step-foot">{foot}</p>
+  </>;
+}
+
+/** Paper "Main window: a step opened from the evidence note (row D, 8 Dec)", in place of the diff. */
+/** `end`: at the end of its head, "This warning is wrong". */
+export function StepPane({ step, onBack, back = "Changes", end }: { step: OpenStep; onBack: () => void; back?: "Changes" | "Findings"; end?: ReactNode }) {
+  useEscape(onBack);
   return (
     <>
       <div className="step-head">
@@ -140,16 +161,7 @@ export function StepPane({ step, onBack, back = "Changes", end }: { step: OpenSt
         {end}
       </div>
       <div className="step-area">
-        {title === null ? <p className="step-missing">Assieme could not find this {step.by ? "message" : "step"}</p> : step.by ? <p className="step-message">{step.output}</p> : (
-          <>
-            <div className="step-title">
-              <h2>{title}</h2>
-              {step.command && <code>{step.command}</code>}
-            </div>
-            {step.output && <pre className="step-output">{step.output}</pre>}
-          </>
-        )}
-        <p className="step-foot">{step.by ? "The message as the agent’s session recorded it, with keys hidden." : "The step as the agent’s session recorded it: the last 4,000 characters of its output, with keys hidden."} {back === "Changes" ? "Esc or ‹ Changes goes back to the diff." : "Esc or ‹ Findings goes back to the finding."}</p>
+        <StepBody step={step} foot={`${step.by ? "The message as the agent’s session recorded it, with keys hidden." : "The step as the agent’s session recorded it: the last 4,000 characters of its output, with keys hidden."} ${back === "Changes" ? "Esc or ‹ Changes goes back to the diff." : "Esc or ‹ Findings goes back to the finding."}`} />
       </div>
     </>
   );

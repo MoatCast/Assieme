@@ -398,7 +398,7 @@ fn a_failure_beside_tests_that_did_not_run_is_unfinished() {
     for (v, state, text) in [
         (broken(), "bad", "web: Tests fail"),
         (stopped, "bad", "web: Tests took over 15 minutes, so they were stopped"),
-        (check("none", "Couldn't run the tests", ""), "none", "web: Couldn't run the tests"),
+        (check("none", "Couldn't run the tests", ""), "none", "Couldn't run the tests in web"),
     ] {
         for got in [combine(vec![piped(), web(v.clone())], &[]), combine(vec![web(v.clone()), piped()], &[])] {
             assert_eq!((&got["state"], &got["text"]), (&json!(state), &json!(text)), "{got}");
@@ -493,6 +493,14 @@ fn each_changed_package_is_tested_or_named() {
         (failed["state"].as_str(), failed["text"].as_str()),
         (Some("bad"), Some("app/src-tauri: 1 of 4 tests fail"))
     );
+    let could_not = check("none", "Couldn't run the tests", "");
+    let top = combine(vec![(PathBuf::new(), could_not.clone()), ("app".into(), ok("Tests pass"))], &[]);
+    assert_eq!(top["text"], "Couldn't run the tests in the top folder");
+    let below = combine(vec![(PathBuf::from("app"), could_not)], &[]);
+    assert_eq!(below["text"], "Couldn't run the tests in app");
+    let top =
+        combine(vec![(PathBuf::new(), check("bad", "1 of 4 tests fail", "")), ("app".into(), ok("Tests pass"))], &[]);
+    assert_eq!(top["text"], "Top folder: 1 of 4 tests fail");
     let partly = combine(vec![(PathBuf::new(), ok("Tests pass"))], &[PathBuf::from("web")]);
     assert_eq!((partly["state"].as_str(), partly["text"].as_str()), (Some("none"), Some("Couldn't run the tests")));
     assert!(partly["detail"].as_str().unwrap().starts_with("Tests pass in the top folder. web has a package.json"));
@@ -851,6 +859,19 @@ fn a_narrower_pass_does_not_hide_a_failed_run() {
     let done = finished(&w, &project, &tip);
     assert_eq!(done["state"], "ok", "the command that failed passes now: {done}");
     assert!(checks(false).as_array().unwrap().iter().all(|c| c["id"] != "extra-tests"));
+}
+
+/// The command names its folder already.
+#[test]
+fn a_narrower_run_that_could_not_start_names_its_folder_once() {
+    let w = world("once", false);
+    commit(&w.dev, "a.txt", "a\n");
+    let mut stored = check("bad", "Tests fail", "");
+    stored["extra"] = combine(vec![(PathBuf::from("sub"), check("none", "Couldn't run the tests", ""))], &[]);
+    stored["extra"]["command"] = json!("cd sub && just check");
+    lock(&w.review.state).tests.insert((w.project.display().to_string(), w.tip()), stored);
+    let shown = w.review.get("once", "dev", false, false).unwrap()["checks"].clone();
+    assert_eq!(shown[1]["text"], "cd sub && just check: Couldn't run the tests", "{shown}");
 }
 
 /// A narrower command's pass before the team's full command ran is shown, but Merge still waits for the full run, which
@@ -4221,6 +4242,32 @@ fn only_test_files_say_so() {
     assert!(check_of(&w, "own-files").is_none());
 }
 
+/// Only a test that was there and lost lines says so: not a new test, one that grew, or other code.
+#[test]
+fn a_changed_test_says_so() {
+    let w = world("changed-test", false);
+    std::fs::create_dir(w.project.join("tests")).unwrap();
+    for f in ["tests/test_old.py", "tests/test_grown.py", "tests/test_gone.py", "pay.py"] {
+        commit(&w.project, f, "one\ntwo\n");
+    }
+    sh(&w.dev, &["merge", "-q", "main"]);
+    commit(&w.dev, "tests/test_old.py", "one\n2\n");
+    commit(&w.dev, "tests/test_grown.py", "one\ntwo\nthree\n");
+    commit(&w.dev, "tests/test_new.py", "a test of its own\n");
+    commit(&w.dev, "pay.py", "one\n2\n");
+    sh(&w.dev, &["rm", "-q", "tests/test_gone.py"]);
+    sh(&w.dev, &["commit", "-q", "-m", "gone"]);
+    let got = w.review.get(&w.team, "dev", false, false).unwrap();
+    let said: Vec<&str> = got["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["test_changed"] == true)
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(said, ["tests/test_old.py"], "{got}");
+}
+
 // Found by the review of the whole branch, 24 December.
 
 /// `n` calls of a git filter work, then it fails, as one whose server or disk is gone.
@@ -5415,6 +5462,19 @@ fn a_project_without_tests_merges_and_the_row_says_so() {
     let out = w.review.agent_merged("t1", "planner", "dev", &w.tip()).unwrap();
     assert_eq!(out["tests"], "No tests ran: this project has no test command");
     assert_eq!(last_row(&w)["reason"], "No tests ran: this project has no test command.");
+}
+
+#[test]
+fn a_folder_without_tests_does_not_stop_an_agents_merge() {
+    let none = || check("none", "No tests found", "");
+    let api = combine(vec![(PathBuf::from("api"), none())], &[]);
+    assert_eq!(api["text"], "No tests found in api");
+    for found in [none(), api] {
+        assert_eq!(agent::passed(&found, "main", true).unwrap(), "No tests ran: none were found");
+    }
+    let broken = combine(vec![(PathBuf::from("api"), check("none", "Couldn't run the tests", ""))], &[]);
+    let e = agent::passed(&broken, "main", true).unwrap_err().message;
+    assert_eq!(e, "Not merged: Couldn't run the tests in api.");
 }
 
 /// The agent resolves it in its own copy, where it may not run `git merge`; its lead then merges the new commit.

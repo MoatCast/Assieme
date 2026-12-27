@@ -706,6 +706,7 @@ pub(super) fn build(
     fix_pauses(team_name, &mut pane_list, &mut nodes, &mut strip);
     limit_pauses(&mut pane_list, &mut nodes, &mut strip, plan_limits, now);
     ask_first(team_name, &mut pane_list, &tips, st, now);
+    panes::mark_settling(&mut pane_list, &log_of, plan_limits);
     let (title, sub) = headline(&pane_list, &map_groups, &bud);
     let cards = objects(&tasks::board(team_name), "cards");
     name_waiting_cards(&mut pane_list, &cards);

@@ -22,7 +22,7 @@ impl Command {
 
     /// The program whose summary line is read (`uv run pytest` is pytest).
     pub fn program(&self) -> String {
-        crate::shell::core(&self.argv).first().map_or_else(String::new, |p| crate::util::base_name(p).to_string())
+        crate::shell::past_uvx(&self.argv).first().map_or_else(String::new, |p| crate::util::base_name(p).to_string())
     }
 }
 
@@ -111,12 +111,52 @@ fn parts(command: &str) -> Option<Vec<(Vec<String>, String)>> {
     Some(out.into_iter().filter(|(s, _)| !s.is_empty()).collect())
 }
 
+/// `detect::heavy_runs` of one command's words, quoted again: a commit message can name a test command.
+fn heavy(words: &[String], extra: &[String]) -> Vec<(String, bool, String)> {
+    detect::heavy_runs(&shlex::try_join(words.iter().map(String::as_str)).unwrap_or_default(), extra)
+}
+
 /// A test run: `detect::heavy_runs` says so, or a justfile's `test` or `check` recipe (`just check`).
 fn is_test(words: &[String], extra: &[String]) -> bool {
-    let core = crate::shell::core(words);
-    let just = core.first().is_some_and(|p| crate::util::base_name(p) == "just")
-        && core.get(1).is_some_and(|r| r == "test" || r == "check" || r.starts_with("test-"));
-    just || detect::heavy_runs(&words.join(" "), extra).iter().any(|r| r.0 == "test")
+    let test = |words: &[String]| heavy(words, extra).iter().any(|r| r.0 == "test");
+    let core = crate::shell::past_uvx(words);
+    detect::just_tests(core).is_some() || test(words) || test(core)
+}
+
+/// Each test run of `command`: the justfile recipe it is, if it is one, and whether it runs all the tests. A command
+/// the project lists as its own is none.
+fn tests_of(command: &str, extra: &[String]) -> Vec<(Option<String>, bool)> {
+    let one = |words: &Vec<String>| {
+        let core = crate::shell::past_uvx(words);
+        let known = heavy(words, extra);
+        let known = if known.is_empty() { heavy(core, extra) } else { known };
+        match known.first() {
+            Some((kind, full, _)) => (kind == "test").then_some((None, *full)),
+            None => detect::just_tests(core)
+                .map(|r| (Some(r.to_string()), !r.starts_with("test-") && detect::is_full(&core[2..]))),
+        }
+    };
+    crate::shell::segments(command).unwrap_or_default().iter().filter_map(one).collect()
+}
+
+/// Whether `command` runs tests, and if so whether it runs all of them. A `check` recipe beside another test says
+/// nothing of its own: the result shown may be the other's.
+pub fn tests_in(command: &str, extra: &[String]) -> Option<bool> {
+    let all = tests_of(command, extra);
+    let check = |r: &Option<String>| all.len() > 1 && r.as_deref() == Some("check");
+    (!all.is_empty()).then(|| all.iter().any(|(r, full)| *full && !check(r)))
+}
+
+/// Whether `command` runs a `check` recipe, which may run no test, or fail on a lint.
+pub fn has_check(command: &str, extra: &[String]) -> bool {
+    tests_of(command, extra).iter().any(|(r, _)| r.as_deref() == Some("check"))
+}
+
+/// Whether `output` shows a test result that agrees with how the run ended.
+pub fn shows_tests(output: &str, passed: bool) -> bool {
+    let (ok, failed) = counts("cargo", output); // every crate's result, not the last one's
+    let failed = failed > 0 || file_failed(output);
+    if passed { ok > 0 && !failed } else { failed }
 }
 
 /// The words of each test segment of `command`, without those of the programs around them.
@@ -412,6 +452,7 @@ mod tests {
         assert_eq!(t("cargo test $ARGS").command, None);
         assert_eq!(t("pytest tests/*.py").command, None);
         assert!(test_run("git status", &[]).is_none());
+        assert!(test_run("git commit -m \"Fix it; cargo test\"", &[]).is_none(), "a message is no command");
         assert_eq!(cmd("app", &["uv", "run", "pytest"]).unwrap().program(), "pytest");
         assert_eq!(cmd("app", &["npm", "test"]).unwrap().text(), "cd app && npm test");
     }
@@ -460,6 +501,10 @@ mod tests {
             assert_eq!(plain(refused), None, "{refused}");
         }
         assert!(test_run("just check", &[]).is_some(), "a justfile check recipe is a test run");
+        assert_eq!(tests_in("cd a && just check 2>&1 | tail -3", &[]), Some(true));
+        assert_eq!(tests_in("just test-one", &[]), Some(false), "one part of the tests");
+        assert_eq!(tests_in("just check", &["just check".into()]), None, "the project lists it as its own");
+        assert_eq!(tests_in("just fmt", &[]), None);
     }
 
     #[test]

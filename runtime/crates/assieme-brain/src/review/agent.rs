@@ -40,12 +40,12 @@ pub(super) fn merge_result(project: &str, base: &str, commit: &str) -> Result<St
 }
 
 /// What the result of the full tests says for the merge's row, or why it stops the merge.
-fn passed(check: &Value, base: &str, alone: bool) -> Result<String, ReviewError> {
+pub(super) fn passed(check: &Value, base: &str, alone: bool) -> Result<String, ReviewError> {
     let (text, detail) = (check["text"].as_str().unwrap_or(""), check["detail"].as_str().unwrap_or(""));
     match check["state"].as_str() {
         Some("ok") => Ok(text.into()),
         Some("none") if check["ask"] == true => Ok("No tests ran: this project has no test command".into()),
-        Some("none") if text.ends_with("No tests found") => Ok("No tests ran: none were found".into()),
+        Some("none") if text.starts_with("No tests found") => Ok("No tests ran: none were found".into()),
         _ => {
             let on = if alone { String::new() } else { format!(" (together with `{base}`)") };
             Err(ReviewError { message: format!("Not merged: {text}{on}."), detail: detail.into() })

@@ -202,6 +202,15 @@ test("brain offline shows Reconnecting", async () => {
 
 const WAITING = (role: string, team = "shop", ahead = 3) => ({ team, project: "checkout", role, branch: `assieme/${team}/${role}`, ahead });
 
+test("an agent whose stop the steward settles says stopped, not finished", async () => {
+  b.teamView.mockResolvedValue({ ...VIEW, panes: [P({ role: "builder", address: "t6", settling: true })] });
+  render(<Terminals team="shop" pollMs={1000} onReview={onReview} onSelect={onSelect} />);
+  await flush();
+  const pane = within(screen.getByTestId("pane-builder"));
+  expect(pane.getByText("stopped")).toBeTruthy();
+  expect(pane.getByText(/^Stopped \d\d:\d\d$/)).toBeTruthy();
+});
+
 test("an idle agent with commits offers Review changes; busy or asking ones don't", async () => {
   b.reviewWaiting.mockResolvedValue([WAITING("idle-one"), WAITING("planner"), WAITING("builder-1"), WAITING("elsewhere", "other")]);
   b.teamView.mockResolvedValue({ ...VIEW, panes: [...VIEW.panes, P({ role: "idle-one", address: "t6" }), P({ role: "elsewhere", address: "t7" })] });

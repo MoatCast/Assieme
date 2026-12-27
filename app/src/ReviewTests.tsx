@@ -1,35 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { reviewSetTestCommand, reviewTestCommand, type Fact, type ReviewCheck } from "./bridge";
+import { useEffect, useState } from "react";
+import { reviewSetTestCommand, reviewTestCommand } from "./bridge";
 import { Key, PLAIN_TEXT, TextAction } from "./ui";
-import { errorText, didNotFinish } from "./format";
+import { errorText } from "./format";
 
 type Suggest = { command: string; runs: number };
 
 /** What the agent is told when tests failed on its work and the newer branch together: they may pass in its own copy. */
 export const ranTogether = (branch?: string) => branch
   ? ` The tests ran on your work combined with the latest \`${branch}\`, so they may still pass in your copy: run \`git rebase ${branch}\` there first.` : "";
-
-/** The second line of the one Tests line (Paper "Evidence note: one Tests line…", 11 Dec): what Assieme ran, then the
- *  agent's last run with its step. When the two disagree, one sentence in the note colour says so. */
-export function testsSub(c: ReviewCheck, role: string, agent: Fact | undefined,
-  onStep: () => void): ReactNode {
-  const theirs = agent?.state === "passed" || agent?.state === "failed" ? agent.state : null;
-  const mine = c.state === "ok" ? "passed" : c.state === "bad" && !didNotFinish(c) ? "failed" : null;
-  if (mine && theirs && mine !== theirs) {
-    const n = mine === "failed" ? c.failed : c.passed;
-    const counts = n ? ` ${n} of ${(c.passed ?? 0) + (c.failed ?? 0)}` : "";
-    return <span className="check-sub differ">Assieme’s run {c.with && <>together with <code>{c.with}</code> </>}{mine}{counts}; <code>{role}</code>’s last run {theirs}</span>;
-  }
-  const cite = agent?.cites[0];
-  const step = cite && cite.row !== null && cite.step
-    ? <button type="button" className="check-step" onClick={onStep}>step {cite.step}</button>
-    : null;
-  const parts: ReactNode[] = [];
-  if ((mine || c.none_ran || c.unfinished) && (c.command || c.with)) parts.push(<>Assieme ran {c.command ? <code>{c.command}</code> : "the tests"}{c.with && <> together with <code>{c.with}</code></>}</>);
-  if (theirs) parts.push(<><code>{role}</code>’s last run {theirs}{mine === theirs ? " too" : ""}{step && <>, {step}</>}</>);
-  if (!parts.length) return null;
-  return <span className="check-sub">{parts.map((p, i) => <span key={i}>{i > 0 && " · "}{p}</span>)}</span>;
-}
 
 /** Asked once per team when no test command was found: the command its agents ran most today, or another. */
 export function TestQuestion({ team, onSet }: { team: string; onSet: () => void }) {
@@ -62,8 +40,8 @@ export function TestQuestion({ team, onSet }: { team: string; onSet: () => void 
         </form>
       ) : (
         <div className="test-question-row">
-          <Key size="sm" disabled={busy} onClick={() => save(suggest.command)}>Use <code>{suggest.command}</code></Key>
-          <TextAction disabled={busy} onClick={() => setTyping(true)}>Another command</TextAction>
+          <Key kind="primary" size="sm" disabled={busy} onClick={() => save(suggest.command)}>Use <code>{suggest.command}</code></Key>
+          <TextAction size="sm" align="start" disabled={busy} onClick={() => setTyping(true)}>Another command</TextAction>
         </div>
       )}
       {!field && <p className="test-question-runs">The agents ran it {suggest.runs === 1 ? "once" : `${suggest.runs} times`} today.</p>}

@@ -191,8 +191,8 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
     const reply = p.fix && !fixing && p.fix.buttons.some((b) => b.kind === "reply");
     const done = answeredFix(p);
     const line = notes[p.role] || (p.fix ? p.fix.failed ?? "" : p.state === "working" ? "" : p.detail); // a working one has it in its header
-    const words = w && !pr ? `${changes(w.ahead)} to review` : p.state === "working" ? p.detail || "Working" : STATE[p.state];
-    const time = p.state === "exited" ? "" : p.state === "idle" && p.since_s !== null ? `Finished ${clock(p.since_s)}` : since(p.since_s);
+    const words = w && !pr ? `${changes(w.ahead)} to review` : p.state === "working" ? p.detail || "Working" : p.settling ? "stopped" : STATE[p.state];
+    const time = p.state === "exited" ? "" : p.state === "idle" && p.since_s !== null ? `${p.settling ? "Stopped" : "Finished"} ${clock(p.since_s)}` : since(p.since_s);
     return (
       <div key={p.role} data-testid={`pane-${p.role}`}
         className={`pane state-${p.state}${needs ? " needs" : ""}${fixing ? " assieme" : ""}`}>

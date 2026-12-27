@@ -368,6 +368,16 @@ pub(crate) fn and_chain(command: &str) -> bool {
 
 /// Drop what only starts the real program: variables, `uv run`, `npx`, `python -m`, `timeout 60`.
 pub(crate) fn core(words: &[String]) -> &[String] {
+    past(words, false)
+}
+
+/// `core`, also past `uvx`, for Review alone: `core` feeds the stuck-agent reader, trained without it, and the rules on
+/// what an agent may run, where `uvx` itself can be the refused program.
+pub(crate) fn past_uvx(words: &[String]) -> &[String] {
+    past(words, true)
+}
+
+fn past(words: &[String], uvx: bool) -> &[String] {
     static DURATION: LazyLock<Regex> = LazyLock::new(|| re(r"^[\d.]+[smhd]?$"));
     static PYTHON: LazyLock<Regex> = LazyLock::new(|| re(r"^python[\d.]*$"));
     let mut w = words;
@@ -382,6 +392,7 @@ pub(crate) fn core(words: &[String]) -> &[String] {
                 w = &w[1..];
             }
         } else if one_of(WRAPPERS, base)
+            || (uvx && base == "uvx")
             || (one_of(RUNNERS, base) && second == Some("run"))
             || (base == "pnpm" && second == Some("exec"))
         {

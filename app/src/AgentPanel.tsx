@@ -352,7 +352,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     const n = review?.ahead ?? 0;
     const at = work?.finished_at ?? (pane.since_s != null ? clock(new Date(Date.now() - pane.since_s * 1000)) : null);
     return (
-      <FinishedCard team={team} role={role} at={at} ahead={n} tip={review?.tip} tested={review?.tests ? JSON.stringify(review.tests) : undefined} summary={work?.summary ?? null}
+      <FinishedCard team={team} role={role} at={at} stopped={pane.settling} ahead={n} tip={review?.tip} tested={review?.tests ? JSON.stringify(review.tests) : undefined} summary={work?.summary ?? null}
         preview={p?.state === "running" ? `Preview running at ${host(p)}` : p?.state === "failed" ? "The preview didn’t start" : ""}
         tone={p?.state === "failed" ? "note" : "neutral"} onReview={() => onReview(team, role)} onMerged={onMerged} queue={queue} onFindings={onFindings}
         keys={<>
@@ -491,6 +491,13 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
         )}
         {beside && history && (
           <div className="panel-side">
+            {pane.subagents && (
+              <section data-testid="subagents">
+                <h3>Subagents <code>{role}</code> started</h3>
+                {pane.subagents.map((s, i) => <CheckRow key={i} state={s.state === "silent" ? "note" : s.state}
+                  detail={`${s.state === "silent" ? "No output, " : ""}${s.seconds < 60 ? "under 1 min" : `${Math.round(s.seconds / 60)} min`}`}>{s.task}</CheckRow>)}
+              </section>
+            )}
             <section data-testid="agent-did">
               <h3>What <code>{role}</code> did</h3>
               {(d?.recent ?? []).map((r, i) => <div className="did-row" key={i}><span className="did-at">{r.at}</span><span><Recent text={r.text} /></span></div>)}

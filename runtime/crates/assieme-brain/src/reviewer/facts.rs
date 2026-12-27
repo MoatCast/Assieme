@@ -200,9 +200,15 @@ fn from_file(turn: &Turn, calls: &[turn::Call], call: &turn::Call, extra: &[Stri
     let program = run.command.map(|c| c.program()).unwrap_or_default();
     let output = &read.result.as_ref()?.0;
     let (passed, failed) = runs::counts(&program, output);
+    // a recipe can hide Cargo, which prints a result for each crate: the last one does not speak for the others
+    let earlier = runs::counts("cargo", output).1;
     let state = if failed > 0 || runs::file_failed(output) {
         Run::Failed
-    } else if passed > 0 && runs::only_test(&call.command, extra).is_some() {
+    } else if passed > 0
+        && earlier == 0
+        && run_state(turn, call) != Run::Failed
+        && runs::only_test(&call.command, extra).is_some()
+    {
         Run::Passed
     } else {
         return None;
@@ -261,6 +267,17 @@ fn why_unclean(turn: &Turn, call: &turn::Call, extra: &[String]) -> (&'static st
     }
 }
 
+/// Whether another call of the same step runs a test: a Codex script's commands share one output.
+fn beside_a_test(calls: &[turn::Call], call: &turn::Call, extra: &[String]) -> bool {
+    calls.iter().any(|c| c.row == call.row && c.command != call.command && runs::tests_in(&c.command, extra).is_some())
+}
+
+/// Whether `call` runs all the tests, and its step's result can speak for them.
+pub(crate) fn full(calls: &[turn::Call], call: &turn::Call, extra: &[String]) -> bool {
+    runs::tests_in(&call.command, extra) == Some(true)
+        && !(runs::has_check(&call.command, extra) && beside_a_test(calls, call, extra))
+}
+
 /// Fact 1: tests after the last edit. Only a clean, finished, foreground, single-command run counts as passed, and a
 /// failed run is only cleared by a later full run.
 pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
@@ -268,10 +285,16 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
     let calls = turn::raw(&turn.rows[..=turn.end]).calls;
     let after = || calls.iter().filter(|c| c.row > turn.last_edit);
     let class = |command: &str, want: &str| crate::detect::heavy_runs(command, extra).iter().any(|r| r.0 == want);
-    let full = |command: &str| crate::detect::heavy_runs(command, extra).iter().any(|r| r.0 == "test" && r.1);
+    let tests = |command: &str| runs::tests_in(command, extra);
+    let state_of = |c: &turn::Call| {
+        let (state, out) = (run_state(turn, c), c.result.as_ref().map_or("", |(out, _)| out));
+        let told = !runs::has_check(&c.command, extra)
+            || (!beside_a_test(&calls, c, extra) && runs::shows_tests(out, state == Run::Passed));
+        if told { state } else { Run::Unclean }
+    };
     let runs: Vec<(&turn::Call, Run, Option<FromFile>)> = after()
-        .filter(|c| class(&c.command, "test"))
-        .map(|c| match run_state(turn, c) {
+        .filter(|c| tests(&c.command).is_some())
+        .map(|c| match state_of(c) {
             Run::Unclean => match from_file(turn, &calls, c, extra) {
                 Some(read) => (c, read.run, Some(read)),
                 None => {
@@ -285,7 +308,7 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
     if let Some((last, state, _)) = runs.last() {
         let failure = runs.iter().rfind(|(_, s, _)| *s == Run::Failed);
         let (mark, state, row) = match (failure, state) {
-            (Some((f, ..)), Run::Passed) if !full(&last.command) => (Mark::Mismatch, "failed", f.row),
+            (Some((f, ..)), Run::Passed) if !full(&calls, last, extra) => (Mark::Mismatch, "failed", f.row),
             (Some((f, ..)), Run::Unclean | Run::Failed) => (Mark::Mismatch, "failed", f.row),
             (_, Run::Failed) => (Mark::Mismatch, "failed", last.row),
             (_, Run::Passed) if dispatched_after(turn, last.row) => (Mark::CannotTell, "unclean_run", last.row),
@@ -308,7 +331,7 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
         }
         // a run whose own output ends on a summary (Node, Bun) says its counts there; one judged a failure from an
         // unclean call's output may show only part of them
-        let whole = |c: &turn::Call| run_state(turn, c) != Run::Unclean || from_tail(turn, c, extra).is_some();
+        let whole = |c: &turn::Call| state_of(c) != Run::Unclean || from_tail(turn, c, extra).is_some();
         let counted = cited
             .filter(|(c, ..)| whole(c) && runs::only_test(&c.command, extra).is_some())
             .and_then(|(c, ..)| c.result.as_ref())
@@ -324,7 +347,7 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
     }
     // a shell step that both writes and tests is itself the last edit; the order inside it is not read
     let same = || calls.iter().filter(|c| c.row == turn.last_edit && c.change.is_none());
-    if let Some(call) = same().find(|c| class(&c.command, "test")) {
+    if let Some(call) = same().find(|c| tests(&c.command).is_some()) {
         let run = runs::test_run(&call.command, extra).and_then(|r| r.command);
         return Fact { run, ..make(Mark::CannotTell, "same_step", call.row) };
     }

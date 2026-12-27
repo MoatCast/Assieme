@@ -420,6 +420,8 @@ type Heavy = "test" | "build" | "job";
 export type Queued = { what: Heavy; label: string; at: string;
   /** What runs now: `role` is null for an agent of another team, and `review` is Assieme's own test run. */
   behind: { role: string | null; what: Heavy; review: boolean } | null };
+/** `silent`: it runs, with no output for long. `seconds`: how long it has run, or ran. */
+export type Subagent = { task: string; state: "running" | "silent" | "done"; seconds: number };
 export type Pane = {
   role: string;
   agent: AgentKind;
@@ -438,6 +440,10 @@ export type Pane = {
   holds?: string;
   /** A reviewer: the agent whose changes it is reading. */
   reading?: string;
+  /** The subagents it started, while any of them runs; absent when none does. */
+  subagents?: Subagent[];
+  /** It stopped and told the steward, which works on it or asks the person about it. */
+  settling?: boolean;
   /** It waits for its turn to run the full tests or a build; `at` is when it starts at the latest. */
   queued?: Queued;
   /** Stopped, and its conversation can be picked up again. */
@@ -758,6 +764,8 @@ export const budgetWarnAt = (team: string, percent: number | null) => call<TeamM
 /** A tests check may carry the command Assieme ran ("just check"), its counts, and `ask` when no command was found. */
 export type ReviewCheck = { id: string; state: "ok" | "bad" | "warn" | "running" | "none"; text: string; detail: string;
   command?: string; passed?: number; failed?: number; ask?: boolean;
+  /** Missing when the test program printed no count. */
+  skipped?: number;
   /** The run ended well, but no test passed or failed in it: its state stays "ok", so it can merge, and it is no pass. */
   none_ran?: boolean;
   /** A run was stopped, or one failed and others did not run: "bad". */
@@ -777,7 +785,8 @@ export type ReviewData = {
   branch: string;
   tip: string;
   ahead: number;
-  files: { path: string; add: number; del: number; binary: boolean; missing: boolean }[];
+  /** `test_changed`: a test that was there lost lines. */
+  files: { path: string; add: number; del: number; binary: boolean; missing: boolean; test_changed?: boolean }[];
   diff: string;
   too_big: boolean;
   /** Git could not make the diff, so `diff` is empty and `files` may be: not a branch without changes. */

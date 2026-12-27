@@ -4,7 +4,7 @@
 //! matched by worktree folder, the same suggestions as the command-line live view (`live::suggest`), the menu on the
 //! agent's screen, and suggested answers to a plain-word question (`Answers`).
 use crate::prelude::*;
-use crate::util::lock;
+use crate::util::{lock, text};
 use crate::{adapters, brief, budget, fixes, launch, live, prompts, reports, settings, status, team};
 use serde_json::json;
 use sha1::{Digest, Sha1};
@@ -114,6 +114,78 @@ fn state_of(r: &Value, a: Option<&Agent>, waiting: &BTreeSet<String>, now: Times
         WORKING
     } else {
         IDLE
+    }
+}
+
+/// The subagents it started while any still runs: those, the longest first, then the ones that ended beside them.
+/// `state` is "running", "silent" (no output for long) or "done"; `seconds` is how long it has run, or ran.
+fn subagents(a: &Agent, run_ms: i64, now: Timestamp) -> Vec<Value> {
+    let start = |c: &Agent| {
+        // a long log's last turn began above the part of it that is read
+        let first = || status::parse_ts(&status::first_row(&c.path).ok()?["timestamp"]);
+        c.turn_start.or_else(first).or(c.last)
+    };
+    let ended = |c: &Agent| if c.state == status::IDLE { c.ended.or(c.last) } else { None };
+    let mut all: Vec<_> = a.children.iter().filter_map(|c| Some((start(c)?, ended(c), c))).collect();
+    all.retain(|(start, _, _)| start.as_millisecond() >= run_ms);
+    let Some(first) = all.iter().filter(|(_, end, _)| end.is_none()).map(|(start, _, _)| *start).min() else {
+        return vec![];
+    };
+    all.retain(|(_, end, _)| end.is_none_or(|e| e > first));
+    all.sort_by_key(|(start, end, _)| (end.is_some(), *start));
+    let row = |(start, end, c): (Timestamp, Option<Timestamp>, &Agent)| {
+        let state = if end.is_some() {
+            "done"
+        } else if c.state == status::STUCK {
+            "silent"
+        } else {
+            "running"
+        };
+        json!({"task": status::subagent_task(c), "state": state, "seconds": (end.unwrap_or(now) - start).as_secs().max(0)})
+    };
+    all.into_iter().map(row).collect()
+}
+
+/// The team's steward, when it can act: it runs, and neither a pause nor its plan's limit holds it.
+pub(crate) fn steward<'a, 'b>(
+    mut panes: impl Iterator<Item = &'a Value>,
+    matched: &'b BTreeMap<String, Agent>,
+    limits: &Value,
+) -> Option<&'b Agent> {
+    let can = panes.find(|p| {
+        p["role"] == crate::preset::STEWARD
+            && [IDLE, WORKING, ASKING].iter().any(|s| p["state"] == *s)
+            && p["paused_by_fix"] != true
+            && p["fix"]["budget"].is_null()
+            && limits[text(p, "agent")]["reached"] != true
+    });
+    can.and_then(|p| matched.get(text(p, "address")))
+}
+
+/// The steward got a message of this agent's last turn, and was not done with it before the agent stopped: it settles
+/// the stop, or calls report itself.
+pub(crate) fn told(steward: &Agent, role: &str, a: &Agent) -> bool {
+    let mut got = steward.wakes.iter().chain(&steward.heard);
+    let told = got.any(|(at, by)| by == role && a.turn_start.is_some_and(|t| *at >= t));
+    told && steward.ended.zip(a.ended).is_none_or(|(s, a)| s >= a)
+}
+
+/// `settling` on each agent that stopped while the steward works on it, or waits for the person about it.
+pub(crate) fn mark_settling(panes: &mut [Value], matched: &BTreeMap<String, Agent>, limits: &Value) {
+    let busy = panes.iter().filter(|p| p["state"] != IDLE);
+    let Some(steward) = steward(busy, matched, limits) else { return };
+    // what it works on now: this turn's messages, or the last one while it goes on after the person's answer
+    let last = steward.wakes.iter().rev().find(|(_, by)| by != "subagent");
+    let on = |role: &str| {
+        let mut got = steward.wakes.iter().chain(&steward.heard);
+        last.is_some_and(|(_, by)| by == role)
+            || got.any(|(at, by)| by == role && steward.turn_start.is_none_or(|t| *at >= t))
+    };
+    for p in panes.iter_mut().filter(|p| p["state"] == IDLE && p["paused_by_fix"] != true) {
+        let agent = matched.get(text(p, "address"));
+        if agent.is_some_and(|a| a.said_stop && on(text(p, "role")) && told(steward, text(p, "role"), a)) {
+            p["settling"] = json!(true);
+        }
     }
 }
 
@@ -593,6 +665,10 @@ pub fn view(
             "pending_call": a.is_some_and(|a| !a.pending.is_empty()), // brain-only: a pause waits for the tool boundary
             "busy": r["status"]["state"] == "working", // mid-turn by its own hook, whatever the logs suggest
         });
+        let started = a.filter(|_| state != EXITED).map_or(vec![], |a| subagents(a, ms(r), now));
+        if !started.is_empty() {
+            p["subagents"] = json!(started);
+        }
         let grok = format!("{}={}", launch::GROK_ALONE.0, launch::GROK_ALONE.1);
         if kind == "cursor" && !r["argv"].as_array().is_some_and(|a| a.contains(&json!(grok))) {
             p["uncounted"] = json!(true); // the Cursor CLI stores no token counts
@@ -1872,6 +1948,73 @@ mod trust_tests {
         };
         assert_eq!(state(589), "idle");
         assert_eq!(state(400), "asking");
+    }
+
+    #[test]
+    fn the_subagents_show_while_one_runs() {
+        let now = status::now_utc();
+        let sub = |state: &str, start: i64, last: i64| Agent {
+            state: state.into(),
+            turn_start: Some(ago(now, start)),
+            last: Some(ago(now, last)),
+            ended: (state == status::IDLE).then(|| ago(now, last)),
+            ..Agent::default()
+        };
+        let of = |children: Vec<Agent>| {
+            let a = Agent { children, ..Agent::default() };
+            let rows = subagents(&a, ago(now, 3000).as_millisecond(), now);
+            rows.iter().map(|r| format!("{} {}", text(r, "state"), r["seconds"])).collect::<Vec<_>>()
+        };
+        let (long, short) = (sub(status::WORKING, 240, 5), sub(status::WAITING_ON_YOU, 120, 5));
+        let (beside, before) = (sub(status::IDLE, 240, 180), sub(status::IDLE, 900, 600));
+        let left = sub(status::WORKING, 3400, 3300);
+        let all = vec![beside.clone(), short, before.clone(), left, long];
+        assert_eq!(of(all), ["running 240", "running 120", "done 60"], "not the earlier ones, nor another run's");
+        assert_eq!(of(vec![beside, before]), Vec::<String>::new(), "none runs");
+        assert_eq!(of(vec![sub(status::STUCK, 900, 700)]), ["silent 900"]);
+    }
+
+    #[test]
+    fn a_stopped_agent_is_with_the_steward_while_it_works_on_it() {
+        let now = status::now_utc();
+        let at = |s: i64| Some(ago(now, s));
+        let dev = Agent { said_stop: true, turn_start: at(60), ended: at(30), ..Default::default() };
+        let settling = |dev: &Agent, dev_state: &str, state: &str, ended: Option<Timestamp>, by: &str| {
+            let steward = Agent { wakes: vec![(ago(now, 40), by.into())], ended, ..Default::default() };
+            let matched = BTreeMap::from([("w1".to_string(), dev.clone()), ("w2".to_string(), steward)]);
+            let mut panes = [
+                json!({"role": "dev", "agent": "claude", "state": dev_state, "address": "w1"}),
+                json!({"role": "steward", "agent": "codex", "state": state, "address": "w2"}),
+            ];
+            mark_settling(&mut panes, &matched, &Value::Null);
+            assert!(panes[1].get("settling").is_none());
+            panes[0]["settling"] == true
+        };
+        assert!(settling(&dev, IDLE, WORKING, None, "dev"));
+        assert!(settling(&dev, IDLE, ASKING, at(10), "dev"), "it waits for the person about it");
+        assert!(!settling(&dev, IDLE, IDLE, at(10), "dev"), "it is done with it");
+        assert!(!settling(&dev, IDLE, WORKING, None, "qa"), "it works on another agent's message");
+        assert!(!settling(&dev, WORKING, WORKING, None, "dev"), "the agent goes on");
+        assert!(!settling(&Agent { said_stop: false, ..dev.clone() }, IDLE, WORKING, None, "dev"), "it finished");
+
+        let works_on = |steward: Agent| {
+            let matched = BTreeMap::from([("w1".to_string(), dev.clone()), ("w2".to_string(), steward)]);
+            let mut panes = [
+                json!({"role": "dev", "agent": "claude", "state": IDLE, "address": "w1"}),
+                json!({"role": "steward", "agent": "claude", "state": WORKING, "address": "w2"}),
+            ];
+            mark_settling(&mut panes, &matched, &Value::Null);
+            panes[0]["settling"] == true
+        };
+        let msg = |s: i64, by: &str| (ago(now, s), by.to_string());
+        let later = Agent { turn_start: at(5), wakes: vec![msg(40, "dev"), msg(5, "qa")], ..Default::default() };
+        assert!(!works_on(later), "it settled this one before, and works on qa's message now");
+        let answered =
+            Agent { turn_start: at(5), wakes: vec![msg(40, "dev"), msg(20, "subagent")], ..Default::default() };
+        assert!(works_on(answered), "it goes on after the person's answer");
+        let busy =
+            Agent { turn_start: at(90), wakes: vec![msg(90, "qa")], heard: vec![msg(40, "dev")], ..Default::default() };
+        assert!(works_on(busy), "the message reached it in the middle of a turn");
     }
 
     #[test]

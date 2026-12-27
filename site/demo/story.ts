@@ -270,7 +270,7 @@ const ANSWERS: Record<string, (p: any) => unknown> = {
   "review.folder_edits": () => ({ files: [], ignored: [], clashes: [] }),
   "reviewer.wrong": () => ({}),
   "review.undo": () => { mergedAt = null; return { role: "builder-2", base: "main" }; },
-  "reviewer.headline": () => ({ tip: TIP, committed: at((answeredAt ?? 0) + DONE_AFTER), uncommitted: false, lint: false, tests: { by: "assieme", state: "passed", passed: 42, total: 42 } }),
+  "reviewer.headline": () => ({ tip: TIP, committed: at((answeredAt ?? 0) + DONE_AFTER), uncommitted: false, lint: false, base: "main", unchecked: [], tests: { by: "assieme", state: "passed", passed: 42, total: 42, skipped: 0, tested: "together" } }),
   "reviewer.note": () => ({ state: "ready", session: { started: at((day0 - t0) / 1000 / SPEED) }, facts: [{ kind: "tests", mark: "matches", state: "passed", more: 0, text: { files: [] }, cites: [testCall()], passed: 42, total: 42 }],
     claims: [{ claim: { kind: "tests_pass", sentence: 1 }, mark: "matches", row: 9, step: 14, at: testCall().at, sentence_text: SAID[1] }],
     claims_state: "ready", reason: null, source: "your Claude plan", cap: 20 }),
