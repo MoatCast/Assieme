@@ -55,13 +55,13 @@ const SAID: Record<Check, string> = { done: "Done", failed: "Failed", warn: "Nee
 
 /** One line of a checklist (Ready check, connecting a machine, installing). `detail` is quieter text after it; with
  *  `twoLine` the label is a 600 title and the detail its own line under it. */
-export function CheckRow({ state, children, detail, twoLine }: {
-  state: Check; children: ReactNode; detail?: ReactNode; twoLine?: boolean;
+export function CheckRow({ state, children, detail, twoLine, said = SAID[state] }: {
+  state: Check; children: ReactNode; detail?: ReactNode; twoLine?: boolean; said?: string;
 }) {
   return (
     <div className={`ui-check ${state}${twoLine ? " two-line" : ""}`}>
       <span className="mark"><StatusMark state={MARK[state]} /></span>
-      <span className="sr-only">{SAID[state]}: </span>
+      <span className="sr-only">{said}: </span>
       {twoLine
         ? <span className="text"><span className="title">{coded(children)}</span>{detail && <span className="detail">{coded(detail)}</span>}</span>
         : <span className="text">{coded(children)}{detail && <> <span className="detail">{coded(detail)}</span></>}</span>}

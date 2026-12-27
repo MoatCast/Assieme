@@ -183,7 +183,8 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
     {short !== words && <> <TextAction className="finished-more" onClick={() => setMore(!more)}>{more ? "Less" : "More"}</TextAction></>}
   </>;
   const question = ahead ? `${plural(ahead, "change")} to review${headline?.uncommitted ? " · uncommitted edits" : ""}` : words && said;
-  const fact = ahead > 0 && headline ? proof(headline, role) : null;
+  const stale = !!tip && !!headline && headline.tip !== tip; // read for another commit: its line says nothing about this one
+  const fact = ahead > 0 && headline && !stale ? proof(headline, role) : null;
   const all = queue ? queued(queue) : [];
   return (
     <>
@@ -203,10 +204,10 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
               && <Key disabled={asking || askedTip === headline.tip} onClick={() => void askToFix(headline)}>Ask {role} to fix {others > 1 ? "them" : "it"}</Key>}
             {keys}
           </>}>
-          {ahead > 0 && headline === undefined && <CheckRow state="running">Reading <code>{role}</code>’s message…</CheckRow>}
+          {ahead > 0 && (headline === undefined || stale) && <CheckRow state="running">Reading <code>{role}</code>’s message…</CheckRow>}
           {fact && (
             <button type="button" className="finished-proof" onClick={onReview}>
-              <CheckRow state={fact.state} detail={fact.detail}>{fact.text}</CheckRow>
+              <CheckRow state={fact.state} detail={fact.detail} said={fact.state === "pending" ? "Not checked" : undefined}>{fact.text}</CheckRow>
               <span aria-hidden="true">›</span>
             </button>
           )}

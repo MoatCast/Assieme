@@ -209,6 +209,33 @@ test("a conflict or a changed main makes it a note card", async () => {
   }
 });
 
+test("an old line does not stand for a new commit: the reading row is there until the new read answers", async () => {
+  const passed = (tip: string, tested: "together" | "earlier") => ({ tip, committed: tip.slice(0, 8), uncommitted: false, lint: true, base: "main", unchecked: [],
+    tests: { by: "assieme" as const, state: "passed" as const, passed: 5, total: 5, skipped: 0, tested } });
+  b.reviewerHeadline.mockResolvedValue(passed("aaa", "earlier"));
+  const props = { team: "shop", role: "builder-2", at: "14:05", ahead: 2, summary: WORDS, preview: "", keys: null, onReview };
+  const { rerender } = render(<FinishedCard {...props} tip="aaa" />);
+  await flush();
+  expect(line()).toBe("main changed after the tests ran");
+  let answer!: (h: Headline) => void;
+  b.reviewerHeadline.mockReturnValue(new Promise<Headline>((r) => { answer = r; }));
+  rerender(<FinishedCard {...props} tip="bbb" />);
+  await flush();
+  expect(document.querySelector(".finished-proof")).toBeNull();
+  expect(document.querySelector(".ui-card .ui-check.running .text")!.textContent).toBe("Reading builder-2’s message…");
+  expect(screen.getByTestId("card")).toHaveClass("neutral");
+  await act(async () => answer(passed("bbb", "together")));
+  expect(line()).toBe("5 tests pass together with main");
+  expect(document.querySelector(".ui-check.running")).toBeNull();
+});
+
+test("a pending line is said as not checked, not as not started", async () => {
+  b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, base: "main", unchecked: ["combined"],
+    tests: { by: "assieme", state: "passed", passed: 5, total: 5, skipped: 0 } });
+  await show();
+  expect(screen.getByRole("button", { name: /^Not checked: ?Tested on its own branch only/ })).toBeInTheDocument();
+});
+
 test("the facts are read again when a test run ends", async () => {
   const props = { team: "shop", role: "builder-2", at: "14:05", ahead: 2, tip: "7a43a7a9ff", summary: WORDS, preview: "", keys: null, onReview };
   const { rerender } = render(<FinishedCard {...props} />);
