@@ -95,7 +95,7 @@ function pane(role: string, agent: string) {
 function activity() {
   const rows: any[] = [], s = t();
   rows.unshift({ id: "f2", at: at(HELD), day: day(), title: "Held planner's routine notes until reviewer was free", reason: "9% of today's tokens went on these wake-ups.", by: "auto", ok: true,
-    action: "quiet", undo: null, agent: "planner to reviewer", from: "planner", held_for: "reviewer", held_until: finished() ? at(answeredAt! + DONE_AFTER) : null, outcome: "fixed", outcome_at: at(HELD), check_until: null,
+    action: "quiet", undo: null, agent: "planner to reviewer", from: "planner", held_for: "reviewer", held_until: finished() ? at(answeredAt! + DONE_AFTER) : null, waiting: !finished(), outcome: "fixed", outcome_at: at(HELD), check_until: null,
     measured: { what: "Repeated wake-ups with no work", minutes: null, tokens: null }, problem: null, team: TEAM, kind: "fix" });
   if (answeredAt !== null) rows.unshift({ id: "a1", at: at(answeredAt), day: day(), title: `Answered builder-2: ${answer}`, reason: QUESTION.text, by: "you", ok: true, action: "answer", undo: null,
     agent: "builder-2", outcome: null, outcome_at: null, check_until: null, measured: null, problem: null, team: TEAM, kind: "answer",

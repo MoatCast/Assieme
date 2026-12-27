@@ -49,7 +49,7 @@ test("a held pair reads as one sentence", () => {
 
 test("Send now says what keeps the messages, and can be tried again", async () => {
   b.heldSendNow.mockResolvedValue({ sent: 0, at: "14:32", text: null, detail: "Answer `builder-1`'s question first." });
-  const row = fixRow("reviewer", "fixed", "13:41", { action: "quiet", title: "Held reviewer's routine notes for builder-1", reason: "reviewer -> builder-1" });
+  const row = fixRow("reviewer", "fixed", "13:41", { action: "quiet", title: "Held reviewer's routine notes for builder-1", reason: "reviewer -> builder-1", waiting: true });
   render(<FixRow row={row} team="shop" />);
   fireEvent.click(screen.getByRole("button", { name: "Send now" }));
   await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Answer builder-1's question first."));
@@ -58,10 +58,22 @@ test("Send now says what keeps the messages, and can be tried again", async () =
 
 test("Send now on a held-message row sends the held messages and says how many", async () => {
   b.heldSendNow.mockResolvedValue({ sent: 2 });
-  const row = fixRow("reviewer", "fixed", "13:41", { action: "quiet", title: "Held reviewer's routine notes for builder-1", reason: "reviewer -> builder-1" });
+  const row = fixRow("reviewer", "fixed", "13:41", { action: "quiet", title: "Held reviewer's routine notes for builder-1", reason: "reviewer -> builder-1", waiting: true });
   render(<FixRow row={row} team="shop" />);
   fireEvent.click(screen.getByRole("button", { name: "Send now" }));
   await waitFor(() => expect(screen.getByText("2 messages sent")).toBeTruthy());
   expect(b.heldSendNow).toHaveBeenCalledWith("shop", "builder-1");
   expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
+});
+
+test("Send now shows only while a message waits, and what it sent stays readable after", async () => {
+  b.heldSendNow.mockResolvedValue({ sent: 1 });
+  const row = (waiting: boolean) => fixRow("reviewer", "fixed", "13:41", { action: "quiet", title: "Held reviewer's routine notes for builder-1", reason: "reviewer -> builder-1", waiting });
+  const { rerender } = render(<FixRow row={row(false)} team="shop" />);
+  expect(screen.queryByRole("button", { name: "Send now" })).toBeNull();
+  rerender(<FixRow row={row(true)} team="shop" />);
+  fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+  await waitFor(() => expect(screen.getByText("1 message sent")).toBeTruthy());
+  rerender(<FixRow row={row(false)} team="shop" />);
+  expect(screen.getByText("1 message sent")).toBeTruthy();
 });

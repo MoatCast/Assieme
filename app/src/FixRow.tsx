@@ -42,8 +42,8 @@ export function OutcomeTag({ row }: { row: ActivityRow }) {
   return <span className="outcome-tag still_stuck"><StatusMark state="failed" />Still stuck</span>;
 }
 
-/** Send now: the messages held for a busy agent go to it at once. */
-function SendNow({ team, role, onChanged }: { team: string; role: string; onChanged?: () => void }) {
+/** Send now: the messages held for a busy agent go to it at once. Its note stays once none wait. */
+function SendNow({ team, role, waiting, onChanged }: { team: string; role: string; waiting: boolean; onChanged?: () => void }) {
   const [state, setState] = useState<"idle" | "busy" | "sent">("idle");
   const [note, setNote] = useState("");
   const send = async () => {
@@ -61,7 +61,7 @@ function SendNow({ team, role, onChanged }: { team: string; role: string; onChan
   };
   return (
     <>
-      {state !== "sent" && <Key size="sm" disabled={state === "busy"} onClick={() => void send()}>Send now</Key>}
+      {waiting && state !== "sent" && <Key size="sm" disabled={state === "busy"} onClick={() => void send()}>Send now</Key>}
       {note && <span className="fix-note" role="status">{withCode(note)}</span>}
     </>
   );
@@ -95,7 +95,7 @@ export default function FixRow({ row, compact = false, team, panel, onChanged }:
         {(row.outcome || held || row.undo) && (
           <span className="fix-after">
             <OutcomeTag row={row} />
-            {held && team && <SendNow team={team} role={held} onChanged={onChanged} />}
+            {held && team && <SendNow team={team} role={held} waiting={!!row.waiting} onChanged={onChanged} />}
             {row.undo && onChanged && <UndoButton row={row} onDone={onChanged} onNote={setNote} />}
           </span>
         )}
