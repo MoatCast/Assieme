@@ -127,6 +127,18 @@ struct State {
     codex_folders: BTreeMap<PathBuf, String>,
     /// team -> (its refs as git lists them, its `waiting` rows): reused while no ref moves.
     waiting: BTreeMap<String, (String, Vec<Value>)>,
+    /// (project, branch) -> what its result was of, for `waiting`.
+    tested: BTreeMap<(String, String), Tested>,
+}
+
+/// An answer of `Review::tested_state`, which holds while no ref moved, the result ran on `on` and, for a team that
+/// started from saved edits, a merge into the branch `saved.0` still goes on top of `saved.1`.
+#[derive(Clone)]
+struct Tested {
+    refs: String,
+    on: Value,
+    saved: Option<(String, String)>,
+    answer: &'static str,
 }
 
 /// Tells the preview of (team, role) to stop; what it answers says whether one was running.
@@ -402,30 +414,28 @@ impl Review {
         if r.ok() { r.out.trim().parse().unwrap_or(0) } else { 0 }
     }
 
+    /// What the answers of `waiting` and `tested_again` rest on: the project's refs (branches, origin's HEAD, the
+    /// current branch) and the team's kept worktrees. None when git can't tell.
+    fn refs(&self, project: &str, team: &str) -> Option<String> {
+        let format = "--format=%(HEAD)%(refname) %(objectname) %(symref)";
+        let refs = git(project, &["for-each-ref", format, "refs/heads", "refs/remotes/origin/HEAD"]);
+        refs.ok().then(|| format!("{project}\n{:?}\n{}", self.kept(team), refs.out))
+    }
+
     /// Every agent's branch with commits its base doesn't have, including those of stopped teams.
     pub fn waiting(&self) -> Vec<Value> {
         let (mut out, teams) = (vec![], self.known_teams());
         for (name, project) in &teams {
             let name = name.as_str();
             self.sync(name);
-            // every input below is a ref (branches, origin's HEAD, the current branch) or the kept worktrees: one
-            // git call tells whether any moved since the last answer
-            let refs = git(
-                project,
-                &[
-                    "for-each-ref",
-                    "--format=%(HEAD)%(refname) %(objectname) %(symref)",
-                    "refs/heads",
-                    "refs/remotes/origin/HEAD",
-                ],
-            );
-            let key = refs.ok().then(|| format!("{project}\n{:?}\n{}", self.kept(name), refs.out));
+            // every input below is in it: one git call tells whether any moved since the last answer
+            let key = self.refs(project, name);
             // cloned out: `with_tests` takes the same lock
             let cached = key.as_ref().and_then(|key| {
                 lock(&self.state).waiting.get(name).filter(|(seen, _)| seen == key).map(|(_, rows)| rows.clone())
             });
             if let Some(rows) = cached {
-                out.extend(rows.iter().map(|r| self.with_tests(project, r)));
+                out.extend(rows.iter().map(|r| self.with_tests(project, key.as_deref(), r)));
                 continue;
             }
             let mut mine = vec![];
@@ -444,10 +454,10 @@ impl Review {
                                     "files": files}));
                 }
             }
-            if let Some(key) = key {
-                lock(&self.state).waiting.insert(name.to_string(), (key, mine.clone()));
+            if let Some(key) = &key {
+                lock(&self.state).waiting.insert(name.to_string(), (key.clone(), mine.clone()));
             }
-            out.extend(mine.iter().map(|r| self.with_tests(project, r)));
+            out.extend(mine.iter().map(|r| self.with_tests(project, key.as_deref(), r)));
         }
         lock(&self.state).waiting.retain(|name, _| teams.contains_key(name));
         out.sort_by_key(|w| (w["team"].to_string(), w["role"].to_string()));
@@ -455,13 +465,44 @@ impl Review {
     }
 
     /// A waiting row with Assieme's stored run of its tip, for the Done list; a run is never started here.
-    fn with_tests(&self, project: &str, row: &Value) -> Value {
+    fn with_tests(&self, project: &str, refs: Option<&str>, row: &Value) -> Value {
         let mut row = row.clone();
-        let stored = self.stored_tests(project, row["tip"].as_str().unwrap_or(""));
-        row["tests"] = stored
-            .filter(|t| t["state"] == "ok" || t["state"] == "bad")
-            .map_or(Value::Null, |t| json!({"state": t["state"], "passed": t["passed"], "failed": t["failed"]}));
+        let (branch, tip) = (text_of(&row["branch"]), text_of(&row["tip"]));
+        let stored = self.stored_tests(project, &tip);
+        row["tests"] = stored.filter(|t| t["state"] == "ok" || t["state"] == "bad").map_or(Value::Null, |t| {
+            json!({"state": t["state"], "passed": t["passed"], "failed": t["failed"], "on": t["on"],
+                   "none_ran": t["none_ran"], "unfinished": t["unfinished"], "none_failed": t["none_failed"], "tested": self.tested_again(project, refs, &branch, &tip, &t)})
+        });
         row
+    }
+
+    /// [`Self::tested_state`] for a waiting row or a board card, worked out again only when something it depends on
+    /// moved. `refs`: [`Self::refs`].
+    fn tested_again(
+        &self,
+        project: &str,
+        refs: Option<&str>,
+        branch: &str,
+        tip: &str,
+        stored: &Value,
+    ) -> Option<&'static str> {
+        let key = (project.to_string(), branch.to_string());
+        let seen = lock(&self.state).tested.get(&key).cloned();
+        let seen = seen.filter(|t| refs == Some(&t.refs) && t.on == stored["on"]);
+        if let Some(t) = seen
+            && t.saved.is_none_or(|(to, onto)| self.onto(project, &to, tip) == Some(onto))
+        {
+            return Some(t.answer);
+        }
+        let to = self.goes_to(project, branch).ok()?;
+        let onto = self.onto(project, &to, tip)?;
+        let answer = tests_run::tested_on_top(project, &onto, tip, stored)?;
+        if let Some(refs) = refs {
+            let saved = start_commit(project, &to, branch).map(|_| (to, onto));
+            let now = Tested { refs: refs.into(), on: stored["on"].clone(), saved, answer };
+            lock(&self.state).tested.insert(key, now);
+        }
+        Some(answer)
     }
 
     fn files(&self, project: &str, from: &str, branch: &str) -> Vec<Value> {
@@ -496,13 +537,25 @@ impl Review {
         let from = own_from(&project, &base, &branch);
         let (tip, mut files) = (tip(&project, &branch), self.files(&project, &from, &branch));
         let diff = branch_diff(&project, &from, &branch);
-        let too_big = diff.len() > MAX_DIFF;
+        let too_big = diff.as_ref().is_some_and(|d| d.len() > MAX_DIFF);
         for f in &mut files {
             f["missing"] = json!(!Path::new(&path).join(f["path"].as_str().unwrap_or("")).is_file());
         }
         let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
-        let mut tests = self.tests_check(team, &project, &path, &tip, &changed, retest, run_tests);
+        let (goes_to, noted) = (self.goes_to(&project, &branch), worktree::started_from(&project, &branch));
+        let own = match &goes_to {
+            Ok(_) => own_branch(&project, &base),
+            Err(_) => noted.clone().unwrap_or("its branch".into()),
+        };
+        let plan = self.plan(&project, &base, &tip).unwrap_or_default();
+        // work that is all merged is not tested again each time the branch moves
+        let ahead = self.ahead(&project, &base, &from, &branch);
+        let on = (ahead > 0).then(|| self.combined(&project, &branch, &base, &tip));
+        let mut tests = self.tests_check(team, &project, &path, &tip, on.as_deref(), &changed, retest, run_tests);
         tests["id"] = json!("tests");
+        if tests.as_object_mut().and_then(|t| t.remove("on")).is_some_and(|on| on != tip) {
+            tests["with"] = json!(own);
+        }
         let extra = tests.as_object_mut().and_then(|t| t.remove("extra"));
         let mut checks = vec![tests];
         if let Some(mut x) = extra {
@@ -512,12 +565,6 @@ impl Review {
             x["id"] = json!("extra-tests");
             checks.push(x);
         }
-        let (goes_to, noted) = (self.goes_to(&project, &branch), worktree::started_from(&project, &branch));
-        let own = match &goes_to {
-            Ok(_) => own_branch(&project, &base),
-            Err(_) => noted.clone().unwrap_or("its branch".into()),
-        };
-        let plan = self.plan(&project, &base, &tip).unwrap_or_default();
         let mut conflicting = vec![];
         if let Err(e) = &goes_to {
             checks.push(json!({"id": "base", "state": "bad", "text": e.message, "detail": ""}));
@@ -567,8 +614,8 @@ impl Review {
         let agent = self.agent(team, role).ok();
         Ok(
             json!({"team": team, "role": role, "project": util::file_name(&project), "base": own, "branch": branch, "tip": tip,
-                  "ahead": self.ahead(&project, &base, &from, &branch), "files": files, "diff": if too_big { "" } else { &diff },
-                  "too_big": too_big, "checks": checks, "conflicts": conflicting, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "ignored": plan.ignored, "saved": plan.saved,
+                  "ahead": ahead, "files": files, "diff": diff.as_deref().filter(|_| !too_big).unwrap_or(""),
+                  "too_big": too_big, "unread": diff.is_none(), "checks": checks, "conflicts": conflicting, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "ignored": plan.ignored, "saved": plan.saved,
                   "unsaved": Self::unsaved(&path, &branch, agent.as_ref()), "container": worktree::is_clone(&path), "copy_on": other,
                   "claim_check": self.claim_check(team, role), "reading": reading,
                   "agent": agent.unwrap_or_else(|| json!({"live": false, "working": false, "address": null}))}),
@@ -579,12 +626,28 @@ impl Review {
     pub fn card(&self, team: &str, role: &str) -> Option<Value> {
         let (project, base, branch, path) = self.worktree(team, role).ok()?;
         let from = own_from(&project, &base, &branch);
-        let (tip, files, ahead) =
-            (tip(&project, &branch), self.files(&project, &from, &branch), self.ahead(&project, &base, &from, &branch));
+        let (refs, name) = (self.refs(&project, team), format!("refs/heads/{branch} "));
+        // read from the refs, so that judging the result below costs no git call more
+        let tip = refs.iter().flat_map(|r| r.lines()).find_map(|l| l.get(1..)?.strip_prefix(&name)?.split(' ').next());
+        let tip = tip.unwrap_or("");
+        let (files, ahead) = (self.files(&project, &from, &branch), self.ahead(&project, &base, &from, &branch));
         let sum = |k: &str| files.iter().map(|f| f[k].as_i64().unwrap_or(0)).sum::<i64>();
-        let tests = (ahead > 0)
-            .then(|| self.tests_check(team, &project, &path, &tip, &[], false, false))
-            .map(|t| json!({"state": t["state"], "text": t["text"]}));
+        let tests =
+            (ahead > 0).then(|| self.tests_check(team, &project, &path, tip, None, &[], false, false)).map(|t| {
+                // "none": no tick for a run without a test, and no failure for a stopped one
+                if t["none_ran"] == true || t["none_failed"] == true {
+                    return json!({"state": "none", "text": t["text"]});
+                }
+                if t["state"] != "ok" {
+                    return json!({"state": t["state"], "text": t["text"]});
+                }
+                // a pass is one only of the work as it merges now; the words are those of the team's card
+                match self.tested_again(&project, refs.as_deref(), &branch, tip, &t) {
+                    Some("together") => json!({"state": "ok", "text": t["text"]}),
+                    Some("earlier") => json!({"state": "none", "text": "Tests passed earlier"}),
+                    _ => json!({"state": "none", "text": "Tested on its own branch only"}),
+                }
+            });
         let notes: Vec<Value> = self.notes(&project, role, &branch).iter().map(|n| n["author"].clone()).collect();
         Some(
             json!({"ahead": ahead, "files": files.len(), "add": sum("add"), "del": sum("del"), "tests": tests, "notes": notes}),

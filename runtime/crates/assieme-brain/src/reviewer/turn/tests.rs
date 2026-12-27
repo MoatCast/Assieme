@@ -197,6 +197,12 @@ fn shell_edits_are_writes_that_name_the_file() {
         "mv runtime/crates/x/src/new.rs runtime/crates/x/src/newteam.rs && cargo test",
         "python3 - <<'PY'\nfrom pathlib import Path\np = Path('runtime/crates/x/src/newteam.rs')\np.write_text(p.read_text().replace('a', 'b'))\nPY",
         "python3 -c \"open('crates/x/src/newteam.rs', 'w').write('x')\"",
+        "install -m 644 /tmp/n.rs runtime/crates/x/src/newteam.rs",
+        "cargo build && install /tmp/n.rs newteam.rs",
+        "install /tmp/a.rs a.rs\ninstall /tmp/n.rs newteam.rs",
+        "sudo install -m 644 /tmp/n.rs newteam.rs",
+        "/usr/bin/install /tmp/n.rs newteam.rs",
+        "if true; then install /tmp/n.rs newteam.rs; fi",
     ] {
         assert!(shell_edit(command, f), "{command}");
     }
@@ -207,6 +213,13 @@ fn shell_edits_are_writes_that_name_the_file() {
         "sed -n 1,20p runtime/crates/x/src/newteam.rs",
         "sed -i '' 's/a/b/' runtime/crates/x/src/other.rs",
         "python3 -c \"print(open('newteam.rs').read())\"",
+        "pip install -r newteam.rs",
+        "npm install runtime/crates/x/src/newteam.rs",
+        "npm install --save-dev runtime/crates/x/src/newteam.rs",
+        "cargo install --path runtime/crates/x/src/newteam.rs",
+        "cargo test && pip install newteam.rs",
+        "cargo test && pip install -r newteam.rs",
+        "sudo pip install -r newteam.rs",
     ] {
         assert!(!shell_edit(command, f), "{command}");
     }

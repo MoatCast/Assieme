@@ -40,6 +40,9 @@ pub struct Lines {
 
 const LINE_MAX: usize = 2000;
 
+/// The heading of the lines Assieme writes, at the end of an agent's instructions.
+pub const LINES_HEAD: &str = "## Team practices";
+
 impl Lines {
     /// `v` as the person's lines; null is none. None: it is something else, or too much to give an agent.
     pub fn read(v: &Value) -> Option<Lines> {
@@ -237,6 +240,12 @@ fn parse_practices(text: &str) -> Value {
 
 static DEFAULT_PRACTICES: LazyLock<Value> = LazyLock::new(|| parse_practices(PRACTICES));
 
+/// The version of the built-in `practices.toml`: an agent keeps the rules its conversation started with.
+pub static PRACTICES_VERSION: LazyLock<u32> = LazyLock::new(|| {
+    let data: Value = toml::from_str(PRACTICES).unwrap_or_default();
+    data["version"].as_u64().and_then(|v| v.try_into().ok()).unwrap_or_default()
+});
+
 /// `practices.toml`, compiled into the binary, unless `path` names another.
 pub fn practices(path: Option<&Path>) -> Value {
     path.map_or_else(|| DEFAULT_PRACTICES.clone(), |p| parse_practices(&std::fs::read_to_string(p).unwrap_or_default()))
@@ -316,6 +325,10 @@ fn traits(r: &Role, team: &[Role]) -> BTreeSet<&'static str> {
         (reviews(r), "reviews"),
         (edits(r) || reviews(r), "runs-tests"),
         (reviewers(r, team).next().is_some(), "gets-reviews"),
+        // the three sides of work that goes to the reviewer without passing the lead
+        (beside(r, team).is_some(), "sends-reviews"),
+        (gets_commits(r, team), "takes-reviews"),
+        (skips_lead(r, team), "skipped"),
         (r.parent.is_some(), "has-lead"),
         (team.iter().any(|x| edits(x) && under(x, &r.name, team)), "leads"),
         (r.agent == "codex", "codex"),
@@ -336,6 +349,38 @@ fn reviewers<'a>(r: &'a Role, team: &'a [Role]) -> impl Iterator<Item = &'a str>
     team.iter().filter(|x| reviews(x) && x.parent.as_deref() == Some(&r.name)).map(|x| x.name.as_str())
 }
 
+/// The reviewer a builder sends its finished work to itself: the only one beside it, under the same lead. The lead hands
+/// out the reviews, as it is told in one line for all of them, when it has more reviewers or a builder that can't do
+/// this: one further down, one with its own reviewer, or one whose report the person wrote without the reviewer. Also
+/// when the person wrote the reviewer's own report, which may name only the lead.
+fn beside<'a>(r: &Role, team: &'a [Role]) -> Option<&'a str> {
+    let lead = team.iter().find(|x| edits(r) && !reviews(r) && r.parent.as_deref() == Some(&x.name))?;
+    let other_way = |x: &Role| {
+        let named =
+            |t: &String| t.contains("{reviewer}") || reviewers(lead, team).any(|n| t.contains(&format!("`{n}`")));
+        let report = x.lines.changed.get("report-line");
+        x.parent != r.parent || reviewers(x, team).next().is_some() || report.is_some_and(|t| !named(t))
+    };
+    let own_words =
+        |x: &Role| reviews(x) && x.parent.as_deref() == Some(&lead.name) && x.lines.changed.contains_key("report-line");
+    let mut builders = team.iter().filter(|x| edits(x) && !reviews(x) && under(x, &lead.name, team));
+    if lead.lines.changed.contains_key("merge") || builders.any(other_way) || team.iter().any(own_words) {
+        return None;
+    }
+    let mut all = reviewers(lead, team);
+    all.next().filter(|_| all.next().is_none() && reviewers(r, team).next().is_none())
+}
+
+/// Whether the builders under `lead` send their finished work to its reviewer themselves.
+pub fn skips_lead(lead: &Role, team: &[Role]) -> bool {
+    team.iter().any(|x| x.parent.as_deref() == Some(&lead.name) && beside(x, team).is_some())
+}
+
+/// Whether the builders send this reviewer their finished work themselves.
+pub fn gets_commits(r: &Role, team: &[Role]) -> bool {
+    reviews(r) && team.iter().any(|x| beside(x, team) == Some(&r.name))
+}
+
 /// The sentences whose every `to` word is true; one with `!` before it has to be false.
 fn said(rule: &Value, traits: &BTreeSet<&str>, words: &[(&str, &str)]) -> Option<String> {
     let is = |t: &str| t.strip_prefix('!').map_or_else(|| traits.contains(t), |t| !traits.contains(t));
@@ -347,14 +392,16 @@ fn said(rule: &Value, traits: &BTreeSet<&str>, words: &[(&str, &str)]) -> Option
     (!texts.is_empty()).then(|| texts.join(" "))
 }
 
+const NO_REVIEWER: &str = "the reviewer";
+
 /// What stands in a line for the names of this team, and what it is for `r`. The app turns the person's own text back
 /// into these words when it becomes the default of a role. `base`: the branch the team's work goes into.
 pub fn words(r: &Role, team: &[Role], base: &str) -> Vec<(&'static str, String)> {
     let ask = asks(r, team)
         .map_or_else(|| "ask the person with `report`".into(), |a| format!("ask `{a}` with message_agent"));
     let merger = decider(r, team).map_or_else(|| "the person".into(), |a| format!("`{a}`"));
-    let names: Vec<String> = reviewers(r, team).map(|n| format!("`{n}`")).collect();
-    let reviewer = if names.is_empty() { "the reviewer".into() } else { crate::util::and_list(&names, names.len()) };
+    let names: Vec<String> = reviewers(r, team).chain(beside(r, team)).map(|n| format!("`{n}`")).collect();
+    let reviewer = if names.is_empty() { NO_REVIEWER.into() } else { crate::util::and_list(&names, names.len()) };
     vec![
         ("{ask}", ask),
         ("{reviewer}", reviewer),
@@ -380,7 +427,9 @@ fn with_changes(own: Vec<(String, String)>, lines: &Lines, words: &[(&str, &str)
         t.split_whitespace().collect::<Vec<_>>().join(" ") // one line stays one line
     };
     let own = own.into_iter().map(|(id, text)| {
-        let text = lines.changed.get(&id).map_or(text, |t| fill(t));
+        // a default for builders can name the reviewer, and not every builder has one
+        let fits = |t: &&String| !(t.contains("{reviewer}") && words.contains(&("{reviewer}", NO_REVIEWER)));
+        let text = lines.changed.get(&id).filter(fits).map_or(text, |t| fill(t));
         (id, text)
     });
     own.chain(lines.added.iter().map(|t| (String::new(), fill(t)))).filter(|(_, t)| !t.is_empty()).collect()
@@ -568,12 +617,15 @@ pub fn load(folder: &Path, practices: bool) -> Result<Team, PresetError> {
         let team = roles.clone();
         let base = base_of(&f.name, &project.display().to_string(), &team);
         for r in &mut roles {
+            if skips_lead(r, &team) {
+                r.brief = r.brief.replace(", and send finished work to the reviewer", ""); // in a brief saved before the builders did this
+            }
             let words = words(r, &team, &base);
             let words: Vec<(&str, &str)> = words.iter().map(|(w, is)| (*w, is.as_str())).collect();
             let all = with_changes(own_lines(r, &team, &base), &r.lines, &words);
             let lines: Vec<String> = all.into_iter().map(|(_, t)| format!("- {t}")).collect();
             if !lines.is_empty() {
-                r.brief = format!("{}\n\n## Team practices\n\n{}\n", r.brief.trim_end_matches('\n'), lines.join("\n"));
+                r.brief = format!("{}\n\n{LINES_HEAD}\n\n{}\n", r.brief.trim_end_matches('\n'), lines.join("\n"));
             }
         }
     }
@@ -650,6 +702,9 @@ mod tests {
     const REFUSED: &str = "If permission for an action is refused, do not get the same result another way, unless the \
                            refusal names one. Finish the rest, then say what was refused.";
 
+    const SKIPPED: &str = "The builders send their finished work to `reviewer` themselves, and `reviewer` tells you when \
+                           it is approved. Do not ask for these reviews, and do not pass their results on.";
+
     /// docs/reports/2026-12-26-rule-wording.md, approved on 26 December 2026: word for word.
     #[test]
     fn each_agent_gets_the_rules_for_its_role_and_level() {
@@ -659,10 +714,12 @@ mod tests {
                      then ask the person with `report`.";
         let relevant = "While you work, run only the tests for what changed. Before you call work done, commit it, then \
                         run the full tests once on that commit, unless the project's instructions say otherwise.";
-        let told = "When a piece of work is done or blocked, or needs a decision, tell `planner` which in one short \
-                    message with message_agent. Include what changed or what you need, the commit, the tests you ran \
-                    with their results, and what you did not check. When it is done, also call `report` with `done` and \
-                    one line on the result.";
+        let told = "When a commit is done, send it to `reviewer` in one message with message_agent: what you were \
+                    asked to do, the commit, the tests you ran with their results, and what you did not check. Do not \
+                    tell `planner` as well, `reviewer` does that after the review. Then call `report` with `done` and \
+                    one line on the result. If `reviewer` asks for changes, make them and send the new commit. If your \
+                    work has no commit, `reviewer` cannot be reached, or you are blocked or need a decision, tell \
+                    `planner` instead, in one short message.";
         let third = "If the third review of the same change still says \"changes needed\", stop work on it, finish the \
                      rest, then ask the person with `report`.";
         let secrets = "Never read the Mac's keychain, or keys and sign-ins saved outside the project, such as in \
@@ -671,10 +728,13 @@ mod tests {
             "A build or full test run can stay silent for several minutes before it starts. Wait until it ends.";
         let lockfile = "When you install packages, keep the versions in the project's lockfile unless the task needs a \
                         new or changed package.";
-        let reviewed = "When a review is done, also send `planner` the verdict, each problem and what you did not check, \
-                        in one message with message_agent. If you are blocked, send what you need instead.";
+        let reviewed = "The builders send you their finished work themselves. When a review is done, also send the \
+                        verdict, each problem and what you did not check in one message with message_agent: to the \
+                        agent that sent you the work if changes are needed, or to `planner` if you approve, with that \
+                        agent's name and the commit. From the third \"changes needed\" for the same change, tell \
+                        `planner` instead of that agent. If you are blocked, send `planner` what you need.";
         let codex_cores = format!("{CORES} {silent}");
-        assert_eq!(got["planner"], [third, REFUSED]);
+        assert_eq!(got["planner"], [third, SKIPPED, REFUSED]);
         assert_eq!(got["builder"], [tests, relevant, told, REFUSED, CORES]);
         assert_eq!(got["coder"], [tests, relevant, told, secrets, codex_cores.as_str(), lockfile]);
         assert_eq!(got["reviewer"], [reviewed, secrets, codex_cores.as_str()]);
@@ -704,6 +764,9 @@ mod tests {
 
     const LEAD: &str = "kind = \"planner\"\ncheckout = \"read-only\"\nlevel = \"full\"";
     const UNDER: &str = "kind = \"builder\"\nparent = \"planner\"";
+    const SUB: &str = "kind = \"planner\"\ncheckout = \"read-only\"\nparent = \"planner\"";
+    const BELOW: &str = "kind = \"builder\"\nparent = \"sub\"";
+    const OWN: &str = "kind = \"reviewer\"\ncheckout = \"read-only\"\nparent = \"sub\"";
     const REVIEWS: &str = "kind = \"reviewer\"\ncheckout = \"read-only\"\nparent = \"planner\"";
     const PUSH: &str = "When the task is finished, push `main` with push_work, without asking, unless the project's \
                         instructions say otherwise. Publish a release only when the task calls for one.";
@@ -725,14 +788,13 @@ mod tests {
             ],
             "",
         );
-        let merge = "When a builder is done, ask `reviewer` to review its commit. Once `reviewer` approves, merge it into \
-                     `main` with merge_work, which runs the full tests first. If changes are needed or the merge fails, \
-                     send the work back to the builder.";
+        let merge = "Once `reviewer` approves a builder's commit, merge it into `main` with merge_work, which runs the \
+                     full tests first. If the merge fails, send the work back to the builder.";
         let third = "If the third review of the same change still says \"changes needed\", have it done another way. If \
                      that is not approved either, leave it out and record why with record_decision.";
         let weaken = "Never let a test or another check be weakened to make it pass. If a test was already wrong, have it \
                       corrected in its own commit that says why.";
-        assert_eq!(got["planner"], [weaken, third, REFUSED, DECIDE, merge, PUSH, LIMITS]);
+        assert_eq!(got["planner"], [weaken, third, SKIPPED, REFUSED, DECIDE, merge, PUSH, LIMITS]);
         assert!(got["builder"][0].ends_with("finish the rest, then ask `planner` with message_agent."), "{got:?}");
         assert!(!got["builder"].iter().any(|t| t.contains("push")), "{got:?}");
         assert!(got["coder"][0].ends_with("If that fails too, finish the rest, then ask `planner`."), "{got:?}");
@@ -740,6 +802,87 @@ mod tests {
                    reason, using record_decision. Ask `planner` about the rest, and leave merging and pushing to `planner`.";
         assert_eq!(got["coder"][got["coder"].len() - 2..], [own, LIMITS]);
         assert!(!got.values().flatten().any(|t| t.contains("the person with")), "{got:?}");
+    }
+
+    /// With two reviewers, or a builder that can't send its work to the one there is, the lead hands out all the reviews.
+    #[test]
+    fn finished_work_goes_through_the_lead_when_no_one_reviewer_is_clear() {
+        let mine = format!("{UNDER}\n[role.lines.changed]\nreport-line = \"Tell `planner` when done.\"");
+        let teams = [
+            vec![("builder", "claude", UNDER), ("a", "claude", REVIEWS), ("b", "claude", REVIEWS)],
+            vec![("builder", "claude", UNDER), ("coder", "claude", &mine), ("a", "claude", REVIEWS)],
+            vec![
+                ("builder", "claude", UNDER),
+                ("sub", "claude", SUB),
+                ("b1", "claude", BELOW),
+                ("a", "claude", REVIEWS),
+            ],
+            vec![
+                ("builder", "claude", UNDER),
+                ("sub", "claude", UNDER),
+                ("r", "claude", OWN),
+                ("a", "claude", REVIEWS),
+            ],
+        ];
+        for mut team in teams {
+            team.insert(0, ("planner", "claude", LEAD));
+            let got = rules_of(&team, "");
+            assert!(got["builder"].iter().any(|t| t.contains("or needs a decision, tell `planner` which")), "{got:?}");
+            assert!(got["planner"].iter().any(|t| t.starts_with("When a builder is done, ask `a`")), "{got:?}");
+            assert!(got["a"].iter().any(|t| t.contains("also send `planner` the verdict")), "{got:?}");
+            assert!(!got.values().flatten().any(|t| t.contains("themselves")), "{got:?}");
+        }
+        let verdict = format!("{REVIEWS}\n[role.lines.changed]\nreport-line = \"Send `{{lead}}` the verdict.\"");
+        let got = rules_of(&[("planner", "claude", LEAD), ("b", "claude", UNDER), ("a", "claude", &verdict)], "");
+        assert!(!got.values().flatten().any(|t| t.contains("themselves")), "{got:?}");
+        let own_merge = format!("{LEAD}\n[role.lines.changed]\nmerge = \"Ask {{reviewer}}, then merge.\"");
+        let got = rules_of(&[("planner", "claude", &own_merge), ("b", "claude", UNDER), ("a", "claude", REVIEWS)], "");
+        assert!(!got.values().flatten().any(|t| t.contains("themselves")), "{got:?}");
+        // a lead that does not merge is told as well
+        let safe = "kind = \"planner\"\ncheckout = \"read-only\"";
+        let two =
+            [("planner", "claude", safe), ("b", "claude", UNDER), ("r1", "claude", REVIEWS), ("r2", "claude", REVIEWS)];
+        let got = rules_of(&two, "");
+        assert!(
+            got["planner"].iter().any(|t| t == "When a builder is done, ask `r1` and `r2` to review its commit."),
+            "{got:?}"
+        );
+    }
+
+    /// A default for all builders names the reviewer; one without a reviewer keeps Assieme's line.
+    #[test]
+    fn a_changed_report_that_names_the_reviewer_is_for_builders_that_have_one() {
+        let mine = format!("{UNDER}\n[role.lines.changed]\nreport-line = \"Send the commit to {{reviewer}} at once.\"");
+        let planner = ("planner", "claude", LEAD);
+        let got = rules_of(&[planner, ("b", "claude", &mine), ("a", "claude", REVIEWS)], "");
+        assert!(got["b"].contains(&"Send the commit to `a` at once.".to_string()), "{got:?}");
+        assert!(got["a"].iter().any(|t| t.contains("themselves")), "{got:?}");
+        let typed = mine.replace("{reviewer}", "`a`");
+        let got = rules_of(&[planner, ("b", "claude", &typed), ("a", "claude", REVIEWS)], "");
+        assert!(got["a"].iter().any(|t| t.contains("themselves")), "its name counts as well: {got:?}");
+        let got = rules_of(&[planner, ("b", "claude", &mine)], "");
+        assert!(got["b"].iter().any(|t| t.contains("or needs a decision, tell `planner` which")), "{got:?}");
+    }
+
+    /// The planner's own text said this until its builders did it themselves; teams were saved with it.
+    #[test]
+    fn a_planner_saved_with_the_old_text_is_not_told_to_hand_out_the_reviews() {
+        let d = tempfile::tempdir().unwrap();
+        let old =
+            "Give each piece to a builder with a short, self-contained brief, and send finished work to the reviewer.";
+        let brief = |roles: &[(&str, &str, &str)]| {
+            let mut toml = "name = \"shop\"\n".to_string();
+            for (name, agent, more) in roles {
+                std::fs::write(d.path().join(format!("{name}.md")), old).unwrap();
+                toml += &format!("[[role]]\nname = \"{name}\"\nagent = \"{agent}\"\n{more}\n");
+            }
+            std::fs::write(d.path().join("team.toml"), toml).unwrap();
+            load(d.path(), true).unwrap().roles[0].brief.clone()
+        };
+        let two = [("planner", "claude", LEAD), ("builder", "claude", UNDER), ("a", "claude", REVIEWS)];
+        assert!(brief(&two).starts_with("Give each piece to a builder with a short, self-contained brief.\n"));
+        let more = [two[0], two[1], two[2], ("b", "claude", REVIEWS)];
+        assert!(brief(&more).starts_with(old));
     }
 
     #[test]
@@ -774,6 +917,9 @@ mod tests {
             "reviews",
             "runs-tests",
             "gets-reviews",
+            "sends-reviews",
+            "takes-reviews",
+            "skipped",
             "has-lead",
             "leads",
             "codex",
@@ -832,8 +978,11 @@ mod tests {
         let roles = || vec![role("planner", LEAD), role("builder", UNDER), role("reviewer", REVIEWS)];
         let got = lines_of(roles(), &Map::new(), "", "/nowhere");
         let ids = |r: &str| arr(&got[r], "lines").map(|l| id_of(l).to_string()).collect::<Vec<_>>();
-        assert_eq!(ids("planner"), ["no-weakening", "third-review", "refusal", "decide", "merge", "push", "limits"]);
-        assert!(got["planner"]["lines"][4]["text"].as_str().unwrap().contains("ask `reviewer` to review"), "{got}");
+        assert_eq!(
+            ids("planner"),
+            ["no-weakening", "third-review", "report-line", "refusal", "decide", "merge", "push", "limits"]
+        );
+        assert!(got["planner"]["lines"][5]["text"].as_str().unwrap().contains("Once `reviewer` approves"), "{got}");
         let words = got["builder"]["words"].as_array().unwrap();
         assert!(words.contains(&json!(["`{lead}`", "`planner`"])), "{got}");
         assert!(words.contains(&json!(["{ask}", "ask `planner` with message_agent"])), "{got}");

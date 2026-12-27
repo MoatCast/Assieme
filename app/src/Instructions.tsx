@@ -20,8 +20,16 @@ export function useRulesLines(of: Parameters<typeof rulesLines>[0] | null): Aske
   }, [asked]);
   return got;
 }
-/** The agents of a form for `useRulesLines`, without the person's own text: it changes at every key and no line of Assieme's follows it. */
-export const forLines = (roles: RoleDraft[]) => roles.map((r) => ({ ...r, brief: "", lines: undefined }));
+/** Of the person's own lines, only what the lines of the other agents follow: whom a report names, and whether the merge is told in
+ *  their words. */
+const route = ({ changed = {} }: Lines) => {
+  const report = changed["report-line"], kept: Record<string, string> = {};
+  if (report !== undefined) kept["report-line"] = (report.match(/\{reviewer\}|`[^`]+`/g) ?? []).join(" ");
+  if (changed.merge !== undefined) kept.merge = "";
+  return Object.keys(kept).length ? { changed: kept, added: [] } : undefined;
+};
+/** The agents of a form for `useRulesLines`, without the text the person types: it changes at every key. */
+export const forLines = (roles: RoleDraft[]) => roles.map((r) => ({ ...r, brief: "", lines: route(r.lines ?? {}) }));
 
 /** "a Safe builder on Claude Code", "a lead with Full control on Codex": whom Assieme wrote the lines for. */
 export function writtenFor(r: RoleDraft, roles: Pick<RoleDraft, "name" | "parent">[]) {

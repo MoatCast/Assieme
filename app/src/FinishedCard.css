@@ -3,11 +3,13 @@
 :is(.panel-said, .panel-note, .panel-usage:not(:empty), .agent-panel > .ui-card) ~ .finished { margin-top: var(--spacing-3); }
 .finished .ui-card-actions:empty { display: none; }
 .queue code { font-family: var(--font-code); }
-.finished-reading { color: var(--color-text-soft); }
-/* the agent's words: two lines, always, so the keys never move while the headline arrives */
-.finished-words { box-sizing: border-box; flex-shrink: 0; height: 40px; margin: 0; overflow: hidden; color: var(--color-text-soft);
-  font-size: var(--text-sm); line-height: var(--leading-body); }
-.finished-words.open { height: auto; }
+/* the line of what was tested: the whole row opens the review, › right after its words */
+.finished-proof { display: flex; align-items: flex-start; gap: var(--spacing-2); padding: 0; border: 0; background: none;
+  color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); text-align: left; cursor: pointer; }
+.finished-proof:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.finished-proof .ui-check .text { flex: 0 1 auto; }
+.finished-proof .ui-check.pending { color: var(--color-text); }
+.finished-words { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .finished-words .finished-more { color: var(--color-text); }
 
 .queue { display: flex; flex-direction: column; gap: var(--spacing-6); margin: 0 var(--spacing-7) var(--spacing-6); }
@@ -33,14 +35,6 @@ button.queue-role { cursor: pointer; }
 .queue .queue-role.now { color: var(--color-text); font-weight: 600; cursor: default; }
 .queue-role:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
-/* The claim check (Paper "claim check on the finished card"): a mark or spinner, then the sentence. */
-.finished-claim { display: flex; align-items: flex-start; gap: var(--spacing-2); margin: 0; color: var(--color-text-soft);
-  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.finished-claim b { font-weight: 600; }
-.finished-claim .ok { color: var(--color-working); }
-.finished-claim .note { color: var(--color-note-text); }
-.finished-claim .bad { color: var(--color-needs-you-text); }
-.finished-claim .ui-spinner { flex-shrink: 0; margin-top: 3px; }
 .finished .card-note .link { padding: 0; border: 0; background: none; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
 .finished .card-note .link:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .finished .card-note .detail { margin: var(--spacing-1) 0 0; font: var(--text-xs)/var(--leading-xs) var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; }

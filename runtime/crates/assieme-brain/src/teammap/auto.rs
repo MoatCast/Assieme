@@ -187,7 +187,7 @@ pub(super) fn ladder_takes(action: &str, sent: &str, kind: &str, st: &Value, sta
 }
 
 /// Carry out the fixes switched to automatic on teams started in Assieme. Only buttons that are fixes: a question is
-/// the person's to answer. One attempt per problem (`fixes::problem_key`), measured as it starts. `tokens` is
+/// the person's to answer. One attempt per problem (`fixes::untried`), measured as it starts. `tokens` is
 /// (team, role) -> (tokens now, tokens when the problem began).
 pub(super) fn run_automatic(
     views: &BTreeMap<String, Value>,
@@ -217,16 +217,7 @@ pub(super) fn run_automatic(
                 let role = text(&p, "role");
                 let started = status::parse_ts(&b["since"])
                     .unwrap_or_else(|| now - jiff::SignedDuration::from_secs(p["since_s"].as_i64().unwrap_or(0)));
-                let key = fixes::problem_key(name, role, action, started);
-                // since_s jitters by seconds between ticks, so a start near a minute edge may key a minute off
-                if (-1..=1).any(|k| {
-                    fixes::attempted(
-                        &fixes::problem_key(name, role, action, started + jiff::SignedDuration::from_mins(k)),
-                        &entries,
-                    )
-                }) {
-                    continue;
-                }
+                let Some(key) = fixes::untried(name, &p, action, started, &entries) else { continue };
                 let sent = text(b, "send");
                 let (ok, detail) = match rt.send(text(&p, "address"), sent, 30.0) {
                     Ok(_) => (true, "sent".to_string()),
@@ -245,7 +236,7 @@ pub(super) fn run_automatic(
                     ("problem".into(), json!(key)),
                     ("refused".into(), json!(fixes::refused_command(sent))),
                     ("measured".into(), measured),
-                    ("check_until".into(), json!(fixes::check_until(now))),
+                    ("check_until".into(), json!(fixes::check_until(now, &p))),
                 ]);
                 if action == "nudge" {
                     extra.insert("sent".into(), json!(sent)); // a nudge's words are the same for every agent; a tell's can name a refused command

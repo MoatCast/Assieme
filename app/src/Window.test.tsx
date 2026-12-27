@@ -1277,6 +1277,17 @@ test("the merge order keeps what Next left for later, with its failed tests, and
   expect(queueRows().some((r) => r!.includes(open))).toBe(true);
 });
 
+test("a change left for later whose tests were stopped is not said to have failed", async () => {
+  const { rerender, props } = await queueOf("tester", "docs", "api");
+  b.reviewWaiting.mockResolvedValue(waitsFor("tester", "docs", "api").map((w) => ({ ...w, tests: { state: "bad", failed: null, unfinished: true, none_failed: true } })));
+  rerender(<Window {...props} pollMs={100001} />);
+  await flush();
+  const passed = ["tester", "docs", "api"].find((r) => inPanel()!.includes(r))!;
+  fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
+  await flush();
+  expect(queueRows().find((r) => r!.includes(passed))).toContain("Left for later: some tests did not finish");
+});
+
 test("a change left for later leaves the merge order once it no longer waits, as when it was merged elsewhere", async () => {
   const { rerender, props } = await queueOf("tester", "docs", "api");
   const passed = ["tester", "docs", "api"].find((r) => inPanel()!.includes(r))!;

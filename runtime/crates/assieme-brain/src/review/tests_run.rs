@@ -123,8 +123,11 @@ pub(super) fn blocked_check(blocked: &[PathBuf]) -> Value {
     check("none", "Couldn't run the tests", &detail)
 }
 
-/// One result from each folder's run: a failure first, then a run that couldn't finish, then the packages that
-/// couldn't run. A result names its folder when it is not the top folder's alone.
+/// One result from each folder's run: a failure first, the one with failed tests before the others, then a run that was
+/// stopped, then one that couldn't start, then the packages that couldn't run, then a pass whose output counted a failed
+/// test. A result names its folder when it is not the top folder's alone. Its skipped tests are those of all runs, and
+/// left out when one did not say. `unfinished` when a run was stopped, or one failed and others did not run;
+/// `none_failed` beside it when no folder's run failed.
 pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Value {
     let named = |(dir, v): &(PathBuf, Value)| {
         let mut v = v.clone();
@@ -133,22 +136,53 @@ pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Va
         }
         v
     };
-    if let Some(bad) = results.iter().find(|(_, v)| v["state"] == "bad") {
-        return named(bad);
+    fn some_failed(v: &Value) -> bool {
+        v["failed"].as_i64() > Some(0)
     }
-    if let Some(other) = results.iter().find(|(_, v)| v["state"] != "ok") {
-        return named(other);
-    }
-    let ran: Vec<&Path> = results.iter().map(|(d, _)| d.as_path()).collect();
-    if !blocked.is_empty() {
+    let first = |is: fn(&Value) -> bool| results.iter().find(|(_, v)| is(v));
+    let worst = first(|v| v["state"] == "bad" && some_failed(v))
+        .or(first(|v| v["state"] == "bad" && v["none_failed"] != true))
+        .or(first(|v| v["state"] == "bad"))
+        .or(first(|v| v["state"] != "ok"));
+    let skipped: Option<i64> = results.iter().map(|(_, v)| v["skipped"].as_i64()).sum();
+    let (empty, ran): (Vec<_>, Vec<_>) = results.iter().partition(|(_, v)| v["none_ran"] == true);
+    let [empty, ran] = [empty, ran].map(|of| of.into_iter().map(|(d, _)| d.as_path()).collect::<Vec<_>>());
+    let without = if empty.is_empty() { String::new() } else { format!("No test ran in {}.", places(&empty)) };
+    let mut out = if let Some(worst) = worst {
+        named(worst)
+    } else if !blocked.is_empty() {
         let mut v = blocked_check(blocked);
-        v["detail"] = json!(format!("Tests pass in {}. {}", places(&ran), v["detail"].as_str().unwrap_or("")));
-        return v;
+        let (counted, clean): (Vec<_>, Vec<_>) =
+            results.iter().filter(|(_, v)| v["none_ran"] != true).partition(|(_, v)| some_failed(v));
+        let clean: Vec<&Path> = clean.into_iter().map(|(d, _)| d.as_path()).collect();
+        let pass = if clean.is_empty() { String::new() } else { format!("Tests pass in {}.", places(&clean)) };
+        let mut said = vec![pass];
+        said.extend(counted.into_iter().map(|r| format!("{}.", named(r)["text"].as_str().unwrap_or(""))));
+        said.extend([without, v["detail"].as_str().unwrap_or("").to_string()]);
+        said.retain(|s| !s.is_empty());
+        v["detail"] = json!(said.join(" "));
+        v
+    } else if let Some(counted) = first(some_failed) {
+        named(counted)
+    } else if let [one] = &results[..] {
+        named(one)
+    } else if ran.is_empty() {
+        let mut v = check("ok", &format!("{} in {}", none_ran_text(skipped), places(&empty)), "");
+        v["none_ran"] = json!(true);
+        v
+    } else {
+        check("ok", &format!("Tests pass in {}", places(&ran)), &without)
+    };
+    match skipped.filter(|_| blocked.is_empty()) {
+        Some(n) => out["skipped"] = json!(n),
+        None => drop(out.as_object_mut().and_then(|o| o.remove("skipped"))),
     }
-    match &results[..] {
-        [one] => named(one),
-        _ => check("ok", &format!("Tests pass in {}", places(&ran)), ""),
+    let any = |key: &str, is: Value| results.iter().any(|(_, v)| v[key] == is);
+    let not_run = !blocked.is_empty() || any("state", json!("none"));
+    if any("unfinished", json!(true)) || (out["state"] == "bad" && not_run) {
+        out["unfinished"] = json!(true);
     }
+    out
 }
 
 /// What a test run gets besides the person's own variables: four build jobs, and the light nextest profile where the
@@ -186,6 +220,26 @@ pub(super) const NO_COMMAND: &str = "No test command was found in the changed fi
                           check recipe, a package.json test script, Cargo.toml, a Makefile test target, or Python \
                           test_*.py files.";
 
+/// The files that say which packages a project needs, in any folder.
+const LOCKFILES: &[&str] = &[
+    ":(glob)**/package-lock.json",
+    ":(glob)**/pnpm-lock.yaml",
+    ":(glob)**/yarn.lock",
+    ":(glob)**/bun.lock",
+    ":(glob)**/uv.lock",
+    ":(glob)**/poetry.lock",
+    ":(glob)**/requirements*.txt",
+];
+
+/// What a run in which no test passed or failed says; `skipped`: how many were skipped, when known.
+fn none_ran_text(skipped: Option<i64>) -> String {
+    match skipped.unwrap_or(0) {
+        0 => "No test ran".into(),
+        1 => "The only test was skipped".into(),
+        n => format!("All {n} tests were skipped"),
+    }
+}
+
 /// What a finished test run means, in words for the Checks list.
 pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
     if rc == 5 && cmd.iter().any(|c| c == "pytest") {
@@ -193,7 +247,9 @@ pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
     }
     let (passed, failed) = crate::reviewer::runs::counts(&cmd[0], output);
     let total = passed + failed;
-    if rc == 127 || (rc != 0 && total == 0 && CANT_START.is_match(output)) {
+    // also with exit code 0, as after `| tee log`
+    let file_failed = crate::reviewer::runs::file_failed(output);
+    if !file_failed && (rc == 127 || (rc != 0 && total == 0 && CANT_START.is_match(output))) {
         // a real failure may log those words too. The line that says what is missing, and what to do about it.
         let why = output
             .lines()
@@ -202,9 +258,26 @@ pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
         let why = why.map_or(String::new(), |l| format!(": {}", l.trim()));
         return check("none", "Couldn't run the tests", &format!("`{}` didn't start{why}\n{AGAIN}", cmd.join(" ")));
     }
-    if rc == 0 {
+    let with_counts = |v: Value| {
+        let mut v = counted(v, passed, failed);
+        if let Some(n) = crate::reviewer::runs::skipped(output) {
+            v["skipped"] = json!(n);
+        }
+        v
+    };
+    // unittest ends with 5 when it found no test, from Python 3.12
+    let ended_well = !file_failed && (rc == 0 || (rc == 5 && output.lines().any(|l| l == "NO TESTS RAN")));
+    if let Some(n) = crate::reviewer::runs::none_ran(output).filter(|_| ended_well && total == 0) {
+        let mut v = with_counts(check("ok", &none_ran_text(Some(n)), "")); // "ok": it can merge
+        v["none_ran"] = json!(true);
+        if n > 0 {
+            v["skipped"] = json!(n);
+        }
+        return v;
+    }
+    if rc == 0 && !file_failed {
         let text = if total > 0 { format!("Tests pass, {passed} of {total}") } else { "Tests pass".into() };
-        return counted(check("ok", &text, ""), passed, failed);
+        return with_counts(check("ok", &text, ""));
     }
     let lines: Vec<&str> = output.trim().lines().collect();
     let tail = lines[lines.len().saturating_sub(15)..].join("\n");
@@ -213,7 +286,15 @@ pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
     if let Some(name) = first_failing(output).filter(|_| failed > 0) {
         bad["named"] = json!(name);
     }
-    counted(bad, passed, failed)
+    with_counts(bad)
+}
+
+/// A run that ended before its tests did: it says nothing of the work.
+fn unfinished(text: &str, detail: &str) -> Value {
+    let mut v = check("bad", text, detail);
+    v["unfinished"] = json!(true);
+    v["none_failed"] = json!(true);
+    v
 }
 
 /// The first failing test the output names, without its path; its file when only that is named.
@@ -252,6 +333,31 @@ fn untested() -> Value {
     v
 }
 
+/// The commit the tests of `tip` run on: what merging it into `base` gives, so that two changes which pass alone and fail
+/// together show it before the merge. `tip` itself when the two conflict: that merge waits for another commit anyway.
+pub(super) fn tested_on(project: &str, base: &str, tip: &str) -> String {
+    agent::merge_result(project, base, tip).unwrap_or_else(|_| tip.into())
+}
+
+/// Whether the result `t` of `tip` is of a run on the files of the commit `on`: the person's saved edits in between make
+/// another commit of the same files.
+pub(super) fn is_on(project: &str, t: &Value, tip: &str, on: &str) -> bool {
+    let ran = t["on"].as_str().unwrap_or(tip);
+    ran == on || git(project, &["diff", "--quiet", ran, on, "--"]).ok()
+}
+
+/// [`Review::tested_state`] when a merge of `tip` goes on top of `onto`.
+pub(super) fn tested_on_top(project: &str, onto: &str, tip: &str, stored: &Value) -> Option<&'static str> {
+    let now = tested_on(project, onto, tip);
+    if !is_on(project, stored, tip, &now) {
+        return Some("earlier");
+    }
+    if now != tip || git(project, &["merge-base", "--is-ancestor", onto, tip]).ok() {
+        return Some("together");
+    }
+    conflicts(project, onto, tip).filter(|files| !files.is_empty()).map(|_| "conflict")
+}
+
 /// Stores how a run of `tip` ended. `kept`: what stands instead when another command ran, with that run as its `extra`:
 /// a failure whatever the other command says, any other result only beside a pass.
 fn store(state: &Mutex<State>, project: &str, tip: &str, kept: Option<Value>, mut result: Value) {
@@ -266,12 +372,19 @@ fn store(state: &Mutex<State>, project: &str, tip: &str, kept: Option<Value>, mu
 }
 
 /// Runs the tests; a crash stores a failed result (so it can be retested) and removes the checkout.
-pub(super) fn run_guarded(state: &Mutex<State>, project: &str, tip: &str, kept: Option<Value>, run: impl FnOnce()) {
+pub(super) fn run_guarded(
+    state: &Mutex<State>,
+    project: &str,
+    [tip, on]: [&str; 2],
+    kept: Option<Value>,
+    run: impl FnOnce(),
+) {
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
-        let stopped =
-            check("bad", "Couldn't finish the tests", "The test run stopped unexpectedly. Run the tests again.");
+        let mut stopped =
+            unfinished("Couldn't finish the tests", "The test run stopped unexpectedly. Run the tests again.");
+        stopped["on"] = json!(on);
         store(state, project, tip, kept, stopped);
-        git(project, &["worktree", "remove", "--force", &format!("{project}/.assieme/test-runs/{tip}")]);
+        git(project, &["worktree", "remove", "--force", &format!("{project}/.assieme/test-runs/{on}")]);
     }
 }
 
@@ -336,10 +449,11 @@ pub(super) fn run_in_checkout(
             .current_dir(&at)
             .env_clear()
             .envs(env)
+            .envs(crate::launch::core_limits())
             .envs(run_limits(&at))
             .env("CI", "1")
             .env("NO_COLOR", "1");
-        let ran = match setup::run(run, None, TESTS_TIMEOUT) {
+        let ran = match setup::run(run, None, git_limit(TESTS_TIMEOUT)) {
             Ok(Some(o)) => Ok(Some((
                 o.status.code().unwrap_or(-1),
                 format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
@@ -361,15 +475,15 @@ pub(super) fn name_command(check: &mut Value, runs: &[(PathBuf, Vec<String>)]) {
     }
 }
 
-/// In a throwaway checkout of the commit: the result is about exactly that commit, and whatever the tests generate
-/// can't look like the agent's uncommitted work.
+/// In a throwaway checkout of the commit `on`, for the result of the agent's commit `tip`: the result is about exactly
+/// that commit, and whatever the tests generate can't look like the agent's uncommitted work.
 /// `blocked`: the packages whose tests can't run, named in the result.
 /// `kept`: the commit's result when this is a run of another command (`store`).
 pub(super) fn run_tests(
     state: &Mutex<State>,
     project: &str,
     path: &str,
-    tip: &str,
+    [tip, on]: [&str; 2],
     runs: &[(PathBuf, Vec<String>)],
     blocked: &[PathBuf],
     kept: Option<Value>,
@@ -398,7 +512,7 @@ pub(super) fn run_tests(
         }
         turn
     });
-    let mut result = match run_in_checkout(project, path, tip, runs) {
+    let mut result = match run_in_checkout(project, path, on, runs) {
         None => check("none", "Couldn't run the tests", "Assieme couldn't make a checkout of this commit to test it."),
         Some(ran) => {
             let failing = claim::all_failing(&ran).filter(|_| blocked.is_empty());
@@ -407,7 +521,7 @@ pub(super) fn run_tests(
                 .map(|(dir, cmd, ran)| {
                     let one = match ran {
                         Ok(Some((rc, output))) => test_result(&cmd, rc, &output),
-                        Ok(None) => check("bad", "Tests took over 15 minutes, so they were stopped", ""),
+                        Ok(None) => unfinished("Tests took over 15 minutes, so they were stopped", ""),
                         Err(e) => test_result(&cmd, 127, &e),
                     };
                     (dir, one)
@@ -421,11 +535,23 @@ pub(super) fn run_tests(
         }
     };
     name_command(&mut result, runs);
+    if result["state"] == "bad" && on != tip {
+        // the checkout has the packages of the agent's copy
+        let changed = git(project, &[&["diff", "--name-only", tip, on, "--"], LOCKFILES].concat()).out;
+        if let Some(file) = changed.lines().next() {
+            let said = result["detail"].as_str().unwrap_or("");
+            let detail =
+                format!("{said}\n{file} has changed since this copy was made, so packages may be missing. {AGAIN}");
+            result["detail"] = json!(detail.trim_start());
+        }
+    }
+    result["on"] = json!(on);
     store(state, project, tip, kept, result);
 }
 
 impl Review {
     /// The test result for this commit; the run starts when there is none yet and `start` is set (only Review opening).
+    /// `on`: the commit the tests run on, `tested_on`; a result of another one is out of date. None takes the last one.
     /// `changed`: the branch's files, whose nearest test command runs.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn tests_check(
@@ -434,12 +560,27 @@ impl Review {
         project: &str,
         path: &str,
         tip: &str,
+        on: Option<&str>,
         changed: &[String],
         retest: bool,
         start: bool,
     ) -> Value {
         let key = (project.to_string(), tip.to_string());
         let mut st = lock(&self.state);
+        if worktree::is_clone(path) {
+            let mut none = check("none", "Tests didn't run", CONTAINER_TESTS);
+            none["on"] = json!(on.unwrap_or(tip));
+            st.tests.insert(key, none.clone()); // merge reads the stored result; without it container work could never merge
+            return none;
+        }
+        let old = |t: &Value| t["state"] != "running" && on.is_some_and(|on| !is_on(project, t, tip, on));
+        if st.tests.get(&key).is_some_and(old) {
+            if !start {
+                return untested();
+            }
+            st.tests.remove(&key); // the branch it merges into moved
+        }
+        let on = on.unwrap_or(tip);
         let early = st.tests.get(&key).is_some_and(|t| start && t["untested"] == true);
         // a narrower run came first: the full one starts as if none had run, with the other still beside it
         let extra = early.then(|| st.tests.remove(&key)).flatten().map(|t| t["extra"].clone());
@@ -448,11 +589,6 @@ impl Review {
         }
         if let Some(got) = st.tests.get(&key) {
             return got.clone();
-        }
-        if worktree::is_clone(path) {
-            let none = check("none", "Tests didn't run", CONTAINER_TESTS);
-            st.tests.insert(key, none.clone()); // merge reads the stored result; without it container work could never merge
-            return none;
         }
         if !start {
             return untested();
@@ -468,12 +604,13 @@ impl Review {
             }
         };
         name_command(&mut first, &runs);
+        first["on"] = json!(on);
         if let Some(extra) = extra {
             first["extra"] = extra;
         }
         st.tests.insert(key, first.clone());
         drop(st);
-        self.start_tests(project, path, tip, runs, blocked, None);
+        self.start_tests(project, path, [tip, on], runs, blocked, None);
         first
     }
 
@@ -494,12 +631,32 @@ impl Review {
         }
     }
 
-    /// Runs the tests of `tip` in the background; its check holds "running" until they end.
+    /// What the result `stored` of the commit `tip` was of: `tip` as it merges now ("together"), an earlier version of
+    /// the two ("earlier"), or `tip` alone, as it conflicts with its branch ("conflict"). None when that can't be told.
+    pub(crate) fn tested_state(&self, team: &str, role: &str, tip: &str, stored: &Value) -> Option<&'static str> {
+        let (project, _, branch, _) = self.worktree(team, role).ok()?;
+        let to = self.goes_to(&project, &branch).ok()?;
+        tested_on_top(&project, &self.onto(&project, &to, tip)?, tip, stored)
+    }
+
+    /// [`tested_on`] for the branch a merge of `branch` goes into, or for `base` when that is not known.
+    pub(super) fn combined(&self, project: &str, branch: &str, base: &str, tip: &str) -> String {
+        let to = self.goes_to(project, branch).unwrap_or_else(|_| base.into());
+        tested_on(project, &self.onto(project, &to, tip).unwrap_or(to), tip)
+    }
+
+    /// What a merge of `tip` into the branch `to` goes on top of: `to`, or `to` with the edits saved for the team.
+    /// None when git can't tell.
+    pub(super) fn onto(&self, project: &str, to: &str, tip: &str) -> Option<String> {
+        self.plan(project, to, tip).ok().map(|p| p.onto.unwrap_or_else(|| to.into()))
+    }
+
+    /// Runs the tests of `tip`, on the commit `on`, in the background; its check holds "running" until they end.
     pub(super) fn start_tests(
         &self,
         project: &str,
         path: &str,
-        tip: &str,
+        [tip, on]: [&str; 2],
         runs: Vec<(PathBuf, Vec<String>)>,
         blocked: Vec<PathBuf>,
         kept: Option<Value>,
@@ -507,10 +664,11 @@ impl Review {
         if runs.is_empty() {
             return;
         }
-        let (state, project, path, tip) = (self.state.clone(), project.to_string(), path.to_string(), tip.to_string());
+        let (state, project, path) = (self.state.clone(), project.to_string(), path.to_string());
+        let (tip, on) = (tip.to_string(), on.to_string());
         std::thread::spawn(move || {
-            run_guarded(&state, &project, &tip, kept.clone(), || {
-                run_tests(&state, &project, &path, &tip, &runs, &blocked, kept)
+            run_guarded(&state, &project, [&tip, &on], kept.clone(), || {
+                run_tests(&state, &project, &path, [&tip, &on], &runs, &blocked, kept)
             })
         });
     }
@@ -573,7 +731,7 @@ impl Review {
         Ok(json!({"set": plain}))
     }
 
-    /// `review.run_tests`: "Run the tests now" with the agent's own test command, on a checkout of its last commit. The
+    /// `review.run_tests`: "Run the tests now" with the agent's own test command, on its last commit as it merges. The
     /// app sends the command's folder and words; a session sends `command` as text. The team's chosen command runs
     /// whatever it is called (`make verify`). A failed run of another command stays the result Merge reads, and a
     /// pass of a command other than the team's full one never becomes it.
@@ -617,6 +775,8 @@ impl Review {
             && matches!(&runs[..], [(dir, cmd)] if *dir == Path::new(&wanted.dir) && words(cmd) == words(&wanted.argv));
         let mut running = check("running", "Running the tests…", "");
         running["command"] = json!(text);
+        let on = self.combined(&project, &branch, &base, &tip);
+        running["on"] = json!(on);
         let mut st = lock(&self.state);
         let before = st.tests.get(&(project.clone(), tip.clone())).cloned();
         if let Some(now) = before.as_ref().filter(|t| t["state"] == "running") {
@@ -627,15 +787,18 @@ impl Review {
                 "Assieme is already running the tests on this commit. Run this command when they have finished.",
             ));
         }
-        let kept = match before {
+        let mut kept = match before.filter(|t| is_on(&project, t, &tip, &on)) {
             Some(t) if t["state"] == "bad" && t["command"] != running["command"] && !teams_own => Some(t),
             _ if full => None,
             Some(t) if t["state"] != "bad" => Some(t),
             _ => Some(untested()),
         };
+        if let Some(kept) = &mut kept {
+            kept["on"] = json!(on);
+        }
         st.tests.insert((project.clone(), tip.clone()), running.clone());
         drop(st);
-        self.start_tests(&project, &path, &tip, vec![(PathBuf::from(&wanted.dir), wanted.argv)], vec![], kept);
+        self.start_tests(&project, &path, [&tip, &on], vec![(PathBuf::from(&wanted.dir), wanted.argv)], vec![], kept);
         Ok(running)
     }
 }

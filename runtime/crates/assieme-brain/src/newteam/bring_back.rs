@@ -3,7 +3,7 @@ use super::start::{Shared, container_ready, fill, finish, record};
 use super::*;
 use crate::comeback::{self, Cause, Dirs, Entry, Problem, Run, Switch, Why};
 use crate::team::{Back, First};
-use crate::{agenttools, brief, budget, fixes, panes, review, util};
+use crate::{agenttools, brief, budget, fixes, panes, preset, review, util};
 
 const FRESH: &str = "This copy may hold work from an earlier conversation that can't be opened any more. Read `git status` \
                      and `git log` to see where it got to, then finish the task in your brief.";
@@ -524,9 +524,10 @@ fn came_back(rt: &Runtime, tm: &Team, b: &Back, with: &Settings, s: &team::Start
             && x.role == s.role
             && old.as_ref().is_some_and(|e| x.address == e.address && x.created_ms == e.created_ms)
     });
+    let had = goes_on.then(|| old.as_ref().map_or(*preset::PRACTICES_VERSION, |e| e.practices));
     comeback::returned(&tm.name, &s.role, address, created, launch::resume(&b.role));
     if let Some(with) = with.get(&s.role) {
-        agenttools::started(&tm.folder, rt, &s.role, (address, created, &b.cwd), with, before.as_ref());
+        agenttools::started(&tm.folder, rt, &s.role, (address, created, &b.cwd), with, had, before.as_ref());
     }
     Ok(true)
 }

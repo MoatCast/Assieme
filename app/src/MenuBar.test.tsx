@@ -553,6 +553,15 @@ test("only menu items sit inside a menu: cards, keys and notes stay ordinary con
   expect(screen.getByRole("button", { name: "Turn on" }).closest("[role='menu']")).toBeNull();
 });
 
+test("an agent paused as its memory fills up reads as paused too, with its own answers", async () => {
+  b.menuState.mockResolvedValue({ ...STATE, teams: [{ ...STATE.teams[0], items: [
+    { role: "builder-3", state: "idle", since_s: 60, text: "Its memory filled up 5 times.", says: "", fix: "f3",
+      buttons: [{ id: "split", label: "Ask planner to split its task", kind: "action" }, { id: "resume", label: "Resume as it is", kind: "action" }] }] }] });
+  render(<MenuBar />);
+  await flush();
+  expect(document.querySelector(".mb-card")!.textContent).toMatch(/builder-3 paused at .*Ask planner to split its taskResume as it is$/);
+});
+
 test("an agent paused after a failed fix says what still fails above Give it a hint", async () => {
   b.menuState.mockResolvedValue({ ...STATE, count: 1, teams: [{ name: "checkout-service", where: "gpu-box", need: 1, items: [
     { role: "builder-3", state: "idle", since_s: 60, text: "`test_retry_backoff` still fails.", says: "", fix: "f3", buttons: [{ id: "hint", label: "Give it a hint", kind: "reply" }] }] }] });

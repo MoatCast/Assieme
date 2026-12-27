@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { expect, test, vi } from "vitest";
 import type { AgentLines, Lines, RoleDraft } from "./bridge";
-import Instructions, { GiveLines, writtenFor } from "./Instructions";
+import Instructions, { forLines, GiveLines, writtenFor } from "./Instructions";
 import { button } from "./test/helpers";
 
 const OF: AgentLines = { lines: [{ id: "tests", text: "Never weaken a test. If one looks wrong, ask `planner` with message_agent." }, { id: "report", text: "Tell `planner` when done." }],
@@ -111,4 +111,12 @@ test("a link to give the lines to others is there only while they differ, and th
   button("Use for b too");
   rerender(give({ added: ["x"] }, { added: ["x"], changed: {} }));
   screen.getByText("Also used for b");
+});
+
+test("the lines of the others follow whom a report goes to, not each letter of it", () => {
+  const asked = (text: string) => forLines([{ name: "builder", agent: "claude", brief: "x", lines: { changed: { "report-line": text, tests: "y" }, added: ["z"] } } as never])[0].lines;
+  expect(asked("Send it to {reviewer} now.")).toEqual({ changed: { "report-line": "{reviewer}" }, added: [] });
+  expect(asked("Send it to `reviewer` now.")).toEqual({ changed: { "report-line": "`reviewer`" }, added: [] });
+  expect(asked("Tell the person.")).toEqual({ changed: { "report-line": "" }, added: [] });
+  expect(forLines([{ name: "builder", agent: "claude", brief: "x", lines: { changed: { tests: "y" }, added: ["z"] } } as never])[0].lines).toBeUndefined();
 });

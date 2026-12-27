@@ -124,6 +124,30 @@ pub(crate) enum Run {
     Unclean,
 }
 
+fn codex_refused(turn: &Turn, out: &str) -> bool {
+    turn.source == "codex" && crate::adapters::CODEX_REFUSED.is_match(out)
+}
+
+/// Whether the call was sent to, or ended up in, the background.
+fn in_background(turn: &Turn, call: &turn::Call) -> bool {
+    let out = call.result.as_ref().map_or("", |(o, _)| o.as_str());
+    background(&turn.rows[call.row], &call.command)
+        || out.contains("running in background with ID")
+        || out.contains("backgrounded")
+        || out.contains("Process running with session ID")
+}
+
+/// Whether the call ran no test: Codex refused it, each of its test commands only lists or compiles, or it has no
+/// result and is not still running in the background.
+fn ran_no_test(turn: &Turn, call: &turn::Call, extra: &[String]) -> bool {
+    let tests = runs::test_segments(&call.command, extra);
+    let list_only = !tests.is_empty() && tests.iter().all(|w| w.iter().any(|w| NO_RUN.contains(&w.as_str())));
+    match &call.result {
+        Some((out, _)) => list_only || codex_refused(turn, out),
+        None => list_only || !in_background(turn, call),
+    }
+}
+
 /// How a test call ended. `Passed` needs positive evidence that it ran in the foreground and exited with code 0.
 pub(crate) fn run_state(turn: &Turn, call: &turn::Call) -> Run {
     let Some((out, failed)) = &call.result else { return Run::Unclean };
@@ -138,7 +162,7 @@ pub(crate) fn run_state(turn: &Turn, call: &turn::Call) -> Run {
     let finished = if codex {
         CODEX_EXIT_0.is_match(header)
             && !header.contains("Process running with session ID")
-            && !crate::adapters::CODEX_REFUSED.is_match(out)
+            && !codex_refused(turn, out)
     } else {
         !out.contains("running in background with ID") && !out.contains("backgrounded")
     };
@@ -163,8 +187,8 @@ struct FromFile {
     /// The read's row.
     row: usize,
     file: String,
-    passed: i64,
-    failed: i64,
+    /// Tests passed and failed; None when only a test file failed.
+    counts: Option<(i64, i64)>,
 }
 
 /// A test call that wrote to a file, judged from the first later read of that file: a summary with failures fails, one
@@ -174,15 +198,17 @@ fn from_file(turn: &Turn, calls: &[turn::Call], call: &turn::Call, extra: &[Stri
     let Out::File(file) = run.out else { return None };
     let read = runs::reads(turn, calls, call.row, &file)?;
     let program = run.command.map(|c| c.program()).unwrap_or_default();
-    let (passed, failed) = runs::counts(&program, &read.result.as_ref()?.0);
-    let state = if failed > 0 {
+    let output = &read.result.as_ref()?.0;
+    let (passed, failed) = runs::counts(&program, output);
+    let state = if failed > 0 || runs::file_failed(output) {
         Run::Failed
     } else if passed > 0 && runs::only_test(&call.command, extra).is_some() {
         Run::Passed
     } else {
         return None;
     };
-    Some(FromFile { run: state, row: read.row, file, passed, failed })
+    let counts = (failed > 0 || state == Run::Passed).then_some((passed, failed));
+    Some(FromFile { run: state, row: read.row, file, counts })
 }
 
 /// Node's runner piped into `tail`: the kept end of its output is the runner's own summary, so the run is judged from
@@ -199,14 +225,24 @@ fn from_tail(turn: &Turn, call: &turn::Call, extra: &[String]) -> Option<Run> {
     if failed > 0 { Some(Run::Failed) } else { (passed > 0).then_some(Run::Passed) }
 }
 
-/// Why a test call can't be read, as a state key and its file or program: the run went to a file never read, its
-/// output went through a pipe, or it ran in the background.
+/// Whether a foreground test call's own kept output shows failed tests, whatever its exit status says (`| tail`
+/// reports tail's). A cut output can't show a pass, so none is read from it.
+fn shows_failure(turn: &Turn, call: &turn::Call, extra: &[String]) -> bool {
+    if ran_no_test(turn, call, extra) || in_background(turn, call) {
+        return false;
+    }
+    if runs::test_run(&call.command, extra).is_none_or(|r| r.out == Out::Background) {
+        return false;
+    }
+    call.result.as_ref().is_some_and(|(out, _)| runs::summary_failed(out))
+}
+
+/// Why a test call can't be read, as a state key and its file or program: it ran no test, the run went to a file
+/// never read, its output went through a pipe, or it ran in the background.
 fn why_unclean(turn: &Turn, call: &turn::Call, extra: &[String]) -> (&'static str, Vec<String>) {
-    let out = call.result.as_ref().map_or("", |(o, _)| o.as_str());
-    let background = background(&turn.rows[call.row], &call.command)
-        || out.contains("running in background with ID")
-        || out.contains("backgrounded")
-        || out.contains("Process running with session ID");
+    if ran_no_test(turn, call, extra) {
+        return ("no_run", vec![]);
+    }
     match runs::test_run(&call.command, extra).map(|r| r.out) {
         Some(Out::File(file)) => {
             let calls = turn::raw(&turn.rows[..=turn.end]).calls;
@@ -220,7 +256,7 @@ fn why_unclean(turn: &Turn, call: &turn::Call, extra: &[String]) -> (&'static st
         }
         Some(Out::Pipe(program)) if !program.is_empty() => ("piped", vec![program]),
         Some(Out::Background) => ("background", vec![]),
-        _ if background => ("background", vec![]),
+        _ if in_background(turn, call) => ("background", vec![]),
         _ => ("unclean_run", vec![]),
     }
 }
@@ -238,7 +274,10 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
         .map(|c| match run_state(turn, c) {
             Run::Unclean => match from_file(turn, &calls, c, extra) {
                 Some(read) => (c, read.run, Some(read)),
-                None => (c, from_tail(turn, c, extra).unwrap_or(Run::Unclean), None),
+                None => {
+                    let failed = || shows_failure(turn, c, extra).then_some(Run::Failed);
+                    (c, from_tail(turn, c, extra).or_else(failed).unwrap_or(Run::Unclean), None)
+                }
             },
             s => (c, s, None),
         })
@@ -262,14 +301,16 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
         if let Some(r) = cited.and_then(|(.., r)| r.as_ref()) {
             return Fact {
                 files: vec![r.file.clone()],
-                passed: Some(r.passed),
-                total: Some(r.passed + r.failed),
+                passed: r.counts.map(|(passed, _)| passed),
+                total: r.counts.map(|(passed, failed)| passed + failed),
                 ..make(mark, state, r.row)
             };
         }
-        // a run whose own output ends on a summary (Node, Bun) says its counts there
+        // a run whose own output ends on a summary (Node, Bun) says its counts there; one judged a failure from an
+        // unclean call's output may show only part of them
+        let whole = |c: &turn::Call| run_state(turn, c) != Run::Unclean || from_tail(turn, c, extra).is_some();
         let counted = cited
-            .filter(|(c, ..)| runs::only_test(&c.command, extra).is_some())
+            .filter(|(c, ..)| whole(c) && runs::only_test(&c.command, extra).is_some())
             .and_then(|(c, ..)| c.result.as_ref())
             .and_then(|(out, _)| runs::summary(out));
         return Fact {
@@ -278,7 +319,16 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
             ..make(mark, state, row)
         };
     }
-    match after().rfind(|c| class(&c.command, "project")) {
+    if let Some(call) = after().rfind(|c| class(&c.command, "project")) {
+        return make(Mark::CannotTell, "project_command", call.row);
+    }
+    // a shell step that both writes and tests is itself the last edit; the order inside it is not read
+    let same = || calls.iter().filter(|c| c.row == turn.last_edit && c.change.is_none());
+    if let Some(call) = same().find(|c| class(&c.command, "test")) {
+        let run = runs::test_run(&call.command, extra).and_then(|r| r.command);
+        return Fact { run, ..make(Mark::CannotTell, "same_step", call.row) };
+    }
+    match same().find(|c| class(&c.command, "project")) {
         Some(call) => make(Mark::CannotTell, "project_command", call.row),
         None => make(Mark::Mismatch, "none_ran", turn.last_edit),
     }
@@ -313,8 +363,10 @@ fn names(command: &str, path: &str) -> bool {
     })
 }
 
-/// Fact 2: files the branch diff changed that none of the agent's edit calls wrote.
-pub fn outside_edits(edited: &[(String, usize)], turn: &Turn, diff: Option<&str>) -> Fact {
+/// Fact 2: files the branch diff changed that none of the agent's edit calls wrote. The ones no shell step may have
+/// written either are named first; when a shell step may have written each of them, the fact cannot tell. `elsewhere`:
+/// the files a shell step in another of the agent's sessions may have written.
+pub fn outside_edits(edited: &[(String, usize)], turn: &Turn, diff: Option<&str>, elsewhere: &[String]) -> Fact {
     let Some(diff) = diff else { return fact(FactKind::OutsideEdits, Mark::CannotTell, "too_big") };
     if quoted_header(diff) {
         return fact(FactKind::OutsideEdits, Mark::CannotTell, "unreadable_path");
@@ -325,12 +377,19 @@ pub fn outside_edits(edited: &[(String, usize)], turn: &Turn, diff: Option<&str>
         return fact(FactKind::OutsideEdits, Mark::Matches, "all_from_edits");
     }
     let calls = turn::raw(&turn.rows).calls;
+    let shell_step = |f: &str| calls.iter().find(|c| c.change.is_none() && turn::shell_edit(&c.command, f));
+    let unwritten: Vec<String> =
+        outside.iter().filter(|f| shell_step(f).is_none() && !elsewhere.contains(f)).cloned().collect();
+    let (mark, state, outside) = if unwritten.is_empty() {
+        (Mark::CannotTell, "shell_step", outside)
+    } else {
+        (Mark::Mismatch, "outside", unwritten)
+    };
     let cites = outside[..outside.len().min(LISTED)]
         .iter()
         .map(|f| {
-            // the shell step that wrote it, else one that names it and changes files
-            let shell = calls.iter().find(|c| c.change.is_none() && turn::shell_edit(&c.command, f));
-            let step = shell.or_else(|| {
+            // the shell step that may have written it, else one that names it and changes files
+            let step = shell_step(f).or_else(|| {
                 calls.iter().find(|c| {
                     c.change.is_none()
                         && names(&c.command, f)
@@ -344,7 +403,7 @@ pub fn outside_edits(edited: &[(String, usize)], turn: &Turn, diff: Option<&str>
         files: outside.iter().take(LISTED).cloned().collect(),
         more: outside.len().saturating_sub(LISTED),
         cites,
-        ..fact(FactKind::OutsideEdits, Mark::Mismatch, "outside")
+        ..fact(FactKind::OutsideEdits, mark, state)
     }
 }
 

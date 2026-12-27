@@ -218,8 +218,8 @@ fn a_failed_fix_pauses_only_an_agent_that_no_longer_moves() {
         let s = scratch(&format!("moving-{moving}"));
         let (_b, _gate, _outbox) = brain(&s);
         let at = now();
-        let fix = json!({"id": "f1", "at": fixes::check_until(at), "action": "nudge", "agent": "dev", "team": "shop", "by": "auto",
-            "ok": true, "problem": "shop/dev/nudge/x", "measured": {}, "check_until": fixes::check_until(at)});
+        let fix = json!({"id": "f1", "at": fixes::check_until(at, &Value::Null), "action": "nudge", "agent": "dev", "team": "shop", "by": "auto",
+            "ok": true, "problem": "shop/dev/nudge/x", "measured": {}, "check_until": fixes::check_until(at, &Value::Null)});
         let log = s.dir.join("state/assieme/actions.jsonl");
         std::fs::create_dir_all(log.parent().unwrap()).unwrap();
         std::fs::write(&log, format!("{fix}\n")).unwrap();

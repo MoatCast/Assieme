@@ -199,10 +199,11 @@ impl Review {
             let result = merge_result(&project, onto, &tip).map_err(|e| err(format!("Not merged: {e}")))?;
             let changed = committed(role, [&project, &base, &tip])?;
             // asked again after a failure, they run again: what was missing may be there now
-            let mut check = self.tests_check(team, &project, &path, &result, &changed, turn == 0, true);
+            let mut check = self.tests_check(team, &project, &path, &result, Some(&result), &changed, turn == 0, true);
             while check["state"] == "running" {
                 std::thread::sleep(Duration::from_millis(200));
-                check = self.stored_tests(&project, &result).unwrap_or_default();
+                // a run that Review started can be of another combination: it does not count, and this one's starts
+                check = self.tests_check(team, &project, &path, &result, Some(&result), &changed, false, true);
             }
             let tests = passed(&check, &base, result == tip).inspect_err(|e| {
                 self.log_not_merged(team, by, role, &into, e.message.trim_start_matches("Not merged: "));

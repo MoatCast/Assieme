@@ -167,13 +167,21 @@ pub(crate) fn shell_edit(command: &str, file: &str) -> bool {
     static TARGET: LazyLock<regex::Regex> = LazyLock::new(|| {
         let word = r#"['"]?([^\s'";&|<>()]+)"#;
         let to = r#"(?:^|[^0-9&>-])>>?\s*"#; // `2>&1` and `->` are not writes
-        let copy = r#"\b(?:cp|mv|install)\s+[^;&|\n]*?\s"#;
+        let copy = r#"\b(?:cp|mv)\s+[^;&|\n]*?\s"#;
         let end = r#"['"]?\s*(?:$|[;&|\n)])"#;
         regex::Regex::new(&format!(r#"{to}{word}|\btee\s+(?:-a\s+)?{word}|{copy}{word}{end}"#)).unwrap()
     });
+    // only where a command starts: `pip install -r requirements.txt` writes no such file. Apart from `TARGET`, whose
+    // match may end on the separator this one starts with
+    static INSTALL: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r#"(?:^|[;&|(\n]|\b(?:sudo|then|do|else)\s)\s*(?:/\S*/)?install\s+[^;&|\n]*[ \t]['"]?([^\s'";&|<>()]+)"#,
+        )
+        .unwrap()
+    });
     let anywhere = (IN_PLACE.is_match(command) || PYTHON.is_match(command)) && names_file(command, file);
-    anywhere
-        || TARGET.captures_iter(command).any(|c| (1..=3).filter_map(|i| c.get(i)).any(|t| names_file(t.as_str(), file)))
+    let mut targets = TARGET.captures_iter(command).chain(INSTALL.captures_iter(command));
+    anywhere || targets.any(|c| c.iter().skip(1).flatten().any(|t| names_file(t.as_str(), file)))
 }
 
 /// The 1-based position of `row` among the steps of the file.

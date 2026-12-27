@@ -117,6 +117,7 @@ function noteText(r: ActivityRow): string {
     if (!r.held_for) return "Its message had no new work, so it was held";
     return `Its message to \`${r.held_for}\` had no new work, so ${r.held_until ? `it was held until ${r.held_until}` : `it is held until \`${r.held_for}\` is working`}`;
   }
+  if (r.measured?.filling != null) return "Its memory kept filling up, so it was asked to read less at a time";
   // a hint before a step is never checked, so it has no outcome
   return r.outcome === null ? "Assieme gave it a hint before its next step" : `It made no progress${min ? ` for ${min} min` : ""}, so it was asked to try another way`;
 }

@@ -200,6 +200,12 @@ fn agent_address() -> Option<String> {
     (env("ASM_SESSION")? == Runtime::new("assieme", None).session).then(|| env("ASM_TERMINAL_ID")).flatten()
 }
 
+/// The team practices of the agent in this terminal, as the brain has them now; "" when there are none or no answer.
+pub fn own_lines() -> String {
+    let lines = agent_address().and_then(|a| call("mcp.lines", json!({"address": a}), None).ok());
+    lines.and_then(|l| l.as_str().map(String::from)).unwrap_or_default()
+}
+
 /// What a tool returns: an object as structured content, text as it is, a failure as an error the client can show.
 fn done(r: Result<Value, String>) -> CallToolResult {
     match r {

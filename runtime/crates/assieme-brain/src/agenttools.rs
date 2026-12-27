@@ -100,7 +100,13 @@ const FULL_RULES: &str = "full_rules";
 const TELLS: [&str; 3] = ["brief", "lines", FULL_RULES];
 
 /// What a change of an agent's instructions tells it, before them.
-const TOLD: &str = "Your instructions changed. From your next task, follow these:";
+const TOLD: &str = "Your instructions changed";
+
+/// After `TOLD` when they follow from a change of another agent: a change of its own that is taken back leaves these.
+const BY_TEAM: &str = " because the team changed";
+
+/// After `TOLD` when Assieme's own rules are other than those the conversation started with.
+const BY_RULES: &str = " because Assieme's rules changed";
 
 /// One change of settings at a time, also against an agent that is about to restart with them.
 pub(crate) static CHANGING: Mutex<()> = Mutex::new(());
@@ -148,7 +154,6 @@ fn must_tell(was: &Map<String, Value>, now: &Map<String, Value>) -> bool {
 }
 
 /// The new instructions the agent must be told, with the lines on how it works when these changed.
-// shortcut: the agents below it are not told that they now ask it, not the person; a new start of the team tells them
 fn to_tell(folder: &Path, role: &str, was: &Map<String, Value>, now: &Map<String, Value>) -> Option<String> {
     if !must_tell(was, now) {
         return None;
@@ -160,6 +165,19 @@ fn to_tell(folder: &Path, role: &str, was: &Map<String, Value>, now: &Map<String
     preset::load(folder, true).ok().and_then(brief)
 }
 
+/// As `to_tell`, for an agent that may not have read an earlier message with lines that follow from another agent's
+/// change: it gets all its lines as they are now, and that message goes.
+fn still_to_tell(
+    folder: &Path,
+    role: &str,
+    address: &str,
+    was: &Map<String, Value>,
+    now: &Map<String, Value>,
+) -> Option<String> {
+    let unread = told(address).iter().any(by_others);
+    if unread && !restarts(was, now).1 { instructions(folder).remove(role) } else { to_tell(folder, role, was, now) }
+}
+
 /// `was`, with the instructions of `now`.
 fn with_instructions(mut was: Map<String, Value>, now: &Map<String, Value>) -> Map<String, Value> {
     for k in TELLS {
@@ -169,6 +187,15 @@ fn with_instructions(mut was: Map<String, Value>, now: &Map<String, Value>) -> M
         };
     }
     was
+}
+
+fn marked(n: &Value, why: &str) -> bool {
+    text(n, "text").strip_prefix(TOLD).is_some_and(|t| t.starts_with(why))
+}
+
+/// A held message that its own settings don't account for.
+fn by_others(n: &Value) -> bool {
+    marked(n, BY_TEAM) || marked(n, BY_RULES)
 }
 
 /// The messages about its instructions held for the agent in this terminal.
@@ -222,11 +249,50 @@ pub fn follow_default(
 }
 
 /// Holds one message with these instructions for the agent, in the place of an earlier one it has not read.
-fn tell(rt: &Runtime, address: &str, cwd: &str, brief: Option<&str>) -> Result<(), BrainError> {
+fn tell(rt: &Runtime, address: &str, cwd: &str, brief: Option<&str>, why: &str) -> Result<(), BrainError> {
     let old = told(address);
+    let kept = || [BY_TEAM, BY_RULES].into_iter().find(|w| old.iter().any(|n| marked(n, w))).unwrap_or("");
+    let why = if why.is_empty() { kept() } else { why };
     let gone = if old.is_empty() { Ok(()) } else { quiet::forget_delivered(&old) };
-    let held = |b: &str| quiet::hold_for_all(&[(address, cwd, format!("{TOLD}\n\n{b}"))], rt);
+    let held = |b: &str| {
+        quiet::hold_for_all(&[(address, cwd, format!("{TOLD}{why}. From your next task, follow these:\n\n{b}"))], rt)
+    };
     gone.and_then(|()| brief.map_or(Ok(()), held)).map_err(|e| BrainError::new(e.to_string()))
+}
+
+/// The instructions of each agent of a team, as a start would give them.
+fn instructions(folder: &Path) -> BTreeMap<String, String> {
+    let team = preset::load(folder, true).map(|t| t.roles).unwrap_or_default();
+    // a first task is given once, by the start
+    let but_task = |b: String| match (b.find(team::FIRST_TASK), b.find(preset::LINES_HEAD)) {
+        (Some(from), Some(to)) if from < to => format!("{}{}", &b[..from], &b[to..]),
+        _ => b,
+    };
+    team.into_iter().map(|r| (r.name, but_task(r.brief))).collect()
+}
+
+/// Saves a change of the team with `save`, then tells the running agents whose lines follow from it: whom they ask or
+/// send their work to. `role` is the one that changed, which is told where that is done.
+pub(crate) fn others_follow<T>(folder: &Path, rt: &Runtime, role: &str, save: impl FnOnce() -> T) -> T {
+    let was = instructions(folder);
+    let out = save();
+    let now = instructions(folder);
+    let mut new = now.iter().filter(|(n, b)| *n != role && was.get(*n).is_some_and(|w| w != *b)).peekable();
+    if new.peek().is_none() {
+        return out;
+    }
+    let team = preset::load(folder, false).map(|t| t.name).unwrap_or_default();
+    let rows = rt.list(&BTreeMap::from([(team::TEAM.to_string(), team.clone())]), false).unwrap_or_default();
+    for (name, brief) in new {
+        // one that doesn't run reads it once its conversation is brought back
+        let live = live_row(&rows, name).map(|r| (text(r, "address").to_string(), text(r, "cwd").to_string()));
+        let place = live.or_else(|| comeback::known(&team, name).map(|(_, e)| (e.address, e.folder)));
+        let Some((address, cwd)) = place else { continue };
+        if let Err(e) = tell(rt, &address, &cwd, Some(brief), BY_TEAM) {
+            eprintln!("brain: {name} wasn't told its new instructions ({})", e.message);
+        }
+    }
+    out
 }
 
 /// What the agent in a live terminal has by now: it has read new instructions once no message with them is held.
@@ -348,10 +414,10 @@ fn apply(
         Some(x) => x.was.clone(),
         None => saved,
     };
-    newteam::rewrite_role(&folder, role_name, &change)?;
+    others_follow(&folder, rt, role_name, || newteam::rewrite_role(&folder, role_name, &change))?;
     let finish = || -> Result<(bool, &'static str), BrainError> {
         let saved = settings(&role_of(teams, team_name, role_name, false)?.2);
-        let ((restart, new), brief) = (restarts(&was, &saved), to_tell(&folder, role_name, &was, &saved));
+        let (restart, new) = restarts(&was, &saved);
         let waits = was != saved && !(scheduled && restart);
         let when = match live {
             Some(_) if waits => "next_task",
@@ -359,8 +425,10 @@ fn apply(
             _ => "next_start",
         };
         let Some((address, created_ms, cwd)) = &place else { return Ok((false, when)) };
-        // one that doesn't run is told once it is back
-        tell(rt, address, cwd, brief.as_deref().filter(|_| live.is_some()))?;
+        let brief = still_to_tell(&folder, role_name, address, &was, &saved);
+        // one that doesn't run is told of its own change once it is back
+        let brief = brief.filter(|_| live.is_some() || told(address).iter().any(by_others));
+        tell(rt, address, cwd, brief.as_deref(), "")?;
         let x = Changed {
             role: role_name.into(),
             address: address.clone(),
@@ -374,7 +442,7 @@ fn apply(
     let (new_conversation, when) = match finish() {
         Ok(got) => got,
         Err(e) => {
-            newteam::rewrite_role(&folder, role_name, &old)?;
+            others_follow(&folder, rt, role_name, || newteam::rewrite_role(&folder, role_name, &old))?;
             return Err(e);
         }
     };
@@ -469,13 +537,15 @@ pub(crate) fn to_restart(folder: &Path, team_name: &str, rows: &[Value], now_ms:
 }
 
 /// The agent runs at `address` since a moment, started with the settings `with`. What it still has to get waits on:
-/// its instructions when its conversation goes on (`before`: what it had there), and any change made meanwhile.
+/// its instructions when its conversation goes on, which `had` the rules of that version (`before`: what it had there),
+/// and any change made meanwhile.
 pub(crate) fn started(
     folder: &Path,
     rt: &Runtime,
     role_name: &str,
     (address, created_ms, cwd): (&str, u64, &str),
     with: &Map<String, Value>,
+    had: Option<u32>,
     before: Option<&Changed>,
 ) {
     let _one = lock(&CHANGING);
@@ -485,8 +555,29 @@ pub(crate) fn started(
     if let Some(x) = before {
         was = with_instructions(was, &x.was);
     }
-    if let Err(e) = tell(rt, address, cwd, to_tell(folder, role_name, &was, &saved).as_deref()) {
-        eprintln!("brain: {role_name} wasn't told its new instructions ({})", e.message);
+    // a new conversation starts with all its lines
+    let other_rules = had.is_some_and(|v| v != *preset::PRACTICES_VERSION) && !restarts(&was, &saved).1;
+    let (brief, why) = match had {
+        Some(_) if other_rules => (instructions(folder).remove(role_name), BY_RULES),
+        Some(_) => (still_to_tell(folder, role_name, address, &was, &saved), ""),
+        None => (to_tell(folder, role_name, &was, &saved), ""),
+    };
+    let hold =
+        |name: &str, address: &str, cwd: &str, brief: Option<&str>, why: &str| match tell(rt, address, cwd, brief, why)
+        {
+            Ok(()) => comeback::has_present_rules(&tm.name, name),
+            Err(e) => eprintln!("brain: {name} wasn't told its new instructions ({})", e.message),
+        };
+    hold(role_name, address, cwd, brief.as_deref(), why);
+    // a teammate that runs on with other rules would not fit this one, which now has the present ones
+    let rows = rt.list(&BTreeMap::from([(team::TEAM.to_string(), tm.name.clone())]), false).unwrap_or_default();
+    for (name, brief) in instructions(folder) {
+        let Some(row) = live_row(&rows, &name).filter(|_| name != role_name) else { continue };
+        let at = text(row, "address");
+        let other = |(_, e): (String, comeback::Entry)| e.address == at && e.practices != *preset::PRACTICES_VERSION;
+        if comeback::known(&tm.name, &name).is_some_and(other) {
+            hold(&name, at, text(row, "cwd"), Some(&brief), BY_RULES);
+        }
     }
     let x = Changed { role: role_name.into(), address: address.into(), created_ms, was, ..Changed::default() };
     let waits = x.was != saved;
@@ -685,4 +776,54 @@ pub fn move_kind(teams: &Path, rt: &Runtime, team_name: &str, from: &str) -> Res
         }
     });
     Ok(json!({"ok": true, "detail": ""}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{ENV, FakeCore, Temp};
+
+    /// The builder's own report no longer names the reviewer, so its lead has to ask for the reviews again.
+    #[test]
+    fn a_change_of_one_agent_reaches_those_whose_lines_follow_from_it() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+        unsafe { std::env::set_var("XDG_STATE_HOME", tmp.state()) };
+        let role = |name: &str, more: &str| {
+            std::fs::write(tmp.0.join(format!("{name}.md")), "Work.").unwrap();
+            format!("[[role]]\nname = \"{name}\"\nagent = \"claude\"\nkind = \"{name}\"\n{more}\n")
+        };
+        let write = |own: &str| {
+            let roles = [
+                role("planner", "checkout = \"read-only\""),
+                role("builder", &format!("parent = \"planner\"\n{own}")),
+                role("reviewer", "checkout = \"read-only\"\nparent = \"planner\""),
+            ];
+            std::fs::write(tmp.0.join("team.toml"), format!("name = \"shop\"\n{}", roles.concat())).unwrap();
+        };
+        write("");
+        let row = |address: &str, name: &str| {
+            json!({"address": address, "state": "live", "created_ms": 1, "cwd": tmp.0,
+                   "labels": {"assieme.team": "shop", "assieme.role": name}})
+        };
+        let sock = tmp.0.join("core.sock");
+        let rows = json!({"terminals": [row("t1", "planner"), row("t2", "builder")]});
+        let _core = FakeCore::start(&sock, [("terminal.list", rows)].into());
+        let rt = Runtime::new("assieme", Some(sock));
+        others_follow(&tmp.0, &rt, "builder", || write("job = \"builds\""));
+        assert_eq!(waiting(), 0, "no line follows from its job");
+        others_follow(&tmp.0, &rt, "builder", || write("[role.lines.changed]\nreport-line = \"Tell `{lead}`.\""));
+        assert_eq!(told("t1").len(), 1);
+        assert!(text(&told("t1")[0], "text").contains("ask `reviewer` to review its commit"));
+        assert!(told("t2").is_empty(), "the one that changed is told by its own change");
+        let (was, now) = (
+            Map::from_iter([("agent".into(), json!("claude"))]),
+            Map::from_iter([("agent".into(), json!("claude")), ("model".into(), json!("haiku"))]),
+        );
+        let still = still_to_tell(&tmp.0, "planner", "t1", &was, &now).unwrap();
+        assert!(still.contains("ask `reviewer` to review its commit"), "a new model does not take it back");
+        std::fs::write(tmp.0.join("builder.md"), format!("Work.\n\n{}Go.", team::FIRST_TASK)).unwrap();
+        assert!(!instructions(&tmp.0)["builder"].contains("Go."), "its first task is given once");
+    }
 }

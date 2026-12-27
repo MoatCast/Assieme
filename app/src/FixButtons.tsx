@@ -96,8 +96,9 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   const buttons = fix?.buttons ?? [];
   const done = !!fix && pressed === fix.id && !fix.failed; // an answer that never arrived can be given again
   const reply = buttons.find((b) => b.kind === "reply" && b.id !== "hint");
+  const resume = buttons.some((b) => b.id === "split") ? buttons.find((b) => b.id === "resume") : undefined; // the quiet way out, beside Ask planner
   const deny = buttons.filter((b) => b.kind === "deny"); // last of the answers, whatever order they came in
-  const answers = [...buttons.filter((b) => (b.kind !== "reply" || b.id === "hint") && b.kind !== "deny"), ...deny];
+  const answers = [...buttons.filter((b) => (b.kind !== "reply" || b.id === "hint") && b.kind !== "deny" && b !== resume), ...deny];
   // Answers that arrive after the card (the model suggests them a few seconds late) go after the buttons already there, and
   // answer nothing for a moment, so a click aimed at Write a reply never lands on one (bug 68).
   // Per question, by its text, as the id also changes when answers join it; per problem, by its key.
@@ -145,7 +146,8 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
       {(note || fix?.failed) && <p className="card-note" role="alert">{note || fix?.failed}</p>}
       <div className="card-buttons">
         {!late && keysEl}
-        {!fix?.budget && (reply || (pane.reachable !== false && !answers.some((b) => b.id === "hint"))) && (
+        {resume && <TextAction disabled={pending || done || settling} onClick={() => void press(resume)}>{resume.label}</TextAction>}
+        {!fix?.budget && !resume && (reply || (pane.reachable !== false && !answers.some((b) => b.id === "hint"))) && (
           <TextAction className="reply" onClick={() => (replyHere ? replyHere.setDraft("") : onOpenTerminal(pane.role))}>Write a reply</TextAction>
         )}
         {late && keysEl}

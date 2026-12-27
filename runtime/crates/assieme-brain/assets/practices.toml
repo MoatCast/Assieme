@@ -4,9 +4,10 @@
 # (assieme://practices).
 # `say`: the sentences of a rule. An agent gets those whose every word in `to` is true of it (`preset::traits`), and
 # false for a word with `!` before it. {lead} is the agent it reports to; {ask} is how it asks: the person, the team's
-# steward or a lead with Full control; {merger} is who merges; {reviewer} its reviewers; {base} the project's branch.
+# steward or a lead with Full control; {merger} is who merges; {reviewer} its reviewers, or the one beside it under the
+# same lead; {base} the project's branch.
 # The words were tried with real agents on 26 December 2026: change them only with a new trial.
-version = 4
+version = 5
 
 [[group]]
 id = "reviews"
@@ -52,11 +53,15 @@ detail = "Finished work does not notify another agent by itself, so this message
 [[group.rule]]
 id = "report-line"
 title = "A report when work is done or blocked"
-detail = "A builder sends its lead the commit, its tests with their results and what it did not check. A reviewer sends the verdict and each problem. An agent with no lead reports to you."
+detail = "A builder sends the commit, its tests with their results and what it did not check: to the reviewer if its lead has exactly one, else to its lead. That reviewer returns problems to the builder and tells the lead once the work is approved. An agent with no lead reports to you."
 say = [
-  { to = ["edits", "has-lead"], text = "When a piece of work is done or blocked, or needs a decision, tell `{lead}` which in one short message with message_agent. Include what changed or what you need, the commit, the tests you ran with their results, and what you did not check. When it is done, also call `report` with `done` and one line on the result." },
+  { to = ["sends-reviews"], text = "When a commit is done, send it to {reviewer} in one message with message_agent: what you were asked to do, the commit, the tests you ran with their results, and what you did not check. Do not tell `{lead}` as well, {reviewer} does that after the review. Then call `report` with `done` and one line on the result. If {reviewer} asks for changes, make them and send the new commit. If your work has no commit, {reviewer} cannot be reached, or you are blocked or need a decision, tell `{lead}` instead, in one short message." },
+  { to = ["edits", "has-lead", "!sends-reviews", "!takes-reviews"], text = "When a piece of work is done or blocked, or needs a decision, tell `{lead}` which in one short message with message_agent. Include what changed or what you need, the commit, the tests you ran with their results, and what you did not check. When it is done, also call `report` with `done` and one line on the result." },
   { to = ["edits", "!has-lead"], text = "When your work is done, report what you changed, the commit, the tests you ran with their results, and what you did not check." },
-  { to = ["reviews", "has-lead"], text = "When a review is done, also send `{lead}` the verdict, each problem and what you did not check, in one message with message_agent. If you are blocked, send what you need instead." },
+  { to = ["takes-reviews"], text = "The builders send you their finished work themselves. When a review is done, also send the verdict, each problem and what you did not check in one message with message_agent: to the agent that sent you the work if changes are needed, or to `{lead}` if you approve, with that agent's name and the commit. From the third \"changes needed\" for the same change, tell `{lead}` instead of that agent. If you are blocked, send `{lead}` what you need." },
+  { to = ["skipped"], text = "The builders send their finished work to {reviewer} themselves, and {reviewer} tells you when it is approved. Do not ask for these reviews, and do not pass their results on." },
+  { to = ["leads", "gets-reviews", "!skipped", "!merges"], text = "When a builder is done, ask {reviewer} to review its commit." },
+  { to = ["reviews", "has-lead", "!takes-reviews"], text = "When a review is done, also send `{lead}` the verdict, each problem and what you did not check, in one message with message_agent. If you are blocked, send what you need instead." },
 ]
 
 [[group]]
@@ -125,7 +130,8 @@ id = "merge"
 title = "Merges after review and full tests"
 detail = "The agent is told to wait for the reviewer's approval. Assieme runs the full tests before each merge, if the project has any, and a failed test stops it. You can undo a merge for 24 hours, unless it is pushed or the branch gets another commit first."
 say = [
-  { to = ["merges", "leads", "gets-reviews"], text = "When a builder is done, ask {reviewer} to review its commit. Once {reviewer} {approves}, merge it into `{base}` with merge_work, which runs the full tests first. If changes are needed or the merge fails, send the work back to the builder." },
+  { to = ["merges", "skipped"], text = "Once {reviewer} approves a builder's commit, merge it into `{base}` with merge_work, which runs the full tests first. If the merge fails, send the work back to the builder." },
+  { to = ["merges", "leads", "gets-reviews", "!skipped"], text = "When a builder is done, ask {reviewer} to review its commit. Once {reviewer} {approves}, merge it into `{base}` with merge_work, which runs the full tests first. If changes are needed or the merge fails, send the work back to the builder." },
   { to = ["merges", "leads", "!gets-reviews"], text = "When a builder is done, merge its work into `{base}` with merge_work, which runs the full tests first. If the merge fails, send the work back to the builder." },
   { to = ["merges", "edits", "gets-reviews"], text = "When your work is done, ask {reviewer} to review the commit. Once {reviewer} {approves}, merge it into `{base}` with merge_work, which runs the full tests first. If changes are needed or the merge fails, correct the work and repeat." },
   { to = ["merges", "edits", "!gets-reviews"], text = "When your work is done, merge it into `{base}` with merge_work, which runs the full tests first. If the merge fails, correct the work and repeat." },

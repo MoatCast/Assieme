@@ -126,6 +126,7 @@ fn the_headline_prefers_assiemes_run_then_the_agents() {
     let w = world();
     let branch = || NoteBranch {
         project: "/tmp/p".into(),
+        base: "main".into(),
         branch: "assieme/t/builder".into(),
         path: WT.into(),
         tip: "7a43a7a9c0ffee".into(),
@@ -147,10 +148,53 @@ fn the_headline_prefers_assiemes_run_then_the_agents() {
     let h = headline("t", "builder", branch(), Some(stored), &s, Timestamp::now());
     assert_eq!(h["committed"], "7a43a7a9");
     assert_eq!(h["tests"], json!({"by": "assieme", "state": "failed", "passed": 650, "total": 651}));
+    let both = json!({"state": "bad", "on": "c0ffee7a43a7a9", "passed": 650, "failed": 1});
+    let h = headline("t", "builder", branch(), Some(both), &s, Timestamp::now());
+    assert_eq!(h["tests"]["with"], "main", "it ran together with main");
     let running = json!({"state": "running", "text": "Running the tests…"});
     let h = headline("t", "builder", branch(), Some(running), &s, Timestamp::now());
     assert_eq!((&h["tests"]["by"], &h["tests"]["state"]), (&json!("agent"), &json!("passed")));
     assert_eq!(headline("t", "builder", branch(), None, &[], Timestamp::now())["tests"], Value::Null);
+
+    let of = |stored: Option<Value>| headline("t", "builder", branch(), stored, &s, Timestamp::now());
+    let run = |over: Value| {
+        let mut t = json!({"state": "ok", "passed": 5, "failed": 0, "skipped": 2, "tested": "together"});
+        t.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
+        Some(t)
+    };
+    let h = of(run(json!({})));
+    assert_eq!(
+        (&h["base"], &h["tests"]["skipped"], &h["tests"]["tested"]),
+        (&json!("main"), &json!(2), &json!("together"))
+    );
+    assert_eq!(h["unchecked"], json!([]));
+    assert_eq!(of(run(json!({"tested": "earlier", "skipped": null})))["unchecked"], json!(["combined", "skipped"]));
+    assert_eq!(of(run(json!({"tested": "conflict"})))["unchecked"], json!(["combined"]));
+    assert_eq!(of(run(json!({"tested": null})))["unchecked"], json!(["combined"]), "unknown is never shown as good");
+    assert_eq!(h["tests"]["none_ran"], Value::Null);
+    let h = of(run(json!({"passed": null, "failed": null, "none_ran": true})));
+    assert_eq!((&h["tests"]["state"], &h["tests"]["none_ran"]), (&json!("passed"), &json!(true)));
+    let stopped = of(run(json!({"state": "bad", "unfinished": true})));
+    assert_eq!((&stopped["unchecked"], &stopped["tests"]["tested"]), (&json!(["tests"]), &Value::Null));
+    assert_eq!(stopped["tests"]["skipped"], Value::Null);
+    assert_eq!(stopped["tests"]["none_failed"], Value::Null, "a run failed beside what did not finish");
+    assert_eq!(of(None)["unchecked"], json!(["tests"]), "the agent's own run is not Assieme's");
+    let none = |over: Value| {
+        let mut t = json!({"state": "none", "text": "Couldn't run the tests"});
+        t.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
+        Some(t)
+    };
+    let alone = |stored: Option<Value>| headline("t", "builder", branch(), stored, &[], Timestamp::now());
+    let h = alone(none(json!({"ask": true})));
+    assert_eq!((&h["tests"], &h["not_run"]), (&Value::Null, &json!(true)));
+    assert_eq!(alone(none(json!({"untested": true})))["not_run"], Value::Null, "they can still run");
+    assert_eq!(alone(None)["not_run"], Value::Null);
+    let h = of(none(json!({})));
+    assert_eq!((&h["tests"]["by"], &h["not_run"]), (&json!("agent"), &Value::Null), "the agent's own run stands in");
+    let mut big = branch();
+    big.diff = None;
+    let h = headline("t", "builder", big, run(json!({})), &s, Timestamp::now());
+    assert_eq!(h["unchecked"], json!(["changes"]));
 }
 
 #[test]
@@ -207,6 +251,38 @@ fn note_returns_facts_without_waiting_for_claims() {
     assert_eq!(n["source"], "LM Studio on this Mac");
     open.send(()).unwrap();
     w.settle();
+}
+
+#[test]
+fn files_written_and_tested_in_one_shell_step_give_no_false_warning() {
+    let w = world();
+    let mut all = rows();
+    let last = all.pop().unwrap();
+    all.truncate(1); // the prompt alone: the shell step is the only edit
+    all.extend(bash(1, "cat > src/x.rs <<'EOF'\nb\nEOF\ncargo test", "test result: ok. 3 passed; 0 failed"));
+    all.push(last);
+    write(&w.session, &all);
+    let n = w.note(&w.env(Source::None, None, json!({})), "abc");
+    assert_eq!((&n["facts"][0]["mark"], &n["facts"][0]["state"]), (&json!("cannot_tell"), &json!("same_step")));
+    assert_eq!((&n["facts"][1]["mark"], &n["facts"][1]["state"]), (&json!("cannot_tell"), &json!("shell_step")));
+}
+
+#[test]
+fn a_shell_write_in_another_session_of_the_agent_gives_no_false_warning() {
+    let w = world();
+    let path = w.dir.path().join("other.jsonl");
+    write(&path, &bash(1, "cat > src/y.rs <<'EOF'\nb\nEOF", ""));
+    for subagent in [true, false] {
+        let mut work = w.work("abc");
+        let diff = format!("{DIFF}{}", DIFF.replace("x.rs", "y.rs"));
+        work.changed = crate::reviewer::facts::changed_files(&diff);
+        work.diff = Some(diff);
+        let other = Session { path: path.clone(), source: "claude", subagent, cwd: WT.into(), started: None };
+        work.sessions.insert(0, other);
+        let n = note(w.env(Source::None, None, json!({})), &w.queue, "t", "builder", "abc", work, false);
+        let f = &n["facts"][1];
+        assert_eq!((&f["mark"], &f["state"]), (&json!("cannot_tell"), &json!("shell_step")), "subagent: {subagent}");
+    }
 }
 
 #[test]

@@ -140,7 +140,7 @@ function Return({ cut: { team, cause }, agent: { role, problem }, end, onChanged
 }
 
 /** The pause card's label (Paper "pause card"). */
-const pausedBy = (p: { at: string }) => `Paused by Assieme at ${p.at}: no progress after a suggestion`;
+const pausedBy = (p: { at: string; memory?: boolean }) => `Paused by Assieme at ${p.at}: ${p.memory ? "its memory still fills up" : "no progress after a suggestion"}`;
 
 /** "HH:MM" minus some minutes. */
 function before(at: string, minutes: number) {
@@ -165,7 +165,8 @@ function AssiemeCard({ team, role, row, end, replyHere, onTerminal, onChanged }:
   const [shown, setShown] = useState(false);
   const [note, setNote] = useState("");
   const [stopping, setStopping] = useState(false);
-  const noticed = row.measured?.minutes != null ? before(row.at, row.measured.minutes) : null;
+  const filling = row.measured?.filling ?? null; // minutes
+  const since = filling ?? row.measured?.minutes ?? null;
   const stop = async () => {
     setStopping(true);
     try {
@@ -191,12 +192,12 @@ function AssiemeCard({ team, role, row, end, replyHere, onTerminal, onChanged }:
       more={replyHere && replyHere.draft !== null ? <AgentReply team={team} role={role} replyHere={replyHere} />
         : replyHere?.last && <ReplySent {...replyHere.last} role={role} />}>
       <div className="card-steps">
-        {noticed && <><span className="step"><StatusMark state="done" /> No progress since {noticed}</span><i className="step-line" /></>}
+        {since !== null && <><span className="step"><StatusMark state="done" /> {filling !== null ? "Filling up" : "No progress"} since {before(row.at, since)}</span><i className="step-line" /></>}
         <span className="step"><StatusMark state="done" /> {upperFirst(didText(row))} {row.at}</span>
         <i className="step-line" />
         <span className="step-now"><Spinner label={null} /> Checking{row.check_until ? ` until ${row.check_until}` : ""}</span>
         <i className="step-line" />
-        <span className="step-next">Fixed or Still stuck</span>
+        <span className="step-next">Fixed or Still {filling !== null ? "filling up" : "stuck"}</span>
       </div>
       {shown && row.sent && <pre className="card-sent">{row.sent}</pre>}
       {note && <p className="card-note" role="alert">{note}</p>}

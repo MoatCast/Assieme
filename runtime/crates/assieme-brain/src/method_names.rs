@@ -71,6 +71,7 @@ pub const METHOD_NAMES: &[&str] = &[
     "mcp.fix",
     "mcp.interrupt",
     "mcp.keys",
+    "mcp.lines",
     "mcp.list_teams",
     "mcp.may_steer",
     "mcp.merge_work",

@@ -7,7 +7,7 @@
 use crate::panes;
 use crate::prelude::*;
 use crate::util::{lock, text};
-use crate::{adapters, fixes, ladder, quiet, team, worktree};
+use crate::{adapters, fixes, ladder, preset, quiet, team, worktree};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -88,6 +88,8 @@ pub struct Entry {
     pub back_ms: i64,
     /// When the person's stop began, until its end is seen: this brain may die or get no answer in between. 0: none.
     pub stop_ms: i64,
+    /// The version of `practices.toml` whose lines its conversation holds; 0: from before this was recorded.
+    pub practices: u32,
 }
 
 impl Entry {
@@ -221,7 +223,10 @@ impl Seen<'_> {
     /// What this look says of the agent.
     fn fill(&self, e: &mut Entry, now: i64) {
         if !self.is(e) {
-            *e = Entry { address: self.address.into(), created_ms: self.created_ms, ..Entry::default() };
+            // shortcut: a conversation continued in a terminal with no entry before counts as old, and is told the
+            // rules once more; the version would have to be on the terminal to know better
+            let practices = if resumed(self.row) { e.practices } else { *preset::PRACTICES_VERSION };
+            *e = Entry { address: self.address.into(), created_ms: self.created_ms, practices, ..Entry::default() };
             e.session = self.label();
         }
         let label = |k: &str| text(&self.row["labels"], k);
@@ -241,6 +246,12 @@ impl Seen<'_> {
             e.stop_ms = 0;
         }
     }
+}
+
+/// Whether a terminal's agent went on with an earlier conversation, as its command says.
+pub(crate) fn resumed(row: &Value) -> bool {
+    let argv = row["argv"].as_array().into_iter().flatten();
+    argv.filter_map(Value::as_str).any(|a| ["--resume", "--continue", "resume"].contains(&a))
 }
 
 /// The newest conversation prompted in this terminal that is the agent's own, unless it is the one recorded.
@@ -591,6 +602,15 @@ pub fn returned(team: &str, role: &str, address: &str, created_ms: u64, session:
         }
     });
     lock(&BRINGING).remove(&(team.into(), role.into()));
+}
+
+/// Its conversation has, or is about to get, the rules of this version.
+pub(crate) fn has_present_rules(team: &str, role: &str) {
+    update(|rec| {
+        if let Some(e) = entry(rec, team, role) {
+            e.practices = *preset::PRACTICES_VERSION;
+        }
+    });
 }
 
 /// Whether clean-ups must leave this agent alone: it is cut off, it returned after `as_of_ms` (when the caller's view

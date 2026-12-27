@@ -10,10 +10,10 @@ import { discardLine, unmergedFixes } from "./findingText";
 import { HELD } from "./MessageWaiting";
 import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "./ReviewDiff";
 import { PreviewGroup, usePreviews } from "./Preview";
-import { TestQuestion, testsSub } from "./ReviewTests";
+import { ranTogether, TestQuestion, testsSub } from "./ReviewTests";
 import { AssiemeBadge, Breadcrumb, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, StatusMark, TextAction, TextField, type Mark } from "./ui";
 import "./Review.css";
-import { andList, clock, errorText, NOT_YET, plural } from "./format";
+import { andList, clock, errorText, NOT_YET, plural, didNotFinish } from "./format";
 import { fileList, MergeFailed, Refusal, undoUntil, undoWhen, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
 
@@ -117,7 +117,7 @@ export function footer(d: ReviewData, s: { comments: number; edits: string[]; un
   const merging = <>Merging adds {me}’s {d.files.length ? plural(d.files.length, "file") : plural(d.ahead, "change")} to {base}{d.agent.live && <> and stops {me}</>}. You can undo it until {s.until}.</>;
   if (s.comments) return first("comments", merging, false);
   const tests = bad("tests");
-  if (tests) return first("tests", <>{tests.failed ? `${tests.failed} of ${tests.failed + (tests.passed ?? 0)} tests fail` : "The tests fail"}. You can still merge, after a confirmation.</>, false);
+  if (tests) return first("tests", <>{tests.failed ? `${tests.failed} of ${tests.failed + (tests.passed ?? 0)} tests fail` : didNotFinish(tests) ? "Some tests did not finish" : "The tests fail"}. You can still merge, after a confirmation.</>, false);
   const on = { next: null, mergeKind: "primary" as const, mergeOff: false };
   const ignored = d.ignored ?? [];
   if (ignored.length) return { ...on, line: <>This merge changes {fileList(ignored)} in your project folder, which git ignores. Move {ignored.length > 1 ? "them" : "it"} first: Merge can’t take {ignored.length > 1 ? "them" : "it"}.</> };
@@ -299,9 +299,10 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     if (!request.trim() || request === filled.current) setRequest(filled.current = words);
     setDialog("ask");
   };
+  const both = ranTogether(testCheck?.with);
   const askTests = () => askFor(testCheck?.detail
-    ? `${testCheck.text}. ${testCheck.command ? `Assieme ran \`${testCheck.command}\`, and its` : "The"} output ends with:\n\n${testCheck.detail}\n\nPlease fix this and commit.`
-    : `${testCheck?.text}. Please fix this and commit.`);
+    ? `${testCheck.text}.${both} ${testCheck.command ? `Assieme ran \`${testCheck.command}\`, and its` : "The"} output ends with:\n\n${testCheck.detail}\n\nPlease fix this and commit.`
+    : `${testCheck?.text}.${both} Please fix this and commit.`);
   const hand = (ask: () => Promise<{ restarted: boolean; waiting?: boolean }>, begun = false) => act(async () => handOver(await ask(), begun));
   const show = (get: () => Promise<ReviewView>) => act(async () => { setView(await get()); page.current = get; setProof(null); });
   const back = () => { page.current = null; setView(null); setProof(null); };
@@ -338,7 +339,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   /** The follow-up beside a check that needs one. */
   const until = undoUntil();
   const failing = testCheck?.failed ?? 0;
-  const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} in this copy` : "The tests fail in this copy";
+  const where = testCheck?.with ? `together with ${testCheck.with}` : "in this copy";
+  const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} ${where}` : didNotFinish(testCheck) ? "Some tests did not finish" : `The tests fail ${where}`;
   const foot = footer(data, { comments: open, edits: data.uncommitted ?? [], until, asked: !!handed });
   const resolve = () => void hand(() => reviewResolve(team, role), true);
   const commit = () => void (data.unsaved === "commit" ? act(async () => { await reviewCommitUnsaved(team, role, data.tip); refresh(); })
@@ -382,7 +384,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const discardLabel = `Discard ${role}’s work…`;
 
   const agentRun = evidenceNote?.facts.find((f) => f.kind === "tests");
-  const checks = data.checks.map((c) => narrow && c.state === "ok" && !(c.id === "tests" && agentRun?.state === "failed")
+  const checks = data.checks.map((c) => (c.none_ran || didNotFinish(c) ? { ...c, state: "none" as const } : c)).map((c) => narrow && c.state === "ok" && !(c.id === "tests" && agentRun?.state === "failed")
     ? <ReviewCheckRow key={c.id} check={{ ...c, text: short(c), detail: "" }} />
     : c.id === "own-files" && c.state === "warn"
     ? c.text.split("; ").map((seg) => {
@@ -414,8 +416,9 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const counts = (f: { add: number; del: number }) => (
     <span className="count">{f.add > 0 && <i className="add">+{f.add}</i>} {f.del > 0 && <i className="del">−{f.del}</i>}</span>
   );
+  const size = plural(data.ahead, "change") + (data.unread && !data.files.length ? "" : ` · ${plural(data.files.length, "file")}`);
   const checkedLine = checkedAt && (
-    <div className="checked"><AssiemeBadge /><span>Checked by Assieme at {checkedAt}{narrow && <> · {plural(data.ahead, "change")} · {plural(data.files.length, "file")}</>}</span></div>
+    <div className="checked"><AssiemeBadge /><span>Checked by Assieme at {checkedAt}{narrow && <> · {size}</>}</span></div>
   );
 
   return (
@@ -451,7 +454,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           <aside className="review-side">
             <div className="side-group title">
               {title ? <h1 className="named">{title}</h1> : <h1>{role}</h1>}
-              <div className="by">By <code>{role}</code>, on its own copy<br />{plural(data.ahead, "change")} · {plural(data.files.length, "file")}</div>
+              <div className="by">By <code>{role}</code>, on its own copy<br />{size}</div>
             </div>
             <div className="side-group">
               {checkedLine}
@@ -469,7 +472,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                 </button>
               ))}
               {shown.length < data.files.length && <TextAction size="sm" className="all-files" onClick={() => setAll(true)}>Show all {data.files.length} files</TextAction>}
-              {data.files.length === 0 && <p className="nothing">No changes yet.</p>}
+              {data.files.length === 0 && !data.unread && <p className="nothing">No changes yet.</p>}
             </div>
             {evidence}
             <PreviewGroup team={team} role={role} pv={pv} />
@@ -479,6 +482,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           {view ? ("diff" in view ? <ViewPane view={view} onBack={back} /> : <StepPane step={view} end={wrongKey} onBack={back} />) : (
             <>
               {data.too_big && <p className="diff-message">This diff is too big to show here. Open it in your editor.</p>}
+              {data.unread && <p className="diff-message">Assieme couldn’t read the changes. Open Review again to try again.</p>}
               {file && (
                 <>
                   <div className="file-head">
@@ -491,7 +495,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                       return reviewEditor(team, role, file.path, parsed ? firstLine(parsed.hunks) : undefined);
                     })}>Open in editor</TextAction>
                   </div>
-                  {!data.too_big && <FileDiff data={data} path={file.path} line={cited?.file === file.path ? cited.line : undefined} busy={busy} onNote={note} />}
+                  {!data.too_big && !data.unread && <FileDiff data={data} path={file.path} line={cited?.file === file.path ? cited.line : undefined} busy={busy} onNote={note} />}
                 </>
               )}
             </>

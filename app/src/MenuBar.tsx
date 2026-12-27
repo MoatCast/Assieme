@@ -29,7 +29,7 @@ type Press = (t: string, i: MenuItemData, b: MenuButton) => void;
 
 function Item({ team, item, press }: { team: string; item: MenuItemData; press: Press }) {
   const buttons = item.buttons.length ? item.buttons : [OPEN]; // an agent Assieme can only watch: you can still go and look
-  if (item.buttons.some((b) => b.id === "hint")) // Assieme's fix didn't work and it paused the agent
+  if (item.buttons.some((b) => b.id === "hint" || b.id === "split")) // Assieme's fix didn't work and it paused the agent
     return (
       <div className="mb-card">
         <Face team={team} role={item.role} state={item.state} />

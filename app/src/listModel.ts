@@ -4,7 +4,7 @@ import type { ActivityRow, CutOffTeam, Pane, ReviewWaiting, StartCause, Starting
 import { isOpen } from "./findingText";
 import { kindName } from "./kinds";
 import { mergeOrder, shares, type Change, type Step } from "./mergeOrder";
-import { clock, lowerFirst, plural, tokens } from "./format";
+import { clock, lowerFirst, passes, plural, didNotFinish, tokens } from "./format";
 import { returnReason } from "./NeedsCards";
 
 export type Tone = "needs" | "assieme" | "fixed" | "mute" | "ink" | "limit" | "held";
@@ -109,6 +109,7 @@ export function waitsForParent(p: Pane, map: TeamMap): string | null {
 function needsLine(p: Pane, review: boolean): string | null {
   if (p.signed_out) return p.briefed === false ? didntStart(`${kindName(p.agent)} isn’t signed in`) : `${kindName(p.agent)} isn’t signed in`;
   if (p.fix?.budget) return p.fix.limit ? `Paused at its ${tokens(p.fix.limit)} limit` : "Paused at its daily limit";
+  if (p.fix?.pause?.memory) return "Paused: its memory fills up";
   if (p.paused_by_fix || p.fix?.pause) return "Paused: Assieme’s fix didn’t work";
   if (p.state === "asking") return p.fix ? `Asking: ${lowerFirst(short(p.fix.text))}` : "Asking you";
   if (p.state === "stuck") return plain(p.fix?.text || p.detail || "Seems stuck");
@@ -167,7 +168,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     const t = w.tests;
     const file = shares(changes.find((c) => c.role === role)!, changes);
     const share = file ? `shares ${file}` : undefined;
-    if (t?.state !== "bad") return share ? { line: t ? "Tests passed" : plural(n, "change"), share, at: w.at } : all;
+    if (t?.state !== "bad" || didNotFinish(t)) return share ? { line: passes(t) ? "Tests passed" : plural(n, "change"), share, at: w.at } : all;
     if (t.failed && t.passed !== null) return { line: `${t.failed} of ${t.failed + t.passed} tests failed`, share, at: w.at };
     const failed = t.failed ? `${plural(t.failed, "test")} failed` : "Tests failed";
     return { line: share ? failed : `${failed} · ${plural(w.files.length, "file")}`, share, at: w.at };

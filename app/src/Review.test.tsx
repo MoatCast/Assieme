@@ -982,6 +982,70 @@ test("a run that disagrees with Assieme's keeps its full words in a narrow revie
   expect(strip()[0]).toBe("Tests pass, 212 of 212Assieme’s run passed 212 of 212; builder-1’s last run failed");
 }));
 
+test("changes that could not be read are said so, never as no changes, and the checks and Discard stay", async () => {
+  const LINE = "Assieme couldn’t read the changes. Open Review again to try again.";
+  for (const files of [[], DATA.files]) {
+    b.reviewGet.mockResolvedValue(withChecks({ unread: true, diff: "", files, notes: [] }));
+    await open();
+    expect(document.querySelector(".review-main .diff-message")!.textContent).toBe(LINE);
+    expect(document.querySelectorAll(".review-main .diff-message, .review-main .nothing")).toHaveLength(1);
+    expect(screen.queryByText("No changes yet.")).toBeNull();
+    expect(document.querySelector(".by")!.textContent).toMatch(files.length ? /3 changes · 2 files$/ : /3 changes$/);
+    expect(screen.getByText("Tests pass, 212 of 212")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Discard builder-1’s work…" })).toBeEnabled();
+    cleanup();
+  }
+});
+
+test("a run without a test is not shown as passed, also in a narrow review, and its work can merge", async () => {
+  const none = (id: string, text: string) => ({ id, state: "ok", text, detail: "", command: "cargo test", none_ran: true });
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [none("tests", "All 5 tests were skipped"), none("extra-tests", "cargo test: No test ran"), OK[1]] as ReviewData["checks"] }));
+  b.reviewerNote.mockResolvedValue(testsNote("failed"));
+  const shown = () => {
+    const row = screen.getByText("All 5 tests were skipped").closest(".check")!;
+    expect([row, screen.getByText("cargo test: No test ran").closest(".check")!].map((r) => r.className)).toEqual(["check check-none", "check check-none"]);
+    expect(within(row as HTMLElement).getByLabelText("Not checked")).toBeInTheDocument();
+    expect(row.textContent).not.toMatch(/pass/);
+    expect(mergeKey()).toBeEnabled();
+  };
+  await open();
+  shown();
+  expect(document.querySelector(".check-sub")!.textContent).toBe("Assieme ran cargo test · builder-1’s last run failed, step 38");
+  fireEvent.click(mergeKey());
+  await flush();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  cleanup();
+  await narrowly(async () => { await open(); shown(); });
+});
+
+test("a stopped run is not said to have failed tests; a failure beside it is", async () => {
+  const STOPPED = bad("tests", "Tests took over 15 minutes, so they were stopped", { command: "just check", unfinished: true, none_failed: true });
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [STOPPED, OK[1]] as ReviewData["checks"] }));
+  b.reviewerNote.mockResolvedValue(testsNote("passed"));
+  await open();
+  expect(document.querySelector(".review-foot")!.textContent).toContain("Some tests did not finish. You can still merge, after a confirmation.");
+  expect(document.querySelector(".check-sub")!.textContent).toBe("Assieme ran just check · builder-1’s last run passed, step 38");
+  expect(document.querySelector(".check-sub")!.closest(".check")).toHaveClass("check-none");
+  await click("Merge into main");
+  expect(screen.getByRole("dialog", { name: "Some tests did not finish" })).toBeInTheDocument();
+  cleanup();
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [{ ...STOPPED, passed: 9, failed: 1, none_failed: undefined }, OK[1]] as ReviewData["checks"] }));
+  await open();
+  expect(document.querySelector(".review-foot")!.textContent).toContain("1 of 10 tests fail. ");
+  expect(document.querySelector(".check-sub")!.textContent).toMatch(/^Assieme’s run failed 1 of 10/);
+  expect(document.querySelector(".check-sub")!.closest(".check")).toHaveClass("check-bad");
+  cleanup();
+  // a test file that did not load has no failed test to count
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [bad("tests", "Tests fail", { command: "just check", passed: 5, failed: 0 }), OK[1]] as ReviewData["checks"] }));
+  await open();
+  expect(document.querySelector(".check-sub")!.textContent).toBe("Assieme’s run failed; builder-1’s last run passed");
+  cleanup();
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [bad("tests", "api: Tests fail", { command: "just check", unfinished: true }), OK[1]] as ReviewData["checks"] }));
+  await open();
+  expect(document.querySelector(".review-foot")!.textContent).toContain("The tests fail. ");
+  expect(document.querySelector(".check-sub")!.closest(".check")).toHaveClass("check-bad");
+});
+
 test("the narrow review folds the evidence and the preview", () => narrowly(async () => {
   b.reviewerNote.mockResolvedValue(evidenceNote());
   await open();
@@ -1214,4 +1278,18 @@ test("a long error is one line until its details are shown", async () => {
   expect(shown()).toBe("E boom\n  at retry.py:12");
   await click("Hide details");
   expect(shown()).toBe("E boom");
+});
+
+test("tests that ran together with a newer main say so, also to the agent", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [
+    bad("tests", "1 of 40 tests fail", { passed: 39, failed: 1, command: "npm test", with: "main" }), OK[1]] as ReviewData["checks"] }));
+  await open();
+  expect(screen.getByText(/^Assieme ran/).textContent).toBe("Assieme ran npm test together with main");
+  await click("Merge into main");
+  expect(screen.getByRole("dialog", { name: "1 test fails together with main" })).toBeInTheDocument();
+  await click("Not yet");
+  fireEvent.click(screen.getAllByRole("button", { name: "Ask builder-1 to fix it" })[0]);
+  await flush();
+  expect((document.getElementById("review-request") as HTMLTextAreaElement).value)
+    .toContain("The tests ran on your work combined with the latest `main`, so they may still pass in your copy: run `git rebase main` there first.");
 });

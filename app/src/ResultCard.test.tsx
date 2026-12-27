@@ -32,7 +32,7 @@ beforeEach(() => {
 });
 
 const texts = (selector: string) => [...document.querySelectorAll(selector)].map((e) => e.textContent);
-const change = (role: string, files: number, tests: ReviewWaiting["tests"] = { state: "ok", passed: 9, failed: 0 }): ReviewWaiting =>
+const change = (role: string, files: number, tests: ReviewWaiting["tests"] = { state: "ok", passed: 9, failed: 0, tested: "together" }): ReviewWaiting =>
   ({ ...waitingFor(role, 1), files: Array.from({ length: files }, (_, i) => `${role}-${i}.py`), tests });
 const MEANS = FOUR[0].explanation;
 
@@ -95,6 +95,22 @@ test("failed tests say how many, and unknown tests say nothing", async () => {
     [change("builder", 2, { state: "bad", passed: 7, failed: 2 }), change("reviewer", 1, null)]);
   expect(texts(".result-changes li")).toEqual(["reviewer1 change1 file", "builder1 change2 files2 tests failed"]);
   expect(document.querySelectorAll(".result-changes .ui-mark")).toHaveLength(1);
+});
+
+test.each<[string, NonNullable<ReviewWaiting["tests"]>, string, boolean]>([
+  ["together with main now", { state: "ok", passed: 9, failed: 0, tested: "together" }, "Tests pass", false],
+  ["before main changed", { state: "ok", passed: 9, failed: 0, tested: "earlier" }, "Tests passed earlier", true],
+  ["without main, as they conflict", { state: "ok", passed: 9, failed: 0, tested: "conflict" }, "Tested on its own branch only", true],
+  ["by an older service", { state: "ok", passed: 9, failed: 0 }, "Tested on its own branch only", true],
+  ["with no test in them", { state: "ok", passed: null, failed: null, tested: "together", none_ran: true }, "No test ran", true],
+  ["and stopped", { state: "bad", passed: null, failed: null, tested: "together", unfinished: true, none_failed: true }, "Some tests did not finish", true],
+  ["and failed without counts beside others that did not run", { state: "bad", passed: null, failed: null, tested: "together", unfinished: true }, "Tests failed", false],
+  ["and stopped after a failure", { state: "bad", passed: 7, failed: 2, tested: "together", unfinished: true }, "2 tests failed", false],
+  ["and failed without counts", { state: "bad", passed: null, failed: null, tested: "together" }, "Tests failed", false],
+])("the team's card says of tests that ran %s", async (_, tests, text, neutral) => {
+  await show({ findings: [], files_changed: true }, [change("builder", 2, tests)]);
+  expect(texts(".result-tests")).toEqual([text]);
+  expect(!!document.querySelector(".result-tests .ui-spinner.pending")).toBe(neutral);
 });
 
 test("a stopped agent's change has a row too", async () => {
@@ -181,4 +197,24 @@ test("the last agent finished without a report: its own last activity is the fin
     await show({ findings: FOUR, files_changed: false });
     expect(screen.getByText("Finished at 14:38")).toBeInTheDocument();
   } finally { vi.useRealTimers(); }
+});
+
+test("tasks still in To do are named, and an older brain names none", async () => {
+  const line = async (tasks: object | undefined) => {
+    const m = { ...map, tasks } as typeof map;
+    const r = render(<ResultCard team="shop" map={m} model={listModel(m, [], [], {})} data={{ findings: [], files_changed: false }} waiting={[]}
+      onFindings={vi.fn()} onReview={vi.fn()} onTerminal={vi.fn()} />);
+    await flush();
+    const out = r.container.querySelector(".result-todo")?.textContent ?? null;
+    r.unmount();
+    return out;
+  };
+  const counts = { done: 1, review: 0, total: 5 };
+  expect(await line({ ...counts, todo: ["Add CSV export"] })).toBe("1 of 5 tasks is still in To do: Add CSV export");
+  expect(await line({ done: 0, review: 0, total: 1, todo: ["Add CSV export"] })).toBe("1 of 1 task is still in To do: Add CSV export");
+  expect(await line({ ...counts, todo: ["A", "B"] })).toBe("2 of 5 tasks are still in To do: A and B");
+  expect(await line({ ...counts, todo: ["A", "B", "C", "D"] })).toBe("4 of 5 tasks are still in To do: A, B and 2 more");
+  expect(await line({ ...counts, todo: [] })).toBeNull();
+  expect(await line(counts)).toBeNull();
+  expect(await line(undefined)).toBeNull();
 });

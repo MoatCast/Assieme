@@ -30,10 +30,12 @@ pub(super) struct Heard {
 /// What the reviewer's note reads of an agent's branch, as `get` reads it.
 pub(crate) struct NoteBranch {
     pub project: String,
+    /// The branch it merges into, by its own name.
+    pub base: String,
     pub branch: String,
     pub path: String,
     pub tip: String,
-    /// None over `MAX_DIFF`.
+    /// None over `MAX_DIFF`, or when git could not make it.
     pub diff: Option<String>,
     /// The branch's files by `git diff --numstat`, known also over `MAX_DIFF`.
     pub changed: Vec<String>,
@@ -245,9 +247,10 @@ impl Review {
         let files = self.files(&project, &from, &branch);
         let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
         Ok(NoteBranch {
-            diff: (diff.len() <= MAX_DIFF).then_some(diff),
+            diff: diff.filter(|d| d.len() <= MAX_DIFF),
             shared: self.overlaps(&project, team, role, &changed),
             changed,
+            base: own_branch(&project, &base),
             project,
             branch,
             path,

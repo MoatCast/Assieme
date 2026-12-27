@@ -132,7 +132,7 @@ pub fn judged(rows: &[Value], agents: &[Agent], edits: &dyn Fn(&str) -> bool) ->
     for r in rows.iter().filter(|r| edits(role_of(r))) {
         let Some(was) = r["address"].as_str().and_then(|t| matched.get(t)) else { continue };
         let mut now = was.clone();
-        status::no_progress(&mut now, Timestamp::from_millisecond(ms(r)).unwrap_or_default(), quiet);
+        status::no_progress(&mut now, Timestamp::from_millisecond(ms(r)).unwrap_or_default(), quiet, status::now_utc());
         if now != *was {
             let all = out.get_or_insert_with(|| agents.to_vec());
             all.iter_mut().filter(|a| a.path == now.path).for_each(|a| *a = now.clone());
@@ -587,6 +587,9 @@ pub fn view(
             "session_id": a.map(status::session_id), // brain-only: which transcript the folder guess picked
             // it goes on working without progress: a fix that didn't help asks the person, and never pauses it
             "moving": state == STUCK && report.is_none() && a.is_some_and(|a| a.detail == status::NO_PROGRESS),
+            // brain-only: since when its memory keeps filling up without progress, in seconds
+            "filling_s": a.filter(|_| state == STUCK && report.is_none()).and_then(|a| a.filling)
+                .map(|t| (now - t).as_secs()),
             "pending_call": a.is_some_and(|a| !a.pending.is_empty()), // brain-only: a pause waits for the tool boundary
             "busy": r["status"]["state"] == "working", // mid-turn by its own hook, whatever the logs suggest
         });
@@ -821,7 +824,9 @@ pub fn view(
             }
             if let Some(s) = s {
                 let action = s["action"].as_str().unwrap_or("");
+                let filling = action == "nudge" && !p["filling_s"].is_null();
                 let label = s["label"].as_str().filter(|l| !l.is_empty()).unwrap_or(match action {
+                    "nudge" if filling => "Ask it to read less at a time",
                     "nudge" if state == STUCK => "Ask it to try another way",
                     "nudge" => "Nudge",
                     "compact" => "Compact",
@@ -832,6 +837,9 @@ pub fn view(
                 }
                 let mut b = button(role, "action", label, s["message"].as_str(), "");
                 b["action"] = json!(action);
+                if filling {
+                    b["title"] = json!(format!("Asked {role} to read less at a time"));
+                }
                 if s["since"].is_string() {
                     b["since"] = s["since"].clone(); // when what it is about began, for `run_automatic`
                 }
@@ -1497,6 +1505,20 @@ mod trust_tests {
         let button = &p["fix"]["buttons"][0];
         assert_eq!(button["label"], "Ask it to try another way", "{p}");
         assert!(live::asks_for_progress(button["send"].as_str().unwrap()), "it can't count as progress: {p}");
+        // its memory filled up three times meanwhile: told to read less, and paused if that doesn't help
+        let full = |s: i64| status::Fill { at: ago(now, s), what: None, size: 0 };
+        let p = pane(
+            Agent { fills: vec![full(840), full(500), full(60)], ..agent(720, "working", "thinking") },
+            true,
+            7200,
+        );
+        assert_eq!((&p["state"], &p["detail"]), (&json!("stuck"), &json!("Its memory filled up 3 times")), "{p}");
+        assert_eq!((&p["filling_s"], &p["moving"]), (&json!(840), &json!(false)), "{p}");
+        let button = &p["fix"]["buttons"][0];
+        assert_eq!(button["label"], "Ask it to read less at a time", "{p}");
+        assert_eq!(button["title"], "Asked builder to read less at a time", "{p}");
+        assert_eq!(button["send"], live::MEMORY_NUDGE);
+        assert!(live::asks_for_progress(live::MEMORY_NUDGE));
         assert_eq!(pane(agent(400, "working", "thinking"), true, 7200)["state"], "working", "not yet");
         assert_eq!(pane(agent(720, "working", "thinking"), false, 7200)["state"], "working", "a reviewer never edits");
         assert_eq!(pane(agent(720, "working", "thinking"), true, 300)["state"], "working", "it started again since");

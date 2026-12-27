@@ -102,10 +102,58 @@ fn the_card_says_why_the_agent_is_paused() {
     let log = s.dir.join("actions.jsonl");
     assert!(request(None, &log));
     fixes::press_pending(&view("idle", true, &[]), &rt, t0(), Some(&log));
-    let card = fixes::pane_fix("shop", "dev", t0()).unwrap();
+    let card = fixes::pane_fix("shop", "dev", None).unwrap();
     assert_eq!(card["id"], "fixpause:shop/dev");
     assert_eq!(card["text"], "No progress for 10 min after Assieme asked it to try another way.");
     assert_eq!(card["buttons"][1]["label"], "Resume without a hint");
+}
+
+/// 27 Dec: a memory that still fills up after Assieme's help pauses the agent, though it goes on working.
+#[test]
+fn a_memory_that_keeps_filling_up_offers_to_split_the_task() {
+    let s = scratch("memory");
+    let _seen = listing_core(&s.dir.join("asm.sock"), json!([]));
+    let rt = Runtime::new("t", Some(s.dir.join("asm.sock")));
+    let log = s.dir.join("actions.jsonl");
+    let fix = |id: &str, measured: Value| {
+        let until = (t0() + SignedDuration::from_mins(15)).to_string();
+        json!({"id": id, "at": t0().to_string(), "action": "nudge", "agent": "dev", "team": "shop", "by": "auto", "ok": true,
+            "problem": "shop/dev/nudge/x", "measured": measured, "check_until": until})
+    };
+    let mut views = view("stuck", false, &[]);
+    let what = "Its memory filled up 5 times, mostly with the output of `npm test`";
+    for (k, v) in
+        [("since_s", json!(1500)), ("filling_s", json!(1700)), ("detail", json!(what)), ("moving", json!(false))]
+    {
+        views[0]["panes"][0][k] = v;
+    }
+    let later = t0() + SignedDuration::from_mins(16);
+    let judge = |views: &[Value], fix: Value| {
+        std::fs::write(&log, format!("{fix}\n")).unwrap();
+        fixes::check_outcomes(views, &rt, Some(&log), Some(later));
+        fixes::press_pending(views, &rt, later, Some(&log));
+    };
+    judge(&views, fix("f0", json!({})));
+    assert!(!fixes::is_paused("shop", "dev"), "it was asked to try another way: the help with its memory comes first");
+    judge(&view("idle", false, &[]), fix("f1", json!({"filling": 15})));
+    assert!(!fixes::is_paused("shop", "dev"), "its memory no longer fills up");
+    let entry = fix("f3", json!({"filling": 15}));
+    std::fs::write(&log, format!("{entry}\n")).unwrap();
+    let working = view("working", false, &[]);
+    let early = fixes::check_outcomes(&working, &rt, Some(&log), Some(t0() + SignedDuration::from_mins(1)));
+    assert!(early.is_empty(), "a memory needs minutes to fill up again: {early:?}");
+    assert_eq!(fixes::check_outcomes(&working, &rt, Some(&log), Some(later))[0]["result"], "fixed");
+    judge(&views, fix("f2", json!({"filling": 15})));
+    let card = fixes::pane_fix("shop", "dev", Some("lead")).unwrap();
+    let text = "No progress for 25 min: its memory filled up 5 times, mostly with the output of `npm test`.";
+    assert_eq!((&card["text"], &card["pause"]["memory"]), (&json!(text), &json!(true)), "{card}");
+    let labels = |card: &Value| -> Vec<String> {
+        card["buttons"].as_array().unwrap().iter().map(|b| b["label"].as_str().unwrap().into()).collect()
+    };
+    assert_eq!(labels(&card), ["Ask lead to split its task", "Resume as it is"]);
+    let alone = fixes::pane_fix("shop", "dev", None).unwrap();
+    assert_eq!(labels(&alone), ["Give it a hint", "Resume without a hint"]);
+    assert!(!alone["detail"].as_str().unwrap().contains("smaller parts"), "{alone}");
 }
 
 /// Row 90: a message that did not arrive leaves the agent paused, with what was held for it.
@@ -241,7 +289,7 @@ fn a_failed_nudge_says_what_still_fails() {
     let card = |measured: Value| {
         assert!(fixes::request_pause("shop", "dev", "w1", None, "", &measured, t0(), Some(&log)));
         fixes::press_pending(&view("idle", true, &[]), &rt, t0(), Some(&log));
-        let card = fixes::pane_fix("shop", "dev", t0()).unwrap();
+        let card = fixes::pane_fix("shop", "dev", None).unwrap();
         fixes::resume("shop", "dev", &rt, Some(&log), Some(t0()), "you");
         card
     };

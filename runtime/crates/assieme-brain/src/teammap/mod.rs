@@ -157,12 +157,6 @@ impl Drop for Brought {
     }
 }
 
-/// Whether a terminal's agent went on with an earlier conversation, as its command says.
-fn resumed(row: &Value) -> bool {
-    let argv = row["argv"].as_array().into_iter().flatten();
-    argv.filter_map(Value::as_str).any(|a| ["--resume", "--continue", "resume"].contains(&a))
-}
-
 impl Olds {
     fn row(&self, action: &str, title: &str, why: &str) {
         live::record(live::Record {
@@ -280,7 +274,7 @@ fn remove_agent(rt: &Runtime, team_name: &str, role: &str) -> Result<Value, Brai
     }
     // no saved folder to tidy when the team name isn't one: the agent itself has stopped
     if let Ok(folder) = newteam::team_folder(&newteam::teams_dir(), team_name) {
-        let _ = newteam::forget_role(&folder, role);
+        let _ = crate::agenttools::others_follow(&folder, rt, role, || newteam::forget_role(&folder, role));
     }
     comeback::withdraw(team_name, Some(role));
     let reason = &format!("{REMOVED} Its branch and files stay.");
@@ -602,6 +596,9 @@ impl Brain {
     pub fn act(&self, team_name: &str, role: &str, fix: &str, button: &str, by: &str) -> Result<Value, BrainError> {
         if fix == format!("fixpause:{team_name}/{role}") && button == "resume" {
             return Ok(fixes::resume(team_name, role, &self.rt, None, None, by)); // it logs its own row; a second press does nothing
+        }
+        if fix == format!("fixpause:{team_name}/{role}") && button == "split" {
+            return Ok(ask_to_split(&self.rt, team_name, role, by));
         }
         if let Some(tip) = fix.strip_prefix("tip:") {
             return self.tip(team_name, tip); // Ask first for messages with no new work: hold them
@@ -1155,7 +1152,7 @@ impl Brain {
             }
             let rows: Vec<Value> = names.iter().filter_map(|n| self.live_row(&olds.team, n)).collect();
             let mut briefed = rows.iter().filter(|r| r["labels"][team::BRIEFED] == "1");
-            if briefed.clone().any(|r| !resumed(r)) {
+            if briefed.clone().any(|r| !comeback::resumed(r)) {
                 break Some("The new agent started without the conversation, so the old one keeps running.");
             }
             if briefed.by_ref().count() == names.len() {
@@ -2315,8 +2312,15 @@ mod saved_team_tests {
             tasks::r#move("crew", text(&c, "id"), status, None, false, None).unwrap();
         }
         let built = brain.map("crew").unwrap();
-        assert_eq!(built["tasks"], json!({"done": 1, "review": 1, "total": 4}), "{built}");
+        assert_eq!(built["tasks"], json!({"done": 1, "review": 1, "total": 4, "todo": ["Metrics"]}), "{built}");
         assert_eq!((&built["open_tasks"], &built["own_task_open"]), (&json!(4), &json!(true)), "{built}");
+        // a removed card that comes back goes to the end of the board, not of this list
+        let later = Timestamp::now() + jiff::SignedDuration::from_hours(1);
+        tasks::add("crew", "Traces", None, "you", Some(later)).unwrap();
+        let metrics = objects(&tasks::board("crew"), "cards").into_iter().find(|c| c["title"] == "Metrics").unwrap();
+        tasks::remove("crew", text(&metrics, "id")).unwrap();
+        tasks::undo("crew", text(&metrics, "id"), None).unwrap();
+        assert_eq!(brain.map("crew").unwrap()["tasks"]["todo"], json!(["Metrics", "Traces"]), "oldest first");
     }
 
     #[test]
@@ -2437,6 +2441,55 @@ fn free_builder(taken: &BTreeSet<String>) -> String {
         .map(|n| if n == 1 { "builder".to_string() } else { format!("builder-{n}") })
         .find(|n| !taken.contains(n))
         .unwrap_or_default()
+}
+
+/// Asks the agent that hands `role` its work to split its task, and tells `role`, paused as its memory keeps filling up,
+/// to wait for a smaller part.
+fn ask_to_split(rt: &Runtime, team_name: &str, role: &str, by: &str) -> Value {
+    let labels = BTreeMap::from([(team::TEAM.to_string(), team_name.to_string())]);
+    let rows = match rt.list(&labels, true) {
+        Ok(rows) => rows,
+        Err(e) => return json!({"ok": false, "detail": e.message}),
+    };
+    // its lead can run at another address by now, so it is looked up by name
+    let names = view::aliases(&rows);
+    let runs = |name: &str| rows.iter().find(|x| x["state"] == "live" && x["labels"][team::ROLE] == name);
+    let lead = runs(role).and_then(|m| names.get(m["parent"].as_str()?));
+    let Some(to) = lead.and_then(|l| runs(l)) else {
+        return json!({"ok": false, "detail": format!("The agent that hands {role} its work no longer runs.")});
+    };
+    let lead = text(&to["labels"], team::ROLE);
+    let words = format!(
+        "assieme: `{role}`'s memory kept filling up, so its task is likely too large for one agent. It commits what it \
+         has and waits for you. Split the rest of its task into smaller parts and send it the first one."
+    );
+    let ask = || -> Result<(), String> {
+        // one that is paused gets it once it carries on
+        let held = |e: std::io::Error| e.to_string();
+        if budget::hold(team_name, lead, "Assieme", &words).map_err(held)?
+            || fixes::hold(team_name, lead, "Assieme", &words).map_err(held)?
+        {
+            return Ok(());
+        }
+        let from = quiet::Sender { name: "Assieme", caller: None };
+        quiet::send_or_hold(rt, text(to, "address"), &words, &from).map(drop).map_err(|e| e.message)
+    };
+    let done = fixes::split(team_name, role, lead, rt, ask);
+    if done["detail"] == fixes::GONE {
+        return done; // a second press
+    }
+    live::record(live::Record {
+        action: "send",
+        agent: lead,
+        reason: "Its memory kept filling up.",
+        failed: done["ok"] == false,
+        detail: text(&done, "detail"),
+        team: Some(team_name),
+        by,
+        extra: Map::from_iter([("title".into(), json!(format!("Asked {lead} to split {role}’s task")))]),
+        ..Default::default()
+    });
+    done
 }
 
 #[cfg(test)]
