@@ -119,12 +119,18 @@ fn is_test(words: &[String], extra: &[String]) -> bool {
     just || detect::heavy_runs(&words.join(" "), extra).iter().any(|r| r.0 == "test")
 }
 
+/// The words of each test segment of `command`, without those of the programs around them.
+pub fn test_segments(command: &str, extra: &[String]) -> Vec<Vec<String>> {
+    let parts = parts(command).unwrap_or_default().into_iter();
+    parts.map(|(words, _)| words).filter(|words| is_test(words, extra)).collect()
+}
+
 /// The words of `command`'s test segment when it has exactly one, whatever the runner: only then can a summary or a log
 /// speak for the whole command.
 pub fn only_test(command: &str, extra: &[String]) -> Option<Vec<String>> {
-    let mut tests = parts(command)?.into_iter().filter(|(words, _)| is_test(words, extra));
+    let mut tests = test_segments(command, extra).into_iter();
     let (first, second) = (tests.next(), tests.next());
-    first.filter(|_| second.is_none()).map(|(words, _)| words)
+    first.filter(|_| second.is_none())
 }
 
 /// One command the person typed, as Assieme runs it: an optional `cd folder &&`, then one program with its words.

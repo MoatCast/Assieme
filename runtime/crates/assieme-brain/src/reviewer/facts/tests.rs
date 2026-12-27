@@ -220,8 +220,8 @@ fn codex_passes_only_with_exit_zero() {
     assert_eq!(state(&ok), (Mark::Matches, "passed"));
     let ok = tests(&codex_turn("{\"exit_code\": 0}", "cargo test"), &[]);
     assert_eq!(state(&ok), (Mark::Matches, "passed"));
-    for out in ["rejected by policy", "all good"] {
-        assert_eq!(state(&tests(&codex_turn(out, "cargo test"), &[])), (Mark::CannotTell, "unclean_run"), "{out}");
+    for (out, why) in [("rejected by policy", "no_run"), ("all good", "unclean_run")] {
+        assert_eq!(state(&tests(&codex_turn(out, "cargo test"), &[])), (Mark::CannotTell, why), "{out}");
     }
     let running = tests(&codex_turn("Process running with session ID 7", "cargo test"), &[]);
     assert_eq!(state(&running), (Mark::CannotTell, "background"));
@@ -307,10 +307,40 @@ fn narrow_pass_does_not_hide_a_failure() {
 }
 #[test]
 fn a_run_that_runs_no_tests_cannot_tell() {
-    for cmd in ["cargo test --no-run", "pytest --collect-only", "pytest --co", "jest --listTests", "cargo test -h"] {
+    for cmd in [
+        "cargo test --no-run",
+        "pytest --collect-only",
+        "pytest --co",
+        "jest --listTests",
+        "cargo test -h",
+        "cargo test --no-run 2>&1 | tail -3",
+        "pytest --collect-only > t.log",
+        "cargo test --no-run && pytest --collect-only",
+    ] {
         let t = turn(&[edit(0, "/wt/a.rs"), bash(1, cmd, false, false)]);
-        assert_eq!(state(&tests(&t, &[])), (Mark::CannotTell, "unclean_run"), "{cmd}");
+        assert_eq!(state(&tests(&t, &[])), (Mark::CannotTell, "no_run"), "{cmd}");
     }
+}
+#[test]
+fn another_programs_flags_do_not_make_a_run_list_only() {
+    assert_eq!(state(&run("cargo test | grep -h x", false, false)), (Mark::CannotTell, "piped"));
+    assert_eq!(
+        state(&run("cargo test --no-run && cargo test | tail -3", false, false)),
+        (Mark::CannotTell, "unclean_run")
+    );
+}
+#[test]
+fn a_refused_call_or_one_with_no_result_ran_no_test() {
+    let refused = tests(&codex_turn("rejected by policy", "cargo test 2>&1 | tail -5"), &[]);
+    assert_eq!(state(&refused), (Mark::CannotTell, "no_run"));
+    let call = |background| {
+        let [asked, _] = bash(1, "cargo test", false, background);
+        let rows: Vec<Map<String, Value>> =
+            edit(0, "/wt/a.rs").iter().chain([&asked]).map(|v| v.as_object().unwrap().clone()).collect();
+        tests(&Turn { end: rows.len() - 1, rows, source: "claude", start: 0, last_edit: 0 }, &[])
+    };
+    assert_eq!(state(&call(false)), (Mark::CannotTell, "no_run"));
+    assert_eq!(state(&call(true)), (Mark::CannotTell, "background"));
 }
 #[test]
 fn a_subagent_after_the_test_cannot_tell() {

@@ -124,6 +124,30 @@ pub(crate) enum Run {
     Unclean,
 }
 
+fn codex_refused(turn: &Turn, out: &str) -> bool {
+    turn.source == "codex" && crate::adapters::CODEX_REFUSED.is_match(out)
+}
+
+/// Whether the call was sent to, or ended up in, the background.
+fn in_background(turn: &Turn, call: &turn::Call) -> bool {
+    let out = call.result.as_ref().map_or("", |(o, _)| o.as_str());
+    background(&turn.rows[call.row], &call.command)
+        || out.contains("running in background with ID")
+        || out.contains("backgrounded")
+        || out.contains("Process running with session ID")
+}
+
+/// Whether the call ran no test: Codex refused it, each of its test commands only lists or compiles, or it has no
+/// result and is not still running in the background.
+fn ran_no_test(turn: &Turn, call: &turn::Call, extra: &[String]) -> bool {
+    let tests = runs::test_segments(&call.command, extra);
+    let list_only = !tests.is_empty() && tests.iter().all(|w| w.iter().any(|w| NO_RUN.contains(&w.as_str())));
+    match &call.result {
+        Some((out, _)) => list_only || codex_refused(turn, out),
+        None => list_only || !in_background(turn, call),
+    }
+}
+
 /// How a test call ended. `Passed` needs positive evidence that it ran in the foreground and exited with code 0.
 pub(crate) fn run_state(turn: &Turn, call: &turn::Call) -> Run {
     let Some((out, failed)) = &call.result else { return Run::Unclean };
@@ -138,7 +162,7 @@ pub(crate) fn run_state(turn: &Turn, call: &turn::Call) -> Run {
     let finished = if codex {
         CODEX_EXIT_0.is_match(header)
             && !header.contains("Process running with session ID")
-            && !crate::adapters::CODEX_REFUSED.is_match(out)
+            && !codex_refused(turn, out)
     } else {
         !out.contains("running in background with ID") && !out.contains("backgrounded")
     };
@@ -201,14 +225,12 @@ fn from_tail(turn: &Turn, call: &turn::Call, extra: &[String]) -> Option<Run> {
     if failed > 0 { Some(Run::Failed) } else { (passed > 0).then_some(Run::Passed) }
 }
 
-/// Why a test call can't be read, as a state key and its file or program: the run went to a file never read, its
-/// output went through a pipe, or it ran in the background.
+/// Why a test call can't be read, as a state key and its file or program: it ran no test, the run went to a file
+/// never read, its output went through a pipe, or it ran in the background.
 fn why_unclean(turn: &Turn, call: &turn::Call, extra: &[String]) -> (&'static str, Vec<String>) {
-    let out = call.result.as_ref().map_or("", |(o, _)| o.as_str());
-    let background = background(&turn.rows[call.row], &call.command)
-        || out.contains("running in background with ID")
-        || out.contains("backgrounded")
-        || out.contains("Process running with session ID");
+    if ran_no_test(turn, call, extra) {
+        return ("no_run", vec![]);
+    }
     match runs::test_run(&call.command, extra).map(|r| r.out) {
         Some(Out::File(file)) => {
             let calls = turn::raw(&turn.rows[..=turn.end]).calls;
@@ -222,7 +244,7 @@ fn why_unclean(turn: &Turn, call: &turn::Call, extra: &[String]) -> (&'static st
         }
         Some(Out::Pipe(program)) if !program.is_empty() => ("piped", vec![program]),
         Some(Out::Background) => ("background", vec![]),
-        _ if background => ("background", vec![]),
+        _ if in_background(turn, call) => ("background", vec![]),
         _ => ("unclean_run", vec![]),
     }
 }
