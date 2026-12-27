@@ -77,7 +77,11 @@ pub fn suggest(
         "Suggest an agent team for the code in this folder. Read enough of the project to judge it.\n\n\
          {what} The person wants to review {}. Budget: {}.\n\n\
          Role kinds you can use:\n{}\n\n\
-         Use 1 to {MAX_ROLES} agents. Each agent is one of these, the ones installed: {}. Names use lower-case letters, \
+         Use 1 to {MAX_ROLES} agents, and start small: one agent when that is enough, as for a small fix, and a builder \
+         and a reviewer for most larger changes. Add an agent only for work that can truly run at the same time. Give \
+         each agent one job and its own files: if two builders would edit the same files, make them one builder. Add a \
+         planner only when the work really splits into pieces.\n\n\
+         Each agent is one of these, the ones installed: {}. Names use lower-case letters, \
          digits and dashes, and differ.\n\n\
          Also choose each agent's model and thinking effort. Think harder where mistakes cost most (a reviewer usually \
          thinks harder than a builder); on a lean budget prefer cheaper models and lower effort. Leave either out to \

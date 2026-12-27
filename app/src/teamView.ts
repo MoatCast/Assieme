@@ -110,9 +110,9 @@ export type FixNote = { id: string; kind: "fix" | "setup" | "watching"; role: st
   result: "fixed" | "checking" | "stuck" | null; until?: string };
 
 function noteText(r: ActivityRow): string {
-  const { memory_pct: pct, times, minutes: min } = r.measured ?? {};
+  const { memory_pct: pct, minutes: min } = r.measured ?? {};
   if (r.action === "compact") return `Its memory was ${pct ? `${pct}% ` : ""}full, so it was freed before its next task`;
-  if (r.action === "tell") return times ? `It repeated a refused command ${times} times, so it was told what it may run` : r.reason || r.title;
+  if (r.action === "tell") return r.reason || r.title;
   if (r.action === "quiet") {
     if (!r.held_for) return "Its message had no new work, so it was held";
     return `Its message to \`${r.held_for}\` had no new work, so ${r.held_until ? `it was held until ${r.held_until}` : `it is held until \`${r.held_for}\` is working`}`;
@@ -156,7 +156,7 @@ export function teamNotes(map: TeamMap, now: number, watch: Watch | null): { not
   const fixes = fixNotes(map, now);
   if (fixes.length) return latest(fixes);
   const watching: FixNote | null = watch && { id: "watching", kind: "watching", role: "Watching", at: now, result: watch.quiet ? "fixed" : null, until: watch.checkedAt,
-    text: "When an agent makes no progress, repeats a refused command or fills its memory, Assieme fixes it and writes it here" };
+    text: "When an agent makes no progress or its messages bring no new work, Assieme fixes it and writes it here" };
   return { notes: [setupNote(map, now), watching].filter((n) => n !== null), more: 0 };
 }
 

@@ -152,7 +152,7 @@ test("help is Assieme's own fix on an agent of this run: no setup step, no click
     fix("gone", "fixed", "12:33"), fix("a", "fixed", "", {}), fix("a", "fixed", "09:00", { day: "2026-12-22" }),
   ] }, line({ a: [busy("12:00", null)] }));
   expect(m.helps.map((h) => h.at)).toEqual([t("13:00"), t("13:41")]);
-  // "Told it why a command is blocked" isn't a stretch of no progress
+  // a warning isn't a stretch of no progress
   expect(m.rows[0].bars).toEqual([{ from: t("12:00"), to: t("14:32"), kind: "working" }]);
 });
 
@@ -377,9 +377,7 @@ test("a note says why and what: no progress, and a hint before a step", () => {
   expect(noted(fixRow("tester", null, "14:22", { day: DAY, measured: null }))[0]).toMatchObject({ text: "Assieme gave it a hint before its next step", result: null });
 });
 
-test("a note says why and what: a refused command, or the warning's own reason", () => {
-  expect(noted(fix("tester", "fixed", "14:05", { action: "tell", measured: measured({ times: 3 }) }))[0].text)
-    .toBe("It repeated a refused command 3 times, so it was told what it may run");
+test("a note says why and what: the warning's own reason", () => {
   expect(noted(fix("tester", "fixed", "14:05", { action: "tell", measured: measured({}), reason: "It reads `big.log` again and again" }))[0].text)
     .toBe("It reads `big.log` again and again");
 });

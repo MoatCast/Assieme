@@ -705,9 +705,7 @@ export type ActivityRow = {
     /** How full the agent's memory was, in percent. */
     memory_pct?: number;
     /** Its memory keeps filling up: since how many minutes. */
-    filling?: number | null;
-    /** How often it tried the refused command. */
-    times?: number } | null;
+    filling?: number | null } | null;
   problem: string | null;
   /** The words a nudge sent (the panel's "Show the message Assieme sent"). */
   sent?: string | null;
@@ -1167,7 +1165,7 @@ export const folderCreate = (path: string) => call<{ path: string }>("setup.fold
 /** Fix modes gain Off (settings.set "fixes.<kind>" to "off"). */
 export type FixMode = "ask" | "auto" | "off";
 export type Settings = {
-  fixes: Record<"nudge" | "compact" | "tell" | "quiet", FixMode>;
+  fixes: Record<"nudge" | "compact" | "quiet", FixMode>;
   /** True until the person closes the notice about automatic fixes; absent from an older service. */
   fixes_notice?: boolean;
   practices: Record<string, boolean>;

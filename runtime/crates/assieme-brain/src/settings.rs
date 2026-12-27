@@ -1,5 +1,5 @@
-//! The app's settings: a small JSON file in the state folder. No file gives the defaults, which are Automatic: only the exact
-//! words 'ask' and 'off' keep a fix on asking or off. A file that cannot be read never means Automatic.
+//! The app's settings: a small JSON file in the state folder. No file gives the defaults: every fix is
+//! Automatic but `compact`, which is Off as an agent loses details with it (27 Dec). A file that cannot be read never means Automatic.
 use crate::reviewer::sources::{self, Source};
 use crate::server::BrainError;
 use crate::util;
@@ -11,7 +11,7 @@ use std::sync::Mutex;
 /// The brain serves each call on its own thread: one change at a time.
 static WRITE: Mutex<()> = Mutex::new(());
 
-const FIXES: [&str; 4] = ["nudge", "compact", "tell", "quiet"];
+const FIXES: [&str; 3] = ["nudge", "compact", "quiet"];
 const NOTIFY: [&str; 3] = ["needs_you", "stalls", "finished"];
 
 /// What the fixes act on (Settings › Fixes): (name, low, high, the words when out of bounds).
@@ -65,7 +65,7 @@ pub fn ladder_on(st: &Value, rule: &str) -> bool {
 }
 
 pub fn defaults() -> Value {
-    json!({"fixes": {"nudge": "auto", "compact": "auto", "tell": "auto", "quiet": "auto"},
+    json!({"fixes": {"nudge": "auto", "compact": "off", "quiet": "auto"},
            "run_found": {},
            "practices": {},
            "notify": {"needs_you": true, "stalls": true, "finished": true},
@@ -108,8 +108,8 @@ fn clean(raw: &Map<String, Value>) -> Value {
     s["fixes"] = FIXES
         .iter()
         .map(|&k| {
-            let mode = fixes.get(k).and_then(Value::as_str).filter(|m| ["ask", "off"].contains(m)).unwrap_or("auto");
-            (k.to_string(), json!(mode))
+            let mode = fixes.get(k).filter(|m| ["auto", "ask", "off"].iter().any(|x| *m == x));
+            (k.to_string(), mode.unwrap_or(&s["fixes"][k]).clone())
         })
         .collect();
     s["notify"] = NOTIFY.iter().map(|&k| (k.to_string(), json!(notify.get(k) != Some(&Value::Bool(false))))).collect();

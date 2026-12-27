@@ -97,6 +97,14 @@ fn missing_file_gives_defaults() {
 }
 
 #[test]
+fn memory_full_is_off_until_it_is_turned_on() {
+    let (_t, file) = fresh();
+    assert_eq!(settings::load(Some(&file))["fixes"], json!({"nudge": "auto", "compact": "off", "quiet": "auto"}));
+    settings::set_value("fixes.compact", &json!("auto"), Some(&file)).unwrap();
+    assert_eq!(settings::load(Some(&file))["fixes"]["compact"], "auto");
+}
+
+#[test]
 fn broken_file_after_a_good_one_keeps_the_good_one() {
     let (_t, file) = fresh();
     std::fs::write(&file, r#"{"fixes": {"nudge": "off"}}"#).unwrap();
@@ -104,7 +112,7 @@ fn broken_file_after_a_good_one_keeps_the_good_one() {
     std::fs::write(&file, r#"{"fixes": "#).unwrap();
     assert_eq!(settings::load(Some(&file))["fixes"]["nudge"], "off");
     // a change must not overwrite the file it could not read
-    let refused = settings::set_value("fixes.tell", &json!("ask"), Some(&file)).unwrap_err();
+    let refused = settings::set_value("fixes.compact", &json!("ask"), Some(&file)).unwrap_err();
     assert_eq!(
         refused.message,
         format!(
@@ -120,7 +128,7 @@ fn broken_file_with_no_good_one_asks() {
     let (_t, file) = fresh();
     std::fs::write(&file, "not json").unwrap();
     let got = settings::load(Some(&file));
-    for k in ["nudge", "compact", "tell", "quiet"] {
+    for k in ["nudge", "compact", "quiet"] {
         assert_eq!(got["fixes"][k], "ask", "{k}");
     }
 }

@@ -523,7 +523,7 @@ pub(super) fn read_claude(
                     Call { name: name.unwrap_or("").into(), label, command: cmd.unwrap_or("").into() },
                 );
                 if let Some(cmd) = cmd.filter(|c| !c.is_empty()) {
-                    agent.ran(ts, vec![cmd.into()]);
+                    agent.cmds.push(cmd.into());
                     let targets = message_targets(cmd, "send");
                     agent.sends.extend(targets.into_iter().map(|t| (ts, t)));
                     note_heavy(agent, cmd, ts, &id, stamp);
@@ -583,8 +583,8 @@ pub(super) fn read_claude(
                 }
                 if crate::rules::REFUSED.is_match(&out) {
                     let rules = rules_for(agent.cwd.as_deref().unwrap_or(""));
-                    let (why, advice) = crate::rules::explain(&out, &name, &cmd, &rules, None);
-                    agent.refused.push(Refusal { at: ts, label, why, advice });
+                    let (why, _) = crate::rules::explain(&out, &name, &cmd, &rules, None);
+                    agent.refused.push(Refusal { at: ts, label, why });
                 }
             }
         }
@@ -672,7 +672,7 @@ pub(super) fn read_codex(
                     // Codex code mode: one exec call is a JavaScript program; the commands it passes as `cmd: "…"` are what ran
                     let inner =
                         if name.as_deref() == Some("exec") { crate::shell::commands_of(Some(&cmd)) } else { vec![] };
-                    agent.ran(ts, if inner.is_empty() { vec![cmd.clone()] } else { inner });
+                    agent.cmds.extend(if inner.is_empty() { vec![cmd.clone()] } else { inner });
                     let targets = message_targets(&cmd, "send");
                     agent.sends.extend(targets.into_iter().map(|t| (ts, t)));
                     note_heavy(agent, &cmd, ts, &id, stamp);
@@ -690,12 +690,7 @@ pub(super) fn read_codex(
                 }
                 note_fill(agent, ts, &name, &cmd, out.len());
                 if crate::adapters::CODEX_REFUSED.is_match(&out) {
-                    agent.refused.push(Refusal {
-                        at: ts,
-                        label,
-                        why: "Codex sandbox or approval".into(),
-                        advice: String::new(),
-                    });
+                    agent.refused.push(Refusal { at: ts, label, why: "Codex sandbox or approval".into() });
                 }
             }
             Some("token_count") if get(p, "info").is_some_and(Value::is_object) => {

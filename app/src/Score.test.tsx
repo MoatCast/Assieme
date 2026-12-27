@@ -103,7 +103,7 @@ test("a day without activity still shows its agents, once today's logs are read"
 const words = () => [...document.querySelectorAll(".score-row .view-state")].map((x) => x.textContent);
 const setUp = (at: string, agents = 2) => [fixRow("", null, at, { id: "r", day: DAY, agent: null, action: "start_rules", count: 24 }), fixRow("", null, at, { id: "c", day: DAY, agent: null, action: "start_copies", count: agents })];
 const notes = () => [...document.querySelectorAll(".fix-note-item")].map((x) => [x.querySelector(".who")!.textContent, x.querySelector(".why")!.textContent, x.querySelector(".fix-result")?.textContent]);
-const WATCHING = "When an agent makes no progress, repeats a refused command or fills its memory, Assieme fixes it and writes it here";
+const WATCHING = "When an agent makes no progress or its messages bring no new work, Assieme fixes it and writes it here";
 
 test("a starting team shows its agents before its logs, with its start and no Now", async () => {
   const panes = ["a", "b", "c", "d", "e", "f"].map((r) => pane(r));

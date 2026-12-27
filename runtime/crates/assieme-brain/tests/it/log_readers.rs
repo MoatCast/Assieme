@@ -44,7 +44,7 @@ fn agent(a: &Agent) -> Value {
            "peers": a.peers, "thread": a.thread, "parent_thread": a.parent_thread,
            "children": a.children.iter().map(agent).collect::<Vec<_>>(), "cwd": a.cwd, "asked": a.asked.is_some(),
            "turn_by": a.turn_by, "ask_kind": a.ask_kind, "ask_since": ot(a.ask_since), "context": a.context,
-           "refused": a.refused.iter().map(|r| json!([t(r.at), r.label, r.why, r.advice])).collect::<Vec<_>>(),
+           "refused": a.refused.iter().map(|r| json!([t(r.at), r.label, r.why])).collect::<Vec<_>>(),
            "context_limit": a.context_limit,
            "heavy": a.heavy.iter().map(|h| json!([t(h.at), h.kind, h.full, h.label, h.call_id])).collect::<Vec<_>>(),
            "samples": a.samples.iter().map(|(x, n)| json!([t(*x), n])).collect::<Vec<_>>()})

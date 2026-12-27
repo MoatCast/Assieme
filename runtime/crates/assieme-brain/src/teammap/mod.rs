@@ -547,7 +547,7 @@ impl Brain {
         reading(&objects(&self.built(team_name, status::now_utc()).0, "panes"), role)
     }
 
-    /// What leaves the brain: refused-command labels can hold arguments, so only the tick reads them.
+    /// What leaves the brain: what only the tick reads stays here.
     pub fn map(&self, team_name: &str) -> Result<Value, BrainError> {
         let mut built = self.built(team_name, status::now_utc()).0;
         for p in built["panes"].as_array_mut().into_iter().flatten() {
@@ -556,7 +556,6 @@ impl Brain {
             }
             let Some(p) = p.as_object_mut() else { continue };
             p.remove("turn_by");
-            p.remove("refused");
             p.remove("memory_pct");
             p.remove("off");
             p.remove("turn_at");
@@ -1614,20 +1613,6 @@ mod found_tests {
     }
 
     /// Recent teams: a team with no terminal rows left still says when it stopped, with the day when not today.
-
-    #[test]
-    fn todays_same_command_nudge_is_skipped_while_the_ladder_nudges() {
-        let stages = |claude: &str| json!({"nudges": {"claude": claude, "codex": "shadow"}});
-        let (on, today) = (settings::defaults(), json!({"ladder": {"nudges": "today"}}));
-        let same = live::SAME_COMMAND_NUDGE;
-        assert!(ladder_takes("nudge", same, "claude", &on, &stages("arms")));
-        assert!(ladder_takes("nudge", same, "claude", &on, &stages("live")));
-        assert!(!ladder_takes("nudge", same, "claude", &on, &stages("shadow")), "shadow sends nothing");
-        assert!(!ladder_takes("nudge", same, "codex", &on, &stages("live")), "per agent kind");
-        assert!(!ladder_takes("nudge", same, "claude", &today, &stages("live")), "today's rule");
-        assert!(!ladder_takes("nudge", "assieme: no progress for a while.", "claude", &on, &stages("live")));
-        assert!(!ladder_takes("compact", same, "claude", &on, &stages("live")));
-    }
 
     #[test]
     fn stopped_at_names_the_day_unless_it_is_today() {

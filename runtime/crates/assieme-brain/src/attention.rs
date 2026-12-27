@@ -74,15 +74,10 @@ pub fn sureness(kind: &str, stuck_p: Option<f64>) -> f64 {
     }
 }
 
-/// Items that always notify and are never held: an agent asking (a permission prompt or a question), a pause (after a
-/// failed fix, or at today's limit), and a refused command (the `tell` fix is how a destructive command reaches the
-/// person today).
+/// Items that always notify and are never held: an agent asking (a permission prompt or a question) and a pause (after
+/// a failed fix, or at today's limit).
 pub fn never_suppressed(kind: &str, pane: Option<&Value>) -> bool {
-    matches!(kind, "asking" | "paused")
-        || pane.is_some_and(|p| {
-            p["paused_by_fix"] == true
-                || p["fix"]["buttons"].as_array().into_iter().flatten().any(|b| b["action"] == "tell")
-        })
+    matches!(kind, "asking" | "paused") || pane.is_some_and(|p| p["paused_by_fix"] == true)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -394,14 +389,12 @@ mod tests {
         for i in 0..30 {
             p.decide(&format!("stop|t|r{i}|x"), &format!("t/r{i}"), 0.4, false, true, t(i));
         }
-        let tell = json!({"fix": {"buttons": [{"action": "tell"}]}});
         let items = [
             ("need|shop|a|asking|Which database?", None),
             ("need|shop|b|asking|Allow rm -rf build?", None),
             ("need|shop|c|paused|", None),
             ("need|shop|d|stuck|", Some(&json!({"paused_by_fix": true}))), // a failed fix
             ("budget|shop|team|resume", None),                             // "Paused at today's limit"
-            ("need|shop|e|stuck|", Some(&tell)),                           // a refused command
         ];
         for (i, (key, pane)) in items.iter().enumerate() {
             let kind = kind_of(key);

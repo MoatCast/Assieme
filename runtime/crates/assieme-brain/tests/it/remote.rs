@@ -348,7 +348,7 @@ fn the_repositories_are_those_of_the_chosen_machine() {
 #[test]
 fn a_machine_gets_the_settings_that_act_on_its_teams() {
     let m = mac("box", |method| match method {
-        "settings.get" => json!({"fixes": {"nudge": "auto", "compact": "auto", "tell": "auto", "quiet": "auto"},
+        "settings.get" => json!({"fixes": {"nudge": "auto", "compact": "off", "quiet": "auto"},
             "thresholds": {"quiet_minutes": 10, "memory_full": 0.75}, "defaults": {"model": "opus"}}),
         _ => json!({}),
     });

@@ -225,7 +225,7 @@ const review = () => ({ team: TEAM, role: "builder-2", project: "bookshop", base
     .replace("a code works in small letters", "a code in small letters does not work").replace("toBe(1800)", "toBe(2000)") : DIFF, too_big: false, uncommitted: [], claim_check: null, notes: [], agent: { live: true, working: false, address: "t-builder-2" },
   checks: [{ id: "tests", state: "ok", text: "Tests pass", detail: "", command: "npm test", passed: 42, failed: 0 }, { id: "conflicts", state: "ok", text: "Merges cleanly into main", detail: "" }] });
 
-const SETTINGS = { getting_started_hidden: true, fixes: { nudge: "auto", compact: "auto", tell: "auto", quiet: "auto" }, fixes_notice: false, practices: {}, notify: { needs_you: true, stalls: true, finished: true },
+const SETTINGS = { getting_started_hidden: true, fixes: { nudge: "auto", compact: "auto", quiet: "auto" }, fixes_notice: false, practices: {}, notify: { needs_you: true, stalls: true, finished: true },
   show_commands: false, show_found_teams: true, groups: {}, first_run_done: true, thresholds: { quiet_minutes: 15, memory_full: 0.75 }, keep_awake: false,
   folders: [{ folder: "Work", open: true, teams: ["bookshop", "payments-api"] }, { folder: "Open source", open: false, teams: ["docs-site", "date-tools", "csv-import"] }, { team: "notes" }] };
 const TEAMS: [string, number, number][] = [["bookshop", 5, 1], ["payments-api", 4, 0], ["docs-site", 2, 0], ["date-tools", 3, 0], ["csv-import", 2, 0], ["notes", 1, 0]];

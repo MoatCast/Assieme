@@ -630,19 +630,7 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
                 "nudge" if of_memory(&e["measured"]) => now >= until && pane["state"] != crate::panes::STUCK,
                 "nudge" => pane["state"] == crate::panes::WORKING,
                 "compact" => !is_set(&pane["memory_full"]),
-                _ => {
-                    // tell: still stuck once the command it was about is refused after the fix, fixed if not by the time is up
-                    let Some(at) = parse_ts(&e["at"]).filter(|_| is_set(&e["refused"])) else { continue }; // an older entry, or a warning tell
-                    let again = pane["refused"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .any(|r| r[1] == e["refused"] && parse_ts(&r[0]).is_some_and(|t| t > at));
-                    if !again && now < until {
-                        continue;
-                    }
-                    !again
-                }
+                _ => continue, // a warning: there is nothing to judge
             };
             if !fixed && now < until {
                 continue;
@@ -723,19 +711,6 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
     }
     out
 }
-
-/// The command a refusal-loop tell is about; None for any other tell.
-pub fn refused_command(send: &str) -> Option<String> {
-    REFUSED.captures(send).map(|m| m[1].to_string())
-}
-
-/// How often the command of a refusal-loop tell was refused; None for any other tell.
-pub fn refused_times(send: &str) -> Option<i64> {
-    REFUSED.captures(send).and_then(|m| m[2].parse().ok())
-}
-
-static REFUSED: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"^assieme: `(.+)` has been refused (\d+) times").expect("fixed pattern"));
 
 #[cfg(test)]
 mod stop_tests {

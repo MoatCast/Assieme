@@ -102,7 +102,7 @@ export const chart: { name: string; state: string; bars: [number, number, boolea
 ];
 export const fixes = [
   { agent: 'builder-1', at: '14:39', text: 'It made no progress for 10 min, so it was asked to try another way' },
-  { agent: 'planner', at: '14:43', text: 'Its memory was 82% full, so it was freed before its next task' },
+  { agent: 'planner', at: '14:43', text: 'Its message to <code>reviewer</code> had no new work, so it was held until 14:46' },
   { agent: 'tester', at: '14:47', text: 'Its message to <code>planner</code> had no new work, so it was held until 14:50' },
 ];
 
