@@ -50,7 +50,7 @@ export function proof(h: Headline, role: string): Proof | null {
   if (t.by === "agent") return { state: "pending", text: <>Tested by <code>{role}</code>, not yet by Assieme</> };
   if (t.tested === "conflict") return { state: "note", warn: true, text: <>Conflicts with {main}, so tested without it</> };
   if (t.tested === "earlier") return { state: "note", warn: true, text: <>{name ?? "The starting branch"} changed after the tests ran</> };
-  if (not.includes("changes")) return { state: "pending", text: "The changes are too large for Assieme to read" };
+  if (not.includes("changes")) return { state: "pending", text: "The changes are too large or could not be read" };
   if (t.tested !== "together" || not.includes("combined") || !name) return { state: "pending", text: "Tested on its own branch only" };
   const n = t.total;
   return { state: "done", text: <>{n === 1 ? "1 test passes" : n ? `${n} tests pass` : "Tests pass"} together with {name}</>,

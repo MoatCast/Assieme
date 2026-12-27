@@ -182,7 +182,7 @@ test.each<[string, Headline, string | null, string?, string?, boolean?]>([
   ["conflict", head({ unchecked: ["combined"] }, { tested: "conflict" }), "note", "Conflicts with main, so tested without it", undefined, true],
   ["main changed", head({ unchecked: ["combined"] }, { tested: "earlier" }), "note", "main changed after the tests ran", undefined, true],
   ["base gone and changed", head({ base: HEX }, { tested: "earlier" }), "note", "The starting branch changed after the tests ran", undefined, true],
-  ["changes too large", head({ unchecked: ["changes"] }), "pending", "The changes are too large for Assieme to read"],
+  ["changes too large", head({ unchecked: ["changes"] }), "pending", "The changes are too large or could not be read"],
   ["not run together", head({}, { tested: undefined }), "pending", "Tested on its own branch only"],
   ["combined unchecked", head({ unchecked: ["combined"] }), "pending", "Tested on its own branch only"],
   ["base of 40 hex digits", head({ base: HEX }), "pending", "Tested on its own branch only"],

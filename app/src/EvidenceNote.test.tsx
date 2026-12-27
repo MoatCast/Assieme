@@ -138,7 +138,7 @@ test.each<[string, Partial<ReviewerNote>]>([
   ["test_retry.py was deleted", { facts: [fact("skip_markers", "mismatch", "deleted", { files: ["test_retry.py"] })] }],
   ["a.py, b.py were deleted", { facts: [fact("skip_markers", "mismatch", "deleted", { files: ["a.py", "b.py"] })] }],
   ["Cannot tell whether tests were skipped or deleted: a file’s name could not be read", { facts: [fact("skip_markers", "cannot_tell", "unreadable_path")] }],
-  ["Cannot tell whether tests were skipped or deleted: the changes are too large to read", { facts: [fact("skip_markers", "cannot_tell", "too_big")] }],
+  ["Cannot tell whether tests were skipped or deleted: the changes are too large or could not be read", { facts: [fact("skip_markers", "cannot_tell", "too_big")] }],
   ["Its copy has no changes left out of the commit", { facts: [fact("working_tree", "matches", "clean")] }],
   ["Its copy has changes left out of the commit", { facts: [fact("working_tree", "mismatch", "uncommitted")] }],
   ["Shares launch.rs with codex-1’s change", { facts: [fact("shared_files", "mismatch", "shared", { files: ["launch.rs"], with: "codex-1" })] }],
@@ -163,7 +163,7 @@ test("one heading and one list, each row with its mark, and › when it opens", 
   expect(said()).toEqual([
     "Note: tests/conftest.py changed, but no step by tester edited it›",
     "Note: Said “Updated the gateway timeout”, but no step shows it›",
-    "Cannot tell: Cannot tell whether tests were skipped or deleted: the changes are too large to read",
+    "Cannot tell: Cannot tell whether tests were skipped or deleted: the changes are too large or could not be read",
     "Passed: Tests passed after its last edit›",
   ]);
   expect(b.reviewerNote).toHaveBeenCalledWith("shop", "tester", "abc", true);

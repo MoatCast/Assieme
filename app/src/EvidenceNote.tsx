@@ -39,7 +39,7 @@ const MISSING = (m: NonNullable<ReviewerNote["missing"]>) => `Its steps and clai
   copy_gone: "its copy moved or was removed",
 }[m.why]}.`;
 
-const TOO_BIG = "the changes are too large to read";
+const TOO_BIG = "the changes are too large or could not be read";
 const UNREADABLE = "a file’s name could not be read";
 
 /** Repo paths in the code face, then "and N more". */
