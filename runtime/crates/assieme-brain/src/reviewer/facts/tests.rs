@@ -269,6 +269,20 @@ fn a_run_to_a_file_is_read_from_that_file() {
             tests(&turn(&[edit(0, "/wt/a.ts"), bash(1, "npx vitest run > test.log", false, false), read(out)]), &[]);
         assert_eq!((state(&f), f.passed, f.total), ((Mark::Mismatch, "failed"), None, None), "{out}");
     }
+    // grep puts `-` after the number of a line around its match
+    let f = tests(
+        &turn(&[
+            edit(0, "/wt/a.ts"),
+            bash(1, "npx vitest run > test.log", false, false),
+            bash_out(
+                2,
+                "grep -n -A20 FAIL test.log",
+                "12: FAIL  src/a.test.ts\n19- Test Files  1 failed | 1 passed (2)\n20-      Tests  2 passed (2)\n",
+            ),
+        ]),
+        &[],
+    );
+    assert_eq!((state(&f), f.passed, f.total), ((Mark::Mismatch, "failed"), None, None));
     let unread = tests(&turn(&[edit(0, "/wt/a.rs"), bash(1, "cargo test > test.log", false, false)]), &[]);
     assert_eq!(
         (state(&unread), unread.files.clone()),

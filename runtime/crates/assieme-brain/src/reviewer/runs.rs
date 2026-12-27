@@ -288,11 +288,12 @@ fn without_files(output: &str) -> String {
 }
 
 /// Whether Vitest or Jest says that a test file failed. One that did not load has no failed test to count. Reads only a
-/// whole summary line, after a task runner's prefix or a line number; a passing test that logs one reads as a failure.
+/// whole summary line, after a task runner's prefix or a line number. A passing test that logs one, or whose title ends
+/// in one, reads as a failure.
 pub fn file_failed(output: &str) -> bool {
     static FAILED: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
-            r"(?m)^(?:.*[:\]|→\t])?\s*(?:Test Files\s+[1-9]\d* failed(?: \| .*)? \(\d+\)|Test Suites:\s+[1-9]\d* failed, .*\d+ total)\s*$",
+            r"(?m)^(?:.*[:\]|→\t-])?\s*(?:Test Files\s+[1-9]\d* failed(?: \| .*)? \(\d+\)|Test Suites:\s+[1-9]\d* failed, .*\d+ total)\s*$",
         )
         .unwrap()
     });
@@ -552,6 +553,8 @@ mod tests {
             "[web]  Test Files  1 failed (1)",
             "    12\u{2192} Test Files  1 failed (1)",
             "    12\t Test Files  1 failed (1)",
+            "19- Test Files  1 failed | 1 passed (2)",
+            "test.log- Test Files  1 failed | 1 passed (2)",
         ] {
             assert!(file_failed(&format!("a\n{line}\nb\n")), "{line}");
         }

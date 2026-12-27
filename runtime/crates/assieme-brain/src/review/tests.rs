@@ -331,6 +331,9 @@ fn a_test_file_that_did_not_load_is_a_failure() {
         );
         assert_eq!(got["passed"].as_i64().zip(got["failed"].as_i64()), counts, "files are not tests: {out}");
     }
+    // `vitest run; missing-tool` ends with 127, but its tests ran
+    let out = " Test Files  1 failed (1)\n      Tests  no tests\nsh: missing-tool: command not found\n";
+    assert_eq!(test_result(&["npm".to_string(), "test".into()], 127, out)["text"], "Tests fail");
 }
 
 /// Beside a folder whose tests passed, one without a test is not named as passing.

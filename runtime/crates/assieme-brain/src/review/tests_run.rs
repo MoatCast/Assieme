@@ -249,7 +249,7 @@ pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
     let total = passed + failed;
     // also with exit code 0, as after `| tee log`
     let file_failed = crate::reviewer::runs::file_failed(output);
-    if rc == 127 || (rc != 0 && total == 0 && !file_failed && CANT_START.is_match(output)) {
+    if !file_failed && (rc == 127 || (rc != 0 && total == 0 && CANT_START.is_match(output))) {
         // a real failure may log those words too. The line that says what is missing, and what to do about it.
         let why = output
             .lines()
