@@ -147,7 +147,7 @@ const app = {
 
     <section class="watch wrap" aria-labelledby="watch-h">
       <h2 id="watch-h">Assieme watches the team and steps in</h2>
-      <div class="day"><img src={picture('watch')} width="1248" height="374" loading="lazy" alt="A chart of five agents from 14:16 to now. Assieme helped three times: it asked builder-1 to try another way at 14:39, freed planner’s memory at 14:43 and held a message from tester at 14:47. All three are fixed." /></div>
+      <div class="day"><img src={picture('watch')} width="1248" height="374" loading="lazy" alt="A chart of five agents from 14:16 to now. Assieme helped three times: it asked builder-1 to try another way at 14:39, and it held messages to planner from builder-2 at 14:43 and from tester at 14:47. All three are fixed." /></div>
       <Chart />
       <div class="halves">
         <Rows rows={s.watching} />
@@ -166,12 +166,12 @@ const app = {
       </div>
       <div class="halves">
         <div class="panel evidence">
-          <p><a href={s.links.claims} aria-label="What builder-3 did: read how Assieme checks claims">What <code>builder-3</code> did</a></p>
+          <p><a href={s.links.claims} aria-label="Checks on builder-3’s work: read how Assieme checks claims">Checks on <code>builder-3</code>’s work</a></p>
           <ul>
+            <li class="odd"><span>Skip added in <code>checkout.test.ts</code></span></li>
             <li class="odd"><span>Said “Lint is clean.”, but step 41 shows otherwise</span></li>
             <li class="odd"><span>Said “The app still builds.”, but no step shows it</span></li>
-            <li class="odd"><span>Skip added in <code>checkout.test.ts</code></span></li>
-            <li class="ok"><span>Tests passed after its last edit, 42 of 42</span></li>
+            <li class="ok"><span>Tests passed after <code>builder-3</code>’s last edit, in step 43</span></li>
           </ul>
         </div>
         <Rows rows={s.merging} />

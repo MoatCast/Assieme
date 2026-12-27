@@ -93,16 +93,16 @@ export const builtIn = [
 // The phone's chart of the same day as pictures/watch.webp. Places are on a line of 318: bars are [start, length, stuck],
 // `got` is where work arrived and `helped` where Assieme helped.
 export const chart: { name: string; state: string; bars: [number, number, boolean?][]; got?: number; helped: number[] }[] = [
-  { name: 'planner', state: 'Working', bars: [[0, 210], [291, 27]], got: 283, helped: [222] },
+  { name: 'planner', state: 'Working', bars: [[0, 210], [291, 27]], got: 283, helped: [] },
   { name: 'builder-1', state: 'Working', bars: [[10, 99], [109, 84, true], [193, 125]], got: 4, helped: [188] },
-  { name: 'builder-2', state: 'Working', bars: [[10, 308]], got: 4, helped: [] },
+  { name: 'builder-2', state: 'Working', bars: [[10, 308]], got: 4, helped: [222] },
   { name: 'tester', state: 'Finished at 14:50', bars: [[13, 272]], got: 7, helped: [256] },
   { name: 'reviewer', state: 'Waiting for planner', bars: [], helped: [] },
   { name: 'Assieme', state: '3 fixed', bars: [], helped: [188, 222, 256] },
 ];
 export const fixes = [
   { agent: 'builder-1', at: '14:39', text: 'It made no progress for 10 min, so it was asked to try another way' },
-  { agent: 'planner', at: '14:43', text: 'Its message to <code>reviewer</code> had no new work, so it was held until 14:46' },
+  { agent: 'builder-2', at: '14:43', text: 'Its message to <code>planner</code> had no new work, so it was held until 14:50' },
   { agent: 'tester', at: '14:47', text: 'Its message to <code>planner</code> had no new work, so it was held until 14:50' },
 ];
 

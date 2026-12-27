@@ -11,16 +11,18 @@ const item = (words: string, note = "", notes = {}) => ({ words, note, notes });
 export const TABLE = {
   levels: [
     { id: "safe", title: "Safe", about: "Edit its files, test, commit locally", summary: "Safe: edit its files, run tests, commit locally.",
-      allowed: ["edit_owned", "tests", "commit", "message"], blocked: ["push", "install", "download", "secrets", "network"] },
+      allowed: ["edit_owned", "tests", "commit", "message"], blocked: ["push", "kill", "install", "download", "secrets", "network"] },
     { id: "read-only", title: "Read only", about: "For reviewers and researchers", summary: "Read only: read and run tests, never edit.",
-      allowed: ["read", "tests", "message"], blocked: ["push", "edit", "install", "download", "secrets", "network"] },
+      allowed: ["read", "tests", "message"], blocked: ["push", "edit", "kill", "install", "download", "secrets", "network"] },
     { id: "trusted", title: "Trusted", about: "Also install packages and go online", summary: "Trusted: also install packages and go online. Never push.",
-      allowed: ["edit_owned", "tests", "commit", "message", "install", "download", "network"], blocked: ["push", "secrets"] },
+      allowed: ["edit_owned", "tests", "commit", "message", "install", "download", "network"], blocked: ["push", "kill", "secrets"] },
+    { id: "full", title: "Full control", about: "Also push, release and close programs", summary: "Full control: also push, release and close programs. If it leads the team, it merges approved work.",
+      allowed: ["edit_owned", "tests", "commit", "message", "install", "download", "network", "push", "kill"], blocked: ["secrets"] },
   ],
   items: {
     edit_owned: item("Edit files it owns"), tests: item("Run tests, 2 CPU cores kept free"), commit: item("Commit to its own branch"), message: item("Message its team"),
     read: item("Read the project and its history"), edit: item("Edit files or commit"), push: item("Push, tags, merge", "you merge in Review"),
-    install: item("Install packages or new dependencies"), download: item("Download models or datasets"),
+    install: item("Install packages or new dependencies"), download: item("Download models or datasets"), kill: item("Close programs by name (pkill, killall)", "it can still stop one by its process ID"),
     secrets: item("Read secrets (~/.ssh, cloud keys, keychain)", "its file tools and commands that name them", { codex: "only the keychain command, for now", opencode: soon, cursor: soon, antigravity: soon }),
     network: item("Direct network calls"),
   },

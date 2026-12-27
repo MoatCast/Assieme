@@ -21,7 +21,7 @@ start with the first change. Changes that share no files come first. When two ch
 which to take first. The order looks only at shared files, so two changes to different files can still affect each
 other.
 
-![A review of builder-2's change: its tests passed and there are no conflicts. After a click on Merge into main, Assieme asks to commit your own edits first, shows each step, then offers Undo for both.](../../assets/readme/merge.gif)
+![A review of builder-2's change: 42 tests pass together with main, and it lists the three changed files. After a click on Merge into main, Assieme asks to commit your own edits first, shows each step, then offers Undo for both.](../../assets/readme/merge.gif)
 
 ## Read the checks
 

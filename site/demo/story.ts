@@ -42,7 +42,7 @@ export const story = {
 
 // the story, in seconds. The question has been asked when the demo opens, and the rest counts from the answer.
 let STUCK = 1e9, HELPED = 1e9, MOVING = 1e9, TESTED = 1e9;
-const ASKS = -5, DONE_AFTER = 22, CHECKS_AFTER = 26, REVIEWED_AFTER = 32, ALL_AFTER = 36, FREED = -20, B1_AFTER = 18;
+const ASKS = -5, DONE_AFTER = 22, CHECKS_AFTER = 26, REVIEWED_AFTER = 32, ALL_AFTER = 36, HELD = -20, B1_AFTER = 18;
 const afterAnswer = () => { const a = answeredAt!; HELPED = a + 4; STUCK = HELPED - 30; MOVING = a + 13; TESTED = a + 17; hold = a + 11; };
 const sinceAnswer = () => (answeredAt === null ? -1 : t() - answeredAt);
 const finished = () => sinceAnswer() > DONE_AFTER;
@@ -67,6 +67,9 @@ const ROLES = [
 const QUESTION = { id: "q1", ask: "question", text: "Should a discount code work in capitals and small letters alike?", buttons: [
   { id: "yes", label: "Yes, both work", kind: "answer" }, { id: "no", label: "No, exact match", kind: "answer" }, { id: "r", label: "Reply", kind: "reply" }] };
 
+// the tester has two parts of the checkout tried side by side
+const SUBAGENTS = [{ task: "Try the basket on a phone screen", state: "running", seconds: 140 }, { task: "Read the checkout pages", state: "done", seconds: 95 }];
+
 function pane(role: string, agent: string) {
   const s = t();
   const p = { role, agent, address: `t-${role}`, session: "assieme", reachable: true, command: null, live: true, briefed: true, fix: null as any, state: "working", since_s: secs(s), detail: "Working" };
@@ -84,9 +87,9 @@ function pane(role: string, agent: string) {
   }
   if (role === "tester" && checking()) return { ...p, detail: "Checking a finding from reviewer" };
   if (role === "tester" && reviewed()) return { ...p, state: "idle", since_s: secs(sinceAnswer() - REVIEWED_AFTER), detail: "Finished" };
-  if (role === "tester") return s > TESTED ? { ...p, state: "idle", since_s: secs(s - TESTED), detail: "The checkout works" } : { ...p, detail: "Trying the checkout" };
+  if (role === "tester") return s > TESTED ? { ...p, state: "idle", since_s: secs(s - TESTED), detail: "The checkout works" } : { ...p, detail: "Trying the checkout", subagents: SUBAGENTS };
   if (reviewed()) return { ...p, state: "idle", since_s: secs(sinceAnswer() - REVIEWED_AFTER), detail: "Finished" };
-  return finished() ? { ...p, detail: "Reading builder-2’s changes" } : { ...p, state: "idle", detail: "Waiting for work" };
+  return finished() ? { ...p, detail: "Reading builder-2’s changes", reading: "builder-2" } : { ...p, state: "idle", detail: "Waiting for work" };
 }
 
 function activity() {
@@ -97,8 +100,9 @@ function activity() {
       action: "nudge", undo: null, agent: "builder-1", outcome: ok ? "fixed" : "checking", outcome_at: ok ? at(MOVING) : null, check_until: at(HELPED + 600 / SPEED),
       measured: { minutes: 10, what: "no saved edit or passing test", tokens: null }, problem: "stuck", sent: SENT, team: TEAM, kind: "fix" });
   }
-  rows.unshift({ id: "f2", at: at(FREED), day: day(), title: "Freed up memory for tester", reason: "Its memory was 78% full.", by: "auto", ok: true,
-    action: "compact", undo: null, agent: "tester", outcome: "fixed", outcome_at: at(FREED + 1), check_until: null, measured: null, problem: "memory", team: TEAM, kind: "fix" });
+  rows.unshift({ id: "f2", at: at(HELD), day: day(), title: "Held planner's routine notes until reviewer was free", reason: "9% of today's tokens went on these wake-ups.", by: "auto", ok: true,
+    action: "quiet", undo: null, agent: "planner to reviewer", from: "planner", held_for: "reviewer", held_until: finished() ? at(answeredAt! + DONE_AFTER) : null, outcome: "fixed", outcome_at: at(HELD), check_until: null,
+    measured: { what: "Repeated wake-ups with no work", minutes: null, tokens: null }, problem: null, team: TEAM, kind: "fix" });
   if (answeredAt !== null) rows.unshift({ id: "a1", at: at(answeredAt), day: day(), title: `Answered builder-2: ${answer}`, reason: QUESTION.text, by: "you", ok: true, action: "answer", undo: null,
     agent: "builder-2", outcome: null, outcome_at: null, check_until: null, measured: null, problem: null, team: TEAM, kind: "answer",
     undo_ended: sinceAnswer() > 5 ? `builder-2 read it at ${at(answeredAt + 5)}.` : null });
@@ -114,7 +118,7 @@ function map() {
   const need = panes.filter((p) => p.state === "asking").length;
   return { team: TEAM, found: false, stopped: false, title: need ? "1 agent needs you" : "All quiet", subtitle: "", panes, strip: [],
     nodes: panes.map((p) => ({ role: p.role, state: p.state, since_s: p.since_s, agent: p.agent, parent: p.role === "planner" ? null : "planner", group: null })),
-    edges: [edge("planner", "builder-1", 2), edge("planner", "builder-2", 2), edge("planner", "tester", 1), ...(t() > TESTED ? [edge("tester", "planner", 1)] : []), ...(finished() ? [edge("builder-2", "planner", 1), edge("planner", "reviewer", 1)] : []), ...(sinceAnswer() > CHECKS_AFTER ? [edge("reviewer", "tester", 1)] : []), ...(reviewed() ? [edge("reviewer", "planner", 1), edge("tester", "reviewer", 1)] : [])],
+    edges: [edge("planner", "builder-1", 2), edge("planner", "builder-2", 2), edge("planner", "tester", 1), ...(t() > TESTED ? [edge("tester", "planner", 1)] : []), { ...edge("planner", "reviewer", 3), empty: 3 }, ...(sinceAnswer() > B1_AFTER ? [edge("builder-1", "planner", 1)] : []), ...(finished() ? [edge("builder-2", "reviewer", 1), edge("builder-2", "planner", 1)] : []), ...(sinceAnswer() > CHECKS_AFTER ? [edge("reviewer", "tester", 1)] : []), ...(reviewed() ? [edge("reviewer", "planner", 1), edge("tester", "reviewer", 1)] : [])],
     waits: [], groups: null, tips: [], done, fixes_today: { fixed: done.filter((r) => r.outcome === "fixed").length, checking: done.filter((r) => r.outcome === "checking").length },
     run: null, open_tasks: 3 - (mergedAt !== null ? 1 : 0) - (t() > TESTED ? 1 : 0), running_min: Math.floor((Date.now() - day0) / 60000), started_ms: day0, last_at: activity()[0]?.at ?? null, last_day: activity()[0]?.day ?? null,
     spend: null, limits: {}, shares: {}, spend_ready: true, budget: { limit: 6_000_000, allowed: null, used: Math.round(900_000 + t() * 14_000), agents: {}, warn_at: null, at_limit: "pause" } };
@@ -139,7 +143,7 @@ const STEPS: Record<string, number> = { planner: 1, "builder-1": 2, "builder-2":
 function handovers() {
   const a = answeredAt ?? 1e9, START = (day0 - t0) / 1000 / SPEED;
   const all: [number, string, string][] = [[START + 3, "planner", "builder-1"], [START + 3, "planner", "builder-2"], [START + 4, "planner", "tester"], [TESTED, "tester", "planner"],
-    [a + B1_AFTER, "builder-1", "planner"], [a + DONE_AFTER, "builder-2", "reviewer"], [a + CHECKS_AFTER, "reviewer", "tester"], [a + REVIEWED_AFTER, "reviewer", "planner"]];
+    [a + B1_AFTER, "builder-1", "planner"], [a + DONE_AFTER, "builder-2", "reviewer"], [a + DONE_AFTER, "builder-2", "planner"], [a + CHECKS_AFTER, "reviewer", "tester"], [a + REVIEWED_AFTER, "reviewer", "planner"]];
   return all.filter(([s]) => s <= t()).map(([s, from, to]) => ({ from, to, at: when(s) }));
 }
 
@@ -217,16 +221,18 @@ const TIP = "c07be19d";
 const TESTS_AT = 10; // seconds after the answer: builder-2's last test run
 const exact = () => answer.startsWith("No"); // the finished work follows the visitor's answer
 const SAID = { get 0() { return exact() ? "A discount code works only as it is written." : "Discount codes work in capitals and small letters."; }, 1: "All 42 tests pass.", 2: "The production build works." };
+const buildCall = () => ({ ...testCall(), row: 11, step: 15, at: at((answeredAt ?? 0) + TESTS_AT + 1) });
 const testCall = () => ({ row: 9, file: null, line: null, step: 14, at: at((answeredAt ?? 0) + TESTS_AT), command: "npm" });
 const review = () => ({ team: TEAM, role: "builder-2", project: "bookshop", base: "main", branch: "assieme/builder-2", tip: TIP, ahead: 1,
   files: [{ path: "src/checkout/discount.ts", add: 11, del: 0, binary: false, missing: false }, { path: "src/checkout/Summary.tsx", add: 5, del: 2, binary: false, missing: false },
     { path: "src/checkout/discount.test.ts", add: 10, del: 0, binary: false, missing: false }],
   diff: exact() ? DIFF.replace("entered.trim().toUpperCase()", "entered.trim()").replace("c.name.toUpperCase()", "c.name")
     .replace("a code works in small letters", "a code in small letters does not work").replace("toBe(1800)", "toBe(2000)") : DIFF, too_big: false, uncommitted: [], claim_check: null, notes: [], agent: { live: true, working: false, address: "t-builder-2" },
-  checks: [{ id: "tests", state: "ok", text: "Tests pass", detail: "", command: "npm test", passed: 42, failed: 0 }, { id: "conflicts", state: "ok", text: "Merges cleanly into main", detail: "" }] });
+  checks: [{ id: "tests", state: "ok", text: "Tests pass, 42 of 42", detail: "", command: "npm test", passed: 42, failed: 0, skipped: 0, with: "main" }, { id: "conflicts", state: "ok", text: "No conflicts with main", detail: "" },
+    ...(finished() && !reviewed() ? [{ id: "reviewer", state: "running", text: "reviewer is still reading", detail: "" }] : [])], reading: finished() && !reviewed() ? "reviewer" : null });
 
-const SETTINGS = { getting_started_hidden: true, fixes: { nudge: "auto", compact: "auto", quiet: "auto" }, fixes_notice: false, practices: {}, notify: { needs_you: true, stalls: true, finished: true },
-  show_commands: false, show_found_teams: true, groups: {}, first_run_done: true, thresholds: { quiet_minutes: 15, memory_full: 0.75 }, keep_awake: false,
+const SETTINGS = { getting_started_hidden: true, fixes: { nudge: "auto", compact: "off", quiet: "auto" }, fixes_notice: false, practices: {}, notify: { needs_you: true, stalls: true, finished: true },
+  show_commands: false, show_found_teams: true, groups: {}, first_run_done: true, thresholds: { quiet_minutes: 10, memory_full: 0.75 }, keep_awake: false,
   folders: [{ folder: "Work", open: true, teams: ["bookshop", "payments-api"] }, { folder: "Open source", open: false, teams: ["docs-site", "date-tools", "csv-import"] }, { team: "notes" }] };
 const TEAMS: [string, number, number][] = [["bookshop", 5, 1], ["payments-api", 4, 0], ["docs-site", 2, 0], ["date-tools", 3, 0], ["csv-import", 2, 0], ["notes", 1, 0]];
 const EXTRA = TEAMS.filter(([n]) => n !== TEAM);
@@ -259,7 +265,7 @@ const ANSWERS: Record<string, (p: any) => unknown> = {
     return { ok: true, detail: "", held: { id: "h1", role, text: answer, at: at(answeredAt), until: Date.now() + 5000 } };
   },
   "answer.undo": () => { answeredAt = null; return { ok: true, detail: "" }; },
-  "review.waiting": () => (reviewed() && mergedAt === null ? [{ team: TEAM, project: PROJECT, role: "builder-2", branch: "assieme/builder-2", ahead: 1, tip: TIP, at: Math.round(ms(answeredAt! + DONE_AFTER) / 1000), files: review().files.map((f) => f.path), tests: { state: "ok", passed: 42, failed: 0 } }] : []),
+  "review.waiting": () => (finished() && mergedAt === null ? [{ team: TEAM, project: PROJECT, role: "builder-2", branch: "assieme/builder-2", ahead: 1, tip: TIP, at: Math.round(ms(answeredAt! + DONE_AFTER) / 1000), files: review().files.map((f) => f.path), tests: { state: "ok", passed: 42, failed: 0, tested: "together" } }] : []),
   "review.get": review,
   "review.merge": () => {
     mergedAt = t();
@@ -270,12 +276,15 @@ const ANSWERS: Record<string, (p: any) => unknown> = {
   "review.folder_edits": () => ({ files: [], ignored: [], clashes: [] }),
   "reviewer.wrong": () => ({}),
   "review.undo": () => { mergedAt = null; return { role: "builder-2", base: "main" }; },
-  "reviewer.headline": () => ({ tip: TIP, committed: at((answeredAt ?? 0) + DONE_AFTER), uncommitted: false, lint: false, base: "main", unchecked: [], tests: { by: "assieme", state: "passed", passed: 42, total: 42, skipped: 0, tested: "together" } }),
-  "reviewer.note": () => ({ state: "ready", session: { started: at((day0 - t0) / 1000 / SPEED) }, facts: [{ kind: "tests", mark: "matches", state: "passed", more: 0, text: { files: [] }, cites: [testCall()], passed: 42, total: 42 }],
-    claims: [{ claim: { kind: "tests_pass", sentence: 1 }, mark: "matches", row: 9, step: 14, at: testCall().at, sentence_text: SAID[1] }],
+  "reviewer.headline": () => ({ tip: TIP, committed: TIP, uncommitted: false, lint: false, base: "main", unchecked: [], tests: { by: "assieme", state: "passed", passed: 42, total: 42, skipped: 0, tested: "together", with: "main" } }),
+  "reviewer.note": () => ({ state: "ready", session: { started: at((day0 - t0) / 1000 / SPEED) }, facts: [{ kind: "tests", mark: "matches", state: "passed", more: 0, text: { files: [] }, cites: [testCall()], passed: 42, total: 42 },
+      { kind: "outside_edits", mark: "matches", state: "all_from_edits", more: 0, text: { files: [] }, cites: [] }, { kind: "skip_markers", mark: "matches", state: "none_added", more: 0, text: { files: [] }, cites: [] }],
+    claims: [{ claim: { kind: "tests_pass", sentence: 1 }, mark: "matches", row: 9, step: 14, at: testCall().at, sentence_text: SAID[1] },
+      { claim: { kind: "builds", sentence: 2 }, mark: "matches", row: 11, step: 15, at: buildCall().at, sentence_text: SAID[2] }],
     claims_state: "ready", reason: null, source: "your Claude plan", cap: 20 }),
   "reviewer.step": ({ row }) => row === 9 ? { title: "Ran a command", command: "npm test", at: testCall().at, output: "✓ 42 passed" }
-    : { title: "Ran a command", command: "git commit", at: at((answeredAt ?? 0) + DONE_AFTER), output: "2 files changed, 15 insertions(+)" },
+    : row === 11 ? { title: "Ran a command", command: "npm run build", at: buildCall().at, output: "✓ built in 1.4 s" }
+    : { title: "Ran a command", command: "git commit", at: at((answeredAt ?? 0) + DONE_AFTER), output: "3 files changed, 26 insertions(+), 2 deletions(-)" },
   "team.presets": () => ({ presets: [{ id: "bookshop", label: "Bookshop", roles: DRAFT }], last: { id: "bookshop", label: "Bookshop", project: PROJECT, roles: DRAFT }, practices: PRACTICES, kinds: KINDS, permissions: TABLE, recent: [PROJECT],
     models: Object.fromEntries(["claude", "codex"].map((k) => [k, { models: [], efforts: [] }])) }),
   "project.check": () => ({ ok: true }), "board.for_project": () => ({ cards: [] }), "projects.list": () => ({ projects: [{ path: PROJECT, name: "bookshop", git: true, last_used: null }] }),
@@ -306,7 +315,7 @@ const LINES: Record<string, [number, string][]> = {
   tester: [[0, "Opening the checkout at localhost:5173\r\n"], [14, "Added two books to the basket. The total is right.\r\n"], [33, "Trying an empty basket next.\r\n"], [TESTED, "The empty basket works too. The checkout works in a browser.\r\n"]],
 };
 const AFTER: Record<string, [number, () => string][]> = {
-  "builder-2": [[5, () => `\r\n> ${answer}\r\n\r\nUpdating src/checkout/discount.ts\r\n`], [10, () => `\r\n${M}$ npm test${X}\r\n${G}  ✓ 42 passed${X}\r\n`], [DONE_AFTER, () => `\r\nDone. The change is ready to review.\r\n`]],
+  "builder-2": [[5, () => `\r\n> ${answer}\r\n\r\nUpdating src/checkout/discount.ts\r\n`], [10, () => `\r\n${M}$ npm test${X}\r\n${G}  ✓ 42 passed${X}\r\n`], [11, () => `${M}$ npm run build${X}\r\n${G}  ✓ built in 1.4 s${X}\r\n`], [DONE_AFTER, () => `\r\nDone. The change is ready to review.\r\n`]],
   reviewer: [[DONE_AFTER, () => "\r\nReading builder-2’s changes, 3 files\r\n"], [REVIEWED_AFTER, () => `${exact() ? "Only the exact code changes the price." : "Both spellings of a code give the same price."} Three problems in other files are in Findings.\r\n`]],
 };
 
@@ -351,7 +360,7 @@ export function start() {
     if (cmd === "app_misplaced") return false;
     if (cmd === "update_state") return { state: "idle", version: null, current: version, checked_at: null };
     if (cmd === "notifications_ask" || cmd === "service_running") return true;
-    if (cmd === "release_notes") return { releases: [{ version, date: "2026-12-25", notes: "The full list of changes is on the releases page on GitHub.", installed: true }] };
+    if (cmd === "release_notes") return { releases: [{ version, date: "2026-12-27", notes: "The full list of changes is on the releases page on GitHub.", installed: true }] };
     if (/^(terminal_|stop_menu|quit_sheet|page_ready|window_shows|plugin:)/.test(cmd)) return null;
     missing.add(cmd);
     throw NEEDS_MAC;
