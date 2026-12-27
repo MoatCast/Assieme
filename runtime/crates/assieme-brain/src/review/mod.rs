@@ -414,24 +414,22 @@ impl Review {
         if r.ok() { r.out.trim().parse().unwrap_or(0) } else { 0 }
     }
 
+    /// What the answers of `waiting` and `tested_again` rest on: the project's refs (branches, origin's HEAD, the
+    /// current branch) and the team's kept worktrees. None when git can't tell.
+    fn refs(&self, project: &str, team: &str) -> Option<String> {
+        let format = "--format=%(HEAD)%(refname) %(objectname) %(symref)";
+        let refs = git(project, &["for-each-ref", format, "refs/heads", "refs/remotes/origin/HEAD"]);
+        refs.ok().then(|| format!("{project}\n{:?}\n{}", self.kept(team), refs.out))
+    }
+
     /// Every agent's branch with commits its base doesn't have, including those of stopped teams.
     pub fn waiting(&self) -> Vec<Value> {
         let (mut out, teams) = (vec![], self.known_teams());
         for (name, project) in &teams {
             let name = name.as_str();
             self.sync(name);
-            // every input below is a ref (branches, origin's HEAD, the current branch) or the kept worktrees: one
-            // git call tells whether any moved since the last answer
-            let refs = git(
-                project,
-                &[
-                    "for-each-ref",
-                    "--format=%(HEAD)%(refname) %(objectname) %(symref)",
-                    "refs/heads",
-                    "refs/remotes/origin/HEAD",
-                ],
-            );
-            let key = refs.ok().then(|| format!("{project}\n{:?}\n{}", self.kept(name), refs.out));
+            // every input below is in it: one git call tells whether any moved since the last answer
+            let key = self.refs(project, name);
             // cloned out: `with_tests` takes the same lock
             let cached = key.as_ref().and_then(|key| {
                 lock(&self.state).waiting.get(name).filter(|(seen, _)| seen == key).map(|(_, rows)| rows.clone())
@@ -466,34 +464,41 @@ impl Review {
         out
     }
 
-    /// A waiting row with Assieme's stored run of its tip, for the Done list; a run is never started here. `refs`: the
-    /// project's refs as `waiting` read them.
+    /// A waiting row with Assieme's stored run of its tip, for the Done list; a run is never started here.
     fn with_tests(&self, project: &str, refs: Option<&str>, row: &Value) -> Value {
         let mut row = row.clone();
-        let stored = self.stored_tests(project, row["tip"].as_str().unwrap_or(""));
+        let (branch, tip) = (text_of(&row["branch"]), text_of(&row["tip"]));
+        let stored = self.stored_tests(project, &tip);
         row["tests"] = stored.filter(|t| t["state"] == "ok" || t["state"] == "bad").map_or(Value::Null, |t| {
             json!({"state": t["state"], "passed": t["passed"], "failed": t["failed"], "on": t["on"],
-                   "none_ran": t["none_ran"], "unfinished": t["unfinished"], "tested": self.tested_again(project, refs, &row, &t)})
+                   "none_ran": t["none_ran"], "unfinished": t["unfinished"], "tested": self.tested_again(project, refs, &branch, &tip, &t)})
         });
         row
     }
 
-    /// [`Self::tested_state`] of a waiting row, worked out again only when something it depends on moved.
-    fn tested_again(&self, project: &str, refs: Option<&str>, row: &Value, stored: &Value) -> Option<&'static str> {
-        let (branch, tip) = (text_of(&row["branch"]), text_of(&row["tip"]));
-        let key = (project.to_string(), branch.clone());
+    /// [`Self::tested_state`] for a waiting row or a board card, worked out again only when something it depends on
+    /// moved. `refs`: [`Self::refs`].
+    fn tested_again(
+        &self,
+        project: &str,
+        refs: Option<&str>,
+        branch: &str,
+        tip: &str,
+        stored: &Value,
+    ) -> Option<&'static str> {
+        let key = (project.to_string(), branch.to_string());
         let seen = lock(&self.state).tested.get(&key).cloned();
         let seen = seen.filter(|t| refs == Some(&t.refs) && t.on == stored["on"]);
         if let Some(t) = seen
-            && t.saved.is_none_or(|(to, onto)| self.onto(project, &to, &tip) == Some(onto))
+            && t.saved.is_none_or(|(to, onto)| self.onto(project, &to, tip) == Some(onto))
         {
             return Some(t.answer);
         }
-        let to = self.goes_to(project, &branch).ok()?;
-        let onto = self.onto(project, &to, &tip)?;
-        let answer = tests_run::tested_on_top(project, &onto, &tip, stored)?;
+        let to = self.goes_to(project, branch).ok()?;
+        let onto = self.onto(project, &to, tip)?;
+        let answer = tests_run::tested_on_top(project, &onto, tip, stored)?;
         if let Some(refs) = refs {
-            let saved = start_commit(project, &to, &branch).map(|_| (to, onto));
+            let saved = start_commit(project, &to, branch).map(|_| (to, onto));
             let now = Tested { refs: refs.into(), on: stored["on"].clone(), saved, answer };
             lock(&self.state).tested.insert(key, now);
         }
@@ -621,15 +626,28 @@ impl Review {
     pub fn card(&self, team: &str, role: &str) -> Option<Value> {
         let (project, base, branch, path) = self.worktree(team, role).ok()?;
         let from = own_from(&project, &base, &branch);
-        let (tip, files, ahead) =
-            (tip(&project, &branch), self.files(&project, &from, &branch), self.ahead(&project, &base, &from, &branch));
+        let (refs, name) = (self.refs(&project, team), format!("refs/heads/{branch} "));
+        // read from the refs, so that judging the result below costs no git call more
+        let tip = refs.iter().flat_map(|r| r.lines()).find_map(|l| l.get(1..)?.strip_prefix(&name)?.split(' ').next());
+        let tip = tip.unwrap_or("");
+        let (files, ahead) = (self.files(&project, &from, &branch), self.ahead(&project, &base, &from, &branch));
         let sum = |k: &str| files.iter().map(|f| f[k].as_i64().unwrap_or(0)).sum::<i64>();
         let tests =
-            (ahead > 0).then(|| self.tests_check(team, &project, &path, &tip, None, &[], false, false)).map(|t| {
+            (ahead > 0).then(|| self.tests_check(team, &project, &path, tip, None, &[], false, false)).map(|t| {
                 // "none": no tick for a run without a test, and no failure for a stopped one without a failed test
                 let stopped = t["unfinished"] == true && t["failed"].as_i64().unwrap_or(0) == 0;
-                let state = if t["none_ran"] == true || stopped { json!("none") } else { t["state"].clone() };
-                json!({"state": state, "text": t["text"]})
+                if t["none_ran"] == true || stopped {
+                    return json!({"state": "none", "text": t["text"]});
+                }
+                if t["state"] != "ok" {
+                    return json!({"state": t["state"], "text": t["text"]});
+                }
+                // a pass is one only of the work as it merges now; the words are those of the team's card
+                match self.tested_again(&project, refs.as_deref(), &branch, tip, &t) {
+                    Some("together") => json!({"state": "ok", "text": t["text"]}),
+                    Some("earlier") => json!({"state": "none", "text": "Tests passed earlier"}),
+                    _ => json!({"state": "none", "text": "Tested on its own branch only"}),
+                }
             });
         let notes: Vec<Value> = self.notes(&project, role, &branch).iter().map(|n| n["author"].clone()).collect();
         Some(

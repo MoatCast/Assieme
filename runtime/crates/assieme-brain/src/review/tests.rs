@@ -549,6 +549,38 @@ fn a_waiting_row_says_when_its_result_no_longer_holds() {
     assert_eq!(row("two")["unfinished"], true);
 }
 
+/// The board says of a pass what the team's card says, by the same judgement, and asks git no more for it.
+#[test]
+fn a_board_card_says_when_its_result_no_longer_holds() {
+    let w = world("t1", false);
+    let calls = || GIT_CALLS.with(|c| c.replace(0));
+    let two = w.project.join(".assieme/worktrees/two");
+    sh(&w.project, &["worktree", "add", "-q", "-b", "assieme/t1/two", two.to_str().unwrap()]);
+    commit(&w.dev, "a.txt", "a\n");
+    commit(&two, "b.txt", "b\n");
+    let card = || w.review.card("t1", "two").unwrap()["tests"].clone();
+    calls();
+    card();
+    let untested = calls();
+    w.tested("two", "ok");
+    let key = (w.project.display().to_string(), sh(&two, &["rev-parse", "HEAD"]));
+    let set = |k: &str, v: Value| lock(&w.review.state).tests.get_mut(&key).unwrap()[k] = v;
+    set("text", json!("Tests pass, 9 of 9"));
+    let holds = json!({"state": "ok", "text": "Tests pass, 9 of 9"});
+    w.review.waiting();
+    calls();
+    assert_eq!(card(), holds);
+    assert_eq!(calls(), untested, "the row's judgement is the card's: no git call more");
+    sh(&w.project, &["merge", "-q", "--ff-only", "assieme/t1/dev"]);
+    assert_eq!(card(), json!({"state": "none", "text": "Tests passed earlier"}));
+    calls();
+    card();
+    assert_eq!(calls(), untested, "and it keeps its own for the row");
+    set("state", json!("bad"));
+    set("text", json!("1 of 9 tests fail"));
+    assert_eq!(card(), json!({"state": "bad", "text": "1 of 9 tests fail"}), "a failure keeps its row");
+}
+
 /// With edits saved for the team, the person's folder decides what the merge goes on top of: only that is asked again.
 #[test]
 fn a_waiting_row_follows_the_saved_edits() {
@@ -562,6 +594,12 @@ fn a_waiting_row_follows_the_saved_edits() {
     let plan = calls();
     assert_eq!(row(), "together");
     assert_eq!(calls(), 1 + plan, "only what tells whether the saved edits moved");
+    let card = || w.review.card(&w.team, "dev").unwrap()["tests"]["state"].clone();
+    assert_eq!(card(), "ok");
+    let tested = calls();
+    lock(&w.review.state).tests.clear();
+    assert_eq!(card(), "none");
+    assert_eq!(tested, calls() + plan, "a card adds no more than a row");
 }
 
 /// No test command in the project: the Review asks once per team, and the chosen command then runs (§15).
@@ -1838,6 +1876,8 @@ fn work_that_conflicts_with_main_was_tested_alone() {
     let (project, tip) = (w.project.display().to_string(), w.tip());
     let stored = w.review.stored_tests(&project, &tip).unwrap();
     assert_eq!(w.review.tested_state("t1", "dev", &tip, &stored), Some("conflict"));
+    let card = w.review.card("t1", "dev").unwrap()["tests"].clone();
+    assert_eq!(card, json!({"state": "none", "text": "Tested on its own branch only"}));
 }
 
 /// The branch holds all of main, but a merge first commits the edits saved for the team, and those conflict with it.
