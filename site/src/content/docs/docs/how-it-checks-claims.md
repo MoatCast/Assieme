@@ -112,8 +112,9 @@ offers the models and the Claude plan it finds on it.
   errors". "No uncommitted changes" is an exception and is checked.
 
 If a warning is wrong, click its line, or the file it is about, then click **This warning is wrong**. For a check that
-passed, open the line for the passed checks and click **This check is wrong** beside it. A warning that you marked moves
-to the passed checks and no longer needs your attention. Click **Undo** there to take this back.
+passed, open the line for the passed checks and click **This check is wrong** beside it. A warning that you marked no
+longer needs your attention. It moves to the passed checks, where you can click **Undo** to take this back. For a warning
+about a file, **Undo** is above that file's changes.
 Assieme records it on the machine where the team runs, normally your Mac, without the text of the message.
 
 ## Next step

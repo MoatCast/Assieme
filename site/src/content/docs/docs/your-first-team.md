@@ -79,8 +79,7 @@ The list on the left groups the agents by what they need from you:
 Click an agent to see its live terminal. If a Claude Code or Codex agent started subagents, the list shows how many are
 running. Click **Show history** above the terminal to see the task of each one and how long it has run.
 
-You can close the window: the agents keep running, and Assieme stays in the
-menu bar.
+You can close the window: the agents keep running, and Assieme stays in the menu bar.
 
 An agent that shows "Waits to run the full tests" is waiting for its turn, because [full tests and builds run one at a
 time](./limits-and-schedules.md#full-tests-and-builds-take-turns). It starts by itself.
