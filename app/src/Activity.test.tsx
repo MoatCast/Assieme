@@ -105,7 +105,7 @@ test("Assieme's fixes are fix rows, with their outcome as icon and words", async
 
 test("Send now on a held row sends the held messages and says how many", async () => {
   b.heldSendNow.mockResolvedValue({ sent: 12 });
-  await open([row("q", { by: "auto", action: "quiet", agent: "reviewer", held_for: "planner", outcome: "fixed", undo: { label: "Stop" } })]);
+  await open([row("q", { by: "auto", action: "quiet", agent: "reviewer", held_for: "planner", waiting: true, outcome: "fixed", undo: { label: "Stop" } })]);
   fireEvent.click(screen.getByRole("button", { name: "Deliver now, keep my text" }));
   await act(async () => {});
   expect(b.heldSendNow).toHaveBeenCalledWith("shop", "planner");
@@ -114,16 +114,22 @@ test("Send now on a held row sends the held messages and says how many", async (
 
 test("Send now on a held row says what keeps the messages", async () => {
   b.heldSendNow.mockResolvedValue({ sent: 0, at: "14:32", text: null, detail: "Answer `planner`'s question first." });
-  await open([row("q", { by: "auto", action: "quiet", agent: "reviewer", held_for: "planner", outcome: "fixed", undo: { label: "Stop" } })]);
+  await open([row("q", { by: "auto", action: "quiet", agent: "reviewer", held_for: "planner", waiting: true, outcome: "fixed", undo: { label: "Stop" } })]);
   fireEvent.click(screen.getByRole("button", { name: "Deliver now, keep my text" }));
   await act(async () => {});
   expect(document.body.textContent).toContain("Answer planner's question first.");
   expect(document.body.textContent).not.toContain("0 held messages");
 });
 
+test("a held row whose messages were delivered offers no Deliver now", async () => {
+  await open([row("q", { by: "auto", action: "quiet", agent: "reviewer", held_for: "planner", held_until: "13:58", waiting: false, outcome: "fixed", undo: { label: "Stop" } })]);
+  expect(screen.getByRole("button", { name: /Stop/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Deliver now, keep my text" })).toBeNull();
+});
+
 test("a refusal that arrives as plain text, as the app's bridge sends it, is shown as it is", async () => {
   b.heldSendNow.mockRejectedValue("no method held.send_now");
-  await open([row("1", { action: "quiet", by: "auto", agent: "planner", held_for: "planner" })]);
+  await open([row("1", { action: "quiet", by: "auto", agent: "planner", held_for: "planner", waiting: true })]);
   fireEvent.click(screen.getByRole("button", { name: "Deliver now, keep my text" }));
   await act(async () => {});
   expect(screen.getByText("no method held.send_now")).toBeInTheDocument();

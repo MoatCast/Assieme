@@ -715,6 +715,8 @@ export type ActivityRow = {
   from?: string;
   /** A held-notes row: when they were delivered ("13:58"); null while they are still held. */
   held_until?: string | null;
+  /** A held-notes row: whether a message is held now. The hold goes on after a delivery, so this can be true again. */
+  waiting?: boolean;
   /** A merge row: "Remove it from main…" is offered (its Undo has ended and its team runs). */
   remove?: boolean;
   /** A merge row: the agent removing it in its own copy, until that work is merged, discarded or the agent removed. */

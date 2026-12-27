@@ -264,6 +264,7 @@ pub fn list_rows_of(
     let undone = undone(&entries);
     let outcomes: BTreeMap<&str, &Value> =
         entries.iter().filter(|e| e["action"] == "outcome").filter_map(|e| Some((e["of"].as_str()?, e))).collect();
+    let waiting = std::cell::LazyCell::new(quiet::held);
     let mut rows = vec![];
     for (i, e) in entries.iter().enumerate().rev().filter(|(_, e)| e["action"] != "outcome") {
         let by = match e["by"].as_str().unwrap_or("you") {
@@ -323,13 +324,14 @@ pub fn list_rows_of(
             "check_until": hhmm(until), "measured": e["measured"], "problem": e["problem"], "sent": e["sent"], "undo": undo,
             "undo_until": undo_until, "undo_ended": ended(e, &entries, &undone, now),
             "team": e["team"],
-            // a held-notes row: who sent them, who they are held for, and when they were delivered
+            // a held-notes row: who sent them, who they are held for, when they were delivered, and whether any wait now
             "from": names.map(|n| n.0), "held_for": names.map(|n| n.1).or(held),
             "held_until": held.map_or(Value::Null, |_| hhmm(delivered(e, &entries[i + 1..]))),
+            "waiting": held.map(|_| e["pair"][1].as_str().is_some_and(|to| quiet::waits_for(&waiting, to))),
             "count": e["count"],
             "kind": match action { "not_merged" => "merge", "finished" | "merge" | "discard" | "push" | "decision" => action, "menu" | "answer" => "answer", _ => "fix" },
         });
-        for k in ["from", "count"] {
+        for k in ["from", "count", "waiting"] {
             if row[k].is_null() {
                 row.as_object_mut().unwrap().remove(k); // the app's type has them present or absent, never null
             }
@@ -850,6 +852,40 @@ mod tests {
         let other = &list_rows(Some("t"), "all", Some(&log), Some(ts("2026-12-21T15:00:00Z")))["rows"][0];
         assert!(other.get("held_until").is_none_or(Value::is_null) && other.get("from").is_none(), "{other}");
         assert!(other.get("count").is_none(), "{other}");
+    }
+
+    /// Only while a routine message for its receiver is held does a held-notes row offer to deliver it: again for the
+    /// next one, after a first delivery.
+    #[test]
+    fn a_held_notes_row_says_whether_a_message_waits_now() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        tmp.set_env();
+        let log = tmp.0.join("actions.jsonl");
+        let label = "reviewer to planner";
+        write(
+            &log,
+            &[
+                json!({"id": "q", "at": "2026-12-21T11:00:00Z", "action": "quiet", "agent": label, "team": "t",
+                       "by": "auto", "pair": ["/w/reviewer", "/w/planner", label]}),
+                json!({"id": "d", "at": "2026-12-21T12:00:00Z", "action": "deliver", "agent": "planner", "team": "t",
+                       "by": "auto", "to_cwd": "/w/planner", "from": {"/w/reviewer": 1}}),
+            ],
+        );
+        let waiting = |held: Value| {
+            quiet::write_json(&quiet::path(&["held.json"]), &held).unwrap();
+            let got = list_rows(Some("t"), "all", Some(&log), Some(ts("2026-12-21T15:00:00Z")));
+            let rows = got["rows"].as_array().unwrap();
+            assert!(rows.iter().find(|r| r["id"] == "d").unwrap().get("waiting").is_none(), "no held-notes row");
+            rows.iter().find(|r| r["id"] == "q").unwrap()["waiting"].clone()
+        };
+        let note = |to: &str| json!({"to": "t1", "to_cwd": to, "text": "x", "at": 1.0});
+        assert_eq!(waiting(json!([])), false, "delivered");
+        assert_eq!(waiting(json!([note("/w/planner")])), true, "the next one");
+        assert_eq!(waiting(json!([note("/w/tester")])), false, "for another agent");
+        let mut draft = note("/w/planner");
+        draft["why"] = json!("draft");
+        assert_eq!(waiting(json!([draft])), false, "it waits for the person's own text, with its own bar");
     }
 
     /// A start's rows keep how many agents or rules they are about.

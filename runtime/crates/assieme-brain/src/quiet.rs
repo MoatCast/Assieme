@@ -784,6 +784,11 @@ pub fn held() -> BTreeMap<String, Vec<Value>> {
     out
 }
 
+/// Whether a routine message for the agent in this folder waits now.
+pub fn waits_for(notes: &BTreeMap<String, Vec<Value>>, to_cwd: &str) -> bool {
+    notes.get(to_cwd).is_some_and(|all| all.iter().any(|n| !is_draft(n)))
+}
+
 /// The same note from Assieme itself for each of these (terminal, its folder), as `hold_note`. An error: none is held.
 pub fn hold_for_all(to: &[(&str, &str, String)], rt: &Runtime) -> std::io::Result<()> {
     let (session, sock) = (Some(rt.session.as_str()), Some(rt.sock.as_path()));

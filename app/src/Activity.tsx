@@ -227,7 +227,7 @@ export default function Activity({ team, pollMs = 10000, roles: given }: { team:
                   {r.id && notes[r.id] && <span className="activity-sub activity-note"><span>{withCode(notes[r.id])}</span></span>}
                 </div>
                 <div className="activity-actions">
-                  {r.held_for && team && <Key size="sm" onClick={() => void sendNow(r)}>Deliver now, keep my text</Key>}
+                  {r.held_for && r.waiting && team && <Key size="sm" onClick={() => void sendNow(r)}>Deliver now, keep my text</Key>}
                   {r.remove && !r.removing && r.id && <TextAction size="sm" onClick={() => setRemoving(r)}>Remove it from {mergeOf(r.title).base}…</TextAction>}
                   {r.removing && <TextAction size="sm" onClick={() => void windowOpen({ team: r.team ?? team ?? undefined, role: r.removing!, view: "terminals" })}>Open {r.removing} ›</TextAction>}
                   {r.kind === "decision" && (r.team ?? team) && <TextAction size="sm" onClick={() => setReading(r.team ?? team)}>Read why</TextAction>}
