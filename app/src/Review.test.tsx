@@ -1025,6 +1025,7 @@ test("a stopped run is not said to have failed tests; a failure beside it is", a
   await open();
   expect(document.querySelector(".review-foot")!.textContent).toContain("Some tests did not finish. You can still merge, after a confirmation.");
   expect(document.querySelector(".check-sub")!.textContent).toBe("Assieme ran just check · builder-1’s last run passed, step 38");
+  expect(document.querySelector(".check-sub")!.closest(".check")).toHaveClass("check-none");
   await click("Merge into main");
   expect(screen.getByRole("dialog", { name: "Some tests did not finish" })).toBeInTheDocument();
   cleanup();
@@ -1032,6 +1033,7 @@ test("a stopped run is not said to have failed tests; a failure beside it is", a
   await open();
   expect(document.querySelector(".review-foot")!.textContent).toContain("1 of 10 tests fail. ");
   expect(document.querySelector(".check-sub")!.textContent).toMatch(/^Assieme’s run failed 1 of 10/);
+  expect(document.querySelector(".check-sub")!.closest(".check")).toHaveClass("check-bad");
 });
 
 test("the narrow review folds the evidence and the preview", () => narrowly(async () => {

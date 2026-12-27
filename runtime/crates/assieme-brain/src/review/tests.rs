@@ -2320,6 +2320,10 @@ fn a_stopped_run_reaches_the_card_as_unfinished() {
     GIT_LIMIT.with(|l| l.set(None));
     let stored = w.review.stored_tests(&project, &tip).unwrap();
     assert_eq!(stored["text"], "Tests took over 15 minutes, so they were stopped", "{stored}");
+    let card = || w.review.card(&w.team, "dev").unwrap()["tests"]["state"].clone();
+    assert_eq!(card(), "none", "no failure mark on the board without a failed test");
+    lock(&w.review.state).tests.get_mut(&(project, tip)).unwrap()["failed"] = json!(1);
+    assert_eq!(card(), "bad");
     let branch = w.review.note_branch(&w.team, "dev").unwrap();
     let h = crate::reviewer::note::headline(&w.team, "dev", branch, Some(stored), &[], Timestamp::now());
     assert_eq!(h["unchecked"], json!(["tests"]));

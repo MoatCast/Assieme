@@ -626,8 +626,9 @@ impl Review {
         let sum = |k: &str| files.iter().map(|f| f[k].as_i64().unwrap_or(0)).sum::<i64>();
         let tests =
             (ahead > 0).then(|| self.tests_check(team, &project, &path, &tip, None, &[], false, false)).map(|t| {
-                // "none": no tick for a run without a test
-                let state = if t["none_ran"] == true { json!("none") } else { t["state"].clone() };
+                // "none": no tick for a run without a test, and no failure for a stopped one without a failed test
+                let stopped = t["unfinished"] == true && t["failed"].as_i64().unwrap_or(0) == 0;
+                let state = if t["none_ran"] == true || stopped { json!("none") } else { t["state"].clone() };
                 json!({"state": state, "text": t["text"]})
             });
         let notes: Vec<Value> = self.notes(&project, role, &branch).iter().map(|n| n["author"].clone()).collect();
