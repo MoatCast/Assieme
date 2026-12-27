@@ -1,4 +1,4 @@
-use super::claim::{claimed, every_failing, verdict};
+use super::claim::{claimed, every_failing, narrowed, verdict};
 use super::*;
 use crate::testkit::{self, FakeCore, Temp};
 
@@ -2893,6 +2893,108 @@ fn a_claim_covers_a_branch_only_when_every_failing_test_fails_on_main_too() {
             assert_eq!(merged.unwrap_err().message, "The tests have not passed on this branch.", "{case}");
         }
     }
+    unsafe { std::env::remove_var("XDG_STATE_HOME") };
+}
+
+/// Only the failing tests, and never one that stops the run for the others.
+#[test]
+fn a_command_is_narrowed_to_the_failing_tests() {
+    let words = |c: &str| c.split(' ').map(String::from).collect::<Vec<_>>();
+    let to = |c: &str, ids: &[&str]| {
+        narrowed(&words(c), &ids.iter().map(|i| i.to_string()).collect::<Vec<_>>()).map(|c| c.join(" "))
+    };
+    let some = |c: &str| Some(c.to_string());
+    assert_eq!(
+        to("uv run pytest -q", &["t/a.py::x[1]", "t/a.py::x[2]", "t/b.py::y"]),
+        some("uv run pytest -q t/a.py::x t/b.py::y")
+    );
+    let ids = ["a::it m::x", "b m::x", "b y"];
+    assert_eq!(
+        to("cargo nextest run -p a", &ids),
+        some("cargo nextest run --no-fail-fast -E test(=m::x) + test(=y) -p a")
+    );
+    assert_eq!(to("cargo nextest run --no-fail-fast", &["b y"]), some("cargo nextest run -E test(=y) --no-fail-fast"));
+    assert_eq!(to("cargo nextest run", &["b odd(name)"]), None, "it would be read as part of the filter");
+    assert_eq!(to("npm test", &["x"]), None);
+}
+
+/// A `./pytest` that reads which tests fail from the commit's `fails`, runs only those it is given, and notes in `log`
+/// what it was given.
+fn narrow_pytest(w: &World, log: &Path) {
+    let script = format!(
+        "#!/bin/sh\necho \"ran $*\" >> {log:?}\n{}",
+        r#"n=0; echo "=== short test summary info ==="
+while read id; do
+  case " ${*:-$id} " in *" $id "*) echo "FAILED $id - no"; n=$((n+1));; esac
+done < fails
+if [ $n = 0 ]; then echo "3 passed"; exit 0; fi
+echo "$n failed, 3 passed"; exit 1
+"#
+    );
+    std::fs::write(w.project.join("pytest"), script).unwrap();
+    std::fs::set_permissions(w.project.join("pytest"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(w.project.join("t")).unwrap();
+    std::fs::write(w.project.join("t/a.py"), "def test_x(): ...\ndef test_y(): ...\n").unwrap();
+    sh(&w.project, &["add", "pytest", "t"]);
+    commit(&w.project, "fails", "");
+    sh(&w.dev, &["merge", "-q", "main"]);
+    w.review.set_test_command(&w.team, "./pytest").unwrap();
+}
+
+/// The agent said no word about main: Assieme looks by itself, with the failing tests only.
+#[test]
+fn failing_tests_are_checked_on_main_without_a_claim() {
+    let _env = lock(&crate::testkit::ENV);
+    let w = world("unclaimed", false);
+    // SAFETY: every test that sets the variable holds testkit::ENV; the rest only read it
+    unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
+    let log = w._tmp.0.join("ran");
+    narrow_pytest(&w, &log);
+    commit(&w.dev, "t/new.py", "def test_new(): ...\n");
+    let (x, y, new) = ("t/a.py::test_x", "t/a.py::test_y", "t/new.py::test_new");
+    let lines = |ids: &[&str]| ids.iter().map(|i| format!("{i}\n")).collect::<String>();
+    let no = Value::Null;
+    #[rustfmt::skip]
+    let cases = [
+        ("on main too", vec![x, y], vec![x], "matches", true, no.clone(), json!(1), false, Some("ran t/a.py::test_x")),
+        ("one of two", vec![x], vec![x, y], "matches", false, json!(1), json!(1), false, Some("ran t/a.py::test_x t/a.py::test_y")),
+        ("its own", vec![], vec![x, y], "mismatch", false, no.clone(), no.clone(), true, Some("ran t/a.py::test_x t/a.py::test_y")),
+        ("one main does not have", vec![x], vec![x, new], "matches", false, json!(1), json!(1), false, Some("ran t/a.py::test_x")),
+        ("only that one", vec![x], vec![new], "mismatch", false, no.clone(), no.clone(), true, None),
+        ("not in the files", vec![x], vec!["b.py::test_x"], "cannot_tell", false, no.clone(), no, false, None),
+    ];
+    for (i, (case, main, branch, state, covers, others, both, same, ran)) in cases.into_iter().enumerate() {
+        for (dir, fails) in [(&w.project, &main), (&w.dev, &branch)] {
+            if dir == &w.dev {
+                sh(dir, &["merge", "-q", "-X", "ours", "main"]);
+            }
+            std::fs::write(dir.join("fails"), lines(fails)).unwrap();
+            sh(dir, &["add", "fails"]);
+            // the same failures on a new commit are another run
+            commit(dir, if dir == &w.dev { "dev-round" } else { "round" }, &i.to_string());
+        }
+        std::fs::write(&log, "").unwrap();
+        let c = both_ended(&w);
+        assert_eq!(
+            (&c["state"], &c["covers"], &c["others"], &c["both"], &c["same"]),
+            (&json!(state), &json!(covers), &others, &both, &json!(same)),
+            "{case}: {c}"
+        );
+        let runs = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            runs.lines().filter(|l| *l != "ran ").collect::<Vec<_>>(),
+            ran.into_iter().collect::<Vec<_>>(),
+            "{case}"
+        );
+        let merged = w.review.merged(&w.team, "dev", &w.tip(), false, &[]);
+        if covers {
+            w.review.undo(merged.unwrap()["undo"].as_str().unwrap()).unwrap();
+        } else {
+            assert_eq!(merged.unwrap_err().message, "The tests have not passed on this branch.", "{case}");
+        }
+    }
+    commit(&w.dev, "fails", "");
+    assert_eq!(both_ended(&w), Value::Null, "the tests pass: no check");
     unsafe { std::env::remove_var("XDG_STATE_HOME") };
 }
 

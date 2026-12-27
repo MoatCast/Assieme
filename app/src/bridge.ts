@@ -794,8 +794,8 @@ export type ReviewData = {
   checks: ReviewCheck[];
   notes: ReviewNote[];
   agent: { live: boolean; working: boolean; address: string | null };
-  /** B1: the agent's "already failing on main" claim, checked by running the named tests on main; null when it made
-   *  none. Merge stays off while it is `pending`. */
+  /** B1: whether the tests that fail also fail on main, by running them there: the ones the agent said so of, else the
+   *  ones that failed. Null when neither is known. Merge stays off while it is `pending`. */
   claim_check?: ClaimCheck | null;
   /** B1: the project folder's uncommitted edits (and untracked files the merge would write). Merge stays on, and asks
    *  to commit them first. Edits saved for the team and unchanged since are not among them: the merge commits those first. */
@@ -821,7 +821,8 @@ export type ReviewData = {
  *  `covers`: proven that every test that failed on the branch is one of `tests` and fails on main too, so the card may
  *  merge. `others`: how many failed on the branch besides them, null when not known. `both`: how many of those that
  *  failed on the branch the agent named and are known to fail on main too. `same`: a mismatch whose one failed test is
- *  the one the agent named. */
+ *  the one the agent named. When it named none, `tests` are the failed ones that fail on main too, and `same` says that
+ *  none does. */
 export type ClaimCheck = { state: "pending" | "matches" | "mismatch" | "cannot_tell"; tests: string[]; failing: number;
   covers?: boolean; others?: number | null; both?: number | null; same?: boolean };
 /** `at`: the last commit's time in Unix seconds; `files`: the branch's files; `tests`: Assieme's run of its tip, if any,
