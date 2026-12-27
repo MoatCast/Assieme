@@ -1035,6 +1035,11 @@ test("a stopped run is not said to have failed tests; a failure beside it is", a
   expect(document.querySelector(".check-sub")!.textContent).toMatch(/^Assieme’s run failed 1 of 10/);
   expect(document.querySelector(".check-sub")!.closest(".check")).toHaveClass("check-bad");
   cleanup();
+  // a test file that did not load has no failed test to count
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [bad("tests", "Tests fail", { command: "just check", passed: 5, failed: 0 }), OK[1]] as ReviewData["checks"] }));
+  await open();
+  expect(document.querySelector(".check-sub")!.textContent).toBe("Assieme’s run failed; builder-1’s last run passed");
+  cleanup();
   b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [bad("tests", "api: Tests fail", { command: "just check", unfinished: true }), OK[1]] as ReviewData["checks"] }));
   await open();
   expect(document.querySelector(".review-foot")!.textContent).toContain("The tests fail. ");

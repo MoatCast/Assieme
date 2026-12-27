@@ -315,13 +315,16 @@ fn a_run_without_a_test_does_not_say_that_tests_pass() {
 #[test]
 fn a_test_file_that_did_not_load_is_a_failure() {
     let load = "Error: spawn: command not found\n";
-    for (out, counts) in [
-        (" Test Files  1 failed (1)\n      Tests  no tests\n", None),
-        (" Test Files  1 failed (1)\n", None),
-        ("Test Suites: 1 failed, 1 total\nTests:       0 total\n", None),
-        (" Test Files  1 failed | 1 passed (2)\n      Tests  5 passed (5)\n", Some((5, 0))),
+    for (rc, out, counts) in [
+        (1, " Test Files  1 failed (1)\n      Tests  no tests\n", None),
+        (1, " Test Files  1 failed (1)\n", None),
+        (1, "Test Suites: 1 failed, 1 total\nTests:       0 total\n", None),
+        (1, " Test Files  1 failed | 1 passed (2)\n      Tests  5 passed (5)\n", Some((5, 0))),
+        // `| tee test.log` ends with 0 also then
+        (0, " Test Files  1 failed | 1 passed (2)\n      Tests  2 passed (2)\n", Some((2, 0))),
+        (0, " Test Files  1 failed (1)\n      Tests  no tests\n", None),
     ] {
-        let got = test_result(&["npm".to_string(), "test".into()], 1, &format!("{load}{out}"));
+        let got = test_result(&["npm".to_string(), "test".into()], rc, &format!("{load}{out}"));
         assert_eq!(
             (&got["state"], &got["text"], &got["none_ran"]),
             (&json!("bad"), &json!("Tests fail"), &Value::Null)

@@ -16,8 +16,8 @@ export function testsSub(c: ReviewCheck, role: string, agent: Fact | undefined,
   const theirs = agent?.state === "passed" || agent?.state === "failed" ? agent.state : null;
   const mine = c.state === "ok" ? "passed" : c.state === "bad" && !didNotFinish(c) ? "failed" : null;
   if (mine && theirs && mine !== theirs) {
-    const total = (c.passed ?? 0) + (c.failed ?? 0);
-    const counts = total > 0 ? ` ${mine === "failed" ? c.failed : c.passed} of ${total}` : "";
+    const n = mine === "failed" ? c.failed : c.passed;
+    const counts = n ? ` ${n} of ${(c.passed ?? 0) + (c.failed ?? 0)}` : "";
     return <span className="check-sub differ">Assieme’s run {c.with && <>together with <code>{c.with}</code> </>}{mine}{counts}; <code>{role}</code>’s last run {theirs}</span>;
   }
   const cite = agent?.cites[0];

@@ -287,10 +287,16 @@ fn without_files(output: &str) -> String {
     output.lines().filter(|l| !counts_files(l)).collect::<Vec<_>>().join("\n")
 }
 
-/// Whether Vitest or Jest says that a test file failed. One that did not load has no failed test to count.
+/// Whether Vitest or Jest says that a test file failed. One that did not load has no failed test to count. Reads only a
+/// whole summary line, after a task runner's prefix or a line number; a passing test that logs one reads as a failure.
 pub fn file_failed(output: &str) -> bool {
-    static FAILED: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\b[1-9]\d* failed").unwrap());
-    output.lines().any(|l| counts_files(l) && FAILED.is_match(l))
+    static FAILED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?m)^(?:.*[:\]|→\t])?\s*(?:Test Files\s+[1-9]\d* failed(?: \| .*)? \(\d+\)|Test Suites:\s+[1-9]\d* failed, .*\d+ total)\s*$",
+        )
+        .unwrap()
+    });
+    FAILED.is_match(output)
 }
 
 /// Tests passed and failed in a run's output. A Cargo workspace prints one result per crate; other runners end on the
@@ -530,6 +536,35 @@ mod tests {
             ("\u{2714} says 7 skipped (1ms)\n\u{2139} pass 1\n\u{2139} fail 0\n\u{2139} skipped 0\n", Some(0)),
         ] {
             assert_eq!(skipped(out), want, "{out}");
+        }
+    }
+
+    /// Only the runner's own line counts, not a line of a passing test that has its words in it.
+    #[test]
+    fn a_failed_test_file_is_read_from_the_summary_line() {
+        for line in [
+            " Test Files  1 failed (1)",
+            " Test Files  2 failed | 1 passed | 1 skipped (4)",
+            "Test Suites: 1 failed, 1 passed, 2 total",
+            "Test Suites: 1 failed, 1 of 3 total",
+            "web:test:  Test Files  1 failed | 1 passed (2)",
+            "packages/web test:  Test Files  1 failed (1)",
+            "[web]  Test Files  1 failed (1)",
+            "    12\u{2192} Test Files  1 failed (1)",
+            "    12\t Test Files  1 failed (1)",
+        ] {
+            assert!(file_failed(&format!("a\n{line}\nb\n")), "{line}");
+        }
+        for line in [
+            " Test Files  2 passed (2)",
+            "Test Suites: 1 skipped, 1 passed, 2 total",
+            " \u{2713} src/counts.test.ts > reads \"Test Files  1 failed | 1 passed (2)\" 3ms",
+            " \u{2713} src/counts.test.ts > reads: Test Files  1 failed (1) 3ms",
+            "No Test Files found in 3 folders, 1 failed",
+            "expected Test Suites: 1 failed",
+            "Test Files changed, 1 failed (1)",
+        ] {
+            assert!(!file_failed(line), "{line}");
         }
     }
 
