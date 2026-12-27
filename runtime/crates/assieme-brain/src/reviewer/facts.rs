@@ -225,6 +225,21 @@ fn from_tail(turn: &Turn, call: &turn::Call, extra: &[String]) -> Option<Run> {
     if failed > 0 { Some(Run::Failed) } else { (passed > 0).then_some(Run::Passed) }
 }
 
+/// Whether a foreground test call's own kept output shows failed tests, whatever its exit status says (`| tail`
+/// reports tail's). A cut output can't show a pass, so none is read from it.
+fn shows_failure(turn: &Turn, call: &turn::Call, extra: &[String]) -> bool {
+    if ran_no_test(turn, call, extra) || in_background(turn, call) {
+        return false;
+    }
+    if runs::test_run(&call.command, extra).is_none_or(|r| r.out == Out::Background) {
+        return false;
+    }
+    let tests = runs::test_segments(&call.command, extra);
+    let program = tests.first().and_then(|w| crate::shell::core(w).first()).map_or("", |p| crate::util::base_name(p));
+    let shown = |(out, _): &(String, bool)| runs::counts(program, out).1 > 0 || runs::file_failed(out);
+    call.result.as_ref().is_some_and(shown)
+}
+
 /// Why a test call can't be read, as a state key and its file or program: it ran no test, the run went to a file
 /// never read, its output went through a pipe, or it ran in the background.
 fn why_unclean(turn: &Turn, call: &turn::Call, extra: &[String]) -> (&'static str, Vec<String>) {
@@ -262,7 +277,10 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
         .map(|c| match run_state(turn, c) {
             Run::Unclean => match from_file(turn, &calls, c, extra) {
                 Some(read) => (c, read.run, Some(read)),
-                None => (c, from_tail(turn, c, extra).unwrap_or(Run::Unclean), None),
+                None => {
+                    let failed = || shows_failure(turn, c, extra).then_some(Run::Failed);
+                    (c, from_tail(turn, c, extra).or_else(failed).unwrap_or(Run::Unclean), None)
+                }
             },
             s => (c, s, None),
         })
@@ -291,9 +309,11 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
                 ..make(mark, state, r.row)
             };
         }
-        // a run whose own output ends on a summary (Node, Bun) says its counts there
+        // a run whose own output ends on a summary (Node, Bun) says its counts there; one judged a failure from an
+        // unclean call's output may show only part of them
+        let whole = |c: &turn::Call| run_state(turn, c) != Run::Unclean || from_tail(turn, c, extra).is_some();
         let counted = cited
-            .filter(|(c, ..)| runs::only_test(&c.command, extra).is_some())
+            .filter(|(c, ..)| whole(c) && runs::only_test(&c.command, extra).is_some())
             .and_then(|(c, ..)| c.result.as_ref())
             .and_then(|(out, _)| runs::summary(out));
         return Fact {

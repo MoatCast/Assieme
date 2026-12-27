@@ -65,7 +65,7 @@ fn node_piped_into_tail_is_judged_from_its_summary() {
 
 #[test]
 fn tail_is_judged_only_when_node_is_the_one_test_in_the_command() {
-    let out = "test result: FAILED. 3 passed; 2 failed\n# pass 5\n# fail 0\n# cancelled 0\n";
+    let out = "test result: ok. 3 passed; 0 failed\n# pass 5\n# fail 0\n# cancelled 0\n";
     for command in [
         "cargo test 2>&1 | tail -5; node --test a.test.js | tail -12",
         "just check | tail -3; node --test a.test.js | tail -12",
@@ -82,7 +82,7 @@ fn a_log_shows_a_pass_only_for_the_commands_one_test() {
     for first in ["cargo test", "node --test a.js"] {
         let command = format!("{first} > t.log; pytest | tail -3");
         let of = |log: &str| {
-            let run = bash_out(1, &command, "1 failed, 2 passed");
+            let run = bash_out(1, &command, "2 passed");
             tests(&turn(&[edit(0, "a.js"), run, bash_out(2, "cat t.log", log)]), &[])
         };
         let passing = of("# pass 5\n# fail 0\ntest result: ok. 5 passed; 0 failed");
@@ -181,6 +181,33 @@ fn piped_test_cannot_tell() {
     assert_eq!((f.mark, f.state.as_str()), (Mark::CannotTell, "piped"));
     assert_eq!(f.files, ["tail"], "the line names what cut the output");
     assert_eq!(f.run.unwrap().argv, ["cargo", "test"], "Run the tests now offers the agent's own command");
+}
+#[test]
+fn a_failure_in_the_calls_own_output_is_a_failure_and_a_pass_is_never_inferred() {
+    let of = |command: &str, out: &str| tests(&turn(&[edit(0, "/wt/a.rs"), bash_out(1, command, out)]), &[]);
+    for (command, out) in [
+        ("cargo test 2>&1 | tail -5", "test result: FAILED. 3 passed; 2 failed; 0 ignored"),
+        ("pytest -q 2>&1 | tail -3", "===== 2 failed, 3 passed in 0.10s ====="),
+        ("npx vitest run 2>&1 | tail -5", " Test Files  1 failed (1)\n      Tests  2 failed | 3 passed (5)\n"),
+        ("npx vitest run 2>&1 | tail -5", " Test Files  1 failed (1)\n      Tests  no tests\n"),
+        ("cargo test; echo done", "test result: FAILED. 3 passed; 2 failed\ndone"),
+    ] {
+        let f = of(command, out);
+        assert_eq!((state(&f), f.passed, f.total), ((Mark::Mismatch, "failed"), None, None), "{command}: {out}");
+    }
+    for (command, out) in [
+        ("cargo test 2>&1 | tail -5", "test result: ok. 5 passed; 0 failed; 0 ignored"),
+        ("pytest -q 2>&1 | tail -3", "===== 5 passed in 0.10s ====="),
+        ("npx vitest run 2>&1 | tail -5", " Test Files  1 passed (1)\n      Tests  5 passed (5)\n"),
+    ] {
+        assert_eq!(state(&of(command, out)), (Mark::CannotTell, "piped"), "{command}: {out}");
+    }
+    let out = "test result: FAILED. 3 passed; 2 failed";
+    let t = turn(&[edit(0, "/wt/a.rs"), bash_out(1, "cargo test | tail -5", out), bash(2, "cargo test", false, false)]);
+    assert_eq!(state(&tests(&t, &[])), (Mark::Matches, "passed"), "a later full run clears it");
+    assert_eq!(state(&of("cargo test --help | grep failed", "1 failed")), (Mark::CannotTell, "no_run"));
+    let t = turn(&[edit(0, "/wt/a.rs"), bash_out(1, "cargo test &", out)]);
+    assert_eq!(state(&tests(&t, &[])), (Mark::CannotTell, "background"));
 }
 #[test]
 fn background_test_cannot_tell() {
