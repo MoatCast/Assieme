@@ -5,7 +5,7 @@ import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
-import FinishedCard, { cut, headlineText } from "./FinishedCard";
+import FinishedCard, { cut, proof } from "./FinishedCard";
 import { flush } from "./test/helpers";
 
 const WORDS = "Moved the retry cap into config and added two tests for it. The one failing test was already failing on main. "
@@ -19,6 +19,8 @@ const show = async (over: Partial<Parameters<typeof FinishedCard>[0]> = {}) => {
 
 const question = () => document.querySelector(".ui-card-question")!.textContent;
 const label = () => document.querySelector(".ui-card-label")!.textContent;
+/** The proof line without its hidden mark word. */
+const line = () => document.querySelector(".finished-proof .ui-check .text")!.textContent;
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -33,10 +35,11 @@ test("the agent's words are cut at a sentence end within two lines", () => {
   expect(cut("word ".repeat(60).trim(), 20)).toBe("word word word word…");
 });
 
-test("the card leads with the note's headline, then the words at two lines with More", async () => {
+test("the card counts the changes, shows the failed tests, then the words at two lines with More", async () => {
   await show();
   expect(label()).toBe("builder-2 finished at 14:05");
-  expect(question()).toBe("2 changes · Lint passed · 1 of 651 tests failed");
+  expect(question()).toBe("2 changes to review");
+  expect(line()).toBe("1 of 651 tests failed");
   expect(b.reviewerHeadline).toHaveBeenCalledWith("shop", "builder-2");
   const words = document.querySelector(".finished-words")!;
   expect(words.textContent).toBe("“Moved the retry cap into config and added two tests for it. The one failing test was already failing on main.” More");
@@ -46,10 +49,13 @@ test("the card leads with the note's headline, then the words at two lines with 
   expect(onReview).toHaveBeenCalled();
 });
 
-test("while the headline is read the card says so, in the same place", async () => {
+test("while the headline is read the card says so, where the line will be", async () => {
   b.reviewerHeadline.mockReturnValue(new Promise(() => {}));
   await show();
-  expect(question()).toBe("Reading builder-2’s message…");
+  expect(question()).toBe("2 changes to review");
+  const reading = document.querySelector(".ui-card .ui-check.running")!;
+  expect(reading.querySelector(".text")!.textContent).toBe("Reading builder-2’s message…");
+  expect(reading.closest("button")).toBeNull();
   expect(document.querySelector(".finished-words")).toBeTruthy();
 });
 
@@ -125,22 +131,91 @@ test("the queue keeps what is merged and what was left for later, and the number
   expect(screen.getByText("Review 2 of 2 in merge order")).toBeInTheDocument(); // the last one keeps its place
 });
 
-test("the headline: changes, lint, tests, then uncommitted edits", () => {
-  const text = (tests: object | null, over = {}, ahead = 2) => {
-    const { container, unmount } = render(<div>{headlineText({ tip: "t", committed: "7a43a7a9", uncommitted: false, lint: false,
-      tests: tests as Headline["tests"], ...over }, ahead)}</div>);
-    const out = container.textContent;
-    unmount();
-    return out;
-  };
-  const run = (state: string, passed: number | null = null, total: number | null = null) => ({ by: "agent", state, passed, total });
-  expect(text(run("passed", 14, 14))).toBe("2 changes · 14 of 14 tests passed");
-  expect(text(run("failed", 650, 651), { lint: true, uncommitted: true })).toBe("2 changes · Lint passed · 1 of 651 tests failed · uncommitted edits");
-  expect(text(run("passed"))).toBe("2 changes · Tests pass");
-  expect(text(run("failed"))).toBe("2 changes · Tests fail");
-  expect(text(run("failed", 14, 14))).toBe("2 changes · Tests fail"); // it failed outside its tests: never "passed"
-  expect(text(run("running"))).toBe("2 changes");
-  expect(text(null, {}, 1)).toBe("1 change");
+const head = (over: Partial<Headline> = {}, tests: Partial<NonNullable<Headline["tests"]>> | null = {}): Headline => ({
+  tip: "t", committed: "7a43a7a9", uncommitted: false, lint: true, base: "main", unchecked: [],
+  tests: tests && { by: "assieme", state: "passed", passed: 648, total: 648, skipped: 0, tested: "together", ...tests }, ...over });
+const failed = (claim?: Partial<NonNullable<Headline["claim_check"]>>, over: Partial<Headline> = {}) =>
+  head({ claim_check: claim ? { state: "pending", tests: ["t"], failing: 1, ...claim } : null, ...over }, { state: "failed", passed: 650, total: 651 });
+const counts = { passed: null, total: null };
+const HEX = "c0ffee7a43a7a9c0ffee7a43a7a9c0ffee7a43a7";
+
+test.each<[string, Headline, string | null, string?, string?, boolean?]>([
+  ["claim pending", failed({}), "running", "1 of 651 tests failed, checking on main"],
+  ["claim matches and covers", failed({ state: "matches", covers: true }), "note", "1 of 651 tests failed, on main too"],
+  ["claim matches some", head({ claim_check: { state: "matches", tests: ["t"], failing: 3, covers: false, others: 2 } }, { state: "failed", passed: 648, total: 651 }),
+    "failed", "3 of 651 tests failed, 2 of them not on main"],
+  ["claim does not match", failed({ state: "mismatch" }), "failed", "1 of 651 tests failed, but not on main"],
+  ["claim cannot tell", failed({ state: "cannot_tell" }), "failed", "1 of 651 tests failed"],
+  ["claim not proven", failed({ state: "matches", others: null }), "failed", "1 of 651 tests failed"],
+  ["failed", failed(), "failed", "1 of 651 tests failed"],
+  ["failed, the agent's own run", head({}, { by: "agent", state: "failed", passed: 650, total: 651 }), "failed", "1 of 651 tests failed"],
+  ["passed with fewer than all", head({}, { passed: 650, total: 651 }), "failed", "1 of 651 tests failed"],
+  ["failed, no counts", head({}, { state: "failed", ...counts }), "failed", "Tests fail"],
+  ["failed outside its tests", head({}, { state: "failed", passed: 14, total: 14 }), "failed", "Tests fail"],
+  ["older brain, failed", failed(undefined, { unchecked: undefined, base: undefined }), "failed", "1 of 651 tests failed"],
+  ["claim, no counts, pending", failed({}, { tests: null }), "running", "Tests fail, checking on main"],
+  ["claim, no counts, covers", failed({ state: "matches", covers: true }, { tests: null }), "note", "Tests fail, on main too"],
+  ["claim, no counts, others", failed({ state: "matches", others: 2 }, { tests: null }), "failed", "Tests fail, 2 of them not on main"],
+  ["claim, no counts, mismatch", failed({ state: "mismatch" }, { tests: null }), "failed", "Tests fail, but not on main"],
+  ["claim, no counts, cannot tell", failed({ state: "cannot_tell" }, { tests: null }), "failed", "Tests fail"],
+  ["claim, base gone", failed({ state: "matches", covers: true }, { base: HEX }), "note", "1 of 651 tests failed, on the starting branch too"],
+  ["older brain, passed", head({ unchecked: undefined, base: undefined }, { tested: undefined, skipped: undefined }), null],
+  ["older brain, no result", head({ unchecked: undefined }, null), null],
+  ["no run", head({}, null), "pending", "No test result yet"],
+  ["still running", head({}, { state: "running" as "passed" }), "pending", "No test result yet"],
+  ["the agent's own run", head({}, { by: "agent" }), "pending", "Tested by builder-2, not yet by Assieme"],
+  ["did not finish", head({ unchecked: ["tests"] }), "pending", "Some tests did not finish"],
+  ["conflict", head({ unchecked: ["combined"] }, { tested: "conflict" }), "note", "Conflicts with main, so tested without it", undefined, true],
+  ["main changed", head({ unchecked: ["combined"] }, { tested: "earlier" }), "note", "main changed after the tests ran", undefined, true],
+  ["base gone and changed", head({ base: HEX }, { tested: "earlier" }), "note", "The starting branch changed after the tests ran", undefined, true],
+  ["changes too large", head({ unchecked: ["changes"] }), "pending", "The changes are too large for Assieme to read"],
+  ["not run together", head({}, { tested: undefined }), "pending", "Tested on its own branch only"],
+  ["combined unchecked", head({ unchecked: ["combined"] }), "pending", "Tested on its own branch only"],
+  ["base of 40 hex digits", head({ base: HEX }), "pending", "Tested on its own branch only"],
+  ["base of 64 hex digits", head({ base: "ab".repeat(32) }), "pending", "Tested on its own branch only"],
+  ["no base", head({ base: undefined }), "pending", "Tested on its own branch only"],
+  ["passed", head(), "done", "648 tests pass together with main"],
+  ["skipped", head({}, { skipped: 3 }), "done", "648 tests pass together with main", "· 3 skipped"],
+  ["skipped not counted", head({ unchecked: ["skipped"] }, { skipped: undefined }), "done", "648 tests pass together with main", "· skipped tests not counted"],
+  ["one test", head({}, { passed: 1, total: 1 }), "done", "1 test passes together with main"],
+  ["passed, no counts", head({}, counts), "done", "Tests pass together with main"],
+])("the proof line: %s", (_, h, state, text, detail, warn) => {
+  const p = proof(h, "builder-2");
+  if (state === null) return expect(p).toBeNull();
+  const { container } = render(<div>{p!.text}</div>);
+  expect([p!.state, container.textContent, p!.detail, !!p!.warn]).toEqual([state, text, detail, !!warn]);
+  expect(container.textContent).not.toMatch(/[0-9a-f]{40}/);
+});
+
+test("the card counts the changes, says in one line what was tested, then quotes the agent", async () => {
+  b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, base: "main", unchecked: [],
+    tests: { by: "assieme", state: "passed", passed: 648, total: 648, skipped: 3, tested: "together" } });
+  await show();
+  expect(question()).toBe("2 changes to review");
+  const row = screen.getByRole("button", { name: /648 tests pass together with main · 3 skipped/ });
+  expect(row.compareDocumentPosition(document.querySelector(".finished-words")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(row);
+  expect(onReview).toHaveBeenCalled();
+  expect(screen.getByTestId("card")).toHaveClass("neutral");
+});
+
+test("a conflict or a changed main makes it a note card", async () => {
+  for (const tested of ["conflict", "earlier"] as const) {
+    b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, base: "main", unchecked: ["combined"],
+      tests: { by: "assieme", state: "passed", passed: 5, total: 5, skipped: 0, tested } });
+    await show();
+    expect(screen.getByTestId("card")).toHaveClass("note");
+    cleanup();
+  }
+});
+
+test("the facts are read again when a test run ends", async () => {
+  const props = { team: "shop", role: "builder-2", at: "14:05", ahead: 2, tip: "7a43a7a9ff", summary: WORDS, preview: "", keys: null, onReview };
+  const { rerender } = render(<FinishedCard {...props} />);
+  await flush();
+  rerender(<FinishedCard {...props} tested="c0ffee" />);
+  await flush();
+  expect(b.reviewerHeadline).toHaveBeenCalledTimes(2);
 });
 
 test("a check on main that ends while the card is open shows its result, without choosing the agent again", async () => {
@@ -163,11 +238,11 @@ test("a check on main that ends while the card is open shows its result, without
 });
 
 test("the claim check: Checking on main… while the tests run there, then Merge into main, or the agent is asked to fix it", async () => {
-  const head = { tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, tests: null };
+  const head = { tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, base: "main", tests: null };
   b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "pending", tests: ["test_retry_jitter"], failing: 1 } });
   const onMerged = vi.fn();
   await show({ onMerged });
-  expect(document.querySelector(".finished-claim")!.textContent).toBe("Not checked yet: “already failing on main”. Assieme is running test_retry_jitter on main.");
+  expect(line()).toBe("Tests fail, checking on main");
   expect(screen.getByRole("button", { name: "Review changes" }).className).toContain("primary");
   expect(screen.getByRole("button", { name: "Checking on main…" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: /^Merge/ })).toBeNull();
@@ -176,7 +251,7 @@ test("the claim check: Checking on main… while the tests run there, then Merge
   b.reviewerHeadline.mockResolvedValue({ ...head, claim_check: { state: "matches", covers: true, tests: ["test_retry_jitter"], failing: 1 } });
   b.reviewMerge.mockResolvedValue({ role: "builder-2", base: "main", problem: null, undo: "u1" });
   await show({ onMerged });
-  expect(document.querySelector(".finished-claim")!.textContent).toBe("Matches: the test fails on main too.");
+  expect(line()).toBe("Tests fail, on main too");
   fireEvent.click(screen.getByRole("button", { name: "Merge into main" }));
   await flush();
   expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-2", "7a43a7a9ff", false);
@@ -188,7 +263,7 @@ test("the claim check: Checking on main… while the tests run there, then Merge
   b.reviewAsk.mockResolvedValue({ restarted: false });
   b.reviewMerge.mockClear();
   await show({ onMerged });
-  expect(document.querySelector(".finished-claim")!.textContent).toBe("Does not match: the test passes on main.");
+  expect(line()).toBe("1 of 651 tests failed, but not on main");
   expect(screen.queryByRole("button", { name: /^Merge/ })).toBeNull(); // merging with failing tests stays in the review
   fireEvent.click(screen.getByRole("button", { name: "Ask builder-2 to fix it" }));
   await flush();
@@ -216,7 +291,7 @@ test("a change with uncommitted edits has no Merge on the card, also when its cl
   b.reviewerHeadline.mockResolvedValue({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: true, lint: true, tests: null,
     claim_check: { state: "matches", covers: true, tests: ["test_retry_jitter"], failing: 1 } });
   await show({ onMerged: vi.fn() });
-  expect(question()).toBe("2 changes · Lint passed · uncommitted edits");
+  expect(question()).toBe("2 changes to review · uncommitted edits");
   expect(screen.queryByRole("button", { name: /^Merge/ })).toBeNull();
 });
 
@@ -250,17 +325,15 @@ test("its Merge asks for the person's uncommitted edits first, and says so when 
   expect(onMerged).not.toHaveBeenCalled();
 });
 
-const claimed = (claim: object, passed = 648) => ({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true,
+const claimed = (claim: object, passed = 648) => ({ tip: "7a43a7a9ff", committed: "7a43a7a9", uncommitted: false, lint: true, base: "main",
   tests: { by: "assieme" as const, state: "failed" as const, passed, total: 651 }, claim_check: { state: "matches" as const, tests: ["test_x"], failing: 651 - passed, covers: false, ...claim } });
-const line = () => document.querySelector(".finished-claim")!;
 
 test("a claim that names only some of the failing tests partly matches: no Merge, and the agent is asked to fix the others", async () => {
   b.reviewerHeadline.mockResolvedValue(claimed({ others: 2 }));
   b.reviewAsk.mockResolvedValue({ restarted: false });
   await show({ onMerged: vi.fn() });
-  expect(line().textContent).toBe("Partly matches: that test fails on main too, but 2 others failed here.");
-  expect(line().querySelector(".note")!.textContent).toBe("Partly matches:");
-  expect(line().querySelector('svg circle[fill="var(--color-note-text)"]')).not.toBeNull();
+  expect(line()).toBe("3 of 651 tests failed, 2 of them not on main");
+  expect(document.querySelector(".finished-proof .ui-check")).toHaveClass("failed");
   expect(screen.queryByRole("button", { name: /^Merge/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Ask builder-2 to fix them" }));
   await flush();
@@ -272,7 +345,7 @@ test("one other failing test, beside two the agent named", async () => {
   b.reviewerHeadline.mockResolvedValue(claimed({ others: 1, tests: ["test_x", "test_y"] }));
   b.reviewAsk.mockResolvedValue({ restarted: false });
   await show({ onMerged: vi.fn() });
-  expect(line().textContent).toBe("Partly matches: those tests fail on main too, but 1 other failed here.");
+  expect(line()).toBe("3 of 651 tests failed, 1 of them not on main");
   fireEvent.click(screen.getByRole("button", { name: "Ask builder-2 to fix it" }));
   await flush();
   expect(b.reviewAsk).toHaveBeenCalledWith("shop", "builder-2", "3 of 651 tests fail. `test_x` and `test_y` also fail on main. Please fix the other one and commit.");
@@ -281,7 +354,7 @@ test("one other failing test, beside two the agent named", async () => {
 test.each([["not proven", { others: null }], ["an older service", { covers: undefined }]])("a match that is %s has no Merge and no other count", async (_, claim) => {
   b.reviewerHeadline.mockResolvedValue(claimed(claim));
   await show({ onMerged: vi.fn() });
-  expect(line().textContent).toBe("Matches: the test fails on main too.");
+  expect(line()).toBe("3 of 651 tests failed");
   expect(screen.queryByRole("button", { name: /^(Merge|Ask)/ })).toBeNull();
   expect(screen.getByRole("button", { name: "Review changes" })).toBeEnabled();
 });

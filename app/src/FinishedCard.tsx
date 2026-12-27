@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { reviewAsk, reviewerHeadline, type ClaimCheck, type Headline, type MergeResult } from "./bridge";
 import type { Step } from "./mergeOrder";
 import { HELD } from "./MessageWaiting";
-import { Key, QuestionCard, Spinner, StatusMark, TextAction, type CardTone, withCode } from "./ui";
+import { CheckRow, Key, QuestionCard, TextAction, type CardTone, withCode } from "./ui";
 import "./FinishedCard.css";
 import { andList, errorText, plural } from "./format";
 import { ranTogether } from "./ReviewTests";
@@ -24,14 +24,36 @@ export function cut(text: string, max = TWO_LINES): string {
   return out.trimEnd() || `${text.slice(0, max).replace(/\s+\S*$/, "")}…`;
 }
 
-/** "2 changes · Lint passed · 1 of 651 tests failed" (Paper "Done: …finished card headline", 11 Dec). */
-export function headlineText(h: Headline, ahead: number): ReactNode {
-  const t = h.tests;
+export type Proof = { state: "done" | "failed" | "note" | "running" | "pending"; text: ReactNode; detail?: string; warn?: boolean };
+
+/** The one line of what was tested; the first that applies wins (Paper "finished card"). Null from an older service unless tests failed. */
+export function proof(h: Headline, role: string): Proof | null {
+  const t = h.tests, c = h.claim_check;
+  // a full commit id stands for a starting branch that is gone: it is never shown as a branch name
+  const name = h.base && !/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(h.base) ? <code>{h.base}</code> : null;
+  const main = name ?? "the starting branch";
   const failed = t?.total ? t.total - (t.passed ?? 0) : 0;
-  // a run that failed without a failing test it could count is never said to have passed; any other state stays out
-  const tests = !t ? null : t.state === "failed" ? (failed > 0 ? `${failed} of ${t.total} tests failed` : "Tests fail")
-    : t.state !== "passed" ? null : failed > 0 ? `${failed} of ${t.total} tests failed` : t.total ? `${t.total} of ${t.total} tests passed` : "Tests pass";
-  return [plural(ahead, "change"), h.lint && "Lint passed", tests, h.uncommitted && "uncommitted edits"].filter(Boolean).join(" · ");
+  if (t ? t.state === "failed" || (t.state === "passed" && failed > 0) : c) {
+    const fail = failed > 0 ? `${failed} of ${t!.total} tests failed` : "Tests fail";
+    const others = besides(c);
+    if (c?.state === "pending") return { state: "running", text: <>{fail}, checking on {main}</> };
+    if (c?.state === "matches" && c.covers) return { state: "note", text: <>{fail}, on {main} too</> };
+    if (others) return { state: "failed", text: <>{fail}, {others} of them not on {main}</> };
+    if (c?.state === "mismatch") return { state: "failed", text: <>{fail}, but not on {main}</> };
+    return { state: "failed", text: fail };
+  }
+  const not = h.unchecked;
+  if (!not) return null;
+  if (t?.state !== "passed") return { state: "pending", text: "No test result yet" };
+  if (t.by === "agent") return { state: "pending", text: <>Tested by <code>{role}</code>, not yet by Assieme</> };
+  if (not.includes("tests")) return { state: "pending", text: "Some tests did not finish" };
+  if (t.tested === "conflict") return { state: "note", warn: true, text: <>Conflicts with {main}, so tested without it</> };
+  if (t.tested === "earlier") return { state: "note", warn: true, text: <>{name ?? "The starting branch"} changed after the tests ran</> };
+  if (not.includes("changes")) return { state: "pending", text: "The changes are too large for Assieme to read" };
+  if (t.tested !== "together" || not.includes("combined") || !name) return { state: "pending", text: "Tested on its own branch only" };
+  const n = t.total;
+  return { state: "done", text: <>{n === 1 ? "1 test passes" : n ? `${n} tests pass` : "Tests pass"} together with {name}</>,
+    detail: not.includes("skipped") ? "· skipped tests not counted" : t.skipped ? `· ${t.skipped} skipped` : undefined };
 }
 
 /** What the agent is asked when Assieme's run on main shows that its failing test is its own; the review asks the same.
@@ -103,23 +125,8 @@ function Queue({ role, queue }: { role: string; queue: ReviewQueue }) {
   );
 }
 
-/** The agent's "already failing on main" claim, as Assieme checks it on main (Paper "claim check on the finished card").
- *  shortcut: says "main" whatever the base branch is called; `Headline` has no base yet. */
-function ClaimLine({ check }: { check: ClaimCheck }) {
-  const tests = check.tests.map((t, i) => <span key={t}>{i ? (i === check.tests.length - 1 ? " and " : ", ") : ""}<code>{t}</code></span>);
-  if (check.state === "pending")
-    return <p className="finished-claim"><Spinner label={null} /><span><b>Not checked yet:</b> “already failing on main”. Assieme is running {tests} on main.</span></p>;
-  const others = besides(check);
-  if (others) return <p className="finished-claim"><StatusMark state="note" inLine /><span><span className="note">Partly matches:</span>{" "}
-    {check.tests.length === 1 ? "that test fails" : "those tests fail"} on main too, but {plural(others, "other")} failed here.</span></p>;
-  if (check.state === "matches") return <p className="finished-claim"><StatusMark state="done" inLine /><span><span className="ok">Matches:</span> the test fails on main too.</span></p>;
-  if (check.state === "mismatch") return <p className="finished-claim"><StatusMark state="failed" inLine /><span><span className="bad">Does not match:</span> the test passes on main.</span></p>;
-  return null; // cannot tell: Paper draws no line for it
-}
-
-/** Paper "Done: finish order, merge order, review queue, finished card headline (11 Dec)": the evidence note's headline
- *  first, then the agent's words at a fixed two-line height, so the keys never move while the card updates. */
-export default function FinishedCard({ team, role, at, ahead, tip, summary, preview, tone = "neutral", keys, onReview, onFindings, onMerged, queue }: {
+/** Paper "finished card": the number of changes, one line of what was tested, then the agent's words. */
+export default function FinishedCard({ team, role, at, ahead, tip, summary, preview, tone = "neutral", keys, onReview, onFindings, onMerged, queue, tested }: {
   team: string;
   role: string;
   at: string | null;
@@ -135,6 +142,7 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
   /** A merge from the card, once the claim check has answered. */
   onMerged?: (m: MergeResult) => void;
   queue?: ReviewQueue;
+  tested?: string; // Assieme's last test run of the change: a new one reads the headline again
 }) {
   const [headline, setHeadline] = useState<Headline | null | undefined>(ahead ? undefined : null); // undefined while it is read
   const [more, setMore] = useState(false);
@@ -164,25 +172,25 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
     const h = await reviewerHeadline(team, role).catch(() => null);
     if (live()) setHeadline((was) => h ?? (was?.claim_check?.state === "pending" ? was : null)); // one failed read doesn't end the wait
     return h?.claim_check?.state === "pending" ? undefined : false; // read again until the check on main ends
-  }, 3000, [team, role, ahead, tip], ahead > 0);
+  }, 3000, [team, role, ahead, tip, tested], ahead > 0);
 
   const words = summary ?? (ahead || onFindings ? "" : "Its preview is ready.");
   const short = cut(words);
-  const quote = ahead > 0 || headline; // under a headline the words are the agent's own, in quotation marks
+  const quote = ahead > 0; // beside a change the words are the agent's own, in quotation marks
   const shown = more ? words : short;
   const said = <>
     {quote && "“"}{withCode(shown)}{quote && "”"}
     {short !== words && <> <TextAction className="finished-more" onClick={() => setMore(!more)}>{more ? "Less" : "More"}</TextAction></>}
   </>;
-  const question = headline === undefined ? <span className="finished-reading">Reading <code>{role}</code>’s message…</span>
-    : headline ? headlineText(headline, ahead) : ahead ? `${plural(ahead, "change")} to review` : words && said;
+  const question = ahead ? `${plural(ahead, "change")} to review${headline?.uncommitted ? " · uncommitted edits" : ""}` : words && said;
+  const fact = ahead > 0 && headline ? proof(headline, role) : null;
   const all = queue ? queued(queue) : [];
   return (
     <>
       {queue && all.length > 1 && all.includes(role) && <Queue role={role} queue={queue} />}
       {/* the wrapper keeps the "Tell" field, which a needs or note card right in the panel hides */}
       <div className="finished">
-        <QuestionCard testId="card" tone={tone} question={question}
+        <QuestionCard testId="card" tone={tone === "neutral" && fact?.warn ? "note" : tone} question={question}
           label={[at ? `\`${role}\` finished at ${at}` : `\`${role}\` finished`, preview].filter(Boolean).join(" · ")}
           actions={<>
             {ahead > 0 && <Key kind="primary" onClick={onReview}>Review changes</Key>}
@@ -195,8 +203,14 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
               && <Key disabled={asking || askedTip === headline.tip} onClick={() => void askToFix(headline)}>Ask {role} to fix {others > 1 ? "them" : "it"}</Key>}
             {keys}
           </>}>
-          {quote && words && <p className={`finished-words${more ? " open" : ""}`}>{said}</p>}
-          {claim && <ClaimLine check={claim} />}
+          {ahead > 0 && headline === undefined && <CheckRow state="running">Reading <code>{role}</code>’s message…</CheckRow>}
+          {fact && (
+            <button type="button" className="finished-proof" onClick={onReview}>
+              <CheckRow state={fact.state} detail={fact.detail}>{fact.text}</CheckRow>
+              <span aria-hidden="true">›</span>
+            </button>
+          )}
+          {quote && words && <p className="finished-words">{said}</p>}
           {note && (note.bad ? <div className="card-note" role="alert"><Refusal text={note.text} /></div> : <p className="card-sub" role="status">{note.text}</p>)}
           {m.failed && <MergeFailed failed={m.failed} />}
         </QuestionCard>

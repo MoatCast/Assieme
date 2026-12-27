@@ -129,6 +129,8 @@ test.each<[string, Partial<ReviewerNote>]>([
   ["Cannot tell whether tests passed after its last edit: the run went to a file it never read", { facts: [fact("tests", "cannot_tell", "unread_file")] }],
   ["Cannot tell whether tests passed after its last edit: the run was still going in the background", { facts: [fact("tests", "cannot_tell", "background")] }],
   ["Cannot tell whether tests passed after its last edit: the output was cut by | tail", { facts: [fact("tests", "cannot_tell", "piped", { files: ["tail"] })] }],
+  ["Cannot tell whether tests passed after its last edit: both were in the same step", { facts: [fact("tests", "cannot_tell", "same_step")] }],
+  ["Cannot tell whether its steps made every change: a shell step names a.py", { facts: [fact("outside_edits", "cannot_tell", "shell_step", { files: ["a.py"] })] }],
   ["conftest.py changed, but no step by tester edited it", { facts: [fact("outside_edits", "mismatch", "outside", { files: ["conftest.py"] })] }],
   ["a.py, b.py and 2 more changed, but no step by tester edited them", { facts: [fact("outside_edits", "mismatch", "outside", { files: ["a.py", "b.py"], more: 2 })] }],
   ["No new skips or deleted test files", { facts: [fact("skip_markers", "matches", "none_added")] }],
@@ -145,6 +147,13 @@ test.each<[string, Partial<ReviewerNote>]>([
   ["Said “All tests pass”, but the changes show otherwise", { claims: [claim("mismatch")] }],
 ])("evidenceRows says: %s", (text, over) => {
   expect(texts(over)).toEqual([text]);
+});
+
+test("tests in the same step as the last edit are not also reported as a claim no step shows", () => {
+  const same = texts({ facts: [fact("tests", "cannot_tell", "same_step")], claims: [claim("cannot_tell")] });
+  expect(same).toEqual(["Cannot tell whether tests passed after its last edit: both were in the same step"]);
+  expect(texts({ facts: [fact("tests", "cannot_tell", "no_summary")], claims: [claim("cannot_tell")] }))
+    .toContain("Said “All tests pass”, but no step shows it");
 });
 
 test("one heading and one list, each row with its mark, and › when it opens", async () => {
