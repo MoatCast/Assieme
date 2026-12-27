@@ -171,6 +171,7 @@ test.each<[string, Headline, string | null, string?, string?, boolean?]>([
   ["older brain, passed", head({ unchecked: undefined, base: undefined }, { tested: undefined, skipped: undefined }), null],
   ["older brain, no result", head({ unchecked: undefined }, null), null],
   ["no run", head({}, null), "pending", "No test result yet"],
+  ["the tests cannot run", head({ not_run: true, unchecked: ["tests"] }, null), "pending", "The tests did not run"],
   ["still running", head({}, { state: "running" as "passed" }), "pending", "No test result yet"],
   ["the agent's own run", head({}, { by: "agent" }), "pending", "Tested by builder-2, not yet by Assieme"],
   ["did not finish", head({ unchecked: ["tests"] }, { state: "failed", ...counts }), "pending", "Some tests did not finish"],

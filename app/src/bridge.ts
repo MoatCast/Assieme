@@ -935,6 +935,8 @@ export type Headline = { tip: string; committed: string; uncommitted: boolean; l
     /** As in `ReviewCheck`. */
     none_ran?: boolean;
     tested?: "together" | "earlier" | "conflict" } | null;
+  /** `tests` is null because Assieme could not run them, as without a test command: no result will come by itself. */
+  not_run?: boolean;
   claim_check?: ClaimCheck | null;
   /** The starting branch, or a full commit id when that branch is gone. */
   base?: string;

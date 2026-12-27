@@ -178,6 +178,18 @@ fn the_headline_prefers_assiemes_run_then_the_agents() {
     assert_eq!((&stopped["unchecked"], &stopped["tests"]["tested"]), (&json!(["tests"]), &Value::Null));
     assert_eq!(stopped["tests"]["skipped"], Value::Null);
     assert_eq!(of(None)["unchecked"], json!(["tests"]), "the agent's own run is not Assieme's");
+    let none = |over: Value| {
+        let mut t = json!({"state": "none", "text": "Couldn't run the tests"});
+        t.as_object_mut().unwrap().extend(over.as_object().unwrap().clone());
+        Some(t)
+    };
+    let alone = |stored: Option<Value>| headline("t", "builder", branch(), stored, &[], Timestamp::now());
+    let h = alone(none(json!({"ask": true})));
+    assert_eq!((&h["tests"], &h["not_run"]), (&Value::Null, &json!(true)));
+    assert_eq!(alone(none(json!({"untested": true})))["not_run"], Value::Null, "they can still run");
+    assert_eq!(alone(None)["not_run"], Value::Null);
+    let h = of(none(json!({})));
+    assert_eq!((&h["tests"]["by"], &h["not_run"]), (&json!("agent"), &Value::Null), "the agent's own run stands in");
     let mut big = branch();
     big.diff = None;
     let h = headline("t", "builder", big, run(json!({})), &s, Timestamp::now());
