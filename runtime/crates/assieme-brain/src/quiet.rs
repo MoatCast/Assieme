@@ -153,6 +153,11 @@ pub struct Sender<'a> {
 /// What the app says of a message that waits.
 pub const HELD_APP: &str = "Held: goes in once the prompt is empty.";
 
+/// What the sender of a message for an agent that is still starting is told.
+pub fn starting_line(role: &str) -> String {
+    format!("Held: `{role}` is still starting. It goes in after its brief. Don't send it again.")
+}
+
 /// What the sender of a message that waits for `role` is told: what the newest one waits for.
 pub fn held_line(role: &str) -> String {
     let all = notes();
@@ -163,7 +168,7 @@ pub fn held_line(role: &str) -> String {
         );
     }
     if newest.is_some_and(is_for_brief) {
-        return format!("Held: `{role}` is still starting. It goes in after its brief. Don't send it again.");
+        return starting_line(role);
     }
     format!("Held: a person is typing to `{role}`. It goes in when they send or clear their text. Don't send it again.")
 }

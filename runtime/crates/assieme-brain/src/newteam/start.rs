@@ -42,6 +42,15 @@ pub fn failed(r: &Value) -> bool {
             || r["roles"].as_array().into_iter().flatten().any(|x| FAILED.iter().any(|s| x["state"] == *s)))
 }
 
+/// A message for an agent that is starting and has no terminal yet.
+struct Early {
+    team: String,
+    to: String,
+    from: String,
+    caller: String,
+    text: String,
+}
+
 /// Starts teams in the background and remembers the ones starting. Checks and saves at once, then runs
 /// `team::start` in a thread. Records live in memory; the teams themselves outlive the brain.
 pub struct Starter {
@@ -51,11 +60,76 @@ pub struct Starter {
     scheduled: Box<dyn Fn() -> BTreeSet<String> + Send + Sync>,
     /// The records, and project -> name while checks run.
     pub(super) recs: Mutex<(Vec<Shared>, BTreeMap<String, String>)>,
+    /// Oldest first. shortcut: in memory, as is the start they wait for; keep them in a file once a start outlives the
+    /// brain.
+    early: Mutex<Vec<Early>>,
 }
 
 impl Starter {
     pub fn new(rt: Runtime, teams: PathBuf, scheduled: Box<dyn Fn() -> BTreeSet<String> + Send + Sync>) -> Starter {
-        Starter { rt, teams, scheduled, recs: Mutex::default() }
+        Starter { rt, teams, scheduled, recs: Mutex::default(), early: Mutex::default() }
+    }
+
+    /// Whether a start of this agent is under way and has not got it up yet.
+    fn coming(&self, team: &str, role: &str) -> bool {
+        let starts = |r: &Value| {
+            r["roles"].as_array().is_some_and(|a| a.iter().any(|x| x["role"] == role && x["state"] == "starting"))
+        };
+        lock(&self.recs).0.iter().map(|r| lock(r)).any(|r| r["done"] == false && r["team"] == team && starts(&r))
+    }
+
+    /// Keeps a teammate's message for an agent that is starting and has no terminal yet. False when none is starting.
+    pub(crate) fn hold_early(&self, team: &str, to: &str, from: &str, caller: &str, text: &str) -> bool {
+        let mut early = lock(&self.early);
+        let coming = self.coming(team, to);
+        if coming {
+            let [team, to, from, caller, text] = [team, to, from, caller, text].map(String::from);
+            early.push(Early { team, to, from, caller, text });
+        }
+        coming
+    }
+
+    /// The brain's tick: a kept message waits at its agent's terminal, for the brief to go in first, once that is there.
+    /// The sender is told when the agent did not come up.
+    pub fn hand_over(&self) {
+        // held to the end, so that two calls can't change the order
+        let mut early = lock(&self.early);
+        early.retain(|e| {
+            // asked before the terminals: one that came up meanwhile is among them
+            let coming = self.coming(&e.team, &e.to);
+            let Ok(rows) = self.rt.list(&BTreeMap::from([(team::TEAM.to_string(), e.team.clone())]), true) else {
+                return true; // its core did not answer: look again
+            };
+            let there = rows.iter().find(|r| {
+                r["state"] == "live"
+                    && r["labels"][team::TEAM] == e.team.as_str()
+                    && r["labels"][team::ROLE] == e.to.as_str()
+            });
+            let from = crate::quiet::Sender { name: &e.from, caller: Some(&e.caller) };
+            match there {
+                Some(r) if team::brief_to_come(&self.rt, r).is_some() => {
+                    let address = r["address"].as_str().unwrap_or("");
+                    crate::quiet::hold_for_brief(&self.rt, address, &e.text, &from, &[]).is_err()
+                }
+                None if coming => true,
+                _ => {
+                    let note = format!("assieme: {} didn't start, so it didn't get your message: {}", e.to, e.text);
+                    let us = crate::quiet::Sender { name: "Assieme", caller: None };
+                    let _ = crate::quiet::send_or_hold(&self.rt, &e.caller, &note, &us); // the sender may be gone too
+                    false
+                }
+            }
+        });
+    }
+
+    /// A start of `role` that a test ends in a state.
+    #[cfg(test)]
+    pub(crate) fn begin(&self, team: &str, role: &str) -> impl Fn(&str) + use<> {
+        let (rec, role) = (record(team, "/p", &[role]), role.to_string());
+        lock(&self.recs).0.push(rec.clone());
+        move |state| {
+            fill(&rec, &[team::Started { role: role.clone(), address: None, state: state.into(), note: String::new() }])
+        }
     }
 
     /// The teams of scheduled runs.

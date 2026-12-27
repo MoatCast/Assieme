@@ -195,7 +195,15 @@ impl Tools {
 
     fn message(&self, address: &str, to: &str, text: &str) -> R {
         let (name, me, info) = self.me(address)?;
-        let rows = self.live(&name);
+        self.starter.hand_over(); // what was written before it goes in before it
+        let mut rows = self.live(&name);
+        if !rows.iter().any(|r| label(r, ROLE) == to) {
+            if self.starter.hold_early(&name, to, &me, address, text) {
+                reports::noted(&name, to);
+                return Ok(json!({"sent": "held", "detail": quiet::starting_line(to)}));
+            }
+            rows = self.live(&name); // it may have come up since
+        }
         let Some(target) = rows.iter().find(|r| label(r, ROLE) == to) else {
             let names: Vec<&str> = rows.iter().map(|r| label(r, ROLE)).filter(|r| *r != me).collect();
             let names = if names.is_empty() { "none".into() } else { names.join(", ") };
@@ -1126,6 +1134,53 @@ pub(crate) mod tests {
             Arc::new(Answers::new()),
         );
         (Tools { teams, ..Tools::bare(rt, Arc::new(brain), starter) }, core, tmp)
+    }
+
+    /// Agents start one after another, so the first can write to one whose terminal isn't there yet: refused, it reported
+    /// that it was stuck.
+    #[test]
+    fn a_message_to_a_teammate_that_is_still_starting_waits_for_it() {
+        let _env = lock(&ENV);
+        let mut b = row("idle");
+        b["labels"]["assieme.briefed"] = json!("");
+        b["created_ms"] = json!(jiff::Timestamp::now().as_millisecond());
+        let (tools, core, _tmp) = crew(b.clone(), &box_below(), &[]);
+        let sender = json!({"address": "t3", "labels": {"assieme.team": "crew", "assieme.role": "a"}});
+        let up = json!({"terminals": [b.clone()]});
+        core.answer_each("terminal.get", move |_, p| if p["terminal"] == "t2" { b.clone() } else { sender.clone() });
+        core.answer("terminal.list", json!({"terminals": []}));
+        let refused = tools.message("t3", "b", "First.").unwrap_err();
+        assert!(refused.message.starts_with("No running agent named b."), "{}", refused.message);
+
+        let start = tools.starter.begin("crew", "b");
+        let got = tools.message("t3", "b", "First.").unwrap();
+        let line = "Held: `b` is still starting. It goes in after its brief. Don't send it again.";
+        assert_eq!(got, json!({"sent": "held", "detail": line}));
+        assert!(tools.message("t3", "c", "Hello.").is_err(), "no such teammate");
+        tools.starter.hand_over();
+        assert!(quiet::draft_notes("t", "t2").is_empty(), "no terminal yet");
+
+        core.answer("terminal.list", up);
+        start("running");
+        tools.message("t3", "b", "Second.").unwrap();
+        let sent: Vec<Value> = quiet::draft_notes("t", "t2").iter().map(|n| n["text"].clone()).collect();
+        assert_eq!(sent, ["First.", "Second."], "in the order they were written");
+        tools.starter.hand_over();
+        assert_eq!(quiet::draft_notes("t", "t2").len(), 2, "handed over once");
+    }
+
+    #[test]
+    fn the_sender_hears_when_a_starting_teammate_never_came_up() {
+        let _env = lock(&ENV);
+        let (tools, core, _tmp) = asking();
+        core.answer("terminal.list", json!({"terminals": []}));
+        let start = tools.starter.begin("crew", "b");
+        tools.message("t3", "b", "First.").unwrap();
+        start("failed");
+        tools.starter.hand_over();
+        let sent = core.calls("terminal.send");
+        assert_eq!((sent.len(), &sent[0]["terminal"]), (1, &json!("t3")), "{sent:?}");
+        assert_eq!(sent[0]["text"], "assieme: b didn't start, so it didn't get your message: First.");
     }
 
     /// Row 95: a message can't end its marker and open one that names another agent.

@@ -322,6 +322,8 @@ pub fn brain() -> (Arc<Methods>, Loop, Loop) {
     let s = sched;
     steps.step("schedule", Box::new(move || s.tick()));
     steps.step("briefs", Box::new(team::rearm)); // briefs a brain stopped before sending
+    let early = waiter.clone();
+    steps.step("early", Box::new(move || early.hand_over()));
     let checked = Mutex::new(0i64);
     steps.step(
         "waiting",

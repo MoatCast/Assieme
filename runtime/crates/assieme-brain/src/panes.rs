@@ -585,7 +585,10 @@ pub fn view(
             (r["status"]["state"] == "error").then(|| r["status"]["msg"].as_str().unwrap_or("It reported an error."));
         let error = a.and_then(|a| a.error.as_deref()).or(own).filter(|_| state == IDLE);
         if error.is_some() {
-            state = STUCK;
+            // Claude Code tries again by itself after some errors, within seconds
+            let fresh = a.and_then(|a| a.ended.filter(|_| a.error.is_some()));
+            let trying = fresh.is_some_and(|end| now.as_millisecond() - end.as_millisecond() < PROMPT_LAG_MS);
+            state = if trying { WORKING } else { STUCK };
         }
         let kind = r["labels"][team::KIND].as_str().map(String::from).unwrap_or_else(|| {
             let argv0 = program(&r["argv"]); // a container runs `docker`
@@ -1750,6 +1753,46 @@ mod trust_tests {
 
     fn at(s: i64) -> String {
         ago(status::now_utc(), s).to_string()
+    }
+
+    /// Claude Code ends such a turn with no Stop hook, so its last word stays "working". It can go on by itself at once.
+    #[test]
+    fn a_claude_turn_that_an_error_ended_is_stuck_with_the_error() {
+        const FULL: &str = "Autocompact is thrashing: the context refilled to the limit.";
+        let pane = |ago: i64, more: &[Value], quota: Value| {
+            let mut rows = vec![
+                json!({"type": "user", "timestamp": at(900), "cwd": "$CWD", "message": {"content": "Read the logs."}}),
+                json!({"type": "assistant", "timestamp": at(ago), "isApiErrorMessage": true, "error": "invalid_request",
+                    "quotaLimits": quota, "message": {"stop_reason": "stop_sequence", "content": [{"type": "text", "text": FULL}]}}),
+            ];
+            rows.extend_from_slice(more);
+            let (_d, cwd, agents) = read_logs(&rows, &[]);
+            hooked("claude", &cwd, &agents, 900, Some(900))
+        };
+        let p = pane(60, &[], Value::Null);
+        assert_eq!((&p["state"], &p["detail"]), (&json!(STUCK), &json!(FULL)), "{p}");
+        assert_eq!(pane(5, &[], Value::Null)["state"], WORKING, "it may be trying again");
+        let limit = pane(60, &[], json!({"status": "rejected"}));
+        assert_eq!(
+            limit["state"], STUCK,
+            "the team map says so of a plan's limit only when it is stuck or working: {limit}"
+        );
+        let next = |row: Value| pane(60, &[row], Value::Null)["state"].clone();
+        let tool = json!({"type": "tool_use", "id": "u1", "name": "Read", "input": {}});
+        assert_eq!(
+            next(
+                json!({"type": "assistant", "timestamp": at(50), "message": {"stop_reason": "tool_use", "content": [tool]}})
+            ),
+            WORKING,
+            "it went on by itself"
+        );
+        assert_eq!(
+            next(
+                json!({"type": "user", "isMeta": true, "timestamp": at(50), "message": {"content": "A teammate wrote."}})
+            ),
+            WORKING,
+            "a message woke it"
+        );
     }
 
     /// Bug 46: the turn ended with a shell left in the background, the Stop hook's "idle" never landed, then long

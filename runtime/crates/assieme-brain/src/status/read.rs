@@ -529,12 +529,24 @@ pub(super) fn read_claude(
                     note_heavy(agent, cmd, ts, &id, stamp);
                 }
             }
+            agent.error = None;
             match get(msg, "stop_reason") {
+                // an error ended the turn, whatever its stop reason says; Claude Code may still try again by itself
+                _ if o.get("isApiErrorMessage").is_some_and(util::is_set) => {
+                    (agent.state, agent.ended) = (IDLE.into(), Some(ts));
+                    agent.pending.clear();
+                    agent.error = texts.last().map(|t| t.to_string());
+                }
                 Some(Value::String(r)) if r == "end_turn" => (agent.state, agent.ended) = (IDLE.into(), Some(ts)),
                 Some(r) if util::is_set(r) => (agent.state, agent.ended) = (WORKING.into(), None),
                 _ => {}
             }
-        } else if kind == Some("user") && !o.get("isMeta").is_some_and(util::is_set) {
+        } else if kind == Some("user") && o.get("isMeta").is_some_and(util::is_set) {
+            // another session's message wakes an agent that an error stopped; a command's own note does not
+            if agent.error.is_some() && !user_text(content)?.starts_with("<local-command-") {
+                (agent.state, agent.ended, agent.error) = (WORKING.into(), None, None);
+            }
+        } else if kind == Some("user") {
             agent.last = Some(ts);
             let text = user_text(content)?;
             // a compaction's summary, or a command Claude Code ran itself and what it printed: no turn starts
@@ -543,7 +555,7 @@ pub(super) fn read_claude(
             {
                 continue;
             }
-            (agent.state, agent.ended) = (WORKING.into(), None);
+            (agent.state, agent.ended, agent.error) = (WORKING.into(), None, None);
             if text.starts_with("[Request interrupted") {
                 // the person pressed Esc: the turn is over
                 (agent.state, agent.ended) = (IDLE.into(), Some(ts));

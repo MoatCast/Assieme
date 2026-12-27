@@ -114,7 +114,7 @@ const HOOKS: [(&str, &str); 9] = [
     ("PermissionRequest", "blocked"),
     ("PostToolUseFailure", "event"),
     ("Notification", "event"),
-    ("StopFailure", "event"),
+    ("StopFailure", "idle"), // runs in place of Stop when an error ended the turn
     ("PreCompact", "event"),
     ("PreToolUse", "gate claude"), // asks the brain before each tool call; allows it when no answer comes in time
 ];
@@ -1093,7 +1093,7 @@ mod tests {
         let events: Vec<&str> = settings["hooks"].as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(events, HOOKS.map(|(e, _)| e));
         assert_eq!(events.len(), 9);
-        assert_eq!(settings["hooks"]["StopFailure"][0]["hooks"][0]["command"], "asm hook event");
+        assert_eq!(settings["hooks"]["StopFailure"][0]["hooks"][0]["command"], "asm hook idle");
         assert_eq!(settings["hooks"]["Stop"][0]["hooks"][0]["command"], "asm hook idle");
     }
 
