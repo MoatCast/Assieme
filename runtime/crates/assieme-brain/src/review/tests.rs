@@ -2326,6 +2326,24 @@ fn a_stopped_run_reaches_the_card_as_unfinished() {
     assert_eq!(h["tests"], json!({"by": "assieme", "state": "failed", "passed": null, "total": null}));
 }
 
+/// A diff that git could not make is not one without changes: the card says it did not read them, and the review opens.
+#[test]
+fn changes_that_git_cannot_read_are_not_no_changes() {
+    let w = world("unread", false);
+    commit(&w.dev, "a.txt", "a\n");
+    assert_eq!(got(&w)["unread"], false);
+    assert!(w.review.note_branch(&w.team, "dev").unwrap().diff.is_some());
+    let blob = sh(&w.dev, &["rev-parse", "HEAD:a.txt"]);
+    std::fs::remove_file(w.project.join(".git/objects").join(&blob[..2]).join(&blob[2..])).unwrap();
+    let branch = w.review.note_branch(&w.team, "dev").unwrap();
+    assert_eq!(branch.diff, None);
+    let h = crate::reviewer::note::headline(&w.team, "dev", branch, None, &[], Timestamp::now());
+    assert_eq!(h["unchecked"], json!(["tests", "changes"]));
+    let got = got(&w);
+    assert_eq!((&got["unread"], &got["too_big"], &got["diff"]), (&json!(true), &json!(false), &json!("")));
+    assert!(!got["checks"].as_array().unwrap().is_empty());
+}
+
 #[test]
 fn preview_refuses_a_container_copy() {
     let World { _tmp, review, project, dev, team, .. } = world("prev-clone", false);

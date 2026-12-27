@@ -778,6 +778,8 @@ export type ReviewData = {
   files: { path: string; add: number; del: number; binary: boolean; missing: boolean }[];
   diff: string;
   too_big: boolean;
+  /** Git could not make the diff, so `diff` is empty and `files` may be: not a branch without changes. */
+  unread?: boolean;
   checks: ReviewCheck[];
   notes: ReviewNote[];
   agent: { live: boolean; working: boolean; address: string | null };

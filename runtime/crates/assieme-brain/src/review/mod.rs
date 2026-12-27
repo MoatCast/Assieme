@@ -532,7 +532,7 @@ impl Review {
         let from = own_from(&project, &base, &branch);
         let (tip, mut files) = (tip(&project, &branch), self.files(&project, &from, &branch));
         let diff = branch_diff(&project, &from, &branch);
-        let too_big = diff.len() > MAX_DIFF;
+        let too_big = diff.as_ref().is_some_and(|d| d.len() > MAX_DIFF);
         for f in &mut files {
             f["missing"] = json!(!Path::new(&path).join(f["path"].as_str().unwrap_or("")).is_file());
         }
@@ -609,8 +609,8 @@ impl Review {
         let agent = self.agent(team, role).ok();
         Ok(
             json!({"team": team, "role": role, "project": util::file_name(&project), "base": own, "branch": branch, "tip": tip,
-                  "ahead": ahead, "files": files, "diff": if too_big { "" } else { &diff },
-                  "too_big": too_big, "checks": checks, "conflicts": conflicting, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "ignored": plan.ignored, "saved": plan.saved,
+                  "ahead": ahead, "files": files, "diff": diff.as_deref().filter(|_| !too_big).unwrap_or(""),
+                  "too_big": too_big, "unread": diff.is_none(), "checks": checks, "conflicts": conflicting, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "ignored": plan.ignored, "saved": plan.saved,
                   "unsaved": Self::unsaved(&path, &branch, agent.as_ref()), "container": worktree::is_clone(&path), "copy_on": other,
                   "claim_check": self.claim_check(team, role), "reading": reading,
                   "agent": agent.unwrap_or_else(|| json!({"live": false, "working": false, "address": null}))}),

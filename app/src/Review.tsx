@@ -416,8 +416,9 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const counts = (f: { add: number; del: number }) => (
     <span className="count">{f.add > 0 && <i className="add">+{f.add}</i>} {f.del > 0 && <i className="del">−{f.del}</i>}</span>
   );
+  const size = plural(data.ahead, "change") + (data.unread && !data.files.length ? "" : ` · ${plural(data.files.length, "file")}`);
   const checkedLine = checkedAt && (
-    <div className="checked"><AssiemeBadge /><span>Checked by Assieme at {checkedAt}{narrow && <> · {plural(data.ahead, "change")} · {plural(data.files.length, "file")}</>}</span></div>
+    <div className="checked"><AssiemeBadge /><span>Checked by Assieme at {checkedAt}{narrow && <> · {size}</>}</span></div>
   );
 
   return (
@@ -453,7 +454,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           <aside className="review-side">
             <div className="side-group title">
               {title ? <h1 className="named">{title}</h1> : <h1>{role}</h1>}
-              <div className="by">By <code>{role}</code>, on its own copy<br />{plural(data.ahead, "change")} · {plural(data.files.length, "file")}</div>
+              <div className="by">By <code>{role}</code>, on its own copy<br />{size}</div>
             </div>
             <div className="side-group">
               {checkedLine}
@@ -471,7 +472,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                 </button>
               ))}
               {shown.length < data.files.length && <TextAction size="sm" className="all-files" onClick={() => setAll(true)}>Show all {data.files.length} files</TextAction>}
-              {data.files.length === 0 && <p className="nothing">No changes yet.</p>}
+              {data.files.length === 0 && !data.unread && <p className="nothing">No changes yet.</p>}
             </div>
             {evidence}
             <PreviewGroup team={team} role={role} pv={pv} />
@@ -481,6 +482,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           {view ? ("diff" in view ? <ViewPane view={view} onBack={back} /> : <StepPane step={view} end={wrongKey} onBack={back} />) : (
             <>
               {data.too_big && <p className="diff-message">This diff is too big to show here. Open it in your editor.</p>}
+              {data.unread && <p className="diff-message">Assieme couldn’t read the changes. Open Review again to try again.</p>}
               {file && (
                 <>
                   <div className="file-head">
@@ -493,7 +495,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                       return reviewEditor(team, role, file.path, parsed ? firstLine(parsed.hunks) : undefined);
                     })}>Open in editor</TextAction>
                   </div>
-                  {!data.too_big && <FileDiff data={data} path={file.path} line={cited?.file === file.path ? cited.line : undefined} busy={busy} onNote={note} />}
+                  {!data.too_big && !data.unread && <FileDiff data={data} path={file.path} line={cited?.file === file.path ? cited.line : undefined} busy={busy} onNote={note} />}
                 </>
               )}
             </>

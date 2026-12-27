@@ -982,6 +982,21 @@ test("a run that disagrees with Assieme's keeps its full words in a narrow revie
   expect(strip()[0]).toBe("Tests pass, 212 of 212Assieme’s run passed 212 of 212; builder-1’s last run failed");
 }));
 
+test("changes that could not be read are said so, never as no changes, and the checks and Discard stay", async () => {
+  const LINE = "Assieme couldn’t read the changes. Open Review again to try again.";
+  for (const files of [[], DATA.files]) {
+    b.reviewGet.mockResolvedValue(withChecks({ unread: true, diff: "", files, notes: [] }));
+    await open();
+    expect(document.querySelector(".review-main .diff-message")!.textContent).toBe(LINE);
+    expect(document.querySelectorAll(".review-main .diff-message, .review-main .nothing")).toHaveLength(1);
+    expect(screen.queryByText("No changes yet.")).toBeNull();
+    expect(document.querySelector(".by")!.textContent).toMatch(files.length ? /3 changes · 2 files$/ : /3 changes$/);
+    expect(screen.getByText("Tests pass, 212 of 212")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Discard builder-1’s work…" })).toBeEnabled();
+    cleanup();
+  }
+});
+
 test("a run without a test is not shown as passed, also in a narrow review, and its work can merge", async () => {
   const none = (id: string, text: string) => ({ id, state: "ok", text, detail: "", command: "cargo test", none_ran: true });
   b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [none("tests", "All 5 tests were skipped"), none("extra-tests", "cargo test: No test ran"), OK[1]] as ReviewData["checks"] }));

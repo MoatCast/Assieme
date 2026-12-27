@@ -94,11 +94,12 @@ pub(super) fn has_branch(project: &str, branch: &str) -> bool {
     git(project, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).ok()
 }
 
-/// The branch's diff from its base in git's plain format, whatever the person's own git settings say.
-pub(super) fn branch_diff(project: &str, base: &str, branch: &str) -> String {
+/// The branch's diff from its base in git's plain format, whatever the person's own git settings say. None when git
+/// could not make it, which is not a branch without changes.
+pub(super) fn branch_diff(project: &str, base: &str, branch: &str) -> Option<String> {
     let plain =
         ["-c", "core.quotepath=off", "diff", "-M", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/"];
-    git(project, &[&plain[..], &[&format!("{base}...{branch}")]].concat()).out
+    Some(git(project, &[&plain[..], &[&format!("{base}...{branch}")]].concat())).filter(GitResult::ok).map(|r| r.out)
 }
 
 pub(crate) fn tip(project: &str, branch: &str) -> String {
