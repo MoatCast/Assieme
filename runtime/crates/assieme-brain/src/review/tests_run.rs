@@ -419,7 +419,7 @@ pub(super) fn run_in_checkout(
             .envs(run_limits(&at))
             .env("CI", "1")
             .env("NO_COLOR", "1");
-        let ran = match setup::run(run, None, TESTS_TIMEOUT) {
+        let ran = match setup::run(run, None, git_limit(TESTS_TIMEOUT)) {
             Ok(Some(o)) => Ok(Some((
                 o.status.code().unwrap_or(-1),
                 format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),

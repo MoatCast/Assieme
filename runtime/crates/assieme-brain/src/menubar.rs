@@ -891,6 +891,9 @@ fn tests_said(tests: &Value) -> &'static str {
     match tests["state"].as_str() {
         Some("ok") if tests["none_ran"] == true => " No test ran.",
         Some("ok") => " Tests pass.",
+        Some("bad") if tests["unfinished"] == true && tests["failed"].as_i64().unwrap_or(0) == 0 => {
+            " Some tests did not finish."
+        }
         Some("bad") => " Tests fail.",
         _ => "",
     }
@@ -906,6 +909,8 @@ mod tests {
             (json!({"state": "ok"}), " Tests pass."),
             (json!({"state": "ok", "none_ran": true}), " No test ran."),
             (json!({"state": "bad", "failed": 1}), " Tests fail."),
+            (json!({"state": "bad", "unfinished": true, "failed": 1}), " Tests fail."),
+            (json!({"state": "bad", "unfinished": true}), " Some tests did not finish."),
             (json!({"state": "none"}), ""),
         ] {
             assert_eq!(tests_said(&tests), said, "{tests}");

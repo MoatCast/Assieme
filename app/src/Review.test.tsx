@@ -1003,6 +1003,22 @@ test("a run without a test is not shown as passed, also in a narrow review, and 
   await narrowly(async () => { await open(); shown(); });
 });
 
+test("a stopped run is not said to have failed tests; a failure beside it is", async () => {
+  const STOPPED = bad("tests", "Tests took over 15 minutes, so they were stopped", { command: "just check", unfinished: true });
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [STOPPED, OK[1]] as ReviewData["checks"] }));
+  b.reviewerNote.mockResolvedValue(testsNote("passed"));
+  await open();
+  expect(document.querySelector(".review-foot")!.textContent).toContain("Some tests did not finish. You can still merge, after a confirmation.");
+  expect(document.querySelector(".check-sub")!.textContent).toBe("Assieme ran just check · builder-1’s last run passed, step 38");
+  await click("Merge into main");
+  expect(screen.getByRole("dialog", { name: "Some tests did not finish" })).toBeInTheDocument();
+  cleanup();
+  b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [{ ...STOPPED, passed: 9, failed: 1 }, OK[1]] as ReviewData["checks"] }));
+  await open();
+  expect(document.querySelector(".review-foot")!.textContent).toContain("1 of 10 tests fail. ");
+  expect(document.querySelector(".check-sub")!.textContent).toMatch(/^Assieme’s run failed 1 of 10/);
+});
+
 test("the narrow review folds the evidence and the preview", () => narrowly(async () => {
   b.reviewerNote.mockResolvedValue(evidenceNote());
   await open();

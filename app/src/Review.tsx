@@ -13,7 +13,7 @@ import { PreviewGroup, usePreviews } from "./Preview";
 import { ranTogether, TestQuestion, testsSub } from "./ReviewTests";
 import { AssiemeBadge, Breadcrumb, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, StatusMark, TextAction, TextField, type Mark } from "./ui";
 import "./Review.css";
-import { andList, clock, errorText, NOT_YET, plural } from "./format";
+import { andList, clock, errorText, NOT_YET, plural, stopped } from "./format";
 import { fileList, MergeFailed, Refusal, undoUntil, undoWhen, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
 
@@ -117,7 +117,7 @@ export function footer(d: ReviewData, s: { comments: number; edits: string[]; un
   const merging = <>Merging adds {me}’s {d.files.length ? plural(d.files.length, "file") : plural(d.ahead, "change")} to {base}{d.agent.live && <> and stops {me}</>}. You can undo it until {s.until}.</>;
   if (s.comments) return first("comments", merging, false);
   const tests = bad("tests");
-  if (tests) return first("tests", <>{tests.failed ? `${tests.failed} of ${tests.failed + (tests.passed ?? 0)} tests fail` : "The tests fail"}. You can still merge, after a confirmation.</>, false);
+  if (tests) return first("tests", <>{tests.failed ? `${tests.failed} of ${tests.failed + (tests.passed ?? 0)} tests fail` : stopped(tests) ? "Some tests did not finish" : "The tests fail"}. You can still merge, after a confirmation.</>, false);
   const on = { next: null, mergeKind: "primary" as const, mergeOff: false };
   const ignored = d.ignored ?? [];
   if (ignored.length) return { ...on, line: <>This merge changes {fileList(ignored)} in your project folder, which git ignores. Move {ignored.length > 1 ? "them" : "it"} first: Merge can’t take {ignored.length > 1 ? "them" : "it"}.</> };
@@ -340,7 +340,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const until = undoUntil();
   const failing = testCheck?.failed ?? 0;
   const where = testCheck?.with ? `together with ${testCheck.with}` : "in this copy";
-  const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} ${where}` : `The tests fail ${where}`;
+  const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} ${where}` : stopped(testCheck) ? "Some tests did not finish" : `The tests fail ${where}`;
   const foot = footer(data, { comments: open, edits: data.uncommitted ?? [], until, asked: !!handed });
   const resolve = () => void hand(() => reviewResolve(team, role), true);
   const commit = () => void (data.unsaved === "commit" ? act(async () => { await reviewCommitUnsaved(team, role, data.tip); refresh(); })

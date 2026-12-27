@@ -2257,6 +2257,24 @@ fn a_test_run_that_panics_ends_as_bad() {
     assert_eq!(got["extra"]["text"], "Couldn't finish the tests");
 }
 
+/// A run stopped at the time limit says that the tests did not finish, with no count of failed tests to show.
+#[test]
+fn a_stopped_run_reaches_the_card_as_unfinished() {
+    let w = world("stopped", false);
+    commit(&w.dev, "a.txt", "a\n");
+    let (project, tip) = (w.project.display().to_string(), w.tip());
+    let runs = [(PathBuf::new(), vec!["sleep".to_string(), "20".into()])];
+    GIT_LIMIT.with(|l| l.set(Some(Duration::from_secs(4))));
+    tests_run::run_tests(&w.review.state, &project, w.dev.to_str().unwrap(), [&tip, &tip], &runs, &[], None);
+    GIT_LIMIT.with(|l| l.set(None));
+    let stored = w.review.stored_tests(&project, &tip).unwrap();
+    assert_eq!(stored["text"], "Tests took over 15 minutes, so they were stopped", "{stored}");
+    let branch = w.review.note_branch(&w.team, "dev").unwrap();
+    let h = crate::reviewer::note::headline(&w.team, "dev", branch, Some(stored), &[], Timestamp::now());
+    assert_eq!(h["unchecked"], json!(["tests"]));
+    assert_eq!(h["tests"], json!({"by": "assieme", "state": "failed", "passed": null, "total": null}));
+}
+
 #[test]
 fn preview_refuses_a_container_copy() {
     let World { _tmp, review, project, dev, team, .. } = world("prev-clone", false);

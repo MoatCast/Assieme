@@ -760,6 +760,8 @@ export type ReviewCheck = { id: string; state: "ok" | "bad" | "warn" | "running"
   command?: string; passed?: number; failed?: number; ask?: boolean;
   /** The run ended well, but no test passed or failed in it: its state stays "ok", so it can merge, and it is no pass. */
   none_ran?: boolean;
+  /** A run was stopped, or one failed and others did not run: "bad", also with no test known to fail (format.ts `stopped`). */
+  unfinished?: boolean;
   /** The first failing test. */
   named?: string;
   /** The branch it merges into, when that has commits the agent's copy lacks: the tests ran on the two together. */

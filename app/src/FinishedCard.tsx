@@ -33,6 +33,7 @@ export function proof(h: Headline, role: string): Proof | null {
   const name = h.base && !/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(h.base) ? <code>{h.base}</code> : null;
   const main = name ?? "the starting branch";
   const failed = t?.total ? t.total - (t.passed ?? 0) : 0;
+  if (t?.by === "assieme" && h.unchecked?.includes("tests") && failed <= 0) return { state: "pending", text: "Some tests did not finish" };
   // a claim is the agent's words alone: without a failed run no test is known to have failed
   if (t && (t.state === "failed" || (t.state === "passed" && failed > 0))) {
     const fail = failed > 0 ? `${failed} of ${t.total} tests failed` : "Tests fail";
@@ -48,7 +49,6 @@ export function proof(h: Headline, role: string): Proof | null {
   if (t?.none_ran) return { state: "pending", text: !t.skipped ? "No test ran" : t.skipped === 1 ? "The only test was skipped" : `All ${t.skipped} tests were skipped` };
   if (t?.state !== "passed") return { state: "pending", text: "No test result yet" };
   if (t.by === "agent") return { state: "pending", text: <>Tested by <code>{role}</code>, not yet by Assieme</> };
-  if (not.includes("tests")) return { state: "pending", text: "Some tests did not finish" };
   if (t.tested === "conflict") return { state: "note", warn: true, text: <>Conflicts with {main}, so tested without it</> };
   if (t.tested === "earlier") return { state: "note", warn: true, text: <>{name ?? "The starting branch"} changed after the tests ran</> };
   if (not.includes("changes")) return { state: "pending", text: "The changes are too large for Assieme to read" };
