@@ -73,6 +73,8 @@ pub struct Agent {
     pub started_in: Option<String>,
     /// The question its last reply ends with. In memory only: the person's card shows it.
     pub asked: Option<String>,
+    /// The paragraph `asked` is in, with the choices it may name. In memory only, as `asked`.
+    pub asked_around: String,
     /// Its last reply starts with "Stopped:": it could not go on. In memory only, as `asked`.
     pub said_stop: bool,
     /// The choices of each question in its last call of Claude Code's question tool. In memory only, as `asked`.

@@ -741,10 +741,11 @@ pub fn view(
                 // the log has all of it; the screen may not: the card with the question makes the terminal shorter
                 let logged = a.filter(|a| a.ask_kind == status::IN_REPLY).and_then(|a| a.asked.as_deref());
                 let logged = logged.map(prompts::short);
+                let around = a.filter(|_| q.is_none() && logged.is_some()).map_or("", |a| &a.asked_around);
                 q = q.or(logged).or_else(|| prompts::question(&screen));
                 // a suggested answer is typed, and a terminal with a menu up takes no text: its own choices only
                 let typed = q.as_deref().filter(|_| r["status"]["state"] != "blocked");
-                let got = typed.and_then(|q| answers.get(&format!("{team_name}/{role}/{}", id(&[q])), q));
+                let got = typed.and_then(|q| answers.get(&format!("{team_name}/{role}/{}", id(&[q])), q, around));
                 buttons = got
                     .iter()
                     .flat_map(|g| g.as_array().into_iter().flatten().filter_map(Value::as_str))
