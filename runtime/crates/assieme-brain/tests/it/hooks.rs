@@ -81,7 +81,8 @@ fn the_status_line_prints_what_the_persons_own_prints() {
     use std::io::BufRead;
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("brain.sock");
-    let input = json!({"model": {"display_name": "Opus"}, "cwd": "/private/work", "rate_limits": {
+    let input = json!({"model": {"display_name": "Opus"}, "cwd": "/private/work", "session_id": "s1",
+        "context_window": {"context_window_size": 1_000_000, "total_input_tokens": 169_000, "used_percentage": 42.25}, "rate_limits": {
         "five_hour": {"used_percentage": 76, "resets_at": 1_798_126_800}, "seven_day": {"used_percentage": 24, "resets_at": 1_798_500_000}}})
     .to_string();
     let run = |then: Option<&str>| String::from_utf8(hook::usage(input.as_bytes(), then, &socket)).unwrap();
@@ -98,9 +99,16 @@ fn the_status_line_prints_what_the_persons_own_prints() {
         (
             &json!("signals.add"),
             &json!({"usage": {"five_hour": {"used_percentage": 76, "resets_at": 1_798_126_800},
-                              "seven_day": {"used_percentage": 24, "resets_at": 1_798_500_000}}})
+                              "seven_day": {"used_percentage": 24, "resets_at": 1_798_500_000}},
+                    "memory": {"session": "s1", "size": 400_000}})
         ),
         "the numbers alone"
     );
     assert_eq!(run(None), "", "no line of their own: no text");
+    let size = |window: serde_json::Value| hook::memory_size(&json!({ "context_window": window }));
+    let new = json!({"context_window_size": 1_000_000, "total_input_tokens": 0, "used_percentage": null});
+    assert_eq!(size(new), Some(1_000_000), "no answer yet: the whole window");
+    let rounded = json!({"context_window_size": 200_000, "total_input_tokens": 1_600, "used_percentage": 0.5});
+    assert_eq!(size(rounded), Some(200_000), "never more than the window");
+    assert_eq!(size(json!({})), None);
 }

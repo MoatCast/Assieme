@@ -1319,6 +1319,8 @@ pub(crate) mod tests {
             let (tools, _core, _tmp) = crew(row("idle"), &box_below(), &log(tokens));
             tools.fix("crew", "b", "compact", "assistant").unwrap()
         };
+        assert_eq!(ask(190_000)["detail"], "b doesn't need this right now.", "its memory size isn't known");
+        crate::status::note_memory(&json!({"session": "log", "size": 200_000}));
         let full = ask(190_000);
         assert_eq!(full["ok"], false);
         assert!(full["detail"].as_str().unwrap().contains("Memory full is off in Settings"), "{full}");

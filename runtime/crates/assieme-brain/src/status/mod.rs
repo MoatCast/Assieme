@@ -336,13 +336,24 @@ pub fn no_progress(a: &mut Agent, start: Timestamp, quiet: f64, now: Timestamp) 
     (a.state, a.stalled) = (STUCK.into(), Some(since));
 }
 
-/// How much context this agent can hold, or None if its log doesn't say. Claude Code's is 200K, or 1M once a session
-/// has gone past that.
+/// The memory size Claude Code gave each session's status line: `asm hook usage`.
+// shortcut: lost when the brain restarts, until the agent's next answer; keep it in a file if that proves too long
+static MEMORY: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
+
+pub fn note_memory(said: &Value) {
+    if let (Some(session), Some(size)) = (said["session"].as_str(), said["size"].as_i64().filter(|s| *s > 0)) {
+        util::lock(&MEMORY).insert(session.into(), size);
+    }
+}
+
+/// How much context this agent can hold, or None when it isn't known. Claude Code's log doesn't say: its status line
+/// does ([`note_memory`]), and a session past 200K has 1M.
 pub fn memory_limit(agent: &Agent) -> Option<i64> {
     if agent.source == "codex" {
         return agent.context_limit;
     }
-    Some(if agent.context <= 200_000 { 200_000 } else { 1_000_000 })
+    let said = util::lock(&MEMORY).get(&session_id(agent)).copied();
+    said.or((agent.context > 200_000).then_some(1_000_000))
 }
 
 /// Read recent logs -> agents with health states. `rules_for`: the deny rules for a folder; None reads each folder's and the person's.
@@ -1674,6 +1685,21 @@ mod reader_tests {
         crate::queue::start_now("");
         assert!(ask("second", 900_002));
         assert_eq!(overlaps(now), 0);
+    }
+
+    /// Claude Code's memory size is what its status line said, or 1M once the session is past 200K; never a guess.
+    #[test]
+    fn a_claude_memory_size_is_known_or_left_open() {
+        let limit = |id: &str, context| {
+            let path = format!("/logs/{id}.jsonl").into();
+            memory_limit(&Agent { source: "claude-code".into(), path, context, ..Default::default() })
+        };
+        assert_eq!((limit("size-none", 169_000), limit("size-none", 201_000)), (None, Some(1_000_000)));
+        note_memory(&json!({"session": "size-big", "size": 400_000}));
+        assert_eq!((limit("size-big", 169_000), limit("size-big", 401_000)), (Some(400_000), Some(400_000)));
+        note_memory(&json!({"session": "size-small", "size": 200_000}));
+        note_memory(&json!({"session": "size-small"}));
+        assert_eq!(limit("size-small", 169_000), Some(200_000), "a line without a size changes nothing");
     }
 
     /// A command that waits for the person's permission has not run, so the history leaves it out.
