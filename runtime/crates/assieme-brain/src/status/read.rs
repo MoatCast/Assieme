@@ -492,6 +492,7 @@ pub(super) fn read_claude(
             if let Some(last) = texts.last() {
                 // only the question it ends with is kept, never the rest of the text
                 agent.asked = crate::prompts::asked_in(last);
+                agent.asked_around = agent.asked.as_deref().map_or(String::new(), |q| crate::prompts::around(last, q));
                 agent.said_stop = STOPPED.is_match(last);
                 agent.ask_since = Some(ts);
             }
@@ -648,6 +649,8 @@ pub(super) fn read_codex(
                 let text = text.trim_end_matches(char::is_whitespace);
                 if !text.is_empty() {
                     agent.asked = crate::prompts::asked_in(text);
+                    agent.asked_around =
+                        agent.asked.as_deref().map_or(String::new(), |q| crate::prompts::around(text, q));
                     agent.said_stop = STOPPED.is_match(text);
                     agent.ask_since = Some(ts);
                 }

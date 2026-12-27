@@ -162,13 +162,13 @@ export function Privacy({ values, set }: { values: Values; set: (k: string, v: u
     ["Agent logs", "What Claude Code and Codex agents report as they work: commands, errors and closing messages, used to spot a stuck agent. They stay on this Mac, in ~/.local/state/assieme. Up to 100 MB; the oldest are removed first.",
       <Key key="logs" size="sm" onClick={() => setDeleting(true)}>Delete logs…</Key>],
     ["Messages with no new work", "Held as written until delivered, then removed."],
-    ["Suggested answers", "Assieme keeps them in memory for 1 day. Claude Code or Codex logs the question as it logs any session."],
+    ["Suggested answers", "Assieme keeps them in memory for 1 day. Claude Code or Codex logs the question and its paragraph as it logs any session."],
     ["Agent reports and drafts", "What an agent reported when it was blocked, until it continues. A team drafted in another app (Claude, ChatGPT or a Claude Code session), until it opens in New team."],
     ["Use Assieme from other apps", "Once connected, those apps can read your agents’ terminals when asked. What they read goes wherever they normally send your work."],
   ];
   return (
     <>
-      <Head title="Privacy">Assieme runs on this Mac and has no server of its own. It reads the logs Claude Code and Codex already save. Suggested answers go through your own Claude Code or Codex, so your agent’s question goes wherever those normally send your work.</Head>
+      <Head title="Privacy">Assieme runs on this Mac and has no server of its own. It reads the logs Claude Code and Codex already save. Suggested answers go through your own Claude Code or Codex, so your agent’s question and the paragraph around it go wherever those normally send your work.</Head>
       <div className="set-list">
         <Row title="Show commands in full" sub="When off, you see only program and file names. Commands can hold secrets.">
           <Toggle label="Show commands in full" checked={values.show_commands} onChange={(on) => set("show_commands", on)} />

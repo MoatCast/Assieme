@@ -41,6 +41,11 @@ static BOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\*\*(\S(?:.*?\S)?)\
 static OPENS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([-*•]|#+)\s+").unwrap());
 static BOX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([❯›]|─{3,})").unwrap());
 
+/// A paragraph as one line, without markdown's bold: trimming marks from its ends would leave half of "**Label:** …".
+fn flat(p: &str) -> String {
+    BOLD.replace_all(&p.split_whitespace().collect::<Vec<_>>().join(" "), "$1").into_owned()
+}
+
 fn strip(s: &str) -> &str {
     s.trim_matches(char::is_whitespace)
 }
@@ -403,7 +408,6 @@ pub fn short(q: &str) -> String {
 /// the last paragraph that leaves a decision to the person counts.
 pub fn asked_in(text: &str) -> Option<String> {
     let paragraphs: Vec<&str> = text.split("\n\n").filter(|p| !strip(p).is_empty()).collect();
-    let flat = |p: &str| p.split_whitespace().collect::<Vec<_>>().join(" ");
     let said = |p: &str| REPORT_LABEL.replace(&flat(p), "").into_owned();
     let bare = |s: &str| s.trim_matches(|c: char| c.is_whitespace() || matches!(c, '*' | '_')).to_string();
     let last = bare(&flat(paragraphs.last()?));
@@ -429,6 +433,11 @@ pub fn asked_in(text: &str) -> Option<String> {
         })
 }
 
+/// The paragraph of a reply that holds `question` ([`asked_in`]'s), as one line; the question alone when none does.
+pub fn around(text: &str, question: &str) -> String {
+    text.rsplit("\n\n").map(flat).find(|p| p.contains(question)).unwrap_or_else(|| question.into())
+}
+
 /// The last question of a paragraph, with the questions asked just before it, even with more text after it; none in
 /// code. A `?` must end a sentence (not `parse(s)?;`, a link's `?q=` or a shell's `$?`), and a sentence starts only at a capital,
 /// never after an abbreviation ("e.g. Redis", "Redis vs. Postgres" go on).
@@ -437,7 +446,7 @@ fn question_in(p: &str) -> Option<String> {
     if p.contains("```") || p.lines().all(|l| l.starts_with("    ") || l.starts_with('\t')) {
         return None;
     }
-    let p = p.split_whitespace().collect::<Vec<_>>().join(" ");
+    let p = flat(p);
     let ends = |c: Option<char>| c.is_none_or(|c| c.is_whitespace() || matches!(c, '*' | '_' | ')' | '"'));
     let marks = p.match_indices('?').map(|(at, _)| at).filter(|&at| !p[..at].ends_with('$'));
     let end = marks.rev().find(|&at| ends(p[at + 1..].chars().next()))?;
@@ -713,6 +722,19 @@ mod tests {
         ] {
             assert_eq!(asked_in(&format!("{above}\n\n{decide}")).as_deref(), Some(decide), "{above}");
         }
+    }
+
+    /// The paragraph goes along when Assieme asks for suggested answers: the choices are often beside the question.
+    #[test]
+    fn a_question_after_a_bold_label_loses_both_marks_and_keeps_its_paragraph() {
+        let q = "Your decision: where should the cat sleep with eight agents?";
+        let more = "I suggest keeping the bed for small teams, or the windowsill for eight.";
+        let reply = format!("Two frames differ.\n\n**Your decision:** {} {more}", &q["Your decision: ".len()..]);
+        assert_eq!(asked_in(&reply).as_deref(), Some(q));
+        assert_eq!(around(&reply, q), format!("{q} {more}"));
+        let alone = reply.replace(&format!(" {more}"), "");
+        assert_eq!((asked_in(&alone).as_deref(), around(&alone, q).as_str()), (Some(q), q));
+        assert_eq!(around("Done.", q), q, "not in this text: the question alone");
     }
 
     #[test]
