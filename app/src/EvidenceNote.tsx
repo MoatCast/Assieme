@@ -112,8 +112,8 @@ export function evidenceRows(note: ReviewerNote, role: string): Evidence[] {
     key: f.kind + (f.with ?? ""), line: f.kind, mark: f.mark, row: f.cites[0]?.row ?? null, text: factText(f, role), wrong: !!f.wrong,
     open: factOpen(f),
   }));
-  // tests in the same step as the last edit: "no step shows it" would say the same, and wrongly
-  const sameStep = note.facts.some((f) => f.kind === "tests" && f.state === "same_step");
+  // the tests line already says why it can't tell; a project's own command may not have been a test run at all
+  const unread = note.facts.some((f) => f.kind === "tests" && f.mark === "cannot_tell" && f.state !== "project_command");
   const claims = (note.claims ?? []).map((c, i): Evidence => {
     const step = c.mark === "mismatch" && c.row !== null ? c.step : undefined;
     return {
@@ -121,7 +121,7 @@ export function evidenceRows(note: ReviewerNote, role: string): Evidence[] {
       text: <>Said “{c.sentence_text}”, but {step ? `step ${step} shows otherwise` : c.mark === "mismatch" ? "the changes show otherwise" : "no step shows it"}</>,
       open: step ? { step, at: c.at } : note.message ? { message: note.message.row, at: note.message.at } : undefined,
     };
-  }).filter((c) => c.mark !== "matches" && !(sameStep && c.line === "tests_pass" && c.mark === "cannot_tell"));
+  }).filter((c) => c.mark !== "matches" && !(unread && c.line === "tests_pass" && c.mark === "cannot_tell"));
   const order = (e: Evidence) => (e.wrong ? 3 : warns(e) ? 0 : e.mark === "cannot_tell" ? 1 : 2);
   return [...facts, ...claims].sort((a, b) => order(a) - order(b));
 }
