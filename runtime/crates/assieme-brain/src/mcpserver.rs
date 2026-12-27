@@ -965,7 +965,7 @@ impl Server {
         self.steer(&p.team, &p.agent, "mcp.fix", params)
     }
 
-    /// Free up an agent's memory, when team_status offers this fix. It is off in Settings › Fixes unless the person turned it on, because an agent loses details. Runs without asking the person.
+    /// Free up an agent's memory, when team_status offers this fix. It may be off in Settings › Fixes, because an agent can lose details. Runs without asking the person.
     #[tool(annotations(read_only_hint = false, destructive_hint = false, open_world_hint = false))]
     fn compact(&self, Parameters(p): Parameters<TeamAgent>) -> CallToolResult {
         let params = json!({"team": p.team, "role": p.agent, "action": "compact", "by": "assistant"});
