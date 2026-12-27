@@ -383,8 +383,50 @@ fn a_failure_beside_tests_that_did_not_run_is_unfinished() {
         assert_eq!((&got["text"], &got["unfinished"]), (&json!("api: Tests fail"), &json!(true)), "{got}");
         assert_eq!(got["none_failed"], Value::Null, "{got}");
     }
-    for got in [combine(vec![web(stopped.clone())], &["api".into()]), combine(vec![web(stopped)], &[])] {
+    for got in [combine(vec![web(stopped.clone())], &["api".into()]), combine(vec![web(stopped.clone())], &[])] {
         assert_eq!((&got["unfinished"], &got["none_failed"]), (&json!(true), &json!(true)), "{got}");
+    }
+
+    // `| tee log` ends with 0 also after a failure: that pass is never said in place of a worse result
+    let piped = || (PathBuf::from("api"), test_result(&cmd, 0, "1 failed, 9 passed in 0.1s\n"));
+    for (v, state, text) in [
+        (broken(), "bad", "web: Tests fail"),
+        (stopped, "bad", "web: Tests took over 15 minutes, so they were stopped"),
+        (check("none", "Couldn't run the tests", ""), "none", "web: Couldn't run the tests"),
+    ] {
+        for got in [combine(vec![piped(), web(v.clone())], &[]), combine(vec![web(v.clone()), piped()], &[])] {
+            assert_eq!((&got["state"], &got["text"]), (&json!(state), &json!(text)), "{got}");
+        }
+    }
+    assert_eq!(combine(vec![piped()], &["web".into()])["state"], "none");
+}
+
+/// Of two folders' results and a folder that could not run, the worst decides the state, in either order.
+#[test]
+fn a_combined_result_is_as_bad_as_its_worst() {
+    let run = |rc, out: &str| test_result(&["pytest".to_string()], rc, out);
+    let mut stopped = check("bad", "Tests took over 15 minutes, so they were stopped", "");
+    stopped["unfinished"] = json!(true);
+    stopped["none_failed"] = json!(true);
+    let results = [
+        ("passed", 0, run(0, "3 passed in 0.1s\n")),
+        ("passed with a failed count", 0, run(0, "1 failed, 9 passed in 0.1s\n")),
+        ("no test ran", 0, run(0, "2 skipped in 0.1s\n")),
+        ("could not start", 1, run(127, "pytest: command not found\n")),
+        ("failed", 2, run(1, "1 failed, 9 passed in 0.1s\n")),
+        ("failed without a count", 2, run(1, "SyntaxError: invalid syntax\n")),
+        ("stopped", 2, stopped),
+    ];
+    let states = ["ok", "none", "bad"];
+    for (a, a_rank, api) in &results {
+        assert_eq!(api["state"], states[*a_rank], "{a}");
+        for (b, b_rank, web) in &results {
+            for blocked in [vec![], vec![PathBuf::from("lib")]] {
+                let worst = *a_rank.max(b_rank).max(&blocked.len());
+                let got = combine(vec![("api".into(), api.clone()), ("web".into(), web.clone())], &blocked);
+                assert_eq!(got["state"], states[worst], "{a}, {b}, blocked {blocked:?}: {got}");
+            }
+        }
     }
 }
 

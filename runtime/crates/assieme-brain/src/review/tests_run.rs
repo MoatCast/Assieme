@@ -136,7 +136,7 @@ pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Va
         v
     };
     let first = |is: fn(&Value) -> bool| results.iter().find(|(_, v)| is(v));
-    let worst = first(|v| v["failed"].as_i64() > Some(0))
+    let worst = first(|v| v["state"] == "bad" && v["failed"].as_i64() > Some(0))
         .or(first(|v| v["state"] == "bad" && v["none_failed"] != true))
         .or(first(|v| v["state"] == "bad"))
         .or(first(|v| v["state"] != "ok"));
