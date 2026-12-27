@@ -31,6 +31,7 @@
   font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-soft); }
 /* Paper: answers and "Write a reply" share one row and wrap only when they do not fit; a long answer wraps inside its key. */
 .terminals .foot .ui-key-answer { max-width: 100%; height: auto; white-space: normal; padding: var(--spacing-1_5) var(--spacing-3) var(--spacing-1); border-radius: var(--radius-sm); text-align: left; }
+.terminals .foot .ui-icon-button.lg { width: 30px; height: 30px; } /* as high as these keys */
 .terminals .foot-text { flex: 1; min-width: 0; }
 .terminals .foot-text.bad { color: var(--color-needs-you-text); }
 .terminals .assieme-foot { color: var(--color-assieme); gap: var(--spacing-1_5); }

@@ -69,7 +69,7 @@ export function assiemeTeams(teams: TeamListing[]) {
   return { here: ours.filter((t) => !t.host), away: ours.filter((t) => t.host) };
 }
 
-/** Stop all teams asks first (Paper "Menu bar: stop all teams"), from the menu bar and the File menu. A team that doesn't
+/** Stop all teams asks first (Paper "Menu bar: stop all teams, and quit"), from the menu bar and the File menu. A team that doesn't
  *  exit within 10 seconds, or can't be stopped, doesn't hold up the others: the sheet stays open as "One team didn't stop",
  *  with the teams that stopped, the ones still running and why, and Force stop for those. */
 export function StopAllSheet({ teams, onClose }: { teams: TeamListing[]; onClose: () => void }) {

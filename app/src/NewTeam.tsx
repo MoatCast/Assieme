@@ -36,7 +36,7 @@ import { PLAIN_TEXT, Dropdown, InlineNote, Key, Segmented, Sheet, TextAction, Te
 import Details, { splitDetail } from "./Details";
 import { useSetupStatus } from "./useSetupStatus";
 import "./NewTeam.css";
-import { agentsCount, andList, errorText, lowerFirst, tokens } from "./format";
+import { agentsCount, andList, errorText, lowerFirst, taskTitle, tokens } from "./format";
 
 const NAME = /^[a-z0-9-]+$/;
 const BAD_NAME = "Names use lower-case letters, digits and dashes, and must differ.";
@@ -577,9 +577,16 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     const where = machine ?? "This Mac";
     const tool = imported?.tool ?? "herdr";
     const taskLine = (
-      <p className="team-task">{task.trim().replace(/\.$/, "") || "No task"}, in <code>{name}</code> on {where}.{"  "}
-        <TextAction onClick={() => setPage("task")}>Edit task</TextAction>
-        {!imported && <>{"     "}<TextAction onClick={() => setPage("task")}>Change project</TextAction></>}</p>
+      <div className="team-about">
+        <div className="team-block">
+          <div><span className="label">Task</span><TextAction size="sm" align="end" aria-label="Edit task" onClick={() => setPage("task")}>Edit</TextAction></div>
+          <p className="team-task" title={task.trim() || undefined}>{taskTitle(task) || "No task"}</p>
+        </div>
+        <div className="team-block project">
+          <div><span className="label">Project</span>{!imported && <TextAction size="sm" align="end" aria-label="Change project" onClick={() => setPage("task")}>Change</TextAction>}</div>
+          <p><code>{name}</code> on {where}</p>
+        </div>
+      </div>
     );
     const keepName = () => { if (renaming === null) return; setTeamName(renaming.trim()); setRenaming(null); setRenameError(""); touched(); };
     const title = (

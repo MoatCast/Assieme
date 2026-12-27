@@ -406,7 +406,7 @@ test("an imported team still running in herdr can't start until Check again find
     from: "herdr", running: "shop-api", label: "shop-api", tool: "herdr", notes: [] } });
   expect(screen.getByRole("alert").textContent).toBe("shop-api is still running in herdr. Stop it there; Start stays off until it has stopped.Check again");
   screen.getByText("Once the team stops in herdr, you can start its 2 agents here.");
-  expect(screen.getByText(/^Add a cart, in/).textContent).toMatch(/^Add a cart, in shop on This Mac\.\s+Edit task$/); // no Change project
+  expect(document.querySelector(".team-about")!.textContent).toBe("TaskEditAdd a cartProjectshop on This Mac"); // no Change
   expect(button("Start 2 agents")).toBeDisabled();
   fireEvent.click(button(/^Role of builder-1/)); // the list can be changed meanwhile
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Tester/ }));
@@ -959,7 +959,7 @@ test("an improved brief doesn't replace the brief the person wrote in the meanti
   await toTeam();
   fireEvent.click(button("More for reviewer"));
   fireEvent.click(button("Improve with Claude Code"));
-  fireEvent.click(button("Edit"));
+  fireEvent.click(button("Edit the instructions"));
   fireEvent.click(button("You are reviewer."));
   fireEvent.change(screen.getByLabelText("Its part of the task"), { target: { value: "Mine." } });
   fireEvent.click(within(screen.getByRole("dialog", { name: "Instructions for reviewer" })).getByRole("button", { name: "Done" }));

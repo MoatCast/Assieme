@@ -1,6 +1,6 @@
 // The window's keyboard: the shortcuts, the arrows and Return in the list, and where the focus goes after each.
 import { useEffect, useRef, useState } from "react";
-import { VIEWS, type Selection, type View } from "./AgentList";
+import { VIEWS, viewSelection, type Selection, type View } from "./AgentList";
 import type { ListModel } from "./listModel";
 import { useShortcuts, type Shortcuts } from "./useShortcuts";
 import { rows } from "./useWindowSelection";
@@ -8,14 +8,14 @@ import { rows } from "./useWindowSelection";
 function entrySelection(el: Element | null): Selection | null {
   const v = el?.getAttribute("data-entry") ?? "";
   if (v.startsWith("agent:")) return { kind: "agent", role: v.slice(6) };
-  if (v.startsWith("view:")) return { kind: "view", view: v.slice(5) as View };
+  if (v.startsWith("view:")) return viewSelection(v.slice(5) as View);
   return null;
 }
 
 /** `enabled`: false while the palette is open, which has its own keys. */
-export function useWindowKeys({ team, model, sel, select, leaveFull, enabled, ...handlers }: {
-  team: string | null; model: ListModel | null; sel: Selection | null; select: (s: Selection) => void; leaveFull: () => void; enabled: boolean;
-} & Pick<Shortcuts, "palette" | "newTeam" | "settings" | "review" | "sendHeld" | "mark">) {
+export function useWindowKeys({ team, model, sel, select, showList, enabled, ...handlers }: {
+  team: string | null; model: ListModel | null; sel: Selection | null; select: (s: Selection) => void; showList: () => void; enabled: boolean;
+} & Pick<Shortcuts, "palette" | "newTeam" | "settings" | "review" | "sendHeld" | "mark" | "toggleList">) {
   const list = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [intoPanel, setIntoPanel] = useState(0);
@@ -40,14 +40,14 @@ export function useWindowKeys({ team, model, sel, select, leaveFull, enabled, ..
     const next = [...listed.slice(at + 1), ...listed.slice(0, at + 1)].find((r) => marks.includes(r.role));
     if (next) goAgent(next.role);
   };
-  const goView = (view: View) => { select({ kind: "view", view }); setToList((n) => n + 1); };
+  const goView = (view: View) => { select(viewSelection(view)); setToList((n) => n + 1); };
 
-  // ⌘1–⌘9 in list order, ⌘J the next agent that needs you (wrapping), ⌘⌥1–4 the views, ⌘⌥R review, ⌘⇧M send held
+  // ⌘1–⌘9 in list order, ⌘J the next agent that needs you (wrapping), ⌘⌥1–5 the views, ⌘⌥R review, ⌘⇧M send held
   // messages, ⌘⇧L the follow-up mark, ⌘N, ⌘, ⌘L back to the list and ⌘K for the palette.
   const covered = () => !!list.current?.closest("[inert]"); // Settings or a panel is open over the window: a choice would not show
   useShortcuts({
     ...handlers,
-    list: () => { leaveFull(); setToList((n) => n + 1); },
+    list: () => { showList(); setToList((n) => n + 1); },
     agent: (i) => { if (listed[i] && !covered()) goAgent(listed[i].role); },
     needsYou: () => { if (!covered()) nextNeeds(); },
     view: team ? (i) => { if (!covered()) goView(VIEWS[i].view); } : undefined,

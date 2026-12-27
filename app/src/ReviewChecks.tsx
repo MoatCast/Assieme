@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { reviewerHeadline, reviewRunTests, type Fact, type Headline, type ReviewCheck, type ReviewData, type ReviewerNote } from "./bridge";
-import { called, evidenceRows, LOOK, NoteState, warns, type Evidence } from "./EvidenceNote";
+import { called, evidenceRows, LOOK, MISSING, NoteState, warns, type Evidence } from "./EvidenceNote";
 import { andList, errorText, plural } from "./format";
 import { StepBody, useEscape, type OpenStep } from "./ReviewDiff";
 import { covered, onMain, TestQuestion } from "./ReviewTests";
@@ -18,6 +18,7 @@ const MARKS: Record<ReviewCheck["state"], Look> = {
 };
 const WRONG: Look = { state: "pending", label: "Marked wrong" };
 const NOT_CHECKED: Look = { state: "pending", label: "Note" };
+const NOT_RUN: Look = { state: "pending", label: "Not checked" };
 const lookOf = (e: Evidence): Look => (e.wrong ? WRONG : warns(e) ? LOOK.mismatch : LOOK[e.mark]);
 
 /** File and branch names inside a check's words are set in the code face, as in Paper. */
@@ -80,9 +81,11 @@ export type Lines = {
   beside?: Evidence;
   /** The files no step of the agent edited, or that only a shell step names: a note on each file's row, in place of a line. */
   outside?: { e: Evidence; files: string[] };
+  /** What could not be checked because the agent's copy is gone: in the line for its missing steps. */
+  gone: Evidence[];
 };
 export function arrange(data: ReviewData, note: ReviewerNote | null): Lines {
-  if (!note) return { attention: [], passed: [] };
+  if (!note) return { attention: [], passed: [], gone: [] };
   const all = evidenceRows(note, data.role);
   const fact = note.facts.find((f) => f.kind === "outside_edits" && (f.mark === "mismatch" || f.state === "shell_step"));
   // more files than it names, or one the review does not list: it stays a line
@@ -92,11 +95,12 @@ export function arrange(data: ReviewData, note: ReviewerNote | null): Lines {
   const beside = failed ? all.find((e) => e.line === "tests" && lastRun(note)) : undefined;
   const compared = others(data.checks).map((o) => `shared_files${o.with}`); // that line has the comparison
   const dirty = data.checks.some((c) => c.id === "uncommitted"); // that line has the way out
-  const rows = all.filter((e) => e !== outside && e !== beside && !compared.includes(e.key) && !(dirty && e.line === "working_tree"));
+  const gone = all.filter((e) => note.missing?.why === "copy_gone" && e.line === "working_tree" && e.mark === "cannot_tell" && !e.wrong);
+  const rows = all.filter((e) => e !== outside && e !== beside && !gone.includes(e) && !compared.includes(e.key) && !(dirty && e.line === "working_tree"));
   return {
     attention: rows.filter((e) => !e.wrong && (e.mark !== "matches" || warns(e))),
     passed: [...rows.filter((e) => !e.wrong && e.mark === "matches"), ...rows.filter((e) => e.wrong)],
-    beside, outside: outside && { e: outside, files: fact!.text.files },
+    beside, gone, outside: outside && { e: outside, files: fact!.text.files },
   };
 }
 
@@ -108,14 +112,15 @@ const lastRun = (note: ReviewerNote | null): Fact["state"] | null =>
 const others = (checks: ReviewCheck[]) => checks.filter((c) => c.id === "own-files" && c.state === "warn")
   .flatMap((c) => c.text.split("; ").map((text) => ({ text, with: text.match(/^(\S+) also changed/)?.[1] })));
 
-/** One line: its mark, what it says, and › when it opens its proof. `below`: a follow-up under it. */
-function Line({ look, on, wrong, onOpen, below, children }: {
-  look: Look; on?: boolean; wrong?: boolean; onOpen?: () => void; below?: ReactNode; children: ReactNode;
+/** One line: its mark, what it says, and › when it opens its proof. `end`: its action, `below`: a follow-up under it. */
+function Line({ look, on, wrong, onOpen, end, below, children }: {
+  look: Look; on?: boolean; wrong?: boolean; onOpen?: () => void; end?: ReactNode; below?: ReactNode; children: ReactNode;
 }) {
   const inner = <>
     <span className="mark"><StatusMark state={look.state} label={look.label} /></span>
     <span className="text">{children}</span>
     {onOpen && <span className="opens" aria-hidden="true">›</span>}
+    {end}
   </>;
   const classes = `ui-check ${look.state}`;
   return (
@@ -125,6 +130,20 @@ function Line({ look, on, wrong, onOpen, below, children }: {
     </div>
   );
 }
+
+/** No test command was found: the field for one opens under the line. */
+function NoTestCommand({ team, onSet }: { team: string; onSet: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Line look={NOT_RUN} end={<TextAction size="sm" align="end" aria-expanded={open} aria-label="Set the test command" onClick={() => setOpen(!open)}>Set it</TextAction>}
+      below={open && <TestQuestion team={team} onSet={onSet} />}>Tests have no command</Line>
+  );
+}
+
+/** Why the agent's steps could not be read, in the few words its line has. */
+const WHY = {
+  no_log: "it has no session log", no_edits: "its session log shows no finished work", copy_gone: "its copy is gone",
+};
 
 /** The agent's own command, run by Assieme: its last run could not be read. */
 function RunNow({ data, run, onStarted }: { data: ReviewData; run: NonNullable<Fact["run"]>; onStarted: () => void }) {
@@ -142,10 +161,15 @@ function RunNow({ data, run, onStarted }: { data: ReviewData; run: NonNullable<F
 
 /** What `onCheck` and `open` call the line for what passed. */
 export const PASSED = "check:passed";
+/** And the line for what did not run because the agent's steps are missing. */
+export const NOT_RUN_KEY = "check:not-run";
 /** The opened checks have a row. */
 export const anyPassed = (data: ReviewData, lines: Lines) => data.checks.some((c) => c.state === "ok") || lines.passed.length > 0;
 
-export function CheckLines({ data, note, lines, open, choosing, readingSaid, follow, compare, onOpen, onCheck, onAgain, onTestsStarted, onTestsSet }: {
+/** What `open` calls a line whose page of the copy shows: a check, or the other agent compared. */
+export const pageKey = (of: string) => `page:${of}`;
+
+export function CheckLines({ data, note, lines, open, choosing, readingSaid, follow, opener, compare, onOpen, onCheck, onAgain, onTestsStarted, onTestsSet }: {
   data: ReviewData;
   note: ReviewerNote | null;
   lines: Lines;
@@ -153,7 +177,8 @@ export function CheckLines({ data, note, lines, open, choosing, readingSaid, fol
   choosing: boolean; // who checks the claims is being chosen
   readingSaid?: boolean; // the footer says that a reviewer is still reading
   follow: (c: ReviewCheck) => ReactNode; // what to do about a check, under its line
-  compare: (other: string) => ReactNode;
+  opener: (c: ReviewCheck) => (() => void) | undefined; // a page of the copy that shows it better than its output
+  compare: (other: string) => void;
   onOpen: (e: Evidence) => void;
   onCheck: (key: string) => void;
   onAgain: () => void; // read the note again
@@ -164,12 +189,12 @@ export function CheckLines({ data, note, lines, open, choosing, readingSaid, fol
   const onlyWrong = !data.checks.some((c) => c.state === "ok") && lines.passed.every((e) => e.wrong);
   const line = (c: ReviewCheck) => {
     const key = `check:${c.id}`;
-    if (c.id === "tests" && c.ask) return <TestQuestion key={key} team={data.team} onSet={onTestsSet} />;
+    if (c.id === "tests" && c.ask) return <NoTestCommand key={key} team={data.team} onSet={onTestsSet} />;
     const fails = c.id === "tests" && c.state === "bad";
     const main = fails && onMain(data.claim_check, c.failed ?? 0, data.role, data.base);
     const disagree = fails && !c.with && lines.beside && !lines.beside.wrong && lastRun(note) === "passed";
     return (
-      <Line key={key} look={fails && covered(data.claim_check) ? MARKS.warn : MARKS[c.state]} on={open === key} onOpen={fails || c.detail.trim() || (c.id === "tests" && byAssieme(c)) ? () => onCheck(key) : undefined} below={follow(c)}>
+      <Line key={key} look={fails && covered(data.claim_check) ? MARKS.warn : MARKS[c.state]} on={open === key || open === pageKey(c.id)} onOpen={opener(c) ?? (fails || c.detail.trim() || (c.id === "tests" && byAssieme(c)) ? () => onCheck(key) : undefined)} below={follow(c)}>
         {fails ? <>{c.text}{main || together(c)}{!main && disagree && <>, but <code>{data.role}</code>’s last run passed</>}</> : rich(c.id, c.text)}
       </Line>
     );
@@ -179,11 +204,13 @@ export function CheckLines({ data, note, lines, open, choosing, readingSaid, fol
     <div className="check-lines">
       {of("bad")}
       {of("warn", "none")}
-      {others(data.checks).map((o) => <Line key={o.text} look={MARKS.warn} below={o.with && compare(o.with)}>{rich("own-files", o.text)}</Line>)}
+      {others(data.checks).map((o) => <Line key={o.text} look={MARKS.warn} on={!!o.with && open === pageKey(o.with)} onOpen={o.with ? () => compare(o.with!) : undefined}>{rich("own-files", o.text)}</Line>)}
       {lines.attention.map((e) => (
         <Line key={e.key} look={lookOf(e)} on={open === e.key} onOpen={e.open && (() => onOpen(e))}
           below={e.line === "tests" && run && <RunNow data={data} run={run} onStarted={onTestsStarted} />}>{e.text}</Line>
       ))}
+      {note?.missing && <Line look={NOT_RUN} on={open === NOT_RUN_KEY} onOpen={() => onCheck(NOT_RUN_KEY)}>
+        {plural(lines.gone.length + 1, "check")} did not run: {WHY[note.missing.why]}</Line>}
       {of("running")}
       {anyPassed(data, lines) && (onlyWrong
         ? <Line look={WRONG} on={open === PASSED} onOpen={() => onCheck(PASSED)}>{plural(lines.passed.length, "check")} marked wrong</Line>
@@ -194,7 +221,7 @@ export function CheckLines({ data, note, lines, open, choosing, readingSaid, fol
 }
 
 /** Paper "Main window: review, passed checks open", in place of the diff: each check, then the agent's own run. `open`: a
- *  failing check's line, with what it wrote, or the passed ones. */
+ *  failing check's line, with what it wrote, what did not run, or the passed ones. */
 export function ChecksPane({ data, note, lines, open, at, busy, load, onProblem, onMark, onBack }: {
   data: ReviewData;
   note: ReviewerNote | null;
@@ -209,8 +236,9 @@ export function ChecksPane({ data, note, lines, open, at, busy, load, onProblem,
 }) {
   useEscape(onBack);
   const one = data.checks.find((c) => `check:${c.id}` === open);
-  const checks = one ? [one] : data.checks.filter((c) => c.state === "ok");
-  const rows = !one ? lines.passed : one.id === "tests" && lines.beside ? [lines.beside] : [];
+  const missing = open === NOT_RUN_KEY ? note?.missing : undefined;
+  const checks = missing ? [] : one ? [one] : data.checks.filter((c) => c.state === "ok");
+  const rows = missing ? lines.gone : !one ? lines.passed : one.id === "tests" && lines.beside ? [lines.beside] : [];
   const own = rows.find((e) => e.line === "tests" && e.open?.step);
   const [step, setStep] = useState<OpenStep | null>(null);
   useEffect(() => { // also when its note arrives after the pane opened
@@ -227,9 +255,9 @@ export function ChecksPane({ data, note, lines, open, at, busy, load, onProblem,
     const h = await reviewerHeadline(data.team, data.role).catch(() => null); // a failed read is tried again
     if (h && live()) setGot({ about, headline: h });
     return h?.tip === data.tip ? false : undefined;
-  }, 5000, [about], !one);
+  }, 5000, [about], !one && !missing);
   const headline = got?.about === about && got.headline.tip === data.tip ? got.headline : null;
-  const not = !one && notChecked(headline, data);
+  const not = !one && !missing && notChecked(headline, data);
   // the agent's run stands last, next to its step
   const inOrder = [...rows.filter((e) => !e.wrong && e.line !== "tests"), ...rows.filter((e) => !e.wrong && e.line === "tests"), ...rows.filter((e) => e.wrong)];
   const detail = one?.detail.trim();
@@ -251,7 +279,8 @@ export function ChecksPane({ data, note, lines, open, at, busy, load, onProblem,
               end={!e.wrong && e.open && <TextAction size="sm" align="end" disabled={busy} onClick={() => onMark(e, false)}>This {called(e)} is wrong</TextAction>}
               below={e.wrong && <MarkedWrong e={e} busy={busy} onUndo={() => onMark(e, true)} />}>{e.text}</PaneCheck>
           ))}
-          {!one && headline?.lint && <PaneCheck look={MARKS.ok}>Lint passed in <code>{data.role}</code>’s session</PaneCheck>}
+          {!one && !missing && headline?.lint && <PaneCheck look={MARKS.ok}>Lint passed in <code>{data.role}</code>’s session</PaneCheck>}
+          {missing && <PaneCheck look={NOT_RUN}>{MISSING(missing)}</PaneCheck>}
           {not && <PaneCheck look={NOT_CHECKED}>{withCode(not)}</PaneCheck>}
         </div>
         {detail && <pre className="step-output wraps">{detail}</pre>}

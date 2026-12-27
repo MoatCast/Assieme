@@ -7,6 +7,7 @@
 .overview-notice .overview-error { display: block; color: var(--color-needs-you-text); }
 .overview-notice b { color: var(--color-text); font-weight: 600; }
 .overview-notice:has(b) { align-items: flex-start; }
+.overview-notice .ui-text-action { margin-block: calc(-1 * var(--spacing-1)); margin-left: var(--spacing-1); } /* keeps the line 20 px high */
 /* the key goes under the text where there is no room beside it */
 .overview-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3) var(--spacing-6); flex-shrink: 0;
   padding: var(--spacing-5) var(--spacing-7) var(--spacing-4); border-bottom: 1px solid var(--color-border); }
@@ -18,7 +19,7 @@
 .overview-next:hover, .overview-title p button:hover { text-decoration: underline; }
 :is(.overview-next, .overview-title p button):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .overview-title { display: flex; flex: 1 1 320px; flex-direction: column; gap: var(--spacing-1); overflow-wrap: anywhere; }
-/* a task can be a page long: two lines, the whole text in its tooltip */
+/* the task's first sentence, two lines at most; the whole task is in its tooltip */
 .overview-title h2 { display: -webkit-box; margin: 0; overflow: hidden; color: var(--color-text); font-size: var(--text-xl); font-weight: 500;
   line-height: var(--leading-heading); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .overview-title p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }

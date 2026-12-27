@@ -11,7 +11,7 @@
   box-sizing: border-box; padding: 3px var(--spacing-2_5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
   border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-text);
   font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-/* ⌘F (Paper "Terminal: find bar, ⌘F"): over the output, so the agent's terminal keeps its size. */
+/* ⌘F (Paper "Terminal: find bar, and a message that waits"): over the output, so the agent's terminal keeps its size. */
 .terminal-past { position: absolute; inset: 0; overflow: hidden; }
 .terminal-find { position: absolute; top: var(--spacing-2); right: var(--spacing-3); box-sizing: border-box; width: 332px;
   max-width: calc(100% - 2 * var(--spacing-3)); display: flex; align-items: center; gap: var(--spacing-1);

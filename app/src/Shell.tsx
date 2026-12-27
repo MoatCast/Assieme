@@ -100,6 +100,7 @@ export function teamsByMachine(snap: Snapshot | null, names: string[], listed: L
  * "Open my team" is pressed. */
 export default function Shell() {
   const [tab, setTab] = useState<Tab | null>(null);
+  const [listBar, setListBar] = useState<HTMLElement | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [listed, setListed] = useState<Listed>({});
   usePoll(async (live) => {
@@ -507,6 +508,7 @@ export default function Shell() {
     <div className="shell">
       {shown !== "first-run" && (
         <div className="shell-bar" data-tauri-drag-region inert={covered}>
+          <span className="list-toggle" ref={setListBar} />{/* the window's button that hides its list */}
           {/* Paper TopBar: one control for the team shown, its machine when that is another one, and the other teams' news. */}
           <MenuButton className="team-switch" width={360} onOpen={() => { setNaming(null); setRenaming(null); void readFolders(); }}
             ariaLabel={[shownTeam ? `Team: ${shownTeam}` : "No team running", row?.machine, news?.text, toReview].filter(Boolean).join(", ")} label={<>
@@ -537,7 +539,7 @@ export default function Shell() {
       </div>
       {shown === "window" && (
         <div className="shell-page" inert={covered}>
-          <Window team={team} opening={opening} cutOff={team ? cutOff.filter((t) => t.live) : cutOff} onCutOffStarted={startedTeam} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
+          <Window team={team} opening={opening} bar={listBar} cutOff={team ? cutOff.filter((t) => t.live) : cutOff} onCutOffStarted={startedTeam} starting={snap?.starting ?? []} open={open} boardKey={boardKey} paletteKey={paletteKey}
             onNewTeam={() => setCreating(true)} onNewTask={() => setCards({ drafts: [] })}
             onAddTasks={(drafts, addAgent) => { setCards({ drafts, away: addAgent, unseen: addAgent }); if (addAgent) setAdding(true); }}
             onOtherApps={() => openSettings("apps")}

@@ -94,9 +94,9 @@ test("the queue walks the changes in merge order, the overlapping pair together 
   expect(screen.getByText("Review 3 of 4 in merge order")).toBeInTheDocument();
   expect(document.querySelector(".queue-set p")!.textContent).toBe("Both change launch.rs: take builder-2 first, it finished first and is smaller");
   expect(screen.getByRole("button", { name: "3 builder-2 now reviewing" }).getAttribute("aria-current")).toBe("step");
-  fireEvent.click(screen.getByRole("button", { name: "‹ Previous" }));
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
   expect(onSelect).toHaveBeenLastCalledWith("codex-1");
-  fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
   expect(onSelect).toHaveBeenLastCalledWith("builder-4");
 });
 
@@ -109,22 +109,22 @@ test("the queue keeps what is merged and what was left for later, and the number
   expect([...document.querySelectorAll(".queue-one")].map((e) => e.textContent)).toEqual(["1 tester-2Merged at 14:31", "2 codex-1Left for later: 2 tests failed"]);
   expect([...document.querySelectorAll(".queue-set .queue-role")].map((e) => e.textContent)).toEqual(["3 builder-2 now reviewing", "4 builder-4"]);
   expect(screen.queryByRole("button", { name: /tester-2/ })).toBeNull(); // merged: no review to open
-  fireEvent.click(screen.getByRole("button", { name: "‹ Previous" }));
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
   expect(onSelect).toHaveBeenLastCalledWith("codex-1");
   cleanup();
   await show({ role: "codex-1", queue: { order, past, onSelect } }); // back at the one left: it stands in its place again
   expect(screen.getByText("Review 2 of 4 in merge order")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "2 codex-1 now reviewing" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "‹ Previous" })).toBeDisabled(); // only a merged one before it
+  expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled(); // only a merged one before it
   const onPass = vi.fn();
-  fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
   cleanup();
   await show({ role: "codex-1", queue: { order, past, onSelect, onPass } });
-  fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
   expect(onPass).toHaveBeenCalledExactlyOnceWith("codex-1");
   cleanup();
   await show({ role: "tester-2", queue: { order, past, onSelect, onPass } }); // merged: Next doesn't leave it for later
-  fireEvent.click(screen.getByRole("button", { name: "Next ›" }));
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
   expect(onPass).toHaveBeenCalledTimes(1);
   cleanup();
   await show({ queue: { order: [{ roles: ["builder-2"], files: [], why: null }], past: past.slice(0, 1), onSelect } });

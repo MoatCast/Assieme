@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { mergeOrder, shares } from "./mergeOrder";
 
-// Paper "Done: finish order, merge order…": tester and codex-1 share no file; builder-2 and builder-4 both change launch.rs
+// Paper "Finished card, merge order and review queue": tester and codex-1 share no file; builder-2 and builder-4 both change launch.rs
 const CHANGES = [
   { role: "builder-4", at: 400, files: ["launch.rs", "a.rs", "b.rs"] },
   { role: "codex-1", at: 300, files: ["x.rs", "y.rs", "z.rs", "w.rs"] },

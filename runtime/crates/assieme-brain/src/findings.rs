@@ -196,10 +196,12 @@ fn one(t: &mut Value, id: i64) -> Result<&mut Value, BrainError> {
     })
 }
 
-/// The finding's task: its card, while that is on the board.
+/// The finding's task: its card, while that is on the board. A finished card taken off the board stays its task until
+/// the finding opens again, which can then get a new one.
 fn card<'a>(board: &'a Value, f: &Value) -> Option<&'a Value> {
     let id = f["card"].as_str()?;
-    board["cards"].as_array()?.iter().find(|c| c["id"] == id)
+    let c = board["cards"].as_array()?.iter().find(|c| c["id"] == id)?;
+    (c["cleared"] != true || state(f, Some(c)) == "fixed").then_some(c)
 }
 
 /// The cards of a team's findings.
@@ -878,7 +880,16 @@ mod tests {
         state("ignored");
         ignore("crew", 1, false).unwrap();
         state("open");
+        c.board.remove("crew", "1").unwrap();
+        assert_eq!(one()["task"], Value::Null, "open again, it can get a new task");
+        c.board.undo("crew", "1").unwrap();
+        assert_eq!(one()["task"]["id"], "1");
         says("reviewer", "fixed", now + 61_000).unwrap();
+        c.board.remove("crew", "1").unwrap();
+        assert_eq!(one()["task"]["id"], "1", "a finished card taken off the board leaves its finding fixed");
+        state("fixed");
+        c.board.undo("crew", "1").unwrap();
+        go("doing");
         c.board.remove("crew", "1").unwrap();
         assert_eq!(one()["task"], Value::Null);
         c.board.undo("crew", "1").unwrap();

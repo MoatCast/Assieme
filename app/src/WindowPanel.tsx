@@ -12,7 +12,7 @@ import type { Past } from "./FinishedCard";
 import { FindingsLine } from "./ResultCard";
 import { heldFor } from "./FixRow";
 import { helpedRoles } from "./NewTask";
-import { agentsCount, clock, dayKey, errorText, plural } from "./format";
+import { agentsCount, clock, dayKey, errorText, plural, taskTitle } from "./format";
 import { shortPath } from "./ProjectStep";
 import { isOpen } from "./findingText";
 import { agentFinished, bare, failedStart, ran, type ListModel } from "./listModel";
@@ -222,7 +222,7 @@ function TeamFailed({ team, agents, failed, onChanged }: { team: string; agents:
   return (
     <div className="agent-panel">
       <div className="overview-head">
-        <div className="overview-title"><h2 title={task ?? undefined}>{task ?? team}</h2><p>{agentsCount(agents)}, not started</p></div>
+        <div className="overview-title"><h2 title={task ?? undefined}>{task ? taskTitle(task) : team}</h2><p>{agentsCount(agents)}, not started</p></div>
         <Key size="sm" disabled>+ New instruction</Key>
       </div>
       <div className="panel-lower team-failed">

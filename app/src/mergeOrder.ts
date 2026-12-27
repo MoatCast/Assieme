@@ -1,4 +1,4 @@
-// The order to merge finished changes in (Paper "Done: finish order, merge order…", 11 Dec): changes that share no file
+// The order to merge finished changes in (Paper "Finished card, merge order and review queue"): changes that share no file
 // first, in the order they finished; then each set that shares files, the one to take first on top. A suggestion from
 // file overlap only: changes to different files can still clash in meaning, and the merge check says so.
 

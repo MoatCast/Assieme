@@ -34,16 +34,15 @@ beforeEach(() => {
 const texts = (selector: string) => [...document.querySelectorAll(selector)].map((e) => e.textContent);
 const change = (role: string, files: number, tests: ReviewWaiting["tests"] = { state: "ok", passed: 9, failed: 0, tested: "together" }): ReviewWaiting =>
   ({ ...waitingFor(role, 1), files: Array.from({ length: files }, (_, i) => `${role}-${i}.py`), tests });
-const MEANS = FOUR[0].explanation;
 
 test("open findings: the counts, the three that matter most and the last agent's finish", async () => {
   const { calls, container } = await show({ findings: [...FOUR].reverse(), files_changed: false });
   expect(headline()).toBe("4 findings · 2 high priority · No files changed");
   expect(screen.getByText("Finished at 14:31")).toBeInTheDocument();
   expect([...container.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
-    `HighSign-in accepts unlimited password attempts ›auth/login.py, line 42${MEANS}Confirmed by reviewer`,
-    `HighFailed sign-ins write the password to the log ›auth/login.py, line 57${MEANS}Confirmed by reviewer`,
-    `MediumSessions stay valid for an hour after sign-out ›auth/session.py, line 88${MEANS}Confirmed by reviewer`,
+    `HighSign-in accepts unlimited password attempts ›auth/login.py, line 42${FOUR[0].explanation}Confirmed by reviewer`,
+    `HighFailed sign-ins write the password to the log ›auth/login.py, line 57${FOUR[1].explanation}Confirmed by reviewer`,
+    `MediumSessions stay valid for an hour after sign-out ›auth/session.py, line 88${FOUR[2].explanation}Confirmed by reviewer`,
   ]);
   fireEvent.click(button("Failed sign-ins write the password to the log ›"));
   expect(calls.onFindings).toHaveBeenLastCalledWith(2);
@@ -177,8 +176,8 @@ test("with items, the findings line lists the first of them by priority, and eac
   const seven = [4, 3, 5, 6, 7].map((id) => ({ ...FOUR[3], id })).concat(FOUR[1], FOUR[0]);
   const r = render(<FindingsLine all={seven} items={3} onOpen={onOpen} />);
   expect(r.container.querySelector(".findings-line")?.textContent).toBe("7 findings · 2 high priorityView all findings ›");
-  expect(texts(".finding-item-what button")).toEqual([`${FOUR[0].title} ›`, `${FOUR[1].title} ›`, `${FOUR[3].title} ›`]);
-  expect(screen.getAllByText("Not confirmed by another agent")).toHaveLength(1);
+  expect(texts(".finding-item button")).toEqual([`${FOUR[0].title} ›`, `${FOUR[1].title} ›`, `${FOUR[3].title} ›`]);
+  expect(screen.getAllByText("Not confirmed")).toHaveLength(1);
   expect(document.querySelectorAll(".finding-item .ui-mark")).toHaveLength(2);
   fireEvent.click(button(`${FOUR[1].title} ›`));
   expect(onOpen).toHaveBeenLastCalledWith(2);

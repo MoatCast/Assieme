@@ -35,7 +35,7 @@ export function toFix(c?: ClaimCheck | null): string {
   return `${andList(tests.map((t) => `\`${t}\``))} also ${tests.length === 1 ? "fails" : "fail"} on main. Please fix the other ${others === 1 ? "one" : others} and commit.`;
 }
 
-/** Asked once per team when no test command was found: the command its agents ran most today, or another. */
+/** Opened from "Tests have no command": the command its agents ran most today, or another. */
 export function TestQuestion({ team, onSet }: { team: string; onSet: () => void }) {
   const [suggest, setSuggest] = useState<Suggest | null | undefined>(undefined); // undefined while it is read
   const [typing, setTyping] = useState(false);
@@ -60,7 +60,7 @@ export function TestQuestion({ team, onSet }: { team: string; onSet: () => void 
       <p className="test-question-ask">Which command runs this team’s tests?</p>
       {field ? (
         <form className="test-question-row" onSubmit={(e) => { e.preventDefault(); if (text.trim()) save(text.trim()); }}>
-          <input {...PLAIN_TEXT} className="test-question-input" aria-label="Test command" autoFocus={typing}
+          <input {...PLAIN_TEXT} className="test-question-input" aria-label="Test command" autoFocus
             placeholder="Such as just check" value={text} onChange={(e) => setText(e.target.value)} />
           <Key size="sm" type="submit" disabled={busy || !text.trim()}>Use it</Key>
         </form>

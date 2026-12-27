@@ -66,7 +66,7 @@ const card = (over: Partial<Props> & { pane: Pane }) => {
   return { ...r, rerender: (next: Partial<Props> & { pane: Pane }) => r.rerender(<NeedsCard {...props(next)} />) };
 };
 const label = () => screen.getByTestId("card").querySelector(".ui-card-label .label")!.textContent;
-const buttons = () => within(screen.getByTestId("card")).queryAllByRole("button").map((x) => x.textContent);
+const buttons = () => within(screen.getByTestId("card")).queryAllByRole("button").map((x) => x.textContent || x.getAttribute("aria-label"));
 const digit = (key: string) => act(async () => { fireEvent.keyDown(window, { key }); });
 const asking = ({ role = "planner", ...over }: Partial<Pane>) => pane(role, { state: "asking", fix: Q("Flag or main?"), key: `k-${role}`, ...over });
 const atLimit = (role: string, budget: string) => pane(role, { state: "idle", key: `k-${role}`, fix: { id: `budget:${budget}`, budget, limit: 3_000_000, ask: "assieme",
@@ -226,9 +226,17 @@ test("a permission request recommends no answer, and a pause that needs you isn'
   expect(label()).toContain("Paused by Assieme at 14:32");
 });
 
-test("Not a problem is on a stuck agent's card, not on a question", () => {
+test("a question can be dismissed, a permission request can't; Not a problem is on a stuck agent's card", async () => {
+  b.needsDismiss.mockResolvedValue({ ok: true, detail: "" });
   const { rerender } = card({ pane: asking({}) });
-  expect(buttons()).toEqual(["1Behind a flag", "2To main", "Write a reply"]);
+  expect(buttons()).toEqual(["1Behind a flag", "2To main", "Write a reply", "Dismiss"]);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Dismiss" })); });
+  expect(b.needsDismiss).toHaveBeenCalledWith("shop", "planner", "k-planner", true);
+  expect(b.paneAct).not.toHaveBeenCalled();
+  rerender({ pane: asking({ fix: { ...Q("Run it?")!, ask: "permission" } }) });
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+  rerender({ pane: asking({ asks_permission: true }) }); // new hooks to review, or a menu that Assieme can't place
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
   rerender({ pane: { ...stuck("builder-2"), cause: null, key: "k" } });
   expect(buttons()).toEqual(["Ask it to try another way", "Write a reply", "Not a problem"].map((t, i) => (i ? t : `1${t}`)));
 });

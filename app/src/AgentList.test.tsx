@@ -7,7 +7,7 @@ import { FOUR } from "./test/fixtures/findings";
 import { MAP, Q, fixRow, pane, waitingFor } from "./test/fixtures/window";
 
 
-const VIEWS = { overview: "2 fixed today", terminals: "6 running", board: "5 open tasks", activity: "Last at 14:22" };
+const VIEWS = { overview: "2 fixed today", terminals: "6 running", board: "5 open tasks", activity: "Last at 14:22", findings: "3 open" };
 const MODEL = listModel(MAP({
   panes: [pane("planner", { state: "asking", since_s: 720, fix: Q("Flag or main?") }), pane("builder-3", { state: "stuck" }),
     pane("builder-1", { detail: "Editing retry.py" }), pane("tester", { state: "waiting" })],

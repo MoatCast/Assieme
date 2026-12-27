@@ -106,6 +106,19 @@ test("the left side: the task, by whom, one line for what passed, then the files
   expect(screen.getByRole("button", { name: "Merge into main" })).toBeEnabled();
 });
 
+test("an agent whose copy is gone: its role once, and one line for what could not be checked", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [OK[1]] as ReviewData["checks"], notes: [], ahead: 1 }));
+  b.reviewerNote.mockResolvedValue(evidenceNote({ state: "not_found", claims_state: "off", missing: { why: "copy_gone", since: null },
+    facts: [{ kind: "working_tree", mark: "cannot_tell", state: "unknown", more: 0, text: { files: [] }, cites: [] }] }));
+  await open();
+  expect(screen.getByRole("heading", { level: 1, name: "builder-1" })).toBeInTheDocument();
+  expect(document.querySelector(".review .by")!.textContent).toBe("1 change");
+  expect(lines()).toEqual(["Not checked: 2 checks did not run: its copy is gone›", "Passed: No conflicts›"]);
+  await click(/2 checks did not run/);
+  expect([...document.querySelectorAll(".pane-check .text")].map((x) => x.textContent)).toEqual([
+    "Cannot tell whether its copy has changes left out of the commit", "Its steps and claims are missing: its copy moved or was removed."]);
+});
+
 test("the passed line says only what passed", async () => {
   const says = async (checks: unknown[], line: string[]) => {
     cleanup();
@@ -115,10 +128,10 @@ test("the passed line says only what passed", async () => {
   };
   await says([OK[0], OK[1]], ["Passed: Tests pass, no conflicts›"]); // no counts were read
   await says([{ ...OK[0], passed: 1, failed: 0 }], ["Passed: 1 test passes›"]);
-  await says([bad("tests", "2 of 212 tests fail", { passed: 210, failed: 2 }), OK[1]], ["Problem: 2 of 212 tests fail›Ask builder-1 to fix it", "Passed: No conflicts›"]);
+  await says([bad("tests", "2 of 212 tests fail", { passed: 210, failed: 2 }), OK[1]], ["Problem: 2 of 212 tests fail›", "Passed: No conflicts›"]);
   await says([{ ...OK[0], passed: 212, failed: 0, with: "main" }, OK[1]], ["Passed: 212 tests pass together with main›"]);
   await says([bad("tests", "2 of 212 tests fail", { passed: 210, failed: 2, with: "main" }), OK[1]],
-    ["Problem: 2 of 212 tests fail together with main›Ask builder-1 to fix it", "Passed: No conflicts›"]);
+    ["Problem: 2 of 212 tests fail together with main›", "Passed: No conflicts›"]);
 });
 
 test("the passed line opens the checks: Assieme's run, the rest, the agent's own run and its step", async () => {
@@ -258,7 +271,7 @@ test("failing tests open their output and the agent's last run; without the othe
   b.reviewerNote.mockResolvedValue(testsNote("passed"));
   b.reviewerStep.mockResolvedValue({ title: "Bash", command: "pytest -q", at: "14:07", output: "212 passed" });
   await open();
-  expect(lines()[0]).toBe("Problem: 2 of 212 tests fail, but builder-1’s last run passed›Ask builder-1 to fix it");
+  expect(lines()[0]).toBe("Problem: 2 of 212 tests fail, but builder-1’s last run passed›");
   expect(screen.queryByText(/E boom/)).toBeNull();
   cleanup();
   b.reviewGet.mockResolvedValue(failing({ with: "main" }));
@@ -428,7 +441,7 @@ test("a file two agents changed is said once, with its comparison", async () => 
   b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [{ id: "own-files", state: "warn", text: "builder-2 also changed config.py; qa also changed retry.py", detail: "" }] as ReviewData["checks"] }));
   b.reviewerNote.mockResolvedValue(evidenceNote({ facts: ["builder-2", "codex-1"].map((w) => ({ kind: "shared_files" as const, mark: "mismatch" as const, state: "shared", more: 0, text: { files: ["config.py"] }, cites: [], with: w })) }));
   await open();
-  expect(lines()).toEqual(["Note: builder-2 also changed config.pyCompare with builder-2 ›", "Note: qa also changed retry.pyCompare with qa ›", "Note: Shares config.py with codex-1’s change›"]);
+  expect(lines()).toEqual(["Note: builder-2 also changed config.py›", "Note: qa also changed retry.py›", "Note: Shares config.py with codex-1’s change›"]);
 });
 
 test("draws the first file's diff with the unchanged lines between hunks", async () => {
@@ -625,7 +638,7 @@ test("a conflict is sent to the agent to resolve", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ checks: [OK[0], { id: "conflicts", state: "bad", text: "Conflicts with main in a.py", detail: "" }, OK[2]] as ReviewData["checks"] }));
   b.reviewResolve.mockResolvedValue({ restarted: true });
   await open();
-  fireEvent.click(screen.getAllByRole("button", { name: "Ask builder-1 to resolve it" })[1]); // the footer's key
+  fireEvent.click(screen.getByRole("button", { name: "Ask builder-1 to resolve it" })); // once, in the footer
   await flush();
   expect(b.reviewResolve).toHaveBeenCalledWith("shop", "builder-1");
   expect(screen.getByText("builder-1 started again with your request.")).toBeInTheDocument();
@@ -810,7 +823,7 @@ test("an open page of conflicts follows the copy, and closes once they are resol
   b.reviewGet.mockResolvedValue(withChecks({ checks: FAILING, notes: [] }));
   b.reviewConflicts.mockResolvedValue(VIEW);
   await open();
-  await click("Show conflicts ›");
+  await click(/Conflicts with main in retry.py$/);
   b.reviewConflicts.mockResolvedValue({ ...VIEW, title: "Conflicts with main, read again" });
   b.reviewGet.mockResolvedValue(withChecks({ checks: FAILING, notes: [] }));
   await later();
@@ -827,19 +840,18 @@ test("each check that needs a follow-up links to it", async () => {
   b.reviewCompare.mockResolvedValue({ ...VIEW, title: "Compared with builder-2" });
   b.reviewUnsaved.mockResolvedValue({ ...VIEW, title: "Uncommitted edits" });
   await open();
-  await click("Show conflicts ›");
+  await click(/Conflicts with main in retry.py$/);
   expect(b.reviewConflicts).toHaveBeenCalledWith("shop", "builder-1");
   expect(screen.getByText("Conflicts with main")).toBeInTheDocument();
   await click("Changes");
-  await click("Compare with builder-2 ›");
+  await click(/builder-2 also changed config.py$/);
   expect(b.reviewCompare).toHaveBeenCalledWith("shop", "builder-1", "builder-2");
   expect(screen.getByText("Compared with builder-2")).toBeInTheDocument();
   await click("Changes");
-  await click("Show uncommitted edits ›");
+  await click(/has uncommitted edits in its copy$/);
   expect(b.reviewUnsaved).toHaveBeenCalledWith("shop", "builder-1");
   await click("Changes");
-  const [, resolve] = screen.getAllByRole("button", { name: "Ask builder-1 to resolve it" });
-  expect(resolve).toHaveClass("ui-key-primary"); // the conflict comes before the failing tests
+  expect(screen.getByRole("button", { name: "Ask builder-1 to resolve it" })).toHaveClass("ui-key-primary"); // the conflict comes before the failing tests
   fireEvent.click(screen.getByRole("button", { name: "Ask builder-1 to fix it" }));
   await flush();
   expect(screen.getByRole("dialog", { name: "What should builder-1 change?" })).toBeInTheDocument();
@@ -926,7 +938,7 @@ test("Merge is on in the footer only for the states that say so, also when a ser
 test("a conflict in a container offers no key that can't work", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ ...CONFLICT, notes: [], container: true }));
   await open();
-  expect(screen.getByRole("button", { name: "Show conflicts ›" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Conflicts with main in/ })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /to resolve it/ })).toBeNull();
   expect(mergeKey()).toBeDisabled();
 });
@@ -1251,14 +1263,14 @@ test("failing tests say whether they fail on main too, and only the ones that do
     await open();
     return lines()[0];
   };
-  const ASK = "›Ask builder-1 to fix it";
+  const ASK = "›";
   expect(await says(ON_MAIN)).toBe("Note: 3 of 212 tests fail, on main too›");
   expect(await says(ON_MAIN, { with: "main" })).toBe("Note: 3 of 212 tests fail, on main too›");
   expect(await says({ state: "mismatch", tests: ["test_a"], failing: 3, same: true })).toBe(`Problem: 3 of 212 tests fail, but not on main${ASK}`);
   expect(await says({ state: "mismatch", tests: ["test_a"], failing: 3, same: false })).toBe(`Problem: 3 of 212 tests fail, and one that builder-1 named passes on main${ASK}`);
   expect(await says({ state: "cannot_tell", tests: ["test_a"], failing: 3 })).toBe(`Problem: 3 of 212 tests fail${ASK}`);
   expect(await says(SOME_ON_MAIN)).toBe(`Problem: 3 of 212 tests fail, 1 of them on main too${ASK}`);
-  fireEvent.click(document.querySelector(".check-below button")!);
+  fireEvent.click(screen.getByRole("button", { name: "Ask builder-1 to fix it" }));
   await flush();
   expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your request" }).value)
     .toBe("3 of 212 tests fail. `test_a` also fails on main. Please fix the other 2 and commit.");
@@ -1411,7 +1423,7 @@ test("an older service says so plainly, not \"no method\"", async () => {
   b.reviewConflicts.mockRejectedValue(new Error("no method review.conflicts"));
   b.reviewGet.mockResolvedValue(withChecks({ checks: FAILING, notes: [] }));
   await open();
-  await click("Show conflicts ›");
+  await click(/Conflicts with main in retry.py$/);
   expect(screen.getByText("This action isn’t available yet. Update Assieme to use it.")).toBeInTheDocument();
 });
 
@@ -1523,7 +1535,7 @@ test("the agent's failing run is its own line when Assieme's passed, and not whe
   cleanup();
   b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [bad("tests", "2 of 212 tests fail", { passed: 210, failed: 2 }), OK[1]] as ReviewData["checks"] }));
   await open();
-  expect(lines()).toEqual(["Problem: 2 of 212 tests fail›Ask builder-1 to fix it", "Passed: No conflicts›"]);
+  expect(lines()).toEqual(["Problem: 2 of 212 tests fail›", "Passed: No conflicts›"]);
 });
 
 test("with no test command found, the Review asks once which command runs the team's tests", async () => {
@@ -1533,6 +1545,8 @@ test("with no test command found, the Review asks once which command runs the te
   b.reviewTestCommand.mockResolvedValue({ set: null, suggest: { command: "just check", dir: "", argv: ["just", "check"], runs: 14 } });
   b.reviewSetTestCommand.mockResolvedValue({ set: { dir: "", argv: ["just", "check"] } });
   await open();
+  expect(lines()[0]).toBe("Not checked: Tests have no commandSet it");
+  await click("Set the test command");
   expect(screen.getByText("Which command runs this team’s tests?")).toBeInTheDocument();
   expect(screen.getByText("The agents ran it 14 times today.")).toBeInTheDocument();
   expect(screen.queryByText("Couldn't run the tests")).toBeNull();
@@ -1549,6 +1563,7 @@ test("another command is typed; a refusal shows under the field", async () => {
   b.reviewTestCommand.mockResolvedValue({ set: null, suggest: { command: "just check", dir: "", argv: ["just", "check"], runs: 1 } });
   b.reviewSetTestCommand.mockRejectedValue(new Error("Enter one command, without pipes, redirects or variables, such as just check."));
   await open();
+  await click("Set the test command");
   expect(screen.getByText("The agents ran it once today.")).toBeInTheDocument();
   await click("Another command");
   fireEvent.change(screen.getByRole("textbox", { name: "Test command" }), { target: { value: "npm test | tail" } });

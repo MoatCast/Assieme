@@ -39,7 +39,7 @@ function Host() {
   const choosing = note?.state === "ready" && (note.claims_state === "choose" || reopened);
   return <>
     <button type="button" onClick={() => setReopened(true)}>Choose who checks claims…</button>
-    <CheckLines data={DATA} note={note} lines={arrange(DATA, note)} open={open} choosing={choosing} follow={() => null} compare={() => null}
+    <CheckLines data={DATA} note={note} lines={arrange(DATA, note)} open={open} choosing={choosing} follow={() => null} opener={() => undefined} compare={() => {}}
       onOpen={(e) => { setOpen(e.key); onOpen(e.key, e.open); }} onCheck={setOpen} onAgain={again} onTestsStarted={onTestsStarted} onTestsSet={() => {}} />
     {note && choosing && <ClaimChoice team="shop" note={note} reopened={reopened} onReopened={setReopened} onAgain={again} />}
   </>;
@@ -420,8 +420,8 @@ test("steps not found: the note keeps what git knows and says why the rest is mi
   await show();
   expect(said()).toEqual([
     "Note: Shares launch.rs with codex-1’s change›",
+    "Not checked: 1 check did not run: it has no session log›",
     "Passed: Other checks passed›",
   ]);
-  expect(screen.getByText("Its steps and claims are missing: no session log was written in its copy after 13:02.")).toBeInTheDocument();
   expect(screen.queryByText("Assieme could not find this agent’s steps")).toBeNull();
 });

@@ -195,6 +195,7 @@ function stateOf(p: Pane, map: TeamMap, spans: NonNullable<ReturnType<typeof rea
   if (p.briefed === false) return { mark: p.brief_coming ? null : "needs", words: "Hasn’t had its brief yet" };
   const parent = waitsForParent(p, map);
   if (parent) return { mark: null, words: `Waiting for ${parent}` };
+  if (p.dismissed) return { mark: null, words: "Question dismissed" };
   if (busy.length) return { mark: "done", words: `Finished ${atWhen(Math.max(...busy.map((s) => s.to)), now)}` };
   const last = p.since_s === null ? now : now - p.since_s * 1000;
   return last < midnightOf(now) ? { mark: "done", words: `Finished ${atWhen(last, now)}` } : { mark: null, words: "No activity recorded" };

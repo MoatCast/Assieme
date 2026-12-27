@@ -20,6 +20,7 @@ test("stateWord: one word or two per agent, the first that fits", () => {
   expect(word({ state: "working" })).toBe("Working");
   expect(word({ state: "exited" })).toBe("Stopped");
   expect(word({ state: "idle" })).toBe("Finished");
+  expect(word({ state: "idle", dismissed: true })).toBe("Question dismissed"); // it still waits in its terminal
 });
 
 test("stateWord says what the list says of work waiting and of a missing brief", () => {

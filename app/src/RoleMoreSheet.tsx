@@ -5,7 +5,7 @@ import { canContain, canShareSignin, kindName } from "./kinds";
 import Musician from "./Musician";
 import type { Instrument } from "./instruments";
 import { AgentMenu, jobLine, ToolsButton, type MenuProps } from "./EditAgents";
-import { Dropdown, Key, SidePanel, TextAction, Toggle, withCode } from "./ui";
+import { Dropdown, IconButton, Key, SidePanel, TextAction, Toggle, withCode } from "./ui";
 import { errorText } from "./format";
 
 /** More › for one agent (Paper 5b): its coding agent, tools, job, instructions, files, who it reports to and where it runs. Changes apply
@@ -48,7 +48,7 @@ export default function RoleMoreSheet({ role, roles, ownJob, musician, project, 
         <div><dt>Instructions</dt><dd>
           <p className="more-brief">{role.brief || "None yet."}</p>
           <span className="more-actions">
-            <TextAction onClick={onInstructions}>Edit</TextAction>
+            <IconButton icon="edit" aria-label="Edit the instructions" onClick={onInstructions} />
             <TextAction disabled={improving} onClick={() => void improve()}>{improving ? `Improving with ${kind}…` : `Improve with ${kind}`}</TextAction>
           </span>
           {error && <p className="row-error" role="alert">{error}</p>}

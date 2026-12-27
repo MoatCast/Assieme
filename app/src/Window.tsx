@@ -1,5 +1,6 @@
 // One window (spec 2026-11-20): the list of agents on the left, the panel for the selected row on the right.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { asked, type Answer } from "./answers";
 import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamBringBack, teamStartAgain, type CutOffTeam, type DiscardResult, type MergeResult, type RecentTeam, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import { useDelivery } from "./MessageWaiting";
@@ -7,7 +8,7 @@ import WindowPanel from "./WindowPanel";
 import AgentList, { VIEWS, WaitingWork, type Selection, type View } from "./AgentList";
 import CutOff, { reason } from "./CutOff";
 import CommandPalette, { type PaletteAction } from "./CommandPalette";
-import { Key, MenuItem, Sheet, Spinner, TextAction } from "./ui";
+import { IconButton, Key, MenuItem, Sheet, Spinner, StatusMark, TextAction } from "./ui";
 import { MoreMenu, StartFresh } from "./AgentPanelMenu";
 import Offline from "./Offline";
 import PlanBars from "./PlanBars";
@@ -71,6 +72,9 @@ export function lastActivity(at?: string | null, day?: string | null, today = da
   return `Last on ${new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
 }
 
+/** The list hidden by its button in the top bar: remembered, unlike an agent at full size. */
+const LIST_KEY = "assieme.listHidden";
+
 /** Below this width the window takes Paper's "Narrow window 750" layout: a 264 px list and no history column. */
 export const NARROW_BELOW = 1024;
 function useWindowSize() {
@@ -83,11 +87,13 @@ function useWindowSize() {
   return size;
 }
 
-export default function Window({ team, opening = null, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded, undone,
+export default function Window({ team, opening = null, bar = null, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded, undone,
   onOpenFixes = () => {}, onSettings = () => {}, onHelp = () => {}, onAddAgent, onStopTeam, onTeamBrief, onFolders, onWaiting, onAddTasks, onOtherApps, cutOff = [], onCutOffStarted = () => {} }: {
   team: string | null;
   /** Without a team: the one just started, until the service says what runs. */
   opening?: string | null;
+  /** The place in the top bar for the button that hides the list. */
+  bar?: HTMLElement | null;
   /** Teams that were cut off, each offered back; `onCutOffStarted` when one starts. */
   cutOff?: CutOffTeam[];
   onCutOffStarted?: (team: string) => void;
@@ -135,6 +141,12 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   const [failure, setFailure] = useState("");
   const failed = (e: unknown) => setFailure(errorText(e));
   const [full, setFull] = useState(false);
+  const [listHidden, setListHidden] = useState(() => localStorage.getItem(LIST_KEY) === "1");
+  const hideList = (hide: boolean) => {
+    setListHidden(hide);
+    if (!hide) setFull(false);
+    try { if (hide) localStorage.setItem(LIST_KEY, "1"); else localStorage.removeItem(LIST_KEY); } catch { /* not remembered */ }
+  };
   const [palette, setPalette] = useState(false);
   // What was answered, by team/role: Team overview, the agent's panel and the palette show "Sent …" with Undo alike.
   const [answers, setAnswers] = useState<Record<string, Answer | null>>({});
@@ -230,6 +242,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
     back.forEach((t) => tried.current.delete(t.team));
     setSaid(back.flatMap((t) => t.agents.filter((a) => a.problem).map(reason)).join(" "));
   }, [cutOff]);
+  const noList = listHidden || (full && sel?.kind === "agent");
   const selectedRole = sel?.kind === "agent" ? sel.role : null;
   const toReview = team ? waiting.find((w) => w.team === team && w.role === selectedRole) ?? waiting.find((w) => w.team === team) ?? null : null;
   const reviewNow = () => toReview && onReview(toReview.team, toReview.role);
@@ -241,7 +254,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   const isMarked = !!selectedRole && marks.on.includes(selectedRole);
   const mark = selectedRole ? () => { marks.toggle(selectedRole); setSaid(`${selectedRole} is ${isMarked ? "no longer marked" : "marked for follow-up"}`); } : undefined;
   const { list, panel, listed, onListKey, goAgent, goView, nextNeeds, nextMarked } = useWindowKeys({
-    team, model, sel, select, leaveFull: () => setFull(false), enabled: !palette,
+    team, model, sel, select, showList: () => hideList(false), toggleList: () => hideList(!noList), enabled: !palette,
     palette: () => setPalette(true), newTeam: onNewTeam, settings: onSettings,
     review: toReview ? reviewNow : undefined, sendHeld, mark,
   });
@@ -282,6 +295,12 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
       onDiscarded={(text, result) => { closeReview(reviewing); unpass(reviewing.team, reviewing.role); onDiscarded(text, result, reviewing.team); refresh(); }} />
   );
 
+  const needing = noList ? model?.needs.length ?? 0 : 0; // with the list out of sight, its button says who waits
+  const needWords = needing ? `${plural(needing, "agent")} ${needing === 1 ? "needs" : "need"} you` : "";
+  const listButton = bar && createPortal(
+    <IconButton icon="list" className={needing ? "needs" : ""} title={`${noList ? "Show" : "Hide"} the list (⌃⌘S)`} onClick={() => hideList(!noList)}
+      aria-label={[noList ? "Show the list" : "Hide the list", needWords].filter(Boolean).join(", ")}>{needWords && <><StatusMark state="needs" />{needWords}</>}</IconButton>, bar);
+
   const offer = <CutOff teams={cutOff.filter((t) => t !== offered)} full={!team} onStarted={onCutOffStarted} />;
   // Keyed, and in every state: VoiceOver speaks only a line that was there before its words.
   const spoken = <div key="said" role="status" aria-live="polite" className="sr-only">{said}</div>;
@@ -294,7 +313,8 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
     </div>;
     return (
       <div className="window" data-narrow={narrow}>
-        <div className="window-list">
+        {listButton}
+        <div className="window-list" hidden={noList}>
           <AgentList model={empty} selected={{ kind: "view", view: "overview" }} onSelect={() => {}} empty={waits}
             start={<GettingStarted team={false} onHelp={onHelp} folded={false} open={{ first_team: onNewTeam, steer: onOtherApps }} />} />
         </div>
@@ -330,19 +350,20 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
   // the team's own task, its first card, is what the whole team does, not one of the Board's
   const openTasks = (map.open_tasks ?? 0) - (map.own_task_open ? 1 : 0);
   const views: Record<View, string> = {
-    overview: model.failed ? "Not started" : startingNow ? "Starting" : watchOnly ? "Watching only" : model.stopped ? "" // its panel lists the findings
-      : openFindings ? plural(openFindings, "finding") : fixed ? `${fixed} fixed today` : findings && !findings.findings.length ? "No findings yet" : "",
+    overview: model.failed ? "Not started" : startingNow ? "Starting" : watchOnly ? "Watching only" : fixed && !model.stopped ? `${fixed} fixed today` : "",
     terminals: model.failed ? "None running" : startingNow ? `${model.startingCount} starting` : watchOnly ? "0 in Assieme" : live ? `${live} ${finished ? "open" : "running"}` : "None running",
     board: openTasks ? plural(openTasks, "open task") : "No open tasks",
     activity: lastActivity(map.last_at, map.last_day),
+    findings: !findings ? "" : openFindings ? `${openFindings} open` : findings.findings.length ? "None open" : model.stopped || finished ? "None" : "None yet",
   };
   const tokensToday = map.spend && (map.budget?.allowed ?? map.budget?.limit) ? { used: map.spend.tokens, limit: map.budget!.allowed ?? map.budget!.limit } : null;
 
   return (
     <div className="window" data-narrow={narrow}>
-      <div ref={list} className="window-list" hidden={full && sel?.kind === "agent"} onKeyDown={onListKey}>
+      {listButton}
+      <div ref={list} className="window-list" hidden={noList} onKeyDown={onListKey}>
         {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select} start={(
-          <GettingStarted team={!watchOnly} onHelp={() => { setFull(false); onHelp(); }} folded={crowded(model, height)} open={{
+          <GettingStarted team={!watchOnly} onHelp={() => { hideList(false); onHelp(); }} folded={crowded(model, height)} open={{
             review: model.order.length ? () => select({ kind: "agent", role: model.order[0].roles[0] }) : undefined,
             board: () => select({ kind: "view", view: "board" }),
             rules: onTeamBrief,
@@ -356,7 +377,7 @@ export default function Window({ team, opening = null, starting, open, pollMs = 
       <div ref={panel} className="window-panel">
         {offer}
         <WindowPanel team={team} map={map} model={model} sel={sel} waiting={waiting} starting={starting} answeredAt={answeredAt} offline={offline}
-          failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} full={full} setFull={setFull}
+          failure={failure} setFailure={setFailure} failed={failed} review={reviewPanel} full={full} setFull={(f) => (f ? setFull(true) : hideList(false))}
           answers={answers} onAnswer={onAnswer} delivery={delivery} boardKey={boardKey} marks={marks} refresh={refresh} onSelect={select} onReview={onReview}
           onNewTeam={onNewTeam} onNewTask={onNewTask} onOpenFixes={onOpenFixes} onMerged={(m) => merged(m, team)} past={past} onPass={(role) => pass(team, role)}
           findings={findings} cut={cut} narrow={!!narrow} onAddTasks={onAddTasks} onOtherApps={onOtherApps} onMessage={message} focusTell={told ? telling.nonce : undefined} onRemoved={setNotice} />

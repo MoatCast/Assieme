@@ -2306,6 +2306,12 @@ mod saved_team_tests {
         tasks::remove("crew", text(&metrics, "id")).unwrap();
         tasks::undo("crew", text(&metrics, "id"), None).unwrap();
         assert_eq!(brain.map("crew").unwrap()["tasks"]["todo"], json!(["Metrics", "Traces"]), "oldest first");
+        // a finished card taken off the board still counts as done
+        let backoff = objects(&tasks::board("crew"), "cards").into_iter().find(|c| c["title"] == "Backoff").unwrap();
+        tasks::remove("crew", text(&backoff, "id")).unwrap();
+        let counts = brain.map("crew").unwrap()["tasks"].clone();
+        assert_eq!((&counts["done"], &counts["total"]), (&json!(1), &json!(5)), "{counts}");
+        assert!(tasks::undo("crew", text(&backoff, "id"), None).unwrap()["cleared"].is_null(), "Undo puts it back");
     }
 
     #[test]

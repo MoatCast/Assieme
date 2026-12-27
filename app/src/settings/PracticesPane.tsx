@@ -6,7 +6,7 @@ import { teamPresets, type Level, type Lines, type Practices, type RoleDraft, ty
 import { errorText, upperFirst } from "../format";
 import { levelAt } from "../PermissionsEditor";
 import { levelLine } from "../teamMay";
-import { Key, Segmented, Spinner, TextAction, Toggle } from "../ui";
+import { IconButton, Key, Segmented, Spinner, TextAction, Toggle } from "../ui";
 import { useKept } from "../useKept";
 import { Head, Row } from "./parts";
 
@@ -76,7 +76,7 @@ export function PracticesPane({ values, set, onValues }: { values: Values; set: 
                 <span className="role">{upperFirst(k)}</span>
                 <span className="grow">{yours(mine) || "Assieme’s text"}</span>
                 {ownLines(mine) && <TextAction size="sm" aria-label={`Put back Assieme’s text for ${k}s`} onClick={() => set(`lines.${k}`, null)}>Put back Assieme’s text</TextAction>}
-                <TextAction size="sm" align="end" aria-label={`Edit the instructions for ${k}s`} onClick={() => setEditing(k)}>Edit</TextAction>
+                <IconButton icon="edit" aria-label={`Edit the instructions for ${k}s`} onClick={() => setEditing(k)} />
               </div>
             );
           })}

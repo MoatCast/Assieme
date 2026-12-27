@@ -12,7 +12,7 @@ function state(p: Pane, model: ListModel) {
   if (find(model.paused)) return "Paused";
   if (p.state === "exited") return "Stopped";
   const working = find(model.working);
-  if (!working) return "Finished";
+  if (!working) return find(model.done)?.review ? "To review" : "Finished";
   // resting, at a limit or being helped: the Working list says which, and "Working" would not be true
   return working.dot === "working" && working.pose === "working" ? "Working" : working.line;
 }

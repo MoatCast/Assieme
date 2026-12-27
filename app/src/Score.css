@@ -65,7 +65,6 @@ button.score-row { cursor: pointer; }
 .score-over .dot { width: 9.5px; height: 9.5px; border: 1.5px solid var(--color-surface); border-radius: 50%; background: var(--color-assieme); transform: translate(-50%, -50%); }
 .score-over .dot.own { width: 11.5px; height: 11.5px; }
 .score-over .handover { width: 1.5px; background: var(--color-text); }
-.score-over .received { width: 13.5px; height: 10.5px; border: 1.5px solid var(--color-surface); border-radius: 50%; background: var(--color-text); transform: translate(-50%, -50%) rotate(-20deg); }
 .score-over .partner { position: absolute; padding: 0 var(--spacing-0_5); background: var(--color-surface); color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-code); white-space: nowrap; }
 .score-axis { padding: 0 calc(var(--view-state) + var(--spacing-3)) 0 calc(var(--view-name) + var(--spacing-3)); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .score-axis .score-track { height: var(--leading-xs); }
@@ -76,7 +75,6 @@ button.score-row { cursor: pointer; }
 .score-mark { flex-shrink: 0; box-sizing: border-box; width: 10px; height: 8px; border-radius: 2px; background: var(--color-text-mute); }
 .score-mark.no_progress { border: 1.5px solid var(--color-note-text); background: none; }
 .score-mark.waiting { height: 14px; border-radius: 3px; background: var(--color-needs-you); }
-.score-mark.received { width: 10px; height: 7.5px; border-radius: 50%; background: var(--color-text); transform: rotate(-20deg); }
 .score-mark.helped { width: 8px; border-radius: 50%; background: var(--color-assieme); }
 
 /* Narrow: the last hour, with each state under its agent's name so that the marks keep their room. */

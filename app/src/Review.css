@@ -44,7 +44,8 @@
 .review .check-line > button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .review .check-line .opens { flex-shrink: 0; color: var(--color-text-soft); }
 .review .ui-check.failed .text { color: var(--color-needs-you-text); }
-.review .check-line .ui-check.pending .text, .review .pane-check:not(.wrong) .ui-check.pending .text { color: var(--color-text); } /* only the ring is mute: it cannot tell, it is not off */
+.review .pane-check:not(.wrong) .ui-check.pending .text { color: var(--color-text); } /* only the ring is mute: it cannot tell, it is not off */
+.review .check-line > .ui-check > .ui-text-action { margin-block: calc(-1 * var(--spacing-1)); }
 .review .check-below { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-1); padding: var(--spacing-1) 0 0 22px; }
 .review .check-below:empty { display: none; }
 .review .check-below .check-link { margin-left: calc(-1 * var(--spacing-2)); }
@@ -155,7 +156,6 @@
 .review .evidence-source-cost { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .review .evidence-choice-actions { display: flex; align-items: center; gap: var(--spacing-3); }
 /* Why a note comes from git only. */
-.review .evidence-missing { margin: 0; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .review .evidence-problem { margin: 0; color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
 /* A reviewer's comment under its line. */

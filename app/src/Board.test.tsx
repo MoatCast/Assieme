@@ -238,6 +238,26 @@ test("a new refresh key reads again", async () => {
   expect(task).toHaveBeenCalled();
 });
 
+test("Done: × removes one card and Clear all the rest, each with Undo, and cleared cards still count", async () => {
+  b.boardRemove.mockResolvedValue({ ok: true, told: "nobody" });
+  b.boardUndo.mockResolvedValue({ told: "nobody" });
+  await open(BOARD([card("1", { status: "done" }), card("2", { status: "done" }), card("3", { status: "doing" }), card("4", { status: "done", cleared: true })]));
+  expect(document.querySelector(".board-head p")!.textContent).toMatch(/^4 tasks.*, 3 done$/);
+  expect(screen.queryByTestId("task-4")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove task 3" })).toBeNull(); // only on finished cards
+  fireEvent.click(screen.getByRole("button", { name: "Remove task 1" }));
+  await flush();
+  expect(b.boardRemove.mock.calls).toEqual([["shop", "1"]]);
+  expect(screen.getByRole("status").textContent).toContain("Removed “task 1”.");
+  fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+  await flush();
+  expect(b.boardRemove.mock.calls.slice(1)).toEqual([["shop", "1"], ["shop", "2"]]);
+  expect(screen.getByRole("status").textContent).toContain("Cleared 2 tasks from Done.");
+  fireEvent.click(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
+  await flush();
+  expect(b.boardUndo.mock.calls).toEqual([["shop", "1"], ["shop", "2"]]);
+});
+
 test("a card's menu moves it to another column, or removes it, and each change can be undone", async () => {
   b.boardMoveTell.mockResolvedValue({ told: "nobody" });
   b.boardRemove.mockResolvedValue({ ok: true });

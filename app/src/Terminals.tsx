@@ -4,7 +4,7 @@ import { errorText } from "./format";
 import { HeldLine } from "./MessageWaiting";
 import { host, usePreviews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
-import { faced, takesDigits, useSettling } from "./FixButtons";
+import { Dismiss, faced, takesDigits, useSettling, WriteReply } from "./FixButtons";
 import Terminal from "./Terminal";
 import "./Terminals.css";
 import "./WindowPanels.css";
@@ -192,7 +192,7 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
     const done = answeredFix(p);
     const line = notes[p.role] || (p.fix ? p.fix.failed ?? "" : p.state === "working" ? "" : p.detail); // a working one has it in its header
     const words = w && !pr ? `${changes(w.ahead)} to review` : p.state === "working" ? p.detail || "Working" : p.settling ? "stopped" : STATE[p.state];
-    const time = p.state === "exited" ? "" : p.state === "idle" && p.since_s !== null ? `${p.settling ? "Stopped" : "Finished"} ${clock(p.since_s)}` : since(p.since_s);
+    const time = p.state === "exited" ? "" : p.state === "idle" && p.dismissed ? "Question dismissed" : p.state === "idle" && p.since_s !== null ? `${p.settling ? "Stopped" : "Finished"} ${clock(p.since_s)}` : since(p.since_s);
     return (
       <div key={p.role} data-testid={`pane-${p.role}`}
         className={`pane state-${p.state}${needs ? " needs" : ""}${fixing ? " assieme" : ""}`}>
@@ -220,7 +220,8 @@ export default function Terminals({ team, first = null, pollMs = 3000, onReview,
               <AnswerKeys answers={answers.map((b) => b.label)} ask={p.fix?.ask} keys={p.role === keyed} disabled={pending === p.role || done || (p.role === keyed && settling)}
                 onAnswer={(i) => void press(p, answers[i])} />
             )}
-            {reply && <TextAction onClick={() => onSelect(p.role)}>Write a reply</TextAction>}
+            {reply && <WriteReply icon={answers.length > 0} onClick={() => onSelect(p.role)} />}
+            <Dismiss team={team} pane={p} disabled={pending === p.role || done} onChanged={() => refresh.current()} onNote={(note) => setNotes((n) => ({ ...n, [p.role]: note }))} />
             {line && <span className="foot-text bad">{line}</span>}
             {p.fix && waits.has(p.fix.id) && <HeldLine />}
           </div>

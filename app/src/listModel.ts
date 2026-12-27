@@ -98,7 +98,7 @@ export function stateWord(p: Pane, helping: boolean, review: boolean): string {
   if (p.state === "working") return "Working";
   if (p.state === "waiting") return "Has work waiting"; // as needsLine
   if (p.state === "exited") return "Stopped";
-  return p.briefed === false ? "Hasn’t had its brief" : "Finished";
+  return p.briefed === false ? "Hasn’t had its brief" : p.dismissed ? "Question dismissed" : "Finished";
 }
 
 /** Paused at a daily limit with no coral row: the whole team is, or the person keeps this agent paused. */
@@ -275,7 +275,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
         continue;
       }
       const found = n ? null : findingsLine(p.role);
-      const r: Partial<Row> & { line: string } = n ? reviewRow(p.role, n) : found ?? { line: plain(p.detail || "Finished") };
+      const r: Partial<Row> & { line: string } = n ? reviewRow(p.role, n) : found ?? { line: plain(p.detail || (p.dismissed ? "Question dismissed" : "Finished")) };
       // a fix's line leads while it is fresh; the review's facts come back after it
       done.push(row(p.role, "done", lead?.line ?? r.line, lead?.tone ?? (n || found ? "ink" : "mute"), "done",
         { ...(lead ? {} : r), at: r.at, review: n || null }));

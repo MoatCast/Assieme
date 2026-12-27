@@ -195,10 +195,10 @@ test("a gap says that no activity was recorded", async () => {
 test("the legend names each mark that is on the view, and no other", async () => {
   const { view } = await show();
   const legend = () => [...document.querySelectorAll(".view-legend > span")].map((x) => x.textContent);
-  expect(legend()).toEqual(["Working", "Waiting for you", "Work received"]);
+  expect(legend()).toEqual(["Working", "Waiting for you"]);
   view.unmount();
   await show({}, { done: [fixRow("builder-1", "fixed", "14:22", { day: DAY })] });
-  expect(legend()).toEqual(["Working", "No progress", "Waiting for you", "Work received", "Assieme helped"]);
+  expect(legend()).toEqual(["Working", "No progress", "Waiting for you", "Assieme helped"]);
 });
 
 test("a long day opens on 4 hours with Whole day beside it; a narrow view shows the last hour", async () => {

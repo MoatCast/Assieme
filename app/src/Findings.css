@@ -45,7 +45,7 @@
 .finding-about h3 + p { margin-top: var(--spacing-4); }
 .finding-code { overflow: clip; border-radius: var(--radius-md); background: var(--color-terminal); }
 .finding-code-head { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3); padding: var(--spacing-2) var(--spacing-3); }
-.finding-code-head .ui-text-action { margin: calc(-1 * var(--spacing-1)) calc(-1 * var(--spacing-2)); }
+.finding-code-head .ui-icon-button { margin: calc(-1 * var(--spacing-0_5)) calc(-1 * var(--spacing-1)); }
 .finding-code-head:not(:last-child) { border-bottom: 1px solid var(--color-border); }
 .finding-code-lines { overflow-x: auto; }
 .finding-code-lines:focus-visible { outline-offset: -2px; }

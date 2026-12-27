@@ -3,7 +3,7 @@ import { expect, test, vi } from "vitest";
 import type { TeamMap } from "./bridge";
 import { listModel } from "./listModel";
 import NewInstruction from "./NewInstruction";
-import { MAP, pane, Q, starting } from "./test/fixtures/window";
+import { MAP, pane, Q, starting, waitingFor } from "./test/fixtures/window";
 
 const show = (over: Partial<TeamMap>, starts: ReturnType<typeof starting>[] = []) => {
   const map = MAP(over);
@@ -94,4 +94,12 @@ test("a found team has the key once Assieme runs it", () => {
   document.body.innerHTML = "";
   show({ found: true, panes: [pane("builder")] });
   expect(screen.queryByRole("button", { name: "+ New instruction" })).toBeNull();
+});
+
+test("an agent with changes to review says so", () => {
+  const map = MAP({ panes: [pane("builder-1"), pane("builder-2", { state: "idle" })] });
+  render(<NewInstruction map={map} model={listModel(map, [waitingFor("builder-2", 2)], [], {})} onMessage={vi.fn()} onNewTask={vi.fn()} onOtherApps={vi.fn()} />);
+  open();
+  fireEvent.click(item(/^Message an agent/));
+  expect(rows()).toContain("builder-2To review");
 });

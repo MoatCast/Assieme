@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { reviewAsk, reviewerHeadline, type Headline, type MergeResult } from "./bridge";
 import type { Step } from "./mergeOrder";
 import { HELD } from "./MessageWaiting";
-import { CheckRow, Key, QuestionCard, TextAction, type CardTone, withCode } from "./ui";
+import { CheckRow, IconButton, Key, QuestionCard, TextAction, type CardTone, withCode } from "./ui";
 import "./FinishedCard.css";
 import { didNotFinish, errorText, plural } from "./format";
 import { besides, branchName, covered, onMain, ranTogether, toFix } from "./ReviewTests";
@@ -93,9 +93,9 @@ function Queue({ role, queue }: { role: string; queue: ReviewQueue }) {
   return (
     <div className="queue">
       <div className="queue-nav">
-        <TextAction className="queue-step" disabled={!before} onClick={() => before && onSelect(before)}>‹ Previous</TextAction>
+        <IconButton icon="previous" disabled={!before} onClick={() => before && onSelect(before)} />
         <strong>Review {i + 1} of {flat.length} in merge order</strong>
-        <TextAction className="queue-step" disabled={!after} onClick={() => { if (!after) return; if (waits(role)) onPass?.(role); onSelect(after); }}>Next ›</TextAction>
+        <IconButton icon="next" disabled={!after} onClick={() => { if (!after) return; if (waits(role)) onPass?.(role); onSelect(after); }} />
       </div>
       <div className="queue-order">
         <div className="queue-label">Merge order</div>

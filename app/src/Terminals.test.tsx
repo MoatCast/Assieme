@@ -83,13 +83,13 @@ test("no strip: the list's heading says who needs you", async () => {
   expect(screen.queryByText("3 need you")).toBeNull();
 });
 
-test("answers are numbered keys of equal weight (brown, none recommended); the reply is a text action", async () => {
+test("answers are numbered keys of equal weight (brown, none recommended); the reply is an icon", async () => {
   await show();
   const planner = screen.getByTestId("pane-planner");
   expect(within(planner).getByRole("button", { name: "Behind a flag" }).className).toContain("ui-key-secondary");
   expect(within(planner).getByRole("button", { name: "Behind a flag" }).getAttribute("aria-keyshortcuts")).toBe("1");
   expect(within(planner).getByRole("button", { name: "To main" }).className).toContain("ui-key-secondary");
-  expect(within(planner).getByRole("button", { name: "Write a reply" }).className).toContain("ui-text-action");
+  expect(within(planner).getByRole("button", { name: "Write a reply" }).className).toContain("ui-icon-button");
 });
 
 test("each button kind calls paneAct, disabled while pending", async () => {

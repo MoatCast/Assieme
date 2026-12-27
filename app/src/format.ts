@@ -28,6 +28,15 @@ export const upperFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** For text that goes on in a sentence; a product's name keeps its capital. */
 export const lowerFirst = (s: string) => (/^(Claude|Codex|Assieme)\b/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1));
 
+/** A task as a title: its first sentence, up to a full stop, a colon or the line's end. A short opening such as "Fix:" goes on. */
+export function taskTitle(task: string): string {
+  const line = task.trim().replace(/^#+\s+/, "").split("\n", 1)[0].trim();
+  for (const m of line.matchAll(/[.?!:](?=\s|$)/g)) {
+    if (m[0] === ":" ? m.index >= 20 : !/\b(e\.g|i\.e|etc|vs)$/.test(line.slice(0, m.index))) return line.slice(0, m.index + (/[?!]/.test(m[0]) ? 1 : 0));
+  }
+  return line;
+}
+
 /** Ends the text with a full stop unless it already ends a sentence. */
 export const sentence = (s: string) => (/[.!?”…]$/.test(s) ? s : `${s}.`);
 

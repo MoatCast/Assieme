@@ -848,11 +848,13 @@ impl Menubar {
                     move |p, _| Ok(log_mark(&marks, &p, status::now_utc()))
                 }),
             ),
-            // "Not a problem" on a Needs you entry: closes it and keeps the owner's label beside the marks
+            // "Not a problem" on a Needs you entry: closes it and keeps the owner's label beside the marks. A dismissed
+            // question was a real one, so it is no label
             (
                 "needs.dismiss",
                 Box::new(move |p, _| {
-                    Ok(crate::panes::dismiss(text(&p, "team"), text(&p, "role"), text(&p, "key"), Some(&marks), None))
+                    let marks = Some(marks.as_path()).filter(|_| p["question"] != true);
+                    Ok(crate::panes::dismiss(text(&p, "team"), text(&p, "role"), text(&p, "key"), marks, None))
                 }),
             ),
             ("notifications.pause", on(&this, |m, _| Ok(m.pause()))),

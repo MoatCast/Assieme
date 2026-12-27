@@ -80,7 +80,7 @@ fn note_of(text: &str) -> Result<&str, BrainError> {
 }
 
 /// Every status change. `finished_ms`: when the card's work was finished, so when it entered Review or Done.
-/// `closed_ms`, which only [`Board::r#move`] sets, ends with Done.
+/// `closed_ms`, which only [`Board::r#move`] sets, and `cleared` ([`remove`]) end with Done.
 fn set_status(c: &mut Value, status: &str, now: Option<Timestamp>) {
     if c["status"] == status {
         return;
@@ -94,7 +94,7 @@ fn set_status(c: &mut Value, status: &str, now: Option<Timestamp>) {
         c["finished_ms"] = json!(ms(now));
     }
     if status != "done" {
-        drop_keys(c, &["closed_ms"]);
+        drop_keys(c, &["closed_ms", "cleared"]);
     }
 }
 
@@ -159,7 +159,7 @@ fn add_noted(
         return Err(BrainError::new("Say what needs doing."));
     }
     edit(team, |b| {
-        if b["cards"].as_array().map_or(0, Vec::len) >= MAX_CARDS {
+        if b["cards"].as_array().into_iter().flatten().filter(|c| c["cleared"] != true).count() >= MAX_CARDS {
             return Err(BrainError::new("This board is full. Remove some finished cards first."));
         }
         let c = json!({"id": b["next"].to_string(), "title": title, "role": role.filter(|r| !r.is_empty()), "status": "todo", "by": by,
@@ -349,10 +349,17 @@ pub fn change(team: &str, id: &str, title: Option<&str>, note: Option<&str>) -> 
     })
 }
 
+/// Take a card off the board. A finished one stays in the file as `cleared`: the team's progress still counts it, and an
+/// undone merge brings it back.
 pub fn remove(team: &str, id: &str) -> Result<Value, BrainError> {
     undoable(team, id, || {
         edit(team, |b| {
-            let id = card(b, id)?["id"].clone();
+            let c = card(b, id)?;
+            if c["status"] == "done" {
+                c["cleared"] = json!(true);
+                return Ok(json!({"ok": true}));
+            }
+            let id = c["id"].clone();
             b["cards"].as_array_mut().into_iter().for_each(|cards| cards.retain(|c| c["id"] != id));
             Ok(json!({"ok": true}))
         })
@@ -529,8 +536,8 @@ fn shown(c: &Value) -> Value {
         .collect();
     out.insert("said".into(), json!(s_of(c, "said")));
     out.insert("moved_s".into(), json!(((ms(None) - c["moved_ms"].as_i64().unwrap_or(0)) / 1000).max(0)));
-    if c["own"] == true {
-        out.insert("own".into(), json!(true));
+    for k in ["own", "cleared"].into_iter().filter(|k| c[*k] == true) {
+        out.insert(k.into(), json!(true));
     }
     Value::Object(out)
 }
@@ -651,7 +658,7 @@ impl Board {
                 let pane = panes.iter().find(|p| !c["role"].is_null() && p["role"] == c["role"]);
                 if let Some(p) = pane.filter(|_| c["status"] == "doing") {
                     c["agent"] = json!(
-                        ["role", "state", "since_s", "detail", "fix", "reachable"]
+                        ["role", "state", "since_s", "detail", "fix", "reachable", "key", "asks_permission"]
                             .iter()
                             .map(|k| (*k, p[*k].clone()))
                             .collect::<BTreeMap<_, _>>()
@@ -941,7 +948,7 @@ impl Board {
     pub fn tasks(&self, address: &str) -> Result<Value, BrainError> {
         let (team, me) = self.who(address)?;
         Ok(
-            json!({"team": team, "you": me, "tasks": board(&team)["cards"].as_array().into_iter().flatten().map(shown).collect::<Vec<_>>()}),
+            json!({"team": team, "you": me, "tasks": board(&team)["cards"].as_array().into_iter().flatten().filter(|c| c["cleared"] != true).map(shown).collect::<Vec<_>>()}),
         )
     }
 

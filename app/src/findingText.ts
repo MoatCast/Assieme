@@ -55,17 +55,17 @@ export const closedByYou = (f: TeamFinding) => {
   return f.state === "fixed" && closed != null && fix?.result !== "fixed" && (!fix || closed > fix.at_ms);
 };
 
-/** The line under a row: what happened to the finding, its mark and the agent it names. */
-export function verdict(f: TeamFinding): { mark: Mark | null; pre: string; role?: string; post: string; mute?: boolean } {
+/** The line under a row: what happened to the finding, its mark and the agent it names; `short` without the agent. */
+export function verdict(f: TeamFinding): { mark: Mark | null; short: string; pre: string; role?: string; post: string; mute?: boolean } {
   const fix = lastFix(f);
-  if (fix?.result === "fixed") return { mark: "done", pre: "Fix checked by ", role: fix.by, post: "" };
-  if (closedByYou(f)) return { mark: null, pre: "Closed by you", post: "" };
-  if (fix) return { mark: "failed", pre: "Not fixed, checked by ", role: fix.by, post: "" };
-  if (f.state === "fixed") return { mark: null, pre: "Fix not checked", post: "" };
+  if (fix?.result === "fixed") return { mark: "done", short: "Fix checked", pre: "Fix checked by ", role: fix.by, post: "" };
+  if (closedByYou(f)) return { mark: null, short: "Closed by you", pre: "Closed by you", post: "" };
+  if (fix) return { mark: "failed", short: "Not fixed", pre: "Not fixed, checked by ", role: fix.by, post: "" };
+  if (f.state === "fixed") return { mark: null, short: "Fix not checked", pre: "Fix not checked", post: "" };
   const seen = last(f, "confirmed", "not_reproduced");
-  if (seen?.result === "not_reproduced") return { mark: null, pre: "", role: seen.by, post: " could not reproduce it" };
-  if (seen) return { mark: "done", pre: "Confirmed by ", role: seen.by, post: "" };
-  return { mark: null, pre: "Not confirmed by another agent", post: "", mute: true };
+  if (seen?.result === "not_reproduced") return { mark: null, short: "Not reproduced", pre: "", role: seen.by, post: " could not reproduce it" };
+  if (seen) return { mark: "done", short: "Confirmed", pre: "Confirmed by ", role: seen.by, post: "" };
+  return { mark: null, short: "Not confirmed", pre: "Not confirmed by another agent", post: "", mute: true };
 }
 
 const punct = (s: string) => (/[.!?…]["”')]?$/.test(s) ? s : `${s}.`);

@@ -14,7 +14,7 @@ import { forgetBand, useBand } from "./band";
 import Musician from "./Musician";
 import { useMusicianMode } from "./musicianMode";
 import { useSetupStatus } from "./useSetupStatus";
-import { Dropdown, DropdownLabel, Key, MenuButton, MenuHeading, MenuItem, MenuNote, Sheet, SidePanel, StatusMark, TextAction } from "./ui";
+import { Dropdown, DropdownLabel, IconButton, Key, MenuButton, MenuHeading, MenuItem, MenuNote, Sheet, SidePanel, StatusMark, TextAction } from "./ui";
 import type { Instrument } from "./instruments";
 import { errorText } from "./format";
 import { useKept } from "./useKept";
@@ -36,10 +36,9 @@ type Presets = Awaited<ReturnType<typeof teamPresets>>;
 const EFFORT: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra" };
 const LEVELS: { value: string; label: string }[] = [{ value: "read-only", label: "Read only" }, { value: "safe", label: "Safe" },
   { value: "trusted", label: "Trusted" }, { value: "full", label: "Full control" }];
-// Paper's order first; the four it doesn't draw come last
-const PLAYS: [Instrument, string][] = [["piano", "Piano"], ["violin", "Violin"], ["cello", "Cello"], ["bass", "Bass"],
-  ["timpani", "Timpani"], ["flute", "Flute"], ["trumpet", "Trumpet"], ["clarinet", "Clarinet"], ["reviewer", "Score"],
-  ["harp", "Harp"], ["horn", "French horn"], ["tuba", "Tuba"]];
+const PLAYS: [Instrument, string][] = [["piano", "Piano"], ["reviewer", "Score"], ["violin", "Violin"], ["cello", "Cello"],
+  ["bass", "Bass"], ["timpani", "Timpani"], ["flute", "Flute"], ["clarinet", "Clarinet"],
+  ["trumpet", "Trumpet"], ["harp", "Harp"], ["horn", "Horn"], ["tuba", "Tuba"]];
 
 /** "2 of 3 on. You turned off gsap-timeline and 6 more." */
 function toolsLine(t: AgentTools, v: ToolChoice) {
@@ -75,6 +74,9 @@ export function leaveDetails(to: { team: string; role: string | null; review: bo
   else go();
 }
 
+/** The picker opens below the panel's edge. */
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
+
 /** Paper "Agent details": everything that can be changed about one agent, kept as a draft until Save. */
 export default function AgentDetail({ team, role, alone = false, pollMs = 5000, onClose, onChanged }: {
   team: string;
@@ -96,7 +98,6 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
   const [before, setBefore] = useState<string | null>(null); // the text "Improve with …" replaced, for Undo
   const [installing, setInstalling] = useState<AgentKind | null>(null);
   const [choosing, setChoosing] = useState(false);
-  const [pointed, setPointed] = useState<Instrument | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [leaving, setLeaving] = useState(false); // asking whether to drop the changes
@@ -257,7 +258,7 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
 
   const playing = seat && mode !== "off" ? ((draft.musician as Instrument | undefined) ?? seat.musician) : null;
   const nameOf = (m: Instrument) => PLAYS.find(([x]) => x === m)?.[1] ?? m;
-  const taken = new Set(Object.entries(band).filter(([r]) => r !== role).map(([, s]) => s.musician));
+  const taken = new Map(Object.entries(band).filter(([r]) => r !== role).map(([r, s]) => [s.musician, r]));
   const note = d?.state === "exited" ? <>Changes apply when <code>{role}</code> next starts.</>
     : d?.pending ? <>Waiting: <code>{role}</code> gets your change at its next task.</>
     : <>Changes reach <code>{role}</code> at its next task, never mid-work.</>;
@@ -284,7 +285,7 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
           <div className="ad">
             {saved && (
               <section>
-                <div className="ad-head"><h3>Instructions</h3><TextAction size="sm" align="end" disabled={improving} onClick={() => setOpen("brief")}>Edit…</TextAction></div>
+                <div className="ad-head"><h3>Instructions</h3><IconButton icon="edit" aria-label="Edit the instructions" disabled={improving} onClick={() => setOpen("brief")} /></div>
                 <p className="ad-brief">{brief}</p>
                 {asked.lines?.[role] && <p>{linesLine(asked.lines[role], lines)}</p>}
                 <div className="ad-improve">
@@ -384,22 +385,19 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
                   <TextAction size="sm" align="end" onClick={() => setChoosing(!choosing)}>{choosing ? "Hide" : "Change…"}</TextAction>
                 </div>
                 {choosing && (
-                  <>
-                    <div className="ad-strip" role="group" aria-label="Instrument">
-                      {PLAYS.map(([m, label]) => (
-                        <button key={m} type="button" aria-label={label} aria-pressed={playing === m} className={taken.has(m) ? "taken" : undefined}
-                          onClick={() => set("musician", m, m === seat.musician)}
-                          onMouseEnter={() => setPointed(m)} onMouseLeave={() => setPointed(null)}
-                          onFocus={() => setPointed(m)} onBlur={() => setPointed(null)}>
+                  <div ref={intoView} className="ad-instruments" role="group" aria-label="Instrument">
+                    {PLAYS.map(([m, label]) => {
+                      const who = taken.get(m);
+                      return (
+                        <button key={m} type="button" aria-label={who ? `${label}, ${who} plays it` : label} aria-pressed={playing === m}
+                          onClick={() => set("musician", m, m === seat.musician)}>
                           <Musician instrument={m} state="idle" role={role} noDot />
+                          <span>{label}</span>
+                          {who && <code>{who}</code>}
                         </button>
-                      ))}
-                    </div>
-                    <p className="ad-names">
-                      <span className="on">{nameOf(playing)}</span>
-                      {pointed && pointed !== playing && <span>{nameOf(pointed)}</span>}
-                    </p>
-                  </>
+                      );
+                    })}
+                  </div>
                 )}
               </section>
             )}

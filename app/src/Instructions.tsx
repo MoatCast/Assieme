@@ -4,7 +4,7 @@ import { errorText } from "./format";
 import { fill, ownLines, sameLines, setLine, tidy, unfill } from "./agentLines";
 import { kindName } from "./kinds";
 import { leads, levelOf } from "./PermissionsEditor";
-import { Key, PLAIN_TEXT, SidePanel, TextAction, withCode } from "./ui";
+import { IconButton, Key, PLAIN_TEXT, SidePanel, TextAction, withCode } from "./ui";
 import "./Instructions.css";
 
 type Asked = { lines?: Record<string, AgentLines>; error?: string };
@@ -132,7 +132,7 @@ export default function Instructions({ title, subtitle, icon, who, brief, onBrie
                       <div className="instr-yours">
                         {change !== undefined && <span>{deleted ? "Deleted by you." : "Changed by you."}</span>}
                         {change !== undefined && <TextAction size="sm" onClick={() => { put(id, own); setOn(null); }}>Put back Assieme’s line</TextAction>}
-                        {!deleted && <TextAction size="sm" align={change === undefined ? "start" : undefined} onClick={() => { put(id, ""); setOn(null); }}>Delete</TextAction>}
+                        {!deleted && <IconButton icon="remove" aria-label="Delete" title="Delete" onClick={() => { put(id, ""); setOn(null); }} />}
                       </div>
                     )}
                   </div>
@@ -143,7 +143,7 @@ export default function Instructions({ title, subtitle, icon, who, brief, onBrie
                   <Text label="Your line" text={fill(t, of.words)} {...row(`+${i}`)} onChange={(x) => setAdded(i, x)} />
                   <div className="instr-yours">
                     <span>Added by you.</span>
-                    <TextAction size="sm" align="end" onClick={() => { setAdded(i, null); setOn(null); }}>Delete</TextAction>
+                    <IconButton icon="remove" aria-label="Delete" title="Delete" onClick={() => { setAdded(i, null); setOn(null); }} />
                   </div>
                 </div>
               ))}

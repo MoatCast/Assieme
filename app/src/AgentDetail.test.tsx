@@ -54,7 +54,7 @@ const click = async (name: string | RegExp, role = "button") => {
 };
 /** Opens the instructions and writes the agent's part of the task. */
 const write = async (value: string) => {
-  await click("Edit…");
+  await click("Edit the instructions");
   await click("Split the retry work into parts.");
   fireEvent.change(screen.getByLabelText("Its part of the task"), { target: { value } });
 };
@@ -247,7 +247,7 @@ test("instructions can’t be opened while Improve runs; its text waits for Save
   b.improveBrief.mockReturnValue(new Promise((yes) => { answer = yes; }));
   await open(D());
   await click("Improve with Claude");
-  expect(screen.getByRole("button", { name: "Edit…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Edit the instructions" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   await act(async () => answer({ brief: "Split it by file." }));
   screen.getByText("Split it by file.");
@@ -284,7 +284,7 @@ test("tools the brain can't choose show why", async () => {
 
 test("instructions: Done keeps them for Save", async () => {
   await open(D());
-  await click("Edit…");
+  await click("Edit the instructions");
   expect(screen.getByRole("dialog", { name: "Instructions for planner" })).toBeInTheDocument();
   await click("Split the retry work into parts.");
   fireEvent.change(screen.getByLabelText("Its part of the task"), { target: { value: "Read the brief first." } });
@@ -312,7 +312,7 @@ test("instructions: lines on how it works are counted, and one added is saved wi
   b.rulesLines.mockResolvedValue({ planner: { lines: [{ id: "report-line", text: "Tell the person when done." }], words: [] } });
   await open(D({ lines: { changed: {}, added: ["Write in English."] } }));
   screen.getByText("How it works: 1 line from Assieme, 1 added by you.");
-  await click("Edit…");
+  await click("Edit the instructions");
   await click("Add a line");
   fireEvent.change(screen.getByLabelText("Your line"), { target: { value: "Keep it short." } });
   await click("Done");
@@ -373,20 +373,16 @@ test("an agent without a saved team shows only Memory and Who messages it", asyn
   expect(screen.queryByText(/^Changes reach/)).toBeNull();
 });
 
-test("instruments: names on pointing and focus; another agent's is dimmed and can still be chosen", async () => {
+test("instruments: each with its name; another agent's shows who plays it and can still be chosen", async () => {
   await open(D());
   await openStrip();
   const group = screen.getByRole("group", { name: "Instrument" });
-  expect(within(group).getAllByRole("button")).toHaveLength(12);
-  const cello = within(group).getByRole("button", { name: "Cello" });
-  expect(cello).toHaveClass("taken");
-  expect(within(group).getByRole("button", { name: "Violin" })).not.toHaveClass("taken");
-  fireEvent.mouseEnter(within(group).getByRole("button", { name: "Violin" }));
-  expect(screen.getByText("Violin")).toBeInTheDocument();
-  fireEvent.mouseLeave(within(group).getByRole("button", { name: "Violin" }));
-  expect(screen.queryByText("Violin")).toBeNull();
-  fireEvent.focus(within(group).getByRole("button", { name: "French horn" }));
-  expect(screen.getByText("French horn")).toBeInTheDocument();
+  const all = within(group).getAllByRole("button");
+  expect(all).toHaveLength(12);
+  expect(all.map((x) => x.querySelector("span:not(.musician)")!.textContent)).toContain("Violin");
+  expect(within(group).getByRole("button", { name: "Violin" }).querySelector("code")).toBeNull();
+  const cello = within(group).getByRole("button", { name: /^Cello, .+ plays it$/ });
+  expect(cello.querySelector("code")!.textContent).not.toBe("");
   fireEvent.click(cello);
   expect(cello).toHaveAttribute("aria-pressed", "true");
   expect(b.agentSetRole).not.toHaveBeenCalled();

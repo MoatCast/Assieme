@@ -93,7 +93,7 @@ test("a permission request: two brown keys side by side, then the reply, and no 
   const p = fixWith([{ id: "allow", label: "Allow once", kind: "answer", recommended: true }, reply, { id: "deny", label: "Don’t allow", kind: "deny" }]);
   render(draw({ ...p, fix: { ...p.fix!, ask: "permission" } }));
   const keys = screen.getAllByRole("button");
-  expect(keys.map((x) => x.textContent)).toEqual(["Allow once", "Don’t allow", "Write a reply"]);
+  expect(keys.map((x) => x.textContent || x.getAttribute("aria-label"))).toEqual(["Allow once", "Don’t allow", "Write a reply"]);
   expect(keys[1].className).toBe(keys[0].className);
   expect(keys[0].className).not.toContain("primary");
   await act(async () => { fireEvent.keyDown(window, { key: "1" }); fireEvent.keyDown(window, { key: "2" }); });

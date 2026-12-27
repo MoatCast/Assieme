@@ -2,8 +2,8 @@
 // fix that didn't work", "action results (states)"). Answers are numbered keys, 1 and 2 answer directly; a reply is a
 // text action; "Give it a hint" opens a field that sends the hint and resumes the agent. A button works once.
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { agentHint, paneAct, type Done, type HeldAnswer, type Pane, type PaneButton } from "./bridge";
-import { PLAIN_TEXT, AnswerKeys, Key, StatusMark, TextAction } from "./ui";
+import { agentHint, needsDismiss, paneAct, type Done, type HeldAnswer, type Pane, type PaneButton } from "./bridge";
+import { PLAIN_TEXT, AnswerKeys, IconButton, Key, StatusMark, TextAction } from "./ui";
 import { errorText } from "./format";
 import { HeldLine } from "./MessageWaiting";
 
@@ -11,7 +11,7 @@ import { HeldLine } from "./MessageWaiting";
 /** How long answers that arrive late, or replace others, stay dead to clicks and digits. */
 export const LATE_MS = 600;
 
-type Faced = Pick<Pane, "role" | "fix"> & Partial<Pick<Pane, "state" | "key">>;
+type Faced = Pick<Pane, "role" | "fix"> & Partial<Pick<Pane, "state" | "key" | "asks_permission">>;
 /** A problem, not a question: its text counts minutes ("silent 25 min"), and with it the fix's id. */
 const ticks = (p: Faced) => !!p.state && p.state !== "asking";
 /** What the person faces, for `useSettling`: another question or problem is another value, a later minute is not. */
@@ -148,13 +148,40 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
         {!late && keysEl}
         {resume && <TextAction disabled={pending || done || settling} onClick={() => void press(resume)}>{resume.label}</TextAction>}
         {!fix?.budget && !resume && (reply || (pane.reachable !== false && !answers.some((b) => b.id === "hint"))) && (
-          <TextAction className="reply" onClick={() => (replyHere ? replyHere.setDraft("") : onOpenTerminal(pane.role))}>Write a reply</TextAction>
+          <WriteReply icon={answers.length > 0 && !late} onClick={() => (replyHere ? replyHere.setDraft("") : onOpenTerminal(pane.role))} />
         )}
         {late && keysEl}
+        <Dismiss team={team} pane={pane} disabled={pending || done || settling} onChanged={onChanged} onNote={setNote} />
         {!deny.length && more}
       </div>
     </>
   );
+}
+
+/** Write a reply: an icon beside answer keys, in words where it is the only way to answer. */
+export const WriteReply = ({ icon, onClick }: { icon: boolean; onClick: () => void }) => (icon
+  ? <IconButton icon="reply" lg className="reply" title="Write a reply" onClick={onClick} />
+  : <TextAction className="reply" onClick={onClick}>Write a reply</TextAction>);
+
+/** Closes an agent's question and sends no answer; its next question shows again. Not on a permission request, whose "Don't allow" does that. */
+export function Dismiss({ team, pane, disabled, onChanged, onNote }: {
+  team: string; pane: Faced; disabled?: boolean; onChanged: () => void; onNote: (note: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  if (pane.state !== "asking" || !pane.key || pane.asks_permission || (pane.fix?.ask ?? "question") !== "question") return null;
+  const dismiss = async () => {
+    setBusy(true);
+    try {
+      const r = await needsDismiss(team, pane.role, pane.key!, true);
+      onNote(r.ok ? "" : r.detail);
+      onChanged();
+    } catch (e) {
+      onNote(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <IconButton icon="close" lg aria-label="Dismiss" title="Dismiss" disabled={disabled || busy} onClick={() => void dismiss()} />;
 }
 
 /** `role`: the agent was stuck, so the reply set it going again. */

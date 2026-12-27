@@ -3,6 +3,11 @@
 .shell-bar { display: flex; align-items: center; gap: var(--spacing-3); height: var(--size-bar); flex-shrink: 0; box-sizing: border-box; min-width: 0;
   padding: 0 var(--spacing-4) 0 84px; /* 84: past the Mac's window buttons */ }
 .shell-grow { flex: 1; align-self: stretch; }
+/* The button that hides the list; with the list hidden it also says how many agents wait. */
+.list-toggle { display: flex; flex-shrink: 0; }
+.list-toggle:empty { display: none; }
+.list-toggle .needs { gap: var(--spacing-1_5); width: auto; padding-inline: var(--spacing-1); color: var(--color-needs-you-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap; }
+.list-toggle .needs > svg { color: var(--color-text-soft); }
 /* Paper TopBar's team switcher: it opens the This Mac menu. */
 .shell-bar .team-switch { display: flex; align-items: center; gap: var(--spacing-2); min-width: 0; min-height: var(--size-hit); padding: var(--spacing-1) var(--spacing-2);
   border: 0; border-radius: var(--radius-row); background: none; cursor: pointer; font: var(--text-sm)/var(--leading-body) var(--font-ui); }

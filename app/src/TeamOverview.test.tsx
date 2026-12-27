@@ -79,7 +79,7 @@ test("the header while the team starts, once it has finished, and without tasks 
 test("a task that ends with a full stop gets no second one (bug 52)", async () => {
   b.teamTask.mockResolvedValue({ task: "Work on its own branch." });
   await show(MAP({ panes: [pane("a")] }));
-  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Work on its own branch.");
+  expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Work on its own branch");
 });
 
 test("a team with no brief has its own name as the title", async () => {
@@ -385,7 +385,7 @@ test("the notice about automatic fixes stands first until it is closed, for good
   b.setSetting.mockResolvedValue(SETTINGS);
   const props = await show(MAP({ panes: [pane("a")] }));
   expect(parts()[0]).toBe(".overview-notice");
-  expect(document.querySelector(".overview-notice")!.textContent).toContain("Assieme now fixes problems on its own: agents making no progress and messages with no new work. If a fix doesn’t work, it pauses the agent and asks you. Each fix is listed below.");
+  expect(document.querySelector(".overview-notice")!.textContent).toContain("Assieme now fixes problems on its ownIf a fix doesn’t work, it pauses the agent and asks you. Change in Settings › Fixes");
   fireEvent.click(button("Change in Settings › Fixes"));
   expect(props.onOpenFixes).toHaveBeenCalled();
   await answer("Close notice");

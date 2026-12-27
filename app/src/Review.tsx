@@ -10,7 +10,7 @@ import { discardLine, unmergedFixes } from "./findingText";
 import { HELD } from "./MessageWaiting";
 import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "./ReviewDiff";
 import { PreviewGroup, usePreviews } from "./Preview";
-import { anyPassed, arrange, CheckLines, ChecksPane, Counts, FileList, MarkedWrong, notedFiles, PASSED, rich } from "./ReviewChecks";
+import { anyPassed, arrange, CheckLines, ChecksPane, Counts, FileList, MarkedWrong, NOT_RUN_KEY, notedFiles, pageKey, PASSED, rich } from "./ReviewChecks";
 import { covered, ranTogether, toFix } from "./ReviewTests";
 import { Breadcrumb, InlineNote, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, TextAction, TextField } from "./ui";
 import "./Review.css";
@@ -263,7 +263,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     ? `${testCheck.text}.${both} ${testCheck.command ? `Assieme ran \`${testCheck.command}\`, and its` : "The"} output ends with:\n\n${testCheck.detail}\n\n${toFix(data.claim_check)}`
     : `${testCheck?.text}.${both} ${toFix(data.claim_check)}`);
   const hand = (ask: () => Promise<{ restarted: boolean; waiting?: boolean }>, begun = false) => act(async () => handOver(await ask(), begun));
-  const show = (get: () => Promise<ReviewView>) => act(async () => { setView(await get()); page.current = get; setProof(null); });
+  const show = (of: string, get: () => Promise<ReviewView>) => void act(async () => { setView(await get()); page.current = get; setProof(pageKey(of)); });
   const back = () => { page.current = null; setView(null); setProof(null); };
   const pick = (path: string) => { back(); setCited(null); setPicked(path); };
   const rows = evidenceNote ? evidenceRows(evidenceNote, role) : [];
@@ -292,7 +292,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const wrongKey = shownRow && (shownRow.wrong ? <MarkedWrong e={shownRow} busy={busy} onUndo={() => setWrong(shownRow, true)} />
     : <TextAction size="sm" align="end" disabled={busy} onClick={() => setWrong(shownRow, false)}>This {called(shownRow)} is wrong</TextAction>);
   // the checks that opened as failing may pass by now
-  const pane = !proof?.startsWith("check:") ? null : shown.checks.some((c) => `check:${c.id}` === proof && c.state !== "ok") ? proof : anyPassed(shown, lines) ? PASSED : null;
+  const pane = !proof?.startsWith("check:") ? null : shown.checks.some((c) => `check:${c.id}` === proof && c.state !== "ok") || (proof === NOT_RUN_KEY && evidenceNote?.missing) ? proof : anyPassed(shown, lines) ? PASSED : null;
   const outside = file && lines.outside?.files.includes(file.path) ? lines.outside.e : undefined;
   const others = outside ? lines.outside!.files.filter((p) => p !== file!.path) : []; // the mark covers these too
   const saved = data.saved ?? [];
@@ -304,7 +304,6 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     setSent((pr.url ? `The pull request is open: ${pr.url}` : pr.detail ?? "") + also);
   });
   const link = (text: string, onClick: () => void) => <TextAction size="sm" className="check-link" disabled={busy} onClick={onClick}>{text}</TextAction>;
-  /** The follow-up beside a check that needs one. */
   const until = undoUntil();
   const failing = testCheck?.failed ?? 0;
   const where = testCheck?.with ? `together with ${testCheck.with}` : "in this copy";
@@ -332,18 +331,13 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
       Merge into {data.base}
     </Key>
   );
+  /** The follow-up under a check, when the footer's key asks for another one. */
   const follow = (c: ReviewCheck): ReactNode => {
-    if (c.id === "tests" && c.state === "bad" && tests === "bad") return link(`Ask ${role} to fix it`, askTests);
-    if (c.id === "conflicts" && c.state === "bad") return <>
-      {link("Show conflicts ›", () => void show(() => reviewConflicts(team, role)))}
-      {foot.next === "resolve" && link(`Ask ${role} to resolve it`, resolve)}
-    </>;
-    if (c.id === "uncommitted") return <>
-      {link("Show uncommitted edits ›", () => void show(() => reviewUnsaved(team, role)))}
-      {foot.next === "commit" && data.unsaved === "ask" && link(`Ask ${role} to commit them`, commit)}
-    </>;
-    return null;
+    return c.id === "tests" && c.state === "bad" && tests === "bad" && foot.next !== "tests" ? link(`Ask ${role} to fix it`, askTests) : null;
   };
+  const opener = (c: ReviewCheck) =>
+    c.id === "conflicts" && c.state === "bad" ? () => show(c.id, () => reviewConflicts(team, role))
+      : c.id === "uncommitted" ? () => show(c.id, () => reviewUnsaved(team, role)) : undefined;
   const discard = () => {
     setReopens("");
     setDialog("discard");
@@ -353,8 +347,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
 
   const choosing = evidenceNote?.state === "ready" && (evidenceNote.claims_state === "choose" || reopened);
   const summary = <>
-    <CheckLines data={shown} note={evidenceNote} lines={lines} open={pane ?? proof} choosing={choosing} readingSaid={foot.reading} follow={follow}
-      compare={(other) => link(`Compare with ${other} ›`, () => void show(() => reviewCompare(team, role, other)))}
+    <CheckLines data={shown} note={evidenceNote} lines={lines} open={pane ?? proof} choosing={choosing} readingSaid={foot.reading} follow={follow} opener={opener}
+      compare={(other) => show(other, () => reviewCompare(team, role, other))}
       onOpen={openRow} onCheck={openChecks} onAgain={again} onTestsStarted={() => refresh()} onTestsSet={() => refresh()} />
     {m.failed && <MergeFailed failed={m.failed} />}
     <FileList files={files} unread={data.unread} open={file?.path} shows={!pane && !view} onPick={pick} />
@@ -383,7 +377,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           <aside className="review-side">
             <div className="side-group title">
               {title ? <h1 className="named">{title}</h1> : <h1>{role}</h1>}
-              <div className="by">By <code>{role}</code> · {plural(data.ahead, "change")}</div>
+              <div className="by">{title && <>By <code>{role}</code> · </>}{plural(data.ahead, "change")}</div>
             </div>
             {summary}
             <PreviewGroup team={team} role={role} pv={pv} />

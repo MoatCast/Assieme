@@ -33,7 +33,7 @@ const skipped = (reason: ReviewerNote["reason"], cap: number, source: string | n
 })[reason ?? "failed"];
 
 /** A note from git alone: why its steps and claims are missing (note.rs `git_only`). */
-const MISSING = (m: NonNullable<ReviewerNote["missing"]>) => `Its steps and claims are missing: ${{
+export const MISSING = (m: NonNullable<ReviewerNote["missing"]>) => `Its steps and claims are missing: ${{
   no_log: m.since ? `no session log was written in its copy after ${m.since}` : "no session log was written in its copy",
   no_edits: "its session log shows no finished work in its copy",
   copy_gone: "its copy moved or was removed",
@@ -240,9 +240,9 @@ function Choice({ team, machine, cap, current, asked, onChoose, onNotNow }: {
   );
 }
 
-/** What stands after the checks: the claims being listed or why they were not, or why the agent's steps are missing. */
+/** What stands after the checks: the claims being listed, or why they were not. */
 export function NoteState({ note, role, choosing, onAgain }: { note: ReviewerNote; role: string; choosing: boolean; onAgain: () => void }) {
-  if (note.state === "not_found" && note.missing) return <p className="evidence-missing">{MISSING(note.missing)}</p>;
+  if (note.state === "not_found" && note.missing) return null; // it has a line of its own
   if (note.state !== "ready") return <p className="evidence-quiet">{SHORT[note.state]}</p>;
   if (choosing) return null;
   if (note.claims_state === "pending") return <CheckRow state="running">Checking what <code>{role}</code> said…</CheckRow>;

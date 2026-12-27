@@ -10,10 +10,10 @@ import NewInstruction from "./NewInstruction";
 import ResultCard, { FindingsLine } from "./ResultCard";
 import Score, { type ViewProps } from "./Score";
 import { useTimeline } from "./TeamMap";
-import { AssiemeBadge, Key, Segmented, TextAction } from "./ui";
+import { AssiemeBadge, IconButton, Key, Segmented, TextAction } from "./ui";
 import "./TeamOverview.css";
 import type { Answer } from "./answers";
-import { clock, errorText, plural, tokens } from "./format";
+import { clock, errorText, plural, taskTitle, tokens } from "./format";
 import { scoreModel, when } from "./teamView";
 import { useTask } from "./useTask";
 import { useTeamCard } from "./useTeamCard";
@@ -85,7 +85,7 @@ function TeamView({ team, map, day, ...rest }: {
 }
 
 /** Paper TaskHeader: the task, how far it is, since when it runs, and the day's tokens, which open the daily limits. */
-function TaskHeader({ team, map, starting, began = Infinity, ended, action, onLimits }: {
+export function TaskHeader({ team, map, starting, began = Infinity, ended, action, onLimits }: {
   team: string; map: TeamMap;
   /** How many agents start; 0 once one runs. */
   starting: number;
@@ -108,7 +108,7 @@ function TaskHeader({ team, map, starting, began = Infinity, ended, action, onLi
   return (
     <div className="overview-head">
       <div className="overview-title">
-        <h2 title={task ?? undefined}>{task ?? team}</h2>
+        <h2 title={task ?? undefined}>{task ? taskTitle(task) : team}</h2>
         <p>{parts.join(" · ")}{budget && <>{parts.length > 0 && " · "}
           <button type="button" title={earlyWarning(team, budget.used, cap, budget.warn_at) ?? undefined} onClick={onLimits}>
             {cap ? `${tokens(budget.used)} of ${tokens(cap)}` : tokens(budget.used)} tokens today ›</button></>}</p>
@@ -205,9 +205,9 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
       ) : notice && (
         <div className="overview-notice">
           <AssiemeBadge />
-          <div className="grow"><b>Assieme now fixes problems on its own:</b> agents making no progress and messages with no new work. If a fix doesn’t work, it pauses the agent and asks you. Each fix is listed below.
-            <div><TextAction align="start" onClick={onOpenFixes}>Change in Settings › Fixes</TextAction></div></div>
-          <Key size="sm" onClick={() => { setNotice(false); void setSetting("fixes_notice", false).catch(() => {}); }}>Close notice</Key>
+          <div className="grow"><b>Assieme now fixes problems on its own</b>
+            <div>If a fix doesn’t work, it pauses the agent and asks you. <TextAction size="sm" onClick={onOpenFixes}>Change in Settings › Fixes</TextAction></div></div>
+          <IconButton icon="close" aria-label="Close notice" onClick={() => { setNotice(false); void setSetting("fixes_notice", false).catch(() => {}); }} />
         </div>
       )}
       <TaskHeader team={team} map={map} starting={starting ? model.startingCount || map.nodes.length : 0} began={began} ended={ended} onLimits={() => setLimits(true)}

@@ -7,7 +7,7 @@ import { didText } from "./FixRow";
 import { HeldLine } from "./MessageWaiting";
 import { kindName } from "./kinds";
 import { AnswerKeys, AssiemeBadge, CheckRow, Key, QuestionCard, Spinner, StatusMark, TextAction, withCode } from "./ui";
-import { andList, clock, errorText, lowerFirst, sentence, upperFirst } from "./format";
+import { andList, clock, errorText, lowerFirst, sentence, taskTitle, upperFirst } from "./format";
 
 const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 const word = (n: number) => WORDS[n] ?? String(n);
@@ -74,7 +74,7 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
   const asking = state === "asking";
   const time = mins(pane.since_s);
   const card = pane.holds ?? doing;
-  const holding = card ? `, holding up “${card}”` : "";
+  const holding = card ? `, holding up “${taskTitle(card)}”` : "";
   const asksFirst = state === "working" || state === "idle"; // Ask first: the agent itself carries on
   const label = asking ? (place === "team" ? `${code(role)} is waiting for you` : `Asking you${time && ` for ${time}`}`) + holding
     : asksFirst ? "Assieme asks before it fixes this"
@@ -158,7 +158,7 @@ function problem(row: ActivityRow) {
   return `${what}.`;
 }
 
-/** Paper "Assieme fixing an agent": what Assieme saw, what it did, how long it keeps checking. */
+/** Paper "Assieme helps an agent, then pauses it and asks": what Assieme saw, what it did, how long it keeps checking. */
 function AssiemeCard({ team, role, row, end, replyHere, onTerminal, onChanged }: {
   team: string; role: string; row: ActivityRow; end?: ReactNode; replyHere?: Reply; onTerminal: () => void; onChanged: () => void;
 }) {

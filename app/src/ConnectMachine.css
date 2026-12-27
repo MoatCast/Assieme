@@ -1,4 +1,4 @@
-/* Connect a machine: Paper "Main window: connect a machine (sheet)". The sheet is the shared one, 560 wide with the frame's padding. */
+/* Connect a machine: Paper "Connect a machine: the form and what follows". The sheet is the shared one, 560 wide with the frame's padding. */
 .ui-sheet.cm-sheet { width: 560px; padding: var(--spacing-5) var(--spacing-7) var(--spacing-5); }
 .cm-head { display: flex; flex-direction: column; gap: var(--spacing-2); }
 .cm-head p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }

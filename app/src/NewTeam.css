@@ -94,7 +94,7 @@
   background: var(--color-ground); color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-code); }
 
 /* 5 Team and start: the agents on the left, the rules line on the right. */
-.team-body { display: flex; gap: var(--spacing-10); flex: 1; padding: var(--spacing-10) var(--spacing-10) var(--spacing-6); }
+.team-body { display: flex; gap: var(--spacing-10); flex: 1; padding: var(--spacing-5) var(--spacing-10) var(--spacing-6); }
 .team-main { display: flex; flex-direction: column; gap: var(--spacing-5); flex: 1; min-width: 0; }
 /* The stage grows with the window (SetupStage.css, --px), and the band has its rightmost 154 art px: the card stops there. */
 @media (min-width: 1024px) {
@@ -109,14 +109,23 @@
 .team-side-title { color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .team-side-part { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .team-side-part b { color: var(--color-text); font-weight: 600; }
-.team-side .ui-text-action, .team-task .ui-text-action, .agent-card-foot .grow .ui-text-action { display: inline; min-height: 0;
+.team-side .ui-text-action, .agent-card-foot .grow .ui-text-action { display: inline; min-height: 0;
   padding: 0; font-size: inherit; line-height: inherit; text-decoration: underline 1px; }
 .team-head { display: flex; flex-direction: column; gap: var(--spacing-2); }
-.team-title { display: flex; align-items: center; gap: var(--spacing-2); }
+.team-title { display: flex; align-items: center; gap: var(--spacing-2); padding-right: var(--spacing-2); /* in line with the blocks' actions */ }
 .team-title h1 { flex: 1; min-width: 0; }
 .team-title .team-rename { flex: 1; min-width: 0; max-width: var(--size-sheet); }
-.team-task { margin: 0; white-space: pre-wrap; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.team-task code { color: var(--color-text); }
+/* The task and the project: two blocks of their own above the team's card. */
+.team-about { display: flex; gap: var(--spacing-3); padding-block: var(--spacing-1); }
+.team-block { display: flex; flex-direction: column; flex: 1; gap: var(--spacing-0_5); min-width: 0; box-sizing: border-box; padding: var(--spacing-2) var(--spacing-4);
+  border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.team-block.project { flex: 0 0 260px; }
+.team-block > div { display: flex; align-items: center; justify-content: space-between; min-height: var(--leading-body); }
+.team-block .label { color: var(--color-text-mute); font: 500 var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.team-block .ui-text-action { margin-block: calc(-1 * var(--spacing-1)); }
+.team-block p { margin: 0; overflow: hidden; color: var(--color-text-soft); white-space: nowrap; text-overflow: ellipsis; }
+.team-block .team-task { color: var(--color-text); font-weight: 500; }
+.team-block code { color: var(--color-text); font-family: var(--font-code); }
 .team-why { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .agent-card { display: flex; flex-direction: column; min-height: 0; border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
 /* What the whole team may do: the card's first row. */
@@ -213,7 +222,7 @@
 .more-line.top { align-items: flex-start; }
 .more-brief { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: pre-wrap;
   display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.more-actions { display: flex; gap: var(--spacing-3); }
+.more-actions { display: flex; align-items: center; gap: var(--spacing-3); }
 .more-rows .ui-text-action { min-height: 0; padding: 0; font-size: var(--text-sm); }
 .more-runs { gap: var(--spacing-2_5) !important; }
 .more-remove { padding-top: var(--spacing-2); border-top: 1px solid var(--color-border); }
@@ -257,7 +266,9 @@
 
 /* The narrow window (as Settings): the team, then what Assieme does for it. */
 @media (max-width: 1023px) {
-  .team-body { flex-direction: column; padding-top: var(--spacing-6); }
+  .team-body { flex-direction: column; }
+  .team-about { flex-direction: column; }
+  .team-block.project { flex: 1; }
   .team-main { flex: none; }
   .team-body.fit { min-height: auto; }
   .fit .agent-groups { max-height: none; overflow: visible; } /* the page scrolls, not the list inside it */

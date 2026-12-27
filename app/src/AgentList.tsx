@@ -12,9 +12,9 @@ import { useAgentDrag } from "./useAgentDrag";
 import { rows } from "./useWindowSelection";
 import "./AgentList.css";
 
-export type View = "overview" | "terminals" | "board" | "activity";
-export type Selection = { kind: "agent"; role: string } | { kind: "view"; view: View }
-  /** The Findings page, opened from Team overview; the row for Team overview stays marked. */
+export type View = "overview" | "terminals" | "board" | "activity" | "findings";
+export type Selection = { kind: "agent"; role: string } | { kind: "view"; view: Exclude<View, "findings"> }
+  /** The Findings page, and the finding the person chose. */
   | { kind: "findings"; finding: number | null };
 
 export const VIEWS: { view: View; label: string; key: string }[] = [
@@ -22,7 +22,9 @@ export const VIEWS: { view: View; label: string; key: string }[] = [
   { view: "terminals", label: "All terminals", key: "⌘⌥2" },
   { view: "board", label: "Board", key: "⌘⌥3" },
   { view: "activity", label: "Activity", key: "⌘⌥4" },
+  { view: "findings", label: "Findings", key: "⌘⌥5" },
 ];
+export const viewSelection = (view: View): Selection => (view === "findings" ? { kind: "findings", finding: null } : { kind: "view", view });
 
 /** The agent's musician, its saved instrument or the guess from its name, at 1× (40 × 52; needs you rises above). */
 export function Face({ team, role, pose, done }: { team?: string | null; role: string; pose: string; done?: boolean }) {
@@ -38,7 +40,7 @@ export function Face({ team, role, pose, done }: { team?: string | null; role: s
 /** The person's follow-up marks, and how to open the next marked agent. */
 type Marks = { on: string[]; toggle: (role: string) => void; next: () => void };
 
-function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | null; row: Row; selected: boolean; marks?: Marks; onSelect: (s: Selection) => void }) {
+export function AgentRow({ team, row, selected, marks, onSelect }: { team?: string | null; row: Row; selected: boolean; marks?: Marks; onSelect: (s: Selection) => void }) {
   const dragging = useContext(Dragging) === row.role;
   const marked = !!marks?.on.includes(row.role);
   const needs = row.dot === "needs" || (row.dot === "stale" && row.tone === "needs");
@@ -207,7 +209,7 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
   /** The views' counts; none when no team runs. */
   views?: Record<View, string>;
   marks?: Marks;
-  /** ⌘⌥1–4 beside the views instead of their counts while ⌘ and ⌥ are held (Paper "keyboard focus order"). */
+  /** ⌘⌥1–5 beside the views instead of their counts while ⌘ and ⌥ are held (Paper "keyboard focus order"). */
   onSelect: (s: Selection) => void;
   /** Above the agents: a plan near its limit. */
   children?: ReactNode;
@@ -277,10 +279,10 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
       {start}
       {views && <div className="list-views">
         {VIEWS.map((v) => {
-          const on = selected.kind === "view" ? selected.view === v.view : selected.kind === "findings" && v.view === "overview";
+          const on = (selected.kind === "view" ? selected.view : selected.kind) === v.view;
           return (
             <button key={v.view} type="button" className={on ? "list-view selected" : "list-view"} aria-current={on ? "true" : undefined}
-              aria-keyshortcuts={v.key.replace("⌘", "Meta+").replace("⌥", "Alt+")} data-entry={`view:${v.view}`} onClick={() => onSelect({ kind: "view", view: v.view })}>
+              aria-keyshortcuts={v.key.replace("⌘", "Meta+").replace("⌥", "Alt+")} data-entry={`view:${v.view}`} onClick={() => onSelect(viewSelection(v.view))}>
               <span className="view-name">{v.label}</span>
               <span className="view-count">{keys ? v.key : views[v.view]}</span>
             </button>

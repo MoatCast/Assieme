@@ -9,7 +9,7 @@ import { askCheck, atTime, closedByYou, confirmation, countLine, isOpen, lastFix
 import { errorText, plural } from "./format";
 import { tickStep } from "./GettingStarted";
 import { StepPane, type OpenStep } from "./ReviewDiff";
-import { Checkbox, Key, Notice, StatusMark, TextAction } from "./ui";
+import { Checkbox, IconButton, Key, Notice, StatusMark, TextAction } from "./ui";
 import { useQueuedPoll } from "./usePoll";
 import "./Findings.css";
 
@@ -222,6 +222,7 @@ export default function Findings({ team, data, panes, waiting, open, narrow, onO
             <div className="findings-count">
               <h2>{countLine(openOnes).split(" · ")[0]}</h2>
               {subtitle && <p>{subtitle}</p>}
+              {items.length === 0 && <p>Findings from your agents appear here.</p>}
             </div>
             <ul aria-label="Findings">
               {items.map((f) => (
@@ -291,7 +292,7 @@ function Detail({ finding: f, steps, onStep, onOpenFile }: {
         <div className="finding-code">
           <div className="finding-code-head">
             <code>{f.file}</code>
-            {f.address && <TextAction size="sm" onClick={() => onOpenFile(f.address!)}>Open in editor</TextAction>}
+            {f.address && <IconButton icon="editor" onClick={() => onOpenFile(f.address!)} />}
           </div>
           {f.code && (
             <div className="finding-code-lines" role="region" aria-label={f.file} tabIndex={0}>

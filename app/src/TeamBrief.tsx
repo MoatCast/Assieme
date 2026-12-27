@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { briefAnswer, briefGet, briefRemove, briefSave, fieldOf, type TeamBriefData } from "./bridge";
-import { Dropdown, Key, SidePanel, TextAction, TextField } from "./ui";
+import { Dropdown, IconButton, Key, SidePanel, TextAction, TextField } from "./ui";
 import "./Sheets.css";
 
 /** "today at 14:02", "yesterday", or the date for an older one. */
@@ -79,7 +79,7 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
                 : <b className="answer">{answers[d.id] ?? d.a}</b>}
               <span className="sp-small">Asked by <code>{d.role}</code> {when(d.ms)}</span>
             </div>
-            <TextAction size="sm" aria-label={`Remove: ${d.q}`} onClick={() => setRemoved([...removed, d.id])}>Remove</TextAction>
+            <IconButton icon="remove" aria-label={`Remove: ${d.q}`} onClick={() => setRemoved([...removed, d.id])} />
           </div>
         ))}
         {brief && !decisions.length && <p className="sp-mute" style={{ paddingTop: "var(--spacing-3)" }}>None yet.</p>}

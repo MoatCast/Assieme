@@ -8,7 +8,7 @@ import { guessSeat } from "./band";
 import FolderSheet from "./FolderSheet";
 import { Head } from "./settings/parts";
 import "./Settings.css";
-import { Dropdown, Key, Segmented, Sheet, SidePanel, TextAction, TextField } from "./ui";
+import { Dropdown, IconButton, Key, Segmented, Sheet, SidePanel, TextAction, TextField } from "./ui";
 import { errorText } from "./format";
 import { canContain } from "./kinds";
 import { useKept } from "./useKept";
@@ -305,7 +305,7 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
     }
     if (s.paused) out.push(<Key key="pause" size="sm" onClick={() => act(() => schedulePause(s.id, false))}>Resume schedule</Key>);
     else out.push(link("pause", "Pause schedule", () => void act(() => schedulePause(s.id, true))));
-    out.push(link("edit", "Edit", () => openSheet(s)));
+    out.push(<IconButton key="edit" icon="edit" onClick={() => openSheet(s)} />);
     return out;
   };
   const tone = (s: Schedule) => (s.state === "running" ? "running" : s.paused ? "paused" : s.result === "failed" ? "bad" : s.result === "ended" ? "warn" : "");

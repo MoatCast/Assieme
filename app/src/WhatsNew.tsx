@@ -73,7 +73,7 @@ function OlderRow({ release }: { release: Release }) {
   );
 }
 
-/** Paper "What's new: change log sheet, update ready": the downloaded version first with its key, the installed one
+/** Paper "What's new: change log, update ready": the downloaded version first with its key, the installed one
  *  open, the older ones folded. */
 export function WhatsNew({ state, onClose }: { state: UpdateState | null; onClose: () => void }) {
   const [releases, setReleases] = useState<Release[] | "failed" | null>(null);

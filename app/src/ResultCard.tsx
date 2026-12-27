@@ -4,7 +4,7 @@ import { useState } from "react";
 import { agentWork, type AgentWork, type FindingsData, type ReviewWaiting, type TeamFinding, type TeamMap } from "./bridge";
 import { cut } from "./FinishedCard";
 import { FindingVerdict } from "./Findings";
-import { countLine, isOpen, PRIORITY, sorted, unmergedFixes } from "./findingText";
+import { countLine, isOpen, PRIORITY, sorted, unmergedFixes, verdict } from "./findingText";
 import { andList, clock, passes, plural, didNotFinish } from "./format";
 import { isGroup, type ListModel } from "./listModel";
 import { Key, StatusMark, TextAction, withCode } from "./ui";
@@ -106,7 +106,7 @@ export default function ResultCard({ team, map, model, data, waiting, onFindings
           </>
         ) : open.length > 0 && (
           <ul className="result-findings">
-            {open.slice(0, SHOWN).map((f) => <li key={f.id}><FindingItem finding={f} onOpen={onFindings} /></li>)}
+            {open.slice(0, SHOWN).map((f) => <li key={f.id}><FindingItem card finding={f} onOpen={onFindings} /></li>)}
           </ul>
         )}
       </div>
@@ -128,19 +128,30 @@ function Tests({ tests }: { tests: ReviewWaiting["tests"] }) {
   );
 }
 
-/** One open finding: its priority, title, place, what it means and whether another agent confirmed it. */
-export function FindingItem({ finding: f, onOpen }: { finding: TeamFinding; onOpen: (id: number) => void }) {
-  return (
-    <div className="finding-item">
+/** One open finding: its priority, title, place and whether another agent confirmed it, on one line. In the result card
+ *  (`card`) also what it means and who confirmed it. */
+export function FindingItem({ finding: f, onOpen, card }: { finding: TeamFinding; onOpen: (id: number) => void; card?: boolean }) {
+  const v = verdict(f);
+  if (card) return (
+    <div className="finding-item card">
       <span className={`finding-priority ${f.priority}`}>{PRIORITY[f.priority]}</span>
-      <div className="finding-item-text">
-        <div className="finding-item-what">
-          <button type="button" onClick={() => onOpen(f.id)}>{f.title} ›</button>
-          <code>{f.file}, line {f.line}</code>
-        </div>
+      <div className="finding-text">
+        <button type="button" onClick={() => onOpen(f.id)}>{f.title} ›</button>
+        <code>{f.file}, line {f.line}</code>
         <p>{f.explanation}</p>
       </div>
       <FindingVerdict finding={f} />
+    </div>
+  );
+  return (
+    <div className="finding-item">
+      <span className={`finding-priority ${f.priority}`}>{PRIORITY[f.priority]}</span>
+      <button type="button" onClick={() => onOpen(f.id)}>{f.title} ›</button>
+      <code title={f.file}>{f.file}, line {f.line}</code>
+      <span className={v.mute ? "finding-verdict mute" : "finding-verdict"}>
+        <span className="slot">{v.mark && <StatusMark state={v.mark} />}</span>
+        <span>{v.short}</span>
+      </span>
     </div>
   );
 }

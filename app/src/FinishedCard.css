@@ -1,4 +1,4 @@
-/* Paper "Done: finish order, merge order, review queue, finished card headline (11 Dec)". */
+/* Paper "Finished card, merge order and review queue". */
 .finished { margin: 0 var(--spacing-7); }
 :is(.panel-said, .panel-note, .panel-usage:not(:empty), .agent-panel > .ui-card) ~ .finished { margin-top: var(--spacing-3); }
 .finished .ui-card-actions:empty { display: none; }
@@ -15,8 +15,6 @@
 .queue { display: flex; flex-direction: column; gap: var(--spacing-6); margin: 0 var(--spacing-7) var(--spacing-6); }
 .queue-nav { display: flex; align-items: center; gap: var(--spacing-4); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text); }
 .queue-nav strong { font-weight: 600; }
-.queue-nav .queue-step { text-decoration: none; }
-.queue-nav .queue-step:disabled { color: var(--color-text-soft); }
 .queue-order { display: flex; flex-direction: column; gap: var(--spacing-2); }
 .queue-label { color: var(--color-text-mute); font-size: var(--text-xs); font-weight: 600; line-height: var(--leading-xs); }
 .queue-steps { display: flex; flex-wrap: wrap; gap: var(--spacing-2); }

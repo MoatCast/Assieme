@@ -94,7 +94,7 @@
 /* the usage warning's box stands between them, also empty */
 :is(.panel-said, .panel-note, .panel-usage:not(:empty), .agent-panel > .ui-card) ~ :is(.panel-card, .ui-card, .panel-said, .panel-queued, .panel-usage:not(:empty)) { margin-top: var(--spacing-3); }
 
-/* Paper "Needs you: reason line, Not a problem, one card for several agents, usage (11 Dec)". */
+/* Paper "Needs you: reasons, shared cards, plan limits". */
 .panel-card + .panel-card { margin-top: var(--spacing-3); }
 /* Paper "More windows 3": in the agent's own window the head is the top bar, past the Mac's window buttons. */
 .panel-head.panel-bar { align-items: center; gap: var(--spacing-2); height: var(--size-bar); box-sizing: border-box; flex-shrink: 0;

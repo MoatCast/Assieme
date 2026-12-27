@@ -22,7 +22,7 @@ export function shortName(target: string) {
 export const installNote = (name: React.ReactNode) => <>It goes into <code>~/.local/bin</code> on {name} and needs no administrator password. You can close this; the install keeps going. To see the result, open Connect a machine… again and look under Connected machines.</>;
 
 /** Connect a machine: pick a host (SSH config, Tailscale or typed), test it, Assieme sets itself up there.
- *  From Paper "Main window: connect a machine (sheet)" and "action results (states)". */
+ *  From Paper "Connect a machine: the form and what follows" and "action results (states)". */
 export default function ConnectMachine({ onClose, onUse, pollMs = 1000 }: {
   onClose: () => void;
   onUse: (machine: string) => void;

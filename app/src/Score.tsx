@@ -132,7 +132,6 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
 
   const legend = <>
     {(["working", "no_progress", "waiting"] as const).filter((k) => kinds.has(k) || (k === "working" && !kinds.size)).map((k) => <span key={k}><i className={`score-mark ${k}`} />{LEGEND[k]}</span>)}
-    {rows.some((r) => r.received.some((x) => seen(x.at))) && <span><i className="score-mark received" />Work received</span>}
     {(helps.length > 0 || setupX !== null) && <span><i className="score-mark helped" />Assieme helped</span>}
   </>;
 
@@ -209,7 +208,6 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
               </span>
             );
           })}
-          {rows.flatMap((r, row) => r.received.filter((x) => seen(x.at)).map((x, i) => <i key={`${r.role}-${i}`} className="received" style={{ left: left(x.at), top: middle(row) }} />))}
         </div>
       </div>
     )}

@@ -470,6 +470,10 @@ export type Pane = {
   cause?: string | null;
   /** This problem, for Not a problem; a new problem has a new key. */
   key?: string;
+  /** What it asks is a permission request, or a menu Assieme can't place: never dismissed. */
+  asks_permission?: boolean;
+  /** The person closed its question or problem without an answer: an idle one hasn't finished. */
+  dismissed?: boolean;
   fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; /** The person keeps it paused until midnight. */ kept?: boolean; who?: string; detail?: string; pause?: { at: string; of: string; /** Its memory still fills up after Assieme’s help. */ memory?: boolean };
     ask?: FixAsk;
     /** Why the person's last answer to it never arrived, once its hold ended. */
@@ -601,8 +605,9 @@ export const paneAct = (a: { team: string; role: string; fix: string; button: st
 export type HeldAnswer = { id: string; role: string; text: string; at: string; until: number };
 /** pane.act on an answer button also returns `held`; Undo calls this before `until`. */
 export const answerUndo = (id: string) => call<Done>("answer.undo", { id });
-/** Not a problem: closes this Needs you entry and saves the owner's label. */
-export const needsDismiss = (team: string, role: string, key: string) => call<Done>("needs.dismiss", { team, role, key });
+/** Not a problem: closes this Needs you entry and saves the owner's label. A dismissed `question` saves none. */
+export const needsDismiss = (team: string, role: string, key: string, question = false) =>
+  call<Done>("needs.dismiss", { team, role, key, ...(question && { question }) });
 export type AgentDetail = {
   role: string;
   cli: AgentKind;
@@ -1021,9 +1026,11 @@ export type BoardCard = {
   needs_you: boolean;
   /** The team's own first task. */
   own?: boolean;
+  /** Finished and taken off the board; it still counts as done. */
+  cleared?: boolean;
   moved_s: number;
   /** Doing: what its agent is up to right now. */
-  agent?: Pick<Pane, "role" | "state" | "since_s" | "detail" | "fix" | "reachable"> | null;
+  agent?: Pick<Pane, "role" | "state" | "since_s" | "detail" | "fix" | "reachable"> & Partial<Pick<Pane, "key" | "asks_permission">> | null;
   /** Review: what the brain knows about its agent's branch; null when there is none. */
   branch?: { ahead: number; files: number; add: number; del: number; tests: Pick<ReviewCheck, "state" | "text"> | null; notes: string[] } | null;
 };

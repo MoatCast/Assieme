@@ -1,4 +1,4 @@
-/* Paper "What's new: change log sheet, update ready" */
+/* Paper "What's new: change log, update ready" */
 .whats-new { display: flex; flex-direction: column; max-height: 520px; overflow-y: auto; }
 .whats-new section > header { display: flex; align-items: baseline; gap: var(--spacing-2); padding-bottom: var(--spacing-3); }
 .whats-new section > header .when { flex: 1; }

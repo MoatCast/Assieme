@@ -119,7 +119,7 @@ test("a question: how long it asks, the question, numbered answers and a reply l
   expect(two.className).toContain("secondary");
   expect(within(card).queryByText(/Recommended by the agent/)).toBeNull();
   expect(one.textContent).toBe("1Behind a flag");
-  expect(within(card).getByRole("button", { name: "Write a reply" }).className).toContain("ui-text-action");
+  expect(within(card).getByRole("button", { name: "Write a reply" }).className).toContain("ui-icon-button");
 });
 
 test("the agent's recommended answer is the one ivory key, named above the answers", async () => {
@@ -931,7 +931,7 @@ test("a permission request: no numbers, no digit answers it, and Don't allow sta
   await act(async () => { fireEvent.keyDown(window, { key: "1" }); });
   expect(b.paneAct).not.toHaveBeenCalled();
   expect(within(card).queryByRole("button", { name: "Not a problem" })).toBeNull();
-  const buttons = [...card.querySelectorAll(".ui-card-actions button")].map((x) => x.textContent);
+  const buttons = [...card.querySelectorAll(".ui-card-actions button")].map((x) => x.textContent || x.getAttribute("aria-label"));
   expect(buttons).toEqual(["Allow once", "Don’t allow", "Write a reply"]);
   await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Don’t allow" })); });
   expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder-1", fix: "perm", button: "deny" });
