@@ -95,8 +95,18 @@ fn send_within(line: &[u8], socket: &Path, timeout: std::time::Duration) -> bool
 /// The `gate.delivered` write's own budget: the hint is already printed, so a busy brain gets longer than a signal.
 const CONFIRM_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// `asm hook usage [--then <command>]`, Claude Code's status line command: hands the plan's two windows, and only those,
-/// to the brain, then runs the person's own status line with the same input. Returns what that printed.
+/// How many tokens this session holds before Claude Code compacts it. The status line gives no such number (400K on most
+/// 1M models, or the person's own setting), only how much of it is used; before the first answer, the model's window.
+pub fn memory_size(input: &serde_json::Value) -> Option<i64> {
+    let w = &input["context_window"];
+    let window = w["context_window_size"].as_i64()?;
+    let tokens = w["total_input_tokens"].as_f64().unwrap_or(0.0);
+    let used = w["used_percentage"].as_f64().filter(|used| *used > 0.0 && tokens > 0.0);
+    Some(used.map_or(window, |used| ((tokens * 100.0 / used).round() as i64).min(window)))
+}
+
+/// `asm hook usage [--then <command>]`, Claude Code's status line command: hands the plan's two windows and the
+/// session's memory size, and only those, to the brain, then runs the person's own status line with the same input. Returns what that printed.
 pub fn usage(stdin: &[u8], then: Option<&str>, socket: &Path) -> Vec<u8> {
     let input: serde_json::Value = serde_json::from_slice(stdin).unwrap_or_default();
     let mut windows = serde_json::Map::new();
@@ -107,8 +117,13 @@ pub fn usage(stdin: &[u8], then: Option<&str>, socket: &Path) -> Vec<u8> {
             windows.insert(name.into(), numbers);
         }
     }
-    if !windows.is_empty() {
-        let call = serde_json::json!({"jsonrpc": "2.0", "method": "signals.add", "params": {"usage": windows}});
+    let memory = input["session_id"].as_str().zip(memory_size(&input));
+    if memory.is_some() || !windows.is_empty() {
+        let mut params = serde_json::json!({"usage": windows});
+        if let Some((session, size)) = memory {
+            params["memory"] = serde_json::json!({"session": session, "size": size});
+        }
+        let call = serde_json::json!({"jsonrpc": "2.0", "method": "signals.add", "params": params});
         send(format!("{call}\n").as_bytes(), socket);
     }
     let Some(command) = then else { return vec![] };

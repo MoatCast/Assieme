@@ -729,12 +729,7 @@ pub fn live_findings(agents: &[Agent], now: Timestamp) -> Vec<Value> {
     let active: Vec<&Agent> = agents.iter().filter(|a| a.state != crate::status::EXITED).collect();
     let memory_full = crate::settings::threshold("memory_full"); // read once, not per agent
     for a in &active {
-        // a memory size only when the log proves it: Codex states it, and a Claude Code agent past 200K has 1M
-        let known = if a.source == "codex" {
-            a.context_limit.filter(|l| *l != 0)
-        } else {
-            (a.context > 200_000).then_some(1_000_000)
-        };
+        let known = crate::status::memory_limit(a).filter(|l| *l != 0);
         let rate = growth_now(&a.samples);
         let Some(known) = known.filter(|_| rate >= GROWTH_LIVE) else { continue };
         let minutes = (memory_full * known as f64 - a.context as f64) / rate as f64 * 60.0;

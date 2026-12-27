@@ -256,6 +256,7 @@ impl Signals {
                 }
                 if p["usage"].is_object() {
                     crate::limits::note_claude(&p["usage"], Timestamp::now()); // `asm hook usage`: kept apart, no signal
+                    crate::status::note_memory(&p["memory"]);
                     return Ok(serde_json::json!({"ok": true}));
                 }
                 let s = serde_json::from_value::<Signal>(p.clone())
