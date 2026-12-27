@@ -124,9 +124,10 @@ pub(super) fn blocked_check(blocked: &[PathBuf]) -> Value {
 }
 
 /// One result from each folder's run: a failure first, the one with failed tests before the others, then a run that was
-/// stopped, then one that couldn't start, then the packages that couldn't run. A result names its folder when it is not
-/// the top folder's alone. Its skipped tests are those of all runs, and left out when one did not say. `unfinished` when
-/// a run was stopped, or one failed and others did not run; `none_failed` beside it when no folder's run failed.
+/// stopped, then one that couldn't start, then the packages that couldn't run, then a pass whose output counted a failed
+/// test. A result names its folder when it is not the top folder's alone. Its skipped tests are those of all runs, and
+/// left out when one did not say. `unfinished` when a run was stopped, or one failed and others did not run;
+/// `none_failed` beside it when no folder's run failed.
 pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Value {
     let named = |(dir, v): &(PathBuf, Value)| {
         let mut v = v.clone();
@@ -135,8 +136,11 @@ pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Va
         }
         v
     };
+    fn some_failed(v: &Value) -> bool {
+        v["failed"].as_i64() > Some(0)
+    }
     let first = |is: fn(&Value) -> bool| results.iter().find(|(_, v)| is(v));
-    let worst = first(|v| v["state"] == "bad" && v["failed"].as_i64() > Some(0))
+    let worst = first(|v| v["state"] == "bad" && some_failed(v))
         .or(first(|v| v["state"] == "bad" && v["none_failed"] != true))
         .or(first(|v| v["state"] == "bad"))
         .or(first(|v| v["state"] != "ok"));
@@ -148,10 +152,18 @@ pub(super) fn combine(results: Vec<(PathBuf, Value)>, blocked: &[PathBuf]) -> Va
         named(worst)
     } else if !blocked.is_empty() {
         let mut v = blocked_check(blocked);
-        let pass = if ran.is_empty() { String::new() } else { format!("Tests pass in {}.", places(&ran)) };
-        let said = [&pass, &without, v["detail"].as_str().unwrap_or("")];
-        v["detail"] = json!(said.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" "));
+        let (counted, clean): (Vec<_>, Vec<_>) =
+            results.iter().filter(|(_, v)| v["none_ran"] != true).partition(|(_, v)| some_failed(v));
+        let clean: Vec<&Path> = clean.into_iter().map(|(d, _)| d.as_path()).collect();
+        let pass = if clean.is_empty() { String::new() } else { format!("Tests pass in {}.", places(&clean)) };
+        let mut said = vec![pass];
+        said.extend(counted.into_iter().map(|r| format!("{}.", named(r)["text"].as_str().unwrap_or(""))));
+        said.extend([without, v["detail"].as_str().unwrap_or("").to_string()]);
+        said.retain(|s| !s.is_empty());
+        v["detail"] = json!(said.join(" "));
         v
+    } else if let Some(counted) = first(some_failed) {
+        named(counted)
     } else if let [one] = &results[..] {
         named(one)
     } else if ran.is_empty() {

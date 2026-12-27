@@ -433,6 +433,27 @@ fn a_combined_result_is_as_bad_as_its_worst() {
     }
 }
 
+/// A pass whose output counted a failed test keeps its counts beside the other folders.
+#[test]
+fn a_pass_with_a_failed_count_keeps_its_counts() {
+    let at = |dir: &str, out: &str| (PathBuf::from(dir), test_result(&["pytest".to_string()], 0, out));
+    let api = || at("api", "1 failed, 9 passed in 0.1s\n");
+    for (out, said) in [("3 passed in 0.1s\n", "Tests pass in web. "), ("2 skipped in 0.1s\n", "")] {
+        let web = || at("web", out);
+        for results in [vec![api(), web()], vec![web(), api()]] {
+            let got = combine(results.clone(), &[]);
+            assert_eq!(
+                (&got["state"], &got["text"], &got["failed"]),
+                (&json!("ok"), &json!("api: Tests pass, 9 of 10"), &json!(1))
+            );
+            let got = combine(results, &["lib".into()]);
+            let detail = got["detail"].as_str().unwrap();
+            assert_eq!(got["state"], "none");
+            assert!(detail.starts_with(&format!("{said}api: Tests pass, 9 of 10. ")), "{detail}");
+        }
+    }
+}
+
 #[test]
 fn each_changed_package_is_tested_or_named() {
     let d = tempfile::tempdir().unwrap();
