@@ -5,6 +5,7 @@ import { HELD } from "./MessageWaiting";
 import { Key, QuestionCard, Spinner, StatusMark, TextAction, type CardTone, withCode } from "./ui";
 import "./FinishedCard.css";
 import { andList, errorText, plural } from "./format";
+import { ranTogether } from "./ReviewTests";
 import { MergeFailed, Refusal, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
 
@@ -37,10 +38,10 @@ export function headlineText(h: Headline, ahead: number): ReactNode {
  *  With others besides the ones that also fail on main, only for those. */
 function fixRequest(h: Headline): string {
   const failed = h.tests?.total ? h.tests.total - (h.tests.passed ?? 0) : 0;
-  const fail = failed > 0 ? `${failed} of ${h.tests!.total} tests fail` : "Tests fail";
+  const fail = (failed > 0 ? `${failed} of ${h.tests!.total} tests fail.` : "Tests fail.") + ranTogether(h.tests?.with);
   const others = besides(h.claim_check), tests = h.claim_check?.tests ?? [];
-  if (!others) return `${fail}. Please fix this and commit.`;
-  return `${fail}. ${andList(tests.map((t) => `\`${t}\``))} also ${tests.length === 1 ? "fails" : "fail"} on main. Please fix the other ${others === 1 ? "one" : others} and commit.`;
+  if (!others) return `${fail} Please fix this and commit.`;
+  return `${fail} ${andList(tests.map((t) => `\`${t}\``))} also ${tests.length === 1 ? "fails" : "fail"} on main. Please fix the other ${others === 1 ? "one" : others} and commit.`;
 }
 
 /** How many tests failed on the branch besides the ones that fail on main too; 0 when none did or it is not known. */

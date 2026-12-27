@@ -30,6 +30,8 @@ pub(super) struct Heard {
 /// What the reviewer's note reads of an agent's branch, as `get` reads it.
 pub(crate) struct NoteBranch {
     pub project: String,
+    /// The branch it merges into, by its own name.
+    pub base: String,
     pub branch: String,
     pub path: String,
     pub tip: String,
@@ -248,6 +250,7 @@ impl Review {
             diff: (diff.len() <= MAX_DIFF).then_some(diff),
             shared: self.overlaps(&project, team, role, &changed),
             changed,
+            base: own_branch(&project, &base),
             project,
             branch,
             path,

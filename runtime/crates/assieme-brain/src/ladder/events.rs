@@ -52,7 +52,8 @@ pub struct Event {
     pub tree: Option<String>,
     /// What stopped a call that needs the person; no text is kept.
     pub blocker: Option<Blocker>,
-    /// A prompt that is Assieme's own "No progress" message (`live::asks_for_progress`).
+    /// A prompt nobody wrote to help it on: Assieme's own "No progress" message (`live::asks_for_progress`), or the
+    /// summary Claude Code adds once the memory is full.
     pub nudge: bool,
 }
 
@@ -335,6 +336,11 @@ fn claude_rows(rows: &[Map<String, Value>], keep: bool) -> Read<Builder> {
         } else if kind == Some("user") && !get_true(Some(o), "isMeta") {
             if let Some(text) = adapters::try_text_of(content.unwrap_or(&Value::Null))?.filter(|t| !t.is_empty()) {
                 b.prompt(at, &text);
+                if get_true(Some(o), "isCompactSummary")
+                    && let Some(e) = b.out.events.last_mut()
+                {
+                    e.nudge = true;
+                }
             }
             for block in blocks.iter().filter(|x| is(x, "tool_result")) {
                 let id = id_of(block.get("tool_use_id"));
@@ -541,6 +547,10 @@ mod tests {
         let then = |text: &str| [bash("a", "ls", false, "").to_vec(), vec![said(text)]].concat();
         assert_eq!(seen(&then("carry on")), Some(1));
         assert_eq!(seen(&then(crate::live::NO_PROGRESS_NUDGE)), Some(0), "Assieme's own message is not progress");
+        let mut summary = said("This session is being continued from a previous conversation.");
+        summary["isCompactSummary"] = json!(true);
+        let full = [bash("a", "ls", false, "").to_vec(), vec![summary]].concat();
+        assert_eq!(seen(&full), Some(0), "a full memory's summary is not a message");
     }
 
     #[test]

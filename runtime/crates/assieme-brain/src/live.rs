@@ -237,9 +237,14 @@ pub const SAME_COMMAND_NUDGE: &str = "assieme: you have run the same command sev
 pub const NO_PROGRESS_NUDGE: &str = "assieme: you have had no saved edit or passing test for a while. Try a different \
                                      approach, or say what is blocking you.";
 
+/// The nudge for an agent without progress whose memory keeps filling up (`status::Agent::filling`).
+pub const MEMORY_NUDGE: &str = "assieme: your memory has filled up several times in the last 15 minutes, with no saved \
+                                edit or passing test. Read less at a time: save long output to a file and read only \
+                                the lines you need, and read large files in parts.";
+
 /// Whether a message is a nudge that asks for progress, so it can't count as progress itself.
 pub fn asks_for_progress(text: &str) -> bool {
-    [SAME_COMMAND_NUDGE, NO_PROGRESS_NUDGE].contains(&text.trim())
+    [SAME_COMMAND_NUDGE, NO_PROGRESS_NUDGE, MEMORY_NUDGE].contains(&text.trim())
 }
 
 /// §20: a background command with no output and no CPU for 20 minutes.
@@ -247,7 +252,9 @@ pub const RERUN: &str = "assieme: your background command has had no output and 
                          hung. Stop it, then run it again. If it hangs again, say what blocks it.";
 
 fn nudge_text(a: &Agent) -> &'static str {
-    if a.detail.starts_with("same command") {
+    if a.filling.is_some() {
+        MEMORY_NUDGE
+    } else if a.detail.starts_with("same command") {
         SAME_COMMAND_NUDGE
     } else if a.detail == status::NO_PROGRESS {
         NO_PROGRESS_NUDGE

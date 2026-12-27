@@ -1,5 +1,6 @@
 //! Reading an agent's own log: the row readers, the Claude and Codex parsers, and the cache that skips unchanged files.
 use super::*;
+use crate::ladder::events::{self, Progress};
 use crate::util::lock;
 
 /// The JSON objects in the last `size` bytes of a log. The first line is dropped when the file is bigger: it is cut.
@@ -270,6 +271,16 @@ pub(super) fn kept(
     {
         p.since = p.since.min(was.since); // the last progress has left the tail: still where an earlier reading saw it
     }
+    // one full memory takes megabytes of log, so the fills an earlier reading saw have left the tail too
+    // shortcut: a brain that has just started counts from its first reading
+    if let Some(k) = lock(&READ).get(&key).filter(|k| k.ino == ino) {
+        let first = agent.fills.first().map(|f| f.at);
+        let left = k.agent.fills.iter().filter(|f| first.is_none_or(|t| f.at < t)).cloned();
+        agent.fills = left.chain(std::mem::take(&mut agent.fills)).collect();
+    }
+    if let Some(hour) = agent.last.map(|t| t - jiff::SignedDuration::from_hours(1)) {
+        agent.fills.retain(|f| f.at >= hour);
+    }
     if let Some(mtime) = mtime {
         let k = Kept {
             mtime,
@@ -283,6 +294,31 @@ pub(super) fn kept(
         lock(&READ).insert(key, k);
     }
     Ok((agent, meta))
+}
+
+type Row = Map<String, Value>;
+
+/// `first` and the log's last rows, with the progress they show: its tail and all that was written since the last
+/// reading, and further back until a call has finished. Claude Code writes over `TAIL_BYTES` of notes after a full memory.
+fn recent_rows(
+    path: &Path,
+    show_text: bool,
+    first: Option<Row>,
+    progress: impl Fn(&[Row]) -> Option<Progress>,
+) -> Read<(Vec<Row>, Option<Progress>)> {
+    const MOST: u64 = 8 * TAIL_BYTES;
+    let len = std::fs::metadata(path).map_err(|_| Bad)?.len();
+    let seen = lock(&READ).get(&(path.to_path_buf(), show_text)).map_or(len, |k| k.len);
+    let mut size = (len.saturating_sub(seen) + TAIL_BYTES).min(MOST);
+    loop {
+        let rows = tail_rows(path, size).map_err(|_| Bad)?;
+        let rows: Vec<Row> = first.iter().cloned().chain(rows).collect();
+        let shown = progress(&rows);
+        if shown.is_some() || size >= len.min(MOST) {
+            return Ok((rows, shown));
+        }
+        size = (size * 2).min(MOST);
+    }
 }
 
 /// The first `cwd` a Claude Code log records: the folder it was started in.
@@ -303,9 +339,10 @@ pub(super) fn claude_log(
     kept(path, show_text, keep, |stamp| {
         let mut a = Agent::new("", "claude-code", path);
         let rules = recording(rules_for, stamp);
-        let rows = tail_rows(path, TAIL_BYTES).map_err(|_| Bad)?;
+        let (rows, progress) =
+            recent_rows(path, show_text, None, |rows| events::progress(&events::claude(rows).events))?;
         read_claude(&mut a, &rows, show_text, &rules, stamp)?;
-        a.progress = crate::ladder::events::progress(&crate::ladder::events::claude(&rows).events);
+        a.progress = progress;
         a.started_in = first_cwd(path);
         Ok((a, None))
     })
@@ -317,10 +354,11 @@ pub(super) fn codex_log(path: &Path, show_text: bool, keep: bool) -> Read<(Agent
         let first = first_row(path).map_err(|_| Bad)?;
         let Value::Object(first_map) = &first else { return Err(Bad) };
         let meta = or_obj(first_map.get("payload"))?.cloned().map(Value::Object).unwrap_or_else(|| json!({}));
-        let mut rows = vec![first_map.clone()];
-        rows.extend(tail_rows(path, TAIL_BYTES).map_err(|_| Bad)?);
+        let (rows, progress) = recent_rows(path, show_text, Some(first_map.clone()), |rows| {
+            events::progress(&events::codex(rows).events)
+        })?;
         read_codex(&mut a, &rows, show_text, stamp)?;
-        a.progress = crate::ladder::events::progress(&crate::ladder::events::codex(&rows).events);
+        a.progress = progress;
         Ok((a, Some(meta)))
     })
 }
@@ -365,6 +403,30 @@ pub(super) fn shells_ended(agent: &mut Agent, text: &str) {
     }
 }
 
+/// Keeps what a call's output adds to the memory (`status::Fill`).
+fn note_fill(agent: &mut Agent, at: Timestamp, tool: &str, command: &str, size: usize) {
+    let inner = crate::shell::commands_of(Some(command)); // Codex's script names the commands it ran
+    let command = inner.first().map_or(command, String::as_str);
+    let job = detect::heavy_runs(command, &[]).into_iter().next().map(|(_, _, label)| label);
+    // a command that can't be read has no program: its first word can be a variable that holds a secret
+    let program = || crate::shell::segments(command).and_then(|_| crate::shell::program(command));
+    let what = match job.or_else(program) {
+        Some(program) => format!("the output of `{program}`"), // never its arguments: they can hold secrets
+        None if tool == "Read" => "the files it read".into(),
+        None => String::new(),
+    };
+    agent.fills.push(Fill { at, what: Some(what), size });
+}
+
+/// About how many characters of memory an output takes. An image takes about 1,500 tokens, whatever its encoding.
+fn size_of(content: Option<&Value>) -> usize {
+    match content {
+        Some(Value::String(t)) => t.len(),
+        Some(Value::Array(blocks)) => blocks.iter().map(|b| b["text"].as_str().map_or(6000, str::len)).sum(),
+        _ => 0,
+    }
+}
+
 pub(super) fn read_claude(
     agent: &mut Agent,
     rows: &[Map<String, Value>],
@@ -376,6 +438,11 @@ pub(super) fn read_claude(
         let kind = o.get("type").and_then(Value::as_str);
         if kind == Some("system") && o.get("subtype").and_then(Value::as_str) == Some("compact_boundary") {
             agent.context = 0; // history was summarised, and no usage row may follow until its next call
+            if o.get("compactMetadata").is_none_or(|m| m["trigger"] != "manual")
+                && let Some(at) = o.get("timestamp").and_then(crate::model::parse_ts)
+            {
+                agent.fills.push(Fill { at, what: None, size: 0 });
+            }
             continue;
         }
         // a shell that ends mid-turn: Claude Code queues its note as an attachment, not as a user row
@@ -513,6 +580,7 @@ pub(super) fn read_claude(
                     other => other.unwrap_or(&Value::Null).to_string(),
                 };
                 let Some(Call { name, label, command: cmd }) = tool else { continue };
+                note_fill(agent, ts, &name, &cmd, size_of(b.get("content")));
                 if !get_true(Some(b), "is_error") {
                     if get_str(result, "backgroundTaskId").is_none() {
                         note_pass(agent, &cmd); // one sent to the background still runs
@@ -544,6 +612,9 @@ pub(super) fn read_codex(
         let row_type = o.get("type").and_then(Value::as_str);
         if row_type == Some("compacted") {
             agent.context = 0; // history was summarised: the old context size no longer applies
+            if let Some(at) = o.get("timestamp").and_then(crate::model::parse_ts) {
+                agent.fills.push(Fill { at, what: None, size: 0 });
+            }
             continue;
         }
         if row_type == Some("session_meta") {
@@ -625,6 +696,7 @@ pub(super) fn read_codex(
                 } else if STILL_RUNS.is_match(&out) {
                     agent.running = Some(cmd.clone());
                 }
+                note_fill(agent, ts, &name, &cmd, out.len());
                 if crate::adapters::CODEX_REFUSED.is_match(&out) {
                     agent.refused.push(Refusal {
                         at: ts,

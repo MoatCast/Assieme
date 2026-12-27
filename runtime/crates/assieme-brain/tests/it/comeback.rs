@@ -1654,6 +1654,77 @@ fn start_fresh_after_a_stop_keeps_unsaved_edits() {
     }
 }
 
+/// 27 Dec: "Ask lead to split its task" on the card of an agent whose memory keeps filling up.
+#[test]
+fn a_paused_agent_waits_while_its_lead_splits_the_task() {
+    for lead in ["idle", "paused", "gone", "restarted", "unsent"] {
+        let k = three();
+        let (core, rt) = core(&k, vec![], "");
+        let mut rows = listed_team(&k, &core, &rt, &[("lead", "idle"), ("builder", "idle")]);
+        rows[1]["parent"] = json!("t-old-lead");
+        if lead == "gone" {
+            rows.remove(0);
+        }
+        let at = if lead == "restarted" { "t-new-lead" } else { "t-old-lead" };
+        if lead == "restarted" {
+            rows.push(in_copy(&k, "lead", at, ""));
+            rows[0]["state"] = json!("finished");
+        }
+        core.answer_each("terminal.list", move |_, p| {
+            let listed = rows.iter().filter(|r| p["all"] == true || r["state"] == "live");
+            json!({ "terminals": listed.collect::<Vec<_>>() })
+        });
+        let now = jiff::Timestamp::now();
+        let pause = |role: &str| {
+            let address = format!("t-old-{role}");
+            fixes::request_pause("shop", role, &address, None, "n1", &json!({"minutes": 25, "filling": 28}), now, None);
+            let view = json!({"team": "shop", "panes": [{"role": role, "address": address, "state": "idle"}]});
+            fixes::press_pending(&[view], &rt, now, None);
+        };
+        pause("builder");
+        assert!(fixes::hold("shop", "builder", "lead", "Use v2 of the API.").unwrap());
+        if lead == "paused" {
+            pause("lead");
+        }
+        let act = || brain_of(&k, &rt).act("shop", "builder", "fixpause:shop/builder", "split", "you").unwrap();
+        if lead == "unsent" {
+            core.refuse_for("t-old-builder", "terminal.send", "timeout", "no answer");
+            assert_eq!(act()["ok"], false);
+            assert!(fixes::is_paused("shop", "builder"));
+            core.answer("terminal.send", json!({}));
+        }
+        let done = act();
+        let kept = quiet::read_json(&quiet::path(&["fixes.json"]), Value::Null)["paused"].to_string();
+        let told = texts_to(&core, "t-old-builder").join("\n");
+        let failed = || {
+            let rows = activity::list_rows(Some("shop"), "all", None, None);
+            let rows = rows["rows"].as_array().unwrap().clone();
+            rows.iter().filter(|r| r["action"] == "send" && r["ok"] == false).count()
+        };
+        assert!(core.calls("terminal.kill").is_empty(), "it keeps its conversation");
+        if lead == "gone" {
+            assert_eq!(done["ok"], false, "{done}");
+            assert!(told.is_empty() && fixes::is_paused("shop", "builder") && kept.contains("Use v2"), "{kept}");
+            continue;
+        }
+        assert_eq!(done["ok"], true, "{done}");
+        assert!(told.contains("`lead` was asked to split your task") && told.contains("Use v2 of the API."), "{told}");
+        assert!(!fixes::is_paused("shop", "builder"));
+        let asked = texts_to(&core, at);
+        if lead == "paused" {
+            assert!(asked.is_empty() && kept.contains("smaller parts"), "{kept}");
+        } else {
+            assert!(
+                asked.len() == 1 && asked[0].contains("`builder`") && asked[0].contains("smaller parts"),
+                "{asked:?}"
+            );
+            let before = failed();
+            assert_eq!((act()["ok"].clone(), failed()), (json!(false), before), "a second press");
+            assert_eq!(texts_to(&core, at).len(), 1);
+        }
+    }
+}
+
 #[test]
 fn leaving_it_stopped_can_still_bring_it_back() {
     let k = three();

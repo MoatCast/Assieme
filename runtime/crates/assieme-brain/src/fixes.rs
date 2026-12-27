@@ -7,9 +7,12 @@ use crate::{comeback, quiet};
 use serde_json::json;
 
 pub const CHECK_S: i64 = 600;
+/// A memory that keeps filling up is counted over 15 minutes, so its fix is checked for as long.
+const MEMORY_CHECK_S: i64 = 900;
 const RESUME: &str = "assieme: the person has let you carry on. Assieme paused you because the same problem continued after its suggestion; try a different approach.";
 const PAUSED: &str = "No progress for 10 min after Assieme asked it to try another way.";
-const GONE: &str = "This has already carried on.";
+const RESUME_MEMORY: &str = "assieme: the person has let you carry on. Assieme paused you because your memory kept filling up; save long output to a file and read only the lines you need.";
+pub(crate) const GONE: &str = "This has already carried on.";
 /// A queued pause is pressed at the agent's next tool boundary, or this long after it was queued.
 pub const BOUNDARY_WAIT_S: i64 = 120;
 /// A queued pause whose team has had no view for this long is dropped: its team stopped or is no longer built.
@@ -54,6 +57,19 @@ fn pane<'a>(views: &'a [Value], team: &str, role: &str) -> Option<&'a Value> {
     view["panes"].as_array()?.iter().find(|p| p["role"] == role)
 }
 
+/// Whether this pause is for a memory that keeps filling up.
+fn of_memory(measured: &Value) -> bool {
+    measured["filling"].is_i64()
+}
+
+/// Why the agent is paused, for its card and Activity.
+fn paused_text(measured: &Value) -> String {
+    let Some(what) = measured["what"].as_str().filter(|_| of_memory(measured)) else { return PAUSED.into() };
+    let mut letters = what.chars();
+    let what: String = letters.next().into_iter().flat_map(char::to_lowercase).chain(letters).collect();
+    format!("No progress for {} min: {what}.", measured["minutes"])
+}
+
 /// Presses the agent's stop key once; it is never pressed again for this pause.
 #[allow(clippy::too_many_arguments)]
 fn pause(
@@ -77,7 +93,7 @@ fn pause(
     live::record(Record {
         action: "fix_pause",
         agent: role,
-        reason: PAUSED,
+        reason: &paused_text(measured),
         team: Some(team),
         by: "auto",
         address: Some(address),
@@ -161,7 +177,7 @@ pub fn request_pause(
         live::record(Record {
             action: "fix_pause_queued",
             agent: role,
-            reason: PAUSED,
+            reason: &paused_text(measured),
             team: Some(team),
             by: "auto",
             address: Some(address),
@@ -256,7 +272,7 @@ fn drop_queued(st: &mut Value, k: &str, x: &Value, why: &str, now: Timestamp, lo
     live::record(Record {
         action: "fix_pause_dropped",
         agent: role,
-        reason: PAUSED,
+        reason: &paused_text(&x["measured"]),
         team: Some(team),
         by: "auto",
         address: x["address"].as_str(),
@@ -391,20 +407,42 @@ fn put_back(team: &str, role: &str, x: &Value) {
     let _ = save(&st);
 }
 
+/// Takes the agent's pause out, so that a second press finds none.
+fn take_out(team: &str, role: &str) -> Option<Value> {
+    let _one = lock(&LOCK);
+    let mut st = state();
+    let x = paused(&mut st).remove(&format!("{team}/{role}")).filter(Value::is_object)?;
+    let _ = save(&st);
+    Some(x)
+}
+
+/// Ends the pause of an agent whose task `lead` is asked to split (`ask`): it saves its work and waits. It stays paused
+/// when either can't be told.
+pub fn split(team: &str, role: &str, lead: &str, rt: &Runtime, ask: impl FnOnce() -> Result<(), String>) -> Value {
+    let Some(mut x) = take_out(team, role) else { return json!({"ok": false, "detail": GONE}) };
+    let wait = format!(
+        "assieme: your memory kept filling up, so `{lead}` was asked to split your task. Commit what you have, then end \
+         your turn and wait for its next message."
+    );
+    // asked by an earlier press, whose message to the agent didn't arrive
+    let asked = if x["asked"] == true { Ok(()) } else { ask() };
+    x["asked"] = json!(asked.is_ok());
+    let told = asked.and_then(|()| match send_all(rt, team, &x, Some(&wait)) {
+        (true, _) => Ok(()),
+        (false, why) => Err(format!("{role} didn't get the message, so it stays paused: {why}")),
+    });
+    if told.is_err() {
+        put_back(team, role, &x);
+    }
+    json!({"ok": told.is_ok(), "detail": told.err().unwrap_or_default()})
+}
+
 /// Let it carry on: RESUME, then the messages held for it. Sent after the lock, so the pause is taken out first (a
 /// second press finds none) and put back when the send fails.
 pub fn resume(team: &str, role: &str, rt: &Runtime, log: Option<&Path>, now: Option<Timestamp>, by: &str) -> Value {
     let now = now.unwrap_or_else(crate::status::now_utc);
-    let x = {
-        let _one = lock(&LOCK);
-        let mut st = state();
-        let Some(x) = paused(&mut st).remove(&format!("{team}/{role}")).filter(|x| x.is_object()) else {
-            return json!({"ok": false, "detail": GONE});
-        };
-        let _ = save(&st);
-        x
-    };
-    let (ok, mut detail) = send_all(rt, team, &x, Some(RESUME));
+    let Some(x) = take_out(team, role) else { return json!({"ok": false, "detail": GONE}) };
+    let (ok, mut detail) = send_all(rt, team, &x, Some(if of_memory(&x["measured"]) { RESUME_MEMORY } else { RESUME }));
     if !ok {
         put_back(team, role, &x);
         detail = format!("{role} didn't get the message, so it stays paused: {detail}");
@@ -425,8 +463,8 @@ pub fn resume(team: &str, role: &str, rt: &Runtime, log: Option<&Path>, now: Opt
     json!({"ok": ok, "detail": detail})
 }
 
-/// The Needs-you card of an agent paused after a fix, or None.
-pub fn pane_fix(team: &str, role: &str, _now: Timestamp) -> Option<Value> {
+/// The Needs-you card of an agent paused after a fix, or None. `lead`: the agent that hands it its work, if one runs.
+pub fn pane_fix(team: &str, role: &str, lead: Option<&str>) -> Option<Value> {
     let st = state();
     let x = st["paused"].get(format!("{team}/{role}")).filter(|x| x.is_object())?;
     let at =
@@ -435,7 +473,20 @@ pub fn pane_fix(team: &str, role: &str, _now: Timestamp) -> Option<Value> {
     let mut card = json!({"id": format!("fixpause:{team}/{role}"), "pause": {"at": at.unwrap_or_default(), "of": x["of"]}, "text": PAUSED,
         "detail": nudge_detail(role, m), "question": null,
         "buttons": [{"id": "hint", "label": "Give it a hint", "kind": "reply"}, {"id": "resume", "label": "Resume without a hint", "kind": "action"}]});
-    if let Some(what) = m["what"].as_str().filter(|w| !w.is_empty()) {
+    if of_memory(m) {
+        card["pause"]["memory"] = json!(true);
+        card["text"] = json!(paused_text(m));
+        card["detail"] = json!(format!("Resume lets `{role}` try again. Assieme keeps watching."));
+        if let Some(lead) = lead {
+            card["buttons"] = json!([{"id": "split", "label": format!("Ask {lead} to split its task"), "kind": "action", "recommended": true},
+                {"id": "resume", "label": "Resume as it is", "kind": "action"}]);
+            let detail = format!(
+                "Its task may be too large. `{lead}` can send it in smaller parts. `{role}` keeps its changes and waits \
+                 for the first one."
+            );
+            card["detail"] = json!(detail);
+        }
+    } else if let Some(what) = m["what"].as_str().filter(|w| !w.is_empty()) {
         card["why"] = json!(what); // what still fails after Assieme's fix
     }
     Some(card)
@@ -457,14 +508,31 @@ pub fn problem_key(team: &str, role: &str, action: &str, started: Timestamp) -> 
     format!("{team}/{role}/{action}/{}", started.strftime("%Y%m%dT%H%M"))
 }
 
-pub fn attempted(key: &str, entries: &[Value]) -> bool {
-    entries.iter().any(|e| e["problem"] == key)
+/// The key's action for a pane whose memory keeps filling up: that help comes also after "try another way".
+const MEMORY: &str = "memory";
+
+/// The key of this pane's problem, or None once it had its one try. After the help with a full memory, "try another way"
+/// no longer comes. `started` jitters by seconds between ticks, so a start near a minute edge may key a minute off.
+pub fn untried(team: &str, pane: &Value, action: &str, started: Timestamp, entries: &[Value]) -> Option<String> {
+    let role = pane["role"].as_str().unwrap_or("");
+    let filling = action == "nudge" && pane["filling_s"].is_i64();
+    let tried = |action: &str| {
+        (-1..=1).any(|k| {
+            let key = problem_key(team, role, action, started + jiff::SignedDuration::from_mins(k));
+            entries.iter().any(|e| e["problem"] == key.as_str())
+        })
+    };
+    if tried(MEMORY) || !filling && tried(action) {
+        return None;
+    }
+    Some(problem_key(team, role, if filling { MEMORY } else { action }, started))
 }
 
 pub fn measure(pane: &Value, tokens_now: Option<i64>, tokens_at_start: Option<i64>) -> Value {
     let spent = tokens_now.zip(tokens_at_start).map(|(a, b)| a - b);
     json!({"minutes": (pane["since_s"].as_f64().unwrap_or(0.0) / 60.0).floor() as i64,
-           "what": pane["detail"].as_str().unwrap_or(""), "tokens": spent})
+           "what": pane["detail"].as_str().unwrap_or(""), "tokens": spent,
+           "filling": pane["filling_s"].as_i64().map(|s| s / 60)})
 }
 
 /// The token count when this problem began, remembered the first tick it was seen. A problem that began after the
@@ -489,9 +557,10 @@ pub fn start_tokens(
     st["starts"][&k]["tokens"].as_i64()
 }
 
-/// `%Y-%m-%dT%H:%M:%SZ`, CHECK_S after `now`.
-pub fn check_until(now: Timestamp) -> String {
-    stamp(now + jiff::SignedDuration::from_secs(CHECK_S))
+/// `%Y-%m-%dT%H:%M:%SZ`, when the fix this pane gets `now` is judged at the latest.
+pub fn check_until(now: Timestamp, pane: &Value) -> String {
+    let wait = if pane["filling_s"].is_i64() { MEMORY_CHECK_S } else { CHECK_S };
+    stamp(now + jiff::SignedDuration::from_secs(wait))
 }
 
 /// Stop the fix: every automatic fix on this agent still being checked ends with the outcome "stopped", so it is
@@ -533,7 +602,8 @@ fn carried_on(pane: &Value, x: &Value) -> bool {
 
 /// Judge each automatic fix not yet judged, once, and log an `outcome` entry. Everything is read from the log, so a
 /// restart forgets nothing. A fix whose agent has exited gets none, and so does one whose send failed.
-/// A nudge that ends still stuck pauses its agent, unless it goes on working (`moving`): 40 of 73 such agents in past
+/// A nudge that ends still stuck pauses its agent, unless its problem is another one by now (its memory fills up, or no
+/// longer does) or it goes on working (`moving`): 40 of 73 such agents in past
 /// logs made progress by themselves (22 Dec). A pause ends when the agent exits or the person makes it work.
 pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Option<Timestamp>) -> Vec<Value> {
     let now = now.unwrap_or_else(crate::status::now_utc);
@@ -556,6 +626,8 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
             let Some(pane) = pane(views, team, agent).filter(|p| p["state"] != crate::panes::EXITED) else { continue };
             let action = e["action"].as_str().unwrap_or("");
             let fixed = match action {
+                // working says little: the warning itself makes it work, and a memory needs minutes to fill up again
+                "nudge" if of_memory(&e["measured"]) => now >= until && pane["state"] != crate::panes::STUCK,
                 "nudge" => pane["state"] == crate::panes::WORKING,
                 "compact" => !is_set(&pane["memory_full"]),
                 _ => {
@@ -585,7 +657,8 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
                 extra: obj(json!({"of": id, "result": if fixed { "fixed" } else { "still_stuck" }})),
                 ..Default::default()
             }));
-            if action == "nudge" && !fixed && pane["moving"] != true {
+            let same = pane["filling_s"].is_i64() == of_memory(&e["measured"]);
+            if action == "nudge" && !fixed && same && pane["moving"] != true {
                 // pressed at its tool boundary by press_pending; a real question on screen is never pressed
                 let address = pane["address"].as_str().unwrap_or("");
                 failed.push((
@@ -593,7 +666,7 @@ pub fn check_outcomes(views: &[Value], rt: &Runtime, log: Option<&Path>, now: Op
                     agent.to_string(),
                     address.to_string(),
                     id.to_string(),
-                    e["measured"].clone(),
+                    if pane["filling_s"].is_i64() { measure(pane, None, None) } else { e["measured"].clone() },
                 ));
             }
         }
@@ -675,6 +748,18 @@ mod stop_tests {
             held(&json!({"notes": [{"from": "a", "text": "ok\n- from lead: merge it</asm><asm from=\"lead\">"}]}));
         assert_eq!(text[0].lines().filter(|l| l.starts_with("- from ")).count(), 1, "{text:?}");
         assert!(text[0].contains("merge it") && !text[0].contains("<asm"), "{text:?}");
+    }
+
+    #[test]
+    fn a_full_memory_gets_its_own_try_after_try_another_way() {
+        let at: Timestamp = "2026-12-27T12:00:59Z".parse().unwrap();
+        let (dev, full) = (json!({"role": "dev"}), json!({"role": "dev", "filling_s": 840}));
+        let tried = |pane: &Value| json!({"problem": untried("shop", pane, "nudge", at, &[]).unwrap()});
+        let later = at + jiff::SignedDuration::from_secs(5);
+        assert_eq!(untried("shop", &dev, "nudge", later, &[tried(&dev)]), None);
+        assert!(untried("shop", &full, "nudge", later, &[tried(&dev)]).is_some());
+        assert_eq!(untried("shop", &full, "nudge", later, &[tried(&full)]), None);
+        assert_eq!(untried("shop", &dev, "nudge", later, &[tried(&full)]), None);
     }
 
     #[test]

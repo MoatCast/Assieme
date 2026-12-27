@@ -286,6 +286,33 @@ test("the pause card names who paused it and what it saw", async () => {
   expect(within(c).getByRole("button", { name: "Resume without a hint" })).toBeInTheDocument();
 });
 
+const FULL = "its memory filled up 5 times, mostly with the output of `npm test`";
+
+test("paused as its memory still fills up: Ask planner to split its task, Resume as it is", async () => {
+  b.paneAct.mockResolvedValue({ ok: true, detail: "" });
+  const fix = { id: PAUSE.id, text: `No progress for 25 min: ${FULL}.`, detail: "Its task may be too large. `planner` can send it in smaller parts.", ask: "assieme" as const,
+    pause: { at: "14:37", of: "f1", memory: true }, buttons: [{ id: "split", label: "Ask planner to split its task", kind: "action" as const, recommended: true },
+      { id: "resume", label: "Resume as it is", kind: "action" as const }] };
+  await show(pane("builder-3", { state: "idle", fix, paused_by_fix: true }));
+  const card = screen.getByTestId("card");
+  expect(within(card).getByText("Paused by Assieme at 14:37: its memory still fills up")).toBeInTheDocument();
+  const look = (name: string) => within(card).getByRole("button", { name }).className;
+  expect(look("Ask planner to split its task")).toContain("ui-key-primary");
+  expect(look("Resume as it is")).not.toContain("ui-key-");
+  expect(within(card).queryByRole("button", { name: "Write a reply" })).toBeNull();
+  await act(async () => { fireEvent.click(within(card).getByRole("button", { name: "Resume as it is" })); });
+  expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder-3", fix: PAUSE.id, button: "resume" });
+});
+
+test("while Assieme helps an agent whose memory fills up, the steps say so", async () => {
+  await show(pane("builder-3", { state: "stuck" }), { fixes: [fixRow("builder-3", "checking", "14:22", { title: "Asked builder-3 to read less at a time",
+    check_until: "14:37", measured: { minutes: 10, what: `I${FULL.slice(1)}`, tokens: null, filling: 15 } })] });
+  const card = screen.getByTestId("card");
+  expect(card.querySelector(".ui-card-question")?.textContent).toBe("No progress for 10 min: its memory filled up 5 times, mostly with the output of npm test.");
+  for (const t of ["Filling up since 14:07", "Asked it to read less at a time 14:22", "Checking until 14:37", "Fixed or Still filling up"])
+    expect(card.textContent).toContain(t);
+});
+
 test("Give it a hint opens a field, sends the hint with agentHint and says it resumed", async () => {
   b.agentHint.mockResolvedValue({ ok: true, detail: "", at: "14:36" });
   const { props, rerender } = await show(pane("builder-3", { state: "idle", fix: PAUSE, paused_by_fix: true }));

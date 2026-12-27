@@ -475,22 +475,24 @@ impl Starter {
             format!("{}\n", str_of(&role, "brief").unwrap_or("").trim_end_matches('\n')),
         )
         .map_err(io)?;
-        let _one = lock(&TEAM_FILES);
-        let mut file = std::fs::read_to_string(folder.join("team.toml")).map_err(io)?;
-        file.push_str(&format!(
-            "\n{}",
-            toml::to_string(&toml::Table::from_iter([(
-                "role".to_string(),
-                toml::Value::Array(vec![role_table(&role)])
-            )]))
-            .unwrap_or_default()
-        ));
-        std::fs::write(folder.join("team.toml"), file).map_err(io)?;
-        drop(_one);
+        let save = || {
+            let _one = lock(&TEAM_FILES); // only here: telling the others takes it too
+            let mut file = std::fs::read_to_string(folder.join("team.toml"))?;
+            file.push_str(&format!(
+                "\n{}",
+                toml::to_string(&toml::Table::from_iter([(
+                    "role".to_string(),
+                    toml::Value::Array(vec![role_table(&role)])
+                )]))
+                .unwrap_or_default()
+            ));
+            std::fs::write(folder.join("team.toml"), file)
+        };
+        crate::agenttools::others_follow(&folder, &self.rt, &name, save).map_err(io)?;
         let mut tm = preset::load(&folder, true)?;
         let added = tm.roles.iter().find(|r| r.name == name).unwrap_or(&new);
         if let Err(e) = worktree::ensure_prepared(&tm, added, prepare) {
-            let _ = forget_role(&folder, &name);
+            let _ = crate::agenttools::others_follow(&folder, &self.rt, &name, || forget_role(&folder, &name));
             return Err(e.into());
         }
         // the start looks at the copy again: what was prepared in it is no one's unsaved work

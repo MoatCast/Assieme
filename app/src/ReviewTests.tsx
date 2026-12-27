@@ -5,6 +5,10 @@ import { errorText } from "./format";
 
 type Suggest = { command: string; runs: number };
 
+/** What the agent is told when tests failed on its work and the newer branch together: they may pass in its own copy. */
+export const ranTogether = (branch?: string) => branch
+  ? ` The tests ran on your work combined with the latest \`${branch}\`, so they may still pass in your copy: run \`git rebase ${branch}\` there first.` : "";
+
 /** The second line of the one Tests line (Paper "Evidence note: one Tests line…", 11 Dec): what Assieme ran, then the
  *  agent's last run with its step. When the two disagree, one sentence in the note colour says so. */
 export function testsSub(c: ReviewCheck, role: string, agent: Fact | undefined,
@@ -14,14 +18,14 @@ export function testsSub(c: ReviewCheck, role: string, agent: Fact | undefined,
   if (mine && theirs && mine !== theirs) {
     const total = (c.passed ?? 0) + (c.failed ?? 0);
     const counts = total > 0 ? ` ${mine === "failed" ? c.failed : c.passed} of ${total}` : "";
-    return <span className="check-sub differ">Assieme’s run {mine}{counts}; <code>{role}</code>’s last run {theirs}</span>;
+    return <span className="check-sub differ">Assieme’s run {c.with && <>together with <code>{c.with}</code> </>}{mine}{counts}; <code>{role}</code>’s last run {theirs}</span>;
   }
   const cite = agent?.cites[0];
   const step = cite && cite.row !== null && cite.step
     ? <button type="button" className="check-step" onClick={onStep}>step {cite.step}</button>
     : null;
   const parts: ReactNode[] = [];
-  if (mine && c.command) parts.push(<>Assieme ran <code>{c.command}</code></>);
+  if (mine && (c.command || c.with)) parts.push(<>Assieme ran {c.command ? <code>{c.command}</code> : "the tests"}{c.with && <> together with <code>{c.with}</code></>}</>);
   if (theirs) parts.push(<><code>{role}</code>’s last run {theirs}{mine === theirs ? " too" : ""}{step && <>, {step}</>}</>);
   if (!parts.length) return null;
   return <span className="check-sub">{parts.map((p, i) => <span key={i}>{i > 0 && " · "}{p}</span>)}</span>;

@@ -197,6 +197,14 @@ test("the claim check: Checking on main… while the tests run there, then Merge
   expect(b.reviewMerge).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Ask builder-2 to fix it" })).toBeDisabled(); // once for a commit
   cleanup();
+  b.reviewAsk.mockClear();
+  b.reviewerHeadline.mockResolvedValue({ ...head, tests: { by: "assieme", state: "failed", passed: 650, total: 651, with: "main" },
+    claim_check: { state: "mismatch", tests: ["test_retry_jitter"], failing: 1 } });
+  await show({ onMerged });
+  fireEvent.click(screen.getByRole("button", { name: "Ask builder-2 to fix it" }));
+  await flush();
+  expect(b.reviewAsk.mock.calls[0][2]).toContain("combined with the latest `main`"); // as the review says it
+  cleanup();
   b.reviewAsk.mockRejectedValue("builder-2 could not start.");
   await show({ onMerged });
   fireEvent.click(screen.getByRole("button", { name: "Ask builder-2 to fix it" }));

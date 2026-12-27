@@ -288,6 +288,22 @@ impl Tools {
         Ok(json!({"team": name, "brief": text.unwrap_or_else(|| "Nothing in the team brief yet.".into())}))
     }
 
+    /// The lines on how the agent works, as a new start would give them; "" when it has none.
+    fn lines(&self, address: &str) -> R {
+        let (name, me, info) = self.me(address)?;
+        let folder = newteam::team_folder(&self.teams, &name).map_err(|e| BrainError::new(e.to_string()))?;
+        let team = crate::preset::load(&folder, true).map_err(|e| BrainError::new(e.0))?;
+        // a team started from the command line can have the name of a saved one
+        let real = |p: &str| std::fs::canonicalize(p).ok();
+        let here = real(&team.project).zip(info["cwd"].as_str().and_then(real));
+        if here.is_none_or(|(project, cwd)| !cwd.starts_with(project)) {
+            return Ok("".into());
+        }
+        let brief = team.roles.into_iter().find(|r| r.name == me).map(|r| r.brief).unwrap_or_default();
+        let lines = brief.rsplit_once(crate::preset::LINES_HEAD).map(|(_, l)| l.trim());
+        Ok(lines.map_or_else(String::new, |l| format!("Your team practices, which still apply:\n\n{l}\n")).into())
+    }
+
     fn record_decision(&self, address: &str, question: &str, answer: &str) -> R {
         let (name, me, _) = self.me(address)?;
         let saved = brief::add(&name, &me, question, answer, &[], "agent", None)?;
@@ -933,7 +949,7 @@ impl Tools {
     }
 
     pub fn handlers(this: Arc<Tools>) -> Handlers {
-        let table: [(&'static str, Method<Tools>); 29] = [
+        let table: [(&'static str, Method<Tools>); 30] = [
             ("mcp.teammates", |t, p| t.teammates(text(p, "address"))),
             ("mcp.message", |t, p| t.message(text(p, "address"), text(p, "to"), text(p, "text"))),
             ("mcp.report", |t, p| t.report(text(p, "address"), text(p, "state"), text(p, "note"))),
@@ -970,6 +986,7 @@ impl Tools {
             ("herdr.find", |_, _| Ok(herdr::find())),
             ("herdr.import", |t, p| t.bringover_import(&format!("herdr:{}", text(p, "source")), &[])),
             ("mcp.brief", |t, p| t.team_brief(text(p, "address"))),
+            ("mcp.lines", |t, p| t.lines(text(p, "address"))),
             ("mcp.record_decision", |t, p| {
                 t.record_decision(text(p, "address"), text(p, "question"), text(p, "answer"))
             }),
@@ -1394,6 +1411,27 @@ pub(crate) mod tests {
             crate::tasks::add("crew", title, Some("a"), "you", None).unwrap();
         }
         assert_eq!(crate::tasks::finishing("crew", "a", Some(later)), None, "two cards: neither is named");
+    }
+
+    #[test]
+    fn an_agent_gets_only_its_own_lines_as_they_are_now() {
+        let _env = lock(&ENV);
+        let (tools, core, tmp) = asking();
+        let row = |role: &str, folder: &str| json!({"cwd": tmp.0.join(folder), "labels": {"assieme.team": "crew", "assieme.role": role}});
+        core.answer("terminal.get", row("b", "teams"));
+        assert_eq!(tools.lines("t2").unwrap(), "", "another project's team of this name");
+        core.answer("terminal.get", row("b", "proj"));
+        let got = tools.lines("t2").unwrap();
+        let got = got.as_str().unwrap();
+        assert!(got.starts_with("Your team practices, which still apply:\n\n- "), "{got}");
+        assert!(!got.contains("##") && !got.contains("Your job"), "{got}");
+        let saved = tmp.0.join("teams/crew/team.toml");
+        let more = std::fs::read_to_string(&saved).unwrap() + "\n[role.lines]\nadded = [\"Write in English.\"]\n";
+        std::fs::write(&saved, more).unwrap();
+        assert!(tools.lines("t2").unwrap().as_str().unwrap().ends_with("- Write in English.\n"));
+        // an agent the team no longer has
+        core.answer("terminal.get", row("a", "proj"));
+        assert_eq!(tools.lines("t3").unwrap(), "");
     }
 
     /// The caller's name and the copies come from its terminal and its team's, never from the call.

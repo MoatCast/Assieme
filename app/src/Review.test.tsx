@@ -1215,3 +1215,17 @@ test("a long error is one line until its details are shown", async () => {
   await click("Hide details");
   expect(shown()).toBe("E boom");
 });
+
+test("tests that ran together with a newer main say so, also to the agent", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [
+    bad("tests", "1 of 40 tests fail", { passed: 39, failed: 1, command: "npm test", with: "main" }), OK[1]] as ReviewData["checks"] }));
+  await open();
+  expect(screen.getByText(/^Assieme ran/).textContent).toBe("Assieme ran npm test together with main");
+  await click("Merge into main");
+  expect(screen.getByRole("dialog", { name: "1 test fails together with main" })).toBeInTheDocument();
+  await click("Not yet");
+  fireEvent.click(screen.getAllByRole("button", { name: "Ask builder-1 to fix it" })[0]);
+  await flush();
+  expect((document.getElementById("review-request") as HTMLTextAreaElement).value)
+    .toContain("The tests ran on your work combined with the latest `main`, so they may still pass in your copy: run `git rebase main` there first.");
+});

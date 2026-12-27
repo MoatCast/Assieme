@@ -464,7 +464,7 @@ export type Pane = {
   cause?: string | null;
   /** This problem, for Not a problem; a new problem has a new key. */
   key?: string;
-  fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; /** The person keeps it paused until midnight. */ kept?: boolean; who?: string; detail?: string; pause?: { at: string; of: string };
+  fix: { id: string; text: string; buttons: PaneButton[]; budget?: string; /** The person keeps it paused until midnight. */ kept?: boolean; who?: string; detail?: string; pause?: { at: string; of: string; /** Its memory still fills up after Assieme’s help. */ memory?: boolean };
     ask?: FixAsk;
     /** Why the person's last answer to it never arrived, once its hold ended. */
     failed?: string | null;
@@ -698,6 +698,8 @@ export type ActivityRow = {
   measured: { minutes: number | null; what: string; tokens: number | null;
     /** How full the agent's memory was, in percent. */
     memory_pct?: number;
+    /** Its memory keeps filling up: since how many minutes. */
+    filling?: number | null;
     /** How often it tried the refused command. */
     times?: number } | null;
   problem: string | null;
@@ -757,7 +759,9 @@ export const budgetWarnAt = (team: string, percent: number | null) => call<TeamM
 export type ReviewCheck = { id: string; state: "ok" | "bad" | "warn" | "running" | "none"; text: string; detail: string;
   command?: string; passed?: number; failed?: number; ask?: boolean;
   /** The first failing test. */
-  named?: string };
+  named?: string;
+  /** The branch it merges into, when that has commits the agent's copy lacks: the tests ran on the two together. */
+  with?: string };
 export type ReviewNote = { id: string; author: string; file: string; line: number; text: string };
 export type ReviewData = {
   team: string;
@@ -867,7 +871,7 @@ export const reviewTestCommand = (team: string) =>
   call<{ set: TestCommand | null; suggest: (TestCommand & { command: string; runs: number }) | null }>("review.test_command", { team });
 export const reviewSetTestCommand = (team: string, command: string) =>
   call<{ set: TestCommand }>("review.set_test_command", { team, command });
-/** "Run the tests now": the agent's own test command on a checkout of its last commit. */
+/** "Run the tests now": the agent's own test command on its last commit, as it merges. */
 export const reviewRunTests = (team: string, role: string, run: TestCommand) =>
   call<ReviewCheck>("review.run_tests", { team, role, dir: run.dir, argv: run.argv });
 export const reviewEditor = (team: string, role: string, file: string, line?: number) =>
@@ -913,7 +917,9 @@ export type ReviewerNote = {
 /** The finished card's first line, from the evidence (reviewer/note.rs `headline`). */
 /** `claim_check` (B1): the same check as `ReviewData.claim_check`, for the finished card. */
 export type Headline = { tip: string; committed: string; uncommitted: boolean; lint: boolean;
-  tests: { by: "assieme" | "agent"; state: "passed" | "failed"; passed: number | null; total: number | null } | null;
+  tests: { by: "assieme" | "agent"; state: "passed" | "failed"; passed: number | null; total: number | null;
+    /** As in `ReviewCheck`: the branch the tests ran together with. */
+    with?: string } | null;
   claim_check?: ClaimCheck | null };
 export const reviewerHeadline = (team: string, role: string) => call<Headline>("reviewer.headline", { team, role });
 export type ReviewerSource = { kind: "claude" } | { kind: "server"; base: string; model: string } | { kind: "paired"; model: string };

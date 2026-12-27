@@ -524,6 +524,25 @@ fn a_stopped_agent_changes_at_its_next_start() {
     assert_eq!(started(&l.core).len(), 1, "restarted for settings it has");
 }
 
+/// 27 Dec: the builder's report no longer goes to the reviewer, so its stopped lead has to ask for the reviews again.
+#[test]
+fn a_stopped_agent_learns_what_the_team_changed_once_it_is_back() {
+    let k = three();
+    let file = k.teams.join("shop/team.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let reviews = "name = \"codexer\"\nkind = \"reviewer\"\ncheckout = \"read-only\"";
+    std::fs::write(&file, text.replace("name = \"codexer\"", reviews)).unwrap();
+    let l = live(&k, &[("lead", "idle"), ("builder", "idle")]);
+    brain_of(&k, &l.rt).stop_agent("shop", "lead").unwrap();
+    l.change(&k, "builder", json!({"lines": {"changed": {"report-line": "Tell `{lead}`."}}})).unwrap();
+    let s = starter(&k, &l.rt);
+    s.return_to("shop", Some("lead"), false).unwrap();
+    crate::agent_start::wait_done(&s);
+    let held: Vec<String> =
+        quiet::held().into_values().flatten().filter(|n| n["to"] == "t-new-1").map(|n| n["text"].to_string()).collect();
+    assert!(held.len() == 1 && held[0].contains("ask `codexer` to review its commit"), "{held:?}");
+}
+
 #[test]
 fn only_the_instrument_is_at_once() {
     let k = three();

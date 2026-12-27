@@ -10,7 +10,7 @@ import { discardLine, unmergedFixes } from "./findingText";
 import { HELD } from "./MessageWaiting";
 import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "./ReviewDiff";
 import { PreviewGroup, usePreviews } from "./Preview";
-import { TestQuestion, testsSub } from "./ReviewTests";
+import { ranTogether, TestQuestion, testsSub } from "./ReviewTests";
 import { AssiemeBadge, Breadcrumb, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, StatusMark, TextAction, TextField, type Mark } from "./ui";
 import "./Review.css";
 import { andList, clock, errorText, NOT_YET, plural } from "./format";
@@ -299,9 +299,10 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     if (!request.trim() || request === filled.current) setRequest(filled.current = words);
     setDialog("ask");
   };
+  const both = ranTogether(testCheck?.with);
   const askTests = () => askFor(testCheck?.detail
-    ? `${testCheck.text}. ${testCheck.command ? `Assieme ran \`${testCheck.command}\`, and its` : "The"} output ends with:\n\n${testCheck.detail}\n\nPlease fix this and commit.`
-    : `${testCheck?.text}. Please fix this and commit.`);
+    ? `${testCheck.text}.${both} ${testCheck.command ? `Assieme ran \`${testCheck.command}\`, and its` : "The"} output ends with:\n\n${testCheck.detail}\n\nPlease fix this and commit.`
+    : `${testCheck?.text}.${both} Please fix this and commit.`);
   const hand = (ask: () => Promise<{ restarted: boolean; waiting?: boolean }>, begun = false) => act(async () => handOver(await ask(), begun));
   const show = (get: () => Promise<ReviewView>) => act(async () => { setView(await get()); page.current = get; setProof(null); });
   const back = () => { page.current = null; setView(null); setProof(null); };
@@ -338,7 +339,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   /** The follow-up beside a check that needs one. */
   const until = undoUntil();
   const failing = testCheck?.failed ?? 0;
-  const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} in this copy` : "The tests fail in this copy";
+  const where = testCheck?.with ? `together with ${testCheck.with}` : "in this copy";
+  const failWords = failing ? `${plural(failing, "test")} ${failing === 1 ? "fails" : "fail"} ${where}` : `The tests fail ${where}`;
   const foot = footer(data, { comments: open, edits: data.uncommitted ?? [], until, asked: !!handed });
   const resolve = () => void hand(() => reviewResolve(team, role), true);
   const commit = () => void (data.unsaved === "commit" ? act(async () => { await reviewCommitUnsaved(team, role, data.tip); refresh(); })

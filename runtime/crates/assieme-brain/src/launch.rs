@@ -132,7 +132,7 @@ pub fn hook_command(state: &str, exe: Option<&str>) -> String {
 
 /// What marks an entry in an agent's settings as Assieme's own.
 static OURS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"hook (idle|working|blocked|event|gate)\b").expect("a fixed pattern"));
+    LazyLock::new(|| Regex::new(r"hook (idle|working|blocked|event|gate|lines)\b").expect("a fixed pattern"));
 
 fn is_ours(entry: &Value) -> bool {
     OURS.is_match(&entry.to_string())
@@ -231,6 +231,12 @@ fn claude(role: &Role, cwd: Option<&str>, exe: Option<&str>) -> Vec<String> {
         if let Some(sandbox) = sandbox {
             settings["sandbox"] = sandbox;
         }
+    }
+    // Claude Code sums up its first message when it makes room, and agents then forgot their lines (trial, 27 December
+    // 2026). Codex keeps the person's messages word for word, so it gets no such hook.
+    if let Some(start) = settings["hooks"]["SessionStart"].as_array_mut() {
+        let hook = json!({"type": "command", "command": hook_command("lines", exe), "timeout": 5});
+        start.push(json!({"matcher": "compact", "hooks": [hook]}));
     }
     let mut a = strings(&["claude", "--settings"]);
     a.push(settings.to_string());
@@ -342,6 +348,8 @@ fn codex(role: &Role, exe: Option<&str>, cwd: Option<&str>) -> Vec<String> {
     c(format!("mcp_servers.assieme.args={}", m["args"]));
     c(format!("mcp_servers.assieme.env_vars={}", json!(PASSED_VARS)));
     c("mcp_servers.assieme.default_tools_approval_mode=\"approve\"".into());
+    // else Codex shows the model only the server's name, and it rarely looks the tools up; known since Codex 0.150
+    c("mcp_servers.assieme.omit_tools_from=[\"deferred\"]".into());
     if let Some(m) = &role.model {
         a.extend(["-m".into(), m.clone()]);
     }
@@ -881,6 +889,20 @@ pub const BLOCK_PUSH: [(&str, &str); 3] = [
 /// Cargo's own default is every core, for each agent.
 pub const RUST_JOBS: (&str, &str) = ("CARGO_BUILD_JOBS", "4");
 
+/// Tools whose own default is every core, and whose variable gives way to a number on the command line: `pytest -n auto`
+/// and Go. Codex did not leave cores free when it was told to (26 December 2026). Vitest, nextest, CMake and `cargo test`
+/// are left out: their variable also replaces a lower number the project's settings chose, or makes a serial build
+/// parallel.
+const ALL_CORES: [&str; 2] = ["PYTEST_XDIST_AUTO_NUM_WORKERS", "GOMAXPROCS"];
+
+/// [`ALL_CORES`] with two cores left free, on a Mac: a remote Linux machine's own limits are in its environment, which
+/// these would replace.
+pub fn core_limits() -> impl Iterator<Item = (String, String)> {
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let here = ALL_CORES.into_iter().filter(|_| cfg!(target_os = "macos"));
+    here.map(move |k| (k.to_string(), cores.saturating_sub(2).max(1).to_string()))
+}
+
 const UNKNOWN_GROK: &str = "Assieme does not recognise the installed version of Grok Build, so it cannot guarantee this \
      agent's permissions and did not start it. Assieme works with Grok Build 2 and with the older Cursor CLI.";
 
@@ -888,7 +910,8 @@ const UNKNOWN_GROK: &str = "Assieme does not recognise the installed version of 
 /// `cwd`: the agent's folder, for its permissions' paths and for the kinds that read their settings from files.
 /// A container role runs inside `docker run`; `terminal` names the container, `bridge` is the port its team tools
 /// reach the brain on. `trusted`: the person said yes to this project, for the kinds in ASKS_TRUST.
-/// Every role without Full control is kept from pushing, and each builds Rust with [`RUST_JOBS`].
+/// Every role without Full control is kept from pushing, and each builds Rust with [`RUST_JOBS`]. On this Mac each also
+/// gets [`core_limits`]; a container has its own number of cores.
 pub fn argv(
     role: &Role,
     cwd: Option<&str>,
@@ -909,8 +932,11 @@ pub fn argv(
         }
     };
     let block = BLOCK_PUSH.into_iter().filter(|_| !d2::full(role));
-    let base: BTreeMap<String, String> =
+    let mut base: BTreeMap<String, String> =
         block.into_iter().chain([RUST_JOBS]).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    if !role.container {
+        base.extend(core_limits());
+    }
     let build = |exe: Option<&str>| -> Result<Built, BrainError> {
         Ok(match role.agent.as_str() {
             "claude" => (claude(role, Some(cwd), exe), BTreeMap::new()),
@@ -974,6 +1000,21 @@ pub fn argv(
 mod tests {
     use super::*;
     use crate::worktree::run;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_agent_on_this_mac_leaves_two_cores_free() {
+        let _env = crate::util::lock(&crate::testkit::ENV);
+        let free = std::thread::available_parallelism().unwrap().get().saturating_sub(2).max(1);
+        for (container, limited) in [(false, true), (true, false)] {
+            let role = Role { container, ..Role::new("builder", "codex") };
+            let got = argv(&role, Some("/w"), None, None, true).unwrap().join(" ");
+            for name in ALL_CORES {
+                assert_eq!(got.contains(&format!("{name}={free} ")), limited, "container {container}: {got}");
+                assert!(limited || !got.contains(name), "{got}");
+            }
+        }
+    }
 
     #[test]
     fn every_agent_starts_with_a_limit_on_rust_build_jobs_and_only_full_control_can_push() {
@@ -1067,6 +1108,28 @@ mod tests {
     }
 
     #[test]
+    fn claude_gets_its_lines_again_after_making_room() {
+        let mut role = Role::new("b", "claude");
+        for level in [None, Some("read-only")] {
+            role.level = level.map(String::from);
+            let a = claude(&role, None, Some("asm"));
+            let at = a.iter().position(|x| x == "--settings").unwrap();
+            let settings: Value = serde_json::from_str(&a[at + 1]).unwrap();
+            let last = settings["hooks"]["SessionStart"].as_array().unwrap().last().unwrap();
+            let hook = json!({"type": "command", "command": "asm hook lines", "timeout": 5});
+            assert_eq!(last, &json!({"matcher": "compact", "hooks": [hook]}), "{level:?}");
+            assert!(is_ours(last));
+        }
+        assert!(!codex(&Role::new("b", "codex"), Some("asm"), None).join(" ").contains("hook lines"));
+    }
+
+    #[test]
+    fn codex_sees_the_team_tools_from_the_start() {
+        let a = codex(&Role::new("b", "codex"), Some("asm"), None);
+        assert!(a.contains(&r#"mcp_servers.assieme.omit_tools_from=["deferred"]"#.into()), "{a:?}");
+    }
+
+    #[test]
     fn codex_gets_and_trusts_every_ladder_hook() {
         let a = codex(&Role::new("b", "codex"), Some("asm"), None);
         assert!(
@@ -1129,8 +1192,11 @@ mod tests {
             let at = a.iter().position(|x| x == "--settings").unwrap();
             serde_json::from_str(&a[at + 1]).unwrap()
         };
-        let exports =
-            |s: &Value| s["hooks"]["SessionStart"][1]["hooks"][0]["command"].as_str().unwrap_or("").to_string();
+        let exports = |s: &Value| -> String {
+            let all = s["hooks"]["SessionStart"].as_array().unwrap().iter();
+            let mut commands = all.filter_map(|e| e["hooks"][0]["command"].as_str());
+            commands.find(|c| c.contains("export ")).unwrap_or("").to_string()
+        };
         let role = |level: Option<&str>, checkout: &str| Role {
             level: level.map(String::from),
             checkout: checkout.into(),

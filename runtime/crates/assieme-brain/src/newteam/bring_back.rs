@@ -526,7 +526,7 @@ fn came_back(rt: &Runtime, tm: &Team, b: &Back, with: &Settings, s: &team::Start
     });
     comeback::returned(&tm.name, &s.role, address, created, launch::resume(&b.role));
     if let Some(with) = with.get(&s.role) {
-        agenttools::started(&tm.folder, rt, &s.role, (address, created, &b.cwd), with, before.as_ref());
+        agenttools::started(&tm.folder, rt, &s.role, (address, created, &b.cwd), with, goes_on, before.as_ref());
     }
     Ok(true)
 }

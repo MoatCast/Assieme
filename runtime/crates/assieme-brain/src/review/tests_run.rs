@@ -186,6 +186,17 @@ pub(super) const NO_COMMAND: &str = "No test command was found in the changed fi
                           check recipe, a package.json test script, Cargo.toml, a Makefile test target, or Python \
                           test_*.py files.";
 
+/// The files that say which packages a project needs, in any folder.
+const LOCKFILES: &[&str] = &[
+    ":(glob)**/package-lock.json",
+    ":(glob)**/pnpm-lock.yaml",
+    ":(glob)**/yarn.lock",
+    ":(glob)**/bun.lock",
+    ":(glob)**/uv.lock",
+    ":(glob)**/poetry.lock",
+    ":(glob)**/requirements*.txt",
+];
+
 /// What a finished test run means, in words for the Checks list.
 pub(super) fn test_result(cmd: &[String], rc: i32, output: &str) -> Value {
     if rc == 5 && cmd.iter().any(|c| c == "pytest") {
@@ -252,6 +263,19 @@ fn untested() -> Value {
     v
 }
 
+/// The commit the tests of `tip` run on: what merging it into `base` gives, so that two changes which pass alone and fail
+/// together show it before the merge. `tip` itself when the two conflict: that merge waits for another commit anyway.
+pub(super) fn tested_on(project: &str, base: &str, tip: &str) -> String {
+    agent::merge_result(project, base, tip).unwrap_or_else(|_| tip.into())
+}
+
+/// Whether the result `t` of `tip` is of a run on the files of the commit `on`: the person's saved edits in between make
+/// another commit of the same files.
+pub(super) fn is_on(project: &str, t: &Value, tip: &str, on: &str) -> bool {
+    let ran = t["on"].as_str().unwrap_or(tip);
+    ran == on || git(project, &["diff", "--quiet", ran, on, "--"]).ok()
+}
+
 /// Stores how a run of `tip` ended. `kept`: what stands instead when another command ran, with that run as its `extra`:
 /// a failure whatever the other command says, any other result only beside a pass.
 fn store(state: &Mutex<State>, project: &str, tip: &str, kept: Option<Value>, mut result: Value) {
@@ -266,12 +290,19 @@ fn store(state: &Mutex<State>, project: &str, tip: &str, kept: Option<Value>, mu
 }
 
 /// Runs the tests; a crash stores a failed result (so it can be retested) and removes the checkout.
-pub(super) fn run_guarded(state: &Mutex<State>, project: &str, tip: &str, kept: Option<Value>, run: impl FnOnce()) {
+pub(super) fn run_guarded(
+    state: &Mutex<State>,
+    project: &str,
+    [tip, on]: [&str; 2],
+    kept: Option<Value>,
+    run: impl FnOnce(),
+) {
     if std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err() {
-        let stopped =
+        let mut stopped =
             check("bad", "Couldn't finish the tests", "The test run stopped unexpectedly. Run the tests again.");
+        stopped["on"] = json!(on);
         store(state, project, tip, kept, stopped);
-        git(project, &["worktree", "remove", "--force", &format!("{project}/.assieme/test-runs/{tip}")]);
+        git(project, &["worktree", "remove", "--force", &format!("{project}/.assieme/test-runs/{on}")]);
     }
 }
 
@@ -336,6 +367,7 @@ pub(super) fn run_in_checkout(
             .current_dir(&at)
             .env_clear()
             .envs(env)
+            .envs(crate::launch::core_limits())
             .envs(run_limits(&at))
             .env("CI", "1")
             .env("NO_COLOR", "1");
@@ -361,15 +393,15 @@ pub(super) fn name_command(check: &mut Value, runs: &[(PathBuf, Vec<String>)]) {
     }
 }
 
-/// In a throwaway checkout of the commit: the result is about exactly that commit, and whatever the tests generate
-/// can't look like the agent's uncommitted work.
+/// In a throwaway checkout of the commit `on`, for the result of the agent's commit `tip`: the result is about exactly
+/// that commit, and whatever the tests generate can't look like the agent's uncommitted work.
 /// `blocked`: the packages whose tests can't run, named in the result.
 /// `kept`: the commit's result when this is a run of another command (`store`).
 pub(super) fn run_tests(
     state: &Mutex<State>,
     project: &str,
     path: &str,
-    tip: &str,
+    [tip, on]: [&str; 2],
     runs: &[(PathBuf, Vec<String>)],
     blocked: &[PathBuf],
     kept: Option<Value>,
@@ -398,7 +430,7 @@ pub(super) fn run_tests(
         }
         turn
     });
-    let mut result = match run_in_checkout(project, path, tip, runs) {
+    let mut result = match run_in_checkout(project, path, on, runs) {
         None => check("none", "Couldn't run the tests", "Assieme couldn't make a checkout of this commit to test it."),
         Some(ran) => {
             let failing = claim::all_failing(&ran).filter(|_| blocked.is_empty());
@@ -421,11 +453,23 @@ pub(super) fn run_tests(
         }
     };
     name_command(&mut result, runs);
+    if result["state"] == "bad" && on != tip {
+        // the checkout has the packages of the agent's copy
+        let changed = git(project, &[&["diff", "--name-only", tip, on, "--"], LOCKFILES].concat()).out;
+        if let Some(file) = changed.lines().next() {
+            let said = result["detail"].as_str().unwrap_or("");
+            let detail =
+                format!("{said}\n{file} has changed since this copy was made, so packages may be missing. {AGAIN}");
+            result["detail"] = json!(detail.trim_start());
+        }
+    }
+    result["on"] = json!(on);
     store(state, project, tip, kept, result);
 }
 
 impl Review {
     /// The test result for this commit; the run starts when there is none yet and `start` is set (only Review opening).
+    /// `on`: the commit the tests run on, `tested_on`; a result of another one is out of date. None takes the last one.
     /// `changed`: the branch's files, whose nearest test command runs.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn tests_check(
@@ -434,12 +478,27 @@ impl Review {
         project: &str,
         path: &str,
         tip: &str,
+        on: Option<&str>,
         changed: &[String],
         retest: bool,
         start: bool,
     ) -> Value {
         let key = (project.to_string(), tip.to_string());
         let mut st = lock(&self.state);
+        if worktree::is_clone(path) {
+            let mut none = check("none", "Tests didn't run", CONTAINER_TESTS);
+            none["on"] = json!(on.unwrap_or(tip));
+            st.tests.insert(key, none.clone()); // merge reads the stored result; without it container work could never merge
+            return none;
+        }
+        let old = |t: &Value| t["state"] != "running" && on.is_some_and(|on| !is_on(project, t, tip, on));
+        if st.tests.get(&key).is_some_and(old) {
+            if !start {
+                return untested();
+            }
+            st.tests.remove(&key); // the branch it merges into moved
+        }
+        let on = on.unwrap_or(tip);
         let early = st.tests.get(&key).is_some_and(|t| start && t["untested"] == true);
         // a narrower run came first: the full one starts as if none had run, with the other still beside it
         let extra = early.then(|| st.tests.remove(&key)).flatten().map(|t| t["extra"].clone());
@@ -448,11 +507,6 @@ impl Review {
         }
         if let Some(got) = st.tests.get(&key) {
             return got.clone();
-        }
-        if worktree::is_clone(path) {
-            let none = check("none", "Tests didn't run", CONTAINER_TESTS);
-            st.tests.insert(key, none.clone()); // merge reads the stored result; without it container work could never merge
-            return none;
         }
         if !start {
             return untested();
@@ -468,12 +522,13 @@ impl Review {
             }
         };
         name_command(&mut first, &runs);
+        first["on"] = json!(on);
         if let Some(extra) = extra {
             first["extra"] = extra;
         }
         st.tests.insert(key, first.clone());
         drop(st);
-        self.start_tests(project, path, tip, runs, blocked, None);
+        self.start_tests(project, path, [tip, on], runs, blocked, None);
         first
     }
 
@@ -494,12 +549,19 @@ impl Review {
         }
     }
 
-    /// Runs the tests of `tip` in the background; its check holds "running" until they end.
+    /// [`tested_on`] for the branch a merge of `branch` goes into, or for `base` when that is not known.
+    pub(super) fn combined(&self, project: &str, branch: &str, base: &str, tip: &str) -> String {
+        let to = self.goes_to(project, branch).unwrap_or_else(|_| base.into());
+        let onto = self.plan(project, &to, tip).ok().and_then(|p| p.onto).unwrap_or(to);
+        tested_on(project, &onto, tip)
+    }
+
+    /// Runs the tests of `tip`, on the commit `on`, in the background; its check holds "running" until they end.
     pub(super) fn start_tests(
         &self,
         project: &str,
         path: &str,
-        tip: &str,
+        [tip, on]: [&str; 2],
         runs: Vec<(PathBuf, Vec<String>)>,
         blocked: Vec<PathBuf>,
         kept: Option<Value>,
@@ -507,10 +569,11 @@ impl Review {
         if runs.is_empty() {
             return;
         }
-        let (state, project, path, tip) = (self.state.clone(), project.to_string(), path.to_string(), tip.to_string());
+        let (state, project, path) = (self.state.clone(), project.to_string(), path.to_string());
+        let (tip, on) = (tip.to_string(), on.to_string());
         std::thread::spawn(move || {
-            run_guarded(&state, &project, &tip, kept.clone(), || {
-                run_tests(&state, &project, &path, &tip, &runs, &blocked, kept)
+            run_guarded(&state, &project, [&tip, &on], kept.clone(), || {
+                run_tests(&state, &project, &path, [&tip, &on], &runs, &blocked, kept)
             })
         });
     }
@@ -573,7 +636,7 @@ impl Review {
         Ok(json!({"set": plain}))
     }
 
-    /// `review.run_tests`: "Run the tests now" with the agent's own test command, on a checkout of its last commit. The
+    /// `review.run_tests`: "Run the tests now" with the agent's own test command, on its last commit as it merges. The
     /// app sends the command's folder and words; a session sends `command` as text. The team's chosen command runs
     /// whatever it is called (`make verify`). A failed run of another command stays the result Merge reads, and a
     /// pass of a command other than the team's full one never becomes it.
@@ -617,6 +680,8 @@ impl Review {
             && matches!(&runs[..], [(dir, cmd)] if *dir == Path::new(&wanted.dir) && words(cmd) == words(&wanted.argv));
         let mut running = check("running", "Running the tests…", "");
         running["command"] = json!(text);
+        let on = self.combined(&project, &branch, &base, &tip);
+        running["on"] = json!(on);
         let mut st = lock(&self.state);
         let before = st.tests.get(&(project.clone(), tip.clone())).cloned();
         if let Some(now) = before.as_ref().filter(|t| t["state"] == "running") {
@@ -627,15 +692,18 @@ impl Review {
                 "Assieme is already running the tests on this commit. Run this command when they have finished.",
             ));
         }
-        let kept = match before {
+        let mut kept = match before.filter(|t| is_on(&project, t, &tip, &on)) {
             Some(t) if t["state"] == "bad" && t["command"] != running["command"] && !teams_own => Some(t),
             _ if full => None,
             Some(t) if t["state"] != "bad" => Some(t),
             _ => Some(untested()),
         };
+        if let Some(kept) = &mut kept {
+            kept["on"] = json!(on);
+        }
         st.tests.insert((project.clone(), tip.clone()), running.clone());
         drop(st);
-        self.start_tests(&project, &path, &tip, vec![(PathBuf::from(&wanted.dir), wanted.argv)], vec![], kept);
+        self.start_tests(&project, &path, [&tip, &on], vec![(PathBuf::from(&wanted.dir), wanted.argv)], vec![], kept);
         Ok(running)
     }
 }

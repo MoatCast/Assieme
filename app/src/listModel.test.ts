@@ -119,6 +119,8 @@ test("an agent paused after a fix needs you", () => {
   const fix = { id: "fixpause:shop/a", text: "Still stuck", buttons: [], pause: { at: "14:32", of: "f1" } };
   const m = model(MAP({ panes: [pane("a", { state: "idle", fix, paused_by_fix: true })] }), [], [], {});
   expect(m.needs[0]).toMatchObject({ role: "a", line: "Paused: Assieme’s fix didn’t work" });
+  const full = { ...fix, pause: { ...fix.pause, memory: true } };
+  expect(model(MAP({ panes: [pane("a", { state: "idle", fix: full, paused_by_fix: true })] }), [], [], {}).needs[0].line).toBe("Paused: its memory fills up");
 });
 
 test("an agent paused at a daily limit needs you, and says whose limit", () => {

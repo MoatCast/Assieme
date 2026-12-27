@@ -96,7 +96,7 @@ const TABLE: &[(&str, &str, &[(&str, &str)], bool)] = &[
     ("service.restart", "Restarts Assieme's background service. Agents keep running.", &[], true),
     ("review.test_command", "Shows the team's test command, or the one its agents ran most today.", &[("team", "team name")], false),
     ("review.set_test_command", "Sets the command Assieme runs to test this team's work.", &[("team", "team name"), ("command", "one command, such as just check")], true),
-    ("review.run_tests", "Runs this test command on the team's machine, on a copy of the agent's last commit. review.get shows the result.", &[("team", "team name"), ("role", "agent name in the team"), ("command", "the test command, such as cd app && npm test")], true),
+    ("review.run_tests", "Runs this test command on the team's machine, on the agent's last commit, combined with the branch it merges into. review.get shows the result.", &[("team", "team name"), ("role", "agent name in the team"), ("command", "the test command, such as cd app && npm test")], true),
     ("reviewer.sources", "Lists the models that can check an agent's work before review.", &[], false),
     ("reviewer.status", "Shows which model checks reviews, and whether it answers.", &[], false),
     ("reviewer.choose", "Chooses the model that checks reviews. A computer on the network is paired in Settings first.", &[("source", "one from reviewer.sources, or {\"kind\": \"none\"}")], true),

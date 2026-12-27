@@ -188,6 +188,25 @@ fn an_agent_added_with_a_first_task_starts_on_it_and_its_lead_is_not_told_it_wai
     assert_eq!(texts_to(&core, "t-lead"), Vec::<String>::new(), "the lead was told it waits for work");
 }
 
+/// 27 Dec: with a second reviewer the lead hands out the reviews again, which it and the builder are told.
+#[test]
+fn an_added_reviewer_changes_the_lines_of_the_running_agents() {
+    let role = |name: &str, more: &str| {
+        format!("[[role]]\nname = \"{name}\"\nagent = \"claude\"\nkind = \"{name}\"\n{more}\n")
+    };
+    let under = "parent = \"planner\"";
+    let read = "checkout = \"read-only\"";
+    let team = [role("planner", read), role("builder", under), role("reviewer", &format!("{under}\n{read}"))].concat();
+    let k = kit(&team, &[("planner", "Plan."), ("builder", "Build."), ("reviewer", "Review.")]);
+    let (_core, rt) = core(&k, vec![live("planner", "t1", true), live("builder", "t2", true)], "");
+    let starter = assieme_brain::newteam::Starter::new(rt, k.teams, Box::new(std::collections::BTreeSet::new));
+    let new = json!({"name": "second", "agent": "claude", "kind": "reviewer", "parent": "planner"});
+    let (done, got) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(starter.add_agent("shop", &new).map(drop).map_err(|e| format!("{e:?}"))));
+    got.recv_timeout(Duration::from_secs(20)).expect("adding an agent hangs").unwrap();
+    assert_eq!(assieme_brain::agenttools::waiting(), 2, "the planner and the builder");
+}
+
 /// Row 17: the lead hears that an agent with its own task reports to it, not that it waits to be sent work.
 #[test]
 fn a_lead_is_not_told_an_agent_with_its_own_task_waits_for_its_work() {

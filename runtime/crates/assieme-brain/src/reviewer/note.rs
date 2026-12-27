@@ -572,8 +572,12 @@ pub(crate) fn headline(
     let short: String = b.tip.chars().take(8).collect();
     let mut tests = stored.filter(|t| t["state"] == "ok" || t["state"] == "bad").map(|t| {
         let (passed, failed) = (t["passed"].as_i64(), t["failed"].as_i64());
-        json!({"by": "assieme", "state": if t["state"] == "ok" { "passed" } else { "failed" },
-               "passed": passed, "total": passed.zip(failed).map(|(p, f)| p + f)})
+        let mut run = json!({"by": "assieme", "state": if t["state"] == "ok" { "passed" } else { "failed" },
+               "passed": passed, "total": passed.zip(failed).map(|(p, f)| p + f)});
+        if t["on"].as_str().is_some_and(|on| on != b.tip) {
+            run["with"] = json!(b.base); // as in the review: it ran on the two together
+        }
+        run
     });
     let mut lint = false;
     if let Some(main) = sessions.iter().rfind(|s| !s.subagent)

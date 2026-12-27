@@ -109,6 +109,7 @@ export function waitsForParent(p: Pane, map: TeamMap): string | null {
 function needsLine(p: Pane, review: boolean): string | null {
   if (p.signed_out) return p.briefed === false ? didntStart(`${kindName(p.agent)} isn’t signed in`) : `${kindName(p.agent)} isn’t signed in`;
   if (p.fix?.budget) return p.fix.limit ? `Paused at its ${tokens(p.fix.limit)} limit` : "Paused at its daily limit";
+  if (p.fix?.pause?.memory) return "Paused: its memory fills up";
   if (p.paused_by_fix || p.fix?.pause) return "Paused: Assieme’s fix didn’t work";
   if (p.state === "asking") return p.fix ? `Asking: ${lowerFirst(short(p.fix.text))}` : "Asking you";
   if (p.state === "stuck") return plain(p.fix?.text || p.detail || "Seems stuck");

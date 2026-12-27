@@ -481,22 +481,23 @@ fn budget_pauses(pane_list: &mut [Value], nodes: &mut [Value], bud: &mut Value) 
 }
 
 /// Second pass: an agent paused after a fix that didn't work shows that card, unless a budget pause has it.
-fn fix_pauses(team_name: &str, pane_list: &mut [Value], nodes: &mut [Value], strip: &mut Vec<Value>, now: Timestamp) {
+fn fix_pauses(team_name: &str, pane_list: &mut [Value], nodes: &mut [Value], strip: &mut Vec<Value>) {
+    let live: BTreeSet<String> =
+        pane_list.iter().filter(|p| p["state"] != panes::EXITED).map(|p| text(p, "role").to_string()).collect();
     for (p, n) in pane_list.iter_mut().zip(nodes.iter_mut()) {
         let role = text(p, "role").to_string();
         let card = if n["paused"] == true || p["state"] == panes::ASKING || p["state"] == panes::EXITED {
             None
         } else {
-            fixes::pane_fix(team_name, &role, now)
+            fixes::pane_fix(team_name, &role, n["parent"].as_str().filter(|r| live.contains(*r)))
         };
         p["paused_by_fix"] = json!(card.is_some());
         if let Some(card) = card {
             // after Esc it usually reads idle, yet it is waiting for the person
-            (p["fix"], p["detail"], n["paused"]) = (card, json!("Paused: still stuck after a fix"), json!(true));
+            let why = if card["pause"]["memory"] == true { "its memory fills up" } else { "still stuck after a fix" };
+            (p["fix"], p["detail"], n["paused"]) = (card, json!(format!("Paused: {why}")), json!(true));
             strip.retain(|x| x["role"] != role.as_str());
-            strip.push(
-                json!({"role": role, "state": panes::STUCK, "text": format!("{role} is paused: still stuck after a fix")}),
-            );
+            strip.push(json!({"role": role, "state": panes::STUCK, "text": format!("{role} is paused: {why}")}));
         }
     }
     strip.sort_by_key(|x| panes::NEEDS_YOU.iter().position(|u| x["state"] == *u));
@@ -698,7 +699,7 @@ pub(super) fn build(
         bud = budget::view(team_name, &used, total, now);
         budget_pauses(&mut pane_list, &mut nodes, &mut bud);
     }
-    fix_pauses(team_name, &mut pane_list, &mut nodes, &mut strip, now);
+    fix_pauses(team_name, &mut pane_list, &mut nodes, &mut strip);
     limit_pauses(&mut pane_list, &mut nodes, &mut strip, plan_limits, now);
     ask_first(team_name, &mut pane_list, &tips, st, now);
     let (title, sub) = headline(&pane_list, &map_groups, &bud);

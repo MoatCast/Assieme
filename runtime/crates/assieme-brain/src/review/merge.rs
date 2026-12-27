@@ -612,10 +612,11 @@ impl Review {
         }
         let mut plan = self.plan(&project, &base, expected)?;
         Self::no_conflict(&project, &base, &plan, expected, role)?;
-        let tests = self.stored_tests(&project, expected).filter(|t| t["untested"] != true).map(|t| t["state"].clone());
+        let onto = plan.onto.as_deref().unwrap_or(&base);
+        let stored = self.stored_tests(&project, expected).filter(|t| t["untested"] != true);
+        let tests = stored.as_ref().map(|t| t["state"].clone());
         let agent = self.agent(team, role)?; // known even when forced: a core that doesn't answer is never "not running"
         if let Some(by) = by {
-            let onto = plan.onto.as_deref().unwrap_or(&base);
             if merge_result(&project, onto, expected).as_deref() != Ok(by.tested) {
                 return Err(err(MOVED));
             }
@@ -625,13 +626,21 @@ impl Review {
                 tip(&project, &compared) == tip(&project, &base)
                     && self.claim_check_at(team, role, Some(expected))["covers"] == true
             };
+            let ran = stored.as_ref().filter(|t| t["state"] != "none" && t["state"] != "running");
+            let on = tests_run::tested_on(&project, onto, expected);
+            if ran.is_some_and(|t| !tests_run::is_on(&project, t, expected, &on)) {
+                return Err(err(format!(
+                    "{base} has changed since the tests ran. Open Review to test this work together with it, then merge."
+                )));
+            }
             match &tests {
                 None => {
                     return Err(err("The tests have not run on this commit yet. Open Review to run them, then merge."));
                 }
                 Some(s) if s == "bad" && covered() => {}
                 Some(s) if s == "bad" || s == "running" => {
-                    return Err(err("The tests have not passed on this branch."));
+                    let together = if on == expected { "" } else { &format!(" together with {base}") };
+                    return Err(err(format!("The tests have not passed on this branch{together}.")));
                 }
                 Some(s) if s == "none" => {
                     return Err(err("The tests did not run on this change. Open Review to see why, then merge."));

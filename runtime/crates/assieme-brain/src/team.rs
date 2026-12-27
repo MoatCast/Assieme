@@ -229,19 +229,26 @@ fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
         .roles
         .iter()
         .filter(|r| r.parent.as_deref() == Some(&role.name) && r.name != preset::STEWARD)
+        .filter(|r| !preset::gets_commits(r, &tm.roles))
         .partition(|r| has_own_task(r));
     let kids: Vec<String> = kids.iter().map(|r| format!("- {}", r.name)).collect();
     let busy: Vec<String> = busy.iter().map(|r| format!("- {}", r.name)).collect();
     if !busy.is_empty() {
         parts.push(format!("These agents report to you and work on a task of their own:\n{}", busy.join("\n")));
     }
+    if let Some(r) =
+        tm.roles.iter().find(|r| r.parent.as_deref() == Some(&role.name) && preset::gets_commits(r, &tm.roles))
+    {
+        parts.push(format!("{} reports to you too, and gets its work from the others.", r.name));
+    }
     if !kids.is_empty() {
         parts.push(format!(
             "These agents report to you and wait for you to send them work (with message_agent):\n{}\n\
-             They do nothing until you do this. As soon as there is work for one of them, such as a commit to review, \
-             send it. When you have reported problems with report_finding yourself, send their numbers to one of them \
-             to check. You are not finished until you have.",
-            kids.join("\n")
+             They do nothing until you do this. As soon as there is work for one of them{}, send it. When you have \
+             reported problems with report_finding yourself, send their numbers to one of them to check. You are not \
+             finished until you have.",
+            kids.join("\n"),
+            if preset::skips_lead(role, &tm.roles) { "" } else { ", such as a commit to review" }
         ));
     }
     match (task.filter(|t| !t.is_empty()), &role.parent) {
@@ -249,7 +256,10 @@ fn brief_text(role: &Role, task: Option<&str>, tm: &Team) -> String {
         // one resuming its conversation picks up its own work; one added with a first task starts on it
         (None, Some(p)) if !role.cont && !has_own_task(role) => {
             // "wait" had Codex call its own sleep tool, for 12 hours: it looked busy and was nudged (26 December 2026)
-            parts.push(format!("{p} will send you your work as a message, which starts your next turn. {NOTHING_YET}"))
+            let from = if preset::gets_commits(role, &tm.roles) { format!("The builders and {p}") } else { p.clone() };
+            parts.push(format!(
+                "{from} will send you your work as a message, which starts your next turn. {NOTHING_YET}"
+            ))
         }
         (None, None) if !role.cont && !has_own_task(role) => parts.push(format!(
             "The person has given you no task yet, and their first message starts your next turn. Unless your \
@@ -1255,6 +1265,16 @@ mod tests {
             ),
             "{text}"
         );
+        // builders send their commits to the reviewer beside them, so the lead is not told to
+        let under = |n: &str| Role { parent: Some("planner".into()), ..Role::new(n, "claude") };
+        let review = Role { kind: Some("reviewer".into()), checkout: "read-only".into(), ..under("reviewer") };
+        let tm = Team { roles: vec![Role::new("planner", "claude"), under("builder"), review], ..tm };
+        let text = brief_text(&tm.roles[0], None, &tm);
+        assert!(text.contains("As soon as there is work for one of them, send it. When you have"), "{text}");
+        assert!(text.contains("- builder\nThey do nothing"), "{text}");
+        assert!(text.contains("reviewer reports to you too, and gets its work from the others."), "{text}");
+        assert!(brief_text(&tm.roles[2], None, &tm).contains("The builders and planner will send you your work"));
+        assert!(brief_text(&tm.roles[1], None, &tm).contains("\n\nplanner will send you your work"));
     }
 
     #[test]

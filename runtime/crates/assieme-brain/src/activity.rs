@@ -539,7 +539,8 @@ fn run_undo(e: &Value, rt: &Runtime) -> Result<Value, BrainError> {
             rt.kill(s("address"))?;
             // no saved folder to tidy is fine: the agent itself has stopped
             if let Ok(folder) = newteam::team_folder(&newteam::teams_dir(), s("team")) {
-                let _ = newteam::forget_role(&folder, s("agent"));
+                let gone = || newteam::forget_role(&folder, s("agent"));
+                let _ = crate::agenttools::others_follow(&folder, rt, s("agent"), gone);
             }
         }
         "merge" => {

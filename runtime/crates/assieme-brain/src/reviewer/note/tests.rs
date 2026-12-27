@@ -126,6 +126,7 @@ fn the_headline_prefers_assiemes_run_then_the_agents() {
     let w = world();
     let branch = || NoteBranch {
         project: "/tmp/p".into(),
+        base: "main".into(),
         branch: "assieme/t/builder".into(),
         path: WT.into(),
         tip: "7a43a7a9c0ffee".into(),
@@ -147,6 +148,9 @@ fn the_headline_prefers_assiemes_run_then_the_agents() {
     let h = headline("t", "builder", branch(), Some(stored), &s, Timestamp::now());
     assert_eq!(h["committed"], "7a43a7a9");
     assert_eq!(h["tests"], json!({"by": "assieme", "state": "failed", "passed": 650, "total": 651}));
+    let both = json!({"state": "bad", "on": "c0ffee7a43a7a9", "passed": 650, "failed": 1});
+    let h = headline("t", "builder", branch(), Some(both), &s, Timestamp::now());
+    assert_eq!(h["tests"]["with"], "main", "it ran together with main");
     let running = json!({"state": "running", "text": "Running the tests…"});
     let h = headline("t", "builder", branch(), Some(running), &s, Timestamp::now());
     assert_eq!((&h["tests"]["by"], &h["tests"]["state"]), (&json!("agent"), &json!("passed")));

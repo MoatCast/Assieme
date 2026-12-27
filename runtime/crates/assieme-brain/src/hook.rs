@@ -1,6 +1,7 @@
 //! Status hook for Claude Code and Codex: `asm hook <idle|working|blocked|event>`, and the gate, `asm hook gate
 //! <claude|codex>`, which runs before each tool call (see [`gate`]). `asm hook usage` is Claude Code's status line
-//! command (see [`usage`]).
+//! command (see [`usage`]). `asm hook lines` prints the agent's team practices, which Claude Code adds to a conversation
+//! it has just summed up.
 //!
 //! Writes an OSC 7501 status report to the agent's own terminal, which the core reads as the agent's status (`event`
 //! writes none). Hooks run without a terminal of their own, so the agent's is found by walking up the process tree.
@@ -135,11 +136,21 @@ pub fn main(args: &[String]) -> i32 {
         let _ = std::io::stdout().lock().write_all(&out);
         return 0;
     }
-    if let Some(state) = args.first().filter(|s| STATES.contains(&s.as_str())) {
+    if args.first().map(String::as_str) == Some("lines") {
+        let _ = std::io::stdout().lock().write_all(crate::mcpserver::own_lines().as_bytes());
+        return 0;
+    }
+    // a session also "starts" when it has made room, often in the middle of a turn
+    if let Some(state) = args.first().filter(|s| STATES.contains(&s.as_str()) && !made_room(&stdin)) {
         report(unsafe { libc::getppid() }, state);
     }
     signal(&stdin);
     0
+}
+
+fn made_room(stdin: &[u8]) -> bool {
+    let event: serde_json::Value = serde_json::from_slice(stdin).unwrap_or_default();
+    event["hook_event_name"] == "SessionStart" && event["source"] == "compact"
 }
 
 /// Reports `state` in the terminal `pid` runs in.
@@ -365,6 +376,13 @@ fn confirm_delivered(socket: &Path, id: &serde_json::Value) -> bool {
 mod tests {
     use super::*;
     use std::io::BufRead;
+
+    #[test]
+    fn making_room_is_not_the_end_of_a_turn() {
+        let event = |source: &str| format!(r#"{{"hook_event_name":"SessionStart","source":"{source}"}}"#);
+        assert!(made_room(event("compact").as_bytes()));
+        assert!(!made_room(event("startup").as_bytes()) && !made_room(b"") && !made_room(br#"{"source":"compact"}"#));
+    }
 
     #[test]
     fn only_one_of_printing_and_the_watchdog_exit_proceeds() {

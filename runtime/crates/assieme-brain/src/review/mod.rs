@@ -501,8 +501,20 @@ impl Review {
             f["missing"] = json!(!Path::new(&path).join(f["path"].as_str().unwrap_or("")).is_file());
         }
         let changed: Vec<String> = files.iter().filter_map(|f| f["path"].as_str().map(String::from)).collect();
-        let mut tests = self.tests_check(team, &project, &path, &tip, &changed, retest, run_tests);
+        let (goes_to, noted) = (self.goes_to(&project, &branch), worktree::started_from(&project, &branch));
+        let own = match &goes_to {
+            Ok(_) => own_branch(&project, &base),
+            Err(_) => noted.clone().unwrap_or("its branch".into()),
+        };
+        let plan = self.plan(&project, &base, &tip).unwrap_or_default();
+        // work that is all merged is not tested again each time the branch moves
+        let ahead = self.ahead(&project, &base, &from, &branch);
+        let on = (ahead > 0).then(|| self.combined(&project, &branch, &base, &tip));
+        let mut tests = self.tests_check(team, &project, &path, &tip, on.as_deref(), &changed, retest, run_tests);
         tests["id"] = json!("tests");
+        if tests.as_object_mut().and_then(|t| t.remove("on")).is_some_and(|on| on != tip) {
+            tests["with"] = json!(own);
+        }
         let extra = tests.as_object_mut().and_then(|t| t.remove("extra"));
         let mut checks = vec![tests];
         if let Some(mut x) = extra {
@@ -512,12 +524,6 @@ impl Review {
             x["id"] = json!("extra-tests");
             checks.push(x);
         }
-        let (goes_to, noted) = (self.goes_to(&project, &branch), worktree::started_from(&project, &branch));
-        let own = match &goes_to {
-            Ok(_) => own_branch(&project, &base),
-            Err(_) => noted.clone().unwrap_or("its branch".into()),
-        };
-        let plan = self.plan(&project, &base, &tip).unwrap_or_default();
         let mut conflicting = vec![];
         if let Err(e) = &goes_to {
             checks.push(json!({"id": "base", "state": "bad", "text": e.message, "detail": ""}));
@@ -567,7 +573,7 @@ impl Review {
         let agent = self.agent(team, role).ok();
         Ok(
             json!({"team": team, "role": role, "project": util::file_name(&project), "base": own, "branch": branch, "tip": tip,
-                  "ahead": self.ahead(&project, &base, &from, &branch), "files": files, "diff": if too_big { "" } else { &diff },
+                  "ahead": ahead, "files": files, "diff": if too_big { "" } else { &diff },
                   "too_big": too_big, "checks": checks, "conflicts": conflicting, "notes": self.notes(&project, role, &branch), "uncommitted": plan.edits, "ignored": plan.ignored, "saved": plan.saved,
                   "unsaved": Self::unsaved(&path, &branch, agent.as_ref()), "container": worktree::is_clone(&path), "copy_on": other,
                   "claim_check": self.claim_check(team, role), "reading": reading,
@@ -583,7 +589,7 @@ impl Review {
             (tip(&project, &branch), self.files(&project, &from, &branch), self.ahead(&project, &base, &from, &branch));
         let sum = |k: &str| files.iter().map(|f| f[k].as_i64().unwrap_or(0)).sum::<i64>();
         let tests = (ahead > 0)
-            .then(|| self.tests_check(team, &project, &path, &tip, &[], false, false))
+            .then(|| self.tests_check(team, &project, &path, &tip, None, &[], false, false))
             .map(|t| json!({"state": t["state"], "text": t["text"]}));
         let notes: Vec<Value> = self.notes(&project, role, &branch).iter().map(|n| n["author"].clone()).collect();
         Some(

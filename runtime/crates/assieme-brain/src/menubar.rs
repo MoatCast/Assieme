@@ -421,6 +421,7 @@ impl Menubar {
                 if p["paused_by_fix"] == true {
                     // it usually reads idle after Esc
                     let body = match self::text(f, "why") {
+                        _ if f["pause"]["memory"] == true => self::text(f, "text").to_string(),
                         "" => "Assieme’s fix didn’t work. Give it a hint.".to_string(),
                         why => {
                             format!("Assieme’s fix didn’t work: {}. Give it a hint.", why.trim_end_matches('.'))
@@ -530,7 +531,7 @@ impl Menubar {
         out
     }
 
-    fn stops(&self, teams: &Teams, ready_roles: &BTreeSet<(String, String)>) -> Events {
+    fn stops(&self, teams: &Teams, ready_roles: &BTreeSet<(String, String)>, plan_limits: &Value) -> Events {
         static STOPPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)^\W*stopped:\W*(.*)").unwrap());
         let by_assieme = crate::comeback::stopped_by_assieme(); // also a restart, a move, or a stop that failed partway
         let mut yours = live::recent_actions(None, 200);
@@ -548,14 +549,34 @@ impl Menubar {
         };
         let mut out = vec![];
         for (name, built, matched) in teams {
+            let steward = panes_of(built)
+                .find(|p| {
+                    p["role"] == crate::preset::STEWARD
+                        && [panes::IDLE, panes::WORKING, panes::ASKING].contains(&text(p, "state"))
+                        && p["paused_by_fix"] != true
+                        && p["fix"]["budget"].is_null()
+                        && plan_limits[text(p, "agent")]["reached"] != true
+                })
+                .and_then(|p| matched.get(text(p, "address")));
+            // The steward got a message of this agent's last turn, and was not done with it before the agent stopped: it
+            // settles the stop, or calls report itself.
+            let settles = |role: &str, a: &Agent| {
+                steward.is_some_and(|s| {
+                    let told = s.wakes.iter().any(|(at, by)| by == role && a.turn_start.is_some_and(|t| *at >= t));
+                    told && s.ended.zip(a.ended).is_none_or(|(s, a)| s >= a)
+                })
+            };
             for p in panes_of(built) {
                 if p["since_s"].as_i64().is_none_or(|s| s > live::NOTIFY_MAX_AGE) || p["paused_by_fix"] == true {
                     continue; // no age: an old terminal this app has never seen, not news; a paused agent isn't done
                 }
                 let (role, address) = (text(p, "role"), text(p, "address"));
-                let said =
-                    (p["state"] == panes::IDLE).then(|| matched.get(address)).flatten().map(|a| self.last_words(a));
+                let agent = (p["state"] == panes::IDLE).then(|| matched.get(address)).flatten();
+                let said = agent.map(|a| self.last_words(a));
                 let said = said.as_deref().and_then(|w| STOPPED.captures(w)).map(|c| c[1].to_string());
+                if said.is_some() && agent.is_some_and(|a| settles(role, a)) {
+                    continue;
+                }
                 let (key, body) = if let Some(said) = said {
                     (
                         format!("stop|{name}|{role}|{}", said.chars().take(80).collect::<String>()),
@@ -756,7 +777,7 @@ impl Menubar {
         let mut found = Self::needs(teams, &nudging, now);
         found.extend(Self::schedules());
         found.extend(Self::budgets(teams));
-        found.extend(self.stops(teams, &ready_roles));
+        found.extend(self.stops(teams, &ready_roles, plan_limits));
         found.extend(self.ready(waiting, teams, now, &self.load(), showing));
         found.extend(Self::stalls(stalls));
         if st["notify"]["needs_you"] != false {
@@ -1119,7 +1140,10 @@ mod tests {
         let built =
             json!({"panes": [{"role": "solo", "state": "exited", "address": "w1", "since_s": 30, "ended_ms": ended}]});
         let teams = vec![("t".to_string(), built, BTreeMap::new())];
-        bar.stops(&teams, &BTreeSet::new()).into_iter().map(|(_, e)| text(&e, "title").to_string()).collect()
+        bar.stops(&teams, &BTreeSet::new(), &Value::Null)
+            .into_iter()
+            .map(|(_, e)| text(&e, "title").to_string())
+            .collect()
     }
 
     #[test]
@@ -1392,7 +1416,8 @@ mod tests {
 
     fn nudged(outcome: Option<&str>) {
         let at = |s: i64| Some(now() - jiff::SignedDuration::from_secs(s));
-        let extra = json!({"check_until": crate::fixes::check_until(now())}).as_object().cloned().unwrap();
+        let extra =
+            json!({"check_until": crate::fixes::check_until(now(), &Value::Null)}).as_object().cloned().unwrap();
         let e = live::record(live::Record {
             action: "nudge",
             agent: "solo",
@@ -1507,7 +1532,7 @@ mod tests {
             team: Some("t"),
             by: "auto",
             now: Some(now()),
-            extra: json!({"check_until": crate::fixes::check_until(now())}).as_object().cloned().unwrap(),
+            extra: json!({"check_until": crate::fixes::check_until(now(), &Value::Null)}).as_object().cloned().unwrap(),
             ..Default::default()
         });
         assert_eq!(poll(&bar, &no_progress(), &fixes_nudge("auto")).len(), 1);
@@ -1529,6 +1554,51 @@ mod tests {
             *teams[0].1.pointer_mut(at).unwrap() = value;
             assert_eq!(poll(&bar, &teams, &st).len(), 1, "{at}");
         }
+    }
+
+    /// The person hears of a stop unless the agent told a steward that can act on it.
+    #[test]
+    fn a_stop_that_the_steward_heard_of_is_not_announced() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "idle");
+        let log = tmp.0.join("dev.jsonl");
+        let said =
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Stopped: no API key."}]}});
+        std::fs::write(&log, format!("{said}\n")).unwrap();
+        let ago = |s: i64| now() - jiff::SignedDuration::from_secs(s);
+        let dev = Agent { path: log.clone(), turn_start: Some(ago(60)), ended: Some(ago(30)), ..Default::default() };
+        let run = |dev_state: &str, steward: Value, wakes: Vec<(Timestamp, String)>, done: i64, limits: Value| {
+            let pane = json!({"role": "dev", "state": dev_state, "address": "w1", "since_s": 30,
+                              "ended_ms": ago(30).as_millisecond()});
+            let steward_log = Agent { path: log.clone(), wakes, ended: Some(ago(done)), ..Default::default() };
+            let agents = BTreeMap::from([("w1".to_string(), dev.clone()), ("w2".to_string(), steward_log)]);
+            let teams = vec![("t".to_string(), json!({"panes": [pane, steward]}), agents)];
+            let sent = bar.stops(&teams, &BTreeSet::new(), &limits);
+            sent.into_iter().map(|(_, e)| text(&e, "title").to_string()).collect::<Vec<_>>()
+        };
+        let told = |dev_state: &str, steward: Value, wakes| run(dev_state, steward, wakes, 10, Value::Null);
+        // no age: the steward's own stop is not news here
+        let steward = |state: &str| json!({"role": "steward", "agent": "codex", "state": state, "address": "w2"});
+        let heard = || vec![(ago(40), "dev".to_string())];
+        for state in ["idle", "working", "asking"] {
+            assert!(told("idle", steward(state), heard()).is_empty(), "{state}");
+        }
+        let news = ["dev stopped"];
+        assert_eq!(told("idle", steward("idle"), vec![]), news, "it was not told");
+        assert_eq!(told("idle", steward("idle"), vec![(ago(40), "qa".into())]), news, "of another agent");
+        assert_eq!(told("idle", steward("idle"), vec![(ago(90), "dev".into())]), news, "of an earlier turn");
+        assert_eq!(told("idle", steward("exited"), heard()), news, "no steward to settle it");
+        assert_eq!(run("idle", steward("idle"), heard(), 35, Value::Null), news, "it had only answered a question");
+        let limits = json!({"codex": {"reached": true}});
+        assert_eq!(run("idle", steward("idle"), heard(), 10, limits), news, "its plan has no more to give");
+        let mut paused = steward("idle");
+        paused["fix"] = json!({"budget": "*"});
+        assert_eq!(told("idle", paused, heard()), news, "its messages wait for tomorrow");
+        assert_eq!(told("exited", steward("idle"), heard()), news, "it ended");
+        let mut own = steward("idle");
+        own["since_s"] = json!(30);
+        assert_eq!(told("working", own, vec![]), ["steward stopped"]);
     }
 
     #[test]

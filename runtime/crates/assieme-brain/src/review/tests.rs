@@ -43,7 +43,7 @@ fn container_work_tests_do_not_run() {
     let script = format!("{{\"scripts\":{{\"test\":\"touch {}\"}}}}", marker.display());
     std::fs::write(format!("{clone}/package.json"), script).unwrap();
     std::fs::create_dir(format!("{clone}/node_modules")).unwrap();
-    let got = w.review.tests_check("t", &tm.project, &clone, "tip", &[], false, true);
+    let got = w.review.tests_check("t", &tm.project, &clone, "tip", None, &[], false, true);
     assert_eq!(got["state"], "none");
     std::thread::sleep(std::time::Duration::from_millis(500));
     assert!(!marker.exists());
@@ -343,9 +343,17 @@ impl World {
         self.merge_with(&[])
     }
     fn merge_with(&self, edits: &[String]) -> Result<Value, ReviewError> {
-        let key = (self.project.display().to_string(), self.tip());
-        lock(&self.review.state).tests.entry(key).or_insert_with(|| json!({"state": "good"}));
+        if self.review.stored_tests(self.project.to_str().unwrap(), &self.tip()).is_none() {
+            self.tested("dev", "good");
+        }
         self.review.merged(&self.team, "dev", &self.tip(), false, edits)
+    }
+    /// The tests of `role`'s last commit ended in `state`, as it merges now.
+    fn tested(&self, role: &str, state: &str) {
+        let (project, branch) = (self.project.display().to_string(), format!("assieme/{}/{role}", self.team));
+        let tip = tip(&project, &branch);
+        let on = self.review.combined(&project, &branch, "main", &tip);
+        lock(&self.review.state).tests.insert((project, tip), json!({"state": state, "on": on}));
     }
     fn branch_exists(&self) -> bool {
         has_branch(self.project.to_str().unwrap(), &format!("assieme/{}/dev", self.team))
@@ -411,12 +419,12 @@ fn a_teams_chosen_test_command_runs_in_place_of_none() {
     let w = world("t1", false);
     commit(&w.dev, "a.txt", "a\n");
     let (project, dev, tip) = (w.project.display().to_string(), w.dev.display().to_string(), w.tip());
-    let none = w.review.tests_check("t1", &project, &dev, &tip, &["a.txt".into()], false, true);
+    let none = w.review.tests_check("t1", &project, &dev, &tip, None, &["a.txt".into()], false, true);
     assert_eq!((&none["state"], &none["ask"]), (&json!("none"), &json!(true)));
     assert!(w.review.set_test_command("t1", "npm test | tail").is_err(), "a pipe needs a shell");
     w.review.set_test_command("t1", "true").unwrap();
     assert_eq!(w.review.test_command("t1").unwrap()["set"]["argv"], json!(["true"]));
-    let first = w.review.tests_check("t1", &project, &dev, &tip, &["a.txt".into()], false, true);
+    let first = w.review.tests_check("t1", &project, &dev, &tip, None, &["a.txt".into()], false, true);
     assert_eq!(first["state"], "running", "the stored could-not-run result went with the new command");
     let at = std::time::Instant::now();
     while w.review.stored_tests(&project, &tip).is_some_and(|t| t["state"] == "running") {
@@ -1034,8 +1042,7 @@ fn a_merge_never_touches_the_project_folder() {
     std::fs::write(w.project.join("scratch.txt"), "an untracked file the merge doesn't write\n").unwrap();
     let (before, main) = (folder_bytes(&w.project), w.main());
     for force in [false, true] {
-        let key = (w.project.display().to_string(), w.tip());
-        lock(&w.review.state).tests.insert(key, json!({"state": "good"}));
+        w.tested("dev", "good");
         let e = w.review.merged(&w.team, "dev", &w.tip(), force, &[]).unwrap_err();
         assert_eq!(
             e.message,
@@ -1056,6 +1063,7 @@ fn a_merge_never_touches_the_project_folder() {
     sh(&w.project, &["checkout", "-q", "--", "README", "config.py"]);
     std::fs::remove_file(w.project.join("new.py")).unwrap();
     commit(&w.project, "other.txt", "x\n");
+    w.tested("dev", "good");
     std::fs::write(w.project.join("other.txt"), "edited\n").unwrap();
     let e = w.merge().unwrap_err();
     assert!(
@@ -1610,7 +1618,7 @@ fn waits_for_tests_and_the_agent_unless_forced() {
         let w = world_as(&format!("hold-{name}"), state);
         commit(&w.dev, "a", "a\n");
         if let Some(t) = tests {
-            lock(&w.review.state).tests.insert((w.project.display().to_string(), w.tip()), json!({"state": t}));
+            w.tested("dev", t);
         }
         let main = w.main();
         let e = w.merge().unwrap_err();
@@ -1619,6 +1627,51 @@ fn waits_for_tests_and_the_agent_unless_forced() {
         w.review.merged(&w.team, "dev", &w.tip(), true, &[]).unwrap();
         assert_ne!(w.main(), main, "{name}: merge anyway");
     }
+}
+
+/// Two changes that pass alone and fail together: Review tests the work as it merges, and again once main moves.
+#[test]
+fn review_tests_the_work_together_with_main() {
+    let w = world("t1", true);
+    commit(&w.dev, "check.sh", "[ ! -e a.txt ] || [ ! -e b.txt ]\n");
+    commit(&w.dev, "a.txt", "a\n");
+    w.review.set_test_command("t1", "sh check.sh").unwrap();
+    let (project, tip) = (w.project.display().to_string(), w.tip());
+    let look = |start: bool| w.review.get("t1", "dev", false, start).unwrap()["checks"][0].clone();
+    look(true);
+    finished(&w, &project, &tip);
+    let alone = look(true);
+    assert_eq!((&alone["state"], &alone["with"]), (&json!("ok"), &Value::Null), "main has not moved: {alone}");
+
+    commit(&w.project, "b.txt", "b\n");
+    let main = w.main();
+    let e = w.review.merged("t1", "dev", &tip, false, &[]).unwrap_err().message;
+    assert!(e.starts_with("main has changed since the tests ran."), "{e}");
+    assert_eq!(look(false)["untested"], true, "a look that starts no run does not show the old result");
+    look(true);
+    finished(&w, &project, &tip);
+    let both = look(true);
+    assert_eq!((&both["state"], &both["with"]), (&json!("bad"), &json!("main")), "{both}");
+    let e = w.review.merged("t1", "dev", &tip, false, &[]).unwrap_err().message;
+    assert_eq!(e, "The tests have not passed on this branch together with main.");
+    assert_eq!(w.main(), main);
+    // the agent's own command runs on the two together as well
+    w.review.run_agent_tests("t1", "dev", "sh check.sh", "", &[]).unwrap();
+    assert_eq!(finished(&w, &project, &tip)["state"], "bad");
+    // main without the other change again: the result with it no longer counts, also for an agent's own merge
+    sh(&w.project, &["reset", "-q", "--hard", "HEAD~1"]);
+    let e = w.review.merged("t1", "dev", &tip, false, &[]).unwrap_err().message;
+    assert!(e.starts_with("main has changed since the tests ran."), "{e}");
+    let changed = ["a.txt".to_string()];
+    let own = w.review.tests_check("t1", &project, w.dev.to_str().unwrap(), &tip, Some(&tip), &changed, false, true);
+    assert_eq!(own["state"], "running", "{own}");
+    assert_eq!(finished(&w, &project, &tip)["state"], "ok");
+    // the same files as another commit are the same work
+    sh(&w.project, &["commit", "-q", "--allow-empty", "-m", "no files"]);
+    assert_eq!(look(false)["state"], "ok");
+    // once it is merged, main can move without another run
+    w.review.merged("t1", "dev", &tip, true, &[]).unwrap();
+    commit(&w.project, "c.txt", "c\n");
 }
 
 /// The merge takes the commit the person saw, whichever way main is merged into.
@@ -2009,16 +2062,16 @@ fn a_test_run_that_panics_ends_as_bad() {
     let tip = sh(&w.dev, &["rev-parse", "HEAD"]);
     let key = (project.clone(), tip.clone());
     w.review.state.lock().unwrap().tests.insert(key.clone(), check("running", "Running the tests…", ""));
-    run_guarded(&w.review.state, &project, &tip, None, || panic!("boom"));
+    run_guarded(&w.review.state, &project, [&tip, &tip], None, || panic!("boom"));
     let got = w.review.state.lock().unwrap().tests[&key].clone();
     assert_eq!(got["state"], "bad");
     assert_eq!(got["text"], "Couldn't finish the tests");
     assert_eq!(got["detail"], "The test run stopped unexpectedly. Run the tests again.");
-    assert_eq!(w.review.tests_check("t", &project, &path, &tip, &[], true, true)["state"], "running");
+    assert_eq!(w.review.tests_check("t", &project, &path, &tip, None, &[], true, true)["state"], "running");
 
     // an extra run beside a failed one: the failure and its text stay
     let failed = check("bad", "1 of 2 tests fail", "E boom");
-    run_guarded(&w.review.state, &project, "other", Some(failed), || panic!("boom"));
+    run_guarded(&w.review.state, &project, ["other", "other"], Some(failed), || panic!("boom"));
     let got = w.review.stored_tests(&project, "other").unwrap();
     assert_eq!((&got["text"], &got["detail"]), (&json!("1 of 2 tests fail"), &json!("E boom")), "{got}");
     assert_eq!(got["extra"]["text"], "Couldn't finish the tests");
@@ -2471,14 +2524,20 @@ fn a_covered_merge_is_checked_again_when_it_happens() {
     unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
     let (x, one) = ("FAILED t/a.py::test_x\n1 failed", "test_x already fails on main.");
     let merge = || w.review.merged(&w.team, "dev", &w.tip(), false, &[]).unwrap_err().message;
-    let failed = "The tests have not passed on this branch.";
+    let failed = "The tests have not passed on this branch together with main.";
     assert_eq!(claim_after(&w, x, x, one)["covers"], true);
-    // main has a newer commit: its own check has not ended, and then its test passes
-    commit(&w.project, "pytest", "#!/bin/sh\necho 5 passed\n");
-    assert_eq!(merge(), failed);
+    // main has a newer commit: the two together have not been tested, and then the test passes on main alone
+    let mains = std::fs::read_to_string(w.project.join("out.txt")).unwrap().lines().next().unwrap().to_string();
+    let passes = format!("#!/bin/sh\ngrep -q {mains} out.txt && echo 5 passed && exit 0\ncat out.txt\nexit 1\n");
+    commit(&w.project, "pytest", &passes);
+    assert!(merge().starts_with("main has changed since the tests ran."));
+    w.tested("dev", "bad");
+    assert_eq!(merge(), failed, "main's own check has not ended");
+    lock(&w.review.state).tests.clear();
     assert_eq!(both_ended(&w)["covers"], false);
     assert_eq!(merge(), failed);
-    // the branch has one: its tests have not run
+    // the branch has main's commits and one of its own: its tests have not run
+    let failed = "The tests have not passed on this branch.";
     commit(&w.project, "pytest", PRINTS);
     assert_eq!(claim_after(&w, x, x, one)["covers"], true);
     let old = w.tip();
@@ -2968,8 +3027,7 @@ fn objects(w: &World) -> String {
 fn not_taken(w: &World, files: &[&str], says: &str) {
     let all = |w: &World| (state(w), folder_bytes(&w.dev), sh(&w.project, &["for-each-ref"]), objects(w));
     let files: Vec<String> = files.iter().map(|f| f.to_string()).collect();
-    let key = (w.project.display().to_string(), w.tip());
-    lock(&w.review.state).tests.insert(key, json!({"state": "good"}));
+    w.tested("dev", "good");
     let before = all(w);
     for force in [false, true] {
         for commit in [&[][..], &files] {
@@ -3327,8 +3385,7 @@ fn an_undo_from_activity_passes_on_what_it_kept_and_what_clashed() {
         let board = tasks::board(&w.team);
         board["cards"].as_array().unwrap().iter().find(|c| c["id"] == *card).unwrap()["status"].clone()
     };
-    let key = (w.project.display().to_string(), w.tip());
-    lock(&w.review.state).tests.insert(key, json!({"state": "good"}));
+    w.tested("dev", "good");
     let id = w.review.merge(&w.team, "dev", &w.tip(), false, &[]).unwrap()["undo"].as_str().unwrap().to_string();
     let mut again = Review::new(w.review.rt.clone(), w.review.teams.clone());
     again.log = w.review.log.clone();
@@ -4116,8 +4173,7 @@ fn a_refused_undo_leaves_the_task_board_as_it_was() {
     unsafe { std::env::set_var("XDG_STATE_HOME", w._tmp.0.join("state")) };
     let card = tasks::add(&w.team, "Fix f", Some("dev"), "you", None).unwrap()["id"].as_str().unwrap().to_string();
     tasks::r#move(&w.team, &card, "doing", None, false, None).unwrap();
-    let key = (w.project.display().to_string(), w.tip());
-    lock(&w.review.state).tests.insert(key, json!({"state": "good"}));
+    w.tested("dev", "good");
     let id = w.review.merge(&w.team, "dev", &w.tip(), false, &[]).unwrap()["undo"].as_str().unwrap().to_string();
     edit_line(&w, "f", 43, "mine, on dev's line");
     let before = tasks::board(&w.team);
@@ -4289,8 +4345,7 @@ fn work_that_holds_a_ticked_private_file_is_neither_merged_nor_pushed() {
              then {then} again."
         )
     };
-    let key = (w.project.display().to_string(), w.tip());
-    lock(&w.review.state).tests.insert(key, json!({"state": "good"}));
+    w.tested("dev", "good");
     for force in [false, true] {
         let e = w.review.merged(&w.team, "dev", &w.tip(), force, &[]).err().map(|e| e.message);
         assert_eq!(e, Some(says("merge")), "force {force}");
@@ -4727,7 +4782,7 @@ fn a_stop_never_touches_another_agents_merge() {
     sh(&w.project, &["worktree", "add", "-q", "-b", &branch, other.to_str().unwrap()]);
     commit(&other, "other.py", "other\n");
     let tip = sh(&w.project, &["rev-parse", &branch]);
-    lock(&w.review.state).tests.insert((p(&w).to_string(), tip.clone()), json!({"state": "good"}));
+    w.tested("other", "good");
     hook(&w, "pre-commit", &waits(&w, ""));
     let merged = while_merging(
         &w,

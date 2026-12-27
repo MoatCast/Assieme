@@ -100,6 +100,10 @@ pub struct Agent {
     /// Codex's own words when an error ended its last turn (a model it can't use); a plan's limit is told elsewhere.
     pub error: Option<String>,
     pub progress: Option<crate::ladder::events::Progress>,
+    /// What went into its memory in the last hour of its log, oldest first.
+    pub fills: Vec<Fill>,
+    /// Since when its memory keeps filling up while it makes no progress (`no_progress`).
+    pub filling: Option<Timestamp>,
     /// Where being stuck counts from while its calls go on: its first repeated command, or its last progress.
     pub stalled: Option<Timestamp>,
 }
@@ -117,6 +121,16 @@ pub struct Call {
     pub name: String,
     pub label: String,
     pub command: String,
+}
+
+/// What went into an agent's memory: a call's output and about how many characters it takes. No `what`: the memory was
+/// full, and summarised.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fill {
+    pub at: Timestamp,
+    /// "the output of `npm test`", or "" where the card has no words for it.
+    pub what: Option<String>,
+    pub size: usize,
 }
 
 /// A refused call: when, its label, who refused it and the advice they gave.
@@ -279,12 +293,42 @@ fn finish(agent: &mut Agent, now: Timestamp, stuck_after: f64, held: Option<Time
 /// What `no_progress` says of an agent that goes on working without progress.
 pub const NO_PROGRESS: &str = "no saved edit or passing test";
 
+/// "its memory filled up 3 times, mostly with the output of `npm test`", and the first of those times: three times or
+/// more in the last 15 minutes (27 Dec). It counts from `since` when that is earlier.
+fn memory_fills(a: &Agent, since: Timestamp, now: Timestamp) -> Option<(String, Timestamp)> {
+    let full = |from: Timestamp| {
+        let mut times: Vec<Timestamp> = vec![];
+        let mut last = None;
+        for f in a.fills.iter().filter(|f| f.what.is_none() && f.at >= from) {
+            // a Codex log can hold copies of the row, seconds apart
+            if last.replace(f.at).is_none_or(|l| secs(f.at, l) >= 20.0) {
+                times.push(f.at);
+            }
+        }
+        times
+    };
+    let quarter = now - jiff::SignedDuration::from_mins(15);
+    if full(quarter).len() < 3 {
+        return None;
+    }
+    let from = quarter.min(since);
+    let mut sizes = BTreeMap::<&str, usize>::new();
+    for f in a.fills.iter().filter(|f| f.at >= from) {
+        *sizes.entry(f.what.as_deref().unwrap_or("")).or_default() += f.size;
+    }
+    let all: usize = sizes.values().sum();
+    let most = sizes.into_iter().find(|(what, size)| !what.is_empty() && size * 2 > all);
+    let most = most.map(|(what, _)| format!(", mostly with {what}")).unwrap_or_default();
+    let times = full(from);
+    Some((format!("its memory filled up {} times{most}", times.len()), *times.first()?))
+}
+
 /// "No progress" (19 Dec) for an agent that can edit: its calls go on for `quiet` seconds after its last saved edit or
 /// passing test, counted from `start` at the earliest. A repeated command alone is no longer enough; silence still is.
 /// `finish` alone judges any other agent, as a reviewer or planner never edits.
 // shortcut: an agent that polls a long build counts too, and gets one message; use the ladder's polling check if that
 // proves common
-pub fn no_progress(a: &mut Agent, start: Timestamp, quiet: f64) {
+pub fn no_progress(a: &mut Agent, start: Timestamp, quiet: f64, now: Timestamp) {
     let Some(p) = a.progress else { return };
     let since = p.since.max(start).max(crate::queue::held_until(&session_id(a)).unwrap_or(Timestamp::MIN));
     let long = secs(p.called, since) >= quiet;
@@ -293,8 +337,10 @@ pub fn no_progress(a: &mut Agent, start: Timestamp, quiet: f64) {
         (a.state, a.stalled) = (WORKING.into(), None);
         a.detail = a.tool().map_or("thinking".into(), |t| format!("running {}", t.label));
     } else if long && (repeats || (a.state == WORKING && a.detail != "waiting")) {
-        if !repeats {
-            a.detail = NO_PROGRESS.into();
+        match memory_fills(a, since, now) {
+            Some((full, first)) => (a.detail, a.filling) = (full, Some(first)),
+            None if !repeats => a.detail = NO_PROGRESS.into(),
+            None => {}
         }
         (a.state, a.stalled) = (STUCK.into(), Some(since));
     }
@@ -914,10 +960,134 @@ mod collect_cache_tests {
         let first = run(d.path(), None)[0].progress.unwrap();
         assert!(!first.cut);
         read("b", 600, "x".repeat(TAIL_BYTES as usize)).into_iter().for_each(|r| append(&p, r));
+        run(d.path(), None); // all that is new is read once, however long
         read("c", 60, "x".into()).into_iter().for_each(|r| append(&p, r));
         let later = run(d.path(), None)[0].progress.unwrap();
         assert!(later.cut && later.called > first.called, "{later:?}");
         assert_eq!(later.since, first.since);
+    }
+
+    /// Its memory filled up three times in 15 minutes: each time takes megabytes of log, so earlier ones are remembered.
+    #[test]
+    fn no_progress_says_when_the_memory_keeps_filling_up() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |s_ago: i64| (now_utc() - jiff::SignedDuration::from_secs(s_ago)).to_string();
+        let p = d.path().join("claude/-a-one/s1.jsonl");
+        let step = |id: &str, ago: i64, tool: &str, input: Value, out: Value| {
+            let row =
+                |kind: &str, block: Value| json!({"type": kind, "timestamp": at(ago), "message": {"content": [block]}});
+            let call = json!({"type": "tool_use", "id": id, "name": tool, "input": input});
+            [
+                row("assistant", call),
+                row(
+                    "user",
+                    json!({"type": "tool_result", "tool_use_id": id, "is_error": id.starts_with('t'), "content": out}),
+                ),
+            ]
+        };
+        let full = |ago: i64, trigger: &str| {
+            json!({"type": "system", "subtype": "compact_boundary", "timestamp": at(ago),
+                "compactMetadata": {"trigger": trigger}})
+        };
+        let judged_in = |minutes: i64| {
+            let mut a = run(d.path(), None).remove(0);
+            (a.state, a.detail) = (WORKING.into(), "thinking".into());
+            let then = now_utc() + jiff::SignedDuration::from_mins(minutes);
+            no_progress(&mut a, Timestamp::UNIX_EPOCH, 600.0, then);
+            a.detail
+        };
+        let judged = || judged_in(0);
+        let said = json!({"type": "user", "timestamp": at(1500), "cwd": d.path(), "message": {"content": "do it"}});
+        write(
+            &p,
+            &[
+                vec![said, full(1400, "auto")],
+                step("r", 860, "Read", json!({"file_path": "a.rs"}), json!("x")).to_vec(),
+            ]
+            .concat(),
+        );
+        let picture = json!([{"type": "image", "source": {"data": "x".repeat(400_000)}}]);
+        judged(); // the first look, while the person's message is still in the tail
+        for (i, ago) in [800, 500].into_iter().enumerate() {
+            let test = json!({"command": "cd app && TOKEN=secret npm test 2>&1"});
+            step(&format!("t{i}"), ago, "Bash", test, json!("x".repeat(TAIL_BYTES as usize * 3 / 4)))
+                .into_iter()
+                .for_each(|r| append(&p, r));
+            append(&p, full(ago - 10, "auto"));
+            assert_eq!(judged(), NO_PROGRESS, "{ago}: not three times in 15 minutes yet");
+        }
+        step("s", 90, "Screenshot", json!({}), picture).into_iter().for_each(|r| append(&p, r));
+        append(&p, full(80, "manual"));
+        step("u", 70, "Bash", json!({"command": "ls"}), json!("x")).into_iter().for_each(|r| append(&p, r));
+        assert_eq!(judged(), NO_PROGRESS, "the person asked for that one");
+        append(&p, full(60, "auto"));
+        append(&p, full(59, "auto")); // a copied row
+        step("v", 30, "Bash", json!({"command": "ls"}), json!("x")).into_iter().for_each(|r| append(&p, r));
+        assert_eq!(judged(), "its memory filled up 4 times, mostly with the output of `npm test`");
+        // what counts is the last 15 minutes, also while a long command writes no log
+        assert_eq!(judged_in(8), NO_PROGRESS);
+        // a command that can't be read names no source: its first word can hold a secret
+        let secret = json!({"command": "API_KEY=sk-1 psql -c $'it\\'s'"});
+        for id in ["w", "y"] {
+            let out = json!("x".repeat(TAIL_BYTES as usize * 9 / 10));
+            step(id, 20, "Bash", secret.clone(), out).into_iter().for_each(|r| append(&p, r));
+            judged();
+        }
+        step("x", 10, "Bash", json!({"command": "ls"}), json!("x")).into_iter().for_each(|r| append(&p, r));
+        assert_eq!(judged(), "its memory filled up 4 times");
+    }
+
+    /// Claude Code writes over 512 KB of notes after each full memory, before the next call ends (seen 27 Dec).
+    #[test]
+    fn the_notes_after_a_full_memory_hide_neither_it_nor_the_last_progress() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |s_ago: i64| (now_utc() - jiff::SignedDuration::from_secs(s_ago)).to_string();
+        let p = d.path().join("claude/-a-one/s1.jsonl");
+        let note = |ago: i64, size: usize| json!({"type": "attachment", "timestamp": at(ago), "attachment": {"content": "x".repeat(size)}});
+        let call = |id: &str, ago: i64| {
+            let row =
+                |kind: &str, block: Value| json!({"type": kind, "timestamp": at(ago), "message": {"content": [block]}});
+            let input = json!({"command": format!("cat {id}")});
+            [
+                row("assistant", json!({"type": "tool_use", "id": id, "name": "Bash", "input": input})),
+                row("user", json!({"type": "tool_result", "tool_use_id": id, "content": "x"})),
+            ]
+        };
+        let judged = || {
+            let mut a = run(d.path(), None).remove(0);
+            (a.state, a.detail) = (WORKING.into(), "thinking".into());
+            no_progress(&mut a, Timestamp::UNIX_EPOCH, 600.0, now_utc());
+            a.detail
+        };
+        let said =
+            |ago: i64| json!({"type": "user", "timestamp": at(ago), "cwd": d.path(), "message": {"content": "do it"}});
+        write(&p, &[vec![said(1500)], call("a", 1490).to_vec()].concat());
+        judged();
+        for (id, ago) in [("b", 840), ("c", 500), ("d", 100)] {
+            let full = json!({"type": "system", "subtype": "compact_boundary", "timestamp": at(ago),
+                "compactMetadata": {"trigger": "auto"}});
+            // one write, as Claude Code does it: no reading falls in between
+            let burst = format!("{full}\n{}\n", note(ago, TAIL_BYTES as usize + 90_000));
+            std::io::Write::write_all(&mut std::fs::File::options().append(true).open(&p).unwrap(), burst.as_bytes())
+                .unwrap();
+            assert_ne!(run(d.path(), None)[0].state, IDLE, "{ago}");
+            append(&p, note(ago - 1, 10));
+            assert_ne!(run(d.path(), None)[0].state, IDLE, "{ago}");
+            call(id, ago - 20).into_iter().for_each(|r| append(&p, r));
+            judged();
+        }
+        assert_eq!(judged(), "its memory filled up 3 times, mostly with the output of `cat`");
+        append(&p, note(70, TAIL_BYTES as usize + 90_000));
+        append(&p, said(60));
+        assert_eq!(judged(), "thinking", "a new message counts at once");
+        // a call can start in one reading and end in the next, before more than 512 KB of notes
+        let row = |ago: i64, kind: &str, block: Value| json!({"type": kind, "timestamp": at(ago), "message": {"content": [block]}});
+        let edit = json!({"type": "tool_use", "id": "e", "name": "Edit", "input": {"file_path": "a.rs"}});
+        append(&p, row(50, "assistant", edit));
+        let since = run(d.path(), None)[0].progress.unwrap().since;
+        append(&p, row(40, "user", json!({"type": "tool_result", "tool_use_id": "e", "content": "ok"})));
+        append(&p, note(40, TAIL_BYTES as usize + 90_000));
+        assert!(run(d.path(), None)[0].progress.unwrap().since > since, "a saved edit is progress");
     }
 
     #[test]
@@ -1467,7 +1637,7 @@ mod reader_tests {
         assert_eq!(state("first"), STUCK, "it had its turn at once");
         let mut a = agent("second");
         a.progress = Some(crate::ladder::events::Progress { since: ago(30), called: ago(1), cut: false });
-        no_progress(&mut a, ago(60), 600.0);
+        no_progress(&mut a, ago(60), 600.0, now);
         assert_eq!(a.state, WORKING);
         // let through beside the other: nobody is told to wait
         assert!(crate::queue::handlers().len() == 1 && !crate::queue::start_now("elsewhere"));
