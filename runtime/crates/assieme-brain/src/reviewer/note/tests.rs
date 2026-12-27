@@ -214,6 +214,20 @@ fn note_returns_facts_without_waiting_for_claims() {
 }
 
 #[test]
+fn files_written_and_tested_in_one_shell_step_give_no_false_warning() {
+    let w = world();
+    let mut all = rows();
+    let last = all.pop().unwrap();
+    all.truncate(1); // the prompt alone: the shell step is the only edit
+    all.extend(bash(1, "cat > src/x.rs <<'EOF'\nb\nEOF\ncargo test", "test result: ok. 3 passed; 0 failed"));
+    all.push(last);
+    write(&w.session, &all);
+    let n = w.note(&w.env(Source::None, None, json!({})), "abc");
+    assert_eq!((&n["facts"][0]["mark"], &n["facts"][0]["state"]), (&json!("cannot_tell"), &json!("same_step")));
+    assert_eq!((&n["facts"][1]["mark"], &n["facts"][1]["state"]), (&json!("cannot_tell"), &json!("shell_step")));
+}
+
+#[test]
 fn one_claim_call_per_key() {
     let w = world();
     let (open, gate) = mpsc::channel();

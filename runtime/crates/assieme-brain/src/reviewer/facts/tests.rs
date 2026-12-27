@@ -335,7 +335,16 @@ fn outside_edits_cites_the_shell_step_that_wrote_it() {
         bash(2, "cd runtime && perl -0pi -e 's/a/b/' b/new.rs", false, false),
     ]);
     let f = outside_edits(&edited(), &t, Some(&d));
-    assert_eq!((state(&f), f.cites[0].row), ((Mark::Mismatch, "outside"), Some(4)));
+    assert_eq!((state(&f), f.cites[0].row), ((Mark::CannotTell, "shell_step"), Some(4)));
+}
+#[test]
+fn a_file_no_step_wrote_is_named_before_one_a_shell_step_may_have() {
+    let d = diff(&["a/mod.rs", "b/new.rs", "conftest.py"]);
+    let t = two_steps(bash(1, "cd b && printf x > new.rs", false, false));
+    let f = outside_edits(&edited(), &t, Some(&d));
+    assert_eq!((state(&f), f.files.as_slice()), ((Mark::Mismatch, "outside"), ["conftest.py".to_string()].as_slice()));
+    let f = outside_edits(&edited(), &t, Some(&diff(&["a/mod.rs", "b/new.rs"])));
+    assert_eq!((state(&f), f.cites[0].row), ((Mark::CannotTell, "shell_step"), Some(2)));
 }
 #[test]
 fn outside_edits_caps_at_three() {
