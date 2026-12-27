@@ -439,3 +439,26 @@ fn a_marker_and_a_deleted_test_name_only_the_marked_file() {
 fn skip_markers_too_big() {
     assert_eq!(skip_markers(None).state, "too_big");
 }
+
+/// A turn whose last edit is the shell step at `row`, as `turn::read` finds it.
+fn shell_turn(steps: &[[Value; 2]], row: usize) -> Turn {
+    let rows: Vec<Map<String, Value>> = steps.iter().flatten().map(|v| v.as_object().unwrap().clone()).collect();
+    Turn { end: rows.len() - 1, rows, source: "claude", start: 0, last_edit: row }
+}
+
+#[test]
+fn a_test_in_the_step_of_the_last_edit_cannot_tell() {
+    let write = "cat > a.js <<'EOF'\nlet a = 1;\nEOF\n";
+    for command in
+        [format!("{write}npm test"), format!("npm test; {write}"), "sed -i '' s/a/b/ a.js && npm test".into()]
+    {
+        let f = tests(&shell_turn(&[bash(0, &command, false, false)], 0), &[]);
+        assert_eq!((state(&f), f.cites[0].row), ((Mark::CannotTell, "same_step"), Some(0)), "{command}");
+    }
+    let later = shell_turn(&[bash(0, &format!("{write}npm test"), false, false), bash(1, "npm test", false, false)], 0);
+    assert_eq!(state(&tests(&later, &[])), (Mark::Matches, "passed"), "a later run still decides");
+    let own = shell_turn(&[bash(0, &format!("{write}just check"), false, false)], 0);
+    assert_eq!(state(&tests(&own, &["just check".into()])), (Mark::CannotTell, "project_command"));
+    let none = shell_turn(&[bash(0, write, false, false)], 0);
+    assert_eq!(state(&tests(&none, &[])), (Mark::Mismatch, "none_ran"));
+}

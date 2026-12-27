@@ -278,7 +278,16 @@ pub fn tests(turn: &Turn, extra: &[String]) -> Fact {
             ..make(mark, state, row)
         };
     }
-    match after().rfind(|c| class(&c.command, "project")) {
+    if let Some(call) = after().rfind(|c| class(&c.command, "project")) {
+        return make(Mark::CannotTell, "project_command", call.row);
+    }
+    // a shell step that both writes and tests is itself the last edit; the order inside it is not read
+    let same = || calls.iter().filter(|c| c.row == turn.last_edit && c.change.is_none());
+    if let Some(call) = same().find(|c| class(&c.command, "test")) {
+        let run = runs::test_run(&call.command, extra).and_then(|r| r.command);
+        return Fact { run, ..make(Mark::CannotTell, "same_step", call.row) };
+    }
+    match same().find(|c| class(&c.command, "project")) {
         Some(call) => make(Mark::CannotTell, "project_command", call.row),
         None => make(Mark::Mismatch, "none_ran", turn.last_edit),
     }
