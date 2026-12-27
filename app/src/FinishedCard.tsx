@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { reviewAsk, reviewerHeadline, type ClaimCheck, type Headline, type MergeResult } from "./bridge";
+import { reviewAsk, reviewerHeadline, type Headline, type MergeResult } from "./bridge";
 import type { Step } from "./mergeOrder";
 import { HELD } from "./MessageWaiting";
 import { CheckRow, Key, QuestionCard, TextAction, type CardTone, withCode } from "./ui";
 import "./FinishedCard.css";
-import { andList, didNotFinish, errorText, plural } from "./format";
-import { ranTogether } from "./ReviewTests";
+import { didNotFinish, errorText, plural } from "./format";
+import { besides, branchName, covered, onMain, ranTogether, toFix } from "./ReviewTests";
 import { MergeFailed, Refusal, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
 
@@ -29,8 +29,7 @@ export type Proof = { state: "done" | "failed" | "note" | "running" | "pending";
 /** The one line of what was tested; the first that applies wins (Paper "finished card"). Null from an older service unless tests failed. */
 export function proof(h: Headline, role: string): Proof | null {
   const t = h.tests, c = h.claim_check;
-  // a full commit id stands for a starting branch that is gone: it is never shown as a branch name
-  const name = h.base && !/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(h.base) ? <code>{h.base}</code> : null;
+  const name = branchName(h.base);
   const main = name ?? "the starting branch";
   const failed = t?.total ? t.total - (t.passed ?? 0) : 0;
   if (didNotFinish(t)) return { state: "pending", text: "Some tests did not finish" };
@@ -38,10 +37,7 @@ export function proof(h: Headline, role: string): Proof | null {
   if (t && (t.state === "failed" || (t.state === "passed" && failed > 0))) {
     const fail = failed > 0 ? `${failed} of ${t.total} tests failed` : "Tests fail";
     if (c?.state === "pending") return { state: "running", text: <>{fail}, checking on {main}</> };
-    if (c?.state === "matches" && c.covers) return { state: "note", text: <>{fail}, on {main} too</> };
-    if (besides(c) && c?.both && failed > 0) return { state: "failed", text: <>{fail}, {c.both} of them on {main} too</> };
-    if (c?.state === "mismatch") return { state: "failed", text: c.same ? <>{fail}, but not on {main}</> : <>{fail}, and one that <code>{role}</code> named passes on {main}</> };
-    return { state: "failed", text: fail };
+    return { state: covered(c) ? "note" : "failed", text: <>{fail}{onMain(c, failed, role, h.base)}</> };
   }
   const not = h.unchecked;
   if (!not) return null;
@@ -62,13 +58,8 @@ export function proof(h: Headline, role: string): Proof | null {
 function fixRequest(h: Headline): string {
   const failed = h.tests?.total ? h.tests.total - (h.tests.passed ?? 0) : 0;
   const fail = (failed > 0 ? `${failed} of ${h.tests!.total} tests fail.` : "Tests fail.") + ranTogether(h.tests?.with);
-  const others = besides(h.claim_check), tests = h.claim_check?.tests ?? [];
-  if (!others) return `${fail} Please fix this and commit.`;
-  return `${fail} ${andList(tests.map((t) => `\`${t}\``))} also ${tests.length === 1 ? "fails" : "fail"} on main. Please fix the other ${others === 1 ? "one" : others} and commit.`;
+  return `${fail} ${toFix(h.claim_check)}`;
 }
-
-/** How many tests failed on the branch besides the ones that fail on main too; 0 when none did or it is not known. */
-const besides = (c?: ClaimCheck | null) => (c?.state === "matches" && !c.covers && c.others) || 0;
 
 /** A change this window merged ("Merged at 14:31") or passed over ("Left for later: 2 tests failed"). */
 export type Past = { role: string; text: string };
@@ -152,10 +143,10 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
   const [asking, setAsking] = useState(false);
   const [askedTip, setAskedTip] = useState(""); // the commit the agent was asked to fix
   const claim = headline?.claim_check ?? null;
-  const covered = claim?.state === "matches" && !!claim.covers; // the merge is refused without
+  const free = covered(claim); // the merge is refused without
   const others = besides(claim);
   const sent = (r: { waiting?: boolean }) => setNote({ text: r.waiting ? HELD : `Sent to ${role}.` });
-  const m = useMerge({ team, role, off: !!headline && (headline.uncommitted || !covered), onMerged: (r) => onMerged?.(r),
+  const m = useMerge({ team, role, off: !!headline && (headline.uncommitted || !free), onMerged: (r) => onMerged?.(r),
     onAsked: (r) => sent(r), onProblem: (e) => setNote({ text: errorText(e), bad: true }) });
   const askToFix = async (h: Headline) => {
     setNote(null);
@@ -201,7 +192,7 @@ export default function FinishedCard({ team, role, at, ahead, tip, summary, prev
             {!ahead && onFindings && <Key kind="primary" onClick={onFindings}>View findings</Key>}
             {ahead > 0 && claim?.state === "pending" && <Key disabled>Checking on main…</Key>}
             {/* with uncommitted edits the review says what to do first */}
-            {ahead > 0 && onMerged && headline && covered && !headline.uncommitted
+            {ahead > 0 && onMerged && headline && free && !headline.uncommitted
               && <Key disabled={m.busy} onClick={() => { setNote(null); void m.merge(headline.tip, false); }}>Merge into main</Key>}
             {ahead > 0 && headline && (claim?.state === "mismatch" || others > 0)
               && <Key disabled={asking || askedTip === headline.tip} onClick={() => void askToFix(headline)}>Ask {role} to fix {others > 1 ? "them" : "it"}</Key>}

@@ -866,6 +866,8 @@ const foot = (over: Partial<ReviewData> = {}, s: Partial<Parameters<typeof foote
 const bad = (id: string, text: string, over = {}) => ({ id, state: "bad" as const, text, detail: "", ...over });
 const CONFLICT = { conflicts: ["retry.py"], checks: [bad("conflicts", "Conflicts with main in retry.py")] };
 const FAILS = { checks: [bad("tests", "3 of 212 tests fail", { passed: 209, failed: 3 })] };
+const ON_MAIN = { state: "matches" as const, tests: ["test_a", "test_b", "test_c"], failing: 3, covers: true, others: null, both: 3 };
+const SOME_ON_MAIN = { state: "matches" as const, tests: ["test_a"], failing: 3, covers: false, others: 2, both: 1 };
 const GONE = "This work started from feature, which is no longer a branch in this project. Make feature again, then merge.";
 const LEFT = bad("uncommitted", "tester has uncommitted edits in its copy");
 const MERGE = "Merging adds tester’s 3 files to main and stops tester. You can undo it until tomorrow, 14:32.";
@@ -888,6 +890,9 @@ test.each([
   ["edits that can't be committed here", { checks: [LEFT] }, {}, ["tester has uncommitted edits in its copy.", null, "primary", "off"]],
   ["open comments", {}, { comments: 1 }, [MERGE, "comments", "secondary", "on"]],
   ["failing tests", FAILS, {}, ["3 of 212 tests fail. You can still merge, after a confirmation.", "tests", "secondary", "on"]],
+  ["failing tests that all fail on main too", { ...FAILS, claim_check: ON_MAIN }, {}, [MERGE, "changes", "primary", "on"]],
+  ["one of the failing tests fails on main too", { ...FAILS, claim_check: SOME_ON_MAIN }, {},
+    ["3 of 212 tests fail. You can still merge, after a confirmation.", "tests", "secondary", "on"]],
   ["the person's edits", {}, { edits: ["retry.py", "config.py"] },
     ["You have uncommitted edits in retry.py and config.py. Merge asks to commit them first.", null, "primary", "on"]],
   ["a reviewer reads", { reading: "reviewer" }, {}, ["reviewer is still reading. You can merge now, and undo it until tomorrow, 14:32.", null, "secondary", "on"]],
@@ -1237,6 +1242,42 @@ test("while the claim is checked on main, Merge waits", async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
   expect(footLine()).not.toBe("Checking on main…");
   expect(screen.getByRole("button", { name: "Merge into main" })).toBeEnabled();
+});
+
+test("failing tests say whether they fail on main too, and only the ones that don't are for the agent", async () => {
+  const says = async (claim_check: ReviewData["claim_check"], over = {}) => {
+    cleanup();
+    b.reviewGet.mockResolvedValue(withChecks({ notes: [], checks: [bad("tests", "3 of 212 tests fail", { passed: 209, failed: 3, ...over }), OK[1]] as ReviewData["checks"], claim_check }));
+    await open();
+    return lines()[0];
+  };
+  const ASK = "›Ask builder-1 to fix it";
+  expect(await says(ON_MAIN)).toBe("Note: 3 of 212 tests fail, on main too›");
+  expect(await says(ON_MAIN, { with: "main" })).toBe("Note: 3 of 212 tests fail, on main too›");
+  expect(await says({ state: "mismatch", tests: ["test_a"], failing: 3, same: true })).toBe(`Problem: 3 of 212 tests fail, but not on main${ASK}`);
+  expect(await says({ state: "mismatch", tests: ["test_a"], failing: 3, same: false })).toBe(`Problem: 3 of 212 tests fail, and one that builder-1 named passes on main${ASK}`);
+  expect(await says({ state: "cannot_tell", tests: ["test_a"], failing: 3 })).toBe(`Problem: 3 of 212 tests fail${ASK}`);
+  expect(await says(SOME_ON_MAIN)).toBe(`Problem: 3 of 212 tests fail, 1 of them on main too${ASK}`);
+  fireEvent.click(document.querySelector(".check-below button")!);
+  await flush();
+  expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Your request" }).value)
+    .toBe("3 of 212 tests fail. `test_a` also fails on main. Please fix the other 2 and commit.");
+});
+
+test("failing tests that all fail on main too merge without a question, unless the agent still works", async () => {
+  const data = withChecks({ notes: [], checks: [bad("tests", "3 of 212 tests fail", { passed: 209, failed: 3 }), OK[1]] as ReviewData["checks"], claim_check: ON_MAIN });
+  b.reviewGet.mockResolvedValue(data);
+  await open();
+  await click("Merge into main");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(b.reviewMerge).toHaveBeenCalledWith("shop", "builder-1", "abc", false);
+  cleanup();
+  b.reviewMerge.mockClear();
+  b.reviewGet.mockResolvedValue({ ...data, agent: { ...data.agent, working: true } });
+  await open();
+  await click("Merge into main");
+  expect(screen.getByRole("dialog", { name: "builder-1 is still working" }).textContent).not.toMatch(/tests fail/);
+  expect(b.reviewMerge).not.toHaveBeenCalled();
 });
 
 test("Discard hands out its Undo and says until when, in the time of day", async () => {

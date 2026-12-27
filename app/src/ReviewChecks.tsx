@@ -3,7 +3,7 @@ import { reviewerHeadline, reviewRunTests, type Fact, type Headline, type Review
 import { called, evidenceRows, LOOK, NoteState, warns, type Evidence } from "./EvidenceNote";
 import { andList, errorText, plural } from "./format";
 import { StepBody, useEscape, type OpenStep } from "./ReviewDiff";
-import { TestQuestion } from "./ReviewTests";
+import { covered, onMain, TestQuestion } from "./ReviewTests";
 import { Breadcrumb, StatusMark, TextAction, withCode } from "./ui";
 import { usePoll } from "./usePoll";
 
@@ -166,10 +166,11 @@ export function CheckLines({ data, note, lines, open, choosing, readingSaid, fol
     const key = `check:${c.id}`;
     if (c.id === "tests" && c.ask) return <TestQuestion key={key} team={data.team} onSet={onTestsSet} />;
     const fails = c.id === "tests" && c.state === "bad";
+    const main = fails && onMain(data.claim_check, c.failed ?? 0, data.role, data.base);
     const disagree = fails && !c.with && lines.beside && !lines.beside.wrong && lastRun(note) === "passed";
     return (
-      <Line key={key} look={MARKS[c.state]} on={open === key} onOpen={fails || c.detail.trim() || (c.id === "tests" && byAssieme(c)) ? () => onCheck(key) : undefined} below={follow(c)}>
-        {fails ? <>{c.text}{together(c)}{disagree && <>, but <code>{data.role}</code>’s last run passed</>}</> : rich(c.id, c.text)}
+      <Line key={key} look={fails && covered(data.claim_check) ? MARKS.warn : MARKS[c.state]} on={open === key} onOpen={fails || c.detail.trim() || (c.id === "tests" && byAssieme(c)) ? () => onCheck(key) : undefined} below={follow(c)}>
+        {fails ? <>{c.text}{main || together(c)}{!main && disagree && <>, but <code>{data.role}</code>’s last run passed</>}</> : rich(c.id, c.text)}
       </Line>
     );
   };

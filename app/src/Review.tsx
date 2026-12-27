@@ -11,7 +11,7 @@ import { HELD } from "./MessageWaiting";
 import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "./ReviewDiff";
 import { PreviewGroup, usePreviews } from "./Preview";
 import { anyPassed, arrange, CheckLines, ChecksPane, Counts, FileList, MarkedWrong, notedFiles, PASSED, rich } from "./ReviewChecks";
-import { ranTogether } from "./ReviewTests";
+import { covered, ranTogether, toFix } from "./ReviewTests";
 import { Breadcrumb, InlineNote, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, TextAction, TextField } from "./ui";
 import "./Review.css";
 import { andList, clock, errorText, NOT_YET, plural, didNotFinish } from "./format";
@@ -73,7 +73,7 @@ export function footer(d: ReviewData, s: { comments: number; edits: string[]; un
   const merging = <>Merging adds {me}’s {d.files.length ? plural(d.files.length, "file") : plural(d.ahead, "change")} to {base}{d.agent.live && <> and stops {me}</>}. You can undo it until {s.until}.</>;
   if (s.comments) return first("comments", merging, false);
   const tests = bad("tests");
-  if (tests) return first("tests", <>{tests.failed ? `${tests.failed} of ${tests.failed + (tests.passed ?? 0)} tests fail` : didNotFinish(tests) ? "Some tests did not finish" : "The tests fail"}. You can still merge, after a confirmation.</>, false);
+  if (tests && !covered(d.claim_check)) return first("tests", <>{tests.failed ? `${tests.failed} of ${tests.failed + (tests.passed ?? 0)} tests fail` : didNotFinish(tests) ? "Some tests did not finish" : "The tests fail"}. You can still merge, after a confirmation.</>, false);
   const on = { next: null, mergeKind: "primary" as const, mergeOff: false };
   const ignored = d.ignored ?? [];
   if (ignored.length) return { ...on, line: <>This merge changes {fileList(ignored)} in your project folder, which git ignores. Move {ignored.length > 1 ? "them" : "it"} first: Merge can’t take {ignored.length > 1 ? "them" : "it"}.</> };
@@ -234,7 +234,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   if (file) first.current ??= file.path;
   const check = (id: string) => data.checks.find((c) => c.id === id);
   const testCheck = check("tests");
-  const tests = testCheck?.state;
+  // failing on main too, the tests give no reason to ask before the merge
+  const tests = testCheck?.state === "bad" && covered(data.claim_check) ? "ok" : testCheck?.state;
   const working = data.agent.working;
   const merge = (tip: string, force: boolean) => {
     setDialog(null);
@@ -259,8 +260,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   };
   const both = ranTogether(testCheck?.with);
   const askTests = () => askFor(testCheck?.detail
-    ? `${testCheck.text}.${both} ${testCheck.command ? `Assieme ran \`${testCheck.command}\`, and its` : "The"} output ends with:\n\n${testCheck.detail}\n\nPlease fix this and commit.`
-    : `${testCheck?.text}.${both} Please fix this and commit.`);
+    ? `${testCheck.text}.${both} ${testCheck.command ? `Assieme ran \`${testCheck.command}\`, and its` : "The"} output ends with:\n\n${testCheck.detail}\n\n${toFix(data.claim_check)}`
+    : `${testCheck?.text}.${both} ${toFix(data.claim_check)}`);
   const hand = (ask: () => Promise<{ restarted: boolean; waiting?: boolean }>, begun = false) => act(async () => handOver(await ask(), begun));
   const show = (get: () => Promise<ReviewView>) => act(async () => { setView(await get()); page.current = get; setProof(null); });
   const back = () => { page.current = null; setView(null); setProof(null); };
@@ -332,7 +333,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     </Key>
   );
   const follow = (c: ReviewCheck): ReactNode => {
-    if (c.id === "tests" && c.state === "bad") return link(`Ask ${role} to fix it`, askTests);
+    if (c.id === "tests" && c.state === "bad" && tests === "bad") return link(`Ask ${role} to fix it`, askTests);
     if (c.id === "conflicts" && c.state === "bad") return <>
       {link("Show conflicts ›", () => void show(() => reviewConflicts(team, role)))}
       {foot.next === "resolve" && link(`Ask ${role} to resolve it`, resolve)}
