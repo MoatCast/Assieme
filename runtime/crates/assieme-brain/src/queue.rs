@@ -86,9 +86,7 @@ fn own_tests(segment: &[String]) -> Option<String> {
         shell::core(&words[..to]).iter().filter(|w| *w != "--silent").cloned().collect()
     };
     let words = plain(segment);
-    let just = words.len() == 2
-        && util::base_name(&words[0]) == "just"
-        && (words[1] == "test" || words[1] == "check" || words[1].starts_with("test-"));
+    let just = words.len() == 2 && detect::just_tests(&words).is_some();
     static SCRIPT: LazyLock<regex::Regex> = LazyLock::new(|| {
         let names = r"(^|/)([\w.-]*[-_.])?(py)?tests?([-_][\w-]*)?\.sh$|/(run[-_])?tests?$";
         regex::Regex::new(names).expect("a fixed pattern")

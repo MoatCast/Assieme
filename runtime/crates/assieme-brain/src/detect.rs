@@ -158,6 +158,13 @@ pub fn heavy_runs(command: &str, extra: &[String]) -> Vec<(String, bool, String)
     out
 }
 
+/// The justfile recipe that `words` run, when its name is one for tests: `test`, `check` or `test-…`.
+// shortcut: not in `heavy_runs`, whose answers the stuck-agent reader was trained on, upgrade when it is trained again
+pub(crate) fn just_tests(words: &[String]) -> Option<&str> {
+    let recipe = words.get(1).filter(|_| base_name(&words[0]) == "just")?;
+    (recipe == "test" || recipe == "check" || recipe.starts_with("test-")).then_some(recipe)
+}
+
 /// What a command checks: the program of its test run or build, so a narrower run counts as the same check; else the
 /// command itself, hashed.
 pub(crate) fn check_of(command: &str, cwd: Option<&str>) -> String {

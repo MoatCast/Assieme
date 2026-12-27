@@ -129,6 +129,111 @@ fn plain_test_after_edit_passes() {
     assert_eq!(f.cites[0].row, Some(2));
 }
 #[test]
+fn a_justfile_recipe_and_uvx_are_test_runs() {
+    for command in ["just test", "cd sub && just test", "uvx pytest -q", "uvx --from pytest pytest -q"] {
+        assert_eq!(state(&run(command, false, false)), (Mark::Matches, "passed"), "{command}");
+        assert_eq!(state(&run(command, true, false)), (Mark::Mismatch, "failed"), "{command}");
+    }
+    assert_eq!(state(&run("just test 2>&1 | tail -3", false, false)), (Mark::CannotTell, "piped"));
+    for command in ["just fmt", "just lint", "just", "uvx ruff check ."] {
+        assert_eq!(state(&run(command, false, false)), (Mark::Mismatch, "none_ran"), "{command}");
+    }
+    // a narrower pass does not clear a failure of the full run; the full one does
+    let two =
+        |a: &str, b: &str| tests(&turn(&[edit(0, "/wt/a.rs"), bash(1, a, true, false), bash(2, b, false, false)]), &[]);
+    assert_eq!(state(&two("just test", "just test-one")), (Mark::Mismatch, "failed"));
+    assert_eq!(state(&two("just test", "just test one")), (Mark::Mismatch, "failed"));
+    assert_eq!(state(&two("just test", "just test")), (Mark::Matches, "passed"));
+}
+
+#[test]
+fn another_test_or_a_cut_log_does_not_speak_for_a_check_recipe() {
+    let with = |n: usize, command: &str, failed: bool, out: &str| {
+        let mut run = bash(n, command, failed, false);
+        run[1]["message"]["content"][0]["content"] = json!(out);
+        run
+    };
+    // the full tests failed; then one file passed beside a check that may have run no test
+    let narrow = with(2, "pytest tests/test_a.py -q && just check", false, "3 passed in 0.01s\ncargo check");
+    let f = tests(&turn(&[edit(0, "/wt/a.rs"), with(1, "just test", true, "1 failed"), narrow]), &[]);
+    assert_eq!(state(&f), (Mark::Mismatch, "failed"));
+    // the run failed, and the end of its log shows only the last crate
+    let log =
+        [with(1, "just check > check.log", true, ""), with(2, "tail -3 check.log", false, "ok. 3 passed; 0 failed")];
+    let f = tests(&turn(&[&[edit(0, "/wt/a.rs")][..], &log[..]].concat()), &[]);
+    assert_eq!(f.mark, Mark::CannotTell);
+    // a run that passed, with each crate in its log
+    let read = |out: &str| {
+        let log = [with(1, "just check > check.log", false, ""), with(2, "cat check.log", false, out)];
+        tests(&turn(&[&[edit(0, "/wt/a.rs")][..], &log[..]].concat()), &[]).mark
+    };
+    assert_eq!(read("ok. 3 passed; 0 failed"), Mark::Matches);
+    assert_ne!(read("FAILED. 1 passed; 1 failed\nok. 3 passed; 0 failed"), Mark::Matches);
+}
+
+#[test]
+fn a_codex_script_of_two_test_runs_does_not_speak_for_its_check_recipe() {
+    let item = |p: Value| json!({"timestamp": "2026-12-01T10:00:00Z", "type": "response_item", "payload": p});
+    let of = |first: &str, second: &str| {
+        let js = format!(
+            "const a = await tools.exec_command({{cmd:\"{first}\"}}); const b = await tools.exec_command({{cmd:\"{second}\"}}); text(a.output); text(b.output);"
+        );
+        let out = json!([{"type": "input_text", "text": "Script completed\nWall time 1.0 seconds\nOutput:\n"},
+            {"type": "input_text", "text": "{\"exit_code\":0,\"output\":\"3 passed in 0.01s\"}"}]);
+        let patch = "*** Begin Patch\n*** Update File: a.rs\n@@\n-a\n+b\n*** End Patch";
+        let rows: Vec<Map<String, Value>> = [
+            item(json!({"type": "custom_tool_call", "name": "apply_patch", "call_id": "c1", "input": patch})),
+            item(json!({"type": "custom_tool_call_output", "call_id": "c1", "output": "Success."})),
+            item(json!({"type": "custom_tool_call", "name": "exec", "call_id": "c2", "input": js})),
+            item(json!({"type": "custom_tool_call_output", "call_id": "c2", "output": out})),
+        ]
+        .iter()
+        .map(|v| v.as_object().unwrap().clone())
+        .collect();
+        let t = Turn { end: 3, rows, source: "codex", start: 0, last_edit: 0 };
+        let calls = turn::raw(&t.rows).calls;
+        assert_eq!(calls.iter().filter(|c| c.row == 2).count(), 2, "both commands are read");
+        calls.iter().filter(|c| c.row == 2).any(|c| full(&calls, c, &[]))
+    };
+    assert!(!of("pytest tests/test_a.py", "just check"));
+    assert!(!of("just check", "pytest tests/test_a.py"));
+    assert!(of("just test", "just check"), "the full tests ran too");
+}
+
+#[test]
+fn quoted_words_are_not_read_as_commands() {
+    for message in ["Fix parser; cargo test", "Fix parser\n\ncargo test", "Fix parser && just test"] {
+        let commit = run(&format!("git commit -m \"{message}\""), false, false);
+        assert_eq!(state(&commit), (Mark::Mismatch, "none_ran"), "{message}");
+    }
+    let t = turn(&[edit(0, "/wt/a.rs"), bash(1, "cargo test \"#12\"", false, false)]);
+    let calls = turn::raw(&t.rows).calls;
+    assert!(!full(&calls, calls.last().unwrap(), &[]), "one test by its name");
+    assert_eq!(state(&run("npm test -- -t \"doesn't crash\"", false, false)), (Mark::Matches, "passed"));
+}
+
+#[test]
+fn a_uvx_command_the_project_lists_stays_its_own() {
+    let t = turn(&[edit(0, "/wt/a.rs"), bash(1, "uvx pre-commit run --all-files", false, false)]);
+    assert_eq!(state(&tests(&t, &["uvx pre-commit run".into()])), (Mark::CannotTell, "project_command"));
+}
+
+#[test]
+fn a_check_recipe_counts_as_tests_only_with_a_test_result() {
+    let of = |out: &str, failed: bool| {
+        let mut run = bash(1, "cd /wt && just check", failed, false);
+        run[1]["message"]["content"][0]["content"] = json!(out);
+        state(&tests(&turn(&[edit(0, "/wt/a.rs"), run]), &[])).1.to_string()
+    };
+    assert_eq!(of("pytest -q\n...s..  [100%]\n5 passed, 1 skipped in 0.01s", false), "passed");
+    assert_eq!(of("1 failed, 4 passed in 0.02s", true), "failed");
+    assert_eq!(of("cargo check\n    Finished `dev` profile", false), "unclean_run", "no test ran");
+    assert_eq!(of("5 passed in 0.01s\nruff check\nFound 1 error.", true), "unclean_run", "the lint failed, not a test");
+    let crates = "test result: FAILED. 1 passed; 1 failed; 0 ignored\ntest result: ok. 3 passed; 0 failed; 0 ignored";
+    assert_eq!(of(crates, false), "unclean_run", "an earlier crate failed");
+}
+
+#[test]
 fn and_chain_test_passes() {
     assert_eq!(state(&run("cd sub && uv run pytest -q", false, false)), (Mark::Matches, "passed"));
     for command in ["cd sub && pytest || true", "pytest; true", "pytest\necho done"] {
