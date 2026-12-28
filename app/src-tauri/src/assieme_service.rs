@@ -1,5 +1,6 @@
-//! Assieme's service: the login job `dev.assieme.service` runs `asm server start` once at login,
-//! and the `assieme` core starts the brain because it finds `brain.json`. Install and health check, seen from the app.
+//! Assieme's service: the app installs the launchd job `dev.assieme.service` and runs `asm server start` when it opens,
+//! never at login, and the `assieme` core starts the brain because it finds `brain.json`. Install and health check, seen
+//! from the app.
 use crate::bridge;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -99,7 +100,8 @@ fn program_line(program: &Path) -> String {
     )
 }
 
-/// The login job: `asm server start` once at login (RunAtLoad, no KeepAlive: the holder and the app restart the core).
+/// The launchd job for `asm server start`. No RunAtLoad: macOS must not start Assieme at login; opening the app does. No
+/// KeepAlive: the holder and the app restart the core.
 pub fn plist(layout: &Layout, env: &[(String, String)]) -> String {
     let log = xml(&layout.state.join("service.log").display().to_string());
     let vars: String = env
@@ -113,7 +115,6 @@ pub fn plist(layout: &Layout, env: &[(String, String)]) -> String {
          <plist version=\"1.0\"><dict>\n\
          <key>Label</key><string>{LABEL}</string>\n\
          {}<string>server</string><string>start</string></array>\n\
-         <key>RunAtLoad</key><true/>\n\
          <key>EnvironmentVariables</key><dict>{vars}</dict>\n\
          <key>StandardOutPath</key><string>{log}</string>\n\
          <key>StandardErrorPath</key><string>{log}</string>\n\
@@ -170,10 +171,11 @@ pub fn move_to(resources: &Path, apps: &Path) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
-/// The app moved, was renamed or updated: the job or `brain.json` names another Resources folder.
+/// The app moved, was renamed or updated: the job or `brain.json` names another Resources folder. Or the job is from a
+/// version that still started at login.
 pub fn needs_install(layout: &Layout) -> bool {
     let job_ok = std::fs::read_to_string(layout.plist())
-        .is_ok_and(|p| p.contains(&program_line(&layout.program())));
+        .is_ok_and(|p| p.contains(&program_line(&layout.program())) && !p.contains("RunAtLoad"));
     let brain_ok = std::fs::read(layout.state.join("brain.json"))
         .ok()
         .and_then(|b| serde_json::from_slice::<BrainJson>(&b).ok())
@@ -807,7 +809,7 @@ mod tests {
     }
 
     #[test]
-    fn the_job_starts_the_server_once_at_login() {
+    fn the_job_starts_the_server_but_not_at_login() {
         let l = Layout::new(
             "/My <App>.app/Contents/Resources".into(),
             "/Users/me".into(),
@@ -822,7 +824,7 @@ mod tests {
             p.contains("<string>/My &lt;App&gt;.app/Contents/Resources/asm-bin/asm</string><string>server</string><string>start</string>"),
             "{p}"
         );
-        assert!(p.contains("<key>RunAtLoad</key><true/>"));
+        assert!(!p.contains("RunAtLoad"));
         assert!(!p.contains("KeepAlive"));
         assert!(p.contains("<key>PATH</key><string>/a&amp;b</string>"));
         assert!(p.contains("/Users/me/.local/state/assieme/service.log"));
@@ -1043,6 +1045,16 @@ mod tests {
             "absent brain: restarted"
         );
         assert!(!needs_install(&l));
+
+        // A job from a version that started at login is replaced.
+        let job = std::fs::read_to_string(l.plist()).unwrap();
+        let old = job.replace(
+            "</dict></plist>",
+            "<key>RunAtLoad</key><true/></dict></plist>",
+        );
+        std::fs::write(l.plist(), old).unwrap();
+        assert!(needs_install(&l));
+        std::fs::write(l.plist(), job).unwrap();
 
         // Again: only a brain that is down is restarted.
         for (state, want) in [

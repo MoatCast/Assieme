@@ -97,7 +97,7 @@ can do.
    Assieme**.
 3. If you connected other machines, [remove each one](./other-machines.md#remove-a-machine). Otherwise, its agents and
    Assieme's background service keep running there.
-4. Choose **Quit Assieme…** from the menu bar icon. This also stops the background service and its start at login.
+4. Choose **Quit Assieme…** from the menu bar icon. This also stops the background service.
 5. Drag Assieme from Applications to the Bin.
 
 If you installed it with Homebrew, replace step 5 with this command:
