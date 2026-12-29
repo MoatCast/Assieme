@@ -1,5 +1,5 @@
-<!-- Keep each pull request to one change. For a new feature or a large change, describe it in Ideas first:
-https://github.com/MoatCast/assieme/discussions/categories/ideas -->
+<!-- Keep each pull request to one change. For a new feature or a large change, ask for it first:
+https://github.com/MoatCast/assieme/issues/new?template=feature_request.yml -->
 
 ## What this changes
 

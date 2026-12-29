@@ -1,0 +1,27 @@
+name: Ask for a feature
+description: Suggest a new feature or a change to an existing one.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please [search the open requests](https://github.com/MoatCast/assieme/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement) first, and add a 👍 to one that already describes your idea. Issues are public, so please remove anything private.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task or problem, and what makes it difficult today.
+    validations:
+      required: true
+  - type: textarea
+    id: feature
+    attributes:
+      label: What should Assieme do?
+      description: Describe the feature as you would use it. You can paste sketches or screenshots here.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you handle this today?
+      description: Any workaround or other tool you use.

@@ -1,0 +1,24 @@
+name: Give feedback
+description: Tell us what works well in Assieme and what does not.
+labels: [feedback]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. Issues are public, so please remove anything private from text and screenshots first.
+  - type: textarea
+    id: feedback
+    attributes:
+      label: What is your feedback?
+      description: Say which part of Assieme it is about. You can paste screenshots here.
+    validations:
+      required: true
+  - type: textarea
+    id: improve
+    attributes:
+      label: What would make it better?
+  - type: input
+    id: assieme
+    attributes:
+      label: Assieme version
+      description: Shown at the bottom of Settings › General.

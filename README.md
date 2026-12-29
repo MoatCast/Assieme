@@ -189,8 +189,8 @@ open src-tauri/target/release/bundle/macos/Assieme.app
 
 ## Contributing
 
-Ideas and questions go in [Discussions](https://github.com/MoatCast/assieme/discussions), and bugs in
-[issues](https://github.com/MoatCast/assieme/issues). See [CONTRIBUTING.md](CONTRIBUTING.md) for code, and
+Feedback, feature requests and bugs go in [issues](https://github.com/MoatCast/assieme/issues/new/choose), and questions in
+[Discussions](https://github.com/MoatCast/assieme/discussions). See [CONTRIBUTING.md](CONTRIBUTING.md) for code, and
 [SECURITY.md](SECURITY.md) to report a security problem.
 
 ## Licence

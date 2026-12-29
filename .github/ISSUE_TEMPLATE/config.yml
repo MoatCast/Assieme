@@ -1,8 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Suggest an idea or give feedback
-    url: https://github.com/MoatCast/assieme/discussions/categories/ideas
-    about: Post a request in Discussions, or upvote one that is already there.
   - name: Ask a question
     url: https://github.com/MoatCast/assieme/discussions/categories/q-a
     about: Get help with using Assieme.
