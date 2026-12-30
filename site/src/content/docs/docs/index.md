@@ -86,6 +86,8 @@ Mac.
 
 ## Next steps
 
+- [How to run multiple Claude Code agents on a Mac](./run-multiple-claude-code-agents.md): the git commands, and how Assieme
+  does it.
 - [Install Assieme](./install.md).
 - [Your first team](./your-first-team.md): two agents, one small task, and a merge.
 - [Bring a team over from another tool](./bring-a-team-over.md), if you use Conductor, Vibe Kanban, Claude Squad or

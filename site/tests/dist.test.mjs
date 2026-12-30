@@ -53,10 +53,10 @@ const pages = Object.fromEntries(readdirSync(dist, { recursive: true })
   .filter((f) => f.endsWith('.html') && !f.startsWith('demo')).map((f) => [f, readFileSync(dist + f, 'utf8')]));
 const docs = sidebar.flatMap((g) => g.items);
 
-test('the 18 docs pages are built, listed in llms.txt and searchable', () => {
+test('the 19 docs pages are built, listed in llms.txt and searchable', () => {
   const list = readFileSync(`${dist}llms.txt`, 'utf8');
-  assert.equal(docs.length, 18);
-  assert.equal(Object.keys(pages).filter((f) => f.startsWith('docs/')).length, 18);
+  assert.equal(docs.length, 19);
+  assert.equal(Object.keys(pages).filter((f) => f.startsWith('docs/')).length, 19);
   for (const id of docs) {
     assert.match(pages[`${id}/index.html`], /<main[^>]*data-pagefind-body/, id);
     assert.ok(list.includes(`https://assieme.dev/${id}/): `), id);
@@ -128,6 +128,7 @@ test('AI agents: each page has a Markdown version, and the start page states the
   assert.equal(readFileSync(`${dist}index.md`, 'utf8'), readFileSync(`${dist}llms.txt`, 'utf8'));
   const app = JSON.parse(/<script type="application\/ld\+json">(.*?)<\/script>/s.exec(html)[1]);
   assert.ok(app.downloadUrl.endsWith('/latest/download/Assieme.dmg'));
+  assert.ok(html.includes('"@type":"WebSite","name":"Assieme"'));
 });
 test('the IndexNow key has its file', () => {
   const key = /const key = '(\w+)'/.exec(readFileSync(new URL('../scripts/indexnow.mjs', import.meta.url), 'utf8'))[1];

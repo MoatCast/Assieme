@@ -1,5 +1,7 @@
 ---
-title: Several teams
+title: Run several teams of coding agents at once
+sidebar:
+  label: Several teams
 description: Run more than one team at a time, sort teams into folders, and open a team or an agent in its own window.
 ---
 

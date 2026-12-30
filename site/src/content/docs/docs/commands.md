@@ -1,5 +1,7 @@
 ---
-title: Commands
+title: Control coding agents from the command line
+sidebar:
+  label: Commands
 description: "The assieme command: see what your agents do, and start or stop a team from a script."
 ---
 

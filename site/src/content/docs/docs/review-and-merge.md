@@ -1,5 +1,7 @@
 ---
-title: Review and merge
+title: Review and merge a coding agent's changes
+sidebar:
+  label: Review and merge
 description: What Assieme checks in a finished change, how to send it back, and how to merge, undo or discard it.
 ---
 

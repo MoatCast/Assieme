@@ -1,5 +1,7 @@
 ---
-title: Limits and schedules
+title: Set token limits and schedules for coding agents
+sidebar:
+  label: Limits and schedules
 description: Pause a team at a daily number of tokens, let full tests and builds take turns, and start teams at set times.
 ---
 

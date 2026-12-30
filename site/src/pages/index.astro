@@ -35,10 +35,13 @@ const app = {
   sameAs: s.links.github,
   featureList: s.features,
 };
+// The name Google shows above a result, in place of the address
+const website = { '@context': 'https://schema.org', '@type': 'WebSite', name: 'Assieme', url: Astro.site!.href };
 ---
 <Base title={`Assieme: ${s.title.toLowerCase()}`} description={s.intro} search={s.search}>
   <link slot="head" rel="alternate" type="text/markdown" href={`${s.base}index.md`} />
   <script slot="head" is:inline type="application/ld+json" set:html={JSON.stringify(app)} />
+  <script slot="head" is:inline type="application/ld+json" set:html={JSON.stringify(website)} />
   <header class="hero">
     <Scene wide="opening" phone="opening" eager class="hero-scene"
       alt="A pixel-art band on a theatre stage in front of a hill town. One player has raised a hand." />

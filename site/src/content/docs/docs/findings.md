@@ -1,5 +1,7 @@
 ---
-title: Findings
+title: See the problems your coding agents find
+sidebar:
+  label: Findings
 description: Read the problems your agents report, see which ones another agent confirmed, and turn them into tasks.
 ---
 

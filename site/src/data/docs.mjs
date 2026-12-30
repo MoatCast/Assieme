@@ -1,6 +1,6 @@
 // The docs in reading order, for the sidebar and llms.txt. "docs" is the first page, What Assieme is.
 const groups = {
-  Start: ['', 'install', 'your-first-team', 'choose-a-team', 'bring-a-team-over'],
+  Start: ['', 'install', 'your-first-team', 'choose-a-team', 'bring-a-team-over', 'run-multiple-claude-code-agents'],
   'Work with a team': ['answer-agents', 'stuck-agents', 'findings', 'how-it-checks-claims', 'review-and-merge', 'several-teams'],
   'Set up': ['limits-and-schedules', 'permissions-and-privacy', 'other-machines', 'control-from-claude-code-or-codex'],
   Reference: ['commands', 'troubleshooting', 'privacy-policy'],

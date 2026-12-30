@@ -1,5 +1,7 @@
 ---
-title: Your first team
+title: Start your first team of coding agents
+sidebar:
+  label: Your first team
 description: Start a builder and a reviewer on a small task, answer their questions, and merge the result.
 ---
 

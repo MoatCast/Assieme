@@ -18,6 +18,7 @@ const address = new URL(Astro.url.pathname, Astro.site).href;
     <meta name="theme-color" content="#17130F" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
+    <meta property="og:site_name" content="Assieme" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content={address} />
     {Object.entries(share(new URL(base, Astro.site).href)).map(([property, content]) => <meta property={property} content={content} />)}

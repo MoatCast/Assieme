@@ -1,5 +1,7 @@
 ---
-title: Answer agents
+title: Answer a coding agent's questions and requests
+sidebar:
+  label: Answer agents
 description: Answer an agent's question, allow or refuse a command, and send a message to an agent while it works.
 ---
 
