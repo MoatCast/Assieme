@@ -19,6 +19,9 @@ body { font-size: var(--sl-text-body); }
 :is(h1, h2, h3, h4) { font-weight: 500 !important; letter-spacing: -.02em; text-wrap: balance; }
 .site-title img { image-rendering: pixelated; height: 27px; }
 .social-icons::after { display: none; } /* it divides the links from the theme choice, which is not there */
+.social-icons .contact { display: flex; align-items: center; min-height: 38px; padding: 0 18px; border-radius: var(--radius-key); background: var(--color-key-secondary); box-shadow: 0 3px 0 var(--color-key-secondary-edge); color: var(--color-text); font: 600 15px/20px var(--font-ui); text-decoration: none; white-space: nowrap; }
+.contact:hover { background: var(--color-key-secondary-hover); }
+.contact:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--color-key-secondary-edge); }
 .sl-markdown-content a { text-decoration-thickness: 1px; text-underline-offset: 4px; }
 .sl-markdown-content img { border-radius: var(--radius-window); box-shadow: 0 0 0 1px var(--color-border-strong); }
 .sl-markdown-content img[src*='/needs-you'] { max-width: min(100%, 462px); } .sl-markdown-content img[src*='/merge'] { max-width: min(100%, 474px); } /* half their pixels, the app's own size */

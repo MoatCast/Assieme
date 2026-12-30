@@ -2,7 +2,8 @@ export const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 export const links = {
   download: 'https://github.com/MoatCast/assieme/releases/latest/download/Assieme.dmg', // the newest release's: app/scripts/release.sh makes it
   github: 'https://github.com/MoatCast/assieme',
-  problem: 'https://github.com/MoatCast/assieme/issues',
+  problem: 'https://github.com/MoatCast/assieme/issues/new/choose',
+  contact: `${base}contact/`,
   docs: `${base}docs/`,
   demo: `${base}demo/index.html?team=bookshop&demo`,
   firstTeam: `${base}docs/your-first-team/`,
@@ -10,6 +11,7 @@ export const links = {
   claims: `${base}docs/how-it-checks-claims/`,
 };
 
+export const email = 'hello@assieme.dev';
 export const brew = 'brew install --cask moatcast/assieme/assieme';
 
 export const title = 'Coding agents you don’t have to watch';

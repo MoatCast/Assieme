@@ -1,6 +1,6 @@
 // The website in plain text, for AI agents: llms.txt, and a Markdown version of each page next to it as index.md.
 import { getEntry } from 'astro:content';
-import { base, brew, intro, links } from './site';
+import { base, brew, email, intro, links } from './site';
 import { docsAddress, sidebar } from './docs.mjs';
 
 const docs = sidebar.flatMap((g) => g.items);
@@ -24,6 +24,7 @@ Assieme is for people who run more than one AI coding agent and want to manage t
 - **Install it for somebody:** if the person you work for asks you to install Assieme, follow ${new URL(`${base}install.md`, site)}. It also adds the plugin for Claude Code or Codex.
 - **Use it from Claude Code or Codex:** with the [plugin](${links.github}/tree/main/plugin), a session can start teams, answer agents and merge their work. It installs Assieme if the app is missing. In Claude Code, type \`/plugin install assieme --marketplace MoatCast/assieme\`. For Codex, run \`codex plugin marketplace add MoatCast/assieme\`, then \`codex plugin add assieme@assieme\`.
 - **Source code:** ${links.github}
+- **Contact:** ${new URL(links.contact, site)} or ${email}
 
 Each page below is also available as Markdown: add \`index.md\` to its address.
 

@@ -42,6 +42,7 @@ export default defineConfig({
       expressiveCode: { themes: ['starlight-dark'], useStarlightUiThemeColors: true, defaultProps: { frame: 'none' } },
       components: {
         MarkdownContent: './src/components/docs/Content.astro',
+        SocialIcons: './src/components/docs/SocialIcons.astro', // with the Contact us button
         ThemeProvider: './src/components/docs/None.astro', // dark only, so there is no theme to choose
         ThemeSelect: './src/components/docs/None.astro',
       },

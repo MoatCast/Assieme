@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname } from 'node:path';
+import worker from '../worker.mjs';
 
 const program = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const skip = !existsSync(program) && 'Chrome is not installed';
@@ -14,11 +15,16 @@ const dist = new URL('../dist', import.meta.url).pathname;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.gif': 'image/gif', '.mp4': 'video/mp4', '.woff2': 'font/woff2' };
 const profile = mkdtempSync(`${tmpdir()}/assieme-site-`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let server, chrome, root, address;
+let server, chrome, root, address, mail = [], down = false; // down: emails fail
 
 before(async () => {
   if (skip) return;
-  server = createServer((q, a) => {
+  server = createServer(async (q, a) => {
+    if (q.method === 'POST') {
+      const answer = await worker.fetch(new Request(new URL(q.url, root), { method: 'POST', headers: q.headers, body: Buffer.concat(await q.toArray()) }),
+        { MESSAGES: { limit: async () => ({ success: true }) }, EMAIL: { send: async (m) => { if (down) throw Error('down'); mail.push(m); } } });
+      return a.writeHead(answer.status, Object.fromEntries(answer.headers)).end();
+    }
     let file = dist + new URL(q.url, 'http://x').pathname;
     if (file.endsWith('/')) file += 'index.html';
     if (!existsSync(file) || !statSync(file).isFile()) return a.writeHead(404).end();
@@ -39,7 +45,7 @@ after(async () => {
 });
 
 /** A new tab: js runs in the page, until waits for an expression to be true. */
-async function open({ width = 1280, height = 800, calm = false, touch = false, first = '' } = {}) {
+async function open({ width = 1280, height = 800, calm = false, touch = false, first = '', path = '', scripts = true } = {}) {
   const tab = await (await fetch(`http://${address}/json/new?about:blank`, { method: 'PUT' })).json();
   const socket = new WebSocket(tab.webSocketDebuggerUrl), waiting = new Map();
   await new Promise((r) => (socket.onopen = r));
@@ -61,7 +67,8 @@ async function open({ width = 1280, height = 800, calm = false, touch = false, f
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: touch });
   if (touch) await send('Emulation.setTouchEmulationEnabled', { enabled: true });
   if (first) await send('Page.addScriptToEvaluateOnNewDocument', { source: first });
-  await send('Page.navigate', { url: root });
+  if (!scripts) await send('Emulation.setScriptExecutionDisabled', { value: true });
+  await send('Page.navigate', { url: root + path });
   await until(`document.readyState === 'complete' && location.href.startsWith('${root}')`);
   return { js, until, press, close: () => send('Page.close') };
 }
@@ -132,4 +139,33 @@ test('Send to your Mac is for phones: a small window with a mouse keeps Download
     assert.equal(await page.js(keys), want);
     await page.close();
   }
+});
+
+const seen = (selector) => `(document.querySelector('${selector}').offsetParent !== null)`;
+test('the contact page checks a message, keeps it when sending fails, and sends it', { skip }, async () => {
+  const page = await open({ path: 'contact/' });
+  const click = `document.querySelector('#write button').click()`;
+  await page.js(click);
+  assert.equal(await page.js(`document.activeElement.id + ' ' + ${seen('#message-error')}`), 'message true');
+  await page.js(`document.querySelector('[value=Idea]').click(); message.value = 'More songs'; email.value = 'ana'; ${click}`);
+  assert.equal(await page.js(`document.activeElement.id + ' ' + ${seen('#email-error')} + ' ' + ${seen('#message-error')} + ' ' + message.placeholder.slice(0, 27)`), 'email true false What would you like Assieme');
+  const said = console.error; console.error = () => {}; down = true;
+  await page.js(`email.value = 'ana@example.com'; ${click}`);
+  await page.until(seen('#failed'));
+  console.error = said; down = false;
+  assert.equal(await page.js(`message.value + ' ' + ${seen('.note')}`), 'More songs false');
+  await page.js(click);
+  await page.until(`${seen('#sent')} && document.activeElement.id === 'sent' && !${seen('#write')}`);
+  assert.deepEqual(mail.map((m) => [m.subject, m.replyTo]), [['Idea from the contact page', 'ana@example.com']]);
+  await page.js(`document.querySelector('#sent a').click()`);
+  await page.until(`${seen('#write')} && message.value === '' && !${seen('#failed')}`);
+  await page.close();
+});
+test('the contact form works without JavaScript', { skip }, async () => {
+  mail = [];
+  const page = await open({ path: 'contact/', scripts: false });
+  await page.js(`message.value = 'Plain'; document.querySelector('#write button').click()`);
+  await page.until(`location.hash === '#sent' && ${seen('#sent')} && !${seen('#write')}`);
+  assert.equal(mail[0].subject, 'Problem from the contact page');
+  await page.close();
 });

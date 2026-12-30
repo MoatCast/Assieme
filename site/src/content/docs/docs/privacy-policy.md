@@ -4,10 +4,11 @@ description: What Assieme and its plugin for Claude Code and Codex do with your 
 ---
 
 This policy covers the Assieme app, its plugin for Claude Code and Codex, and the website assieme.dev. It was last changed
-on 27 December 2026.
+on 30 December 2026.
 
 **Assieme's developers do not receive your code, your conversations or information about how you use the app.** Assieme has
-no account, no telemetry and no server of its own.
+no account, no telemetry and no server of its own. The developers receive only what you send them yourself, such as a
+message from the contact page.
 
 ## What stays on your Mac
 
@@ -43,9 +44,16 @@ If the app is missing, the plugin downloads it from GitHub when you ask for Assi
 The website assieme.dev has no analytics and sets no cookies. Cloudflare hosts it, and handles technical data such as your IP
 address to deliver the pages and to report network errors.
 
+When you send a message on the [contact page](https://assieme.dev/contact/), Cloudflare delivers it as an email to
+Assieme's mailbox at Microsoft Outlook. The email holds the topic, your message and your email address, if you give one. The
+developers use it to answer you and to improve Assieme. The website itself keeps no copy. Cloudflare uses your IP address to
+limit how many messages one visitor can send, and the email does not include it. To have a message deleted, write to
+hello@assieme.dev.
+
 ## Questions
 
-Ask in [Discussions](https://github.com/MoatCast/assieme/discussions). To send a private message, use [GitHub's private
+Ask in [Discussions](https://github.com/MoatCast/assieme/discussions). To ask in private, use the [contact
+page](https://assieme.dev/contact/) or write to hello@assieme.dev. Report a security problem with [GitHub's private
 form](https://github.com/MoatCast/assieme/security/advisories/new).
 
 When this policy changes, the date at the top changes too. Earlier versions are in the [public

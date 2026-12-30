@@ -85,6 +85,9 @@ test('docs: no private paths, no request to another site, no picture without wor
     if (file.startsWith('docs/')) for (const [img] of page.split('sl-markdown-content')[1].matchAll(/<img[^>]*>/g)) assert.match(img, / alt="[^"]{20,}"/, file);
   }
 });
+test('every page with a header has the Contact us button', () => {
+  for (const [file, page] of Object.entries(pages)) if (file !== '404.html') assert.match(page.split('</header>')[0].split('</nav>')[0], /<a class="(key second|contact)" href="\/contact\/"[^>]*>Contact us<\/a>/, file);
+});
 test('the landing page loads no part of the docs', () => {
   const sheets = [...html.matchAll(/<link[^>]+rel="stylesheet"[^>]+href="\/([^"]+)"/g)].map((m) => readFileSync(dist + m[1], 'utf8'));
   assert.ok(sheets.length);

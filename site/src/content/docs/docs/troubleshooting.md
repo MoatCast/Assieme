@@ -212,7 +212,8 @@ The log is in `~/.local/state/assieme/service.log`.
 
 For a security problem, use the [private form](https://github.com/MoatCast/assieme/security/advisories/new) instead. For
 feedback or an idea, use the [forms on GitHub](https://github.com/MoatCast/assieme/issues/new/choose), and for a question,
-use [Discussions](https://github.com/MoatCast/assieme/discussions).
+use [Discussions](https://github.com/MoatCast/assieme/discussions). Without a GitHub account, use the [contact
+page](https://assieme.dev/contact/).
 
 ## Next step
 

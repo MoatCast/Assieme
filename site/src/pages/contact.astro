@@ -1,0 +1,136 @@
+---
+import Base from '../layouts/Base.astro';
+import Bar from '../components/Bar.astro';
+import Footer from '../components/Footer.astro';
+import reviewer from '../assets/sprites/reviewer.webp';
+import { email, links } from '../data/site';
+
+const topics = [ // worker.mjs knows the same names
+  { name: 'Problem', hint: 'What did you do, and what happened? The version in Settings › General also helps.' },
+  { name: 'Idea', hint: 'What would you like Assieme to do, and when would you use it?' },
+  { name: 'Question', hint: 'What would you like to know?' },
+  { name: 'Other', hint: 'Write your message.' },
+];
+---
+<Base title="Contact us | Assieme" description="Report a problem with Assieme, suggest an idea or ask a question. You don’t need an account.">
+  <Bar />
+  <main id="main" class="wrap contact">
+    <div class="head">
+      <h1>Contact us</h1>
+      <p class="lead">Report a problem, suggest an idea or ask a question. You don’t need an account.</p>
+    </div>
+    <div id="sent" class="sent" tabindex="-1">
+      <h2>Your message is sent</h2>
+      <p class="body">Thank you for helping to improve Assieme.</p>
+      <p><a class="link" href="#write">Send another message</a></p>
+    </div>
+    <form id="write" action={`${links.contact}send`} method="post">
+      <fieldset>
+        <legend>What is it about?</legend>
+        <div class="topics">{topics.map((t, i) => <label><input type="radio" name="topic" value={t.name} checked={i === 0} data-hint={t.hint} />{t.name}</label>)}</div>
+      </fieldset>
+      <div class="field">
+        <label for="message">Message</label>
+        <textarea id="message" name="message" rows="5" maxlength="20000" required placeholder={topics[0]!.hint} aria-describedby="message-error"></textarea>
+        <p id="message-error" class="error" hidden>Write a message first.</p>
+      </div>
+      <div class="field">
+        <label for="email">Your email, if you want a reply</label>
+        <input id="email" name="email" type="email" maxlength="254" pattern="[^@]+@[^@]+\.[^@]+" title="An address like you@example.com" autocomplete="email" placeholder="you@example.com" aria-describedby="email-error" />
+        <p id="email-error" class="error" hidden>Check the address. It should look like you@example.com.</p>
+      </div>
+      <p class="trap" aria-hidden="true"><label>Leave this empty <input name="extra" tabindex="-1" autocomplete="off" /></label></p>
+      <div class="send">
+        <button class="key large">Send message</button>
+        <p class="small note">It arrives as a private email. Leave out passwords and private code.</p>
+        <p id="failed" class="error" role="alert">Your message was not sent. Try again, or email <a href={`mailto:${email}`}>{email}</a>.</p>
+      </div>
+    </form>
+    <p class="stand"><span><img class="px" src={reviewer.src} width="160" height="208" alt="" /></span></p>
+    <p class="ways"><a class="link" href={`mailto:${email}`}>Email {email}</a><a class="link" href={links.problem}>Open a public issue on GitHub</a></p>
+  </main>
+  <Footer />
+</Base>
+
+<script>
+  const form = document.querySelector<HTMLFormElement>('#write')!;
+  const { message, email } = form.elements as unknown as Record<string, HTMLInputElement>;
+  const key = form.querySelector('button')!;
+  form.noValidate = true; // the page shows its own errors
+
+  const check = (field: HTMLInputElement) => {
+    const wrong = !field.validity.valid || (field.required && !field.value.trim());
+    field.setAttribute('aria-invalid', String(wrong));
+    document.getElementById(`${field.id}-error`)!.hidden = !wrong;
+    return !wrong;
+  };
+  for (const field of [message!, email!]) field.addEventListener('input', () => { if (field.getAttribute('aria-invalid') === 'true') check(field); });
+  const hint = () => { message!.placeholder = form.querySelector<HTMLInputElement>('[name=topic]:checked')!.dataset.hint!; };
+  form.addEventListener('change', hint);
+  hint(); // the browser may have kept a choice after a reload
+
+  let sending = false;
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (sending) return;
+    const wrong = [message!, email!].filter((field) => !check(field));
+    if (wrong[0]) return wrong[0].focus();
+    sending = true;
+    key.textContent = 'Sending…';
+    form.classList.remove('failed');
+    const body = new URLSearchParams(new FormData(form) as unknown as Record<string, string>);
+    const sent = await fetch(form.action, { method: 'POST', body, signal: AbortSignal.timeout(20000) }).then((a) => a.ok, () => false);
+    sending = false;
+    key.textContent = 'Send message';
+    form.classList.toggle('failed', !sent);
+    if (!sent) return form.querySelector('#failed')!.scrollIntoView({ block: 'nearest' });
+    form.reset();
+    hint();
+    location.hash = 'sent';
+  });
+</script>
+
+<style>
+  .contact { display: grid; grid-template: 'head form' auto 'ways form' auto 'stand form' 1fr / minmax(0, 480fr) minmax(0, 656fr); column-gap: 112px; padding-block: 168px 72px; }
+  .head { grid-area: head; } .ways { grid-area: ways; } .stand { grid-area: stand; } form, .sent { grid-area: form; }
+  h1 { font: var(--h2); margin-bottom: 16px; }
+  .head .lead { max-width: 420px; }
+  .ways { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding-top: 32px; }
+  .stand { align-self: end; max-width: 360px; margin-top: 48px; border-bottom: 1px solid var(--color-border-strong); }
+  .stand span { display: block; width: 100px; height: 184px; overflow: hidden; } .stand img { max-width: none; margin: -24px 0 0 -32px; } /* without the empty edge of the art */
+
+  form { display: grid; gap: 28px; }
+  fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+  legend, .field label { display: block; margin-bottom: 12px; padding: 0; color: var(--color-text); font: 500 18px/24px var(--font-ui); }
+  .topics { display: flex; gap: 12px; }
+  .topics label { position: relative; display: flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border-radius: var(--radius-key); box-shadow: inset 0 0 0 1px var(--color-control-edge); color: var(--color-text-soft); cursor: pointer; }
+  .topics label:hover { color: var(--color-text); }
+  .topics input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+  .topics label:has(:checked) { background: var(--color-raised); box-shadow: inset 0 0 0 2px var(--color-text); color: var(--color-text); font-weight: 500; }
+  .topics label:has(:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+  .field :is(input, textarea) { display: block; width: 100%; padding: 12px 16px; border: 0; border-radius: var(--radius-key); background: var(--color-surface); box-shadow: inset 0 0 0 1px var(--color-control-edge); color: var(--color-text); font: var(--body); }
+  .field input { height: 52px; } textarea { min-height: 180px; resize: vertical; }
+  ::placeholder { color: var(--color-text-mute); opacity: 1; }
+  [aria-invalid='true'] { box-shadow: inset 0 0 0 2px var(--color-needs-you) !important; }
+  .error { color: var(--color-needs-you-text); } .field .error { margin-top: 10px; }
+  .trap { position: absolute; left: -9999px; }
+  .send { display: flex; align-items: center; gap: 24px; padding-top: 4px; } .send .key { flex: none; min-width: 173px; }
+  .sent h2 { font: 500 34px/42px var(--font-ui); } .sent .body { margin: 12px 0 20px; } .sent:focus { outline: 0; }
+
+  /* The address says what happened, so the form also works without JavaScript: worker.mjs answers with #sent or #failed. */
+  .sent, #failed, .sent:target ~ form, .send:has(:target) .note, .failed .note { display: none; }
+  .sent:target, #failed:target, .failed #failed { display: block; }
+  .sent, form, #failed { scroll-margin-block: 50vh 24px; }
+
+  @media (max-width: 1279px) { .contact { column-gap: 64px; } }
+  @media (max-width: 1023px) {
+    .contact { grid-template: 'head' 'form' 'stand' 'ways' / minmax(0, 656px); padding-block: 128px 56px; }
+    form, .sent { margin-top: 32px; } .ways { padding-top: 32px; }
+  }
+  @media (max-width: 767px) {
+    .contact { padding-block: 96px 40px; } h1 { margin-bottom: 12px; } form { gap: 24px; }
+    .topics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .topics label { min-height: 48px; }
+    .send { flex-direction: column; align-items: stretch; gap: 20px; }
+    .stand { max-width: none; }
+  }
+</style>
