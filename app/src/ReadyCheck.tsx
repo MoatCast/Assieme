@@ -112,7 +112,8 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
       : { id: "projects", state: "pending", title: "A project", act: <span className="ready-aside">Chosen with the task</span> },
   ];
   const done = !!status && lines.length <= checked; // the title changes once, when every row has its answer
-  const title = !done ? "Checking this Mac…" : !git ? "Install Apple’s developer tools" : none ? "Choose a coding agent"
+  const failed = !!error && !status;
+  const title = failed ? "Couldn’t check this Mac" : !done ? "Checking this Mac…" : !git ? "Install Apple’s developer tools" : none ? "Choose a coding agent"
     : signedOut ? `Sign in to ${rows[0].name}` : "This Mac is ready";
   const go = (
     <Key kind={status && git && !none && !signedOut ? "primary" : "secondary"} disabled={none} onClick={onContinue}>Continue</Key>
@@ -122,8 +123,8 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
     <>
       <SetupPage step="mac" stage={{ step: "ready", tools: stageTools(status), signin: sheet ? staged : null }} onBack={onBack} onCancel={onCancel}
         position="2 of 4 · This Mac" bodyClass="setup-body" inert={!!sheet} refocus={status ? (!git ? "tools" : none ? "choose" : signedOut ? "signin" : "continue") + done : "loading"}>
-        <h1 className="setup-title" role={done ? undefined : "status"}>{title}</h1>
-        {error && !status && <p className="ready-error" role="alert">Couldn’t check this Mac: {error}</p>}
+        <h1 className="setup-title" role={done || failed ? undefined : "status"}>{title}</h1>
+        {failed && <p className="ready-error" role="alert">{error}</p>}
         {status && (
           <div className="ready-list" role="list">
             {lines.map((l, i) => {

@@ -68,7 +68,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
   const hints = step === "signin" ? signinHints(printed) : {};
   const name = commands?.[agent]?.name ?? kindName(agent);
 
-  useEffect(() => { void setupCommands().then(setCommands).catch((e) => setError(errorText(e))); }, []);
+  useEffect(() => { void setupCommands().then(setCommands, () => {}); }, []); // only for the agent's name, which `kindName` has too
 
   // Apple's developer tools come first when this Mac lacks them: macOS shows its own window and the status says when it is done.
   const needsTools = !machine && status?.git === false;

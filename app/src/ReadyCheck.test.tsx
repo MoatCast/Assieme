@@ -163,7 +163,8 @@ test("before the status answers it says it is checking; if it can't be had it sa
   render(<ReadyCheck onContinue={vi.fn()} onBack={vi.fn()} />);
   screen.getByText("Checking this Mac…");
   await flush();
-  screen.getByText("Couldn’t check this Mac: brain is away");
+  screen.getByRole("heading", { name: "Couldn’t check this Mac" });
+  expect(screen.getByRole("alert")).toHaveTextContent("brain is away");
   button("Continue");
 });
 

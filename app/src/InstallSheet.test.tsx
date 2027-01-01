@@ -118,6 +118,13 @@ test("install moves to sign-in when the agent is found", async () => {
   expect(screen.getByTestId("terminal").textContent).toBe("assieme:t8:typing");
 });
 
+test("the setup commands not answering doesn't replace what to do next", async () => {
+  b.setupCommands.mockRejectedValue(new Error("brain is away"));
+  await open("signin", status(true, false));
+  screen.getByText("Finish in your browser.");
+  expect(screen.queryByText(/brain is away/)).toBeNull();
+});
+
 test("a terminal that ends is not enough: the agent must be found", async () => {
   await open();
   await finishInstall(); // status still says not installed

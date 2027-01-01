@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { RoleDraft } from "./bridge";
-import { fill, linesLine, ownLines, sameLines, setLine, tidy, unfill, yours } from "./agentLines";
+import { fill, ownLines, sameLines, setLine, tidy, unfill, yours } from "./agentLines";
 import { levelAt, teamLevel } from "./PermissionsEditor";
 
 const WORDS: [string, string][] = [["{ask}", "ask `planner` with message_agent"], ["{reviewer}", "`reviewer`"], ["`{lead}`", "`planner`"],
@@ -35,9 +35,6 @@ test("the counts say what the person changed", () => {
   expect(yours(null)).toBe("");
   expect(yours({ added: ["x"] })).toBe("1 line added");
   expect(yours({ changed: { a: "x", b: "" }, added: ["x", "y"] })).toBe("1 line changed, 2 added and 1 deleted");
-  expect(linesLine(OWN, null)).toBe("How it works: 2 lines from Assieme.");
-  // a changed line this agent doesn't get at its level is not counted
-  expect(linesLine(OWN, { changed: { report: "x", push: "y" }, added: ["z"] })).toBe("How it works: 1 line from Assieme, 1 changed and 1 added by you.");
 });
 
 const r = (name: string, extra: Partial<RoleDraft> = {}): RoleDraft =>

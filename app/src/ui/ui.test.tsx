@@ -608,13 +608,11 @@ test("names in backticks are set in the code font, in rows and check lines", () 
   expect([...document.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["planner", "planner", "main", "mini", "shop"]);
 });
 
-test("the leave hint shows only while typing goes to the terminal", () => {
-  const { rerender } = render(<TerminalFrame aside="⌘L to leave" focused={false}>x</TerminalFrame>);
-  expect(screen.queryByText("⌘L to leave")).toBeNull();
-  rerender(<TerminalFrame aside="⌘L to leave" focused>x</TerminalFrame>);
-  expect(screen.getByText("⌘L to leave").closest(".ui-terminal")).toHaveClass("focused");
-  rerender(<TerminalFrame aside="Read at 14:20">x</TerminalFrame>); // another note, on a frame that says nothing of focus
+test("TerminalFrame: its note stands in the bar; the ring shows only while typing goes to the terminal", () => {
+  const { rerender } = render(<TerminalFrame title="Last screen, read only" aside="Read at 14:20">x</TerminalFrame>);
   expect(screen.getByText("Read at 14:20").closest(".ui-terminal")).not.toHaveClass("focused");
+  rerender(<TerminalFrame focused>x</TerminalFrame>);
+  expect(screen.getByRole("region", { name: "Terminal" })).toHaveClass("focused");
 });
 
 test("AnswerKeys: a chosen radio elsewhere types nothing, so the digits still answer", () => {

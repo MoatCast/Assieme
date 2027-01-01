@@ -42,10 +42,3 @@ export function yours(l: Lines | null | undefined): string {
   const parts = counts(l).map(([n, what], i) => `${n}${i ? "" : n === 1 ? " line" : " lines"} ${what}`);
   return andList(parts);
 }
-/** "How it works: 5 lines from Assieme, 1 added by you." `of`: the lines this agent gets at its level. */
-export function linesLine(of: AgentLines, l: Lines | null | undefined): string {
-  const changed = Object.fromEntries(Object.entries(l?.changed ?? {}).filter(([id]) => of.lines.some((x) => x.id === id)));
-  const n = of.lines.length - Object.keys(changed).length;
-  const mine = counts({ changed, added: l?.added }).map(([k, what]) => `${k} ${what}`);
-  return `How it works: ${n} ${n === 1 ? "line" : "lines"} from Assieme${mine.length ? `, ${andList(mine)} by you` : ""}.`;
-}

@@ -1,15 +1,2 @@
-/* Paper "Main window": "What Assieme did". */
-.fix-row { display: flex; align-items: flex-start; gap: var(--spacing-3); font-family: var(--font-ui); }
-.fix-row .fix-at { width: 36px; flex-shrink: 0; color: var(--color-text-mute); font-size: var(--text-sm); line-height: var(--leading-body); }
-.fix-row .fix-lines { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-1); flex: 1; min-width: 0; }
-.fix-row .fix-text { color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }
-.fix-row .fix-text code { font-family: var(--font-code); font-size: var(--text-sm); }
-.fix-row .fix-after { display: flex; align-items: center; gap: var(--spacing-2_5); }
-.outcome-tag { display: inline-flex; align-items: center; gap: var(--spacing-1); flex-shrink: 0; font-size: var(--text-xs); font-weight: 600; line-height: var(--leading-xs);
-  white-space: nowrap; }
-.outcome-tag .ui-spinner { width: 12px; height: 12px; }
-.outcome-tag.checking { color: var(--color-assieme); }
-.outcome-tag.fixed { color: var(--color-working); }
-.outcome-tag.stopped { color: var(--color-text-mute); }
-.outcome-tag.still_stuck { color: var(--color-needs-you-text); }
+/* What Send now says after it ran. */
 .fix-note { color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }

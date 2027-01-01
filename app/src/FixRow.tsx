@@ -1,22 +1,9 @@
-// One fix row everywhere (Team overview, the agent's panel, Activity): time, the Assieme mark, the problem as measured
-// → what Assieme did, and the outcome under it with a mark, so colour is never the only signal (Paper "What Assieme did").
+// What a fix's row says and offers: what Assieme did, whose messages it holds, and Send now.
 import { useState } from "react";
 import { heldSendNow, type ActivityRow } from "./bridge";
-import { UndoButton } from "./UndoButton";
-import { Key, Spinner, StatusMark, withCode } from "./ui";
+import { Key, withCode } from "./ui";
 import "./FixRow.css";
-import { errorText, lowerFirst, tokens } from "./format";
-
-
-/** "made no progress for 9 min, the same test failed 4 times (38K tokens)" */
-function measuredText(row: ActivityRow) {
-  const m = row.measured;
-  if (!m) return "";
-  const own = row.agent && m.what?.startsWith(`${row.agent} `) ? m.what.slice(row.agent.length + 1) : m.what; // the row names it already
-  const what = own ? lowerFirst(own) : "";
-  const stuck = row.action === "nudge" && m.minutes != null ? `made no progress for ${m.minutes} min` : "";
-  return [stuck, what].filter(Boolean).join(", ") + (m.tokens ? ` (${tokens(m.tokens)} tokens)` : "");
-}
+import { errorText, lowerFirst } from "./format";
 
 /** What Assieme did, said about the agent as "it": "Asked builder-3 to try another way" → "asked it to try another way". */
 export function didText(row: ActivityRow) {
@@ -33,14 +20,6 @@ export function heldFor(row: ActivityRow, panel?: string): string | null {
   const m = /(\S+) -> (\S+)/.exec(`${row.reason} ${row.title}`);
   if (m) return m[2];
   return panel && row.agent !== panel ? panel : null;
-}
-
-export function OutcomeTag({ row }: { row: ActivityRow }) {
-  if (!row.outcome) return null;
-  if (row.outcome === "checking") return <span className="outcome-tag checking"><Spinner label={null} />Checking</span>;
-  if (row.outcome === "fixed") return <span className="outcome-tag fixed"><StatusMark state="done" />Fixed</span>;
-  if (row.outcome === "stopped") return <span className="outcome-tag stopped">Stopped</span>;
-  return <span className="outcome-tag still_stuck"><StatusMark state="failed" />Still stuck</span>;
 }
 
 /** Send now: the messages held for a busy agent go to it at once. Its note stays once none wait. */
@@ -65,40 +44,5 @@ export function SendNow({ team, role, waiting, onChanged }: { team: string; role
       {waiting && state !== "sent" && <Key size="sm" disabled={state === "busy"} onClick={() => void send()}>Send now</Key>}
       {note && <span className="fix-note" role="status">{withCode(note)}</span>}
     </>
-  );
-}
-
-/** "`builder-3` made no progress for 9 min → Assieme asked it to try another way" */
-function Sentence({ row }: { row: ActivityRow }) {
-  const measured = measuredText(row);
-  const did = row.action === "quiet" ? `Assieme ${lowerFirst(row.title)}` : `Assieme ${didText(row)}`;
-  if (!row.agent) return <>{row.title}</>;
-  return measured ? <><code>{row.agent}</code> {withCode(measured)} → {did}</> : <>{row.title}</>;
-}
-
-export default function FixRow({ row, team, panel, onChanged }: {
-  row: ActivityRow;
-  /** With a team, a row holding routine messages offers Send now. */
-  team?: string;
-  /** The agent whose panel shows the row. */
-  panel?: string;
-  onChanged?: () => void;
-}) {
-  const [note, setNote] = useState("");
-  const held = team && row.outcome !== "checking" ? heldFor(row, panel) : null;
-  return (
-    <div className="fix-row">
-      <span className="fix-at">{row.at}</span>
-      <span className="fix-lines">
-        <span className="fix-text" data-testid="fix-text">{note || <Sentence row={row} />}</span>
-        {(row.outcome || held || row.undo) && (
-          <span className="fix-after">
-            <OutcomeTag row={row} />
-            {held && team && <SendNow team={team} role={held} waiting={!!row.waiting} onChanged={onChanged} />}
-            {row.undo && onChanged && <UndoButton row={row} onDone={onChanged} onNote={setNote} />}
-          </span>
-        )}
-      </span>
-    </div>
   );
 }

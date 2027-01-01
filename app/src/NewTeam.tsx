@@ -738,6 +738,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
                 onEdit={edit} onAdd={add} onMore={setMoreOf} onInstall={(k) => setInstalling({ agent: k, start: "install" })}
                 onRules={setRulesOf} suggested={suggestedFor} onDefaults={saveDefaults} />
             </div>
+            {details && leftOut.length > 0 && <div ref={intoView} className="team-notes"><Notes notes={leftOut} /></div>}
             <div className="own-words">
               <input {...PLAIN_TEXT} aria-label="Change the team in your own words" value={words} disabled={changing}
                 placeholder="Change the team in your own words, for example “add a tester”"
@@ -748,7 +749,6 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
                   : <span className="own-words-hint">{editor?.[1] ?? asker}</span>}
                 {words.trim() && <span className="own-words-hint">Return ↵</span>}</>}
             </div>
-            {details && leftOut.length > 0 && <div ref={intoView} className="team-notes"><Notes notes={leftOut} /></div>}
             {changeError && <p ref={intoView} className="row-error" role="alert">{changeError}</p>}
             {report && <ChangeList by={report.by} changes={report.changes.map(asNow)} busy={changing} onUndo={edits.undoChange} />}
             {removed && (

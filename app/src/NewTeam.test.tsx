@@ -1511,6 +1511,9 @@ test("an import shows what didn't carry over from the footer; without notes, and
   expect(screen.queryByRole("button", { name: "Change the project" })).toBeNull();
   fireEvent.click(button("Show details"));
   expect(document.querySelector(".becomes-card.notes")!.textContent).toBe("Setup scripts run in bash. (builder)");
+  // under the agents, above the field for the person's own words
+  expect(document.querySelector(".becomes-card.notes")!.compareDocumentPosition(screen.getByLabelText("Change the team in your own words")))
+    .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   fireEvent.click(button("Hide details"));
   expect(document.querySelector(".becomes-card.notes")).toBeNull();
   for (const extra of [{}, { from: "herdr" as const, notes: [{ text: "Left out.", agents: [] }] }]) {

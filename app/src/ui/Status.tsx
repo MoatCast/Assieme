@@ -110,15 +110,14 @@ export function Notice({ children, onDone, action, actionBelow, state = "done", 
   );
 }
 
-/** The dark frame around a terminal: a header (title, `aside` such as "⌘L to leave", then `action`, a TextAction sm),
- *  the body, and `foot` under it. `focused`: typing goes to the terminal, so the frame has the focus ring; false also
- *  hides `aside`, the hint for leaving it. Leave it out where `aside` is another note, such as "Read at 14:20".
- *  Without `title`, `aside` and `action` there is no header, and the frame is the region "Terminal". */
-export function TerminalFrame({ title, aside, action, foot, focused, children }:
-  { title?: ReactNode; aside?: ReactNode; action?: ReactNode; foot?: ReactNode; focused?: boolean; children: ReactNode }) {
+/** The dark frame around a terminal: a header (title, then `aside`, a note such as "Read at 14:20"), the body, and `foot`
+ *  under it. `focused`: typing goes to the terminal, so the frame has the focus ring. Without `title` and `aside` there
+ *  is no header, and the frame is the region "Terminal". */
+export function TerminalFrame({ title, aside, foot, focused, children }:
+  { title?: ReactNode; aside?: ReactNode; foot?: ReactNode; focused?: boolean; children: ReactNode }) {
   return (
     <section className={`ui-terminal${focused ? " focused" : ""}`} aria-label={title ? undefined : "Terminal"}>
-      {(title || aside || action) && <header className="ui-terminal-head"><span className="title">{title}</span>{aside && focused !== false && <span className="aside">{aside}</span>}{action}</header>}
+      {(title || aside) && <header className="ui-terminal-head"><span className="title">{title}</span>{aside && <span className="aside">{aside}</span>}</header>}
       <div className="ui-terminal-body">{children}</div>
       {foot}
     </section>
