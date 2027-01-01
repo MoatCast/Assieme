@@ -6,3 +6,4 @@ export { AssiemeBadge, CheckRow, Notice, Spinner, StatusMark, TerminalFrame, wit
 export { Checkbox, Dropdown, DropdownLabel, TextField } from "./Fields";
 export { InlineNote, QuestionCard, type CardTone } from "./Cards";
 export { Breadcrumb, PanelHeader, Radio } from "./Nav";
+export { Tooltip } from "./Tooltip";

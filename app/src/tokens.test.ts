@@ -3,7 +3,7 @@ import css from "./tokens.css?raw";
 
 const files = import.meta.glob<string>("./**/*.{css,ts,tsx}", { query: "?raw", import: "default", eager: true });
 
-// Paper file "Assieme", look A: get_tokens on 24 Dec 2026, token hash 4f698b7c; the evening colours on 26 Dec. Update both sides when Paper changes.
+// Paper file "Assieme", look A: get_tokens, token hash ba65a47d, 28 Dec 2026. Update both sides when Paper changes.
 const PAPER: Record<string, string> = {
   "--color-ground": "#17130F", "--color-surface": "#211B16", "--color-raised": "#2D251E", "--color-border": "#3A3027",
   "--color-border-strong": "#4E4136", "--color-text": "#F1E7D6", "--color-text-soft": "#BFB2A0", "--color-text-mute": "#A39582",
