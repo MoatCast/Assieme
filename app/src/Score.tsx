@@ -122,9 +122,11 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
     {(["working", "no_progress", "waiting"] as const).filter((k) => kinds.has(k) || (k === "working" && !kinds.size)).map((k) => <span key={k}><i className={`score-mark ${k}`} />{LEGEND[k]}</span>)}
   </>;
 
+  const line = (row: boolean) => helped !== null && <HelpedLine words={helped} open={opened} row={row} onOpen={canOpen ? onHelpOpen : undefined} />;
   const body = <>
     <ViewNote problem={problem} reading={reading} />
-    {!drawn && !problem && <div className="score-room" style={{ height: (assieme - (helped === null ? 1 : 0)) * ROW }} />}{/* the note takes the last row's place: the page stays still when the rows come */}
+    {!drawn && !problem && <div className="score-room" style={{ height: (assieme - 1) * ROW }} />}{/* the note takes the last row's place: the page stays still when the rows come */}
+    {!drawn && line(false)}{/* also without today's logs, its notes can be opened */}
     {drawn && (
       <div className="score-grid">
         <div className="score-axis" aria-hidden="true">
@@ -164,7 +166,7 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
           )}
           {helped !== null && (
             <li className={`score-helped${opened ? " open" : ""}`}>
-              <HelpedLine words={helped} open={opened} row={opened} onOpen={canOpen ? onHelpOpen : undefined} />
+              {line(opened)}
               {opened && <span className="score-track"><i className="line" /></span>}
             </li>
           )}

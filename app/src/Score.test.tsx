@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Handover, Span, TeamMap, Timeline } from "./bridge";
 import { MAP, fixRow, pane } from "./test/fixtures/window";
@@ -269,6 +269,16 @@ test.each([["Score.css", scoreCss], ["Flow.css", flowCss]])("%s: the narrow layo
   const rules = [...css.replace(/\/\*[^]*?\*\//g, "").matchAll(/([^{}]+)\{([^}]*)\}/g)];
   const own = rules.filter(([, selector]) => /\.narrow\s*$/.test(selector));
   expect(own.filter(([, , body]) => /(^|[\s;])(padding|margin|border|width)(-inline|-left|-right)?[\w-]*\s*:/.test(body)).map(([rule]) => rule.trim())).toEqual([]);
+});
+
+test("without today's logs Assieme's line still opens its notes", async () => {
+  const done = [fixRow("reviewer", "fixed", "13:41", { day: DAY })];
+  await show({ timeline: null, problem: "No answer" }, { done });
+  expect(screen.getByRole("button", { name: "Assieme helped once today" })).toHaveAttribute("aria-expanded", "false");
+  cleanup();
+  await show({ timeline: null, problem: "No answer", helpOpen: true }, { done });
+  expect(screen.getByRole("button", { name: "Assieme helped once today" })).toHaveAttribute("aria-expanded", "true");
+  expect(document.querySelector(".fix-note-item .who")!.textContent).toBe("reviewer 13:41");
 });
 
 test("until the first answer it says that it reads the logs", async () => {
