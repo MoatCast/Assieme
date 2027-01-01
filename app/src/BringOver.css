@@ -1,5 +1,6 @@
 /* Paper 3 Bring your team over, 6 and 6b What it becomes. */
 .setup-body.bring, .setup-body.becomes { gap: var(--spacing-5); }
+.setup-body.becomes.herdr { gap: var(--spacing-3); }
 .setup-body:is(.bring, .becomes) .setup-head { width: 680px; }
 .bring-list { display: flex; flex-direction: column; flex-shrink: 0; width: 600px; border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
 .bring-notice { margin: 0; padding: var(--spacing-3) var(--spacing-4); color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -16,12 +17,12 @@
 .bring-text:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .bring-running { display: flex; align-items: center; gap: var(--spacing-2); color: var(--color-needs-you-text); }
 .bring-go { flex-shrink: 0; }
+.setup-foot .setup-foot-note .ui-text-action { display: inline-block; align-self: flex-start; padding-block: var(--spacing-0_5); } /* under the sentence, 24 px high */
 .setup-foot .ui-text-action.bring-other { display: inline-block; padding: var(--spacing-1) 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
 /* A card of agents, and on 6 a second one of scripts. */
 .becomes-card { display: flex; flex-direction: column; flex-shrink: 0; width: 600px; border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
 .becomes-card > * + * { border-top: 1px solid var(--color-border); }
-.becomes-list { display: flex; flex-direction: column; }
 .becomes-row { display: flex; align-items: center; gap: var(--spacing-3); box-sizing: border-box; min-height: 48px; padding: var(--spacing-2) var(--spacing-4); cursor: pointer; }
 .becomes-row.tall { min-height: 68px; }
 .becomes-names { display: flex; align-items: center; gap: var(--spacing-2); margin-right: auto; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -30,32 +31,24 @@
 .becomes-names .arrow { color: var(--color-text-mute); }
 .becomes-names:focus-visible, .becomes-when:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .becomes-work { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.becomes-list > * + * { border-top: 1px solid var(--color-border); }
-.becomes-row.group { cursor: default; }
-.becomes-text { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; color: var(--color-text-soft);
-  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.becomes-text b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.becomes-text b code { font-weight: 500; }
-.becomes-text .inline-action { align-self: flex-start; }
-.becomes-row.out { align-items: flex-start; }
-.becomes-row.out .becomes-text, .becomes-row.out .becomes-text b { color: var(--color-text-mute); }
-.becomes-strip { display: flex; align-items: flex-end; margin-left: auto; }
-.becomes-nested { display: flex; flex-direction: column; max-height: 320px; overflow-y: auto; padding: var(--spacing-1_5) var(--spacing-4) var(--spacing-1_5) 44px; }
-.becomes-block { display: flex; flex-direction: column; gap: var(--spacing-1_5); padding: var(--spacing-3) var(--spacing-4);
-  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.becomes-block b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.becomes-row:is(.group, .state, .out) { cursor: default; }
+.becomes-running { flex: 1; color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.becomes-row.state { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.becomes-group { display: flex; align-items: center; gap: var(--spacing-3); margin-right: auto; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.becomes-group:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.becomes-chosen { color: var(--color-text-soft); }
 .becomes-script { display: flex; align-items: center; gap: var(--spacing-3); box-sizing: border-box; min-height: 44px; padding: var(--spacing-1_5) var(--spacing-4);
   color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .becomes-script code { font-weight: 500; overflow-wrap: anywhere; }
 .becomes-when { margin-right: auto; color: var(--color-text-mute); }
 .becomes-script-text { margin: 0 var(--spacing-4) var(--spacing-2); padding: var(--spacing-2) var(--spacing-3); overflow: auto; max-height: 260px;
   border-radius: var(--radius-row); background: var(--color-raised); color: var(--color-text); font: var(--text-xs)/var(--leading-code) var(--font-code); }
-.becomes-line { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-1) 0; cursor: pointer;
-  color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.becomes-line .mute { color: var(--color-text-mute); }
+/* Paper 6b: the opened list of agents; the page scrolls, not the list. */
+.becomes-nested { display: flex; flex-direction: column; padding: var(--spacing-1) var(--spacing-4) var(--spacing-1) calc(var(--spacing-8) + var(--spacing-4)); }
+.becomes-line { display: flex; align-items: center; gap: var(--spacing-3); min-height: 32px; cursor: pointer; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.becomes-line + .becomes-line { border-top: 1px solid var(--color-border); }
 /* one-line rows draw the 40 x 52 musician at half size, as Team and start's grouped rows do */
-.becomes-line-avatar { flex-shrink: 0; zoom: 0.5; }
-.becomes-note { width: 680px; }
-.becomes-player { display: flex; flex-shrink: 0; }
-.becomes-player.off { opacity: 0.5; }
-.becomes-choose { display: flex; align-items: center; gap: var(--spacing-2); }
+.becomes-avatar { flex-shrink: 0; zoom: 0.5; }
+.becomes-avatar.off { opacity: 0.5; }
+.becomes-role { padding: var(--spacing-0_5) var(--spacing-2); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.becomes-card.notes p { margin: 0; padding: var(--spacing-2) var(--spacing-4); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }

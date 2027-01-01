@@ -139,7 +139,7 @@
 .evening :is(.ui-dropdown:not(.inline) .ui-dropdown-field:not(:hover, [aria-expanded="true"]), .ui-text-field-input, .sp-step) { background: var(--color-surface); }
 .evening :is(.ui-menu-item:is(:hover, :focus):not(:disabled), .ui-menu-item[aria-current="true"], .ui-menu-row:is(:hover, :focus-within) > .ui-menu-item:not(:disabled), .ui-menu-second) { background: var(--color-key-secondary); }
 .evening :is(.ui-text-action, .ui-icon-button):hover:not(:disabled) { background: var(--color-key-secondary); }
-.evening :is(.setup-page, .setup-body, .agent-groups, .becomes-nested, .folder-files, .folder-box, .ui-sheet, .ui-side-body, .ui-menu-scroll) { scrollbar-width: thin; scrollbar-color: var(--color-control-edge) transparent; }
+.evening :is(.setup-page, .setup-body, .agent-groups, .folder-files, .folder-box, .ui-sheet, .ui-side-body, .ui-menu-scroll) { scrollbar-width: thin; scrollbar-color: var(--color-control-edge) transparent; }
 
 /* A page's words rise in and its footer slides up over the stage. */
 .evening .setup-page:not(.welcome) > :not(.evening-stage, .setup-stage-slot, .setup-bar, .setup-foot) { animation: setup-rise 240ms ease-out; }

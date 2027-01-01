@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { assignMusicians } from "./band";
 import {
-  bringOverFind, bringOverImport, bringOverWorkspaces, herdrFind, herdrImport, pickFolder, pickScript, type BringOverFound, type BringOverProject, type BringOverWorkspaces, type RoleDraft, type ScriptKind, type TeamDraft,
+  bringOverFind, bringOverImport, bringOverWorkspaces, herdrFind, herdrImport, pickFolder, pickScript, type BringOverFound, type BringOverProject, type BringOverWorkspaces, type ImportNote, type RoleDraft, type ScriptKind, type TeamDraft,
 } from "./bridge";
 import { agentLabel } from "./EditAgents";
 import Musician from "./Musician";
@@ -9,7 +9,7 @@ import type { Instrument } from "./instruments";
 import { USABLE } from "./SetupPage";
 import SetupStage from "./SetupStage";
 import { SetupPage } from "./TaskStep";
-import { Checkbox, InlineNote, Key, MenuButton, MenuItem, StatusMark, TextAction, Tooltip, withCode } from "./ui";
+import { Checkbox, Key, MenuButton, MenuItem, StatusMark, TextAction, Tooltip, withCode } from "./ui";
 import { code, keptWhen, removeRole } from "./newTeamSteps";
 import "./BringOver.css";
 import { agentsCount, andList, errorText, upperFirst } from "./format";
@@ -18,7 +18,7 @@ const SPRITES: Instrument[] = ["violin", "reviewer", "cello"];
 const guessKind = (name: string) => /^(planner|builder|reviewer|tester)/.exec(name)?.[1] ?? null;
 
 type Picking = { id: string; w: BringOverWorkspaces; ticked: string[]; allow: ScriptKind[] };
-type FromHerdr = { draft: TeamDraft; kept: string[]; list: boolean; cleared?: boolean; script?: boolean };
+type FromHerdr = { draft: TeamDraft; kept: string[]; list: boolean; cleared?: boolean };
 
 /** Up and Down move between a list's rows (gap 3 A5): `pick` is what each row's tab stop matches. */
 const arrows = (pick: string) => (e: React.KeyboardEvent<HTMLElement>) => {
@@ -84,7 +84,7 @@ export default function BringOver({ onClose, onImported, script: chosen }: {
     const path = given ?? await pickScript().catch(() => null);
     if (!path) return;
     const d = await herdrImport(`script:${path}`);
-    setHerdr({ draft: d, kept: d.roles.map((r) => r.name), list: false, script: true });
+    setHerdr({ draft: d, kept: d.roles.map((r) => r.name), list: false });
   });
   useEffect(() => { if (chosen) void script(chosen); }, [chosen]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -194,11 +194,6 @@ function TickList({ className, all, children }: { className: string; all: () => 
   );
 }
 
-/** One of the two blocks under the list: how the agents start, and what stays behind. */
-const Block = ({ title, children }: { title: string; children: ReactNode }) => <div className="becomes-block"><b>{title}</b>{children}</div>;
-/** "2 agents start at the Safe level: each edits files and runs tests in its own copy" */
-const startsSafe = (n: number) => `${agentsCount(n)} ${n === 1 ? "starts at the Safe level: it" : "start at the Safe level: each"} edits files and runs tests in its own copy`;
-
 const WHEN: Record<ScriptKind, string> = { setup: "in each new copy", run: "for the preview", archive: "before a copy is archived" };
 
 /** One script line with its own tick and Show script (Paper 6). */
@@ -278,108 +273,97 @@ function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: 
 /** "Claude Code, Opus, High": what a herdr agent runs as (Paper 6b). */
 const runsAs = (r: RoleDraft) => agentLabel({ ...r, model: r.model && upperFirst(r.model) }, null);
 
+/** What didn't carry over, and the agents each note is about: "Show details" on 6b and on Team and start. */
+export const Notes = ({ notes }: { notes: ImportNote[] }) => (
+  <div className="becomes-card notes">
+    {notes.map((note) => <p key={note.text}>{note.text}{note.agents.length > 0 && <> ({withCode(note.agents.map(code).join(", "))})</>}</p>)}
+  </div>
+);
+
 /** What it becomes from herdr (Paper 6b): the lead first, the others kept together or chosen one by one, then those
- *  that can't come. A team still running there can be checked again; Continue stays on. */
+ *  that can't come. A team still running there has to stop there first; Check again looks. */
 function Herdr({ h, busy, error, onChange, onBack, onCancel, onCheck, onContinue }: {
   h: FromHerdr; busy: string; error: string; onChange: (h: FromHerdr) => void; onBack: () => void; onCancel: () => void; onCheck: () => void; onContinue: () => void;
 }) {
   const { draft: d } = h;
+  const [details, setDetails] = useState(false);
   const [lead, ...rest] = d.roles;
   const seats = assignMusicians(d.roles.map((r) => ({ name: r.name, kind: r.kind ?? guessKind(r.name) })));
-  const kept = d.roles.filter((r) => h.kept.includes(r.name));
-  const n = kept.length;
+  const n = d.roles.filter((r) => h.kept.includes(r.name)).length;
   const toggle = (name: string) => onChange({ ...h, kept: h.kept.includes(name) ? h.kept.filter((x) => x !== name) : [...h.kept, name] });
   const restKept = rest.filter((r) => h.kept.includes(r.name)).length;
   const allRest = () => onChange({ ...h, kept: [...new Set([...h.kept, ...rest.map((r) => r.name)])] });
-  const toggleRest = () => onChange({ ...h, kept: restKept === rest.length ? h.kept.filter((x) => !rest.some((r) => r.name === x)) : [...new Set([...h.kept, ...rest.map((r) => r.name)])] });
+  const toggleRest = () => (restKept === rest.length ? onChange({ ...h, kept: h.kept.filter((x) => !rest.some((r) => r.name === x)) }) : allRest());
   const label = d.label ?? d.project.split("/").pop();
   const was = (r: RoleDraft) => d.renamed?.find((x) => x.to === r.name)?.from;
-  const kindOf = (r: RoleDraft) => r.kind ?? guessKind(r.name) ?? "custom";
-  const readers = kept.filter((r) => r.checkout === "read-only");
-  const reviewers = readers.filter((r) => kindOf(r) === "reviewer").length;
-  // "The planner and 3 reviewers are read-only; the reviewers stay available for work."
-  const reading = () => {
-    const who = [...new Set(readers.map((r) => {
-      const its = readers.filter((x) => kindOf(x) === kindOf(r)).length;
-      return kindOf(r) === "custom" ? code(r.name) : its > 1 ? `${its} ${kindOf(r)}s` : `the ${kindOf(r)}`;
-    }))];
-    const stay = reviewers === 1 ? "stays available for work" : "stay available for work";
-    return `${upperFirst(andList(who))} ${readers.length === 1 ? "is" : "are"} read-only${
-      !reviewers ? "" : reviewers === readers.length ? ` and ${stay}` : `; the reviewer${reviewers === 1 ? "" : "s"} ${stay}`}.`;
-  };
+  // who gets a fresh copy, having shared one folder in herdr
   const shared = (d.shared ?? []).filter((x) => h.kept.includes(x));
-  const player = (r: RoleDraft, i: number) => (
-    <span className={`becomes-player${h.kept.includes(r.name) ? "" : " off"}`} key={r.name}><Musician instrument={seats[i].musician} state="idle" role={r.name} noDot /></span>
-  );
-  const row = (r: RoleDraft, i: number) => (
-    <label className="becomes-row" key={r.name}>
-      <Box on={h.kept.includes(r.name)} onChange={() => toggle(r.name)} label={r.name} />
-      {player(r, i)}
-      <span className="becomes-text"><b>{was(r) ? <><code>{was(r)}</code> becomes <code>{r.name}</code></> : <code>{r.name}</code>}</b><span>{runsAs(r)}</span></span>
-    </label>
-  );
+  const copies = shared.length ? `${andList(shared.map(code))} ${shared.length === 1 ? "gets" : "each get"} a fresh copy.${
+    n > shared.length ? " The others keep theirs." : ""}` : "";
+  const group = <span className="becomes-group" tabIndex={copies ? 0 : undefined}>
+    {`${agentsCount(rest.length)} ${rest.length === 1 ? "keeps its name" : "keep their names"}`}
+    {h.list && <>{" "}<span className="becomes-chosen">{`${restKept} of ${rest.length} chosen`}</span></>}
+  </span>;
   const line = (r: RoleDraft, i: number) => (
     <label className="becomes-line" key={r.name}>
       <Box on={h.kept.includes(r.name)} onChange={() => toggle(r.name)} label={r.name} />
-      <span className="becomes-line-avatar">{player(r, i)}</span>
+      <span className={`becomes-avatar${h.kept.includes(r.name) ? "" : " off"}`}><Musician instrument={seats[i].musician} state="idle" role={r.name} noDot /></span>
       <code>{r.name}</code>
-      <span className="mute">{upperFirst(kindOf(r))}</span>
+      <span className="becomes-role">{upperFirst(r.kind ?? guessKind(r.name) ?? "custom")}</span>
     </label>
   );
   return (
-    <SetupPage step="task" stage={<SetupStage scene={{ at: "becomes", chairs: n }} />} position="Bring your team over" onBack={onBack} onCancel={onCancel}
+    <SetupPage step="task" stage={<SetupStage scene={{ at: "becomes", chairs: n }} />} onBack={onBack} onCancel={onCancel} refocus={!!h.cleared}
       footer={<>
-        <span className="setup-foot-note">Agents start from the Team and start page. herdr’s files stay as they are. You can undo the import from Activity.</span>
-        <Key kind="primary" disabled={!n} onClick={onContinue}>Continue to Team and start</Key>
+        <span className="setup-foot-note">
+          Environment variables and per-agent settings don’t carry over. herdr’s files stay as they are.
+          {!!d.notes?.length && <TextAction size="sm" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? "Hide details" : "Show details"}</TextAction>}
+        </span>
+        <Tooltip text={d.running ? "Stop the team in herdr first" : n ? "Agents start from Team and start. You can undo this from Activity." : "Choose at least one agent"}>
+          <Key kind="primary" disabled={!!d.running || !n} onClick={onContinue}>Continue</Key>
+        </Tooltip>
       </>}>
-      <div className="setup-body becomes">
+      <div className="setup-body becomes herdr">
         <div className="setup-head">
           <h1>Bring over <code>{label}</code> from herdr</h1>
-          <p>{`${h.script ? "This script starts" : "herdr ran"} ${agentsCount(d.roles.length + (d.left_out?.length ?? 0))}${h.script ? "" : " here"}. Each one kept becomes an agent in its own copy.`}{d.task && <> The task comes from {lead ? <code>{was(lead) ?? lead.name}</code> : "the lead"}{`’s first message: “${d.task}”.`}</>} You can change it on Team and start.</p>
         </div>
-        {d.running && (<>
-          <div className="becomes-note" role="alert">
-            <InlineNote tone="needs" beside text={`${code(d.running)} is still running in herdr. Stop it there before you start this team, or two teams will work on the same project.`}
-              actions={<Key size="sm" disabled={!!busy} onClick={onCheck}>{busy === "check" ? "Checking…" : "Check again"}</Key>} />
-          </div>
-          {error && <p className="row-error" role="alert">{error}</p>}
-        </>)}
-        {h.cleared && <div className="becomes-note" role="status"><InlineNote tone="neutral" mark="done" text={`\`${label}\` stopped in herdr. You can start this team.`} /></div>}
         <div className="becomes-card">
-        <div className="becomes-list">
-          {lead && row(lead, 0)}
+          {d.running ? (
+            <div className="becomes-row state" role="alert">
+              <StatusMark state="needs" inLine />
+              <span className="becomes-running">Still running in herdr. Stop it there first.</span>
+              <Key kind="primary" size="sm" disabled={!!busy} onClick={onCheck}>{busy === "check" ? "Checking…" : "Check again"}</Key>
+            </div>
+          ) : h.cleared && (
+            <div className="becomes-row state" role="status"><StatusMark state="done" inLine /><span>Stopped in herdr</span></div>
+          )}
+          {lead && (
+            <label className="becomes-row">
+              <Box on={h.kept.includes(lead.name)} onChange={() => toggle(lead.name)} label={lead.name} />
+              <span className="becomes-names">
+                {was(lead) && <><code className="was">{was(lead)}</code>{" "}<span className="arrow" aria-hidden="true">→</span><span className="sr-only">becomes</span>{" "}</>}
+                <code>{lead.name}</code>
+              </span>
+            </label>
+          )}
           {rest.length > 0 && (
             <div className="becomes-row group">
-              <Box on={restKept === rest.length} mixed={restKept > 0 && restKept < rest.length} label={`${rest.length} agents`} onChange={toggleRest} />
-              <span className="becomes-text"><b>{`${agentsCount(rest.length)} keep their names`}</b>
-                <span className="becomes-choose">
-                  {h.list && <span>{`${restKept} of ${rest.length} chosen`}</span>}
-                  <TextAction size="sm" align={h.list ? undefined : "start"} aria-expanded={h.list} onClick={() => onChange({ ...h, list: !h.list })}>
-                    {h.list ? "Hide list" : `Choose agents (${rest.length})`}</TextAction>
-                </span></span>
-              {!h.list && <span className="becomes-strip">{rest.map((r, i) => player(r, i + 1))}</span>}
+              <Box on={restKept === rest.length} mixed={restKept > 0 && restKept < rest.length} label={agentsCount(rest.length)} onChange={toggleRest} />
+              {copies ? <Tooltip text={copies}>{group}</Tooltip> : group}
+              <TextAction size="sm" align="end" aria-expanded={h.list} onClick={() => onChange({ ...h, list: !h.list })}>{h.list ? "Hide list" : "Choose agents"}</TextAction>
             </div>
           )}
           {rest.length > 0 && h.list && <TickList className="becomes-nested" all={allRest}>{rest.map((r, i) => line(r, i + 1))}</TickList>}
           {(d.left_out ?? []).map((o) => (
             <div className="becomes-row out" key={o.name}>
               <Box on={false} disabled onChange={() => {}} label={o.name} />
-              <span className="becomes-text"><b><code>{o.name}</code> left out</b><span>{o.why}</span></span>
+              <span className="becomes-names"><code className="was">{o.name}</code></span>
+              <span className="becomes-work">{o.why}</span>
             </div>
           ))}
         </div>
-        {n > 0 && <Block title="How they start">
-          <span>{withCode([
-            n > readers.length ? `${startsSafe(n - readers.length)}. You can change the level on Team and start.` : "",
-            readers.length ? reading() : "",
-            shared.length ? `${andList(shared.map(code))} shared the \`${label}\` folder in herdr, so ${shared.length === 1 ? "it" : "each"} gets a fresh copy${n > shared.length ? "; the other agents keep their copies" : ""}.` : "",
-          ].filter(Boolean).join(" "))}</span>
-        </Block>}
-        <Block title="What doesn’t carry over">
-          <span>Environment variables and per-agent settings from herdr.</span>
-          {(d.notes ?? []).map((note) => <span key={note.text}>{note.text}{note.agents.length > 0 && <> ({withCode(note.agents.map(code).join(", "))})</>}</span>)}
-        </Block>
-        </div>
+        {error && <p className="row-error" role="alert">{error}</p>}
+        {details && d.notes && <Notes notes={d.notes} />}
       </div>
     </SetupPage>
   );
