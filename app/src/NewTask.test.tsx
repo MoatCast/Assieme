@@ -90,7 +90,7 @@ test("a stopped agent isn’t listed, one that only reads says so, and the other
   team(pane("builder"), pane("reviewer", { edits: false }), pane("tester", { state: "exited" }));
   await open([SIGN_IN]);
   fireEvent.click(screen.getByRole("button", { name: /^Give it to/ }));
-  expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual(["Not assigned yet", "builderFinished", "reviewer Only reads"]);
+  expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent)).toEqual(["Not assigned yet", "builderFinished", "reviewerOnly reads"]);
 });
 
 test("each row says what its agent does: to review, helped by Assieme, working", async () => {

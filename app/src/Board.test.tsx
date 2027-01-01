@@ -27,6 +27,11 @@ const news = (id: string) => [...screen.getByTestId(`task-${id}`).querySelectorA
   line.querySelectorAll("[role=tooltip]").forEach((t) => t.remove());
   return line.textContent;
 });
+/** A card's menu, with the list under "Move to" or "Give it to" open beside it. */
+const menuOf = (id: string, sub?: "Move to" | "Give it to") => {
+  fireEvent.click(screen.getByRole("button", { name: `More for task ${id}` }));
+  if (sub) fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`^${sub}`) }));
+};
 const column = (name: string) => within(screen.getByRole("region", { name }));
 
 beforeEach(() => {
@@ -40,7 +45,7 @@ const BRANCH = { ahead: 2, files: 1, add: 4, del: 2, tests: null, notes: [] };
 test("Done for work that isn't merged says so in its menu and notice", async () => {
   b.boardMoveTell.mockResolvedValue({ told: "now" });
   const { review } = await open(BOARD([card("1", { status: "doing", branch: BRANCH }), card("2", { status: "doing", branch: { ...BRANCH, ahead: 0 } })]));
-  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  menuOf("1", "Move to");
   expect(screen.getByRole("menuitemradio", { name: /^Done/ }).textContent).toContain("builder-1 is told the task is done. Its changes are not merged.");
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
   await flush();
@@ -49,7 +54,7 @@ test("Done for work that isn't merged says so in its menu and notice", async () 
   expect(within(status()).getByRole("button", { name: "Move back" })).toBeInTheDocument();
   fireEvent.click(within(status()).getByRole("button", { name: "Review changes" }));
   expect(review).toHaveBeenCalledWith("shop", "builder-1");
-  fireEvent.click(screen.getByRole("button", { name: "More for task 2" })); // all merged: today's notice
+  menuOf("2", "Move to"); // all merged: today's notice
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
   await flush();
   expect(status().textContent).toContain("Moved to Done. builder-1 was told the task is done.");
@@ -71,7 +76,7 @@ test("two chosen cards with work that isn't merged say so before and after the m
 test("a move held behind a question, of work that isn't merged, says both", async () => {
   b.boardMoveTell.mockResolvedValue({ told: "question" });
   await open(BOARD([card("1", { status: "doing", branch: BRANCH })]));
-  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  menuOf("1", "Move to");
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
   await flush();
   expect(screen.getByRole("status").textContent).toContain("Moved to Done. builder-1 is told after you answer its question. Its changes are not merged.");
@@ -83,7 +88,9 @@ test("the planner's own card says it plans, the head leaves it out, and in Done 
   const made = ["2", "3", "4", "5", "6", "7"].map((id) => card(id, id === "7" ? { status: "done", moved_s: 60 } : {}));
   const view = await open(BOARD([card("1", own), ...made]));
   expect(news("1")).toEqual(["Planning. Its tasks appear here."]);
-  expect(screen.getByText(/6 tasks/).textContent).toBe("6 tasks planned by planner, 1 done");
+  expect(screen.getByText("1 of 6 tasks done").textContent).toBe("1 of 6 tasks done");
+  expect(screen.getByText("1 of 6 tasks done")).toHaveAttribute("tabindex", "0");
+  expect(screen.getByText("1 of 6 tasks done")).toHaveAccessibleDescription("Planned by planner");
   view.unmount();
   await open(BOARD([card("1", { ...own, status: "done", agent: null, moved_s: 3 * 3600 }), ...made]));
   expect(news("1")).toEqual(["planner made 6 tasks"]);
@@ -128,7 +135,7 @@ test("cards sit in their columns, with the head counting them, and no planner na
     card("1", { role: null, by: "you" }), card("2", { status: "doing" }), card("3", { status: "done", note: "see retry.py", said: "212 tests pass", moved_s: 540 }),
   ]));
   expect(screen.getByRole("heading", { name: "Retry with backoff" })).toBeInTheDocument();
-  expect(screen.getByText(/3 tasks/).textContent).toBe("3 tasks, 1 done");
+  expect(screen.getByText("1 of 3 tasks done")).not.toHaveAttribute("tabindex"); // no second fact
   expect(screen.queryByText(/Today:/)).toBeNull();
   expect(column("To do").getByText("task 1")).toBeTruthy();
   expect(news("1")).toEqual([]); // nobody has it: "Give it to" says so
@@ -217,14 +224,11 @@ test.each([
   ["paused", "builder-1 is told when it carries on."],
   ["no_brief", "It wasn’t told: it never got its brief. Restart it first."],
   ["not_running", "It wasn’t told: it isn’t running."],
-] as const)("Give it to… says what happened when the agent wasn't told at once: %s", async (told, says) => {
+] as const)("Give it to says what happened when the agent wasn't told at once: %s", async (told, says) => {
   b.boardAssign.mockResolvedValue({ told });
   await open(BOARD([card("1", { role: null, by: "you" })], {}), { roles: ["builder-1"] });
-  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: /Give it to/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Give it to Not assigned yet" }));
+  menuOf("1", "Give it to");
   fireEvent.click(screen.getByRole("menuitemradio", { name: "builder-1" }));
-  fireEvent.click(screen.getByRole("button", { name: "Give it" }));
   await flush();
   expect(screen.getByRole("status").textContent).toContain(`Given to builder-1. ${says}`);
 });
@@ -233,7 +237,7 @@ test("a move or a removal held behind a question doesn't claim the agent knows y
   b.boardMoveTell.mockResolvedValue({ told: "question" });
   b.boardRemove.mockResolvedValue({ ok: true, told: "question" });
   await open(BOARD([card("1", { status: "doing" }), card("2")]));
-  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  menuOf("1", "Move to");
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
   await flush();
   expect(screen.getByRole("status").textContent).toContain("Moved to Done. builder-1 is told after you answer its question.");
@@ -258,14 +262,17 @@ test("Done: × removes one card and Clear all the rest, each with Undo, and clea
   b.boardRemove.mockResolvedValue({ ok: true, told: "nobody" });
   b.boardUndo.mockResolvedValue({ told: "nobody" });
   await open(BOARD([card("1", { status: "done" }), card("2", { status: "done" }), card("3", { status: "doing" }), card("4", { status: "done", cleared: true })]));
-  expect(document.querySelector(".board-head p")!.textContent).toMatch(/^4 tasks.*, 3 done$/);
+  expect(screen.getByText("3 of 4 tasks done")).toBeInTheDocument();
   expect(screen.queryByTestId("task-4")).toBeNull();
   expect(screen.queryByRole("button", { name: "Remove task 3" })).toBeNull(); // only on finished cards
   fireEvent.click(screen.getByRole("button", { name: "Remove task 1" }));
   await flush();
   expect(b.boardRemove.mock.calls).toEqual([["shop", "1"]]);
   expect(screen.getByRole("status").textContent).toContain("Removed “task 1”.");
-  fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+  fireEvent.click(screen.getByRole("button", { name: "More for Done" }));
+  const clear = screen.getByRole("menuitem", { name: /^Clear all/ });
+  expect(clear.textContent).toBe("Clear all The tasks leave the Board and still count as done.");
+  fireEvent.click(clear);
   await flush();
   expect(b.boardRemove.mock.calls.slice(1)).toEqual([["shop", "1"], ["shop", "2"]]);
   expect(screen.getByRole("status").textContent).toContain("Cleared 2 tasks from Done.");
@@ -280,8 +287,12 @@ test("a card's menu moves it to another column, or removes it, and each change c
   b.boardUndo.mockResolvedValue({ told: "nobody" });
   await open(BOARD([card("1", { status: "doing" })]));
   expect(screen.queryByRole("menu")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
-  const menu = within(screen.getByRole("menu"));
+  menuOf("1");
+  const main = screen.getByRole("menu");
+  expect(within(main).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Give it tobuilder-1", "Move toDoing", "Edit…",
+    "Remove builder-1 stops this task. Its edits stay in its copy.⌫"]);
+  fireEvent.click(within(main).getByRole("menuitem", { name: /^Move to/ }));
+  const menu = within(main);
   expect(menu.getAllByRole("menuitemradio").map((i) => (i.getAttribute("aria-checked") === "true" ? "✓" : "") + i.textContent)).toEqual(["To do⌘1", "✓Doing⌘2", "Review⌘3", "Done builder-1 is told the task is done.⌘4"]);
   expect((menu.getByRole("menuitemradio", { name: /^Doing/ }) as HTMLButtonElement)).toBeDisabled();
   fireEvent.click(menu.getByRole("menuitemradio", { name: /^Review/ }));
@@ -306,7 +317,7 @@ test("a card's menu moves it to another column, or removes it, and each change c
 test("moving a card to Done tells its agent, and the toast says so", async () => {
   b.boardMoveTell.mockResolvedValue({ told: "now" });
   await open(BOARD([card("1", { status: "doing" })]));
-  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  menuOf("1", "Move to");
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
   await flush();
   expect(screen.getByRole("status").textContent).toContain("Moved to Done. builder-1 was told the task is done.");
@@ -332,7 +343,7 @@ test("the undo toast stays as long as the brain keeps the undo: 30 s", async () 
 test("a move the brain refuses says why, with no Undo", async () => {
   b.boardMoveTell.mockRejectedValue(new Error("No task 1 on this board."));
   await open(BOARD([card("1")]));
-  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  menuOf("1", "Move to");
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Done/ }));
   await flush();
   const status = screen.getByRole("status");
@@ -340,15 +351,12 @@ test("a move the brain refuses says why, with no Undo", async () => {
   expect(within(status).queryByRole("button", { name: "Undo" })).toBeNull();
 });
 
-test("Give it to… hands a card to an agent; Edit… changes its words", async () => {
+test("Give it to hands a card to an agent; Edit… changes its words", async () => {
   b.boardAssign.mockResolvedValue({ told: "now" });
   b.boardEdit.mockResolvedValue({});
   await open(BOARD([card("1", { role: null, by: "you" }), card("2", { status: "doing", role: "builder-3" })]));
-  fireEvent.click(screen.getAllByRole("button", { name: /More for/ })[0]);
-  fireEvent.click(screen.getByRole("menuitem", { name: /Give it to/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Give it to Not assigned yet" }));
+  menuOf("1", "Give it to");
   fireEvent.click(screen.getByRole("menuitemradio", { name: "builder-3" }));
-  fireEvent.click(screen.getByRole("button", { name: "Give it" }));
   await flush();
   expect(b.boardAssign).toHaveBeenCalledWith("shop", "1", "builder-3");
   fireEvent.click(screen.getAllByRole("button", { name: /More for/ })[0]);
@@ -359,28 +367,26 @@ test("Give it to… hands a card to an agent; Edit… changes its words", async 
   expect(b.boardEdit).toHaveBeenCalledWith("shop", "1", { title: "Renamed", note: "" });
 });
 
-test("Give it to… says what each agent does, and who only reads", async () => {
+test("Give it to says what each agent does, and who only reads", async () => {
   const pane = (role: string, over: object) => ({ role, state: "working" as const, edits: true, fix: null, ...over }) as Pane;
   await open(BOARD([card("1", { role: null, by: "you" })]), { roles: ["builder-1", "builder-2", "reviewer"],
     panes: [pane("builder-1", {}), pane("builder-2", { state: "idle" }), pane("reviewer", { edits: false })],
     waiting: [{ team: "shop", role: "builder-2" } as ReviewWaiting] });
-  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: /Give it to/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Give it to Not assigned yet" }));
+  menuOf("1", "Give it to");
   expect(screen.getAllByRole("menuitemradio").map((i) => i.textContent))
     .toEqual(["Not assigned yet", "builder-1Working", "builder-2To review", "reviewerOnly reads"]);
+  expect(screen.getByRole("menuitemradio", { name: "Not assigned yet" })).toHaveAttribute("aria-checked", "true");
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Not assigned yet" })); // as it is now
+  expect(b.boardAssign).not.toHaveBeenCalled();
 });
 
-test("Give it to… doesn't offer a task made from a finding to an agent that only reads", async () => {
+test("Give it to doesn't offer a task made from a finding to an agent that only reads", async () => {
   await open(BOARD([card("1", { role: null, by: "you" })]), { roles: ["builder-1", "reviewer"],
     panes: [{ role: "reviewer", state: "idle", edits: false, fix: null } as Pane], findings: [finding({ task: task({ id: "1", role: null }) })] });
-  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
-  fireEvent.click(screen.getByRole("menuitem", { name: /Give it to/ }));
-  fireEvent.click(screen.getByRole("button", { name: "Give it to Not assigned yet" }));
+  menuOf("1", "Give it to");
   const reader = screen.getByRole("menuitemradio", { name: /reviewer/ });
-  expect(reader.textContent).toBe("reviewer Only reads");
+  expect(reader.textContent).toBe("reviewerOnly reads");
   fireEvent.click(reader);
-  fireEvent.click(screen.getByRole("button", { name: "Give it" }));
   await flush();
   expect(b.boardAssign).not.toHaveBeenCalledWith("shop", "1", "reviewer");
 });
@@ -419,19 +425,18 @@ test("faces: a card's agent chip shows its musician", async () => { // step 31
 test("New task sits in the To do column's head", async () => {
   const { task } = await open(BOARD([card("1")]));
   const head = screen.getByRole("heading", { name: "To do" }).parentElement!;
-  fireEvent.click(within(head).getByRole("button", { name: "+ New task" }));
+  fireEvent.click(within(head).getByRole("button", { name: "New task" }));
   expect(task).toHaveBeenCalled();
 });
 
 test("a second change restarts the toast, and a team switch clears it", async () => {
   b.boardMoveTell.mockResolvedValue({ told: "nobody" });
   const { rerender, term, review, task } = await open(BOARD([card("1", { status: "doing" })]));
-  const more = () => fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
-  more();
+  menuOf("1", "Move to");
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Review/ }));
   await flush();
   const first = screen.getByRole("status");
-  more();
+  menuOf("1", "Move to");
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^To do/ }));
   await flush();
   expect(screen.getByRole("status")).not.toBe(first); // a new toast, so its wait starts again
@@ -445,7 +450,7 @@ test("a second change restarts the toast, and a team switch clears it", async ()
 test("an older service says so plainly on a card", async () => {
   b.boardMoveTell.mockRejectedValue(new Error("no method board.move"));
   await open(BOARD([card("1")]));
-  fireEvent.click(screen.getByRole("button", { name: "More for task 1" }));
+  menuOf("1", "Move to");
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Review/ }));
   await flush();
   expect(screen.getByRole("status").textContent).toBe("This action isn’t available yet. Update Assieme to use it.");
@@ -489,7 +494,7 @@ test("⌘-click and Shift-click choose two cards; Move to… moves both, tells t
   expect(screen.getByRole("status").textContent).toContain("Undone.");
 });
 
-test("a column every chosen card is in is ticked and off; Escape and Clear let the cards go", async () => {
+test("a column every chosen card is in is ticked and off; Escape and × let the cards go", async () => {
   await open(BOARD([card("1"), card("2")]));
   fireEvent.click(screen.getByTestId("task-1"), { metaKey: true });
   fireEvent.click(screen.getByRole("checkbox", { name: "Choose task 2" }));
@@ -502,7 +507,7 @@ test("a column every chosen card is in is ticked and off; Escape and Clear let t
   fireEvent.keyDown(window, { key: "Escape" });
   expect(screen.queryByRole("toolbar")).toBeNull();
   fireEvent.click(screen.getByTestId("task-2"), { ctrlKey: true });
-  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   expect(screen.queryByRole("checkbox")).toBeNull();
 });
 
@@ -525,6 +530,7 @@ test("dragging a card to Done shows where it lands and who is told, then moves i
   fireEvent.pointerMove(columns, at(700));
   expect(task).toHaveClass("dragging");
   expect(lifted()).toHaveAttribute("aria-hidden", "true");
+  expect(done.querySelector(".board-cards")!.firstElementChild).toHaveClass("board-drop"); // it pushes the other cards down
   expect(done.querySelector(".board-drop")!.textContent).toBe("builder-1 is told the task is done.");
   fireEvent.keyDown(window, { key: "Escape" });
   expect(lifted()).toBeNull();
@@ -619,6 +625,12 @@ test("the keys a card's menu shows work while it is open, and close it", async (
   fireEvent.keyDown(document.activeElement!, { key: "2", metaKey: true });
   await flush();
   expect(b.boardMoveTell.mock.calls).toEqual([["shop", "1", "doing"]]);
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(screen.getByTestId("task-1")).toHaveFocus();
+  menuOf("1", "Move to"); // the list that shows the keys holds the focus
+  fireEvent.keyDown(document.activeElement!, { key: "3", metaKey: true });
+  await flush();
+  expect(b.boardMoveTell.mock.calls.slice(1)).toEqual([["shop", "1", "review"]]);
   expect(screen.queryByRole("menu")).toBeNull();
   more();
   fireEvent.keyDown(document.activeElement!, { key: "Backspace" });

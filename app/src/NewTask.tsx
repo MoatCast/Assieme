@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef, useState } from "react";
+import { forwardRef, useEffect, useRef, useState, type ReactNode } from "react";
 import { boardAdd, isNotAvailableYet, reviewWaiting, teamMap, type Pane, type ReviewWaiting, type TaskDraft, type TeamMap, type Told } from "./bridge";
 import { Dropdown, Key, PLAIN_TEXT, SidePanel, TextAction } from "./ui";
 import "./NewTask.css";
@@ -39,18 +39,17 @@ export const helpedRoles = ({ panes, done }: Pick<TeamMap, "panes" | "done">) =>
 export const agentStates = (team: string, panes: Pane[], helping: string[], waiting: ReviewWaiting[]) =>
   Object.fromEntries(panes.map((p) => [p.role, stateWord(p, helping.includes(p.role), waiting.some((w) => w.team === team && w.role === p.role))]));
 
-/** Who gets the card: an agent, or not assigned yet, each with what it is doing. `reads`: the agents that only read; for
- *  a task from a `finding` they can't be chosen, as they can't fix it. */
-export const GiveTo = ({ roles, role, onChange, states = {}, reads = [], finding, label = "Give it to" }: {
-  roles: string[]; role: string; onChange: (role: string) => void; states?: Record<string, string>; reads?: string[];
-  finding?: boolean; label?: string;
-}) => (
-  <Dropdown label={label} wide value={role} onChange={onChange}
-    options={[{ value: "", label: "Not assigned yet" }, ...roles.map((r) => ({
-      value: r,
-      label: <code>{r}</code>,
-      ...(!reads.includes(r) ? { hint: states[r] } : finding ? { detail: "Only reads", disabled: true } : { hint: "Only reads" }),
-    }))]} />
+/** The rows of "Give it to", here and in a card's menu: not assigned yet, then each agent with what it is doing. `reads`:
+ *  the agents that only read; for a task from a `finding` they can't be chosen, as they can't fix it. */
+export const giveRows = ({ roles, states = {}, reads = [], finding }: {
+  roles: string[]; states?: Record<string, string>; reads?: string[]; finding?: boolean;
+}): { value: string; label: ReactNode; hint?: string; disabled?: boolean }[] => [
+  { value: "", label: "Not assigned yet" },
+  ...roles.map((r) => ({ value: r, label: <code>{r}</code>, ...(reads.includes(r) ? { hint: "Only reads", disabled: finding } : { hint: states[r] }) })),
+];
+
+const GiveTo = ({ role, onChange, label, ...who }: Parameters<typeof giveRows>[0] & { role: string; onChange: (role: string) => void; label: string }) => (
+  <Dropdown label={label} wide value={role} onChange={onChange} options={giveRows(who)} />
 );
 
 /** "What needs doing": stops at the brain's limit and says how near it is. Words pasted past it go to the front of Notes, so nothing

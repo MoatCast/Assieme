@@ -5,11 +5,11 @@ import {
 } from "./bridge";
 import { host, usePreviews, type Previews } from "./Preview";
 import Offline, { brainGone } from "./Offline";
-import { agentStates, GiveTo, heldLine, TitleField, words } from "./NewTask";
+import { agentStates, giveRows, heldLine, TitleField, words } from "./NewTask";
 import Musician from "./Musician";
 import { guessSeat, useBand } from "./band";
 import { useMusicianMode } from "./musicianMode";
-import { PLAIN_TEXT, Checkbox, IconButton, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Notice, Sheet, Spinner, StatusMark, TextAction, Tooltip, withCode } from "./ui";
+import { PLAIN_TEXT, Checkbox, IconButton, Key, MenuButton, MenuDivider, MenuHeading, MenuItem, Notice, PanelHeader, Sheet, Spinner, StatusMark, TextAction, Tooltip, withCode } from "./ui";
 import "./Board.css";
 import { andList, clock, plural, taskTitle } from "./format";
 import { useCardDrag } from "./useCardDrag";
@@ -92,51 +92,36 @@ const Dots = () => (
   </svg>
 );
 
-/** A card's "•••": give it to an agent, edit it, move it to another column, or remove it. Paper "Board: card menu". */
-function CardMenu({ card, preview, onMove, onRemove, onGive, onEdit }: {
+/** A card's "•••", from Paper "Board: card menu": give it to an agent, move it to another column, edit it, or remove it. */
+function CardMenu({ card, give, preview, onMove, onRemove, onGive, onEdit }: {
   card: BoardCard;
+  /** The rows of "Give it to". */
+  give: ReturnType<typeof giveRows>;
   /** Its preview runs at this address. */
   preview?: { at: string; stop: () => void };
   onMove: (status: BoardStatus) => void;
   onRemove: () => void;
-  onGive: () => void;
+  onGive: (role: string | null) => void;
   onEdit: () => void;
 }) {
   return (
     <MenuButton label={<Dots />} className="ui-icon-button" ariaLabel={`More for ${card.title}`} width={312}>
-      <MenuItem hint={card.role ? <code>{card.role}</code> : undefined} onSelect={onGive}>Give it to…</MenuItem>
-      <MenuItem onSelect={onEdit}>Edit…</MenuItem>
-      {preview && <MenuItem hint={<code>{preview.at}</code>} onSelect={preview.stop}>Stop preview</MenuItem>}
-      <MenuDivider />
-      <MenuHeading>Move to</MenuHeading>
-      {COLUMNS.map(([id, label], i) => (
+      <MenuItem hint={card.role ? <code>{card.role}</code> : undefined} submenuWidth={360} submenu={give.map(({ value, label, ...row }) => (
+        <MenuItem key={value} checked={value === (card.role ?? "")} {...row} onSelect={() => value !== (card.role ?? "") && onGive(value || null)}>{label}</MenuItem>
+      ))}>Give it to</MenuItem>
+      <MenuItem hint={LABEL[card.status]} submenuWidth={312} submenu={COLUMNS.map(([id, label], i) => (
         <MenuItem key={id} checked={card.status === id} disabled={card.status === id} hint={`⌘${i + 1}`}
           detail={id === "done" && card.role && card.status !== "done" ? toldDone(card) : undefined}
           onSelect={() => onMove(id)}>
           {label}
         </MenuItem>
-      ))}
+      ))}>Move to</MenuItem>
+      <MenuItem onSelect={onEdit}>Edit…</MenuItem>
+      {preview && <MenuItem hint={<code>{preview.at}</code>} onSelect={preview.stop}>Stop preview</MenuItem>}
       <MenuDivider />
       <MenuItem hint="⌫" detail={card.role ? <><code>{card.role}</code> stops this task. Its edits stay in its copy.</> : undefined}
         onSelect={onRemove}>Remove</MenuItem>
     </MenuButton>
-  );
-}
-
-/** "Give it to…": hand a card to an agent, or take it back. */
-function GiveSheet({ card, roles, states, reads, finding, onClose, onGive }: {
-  card: BoardCard; roles: string[]; states: Record<string, string>; reads: string[]; finding: boolean;
-  onClose: () => void; onGive: (role: string | null) => void;
-}) {
-  const [role, setRole] = useState(card.role ?? "");
-  return (
-    <Sheet title="Give it to…" onClose={onClose}
-      actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" onClick={() => onGive(role || null)}>Give it</Key></>}>
-      <div className="board-field">
-        <span>{card.title}</span>
-        <GiveTo roles={roles} states={states} reads={reads} finding={finding} role={role} onChange={setRole} />
-      </div>
-    </Sheet>
   );
 }
 
@@ -170,9 +155,10 @@ function EditSheet({ card, onClose, onSave }: { card: BoardCard; onClose: () => 
 /** The column ⌘1–⌘4 name, as the "Move to" menus show them; undefined for any other key. */
 const columnKey = (e: React.KeyboardEvent) => (e.metaKey || e.ctrlKey ? COLUMNS[Number(e.key) - 1]?.[0] : undefined);
 
-export function Task({ team, card, pv, helping, planning, made, onOpenTerminal, onReview, onMove, onRemove, onGive, onEdit, chosen, choosing, onChoose, dragging }: {
+export function Task({ team, card, give, pv, helping, planning, made, onOpenTerminal, onReview, onMove, onRemove, onGive, onEdit, chosen, choosing, onChoose, dragging }: {
   team: string;
   card: BoardCard;
+  give: ReturnType<typeof giveRows>;
   pv: Previews;
   /** Assieme is working on its agent's stall. */
   helping: boolean;
@@ -184,7 +170,7 @@ export function Task({ team, card, pv, helping, planning, made, onOpenTerminal, 
   onReview: (team: string, role: string) => void;
   onMove: (status: BoardStatus) => void;
   onRemove: () => void;
-  onGive: () => void;
+  onGive: (role: string | null) => void;
   onEdit: () => void;
   /** Paper "Board: two cards chosen": ⌘-click or Shift-click chooses; once one is, each card shows its checkbox. */
   chosen: boolean;
@@ -216,22 +202,23 @@ export function Task({ team, card, pv, helping, planning, made, onOpenTerminal, 
     : link === "see-why" ? open(() => (shown ? onReview(team, shown) : onOpenTerminal(card.role!)), "See why")
     : link === "resume" && card.role ? open(() => onOpenTerminal(card.role!), "Resume") : null;
   const classes = ["task", (done || paused) && "resting", done && "done", chosen && "chosen", dragging && "dragging"];
-  // The card's own keys, as its menu shows them: ⌘1–⌘4 move it, ⌫ removes it. In the open menu they click its item,
-  // which also closes the menu.
+  const [menu, setMenu] = useState(0); // a new key closes the menu
+  // The card's own keys, as its menu shows them: ⌘1–⌘4 move it, ⌫ removes it. They also work in the open menu, and close
+  // it; taken on the way down, as an open submenu keeps its keys to itself.
   const keys = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const target = e.target as Element;
     if (typing(target)) return;
-    const menu = target.closest('[role="menu"]');
+    const inMenu = !!target.closest('[role="menu"]');
     const to = columnKey(e);
-    if (to) {
-      e.preventDefault();
-      if (menu) menu.querySelectorAll<HTMLElement>('[role="menuitemradio"]')[COLUMNS.findIndex(([id]) => id === to)].click();
-      else if (to !== card.status) onMove(to);
-    } else if ((menu || target === e.currentTarget) && (e.key === "Backspace" || e.key === "Delete") && !e.metaKey && !e.ctrlKey) {
-      e.preventDefault();
-      if (menu) [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].pop()!.click();
-      else onRemove();
-    }
+    const gone = (inMenu || target === e.currentTarget) && (e.key === "Backspace" || e.key === "Delete") && !e.metaKey && !e.ctrlKey;
+    if (!to && !gone) return;
+    e.preventDefault();
+    if (to === card.status) return;
+    if (to) onMove(to);
+    else onRemove();
+    if (!inMenu) return;
+    e.currentTarget.focus();
+    setMenu((n) => n + 1);
   };
   return (
     <div className={classes.filter(Boolean).join(" ")} data-testid={`task-${card.id}`} tabIndex={0} role="group" aria-label={card.title}
@@ -241,14 +228,14 @@ export function Task({ team, card, pv, helping, planning, made, onOpenTerminal, 
         e.preventDefault();
         onChoose();
       }}
-      onKeyDown={keys}>
+      onKeyDownCapture={keys}>
       <div className="task-head">
         {(choosing || chosen) && <Checkbox checked={chosen} onChange={onChoose} aria-label={`Choose ${card.title}`} />}
         {title === card.title ? <div className="task-title">{title}</div>
           : <Tooltip text={card.title}><div className="task-title">{title}</div></Tooltip>}
       </div>
       <div className="task-tools">
-        <CardMenu card={card} onGive={onGive} onEdit={onEdit} onMove={onMove} onRemove={onRemove}
+        <CardMenu key={menu} card={card} give={give} onGive={onGive} onEdit={onEdit} onMove={onMove} onRemove={onRemove}
           preview={pr?.state === "running" ? { at: host(pr), stop: () => pv.stop(team, shown!) } : undefined} />
         {done && <IconButton icon="close" aria-label={`Remove ${card.title}`} tip="Remove" onClick={onRemove} />}
       </div>
@@ -293,7 +280,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
   roles?: string[];
   /** The agents whose stall Assieme is working on. */
   helping: string[];
-  /** The team's agents, and the changes that wait for review: what "Give it to…" says about each. */
+  /** The team's agents, and the changes that wait for review: what "Give it to" says about each. */
   panes?: Pane[];
   waiting?: ReviewWaiting[];
   /** The team's findings: a task made from one can't be given to an agent that only reads. */
@@ -311,14 +298,12 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
     if (card && card.status !== to) void move(card, to as BoardStatus);
   });
   const shown = useRef(0); // each toast has its own key, so a second change restarts the wait
-  const [giving, setGiving] = useState<BoardCard | null>(null);
   const [editing, setEditing] = useState<BoardCard | null>(null);
   const pv = usePreviews(pollMs, onReview);
 
   // Another team: nothing open, no toast, so an Undo can never reach a card of the old team.
   useEffect(() => {
     setToast(null);
-    setGiving(null);
     setEditing(null);
     setChosen(new Set());
   }, [team]);
@@ -357,6 +342,8 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
   const listed = data.cards.filter((c) => !planning(c)); // the head counts the work, not the planning of it
   const planners = listed.some((c) => c.by === "you") ? [] : [...new Set(listed.map((c) => c.by))]; // named only when they planned them all
   const givable = roles ?? [...new Set(cards.map((c) => c.role).filter((r): r is string => !!r))];
+  const states = agentStates(data.team, panes, helping, waiting);
+  const reads = panes.filter((p) => p.edits === false).map((p) => p.role);
   const dropping = drag ? cards.find((c) => c.id === drag.id) ?? null : null;
   const picked = cards.filter((c) => chosen.has(c.id));
   const told = picked.filter((c) => c.status !== "done" && c.role);
@@ -390,6 +377,10 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
       ? { text: <>Removed “{card.title}”. <code>{card.role}</code> stopped this task. Its edits stay in its copy.</>, undo: "Put it back" }
       : later(card, told) ? { text: <>Removed “{card.title}”. {later(card, told)}</>, undo: "Put it back" }
       : { text: `Removed “${card.title}”.` });
+  const give = (card: BoardCard, role: string | null) => run(card, () => boardAssign(team, card.id, role), (told) => ({ text: role
+    ? <>Given to <code>{role}</code>.{told === "not_running" ? " It wasn’t told: it isn’t running."
+      : told === "no_brief" ? " It wasn’t told: it never got its brief. Restart it first." : later({ ...card, role }, told) && <> {later({ ...card, role }, told)}</>}</>
+    : "Taken back: not assigned." }));
   /** One change to several cards; one Undo takes them all back. `says` gets "3 tasks", or "2 of 3 tasks" when one was refused. */
   const several = async (changing: BoardCard[], change: (id: string) => Promise<unknown>, says: (count: string) => string, after = (_: BoardCard[]) => "") => {
     const done: BoardCard[] = [];
@@ -438,26 +429,36 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
     <div className="board">
       {offline && <Offline team />}
       <div className="board-body">
-        <div className="board-head">
-          <h1>{data.title || "Board"}</h1>
-          {listed.length > 0 && <p>{plural(listed.length, "task")}{planners.length > 0 && <> planned by <code>{planners.join(", ")}</code></>}, {listed.filter((c) => c.status === "done").length} done</p>}
-        </div>
+        <PanelHeader name={data.title || "Board"} line={listed.length > 0 && (
+          <Tipped tip={planners.length > 0 && <>Planned by {withCode(andList(planners.map((p) => `\`${p}\``)))}</>}>
+            {listed.filter((c) => c.status === "done").length} of {plural(listed.length, "task")} done
+          </Tipped>
+        )} />
         <div className={`board-columns${choosing ? " choosing" : ""}`} {...dragProps}>
           {COLUMNS.map(([id, label]) => (
             <section key={id} className="board-col" aria-label={label} data-column={id}>
               <div className="board-col-head">
                 <h2>{label}</h2>
                 <span className="board-count">{count(id)}</span>
-                <span className="grow" />
-                {id === "done" && count(id) > 0 && <TextAction size="sm" align="end" onClick={() => void clearDone()}>Clear all</TextAction>}
-                {id === "todo" && data.cards.length > 0 && <Key size="xs" onClick={onNewTask}>+ New task</Key>}
+                {id === "todo" && data.cards.length > 0 && <IconButton icon="add" aria-label="New task" onClick={onNewTask} />}
+                {id === "done" && count(id) > 0 && (
+                  <MenuButton label={<Dots />} className="ui-icon-button" ariaLabel="More for Done" align="end" width={312}>
+                    <MenuItem detail="The tasks leave the Board and still count as done." onSelect={() => void clearDone()}>Clear all</MenuItem>
+                  </MenuButton>
+                )}
               </div>
               <div className="board-cards">
+                {dropping && over === id && dropping.status !== id && (
+                  <div className="board-drop" style={{ height: drag!.height }}>
+                    {id === "done" && dropping.role && <span>{toldDone(dropping)}</span>}
+                  </div>
+                )}
                 {cards.filter((c) => c.status === id).map((c) => (
-                  <Task key={c.id} team={data.team} card={c} pv={pv} helping={!!c.role && helping.includes(c.role)}
+                  <Task key={c.id} team={data.team} card={c} pv={pv}
+                    give={giveRows({ roles: givable, states, reads, finding: findings.some((f) => f.task?.id === c.id) })} helping={!!c.role && helping.includes(c.role)}
                     planning={planning(c)} made={data.cards.filter((x) => x !== c && x.by === c.role).length} onOpenTerminal={onOpenTerminal}
                     onReview={onReview} onMove={(to) => void move(c, to)} onRemove={() => void remove(c)}
-                    onGive={() => setGiving(c)} onEdit={() => setEditing(c)}
+                    onGive={(role) => void give(c, role)} onEdit={() => setEditing(c)}
                     chosen={chosen.has(c.id)} choosing={choosing} onChoose={() => setChosen((was) => {
                       const now = new Set(was);
                       if (!now.delete(c.id)) now.add(c.id);
@@ -465,11 +466,6 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
                     })}
                     dragging={drag?.id === c.id} />
                 ))}
-                {dropping && over === id && dropping.status !== id && (
-                  <div className="board-drop" style={{ height: drag!.height }}>
-                    {id === "done" && dropping.role && <span>{toldDone(dropping)}</span>}
-                  </div>
-                )}
                 {id === "todo" && data.cards.length === 0 && (
                   <div className="board-empty">
                     <h3>No tasks yet</h3>
@@ -482,19 +478,6 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
           ))}
         </div>
       </div>
-      {giving && (
-        <GiveSheet card={giving} roles={givable} states={agentStates(data.team, panes, helping, waiting)}
-          reads={panes.filter((p) => p.edits === false).map((p) => p.role)} finding={findings.some((f) => f.task?.id === giving.id)}
-          onClose={() => setGiving(null)}
-          onGive={(role) => {
-            const card = giving;
-            setGiving(null);
-            void run(card, () => boardAssign(team, card.id, role), (told) => ({ text: role
-              ? <>Given to <code>{role}</code>.{told === "not_running" ? " It wasn’t told: it isn’t running."
-                : told === "no_brief" ? " It wasn’t told: it never got its brief. Restart it first." : later({ ...card, role }, told) && <> {later({ ...card, role }, told)}</>}</>
-              : "Taken back: not assigned." }));
-          }} />
-      )}
       {editing && (
         <EditSheet card={editing} onClose={() => setEditing(null)}
           onSave={async (change) => {
@@ -514,6 +497,7 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
             if (picked.some((c) => c.status !== to)) void moveChosen(to);
           }}>
           <strong>{plural(picked.length, "task")} chosen</strong>
+          <IconButton icon="close" aria-label="Dismiss" onClick={() => setChosen(new Set())} />
           <span className="board-chosen-rule" />
           <MenuButton label="Move to…" className="ui-key ui-key-secondary ui-key-sm" width={312}>
             <MenuHeading>Move {plural(picked.length, "task")} to</MenuHeading>
@@ -529,7 +513,6 @@ export default function Board({ team, pollMs = 5000, refreshKey = 0, roles, help
               );
             })}
           </MenuButton>
-          <TextAction size="sm" onClick={() => setChosen(new Set())}>Clear</TextAction>
         </div>
       )}
       {toast && (

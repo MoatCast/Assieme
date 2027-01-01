@@ -2,21 +2,16 @@
 .board { flex: 1; min-height: 0; display: flex; flex-direction: column; font-family: var(--font-ui); color: var(--color-text); }
 .board-body { flex: 1; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; }
 .board code, .board .mono, .ui-side code { font-family: var(--font-code); }
-.board-head { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-6) var(--spacing-6) var(--spacing-4); }
-.board-head h1 { margin: 0; font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.board-head p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
+.board .ui-panel-header { padding-inline: var(--spacing-6); }
 .board-loading { display: flex; align-items: center; gap: var(--spacing-2); margin: 0; padding: var(--spacing-6); color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
-.board .grow { flex: 1 1 0; }
 
 /* Columns: the head stays while the cards scroll. */
 .board-columns { -webkit-user-select: none; user-select: none; flex: 1; min-height: 0; display: flex; gap: var(--spacing-5); padding: 0 var(--spacing-6) var(--spacing-6); overflow-x: auto; }
-.board-col { flex: 1 1 0; min-width: 200px; /* narrower, words break: the columns scroll sideways instead */ display: flex; flex-direction: column; gap: var(--spacing-3); }
-.board-col-head { flex-shrink: 0; display: flex; align-items: center; gap: var(--spacing-2); min-height: 36px; box-sizing: border-box;
-  padding-bottom: var(--spacing-3); border-bottom: 1px solid var(--color-border); font-size: var(--text-sm); line-height: var(--leading-body); }
-.board-col-head .ui-text-action { margin-block: calc(-1 * var(--spacing-1)); } /* no taller than the other heads */
+.board-col { flex: 1 1 0; min-width: 200px; /* narrower, words break: the columns scroll sideways instead */ display: flex; flex-direction: column; gap: var(--spacing-2); }
+.board-col-head { flex-shrink: 0; display: flex; align-items: center; gap: var(--spacing-2); height: var(--size-hit); font-size: var(--text-sm); line-height: var(--leading-body); }
 .board-col-head h2 { margin: 0; color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.board-count { color: var(--color-text-mute); }
-.board-cards { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: var(--spacing-3); overflow-y: auto; scrollbar-width: thin;
+.board-count { flex: 1; color: var(--color-text-mute); }
+.board-cards { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; gap: var(--spacing-2); overflow-y: auto; scrollbar-width: thin;
   scrollbar-color: var(--color-control-edge) transparent; }
 .board-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-6);
   color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
@@ -55,7 +50,7 @@
 .task.dragging { opacity: 0.4; }
 /* The card under the pointer (Paper "Lifted card"). */
 .task.lifted { position: fixed; z-index: 20; margin: 0; rotate: 2deg; pointer-events: none; cursor: grabbing;
-  box-shadow: var(--color-border-strong) 0 0 0 1px inset, color-mix(in srgb, var(--color-scrim) 75%, transparent) 0 12px 32px, color-mix(in srgb, var(--color-scrim), transparent) 0 2px 6px; }
+  box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 14px 36px; }
 .task-head .ui-checkbox { margin: calc(-1 * var(--spacing-0_5)) 0; }
 
 /* Dragging: the place a card would land, and the chosen cards' bar (Paper "Board: dragging", "two cards chosen"). */
@@ -69,6 +64,7 @@
   box-shadow: var(--color-border-strong) 0 0 0 1px inset, var(--color-scrim) 0 14px 36px; font-size: var(--text-sm); line-height: var(--leading-body); }
 body:has(.board-chosen) .notice { bottom: calc(var(--spacing-6) + 60px); } /* over the bar, not on it */
 .board-chosen strong { font-weight: 600; }
+.board-chosen > .ui-icon-button { margin-inline: calc(-1 * var(--spacing-1)); }
 .board-chosen-rule { width: 1px; height: 20px; background: var(--color-border-strong); }
 
 .team.empty { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-6); color: var(--color-text-soft); font-size: var(--text-sm); }
