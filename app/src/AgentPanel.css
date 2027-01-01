@@ -5,9 +5,9 @@
 .panel-more[aria-expanded="true"] { background: var(--color-raised); color: var(--color-text); }
 
 /* Paper QuestionCard (md): one card per panel. */
-.panel-card { display: flex; flex-direction: column; gap: var(--spacing-3); margin: 0 var(--spacing-7); padding: var(--spacing-5) var(--spacing-6) var(--spacing-6);
+.panel-card { display: flex; flex-direction: column; gap: var(--spacing-3); margin: 0 var(--panel-inset, var(--spacing-7)); padding: var(--spacing-5) var(--spacing-6) var(--spacing-6);
   border-radius: var(--radius-card); }
-.agent-panel > .ui-card, .panel-usage > .ui-card { margin: 0 var(--spacing-7); }
+.agent-panel > .ui-card, .panel-usage > .ui-card { margin: 0 var(--panel-inset, var(--spacing-7)); }
 :is(.panel-card, .ui-card):focus { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .panel-card.needs { background: var(--color-needs-you-tint); box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
 .panel-card.watch { background: var(--color-raised); box-shadow: inset 0 0 0 1px var(--color-border); }
@@ -44,7 +44,7 @@
 .card-result { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text); }
 .card-result .ui-check { color: var(--color-text); }
 .card-result .ui-check.failed { color: var(--color-needs-you-text); }
-.panel-said { margin: 0 var(--spacing-7); padding: var(--spacing-4) var(--spacing-6); border-radius: var(--radius-card); background: var(--color-surface);
+.panel-said { margin: 0 var(--panel-inset, var(--spacing-7)); padding: var(--spacing-4) var(--spacing-6); border-radius: var(--radius-card); background: var(--color-surface);
   box-shadow: inset 0 0 0 1px var(--color-border); color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 .panel-said.stopped { display: flex; align-items: center; gap: var(--spacing-3); }
 .panel-said.stopped p { margin: 0; }
@@ -98,9 +98,9 @@
 .fix-hint-foot { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-3); }
 .fix-hint-note { flex: 1 1 200px; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .fix-hint-note code { font-family: var(--font-code); }
-.panel-note { margin: 0 var(--spacing-7) var(--spacing-3); color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: var(--leading-body); }
+.panel-note { margin: 0 var(--panel-inset, var(--spacing-7)) var(--spacing-3); color: var(--color-needs-you-text); font-size: var(--text-sm); line-height: var(--leading-body); }
 /* Paper "Running: an agent waits for its turn": the note is one line of text, with its action beside it. */
-.panel-queued { margin: 0 var(--spacing-7); }
+.panel-queued { margin: 0 var(--panel-inset, var(--spacing-7)); }
 .panel-queued .ui-note .text { display: block; }
 .panel-queued .ui-note .text > div { display: inline; }
 .panel-queued .ui-note .title { margin-right: var(--spacing-1); }

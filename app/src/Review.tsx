@@ -439,8 +439,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           actions={<>
             <Key disabled={busy} onClick={() => act(async () => {
               const r = await reviewDiscard(team, role, data.tip);
-              onDiscarded(r.problem ?? (r.undo_until ? `Discarded ${role}’s work. Undo stays in Activity until ${undoWhen(new Date(r.undo_until))}.`
-                : `Discarded ${role}’s work.`), r);
+              onDiscarded(r.problem ?? (r.undo_until ? `Discarded \`${role}\`’s work. Undo stays in Activity until ${undoWhen(new Date(r.undo_until))}.`
+                : `Discarded \`${role}\`’s work.`), r);
             })}>Discard {plural(data.ahead, "change")}</Key>
             <Key kind="primary" disabled={busy} onClick={() => setDialog(null)}>Keep it</Key>
           </>}>

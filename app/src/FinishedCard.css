@@ -1,5 +1,5 @@
 /* Paper "Finished card, merge order and review queue". */
-.finished { margin: 0 var(--spacing-7); }
+.finished { margin: 0 var(--panel-inset, var(--spacing-7)); }
 :is(.panel-said, .panel-note, .panel-usage:not(:empty), .agent-panel > .ui-card) ~ .finished { margin-top: var(--spacing-3); }
 .finished .ui-card-actions:empty { display: none; }
 .queue code { font-family: var(--font-code); }

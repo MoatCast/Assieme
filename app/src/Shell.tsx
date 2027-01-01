@@ -575,7 +575,7 @@ export default function Shell() {
       )}
       {discarded && (
         <Notice key={discarded.undo} ms={10_000} onDone={() => setDiscarded(null)}
-          action={<TextAction size="sm" onClick={() => undoDiscard(discarded)}>Undo</TextAction>}>{discarded.text}</Notice>
+          action={<TextAction size="sm" onClick={() => undoDiscard(discarded)}>Undo</TextAction>}>{withCode(discarded.text)}</Notice>
       )}
       {left && ( // kept until it is closed: while another team runs, a team that was stopped is listed nowhere else
         <Notice key={left.team} ms={0} onDone={() => setLeft(null)}

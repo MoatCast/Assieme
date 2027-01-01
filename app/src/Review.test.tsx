@@ -599,7 +599,7 @@ test("Discard asks first and says what goes", async () => {
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard 3 changes" }));
   await flush();
   expect(b.reviewDiscard).toHaveBeenCalledWith("shop", "builder-1", "abc");
-  expect(onDiscarded).toHaveBeenCalledWith("Discarded builder-1’s work.", { role: "builder-1", problem: null });
+  expect(onDiscarded).toHaveBeenCalledWith("Discarded `builder-1`’s work.", { role: "builder-1", problem: null });
 });
 
 test("Discard first says which fixed findings open again, and opens without that line when they can't be read", async () => {
@@ -1330,7 +1330,7 @@ test("Discard hands out its Undo and says until when, in the time of day", async
   await click("Discard builder-1’s work");
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard 3 changes" }));
   await flush();
-  expect(onDiscarded).toHaveBeenCalledWith("Discarded builder-1’s work. Undo stays in Activity until tomorrow, 14:32.", result);
+  expect(onDiscarded).toHaveBeenCalledWith("Discarded `builder-1`’s work. Undo stays in Activity until tomorrow, 14:32.", result);
   expect(undoWhen(new Date(2026, 11, 21, 9, 5), new Date(2026, 11, 21, 8))).toBe("today, 09:05");
   expect(undoWhen(new Date(2026, 11, 25, 14, 32), new Date(2026, 11, 21, 8))).toBe("Friday, 14:32");
 });

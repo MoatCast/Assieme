@@ -29,7 +29,7 @@
 .setup-foot-note > .ui-text-action { display: inline-block; align-self: flex-start; padding-block: var(--spacing-0_5); } /* a line of its own: 24 px high */
 .limit-line { display: flex; align-items: center; }
 .limit-line .ui-icon-button { margin-block: calc(-1 * var(--spacing-0_5)); }
-.team-main:not(.changed) > .team-notes { margin-top: calc(var(--spacing-3) - var(--spacing-5)); } /* right under the agents */
+.team-main:not(.changed) > .team-notes { margin-top: calc(var(--spacing-3) - var(--spacing-4)); } /* right under the agents */
 .team-main .becomes-card.notes { width: auto; }
 .setup-foot-keys { display: flex; flex-shrink: 0; gap: var(--spacing-3); }
 /* Start keeps its width while it says "Starting…", so the key beside it stays put. */
@@ -76,11 +76,11 @@
 .folder-line .folder-files { margin: 0; padding: var(--spacing-0_5) 0 var(--spacing-0_5) var(--spacing-6); border: 0; }
 .folder-line .folder-box { white-space: pre-wrap; overflow-wrap: anywhere; }
 .folder-foot { margin: 0; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); overflow-wrap: anywhere; }
-.folder-checking { margin: 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.folder-checking { margin: 0; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 /* The task field and its folder note. "Checking this folder…" sits in the gap under the field and takes no room, so the
    starters don't jump up when the check ends with nothing to say. */
 .composer-slot { position: relative; display: flex; flex-direction: column; gap: var(--spacing-6); }
-.composer-slot > .folder-checking { position: absolute; top: calc(100% + var(--spacing-1)); left: 0; }
+.composer-slot > .folder-checking { position: absolute; top: calc(100% + var(--spacing-0_5)); left: 0; }
 /* The launch note of Scheduled runs (Schedules.tsx). */
 .folder-note { display: flex; align-items: center; gap: var(--spacing-4); width: 640px; box-sizing: border-box; padding: var(--spacing-3) var(--spacing-4);
   border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset;
@@ -95,7 +95,7 @@
 
 /* 5 Team and start: the agents on the left, the rules line on the right. */
 .team-body { display: flex; gap: var(--spacing-10); flex: 1; padding: var(--spacing-5) var(--spacing-10) var(--spacing-6); }
-.team-main { display: flex; flex-direction: column; gap: var(--spacing-5); flex: 1; min-width: 0; }
+.team-main { display: flex; flex-direction: column; gap: var(--spacing-4); flex: 1; min-width: 0; }
 /* The stage grows with the window (SetupStage.css, --px), and the band has its rightmost 154 art px: the card stops there. */
 @media (min-width: 1024px) {
   .setup-page:has(.evening-stage) .team-body { justify-content: space-between; }
@@ -188,7 +188,7 @@
 .agent-line + .agent-line, .agent-line-notes + .agent-line { border-top: 1px solid var(--color-border); }
 .agent-line > :last-child { margin-block: calc(var(--spacing-1) * -1); }
 /* Paper draws the 40 x 52 musician at half size (20 x 26) in one-line rows. */
-.agent-line-avatar { zoom: 0.5; }
+.agent-line-avatar { display: flex; zoom: 0.5; }
 .agent-line-notes { display: flex; flex-direction: column; gap: var(--spacing-2); padding: 0 var(--spacing-4) var(--spacing-2); }
 .agent-card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-4); padding: var(--spacing-3) var(--spacing-4);
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
@@ -218,6 +218,7 @@
 .more-rows { display: flex; flex-direction: column; margin: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .more-rows > div { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--spacing-0_5) var(--spacing-2); padding-block: var(--spacing-3); }
 .more-rows > div:not(:last-child) { border-bottom: 1px solid var(--color-border); }
+.more-rows > div:first-child { padding-top: 0; }
 .more-rows dt { grid-column: 1; }
 .more-rows dd { grid-column: 2; display: flex; align-items: center; gap: var(--spacing-2); margin: 0; }
 .more-rows dd:has(> .ui-icon-button:last-child) { margin-right: calc(var(--spacing-1) * -1); } /* the pencil's drawing on the edge */

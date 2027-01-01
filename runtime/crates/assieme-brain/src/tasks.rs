@@ -84,8 +84,14 @@ fn card<'a>(b: &'a mut Value, id: &str) -> Result<&'a mut Value, BrainError> {
     cards.into_iter().find(|c| c["id"] == want).ok_or_else(|| BrainError::new(format!("No task {id} on this board.")))
 }
 
+/// One line of at most `n` characters; a longer one ends in "…".
 fn clip(text: &str, n: usize) -> String {
-    words(text).join(" ").chars().take(n).collect()
+    let line = words(text).join(" ");
+    if line.chars().count() <= n {
+        return line;
+    }
+    let kept: String = line.chars().take(n - 1).collect();
+    format!("{}…", kept.trim_end())
 }
 
 /// The creator's notes, as typed: refused when too long, never cut.
@@ -150,7 +156,7 @@ pub fn fresh(team: &str, task: &str) {
         .zip(line.chars().skip(1))
         .find(|((_, a), b)| ".!?".contains(*a) && b.is_whitespace())
         .map_or(line.len(), |((i, a), _)| i + a.len_utf8());
-    let title: String = line[..end].trim_end_matches('.').chars().take(MAX_TITLE).collect();
+    let title = clip(line[..end].trim_end_matches('.'), MAX_TITLE);
     // its cards are numbered from 1 again: a message that waits is about none of them
     take_messages(team, None);
     let _ = edit(team, |b| {
@@ -1062,6 +1068,12 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_too_long_for_a_card_ends_in_an_ellipsis() {
+        assert_eq!(clip("Add  a\ttest", 10), "Add a test", "one that fits stays whole");
+        assert_eq!(clip("Add a test to it", 11), "Add a test…");
+    }
 
     #[test]
     fn a_paused_agent_has_not_finished_its_task() {
