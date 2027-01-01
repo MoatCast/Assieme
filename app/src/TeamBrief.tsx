@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import AgentFace from "./AgentFace";
 import { briefAnswer, briefGet, briefRemove, briefSave, fieldOf, type TeamBriefData } from "./bridge";
-import { Dropdown, IconButton, Key, SidePanel, TextAction, TextField } from "./ui";
+import { guessSeat, useBand } from "./band";
+import PictureBand from "./PictureBand";
+import { Dropdown, IconButton, Key, MenuItem, SidePanel, TextAction, TextField, Tooltip } from "./ui";
+import useChanges from "./useChanges";
+import picture from "./assets/sheets/brief.png";
 import "./Sheets.css";
 
 /** "today at 14:02", "yesterday", or the date for an older one. */
@@ -12,29 +17,46 @@ export function when(ms: number, now = Date.now()) {
   return d.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
+const OTHER = ""; // the menu's "Another answer…": no real answer is empty
+const PARTS = [
+  { key: "goal", label: "Goal", none: "No goal yet", lines: 3, tip: undefined as string | undefined },
+  { key: "rules", label: "Constraints", none: "No constraints yet", lines: 5, tip: "Constraints: for this team, on top of each agent’s own" },
+] as const;
+
 /** The brief every agent in the team reads, Paper "Team: team brief". Nothing changes until Save. */
 export default function TeamBrief({ team, onClose }: { team: string; onClose: () => void }) {
   const [brief, setBrief] = useState<TeamBriefData | null>(null);
-  const [goal, setGoal] = useState("");
-  const [constraints, setConstraints] = useState("");
-  const [removed, setRemoved] = useState<string[]>([]);
-  const [answers, setAnswers] = useState<Record<string, string>>({}); // changed answers, sent on Save with the rest
+  const [editing, setEditing] = useState<string[]>([]); // "goal", "rules": shown as fields
+  const [custom, setCustom] = useState<string[]>([]); // decisions whose answer is being typed
+  const [tried, setTried] = useState(false); // Save was pressed with one of those empty
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const saving = useRef(false);
+  const band = useBand(team);
+  const form = useChanges({ goal: brief?.goal ?? "", rules: brief?.rules ?? "", answers: {} as Record<string, string>, removed: [] as string[] });
+  const { goal, rules, answers, removed } = form.value;
 
   useEffect(() => {
-    void briefGet(team).then((b) => { setBrief(b); setGoal(b.goal); setConstraints(b.rules); }).catch((e) => setError(fieldOf(e).message));
+    void briefGet(team).then(setBrief).catch((e) => setError(fieldOf(e).message));
   }, [team]);
+  useEffect(() => { // the removed row took the focus with it: Escape must still reach the panel
+    if (removed.length && document.activeElement === document.body) document.querySelector<HTMLElement>(".ui-side")?.focus();
+  }, [removed.length]);
 
   const save = async () => {
     if (saving.current) return;
+    const empty = custom.some((id) => !removed.includes(id) && !answers[id]?.trim());
+    setTried(empty);
+    if (empty) return;
     saving.current = true;
     setPending(true);
     setError("");
     try {
-      await briefSave(team, goal, constraints);
-      for (const d of brief?.decisions ?? []) if (!removed.includes(d.id) && answers[d.id] !== undefined && answers[d.id] !== d.a) await briefAnswer(team, d.id, answers[d.id]);
+      await briefSave(team, goal, rules);
+      for (const d of brief?.decisions ?? []) {
+        const a = answers[d.id]?.trim();
+        if (a && a !== d.a && !removed.includes(d.id)) await briefAnswer(team, d.id, a);
+      }
       for (const id of removed) await briefRemove(team, id);
       onClose();
     } catch (e) {
@@ -44,46 +66,63 @@ export default function TeamBrief({ team, onClose }: { team: string; onClose: ()
       setPending(false);
     }
   };
-  const changed = !!brief && (goal !== brief.goal || constraints !== brief.rules || removed.length > 0
-    || brief.decisions.some((d) => (answers[d.id] ?? d.a) !== d.a));
+  const choose = (id: string, was: string, a: string) => {
+    const next = { ...answers, [id]: a };
+    if (a === was) delete next[id];
+    setCustom(a === OTHER ? [...new Set([...custom, id])] : custom.filter((x) => x !== id));
+    form.set({ answers: next });
+  };
   const decisions = (brief?.decisions ?? []).filter((d) => !removed.includes(d.id));
 
   return (
-    <SidePanel title="Team brief" subtitle="Agents read the team brief when they start and before they ask for a decision." changed={changed} onClose={onClose}
-      footer={<>
+    <SidePanel title="Team brief" subtitle="Every agent reads it at the start and before it asks you." changed={form.changed} onClose={onClose}
+      picture={{ src: picture, height: 168, children: <PictureBand at="brief" people={Object.values(band).map((m) => m.musician)} /> }}
+      footer={form.changed ? <>
         {error && <span className="sp-error" role="alert">{error}</span>}
         <TextAction size="sm" onClick={onClose}>Cancel</TextAction>
-        <Key kind="primary" disabled={pending || !brief} onClick={save}>{pending ? "Saving…" : "Save"}</Key>
-      </>}>
-      <div className="sp-field">
-        <label htmlFor="brief-goal" className="sp-mute">Goal</label>
-        <TextField id="brief-goal" lines={2} value={goal} disabled={!brief} onChange={setGoal} />
-      </div>
-      <div className="sp-field">
-        <label htmlFor="brief-constraints" className="sp-mute">Constraints</label>
-        <TextField id="brief-constraints" lines={2} value={constraints} disabled={!brief} onChange={setConstraints} />
-        <span className="sp-mute">Constraints for this team only. Each agent’s own instructions apply as well.</span>
-      </div>
-      <div>
-        <div className="sp-head">
-          <span>Decisions</span>
-          <span>Your answers are saved here, so no agent asks twice.</span>
+        <Key kind="primary" disabled={pending} onClick={save}>{pending ? "Saving…" : "Save"}</Key>
+      </> : undefined}>
+      {!brief ? error && <p className="sp-error" role="alert">{error}</p> : <>
+        <div className="sp-brief">
+          {PARTS.map((p) => {
+            const value = p.key === "goal" ? goal : rules;
+            const open = editing.includes(p.key);
+            const label = <label htmlFor={`brief-${p.key}`} tabIndex={p.tip ? 0 : undefined}>{p.label}</label>;
+            return (
+              <div key={p.key} className={`sp-brief-part ${p.key}`}>
+                <div>
+                  {p.tip ? <Tooltip text={p.tip}>{label}</Tooltip> : label}
+                  {!open && <IconButton icon="edit" aria-label={`Edit the ${p.label.toLowerCase()}`} onClick={() => setEditing([...editing, p.key])} />}
+                </div>
+                {open ? <TextField id={`brief-${p.key}`} autoFocus lines={p.lines} value={value} onChange={(v) => form.set({ [p.key]: v })} />
+                  : <p className={value ? undefined : "none"}>{value || p.none}</p>}
+              </div>
+            );
+          })}
         </div>
-        {decisions.map((d) => (
-          <div key={d.id} className="sp-decision">
-            <div>
-              <p>{d.q}</p>
-              {d.options?.length
-                ? <Dropdown size="inline" label={`Answer: ${d.q}`} value={answers[d.id] ?? d.a} onChange={(v) => setAnswers({ ...answers, [d.id]: v })}
-                  options={(d.options.includes(d.a) ? d.options : [d.a, ...d.options]).map((o) => ({ value: o, label: o }))} />
-                : <b className="answer">{answers[d.id] ?? d.a}</b>}
-              <span className="sp-small">Asked by <code>{d.role}</code> {when(d.ms)}</span>
-            </div>
-            <IconButton icon="remove" aria-label={`Remove: ${d.q}`} onClick={() => setRemoved([...removed, d.id])} />
-          </div>
-        ))}
-        {brief && !decisions.length && <p className="sp-mute" style={{ paddingTop: "var(--spacing-3)" }}>None yet.</p>}
-      </div>
+        <div className="sp-decisions">
+          <Tooltip text="Decisions: your answers, so no agent asks twice"><h3 tabIndex={0}>Decisions you made</h3></Tooltip>
+          {decisions.map((d) => {
+            const now = answers[d.id]?.trim() || d.a;
+            const listed = [...new Set([...(d.options?.includes(d.a) ? [] : [d.a]), ...(d.options ?? []), now])];
+            return (
+              <div key={d.id} className="sp-decision">
+                <AgentFace instrument={band[d.role]?.musician ?? guessSeat(d.role).musician} />
+                <div>
+                  <span className="sp-small"><code>{d.role}</code> {d.by === "agent" ? "noted" : "asked"} {when(d.ms)}</span>
+                  <p>{d.q}</p>
+                  <Dropdown label={`Answer: ${d.q}`} value={now} onChange={(a) => choose(d.id, d.a, a)}
+                    options={[...listed.map((o) => ({ value: o, label: o })), { value: OTHER, label: "Another answer…" }]}
+                    more={<MenuItem onSelect={() => form.set({ removed: [...removed, d.id] })}>Remove this decision</MenuItem>} />
+                  {custom.includes(d.id) && <TextField autoFocus label="Your answer" value={answers[d.id] ?? ""}
+                    onChange={(a) => form.set({ answers: { ...answers, [d.id]: a } })} error={tried && !answers[d.id]?.trim() ? "Enter an answer." : null} />}
+                </div>
+              </div>
+            );
+          })}
+          {!decisions.length && <p>When an agent asks you a question, your answer is saved here, so no agent asks it again.</p>}
+        </div>
+      </>}
     </SidePanel>
   );
 }

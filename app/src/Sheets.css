@@ -101,11 +101,22 @@
 /* Team brief */
 .sp-field { display: flex; flex-direction: column; gap: var(--spacing-2); }
 .sp-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-3); padding-bottom: var(--spacing-2); border-bottom: 1px solid var(--color-border); color: var(--color-text-mute); }
-.sp-decision { display: flex; align-items: flex-start; gap: var(--spacing-3); padding-block: var(--spacing-3); border-bottom: 1px solid var(--color-border); }
-.sp-decision:last-child { border-bottom: 0; }
-.sp-decision > div { display: flex; flex: 1; flex-direction: column; gap: var(--spacing-1); min-width: 0; }
-.sp-decision p { margin: 0; color: var(--color-text-soft); }
-.sp-decision .answer { color: var(--color-text); }
+.sp-brief { flex-shrink: 0; border-radius: var(--radius-card); background: var(--color-ground); box-shadow: var(--color-border-strong) 0 0 0 1px inset; }
+.sp-brief-part { display: flex; flex-direction: column; gap: var(--spacing-3); padding: var(--spacing-4); }
+.sp-brief-part + .sp-brief-part { border-top: 1px solid var(--color-border-strong); }
+.sp-brief-part > div:first-child { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3); margin-bottom: calc(-1 * var(--spacing-2)); }
+.sp-brief-part label { color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.sp-brief-part p { margin: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sp-brief-part.goal p { font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
+.sp-brief-part p.none { color: var(--color-text-mute); }
+.sp-decisions { display: flex; flex-direction: column; gap: var(--spacing-4); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.sp-decisions h3 { align-self: flex-start; margin: 0; color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.sp-decisions > p { margin: 0; color: var(--color-text-soft); }
+.sp-decision { display: flex; align-items: flex-start; gap: var(--spacing-3); }
+.sp-decision > div { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: var(--spacing-1); min-width: 0; }
+.sp-decision > div > .ui-text-field { align-self: stretch; }
+.sp-decision p { margin: 0; color: var(--color-text); overflow-wrap: anywhere; }
+.sp-decision code { font-family: var(--font-code); }
 /* Daily limits: a field's message goes on a line of its own under its row, as the frames draw it. */
 .sp-gridded .ui-text-field { display: contents; }
 .sp-gridded .ui-text-field-input { grid-row: 1; }
@@ -132,7 +143,7 @@
 .sp-warn code { font-family: var(--font-code); color: var(--color-text); }
 .sp-bottom { display: flex; flex-direction: column; gap: var(--spacing-2); margin-top: auto; }
 .sp-row .sans { font-family: var(--font-ui); }
-.sp-field, .sp-head, .sp-decision { font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.sp-field, .sp-head { font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
 /* Rich menus: the coding agent, permissions and tools menus (Paper "Add agent: five agents, menus and states"). */
 .rich-menu { display: flex; flex-direction: column; gap: var(--spacing-1); }
