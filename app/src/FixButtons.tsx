@@ -76,7 +76,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   more?: ReactNode;
   /** An answer went through: the panel says what was sent, with Undo while it is held. */
   onSent?: (label: string, held: HeldAnswer | null) => void;
-  /** Another button went through, such as "Keep paused" or "Don't allow". */
+  /** Another button went through, such as "Wait until midnight" or "Don't allow". */
   onActed?: (b: PaneButton) => void;
   /** A hint went through: "Sent your hint at 14:36". */
   onHinted?: (s: Sent) => void;

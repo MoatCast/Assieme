@@ -13,9 +13,8 @@ export type Row = {
   dot: "needs" | "working" | "assieme" | "done" | "limit" | "stale";
   line: string; tone: Tone;  // a name in it stands between backticks
   right: string;            // "12 min" (needs you), "4 min" (fixing), "" otherwise
-  spinner: boolean;          // Assieme checking
   review: number | null;     // commits to review
-  spoken: string;            // aria-label, e.g. "planner, needs you, asking: flag or main?, 12 minutes"
+  spoken: string;            // aria-label, e.g. "planner, needs you, has a question, 12 minutes"
   pose: string;              // the musician's state: "asking" raises a hand, "working" plays, anything else rests
   waited: number;            // seconds the person has kept it waiting (needs you), for ordering and the first selection
   share?: string;            // Done: "shares `launch.rs`", after the line in the note colour
@@ -32,7 +31,7 @@ export type ListModel = {
   /** Paused until midnight, by the team's daily limit or by the person's own choice; `asks`: the limit's question is open. */
   paused: Row[];
   stale: boolean;
-  toReview: number;          // "To review · 4"
+  toReview: number;          // how many of them have changes to review
   /** The whole team didn't start (Paper "whole team failed to start"): its agents are listed under Not started and the
    *  panel says why. */
   failed: { cause: StartCause; error: string | null; project: string } | null;
@@ -78,13 +77,6 @@ function withSubagents(p: Pane) {
   return n ? `, ${plural(n, "subagent")}` : "";
 }
 
-/** The question in a few words: the first sentence that asks, else the first one, cut at 40 characters. */
-function short(q: string) {
-  const all = plain(q).split(/(?<=[?.!])\s/);
-  const first = (all.find((s) => s.trim().endsWith("?")) ?? all[0]).trim();
-  return first.length > 40 ? `${first.slice(0, 39).trimEnd()}…` : first;
-}
-
 /** What an agent is doing, in a few words, for "Give it to" and the Board. `review`: it has changes to review. */
 export function stateWord(p: Pane, helping: boolean, review: boolean): string {
   if (helping) return "Assieme is helping it";
@@ -118,7 +110,7 @@ function needsLine(p: Pane, review: boolean): string | null {
   if (p.fix?.budget) return p.fix.limit ? `Paused at its ${tokens(p.fix.limit)} limit` : "Paused at its daily limit";
   if (p.fix?.pause?.memory) return "Paused: its memory fills up";
   if (p.paused_by_fix || p.fix?.pause) return "Paused: Assieme’s fix didn’t work";
-  if (p.state === "asking") return p.fix ? `Asking: ${lowerFirst(short(p.fix.text))}` : "Asking you";
+  if (p.state === "asking") return "Has a question";
   if (p.state === "stuck") return plain(p.fix?.text || p.detail || "Seems stuck");
   if (p.state === "waiting" && !review) return "Has work waiting"; // the brain counts it as needs you
   if (p.asks_fix && p.fix) return plain(p.fix.text);
@@ -149,17 +141,17 @@ export const agentFinished = (m: ListModel, role: string) => finishedRows(m.done
 export const teamFinished = (m: ListModel) => !m.stopped && !m.starting && !m.failed && !m.needs.length && !m.paused.length && !m.working.length && finishedRows(m.done).length > 0;
 
 export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Starting[], fixedRecently: Record<string, string>,
-  now: Date = new Date(), findings: TeamFinding[] = [], narrow = false, cut?: CutOffTeam,
+  now: Date = new Date(), findings: TeamFinding[] = [], cut?: CutOffTeam,
   /** When this window merged an agent's work: role → "HH:MM". */ merged: Record<string, string> = {}): ListModel {
   const openFindings = findings.filter(isOpen);
   /** A finished agent's part in the open findings: what it found, else what it confirmed. */
   const findingsLine = (role: string) => {
     const found = openFindings.filter((f) => f.by === role).length;
-    if (found) return { line: `${plural(found, "finding")} ›`, findings: plural(found, "finding") };
+    if (found) return { line: plural(found, "finding"), findings: plural(found, "finding") };
     const confirmed = openFindings.filter((f) => f.checks.some((c) => c.by === role && c.result === "confirmed")).length;
     if (!confirmed) return null;
     const said = `Confirmed ${plural(confirmed, "finding")}`;
-    return { line: narrow ? `Confirmed ${confirmed} ›` : `${said} ›`, findings: said };
+    return { line: said, findings: said };
   };
   const stale = !!map.unreachable;
   const checking = new Map<string, ActivityRow>();
@@ -170,7 +162,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
   /** A change to review in its row: its size, unless tests failed or it shares a file with another one. */
   const reviewRow = (role: string, n: number): Partial<Row> & { line: string } => {
     const w = mine.find((x) => x.role === role)!;
-    const all = { line: `${plural(n, "change")} to review ›`, at: w.at };
+    const all = { line: plural(n, "change"), at: w.at };
     if (!w.files) return all; // an older brain
     const t = w.tests;
     const file = shares(changes.find((c) => c.role === role)!, changes);
@@ -181,7 +173,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     return { line: share ? failed : `${failed} · ${plural(w.files.length, "file")}`, share, at: w.at };
   };
   const row = (role: string, dot: Row["dot"], line: string, tone: Tone, section: string, extra: Partial<Row> = {}): Row => {
-    const r: Row = { role, dot: stale ? "stale" : dot, line, tone, right: "", spinner: false, review: null, spoken: "", waited: 0,
+    const r: Row = { role, dot: stale ? "stale" : dot, line, tone, right: "", review: null, spoken: "", waited: 0,
       pose: dot === "needs" ? "asking" : !stale && (dot === "working" || dot === "assieme") ? "working" : "idle", ...extra };
     const wait = section === "needs you" && r.right && r.right !== "now" ? `, ${r.right.replace("min", r.right === "1 min" ? "minute" : "minutes")}` : "";
     r.spoken = plain(`${role}, ${section}, ${lowerFirst(line)}${r.share ? `, ${r.share}` : ""}${wait}`);
@@ -234,7 +226,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     }
     const fix = checking.get(p.role);
     if (p.state === "stuck" && fix && !p.paused_by_fix) {
-      working.push(row(p.role, "assieme", "Assieme is helping it", "assieme", "working", { spinner: true }));
+      working.push(row(p.role, "assieme", "Assieme is helping it", "assieme", "working"));
       continue;
     }
     if (quietPause(p)) {
@@ -261,7 +253,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
       working.push(row(p.role, "working", lead?.line ?? (p.reading ? `Reading \`${p.reading}\`’s changes` : plain(p.detail || "Working")) + withSubagents(p), lead?.tone ?? "mute", "working"));
     } else {
       if (p.briefed === false && p.brief_coming) { // its start stopped at a prompt, or it isn't ready: the brief follows
-        working.push(row(p.role, "working", held?.line ?? "Hasn’t had its brief yet", held?.tone ?? "mute", "working", { pose: "idle", spinner: false }));
+        working.push(row(p.role, "working", held?.line ?? "Hasn’t had its brief yet", held?.tone ?? "mute", "working", { pose: "idle" }));
         continue;
       }
       if (p.briefed === false) { // nothing will send it: a fresh start does
@@ -271,7 +263,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
       const n = review.get(p.role) ?? null;
       const parent = waitsForParent(p, map);
       if (!n && !fixed && (settling || parent)) {
-        working.push(row(p.role, "working", lead?.line ?? `Waiting for ${parent}`, lead?.tone ?? "mute", "working", { pose: "idle", spinner: false }));
+        working.push(row(p.role, "working", lead?.line ?? `Waiting for ${parent}`, lead?.tone ?? "mute", "working", { pose: "idle" }));
         continue;
       }
       const found = n ? null : findingsLine(p.role);
@@ -282,7 +274,7 @@ export function listModel(map: TeamMap, waiting: ReviewWaiting[], starting: Star
     }
   }
   for (const s of here) for (const r of s.roles)
-    if (!s.done && !s.error && !waits.has(r.role) && !up(r) && !isGone(r.role) && !needs.some((x) => x.role === r.role)) working.push(row(r.role, "working", STARTING, "mute", "working", { pose: "idle", spinner: false }));
+    if (!s.done && !s.error && !waits.has(r.role) && !up(r) && !isGone(r.role) && !needs.some((x) => x.role === r.role)) working.push(row(r.role, "working", STARTING, "mute", "working", { pose: "idle" }));
   for (const w of toStart) working.push(row(w.role, "working", startsOnce(w.for), "mute", "working", { pose: "idle" }));
   needs.sort((a, b) => b.waited - a.waited);
   // before them the agents that didn't come back: no wait is known, and none of them can go on by itself
@@ -318,7 +310,7 @@ function grouped(map: TeamMap, rows: Row[], section: "working" | "done"): (Row |
     const rank = (r: Row) => (r.role === g.name ? 0 : map.nodes.some((n) => n.parent === r.role && g.roles.includes(n.role)) ? 1 : 2);
     const first = (r: Row) => (r.review ? 0 : 1); // changes to review before the lead
     mine.sort((a, b) => first(a) - first(b) || rank(a) - rank(b));
-    const fixing = mine.filter((r) => r.spinner).length;
+    const fixing = mine.filter((r) => r.tone === "assieme").length;
     const review = mine.filter((r) => r.review).length;
     const rest = section === "working" ? mine.length > fixing && `${mine.length - fixing} working`
       : [review && `${review} to review`, mine.length - review && `${mine.length - review} done`].filter(Boolean).join(" · ");

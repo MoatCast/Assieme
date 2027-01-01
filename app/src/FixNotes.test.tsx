@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { FixNotes } from "./FixNotes";
+import { FixNotes, HelpedLine } from "./FixNotes";
 import css from "./FixNotes.css?raw";
 import { latest, type FixNote } from "./teamView";
 import { button } from "./test/helpers";
@@ -38,7 +38,12 @@ test("the result is a mark with its word; a hint has none", () => {
 test("a name in a note is code, and the whole text is in its tooltip", () => {
   show([note("reviewer", "13:41")]);
   expect(screen.getByText("planner").tagName).toBe("CODE");
-  expect(screen.getByTitle("Its message to planner had no new work, so it was held until 13:58")).toBeInTheDocument();
+  vi.useFakeTimers();
+  try {
+    fireEvent.pointerEnter(document.querySelector(".why")!);
+    act(() => void vi.advanceTimersByTime(300));
+    expect(screen.getByRole("tooltip").textContent).toBe("Its message to planner had no new work, so it was held until 13:58");
+  } finally { vi.useRealTimers(); }
 });
 
 test("lines lead from the dots to the notes; without places there are none", () => {
@@ -46,6 +51,31 @@ test("lines lead from the dots to the notes; without places there are none", () 
   expect(container.querySelectorAll("svg.fix-note-lines path")).toHaveLength(1);
   unmount();
   expect(show([note("a", "13:02")]).container.querySelector("svg.fix-note-lines")).toBeNull();
+});
+
+test("Assieme's line is one button that keeps its name, open or closed; without anything to open it is plain words", () => {
+  const onOpen = vi.fn();
+  const words = "Assieme helped 3 times today";
+  const { rerender, container } = render(<HelpedLine words={words} open={false} onOpen={onOpen} />);
+  const line = button(words);
+  expect(line).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(line);
+  expect(onOpen).toHaveBeenLastCalledWith(true);
+  rerender(<HelpedLine words={words} open row onOpen={onOpen} />);
+  expect(button(words)).toBe(line);
+  expect(line.textContent).toBe("Assieme");
+  expect(line).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(line);
+  expect(onOpen).toHaveBeenLastCalledWith(false);
+  rerender(<HelpedLine words={words} open={false} />);
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(container.textContent).toBe(words);
+});
+
+test("one below the other, the notes come first and the links after them", () => {
+  const { container } = show([note("a", "13:02"), note("b", "13:41")], { stacked: true });
+  expect([...container.querySelector(".fix-notes")!.children].map((x) => x.className || x.tagName)).toEqual(["UL", "fix-links"]);
+  expect(names()).toEqual(["b 13:41", "a 13:02"]);
 });
 
 test("the block keeps its height while a fix is checked and when it ends", () => expect(css).toMatch(/\.fix-notes \{[^}]*height: 109px/));

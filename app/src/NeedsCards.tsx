@@ -6,7 +6,7 @@ import FixButtons, { AgentReply, equalKeys, faced, ReplyField, ReplySent, useSet
 import { didText } from "./FixRow";
 import { HeldLine } from "./MessageWaiting";
 import { kindName } from "./kinds";
-import { AnswerKeys, AssiemeBadge, CheckRow, Key, QuestionCard, Spinner, StatusMark, TextAction, withCode } from "./ui";
+import { AnswerKeys, AssiemeBadge, CheckRow, IconButton, Key, QuestionCard, Spinner, StatusMark, TextAction, withCode } from "./ui";
 import { andList, clock, errorText, lowerFirst, sentence, taskTitle, upperFirst } from "./format";
 
 const WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
@@ -15,7 +15,8 @@ const code = (name: string) => `\`${name}\``;
 const mins = (s: number | null) => (s === null || s < 60 ? "" : `${Math.round(s / 60)} min`);
 
 /** The card of an agent that needs the person, or that Assieme is helping: a question, a limit, a pause, a stuck agent
- *  or several stopped by one cause. `place`: in the agent's own panel, or on Team overview, where the label names it.
+ *  or several stopped by one cause. `place`: in the agent's own panel, on Team overview, where the label names it, or in
+ *  the agent's own window, which has no list beside it that says how long it waits.
  *  null when it needs no card. */
 export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, onTerminal, onChanged, onSent, onActed, onHinted, onNote, keys }: {
   team: string; pane: Pane; panes: Pane[];
@@ -23,14 +24,14 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
   doing?: string | null;
   /** Assieme's fix rows for this agent. */
   fixes: ActivityRow[];
-  place: "agent" | "team";
+  place: "agent" | "team" | "window";
   /** At the end of the label's row, such as "Next: tester, 4 min ›". */
   end?: ReactNode;
   /** The reply to a stuck agent, when the caller keeps it. */
   reply?: Reply;
   onTerminal: () => void; onChanged: () => void;
   onSent: (label: string, held?: HeldAnswer) => void; onHinted: (h: Sent) => void; onNote: (text: string) => void;
-  /** Another of its buttons went through ("Keep paused", "Don't allow", "Resume"). */
+  /** Another of its buttons went through ("Wait until midnight", "Don't allow", "Resume"). */
   onActed?: (b: PaneButton) => void;
   /** Digits answer; false while another question owns them. */
   keys?: boolean;
@@ -63,23 +64,23 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
     const detail = !over && fix.detail && <p className="card-sub">{withCode(fix.detail)}</p>;
     const n = panes.filter((p) => p.fix?.budget === "*").length;
     const all = n === panes.filter((p) => p.live).length;
-    return budget === "*"
-      ? <QuestionCard testId="card" tone="note" label="Team paused at its daily limit" end={end} actions={buttons()}
-          question={over ? `${n < 2 ? `${code(role)} is` : !all ? `${n} agents are` : n === 2 ? "Both agents are" : `All ${n} agents are`} paused until midnight` : fix.text}>{detail}</QuestionCard>
-      : <QuestionCard testId="card" tone="note" label="Paused at its daily limit" end={end} actions={buttons()} question={fix.text}>{detail}</QuestionCard>;
+    const who = n < 2 ? code(role) : !all ? `${n} agents` : n === 2 ? "Both agents" : `All ${n} agents`;
+    return <QuestionCard testId="card" tone="note" label={budget === "*" ? `${who} paused` : "Paused"} end={end} actions={buttons()} question={fix.text}>{detail}</QuestionCard>;
   }
 
   const asking = state === "asking";
   const time = mins(pane.since_s);
   const card = pane.holds ?? doing;
-  const holding = card ? `, holding up “${taskTitle(card)}”` : "";
+  const holding = card && `holding up “${taskTitle(card)}”`;
   const asksFirst = state === "working" || state === "idle"; // Ask first: the agent itself carries on
-  const label = asking ? (place === "team" ? `${code(role)} is waiting for you` : `Asking you${time && ` for ${time}`}`) + holding
+  const asks = place === "team" ? `${code(role)} asks` : place === "window" ? `Asking you${time && ` for ${time}`}` : "";
+  const label = asking ? upperFirst([asks, holding].filter(Boolean).join(", ")) || "Asking you"
     : asksFirst ? "Assieme asks before it fixes this"
     : `${code(role)} ${state === "stuck" ? "looks stuck" : "has work waiting"}${time && ` · ${time}`}`;
   const recommended = asking && !equalKeys(fix) && fix.buttons.find((b) => b.recommended)?.label;
   return (
     <QuestionCard testId="card" tone="needs" label={label} end={end}
+      labelTip={asking && place !== "window" && pane.since_s != null ? `Waiting for you since ${clock(new Date(Date.now() - pane.since_s * 1000))}` : undefined}
       question={asking ? `“${fix.text}”` : !asksFirst && pane.detail ? sentence(pane.detail) : fix.text}
       actions={buttons(!asking && pane.key && <span className="card-end"><NotAProblem team={team} panes={[pane]} onChanged={onChanged} onNote={onNote} /></span>)}>
       {recommended && <p className="card-sub card-rec">Recommended by the agent: <b>{recommended}</b></p>}
@@ -181,7 +182,7 @@ function AssiemeCard({ team, role, row, end, replyHere, onTerminal, onChanged }:
     <QuestionCard testId="card" tone="assieme" badge={<AssiemeBadge />} label={`Assieme is helping it. Started on its own at ${row.at}`} end={end} question={problem(row)}
       actions={<>
         <TextAction disabled={stopping} onClick={() => void stop()}>Stop the fix</TextAction>
-        <TextAction className="reply" onClick={() => (replyHere ? replyHere.setDraft(replyHere.draft ?? "") : onTerminal())}>Write a reply</TextAction>
+        <IconButton icon="reply" aria-label="Write a reply" onClick={() => (replyHere ? replyHere.setDraft(replyHere.draft ?? "") : onTerminal())} />
         <span className="card-aside">
           {row.sent && !shown && <TextAction size="sm" align="end" onClick={() => setShown(true)}>Show the message Assieme sent ›</TextAction>}
           {row.check_until && <small>Assieme keeps checking until {row.check_until} after you reply.</small>}

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Handover, Pane, Span, TeamMap, Timeline } from "./bridge";
 import { MAP, fixRow, pane } from "./test/fixtures/window";
-import { details, fixNotes, flowLayout, flowModel, gaps, noteLayout, scoreModel, ticks, when, type Range } from "./teamView";
+import { barText, details, fixNotes, flowLayout, flowModel, gaps, helpedLine, noteLayout, scoreModel, ticks, when, type Range } from "./teamView";
 
 const DAY = "2026-12-23";
 const t = (hm: string, day = DAY) => new Date(`${day}T${hm}:00`).getTime();
@@ -57,9 +57,9 @@ test("after midnight a span that began yesterday starts at the axis' left edge",
     a: [{ from: iso("23:40", "2026-12-22"), to: null, state: "busy" }], b: [{ from: iso("23:30", "2026-12-22"), to: null, state: "waiting" }],
   }) });
   expect(m.from).toBe(t("00:00"));
-  expect(m.rows[0].bars).toEqual([{ from: t("00:00"), to: t("01:00"), kind: "working" }]);
+  expect(m.rows[0].bars).toEqual([{ from: t("00:00"), to: t("01:00"), kind: "working", began: null }]);
   expect(m.rows[0].state.words).toBe("Working since yesterday at 23:40");
-  expect(m.rows[1].bars).toEqual([{ from: t("00:00"), to: t("01:00"), kind: "waiting" }]);
+  expect(m.rows[1].bars).toEqual([{ from: t("00:00"), to: t("01:00"), kind: "waiting", began: null }]);
 });
 
 test("a bar cut at midnight doesn't claim that the work began then", () => {
@@ -105,7 +105,7 @@ test("an agent that needs you without a question says how long it made no progre
   const m = score({ panes: [pane("a", { state: "stuck", since_s: 720 })] }, line({ a: [busy("13:00", "14:32"), waits("14:20")] }));
   expect(m.rows[0].state).toEqual({ mark: "needs", words: "No progress for 12 min" });
   expect(m.rows[0].spoken).toBe("a, needs you, no progress for 12 min");
-  expect(m.rows[0].bars).toEqual([{ from: t("13:00"), to: t("14:20"), kind: "working" }, { from: t("14:20"), to: t("14:32"), kind: "no_progress" }]);
+  expect(m.rows[0].bars).toEqual([{ from: t("13:00"), to: t("14:20"), kind: "working", began: t("13:00") }, { from: t("14:20"), to: t("14:32"), kind: "no_progress", began: t("14:20") }]);
 });
 
 test("an agent paused after a fix, or at its daily limit, waits for you", () => {
@@ -138,9 +138,9 @@ test("no progress: a stuck agent now, and an earlier fix with its minutes, endin
   const m = score({ panes: [pane("a"), pane("b", { state: "stuck", since_s: 1140 })], started_ms: t("12:00"),
     done: [fix("a", "fixed", "13:30"), fix("b", "checking", "14:22")] },
     line({ a: [busy("12:00", null)], b: [busy("12:00", "14:30"), waits("14:13")] }));
-  expect(m.rows[0].bars).toEqual([
+  expect(m.rows[0].bars).toMatchObject([
     { from: t("12:00"), to: t("13:21"), kind: "working" }, { from: t("13:21"), to: t("13:30"), kind: "no_progress" }, { from: t("13:30"), to: t("14:32"), kind: "working" }]);
-  expect(m.rows[1].bars).toEqual([
+  expect(m.rows[1].bars).toMatchObject([
     { from: t("12:00"), to: t("14:13"), kind: "working" }, { from: t("14:13"), to: t("14:22"), kind: "no_progress" }, { from: t("14:22"), to: t("14:30"), kind: "working" }]);
   expect(m.helps).toMatchObject([{ role: "a", at: t("13:30") }, { role: "b", at: t("14:22") }]);
 });
@@ -153,7 +153,7 @@ test("help is Assieme's own fix on an agent of this run: no setup step, no click
   ] }, line({ a: [busy("12:00", null)] }));
   expect(m.helps.map((h) => h.at)).toEqual([t("13:00"), t("13:41")]);
   // a warning isn't a stretch of no progress
-  expect(m.rows[0].bars).toEqual([{ from: t("12:00"), to: t("14:32"), kind: "working" }]);
+  expect(m.rows[0].bars).toEqual([{ from: t("12:00"), to: t("14:32"), kind: "working", began: t("12:00") }]);
 });
 
 test("the spoken sentence says the state and who got its work", () => {
@@ -175,6 +175,22 @@ test("a gap is any stretch without a bar, up to where a finished agent's line en
   const m = score({ panes: [pane("a"), idle("b")], started_ms: t("12:00") }, line({ a: [busy("12:00", "13:00"), busy("13:30", null)], b: [busy("12:20", "13:00")] }));
   expect(gaps(m.rows[0], m)).toEqual([{ from: t("13:00"), to: t("13:30") }]);
   expect(gaps(m.rows[1], m)).toEqual([{ from: t("12:00"), to: t("12:20") }]);
+});
+
+test("a bar says since when it goes on, or from when to when it was", () => {
+  const bar = (kind: "working" | "waiting" | "no_progress", began: string | null, to: string) => barText({ kind, from: t("13:00"), to: t(to), began: began === null ? null : t(began) }, { to: t("14:32") }, true);
+  expect([bar("working", "13:06", "14:32"), bar("waiting", "14:20", "14:32"), bar("no_progress", "14:12", "14:32")]).toEqual(["Working since 13:06", "Waiting for you since 14:20", "No progress since 14:12"]);
+  expect([bar("working", "13:46", "14:20"), bar("waiting", "14:12", "14:20"), bar("no_progress", "14:12", "14:22")]).toEqual(["Worked from 13:46 to 14:20", "Waited for you from 14:12 to 14:20", "No progress from 14:12 to 14:22"]);
+  expect([bar("working", null, "14:32"), bar("waiting", null, "14:32"), bar("no_progress", null, "14:32")]).toEqual(["Working", "Waiting for you", "No progress"]);
+  expect([bar("working", null, "09:10"), bar("waiting", null, "09:10"), bar("no_progress", null, "09:10")]).toEqual(["Worked until 09:10", "Waited for you until 09:10", "No progress until 09:10"]);
+  // a finished team's axis ends with its last bar
+  expect(barText({ kind: "working", from: t("13:00"), to: t("14:32"), began: t("13:00") }, { to: t("14:32") }, false)).toBe("Worked from 13:00 to 14:32");
+});
+
+test("a bar that starts before the 4 hours shown says its real start", () => {
+  const m = score({ panes: [pane("a")], started_ms: t("08:00") }, line({ a: [busy("08:05", null)] }));
+  expect(m.rows[0].bars[0].from).toBe(t("10:32"));
+  expect(barText(m.rows[0].bars[0], m, true)).toBe("Working since 08:05");
 });
 
 // ---- large teams
@@ -337,27 +353,41 @@ test("the map needs room between its columns, or the view is a list", () => {
 // ---- Assieme's notes
 
 test("a line goes straight down, or bends into its note", () => {
-  expect(noteLayout([295, 408, 527], 556)).toEqual([
-    { left: 0, width: 236, path: "M295 5V16Q295 20 291 20H232Q228 20 228 24V32" },
+  expect(noteLayout([295, 408, 527], 748)).toEqual([
+    { left: 0, width: 236, path: "M295 5V18Q295 22 291 22H232Q228 22 228 26V32" },
     { left: 256, width: 236, path: "M408 5V32" },
     { left: 512, width: 236, path: "M527 5V32" }]);
 });
 test("right bends mirror left ones", () =>
-  expect(noteLayout([20, 100, 527], 556)[1].path).toBe("M100 5V16Q100 20 104 20H260Q264 20 264 24V32"));
+  expect(noteLayout([20, 100, 527], 748)[1].path).toBe("M100 5V18Q100 22 104 22H260Q264 22 264 26V32"));
 test("two bends that overlap use two lanes, the outer one above", () => {
-  const [a, b, c] = noteLayout([500, 510, 520], 556).map((p) => p.path);
+  const [a, b, c] = noteLayout([500, 510, 520], 748).map((p) => p.path);
   expect(a).toBe("M500 5V8Q500 12 496 12H232Q228 12 228 16V32");
-  expect(b).toBe("M510 5V16Q510 20 506 20H488Q484 20 484 24V32");
+  expect(b).toBe("M510 5V18Q510 22 506 22H488Q484 22 484 26V32");
   expect(c).toBe("M520 5V32");
 });
 test("one note stands under its dot, two share the width", () => {
-  expect(noteLayout([100], 556)[0]).toMatchObject({ left: 0, width: 236 });
-  expect(noteLayout([200], 556)[0].left).toBe(0);     // stays left while its dot is within the note
-  expect(noteLayout([400], 556)[0].left).toBe(282);   // else centred under the dot, kept inside the area
-  expect(noteLayout([100, 500], 556).map((p) => [p.left, p.width])).toEqual([[0, 364], [384, 364]]);
+  expect(noteLayout([100], 748)[0]).toMatchObject({ left: 0, width: 236 });
+  expect(noteLayout([200], 748)[0].left).toBe(0);     // stays left while its dot is within the note
+  expect(noteLayout([400], 748)[0].left).toBe(282);   // else centred under the dot, kept inside the area
+  expect(noteLayout([100, 500], 748).map((p) => [p.left, p.width])).toEqual([[0, 364], [384, 364]]);
 });
 test("a fix before the range has a note without a line", () =>
-  expect(noteLayout([null, 408, 527], 556)[0].path).toBeNull());
+  expect(noteLayout([null, 408, 527], 748)[0].path).toBeNull());
+
+test("Assieme's line: how often it helped today, else how many agents it watches; a finished team without help has none", () => {
+  const says = (done: TeamMap["done"], over: { now?: number; finished?: boolean; starting?: string[]; panes?: Pane[] } = {}) =>
+    helpedLine(MAP({ panes: over.panes ?? [pane("a"), pane("b")], done, started_ms: t("20:00", "2026-12-22") }), over.now ?? t("14:32"), over.finished ?? false, over.starting);
+  const three = [fix("a", "fixed", "14:20"), fix("b", "checking", "14:10"), fix("a", "fixed", "13:00")];
+  expect(says(three)).toBe("Assieme helped 3 times today");
+  expect(says(three.slice(0, 1))).toBe("Assieme helped once today");
+  expect(says(three, { finished: true })).toBe("Assieme helped 3 times today");
+  expect(says([])).toBe("Assieme is watching 2 agents");
+  expect(says([], { panes: [pane("a"), pane("b", { state: "exited" })], starting: ["b"] })).toBe("Assieme is watching 2 agents");
+  expect(says([], { finished: true })).toBeNull();
+  // after midnight a fix of the evening before no longer counts
+  expect(says([fix("a", "fixed", "23:50", { day: "2026-12-22" })], { now: t("00:20") })).toBe("Assieme is watching 2 agents");
+});
 
 const noted = (...done: TeamMap["done"]) => fixNotes(MAP({ panes: [pane("tester"), pane("reviewer"), pane("planner")], done }), t("14:32"));
 const measured = (over: object) => ({ minutes: null, what: "", tokens: null, ...over });

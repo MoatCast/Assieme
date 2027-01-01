@@ -1,7 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { resetsAt } from "./DailyLimits";
-import { EXPLAIN } from "./Explain";
 import PlanBars from "./PlanBars";
 
 
@@ -27,10 +26,10 @@ test("a reset on another day names the day", () => {
   expect(screen.getByText(`Back on ${day}`)).toBeInTheDocument();
 });
 
-test("a ? explains plan limits", () => {
+test("the help icon explains plan limits", () => {
   render(<PlanBars limits={{ claude: { used: 90, reached: false, resets_at: AT_15 } }} />);
-  fireEvent.click(screen.getByRole("button", { name: "What are plan limits?" }));
-  expect(screen.getByRole("note").textContent).toBe(EXPLAIN["plan-limits"]);
+  act(() => screen.getByRole("button", { name: "About plan limits" }).focus());
+  expect(screen.getByRole("tooltip")).toHaveTextContent("Your Claude or ChatGPT plan allows a certain amount of work every few hours. Agents wait when it runs out.");
 });
 
 test("far from the limit there is no bar", () => {
@@ -53,6 +52,18 @@ test("a reset today is local time", () => expect(resetsAt(AT_15)).toBe("15:00"))
 test("a Tokens bar shows today's tokens against the daily limit", () => {
   render(<PlanBars limits={{}} tokens={{ used: 8_200_000, limit: 10_000_000 }} />);
   expect(screen.getByText("8.2M of 10M today")).toBeInTheDocument();
+});
+
+test("the Tokens bar shows from the person's own warning, and at the latest from 80%", () => {
+  const day = (used: number, warnAt: number | null) => <PlanBars limits={{}} tokens={{ used, limit: 10_000_000, warnAt }} />;
+  const { container, rerender } = render(day(5_000_000, 50));
+  expect(screen.getByText("5M of 10M today")).toBeInTheDocument();
+  rerender(day(4_900_000, 50));
+  expect(container.innerHTML).toBe("");
+  rerender(day(8_000_000, 90));
+  expect(screen.getByText("8M of 10M today")).toBeInTheDocument();
+  rerender(day(7_900_000, null));
+  expect(container.innerHTML).toBe("");
 });
 
 test("no daily limit, no Tokens bar", () => {

@@ -2,8 +2,8 @@
 // kind, the note amber once the limit is reached; the same for Tokens when the team has a daily limit.
 import type { Limit } from "./bridge";
 import { resetsAt } from "./DailyLimits";
-import Explain from "./Explain";
 import { tokens as short } from "./format";
+import { IconButton } from "./ui";
 import "./PlanBars.css";
 
 /** Percent used from which a bar shows. */
@@ -14,10 +14,11 @@ const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex" };
 /** "Back at 15:00" today, "Back on Monday" or "Back on 28 Nov" another day. */
 const backAt = (s: number) => `Back ${new Date(s * 1000).toDateString() === new Date().toDateString() ? "at" : "on"} ${resetsAt(s)}`;
 
-/** `tokens`: the team's tokens today and its daily limit (spend.tokens, budget.limit); no limit, no bar. */
-export default function PlanBars({ limits, tokens }: { limits: Record<string, Limit>; tokens?: { used: number; limit: number | null } | null }) {
+/** `tokens`: the team's tokens today and its daily limit (spend.tokens, budget.limit); no limit, no bar. Its bar is also the
+ *  early warning: it shows from the person's "Warn me at", and at the latest from 80%. */
+export default function PlanBars({ limits, tokens }: { limits: Record<string, Limit>; tokens?: { used: number; limit: number | null; /** In percent. */ warnAt?: number | null } | null }) {
   const shown = Object.entries(limits).filter(([, l]) => l.reached || (l.used ?? 0) >= NEAR);
-  const day = tokens?.limit && tokens.used * 100 >= tokens.limit * NEAR ? tokens : null;
+  const day = tokens?.limit && tokens.used * 100 >= tokens.limit * Math.min(tokens.warnAt ?? NEAR, NEAR) ? tokens : null;
   if (!shown.length && !day) return null;
   return (
     <div className="plan-use">
@@ -40,7 +41,8 @@ export default function PlanBars({ limits, tokens }: { limits: Record<string, Li
           </div>
         )}
       </div>
-      <Explain term="plan-limits" />
+      <IconButton icon="help" aria-label="About plan limits"
+        tip={["Your Claude or ChatGPT plan allows a certain amount of work every few hours. Agents wait when it runs out."]} />
     </div>
   );
 }

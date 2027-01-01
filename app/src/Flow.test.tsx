@@ -18,7 +18,7 @@ const roles = (n: number) => Array.from({ length: n }, (_, i) => `a${i}`);
 const line = (n: number): Timeline => ({ roles: roles(n).map((role, i) => ({ role, step: i ? 2 : 1, spans: [{ from: iso("09:00"), to: null, state: "busy" }] })),
   handovers: roles(n).slice(1).map((r) => gave("a0", r, "09:30")) });
 const show = async (over: Partial<Parameters<typeof Flow>[0]> = {}) => {
-  const props = { team: "shop", map: MAP({ panes: roles(8).map((r) => pane(r)) }), timeline: line(8), finished: false, now: t("14:32"), onSelect: vi.fn(), onActivity: vi.fn(), onOpenFixes: vi.fn(), ...over };
+  const props = { team: "shop", map: MAP({ panes: roles(8).map((r) => pane(r)) }), timeline: line(8), finished: false, now: t("14:32"), onSelect: vi.fn(), helpOpen: false, onHelpOpen: vi.fn(), onActivity: vi.fn(), onOpenFixes: vi.fn(), ...over };
   const view = render(<Flow {...props} />);
   await flush();
   return { ...props, view };
@@ -41,7 +41,8 @@ test("eight agents at full width show the map", async () => {
   await show();
   expect(isMap()).toBe(true);
   expect(document.querySelectorAll("[data-line]")).toHaveLength(7);
-  expect(screen.getByText("Work handed over, and when")).toBeInTheDocument();
+  expect(screen.queryByRole("heading")).toBeNull();
+  expect(screen.queryByText("Work handed over, and when")).toBeNull();
   expect(screen.getByRole("region", { name: "How work moves through the team" }).style.maxHeight).toBe(""); // the page scrolls, not the view
 });
 
@@ -50,7 +51,6 @@ test("nine agents, or a width under the map's, show the list in numbered steps",
   expect(isMap()).toBe(false);
   expect(screen.getByText("Step 1")).toBeInTheDocument();
   expect(screen.getByText("Gave work to 8 agents, 09:30")).toBeInTheDocument();
-  expect(screen.queryByText("Work handed over, and when")).toBeNull();
   view.unmount();
   width = 418;
   await show();
@@ -78,7 +78,6 @@ test("before work is handed over the cards stand without lines, and not while to
   expect(document.querySelectorAll(".flow-card")).toHaveLength(6);
   expect(document.querySelectorAll("[data-line]")).toHaveLength(0);
   expect(new Set([...document.querySelectorAll<HTMLElement>(".flow-card")].map((x) => x.style.top)).size).toBe(2); // not six cards on each other
-  expect(screen.queryByText("Work handed over, and when")).toBeNull();
   view.rerender(<Flow {...props} timeline={{ ...none, ready: false }} />);
   expect(document.querySelector("ol")).toBeNull();
   expect(screen.getByText("Reading today’s logs…")).toBeInTheDocument();
@@ -86,13 +85,25 @@ test("before work is handed over the cards stand without lines, and not while to
   expect(screen.getByText("No answer")).toBeInTheDocument();
 });
 
-test("Assieme's row and its notes stand under the map, without lines, at the Score's height", async () => {
-  await show({ map: MAP({ panes: roles(6).map((r) => pane(r)), fixes_today: { fixed: 1, checking: 0 }, done: [fixRow("a1", "fixed", "13:02", { day: DAY })] }), timeline: line(6) });
-  expect(document.querySelector(".flow-assieme")!.textContent).toContain("1 fixed");
+test("Assieme's line stands under the map at the Score's height, and opens its notes, without lines", async () => {
+  const map = MAP({ panes: roles(6).map((r) => pane(r)), done: [fixRow("a1", "fixed", "13:02", { day: DAY })] });
+  const { view, onHelpOpen, ...props } = await show({ map, timeline: line(6) });
+  const button = screen.getByRole("button", { name: "Assieme helped once today" });
+  expect(document.querySelector(".fix-notes")).toBeNull();
+  fireEvent.click(button);
+  expect(onHelpOpen).toHaveBeenCalledWith(true);
+  view.rerender(<Flow {...props} onHelpOpen={onHelpOpen} helpOpen />);
+  expect(screen.getByRole("button", { name: "Assieme helped once today" })).toBe(button);
+  expect(button.textContent).toBe("Assieme helped once today"); // only the Score's row reads "Assieme"
   expect(document.querySelector(".fix-note-item .who")!.textContent).toBe("a1 13:02");
   expect(document.querySelector(".fix-note-lines")).toBeNull();
-  // Paper: the Score of six agents is 280 high, and Flow's notes stand 12 px nearer to it
-  expect(screen.getByRole("region", { name: "How work moves through the team" }).style.minHeight).toBe("292px");
+  // the Score of six agents and Assieme's line is 280 high
+  const region = () => screen.getByRole("region", { name: "How work moves through the team" }).style.minHeight;
+  expect(region()).toBe("280px");
+  view.unmount();
+  await show({ map: { ...map, done: [] }, timeline: line(6), finished: true, helpOpen: true });
+  expect(document.querySelector(".helped, .fix-notes")).toBeNull(); // a finished team without help has no line
+  expect(region()).toBe("248px");
 });
 
 test("the map says what a line can't: held messages, the cause of no progress, and how often work went back and forth", async () => {

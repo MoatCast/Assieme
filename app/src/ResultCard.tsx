@@ -106,7 +106,7 @@ export default function ResultCard({ team, map, model, data, waiting, onFindings
           </>
         ) : open.length > 0 && (
           <ul className="result-findings">
-            {open.slice(0, SHOWN).map((f) => <li key={f.id}><FindingItem card finding={f} onOpen={onFindings} /></li>)}
+            {open.slice(0, SHOWN).map((f) => <li key={f.id}><FindingItem finding={f} onOpen={onFindings} /></li>)}
           </ul>
         )}
       </div>
@@ -128,11 +128,9 @@ function Tests({ tests }: { tests: ReviewWaiting["tests"] }) {
   );
 }
 
-/** One open finding: its priority, title, place and whether another agent confirmed it, on one line. In the result card
- *  (`card`) also what it means and who confirmed it. */
-export function FindingItem({ finding: f, onOpen, card }: { finding: TeamFinding; onOpen: (id: number) => void; card?: boolean }) {
-  const v = verdict(f);
-  if (card) return (
+/** One open finding in the result card: its priority, title and place, what it means and who confirmed it. */
+function FindingItem({ finding: f, onOpen }: { finding: TeamFinding; onOpen: (id: number) => void }) {
+  return (
     <div className="finding-item card">
       <span className={`finding-priority ${f.priority}`}>{PRIORITY[f.priority]}</span>
       <div className="finding-text">
@@ -143,35 +141,44 @@ export function FindingItem({ finding: f, onOpen, card }: { finding: TeamFinding
       <FindingVerdict finding={f} />
     </div>
   );
+}
+
+/** The open high priority findings on Team overview, at most three, each a row that opens it; null without one. The Findings
+ *  row in the list counts the rest. */
+export function HighFindings({ all, onOpen }: { all: TeamFinding[]; onOpen: (id: number) => void }) {
+  const high = sorted(all.filter((f) => isOpen(f) && f.priority === "high")).slice(0, SHOWN);
+  if (!high.length) return null;
   return (
-    <div className="finding-item">
-      <span className={`finding-priority ${f.priority}`}>{PRIORITY[f.priority]}</span>
-      <button type="button" onClick={() => onOpen(f.id)}>{f.title} ›</button>
-      <code title={f.file}>{f.file}, line {f.line}</code>
-      <span className={v.mute ? "finding-verdict mute" : "finding-verdict"}>
-        <span className="slot">{v.mark && <StatusMark state={v.mark} />}</span>
-        <span>{v.short}</span>
-      </span>
-    </div>
+    <ul className="findings-block" aria-label="High priority findings">
+      {high.map((f) => {
+        const v = verdict(f);
+        return (
+          <li key={f.id}>
+            {/* The spaces are not drawn; they keep the columns apart for a screen reader. */}
+            <button type="button" className="finding-item" onClick={() => onOpen(f.id)}>
+              <span className="finding-priority high">High priority</span>{" "}
+              <span className="finding-title">{f.title}</span>{" "}
+              <code>{f.file}, line {f.line}</code>{" "}
+              <span className={v.mute ? "finding-verdict mute" : "finding-verdict"}>
+                <span className="slot">{v.mark && <StatusMark state={v.mark} />}</span>
+                <span>{v.short}</span>
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
-/** "3 findings · 1 high priority", with the way to the Findings page and, with `items`, the first of them by priority;
- *  nothing without an open one. */
-export function FindingsLine({ all, items = 0, onOpen }: { all: TeamFinding[]; items?: number; onOpen: (id?: number) => void }) {
-  const open = sorted(all.filter(isOpen));
+/** "3 findings · 1 high priority" on a stopped team's page, with the way to the Findings page; null without an open one. */
+export function FindingsLine({ all, onOpen }: { all: TeamFinding[]; onOpen: () => void }) {
+  const open = all.filter(isOpen);
   if (!open.length) return null;
-  const line = (
+  return (
     <div className="findings-line">
       <span>{countLine(open)}</span>
-      <TextAction size="sm" onClick={() => onOpen()}>View all findings ›</TextAction>
-    </div>
-  );
-  if (!items) return line;
-  return (
-    <div className="findings-block">
-      {line}
-      <ul>{open.slice(0, items).map((f) => <li key={f.id}><FindingItem finding={f} onOpen={onOpen} /></li>)}</ul>
+      <TextAction size="sm" onClick={onOpen}>View all findings ›</TextAction>
     </div>
   );
 }

@@ -12,13 +12,13 @@ import type { Past } from "./FinishedCard";
 import { FindingsLine } from "./ResultCard";
 import { heldFor } from "./FixRow";
 import { helpedRoles } from "./NewTask";
-import { agentsCount, clock, dayKey, errorText, plural, taskTitle } from "./format";
+import { agentsCount, clock, dayKey, errorText, plural } from "./format";
 import { shortPath } from "./ProjectStep";
 import { isOpen } from "./findingText";
 import { agentFinished, bare, failedStart, ran, type ListModel } from "./listModel";
 import { REPO, REPORT } from "./links";
 import Offline from "./Offline";
-import TeamOverview from "./TeamOverview";
+import TeamOverview, { TaskTitle } from "./TeamOverview";
 import "./TeamOverview.css";
 import { useTask } from "./useTask";
 import type { Delivery } from "./MessageWaiting";
@@ -222,8 +222,8 @@ function TeamFailed({ team, agents, failed, onChanged }: { team: string; agents:
   return (
     <div className="agent-panel">
       <div className="overview-head">
-        <div className="overview-title"><h2 title={task ?? undefined}>{task ? taskTitle(task) : team}</h2><p>{agentsCount(agents)}, not started</p></div>
-        <Key size="sm" disabled>+ New instruction</Key>
+        <div className="overview-title"><TaskTitle team={team} task={task} /><p>{agentsCount(agents)}, not started</p></div>
+        <Key size="sm" disabled>New instruction</Key>
       </div>
       <div className="panel-lower team-failed">
         <div className="panel-card needs" data-testid="card" data-card>

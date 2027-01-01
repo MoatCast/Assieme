@@ -22,21 +22,29 @@
 .flow-note { position: absolute; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--color-surface); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .flow-note.held { color: var(--color-assieme); }
 
+.view-face { position: relative; display: block; flex-shrink: 0; width: 28px; height: 28px; overflow: hidden; }
+.view-face > span { position: absolute; }
+.view-face > span:has(.dot) { inset: 0; display: grid; place-items: center; } /* Musicians off: the state's dot */
+.view-state { display: flex; align-items: center; gap: var(--spacing-1_5); min-width: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.view-state .slot { display: flex; flex-shrink: 0; width: 14px; }
+.view-state .words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.view-state.needs { color: var(--color-needs-you-text); }
+.view-state.checking { color: var(--color-assieme); }
+.view-state.faint { color: var(--color-text-mute); }
+
 .flow-list > li { display: grid; grid-template-columns: 64px minmax(0, 1fr); }
 .flow-list > li + li { box-shadow: inset 0 1px var(--color-border-strong); }
 .flow-list .step { color: var(--color-text-mute); font: var(--text-sm)/var(--size-hit) var(--font-ui); }
-.flow-row { display: grid; grid-template-columns: var(--view-name) 212px minmax(0, 1fr); column-gap: var(--spacing-3); align-items: start; width: 100%; min-height: var(--size-hit); padding: var(--spacing-0_5) 0;
+.flow-row { display: grid; grid-template-columns: var(--view-name) 224px minmax(0, 1fr); align-items: start; width: 100%; min-height: var(--size-hit); padding: var(--spacing-0_5) 0;
   border: 0; border-radius: var(--radius-sm); background: none; text-align: left; cursor: pointer; }
 .flow-row:hover { background: var(--color-raised); }
 .flow-row:focus-visible { outline-offset: -2px; }
 .flow-row .work { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); overflow-wrap: anywhere; }
-/* Assieme's row stands at the bottom, over the notes; a rule parts it from the map. */
+/* Assieme's line stands at the bottom, where the Score has it. */
 .flow .view-body { display: flex; flex: 1; flex-direction: column; }
-.flow-assieme { display: grid; grid-template-columns: minmax(0, 1fr) 180px; align-items: center; height: var(--spacing-8); margin-top: auto; }
-.flow-assieme .role { color: var(--color-assieme); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.flow-map + .flow-assieme { margin-inline: calc(var(--spacing-7) * -1); padding-inline: var(--spacing-7); border-top: 1px solid var(--color-border); }
+.flow .helped { margin-top: auto; }
 /* Narrow: the state beside the agent's name, the work under both. */
-.flow.narrow .flow-row { grid-template-columns: fit-content(60%) minmax(0, 1fr); padding-block: var(--spacing-1); }
+.flow.narrow .flow-row { grid-template-columns: fit-content(60%) minmax(0, 1fr); column-gap: var(--spacing-3); padding-block: var(--spacing-1); }
 .flow.narrow .flow-row .role { min-width: 94px; }
 .flow.narrow .flow-row .work { grid-column: 1 / -1; }
 .flow.narrow .flow-row .work:empty, .flow.narrow .flow-row .slot:empty { display: none; }

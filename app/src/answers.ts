@@ -3,7 +3,7 @@ import type { HeldAnswer, Pane } from "./bridge";
 
 export type Answer = {
   role: string;
-  /** null: a key that sends the agent no words ("Keep paused"). */
+  /** null: a key that sends the agent no words ("Wait until midnight"). */
   label: string | null;
   held: HeldAnswer | null;
   /** When it was given, in ms. */

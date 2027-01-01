@@ -19,7 +19,8 @@ vi.mock("./FirstRun", async () => {
   };
 });
 vi.mock("./Window", () => ({
-  default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onAddTasks, onOtherApps, onHelp, onMerged, onDiscarded, onWaiting }: {
+  default: ({ team, opening, cutOff, onCutOffStarted, open, boardKey, onNewTeam, onNewTask, onAddTasks, onOtherApps, onHelp, onMerged, onDiscarded, onWaiting, onBudget, readKey }: {
+    onBudget: (b: object | null) => void; readKey: number;
     onWaiting: (w: object[]) => void; team: string | null; opening: string | null; cutOff: { team: string }[]; onCutOffStarted: (t: string) => void; open: { role: string | null; view: string | null } | null; boardKey: number;
     onNewTeam: () => void; onNewTask: () => void; onAddTasks: (d: object[], addAgent?: boolean) => void; onOtherApps: () => void; onHelp?: () => void; onMerged: (m: object, of: string) => void; onDiscarded: (t: string, r: object | undefined, of: string) => void;
   }) => (
@@ -28,6 +29,9 @@ vi.mock("./Window", () => ({
       {cutOff.map((t) => <button type="button" key={t.team} onClick={() => onCutOffStarted(t.team)}>offer for {t.team}</button>)}
       <span data-testid="open-view">{open?.view ?? ""}</span>
       <button type="button" onClick={() => onWaiting([["payments-api", "tester"], ["alpha", "a"], ["payments-api", "builder"], ["beta", "b"], ["ml-pipeline", "x", "gpu-box"]].map(([team, role, machine]) => ({ team, role, machine })))}>read work to review</button>
+      <span>read again {readKey}</span>
+      <button type="button" onClick={() => onBudget({ limit: 8e6, allowed: 10e6, used: 4.2e6, at_limit: "pause", warn_at: 80, agents: [] })}>read the budget</button>
+      <button type="button" onClick={() => onBudget({ limit: null, allowed: null, used: 4.2e6, at_limit: "pause", agents: [] })}>read a budget without a limit</button>
       <button type="button" onClick={onNewTeam}>empty new team</button>
       <button type="button" onClick={onNewTask}>board new task</button>
       <button type="button" onClick={onOtherApps}>other apps</button>
@@ -156,7 +160,7 @@ test("no tabs: the window holds every view, and New task lives on the Board", as
   expect(screen.queryByRole("tablist")).toBeNull();
   expect(screen.queryByRole("tab")).toBeNull();
   expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
-  expect(screen.getByRole("button", { name: "+ Add agent" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add agent" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "board new task" }));
   expect(screen.getByText("new task for beta")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "task added" }));
@@ -224,7 +228,7 @@ test("+ Add agent from a finding's task: the task comes back with the person's w
   fireEvent.click(screen.getByRole("button", { name: "no agent added" }));
   expect(screen.getByText(/^new task for/).textContent).toBe("new task for beta: Fix: sign-in, my words");
   fireEvent.click(screen.getByRole("button", { name: "closed without a task" }));
-  fireEvent.click(screen.getByRole("button", { name: "+ Add agent" })); // from the bar: no task follows
+  fireEvent.click(screen.getByRole("button", { name: "Add agent" })); // from the bar: no task follows
   fireEvent.click(screen.getByRole("button", { name: "agent added" }));
   expect(screen.queryByText(/^new task for/)).toBeNull();
 });
@@ -374,19 +378,65 @@ test("the This Mac menu lists found teams too, with what each is doing, then New
   await flush();
   fireEvent.click(switcher());
   const teams = screen.getAllByRole("menuitemradio");
-  expect(teams.map(ticked)).toEqual(["✓alpha2 agents · 1 needs you", "docsOutside Assieme"]);
-  expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Open in new window", "Open in new window", "New team…⌘N", "Connect a machine…", "Stop alpha…"]);
+  expect(teams.map(ticked)).toEqual(["✓alpha1 needs you", "docsOutside Assieme"]);
+  expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Open in new window", "Open in new window", "Team brief…", "Add agent…", "Stop alpha…", "New team…⌘N", "Connect a machine…"]);
 });
 
-test("each team's hint: who needs you, then changes to review, then its agents; a team outside Assieme is counted too", async () => {
+test("the team's own part: its name, Team brief, Add agent, Daily limits with today's use, and Stop", async () => {
+  snap.current = SNAP([row("alpha", "a")], { found_teams: ["docs"] });
+  b.briefGet.mockReturnValue(new Promise(() => {}));
+  render(<Shell />);
+  await flush();
+  const own = (read?: string) => {
+    if (read) fireEvent.click(screen.getByText(read));
+    fireEvent.click(switcher());
+    const rows = screen.getAllByRole("menuitem").map((i) => i.textContent).filter((t) => t !== "Open in new window");
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    return rows;
+  };
+  expect(own("read the budget")).toEqual(["Team brief…", "Add agent…", "Daily limits…4.2M of 10M tokens", "Stop alpha…", "New team…⌘N", "Connect a machine…"]);
+  expect(own("read a budget without a limit")[2]).toBe("Daily limits…4.2M tokens");
+  fireEvent.click(switcher());
+  expect([...document.querySelectorAll(".ui-menu-heading")].map((h) => h.textContent)).toEqual(["On This MacReady now", "alpha"]);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Team brief…" }));
+  expect(await screen.findByRole("dialog", { name: "Team brief" })).toBeInTheDocument();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  pick("docs"); // Assieme only watches it: its limits are all there is to set
+  expect(own("read the budget")).toEqual(["Daily limits…4.2M of 10M tokens", "New team…⌘N", "Connect a machine…"]);
+});
+
+test("Daily limits stays open, with what was typed, when the window moves to another team; Save goes to the team it was opened for", async () => {
+  b.teamMap.mockResolvedValue({ team: "alpha", panes: [], done: [] });
+  b.budgetSet.mockReset().mockResolvedValue({});
+  render(<Shell />);
+  await flush();
+  pick("alpha");
+  fireEvent.click(screen.getByText("read the budget"));
+  fireEvent.click(switcher());
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Daily limits…/ }));
+  await flush();
+  expect(screen.getByText("window for alpha").closest(".shell-page")).toHaveAttribute("inert");
+  fireEvent.change(screen.getByRole("textbox", { name: /^The whole team/ }), { target: { value: "12" } });
+  act(() => snap.report!(SNAP([row("beta", "b"), row("gamma", "c")]))); // alpha stopped
+  expect(screen.queryByText("window for alpha")).toBeNull();
+  expect(screen.getByRole("textbox", { name: /^The whole team/ })).toHaveValue("12");
+  expect(screen.getByText("read again 0")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await flush();
+  expect(b.budgetSet).toHaveBeenCalledWith("alpha", { "*": 12e6 }, "pause");
+  expect(screen.queryByRole("dialog", { name: "Daily limits" })).toBeNull();
+  expect(screen.getByText("read again 1")).toBeInTheDocument(); // the new limit shows at once
+});
+
+test("each team's hint: who needs you, then changes to review, then that it runs outside Assieme; else none", async () => {
   snap.current = SNAP([row("alpha", "a"), row("beta", "b"), row("gamma", "c")], { found_teams: ["docs", "notes"] });
   b.listTeams.mockResolvedValueOnce({ teams: [{ name: "alpha", agents: 1, need: 1, to_review: 2 }, { name: "beta", agents: 1, need: 0, to_review: 2 },
     { name: "gamma", agents: 1, need: 0, to_review: 0 }, { name: "docs", kind: "found", agents: 2, need: 0 }, { name: "notes", kind: "found", agents: 3, need: 1 }], found_agents: [] });
   render(<Shell />);
   await flush();
   fireEvent.click(switcher());
-  expect(screen.getAllByRole("menuitemradio").map((x) => x.textContent)).toEqual(["alpha1 agent · 1 needs you", "beta2 changes to review", "gamma1 agent",
-    "docs2 agents outside Assieme", "notes3 agents · 1 needs you"]);
+  expect(screen.getAllByRole("menuitemradio").map((x) => x.textContent)).toEqual(["alpha1 needs you", "beta2 changes to review", "gamma",
+    "docsOutside Assieme", "notes1 needs you"]);
 });
 
 test("teams on another machine are grouped under it, after this Mac", async () => {
@@ -472,12 +522,14 @@ test("who needs you comes from the service: a question it found counts though th
   expect(screen.getByRole("menuitemradio", { name: /^beta/ }).textContent).toContain("2 need you"); // b is at its daily limit
 });
 
-test("the top bar is Team brief, + Add agent and Settings; the musicians' mode is in Settings, not here", async () => {
+test("the top bar is Add agent and the Settings gear; Team brief is in the team menu, and the musicians' mode in Settings", async () => {
   b.listTeams.mockResolvedValue({ teams: [], found_agents: [] });
   render(<Shell />);
   await flush();
   const bar = document.querySelector(".shell-actions")!;
-  expect([...bar.querySelectorAll("button")].map((x) => x.textContent)).toEqual(["Team brief", "+ Add agent", "Settings"]);
+  expect([...bar.querySelectorAll("button")].map((x) => x.textContent)).toEqual(["Add agent", ""]);
+  expect(within(bar as HTMLElement).getByRole("button", { name: "Settings" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Team brief" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Appearance" })).toBeNull();
 });
 
@@ -487,7 +539,7 @@ test("another team needs you: the switcher says so and its menu shows who; two t
   pick("alpha");
   expect(switcher().textContent).toBe("alphabeta needs you");
   fireEvent.click(screen.getByRole("button", { name: "Team: alpha, beta needs you" }));
-  expect(screen.getAllByRole("menuitemradio").map(ticked)).toEqual(["✓alpha1 agent", "beta1 agent · 1 needs you", "gamma1 agent"]);
+  expect(screen.getAllByRole("menuitemradio").map(ticked)).toEqual(["✓alpha", "beta1 needs you", "gamma"]);
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   act(() => snap.report!(SNAP([row("alpha", "a"), row("beta", "b", "blocked"), row("gamma", "c", "blocked"), row("gamma", "d", "blocked")])));
   expect(switcher().textContent).toBe("alpha2 teams need you");
@@ -526,13 +578,23 @@ test("the dot: another team has changes to review, said in words; news takes its
   await flush();
   pick("alpha");
   expect(switcher().getAttribute("aria-label")).toBe("Team: alpha, docs-site has 2 changes to review");
-  expect(dot()?.getAttribute("title")).toBe("docs-site has 2 changes to review");
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const hovered = () => {
+    fireEvent.pointerEnter(dot()!);
+    act(() => void vi.advanceTimersByTime(300));
+    const text = screen.getByRole("tooltip").textContent;
+    fireEvent.pointerLeave(dot()!);
+    act(() => void vi.advanceTimersByTime(100));
+    return text;
+  };
+  expect(hovered()).toBe("docs-site has 2 changes to review");
   act(() => snap.report!(SNAP([row("alpha", "a"), row("docs-site", "b"), row("infra", "c")], { failed_schedules: [{ id: "s1", name: "Update dependencies" }] })));
   expect(dot()).toBeNull();
   expect(switcher().getAttribute("aria-label")).toBe("Team: alpha, Update dependencies didn’t start");
   pick("docs-site"); // alpha has changes of its own
   act(() => snap.report!(SNAP([row("alpha", "a"), row("docs-site", "b"), row("infra", "c")])));
-  expect(dot()?.getAttribute("title")).toBe("alpha has 4 changes to review");
+  expect(hovered()).toBe("alpha has 4 changes to review");
 });
 
 test("a stopped team's changes to review: in the menu while another team runs, and its first review opens over that team", async () => {
@@ -706,10 +768,10 @@ test("Add agent is there for a team started in Assieme, not a found one", async 
   snap.current = SNAP([row("alpha", "a")], { found_teams: ["docs"] });
   render(<Shell />);
   await flush();
-  fireEvent.click(screen.getByRole("button", { name: "+ Add agent" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
   expect(screen.getByText("add agent to alpha: a")).toBeInTheDocument();
   pick("docs");
-  expect(screen.queryByRole("button", { name: "+ Add agent" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add agent" })).toBeNull();
 });
 
 test("Settings opens from the gear and closes", async () => {
@@ -1002,14 +1064,14 @@ const openSubmenu = () => {
 
 test("with no folders the menu is as before", async () => {
   await withFolders([]);
-  expect(screen.getAllByRole("menuitemradio").map(ticked)).toEqual(["alpha1 agent", "✓beta1 agent · 1 needs you", "gamma1 agent"]);
+  expect(screen.getAllByRole("menuitemradio").map(ticked)).toEqual(["alpha", "✓beta1 needs you", "gamma"]);
   expect(screen.getByRole("menu").querySelectorAll("[aria-expanded]")).toHaveLength(0);
 });
 
 test("teams show inside an open folder and a closed folder shows its count and who needs you", async () => {
   snap.current = SNAP([row("alpha", "a"), row("beta", "b", "blocked"), row("gamma", "c"), row("delta", "d")]);
   await withFolders([NW(), { folder: "Side projects", open: false, teams: ["beta", "gamma", "delta"] }]);
-  expect(menuRows()).toEqual(["Northwind", "  alpha1 agent", "Side projects3 teams · 1 needs you", "New team…⌘N", "Connect a machine…", "Stop beta…"]);
+  expect(menuRows()).toEqual(["Northwind", "  alpha", "Side projects3 teams · 1 needs you", "Team brief…", "Add agent…", "Stop beta…", "New team…⌘N", "Connect a machine…"]);
   expect(screen.getByRole("menuitem", { name: /^Northwind/ }).getAttribute("aria-expanded")).toBe("true");
 });
 
@@ -1028,7 +1090,7 @@ test("the menu reads folders each time it opens", async () => {
   b.getSettings.mockResolvedValue({ folders: [NW(false)] });
   fireEvent.click(switcher());
   await flush();
-  expect(menuRows().slice(0, 3)).toEqual(["Northwind1 team", "✓beta1 agent · 1 needs you", "gamma1 agent"]);
+  expect(menuRows().slice(0, 3)).toEqual(["Northwind1 team", "✓beta1 needs you", "gamma"]);
 });
 
 test("toggling a folder saves whether it is open", async () => {
@@ -1133,7 +1195,7 @@ test("two quick changes are saved in order", async () => {
   expect(b.setSetting).toHaveBeenLastCalledWith("folders", [NW(true)]);
   expect(menuRows()[0]).toBe("Northwind"); // the first answer doesn't undo the second change
   await act(async () => answer({ folders: [NW(true)] }));
-  expect(menuRows()[1]).toBe("  alpha1 agent");
+  expect(menuRows()[1]).toBe("  alpha");
 });
 
 test("a failed save shows a notice and reads the folders again", async () => {

@@ -7,7 +7,6 @@ import { MAP, Q, fixRow, pane, starting, waitingFor } from "./test/fixtures/wind
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
-vi.mock("./DailyLimits", async (actual) => ({ ...(await actual<typeof import("./DailyLimits")>()), default: () => <div data-testid="limits-sheet" /> }));
 
 import { listModel } from "./listModel";
 import type { Answer } from "./answers";
@@ -21,7 +20,7 @@ const TeamOverview = (p: Omit<Parameters<typeof Overview>[0], "answers" | "onAns
 };
 const node = (role: string) => ({ role, state: "working" as const, since_s: 60, agent: "claude" as const, parent: null, group: null });
 const show = async (map: TeamMap, over: Partial<Parameters<typeof TeamOverview>[0]> = {}) => {
-  const props = { team: "shop", map, model: listModel(map, over.waiting ?? [], [], {}, new Date(), [], false, over.cut), cut: undefined, onFailed: vi.fn(), findings: null, waiting: [], onSelectAgent: vi.fn(), onMessage: vi.fn(),
+  const props = { team: "shop", map, model: listModel(map, over.waiting ?? [], [], {}, new Date(), [], over.cut), cut: undefined, onFailed: vi.fn(), findings: null, waiting: [], onSelectAgent: vi.fn(), onMessage: vi.fn(),
     onFindings: vi.fn(), onNewTask: vi.fn(), onOtherApps: vi.fn(), onSeeAll: vi.fn(), onReview: vi.fn(), onRefresh: vi.fn(), onOpenFixes: vi.fn(), ...over };
   const view = render(<TeamOverview {...props} />);
   await flush();
@@ -43,37 +42,34 @@ beforeEach(() => {
 
 const line = () => document.querySelector(".overview-head p")?.textContent;
 const at = (h: number, m: number) => new Date(2026, 11, 23, h, m).getTime();
-const clockAt = (h: number, m: number) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(at(h, m)); };
 afterEach(() => { vi.useRealTimers(); });
 const BUDGET = { limit: 10_000_000, allowed: null, used: 4_200_000, at_limit: "pause" as const, agents: [] };
 
-test("the header: the task, how far it is, since when it runs and today's tokens, which open the daily limits", async () => {
-  clockAt(14, 31);
+test("the header: the task, and how far it is", async () => {
   await show(MAP({ panes: [pane("a"), pane("b")], tasks: { done: 1, review: 2, total: 6 }, started_ms: at(11, 20), running_min: 191, budget: { ...BUDGET, warn_at: 40 } }));
   expect(screen.getByRole("heading", { level: 2, name: "Add retry with backoff" })).toBeInTheDocument();
-  expect(line()).toBe("1 of 6 tasks done, 2 in review · Running since 11:20 · 4.2M of 10M tokens today ›");
-  const used = button("4.2M of 10M tokens today ›");
-  expect(used).toHaveAttribute("title", "shop has used 4.2M of its 10M tokens today.");
-  fireEvent.click(used);
-  expect(screen.getByTestId("limits-sheet")).toBeInTheDocument();
+  expect(line()).toBe("1 of 6 tasks done");
 });
 
-test("the header while the team starts, once it has finished, and without tasks or a limit", async () => {
-  clockAt(14, 40);
-  const early = MAP({ nodes: ["a", "b"].map(node), budget: { ...BUDGET, used: 0 } });
+test("the header while the team starts, once it has finished, and without tasks", async () => {
+  const early = MAP({ nodes: ["a", "b"].map(node), tasks: { done: 0, review: 0, total: 3 }, budget: { ...BUDGET, used: 0 } });
   await show(early, { starting: true, model: listModel(early, [], [starting([{ role: "a", state: "starting" }, { role: "b", state: "starting" }])], {}) });
-  expect(line()).toBe("2 agents are starting · 0 of 10M tokens today ›");
+  expect(line()).toBe("2 agents are starting");
   cleanup();
-  b.teamTimeline.mockResolvedValue({ roles: [{ role: "a", step: 1, spans: [{ from: new Date(at(14, 10)).toISOString(), to: new Date(at(14, 31)).toISOString(), state: "busy" }] }], handovers: [] });
-  await show(MAP({ panes: [pane("a", { state: "idle", since_s: 540 })], tasks: { done: 1, review: 0, total: 1 }, started_ms: at(14, 10), running_min: 30, budget: { ...BUDGET, limit: 2_000_000, used: 400_000 } }));
-  expect(line()).toBe("1 of 1 task done · Ran from 14:10 to 14:31 · 400K of 2M tokens today ›");
+  await show(MAP({ panes: [pane("a", { state: "idle", since_s: 540 })], tasks: { done: 1, review: 0, total: 1 }, started_ms: at(14, 10), running_min: 30 }));
+  expect(line()).toBe("1 of 1 task done");
   cleanup();
-  // brought back at 14:35, after its work
-  await show(MAP({ panes: [pane("a", { state: "idle", since_s: 300 })], started_ms: at(14, 35), running_min: 5, budget: { ...BUDGET, limit: null } }));
-  expect(line()).toBe("Ran from 14:10 to 14:31 · 4.2M tokens today ›");
+  await show(MAP({ panes: [pane("a")], started_ms: at(14, 10), running_min: 30, budget: BUDGET }));
+  expect(line()).toBeUndefined();
+});
+
+test("pointing at a title that shows less than the whole task says the task", async () => {
+  await show(MAP({ panes: [pane("a")] }));
+  expect(document.querySelector(".overview-title [role=tooltip]")).toBeNull();
   cleanup();
-  await show(MAP({ panes: [pane("a")], started_ms: at(14, 10), running_min: 30, budget: { ...BUDGET, limit: null } }));
-  expect(line()).toBe("Running since 14:10 · 4.2M tokens today ›");
+  b.teamTask.mockResolvedValue({ task: "Add retry with backoff. Keep the old limit." });
+  await show(MAP({ panes: [pane("a")] }));
+  expect(screen.getByRole("heading", { level: 2, name: "Add retry with backoff" })).toHaveAccessibleDescription("Add retry with backoff. Keep the old limit.");
 });
 
 test("a task that ends with a full stop gets no second one (bug 52)", async () => {
@@ -88,23 +84,13 @@ test("a team with no brief has its own name as the title", async () => {
   expect(screen.getByRole("heading", { level: 2, name: "shop" })).toBeInTheDocument();
 });
 
-test("running since: the brain's start time, not now minus whole minutes", async () => {
-  const started = new Date(2026, 10, 29, 15, 46, 50).getTime();
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(2026, 10, 29, 15, 48, 10)); // 1 min 20 s later: now minus 1 whole minute reads 15:47
-  try {
-    await show(MAP({ panes: [pane("a")], running_min: 1, started_ms: started }));
-    expect(screen.getByRole("heading", { level: 2 }).nextElementSibling!.textContent).toBe("Running since 15:46");
-  } finally { vi.useRealTimers(); }
-});
-
 test("what Assieme did stands under the view, once: at most three notes, the link to all, and the fixes' settings", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 11, 23, 14, 32));
   try {
     const done = ["a", "b", "c", "d"].map((r, i) => fixRow(r, "fixed", `13:0${i}`)).reverse();
     const props = await show(MAP({ panes: ["a", "b", "c", "d"].map((r) => pane(r)), done: [...done, fixRow("a", "fixed", "13:00", { day: "2026-12-22" })], fixes_today: { fixed: 4, checking: 0 } }));
-    expect(screen.queryByText(/What Assieme did today/)).toBeNull();
+    openHelp();
     const score = within(document.querySelector<HTMLElement>(".overview-view > :not([inert])")!);
     expect(score.getAllByText("Fixed")).toHaveLength(3);
     fireEvent.click(score.getByRole("button", { name: "See all 4 in Activity ›" })); // yesterday's isn't one of them
@@ -114,23 +100,46 @@ test("what Assieme did stands under the view, once: at most three notes, the lin
   } finally { vi.useRealTimers(); }
 });
 
+test("Assieme's line opens its row in place and is remembered: after a remount, for another team, and in Flow", async () => {
+  const map = MAP({ panes: [pane("a")] });
+  await show(map);
+  const line = () => chosen().getByRole("button", { name: "Assieme is watching 1 agent" });
+  const first = line();
+  expect(first).toHaveAttribute("aria-expanded", "false");
+  expect(document.querySelector(".score ~ .fix-notes")).toBeNull();
+  first.focus();
+  fireEvent.click(first);
+  expect(line()).toBe(first);
+  expect(first).toHaveFocus();
+  expect(first).toHaveAttribute("aria-expanded", "true");
+  expect(document.querySelector(".score ~ .fix-notes")).not.toBeNull();
+  expect(localStorage.getItem("assieme.helpOpen")).toBe("open");
+  cleanup();
+  await show({ ...map, team: "other" }, { team: "other" });
+  fireEvent.click(line());
+  expect(line()).toHaveAttribute("aria-expanded", "false");
+  expect(document.querySelector(".score ~ .fix-notes")).toBeNull();
+  expect(localStorage.getItem("assieme.helpOpen")).toBeNull();
+});
+
+const openHelp = () => fireEvent.click(chosen().getByRole("button", { name: /^Assieme (helped|is watching)/ }));
 const chosen = () => within(document.querySelector<HTMLElement>(".overview-view > :not([inert])")!);
 
-test("a starting team shows every agent, in the team's order, and says when their lines begin", async () => {
+test("a starting team shows every agent, in the team's order", async () => {
   const early = MAP({ panes: [pane("b")], nodes: [node("a"), node("b")] });
   await show(early, { starting: true, model: listModel(early, [], [starting([{ role: "a", state: "starting" }, { role: "b", state: "starting" }])], {}) });
-  expect(screen.getByText("Each agent’s line begins when it starts work.")).toBeInTheDocument();
   expect([...document.querySelectorAll("button.score-row")].map((x) => x.getAttribute("aria-label"))).toEqual(["a, starting…", "b, starting…"]);
 });
 
-test("a team without findings says where they appear; no problems is claimed only while no agent waits or is stuck", async () => {
+test("no problems is claimed only while no agent waits or is stuck", async () => {
   const NONE = { findings: [], files_changed: false };
   await show(MAP({ panes: [pane("a"), pane("b")] }), { findings: NONE, answeredAt: new Date(2026, 11, 23, 14, 31).getTime() });
-  expect(screen.getByText("Questions and findings from your agents appear here")).toBeInTheDocument();
+  openHelp();
   expect(chosen().getByText("No problems, checked at 14:31")).toBeInTheDocument();
   for (const p of [pane("b", { state: "asking" }), pane("b", { state: "stuck" }), pane("b", { state: "idle", paused_by_fix: true }), pane("b", { state: "at-limit" })]) {
     cleanup();
     await show(MAP({ panes: [pane("a"), p] }), { findings: NONE });
+    expect(chosen().getByText("Watching")).toBeInTheDocument(); // still open
     expect(screen.queryByText(/No problems/)).toBeNull();
   }
 });
@@ -138,6 +147,7 @@ test("a team without findings says where they appear; no problems is claimed onl
 test("with the fixes off Assieme doesn't say that it fixes problems", async () => {
   b.getSettings.mockResolvedValue({ ...SETTINGS, fixes: { nudge: "off", compact: "off", quiet: "off" } });
   await show(MAP({ panes: [pane("a")] }));
+  openHelp();
   expect(screen.queryByText(/Assieme fixes it/)).toBeNull();
   expect(chosen().getByRole("button", { name: "Automatic fixes: off ›" })).toBeInTheDocument();
 });
@@ -166,17 +176,18 @@ const ORDER = [".overview-notice", ".overview-head", ".overview-card", ".result"
 /** The parts of the page, as they stand in it. */
 const parts = () => [...document.querySelector(".overview")!.children].map((x) => ORDER.find((c) => x.matches(c)));
 
-test("the order: header, findings, the view, and no line about other teams; with a card it stands first and the findings are one line", async () => {
+test("the order: header, the card, the high priority findings, the view, and no line about other teams", async () => {
   const props = await show(MAP({ panes: [pane("builder"), TWO[1]] }), { findings: { findings: FOUR, files_changed: false }, waiting: [waitingFor("docs-writer", 3, "website")] });
   expect(parts()).toEqual([".overview-head", ".findings-block", ".overview-view"]);
   expect(document.body.textContent).not.toContain("website"); // the team switcher says it
-  expect(screen.getByText("4 findings · 2 high priority")).toBeInTheDocument();
-  expect(document.querySelectorAll(".finding-item")).toHaveLength(3);
-  fireEvent.click(button("View all findings ›"));
-  expect(props.onFindings).toHaveBeenCalled();
+  const block = document.querySelector(".findings-block")!.textContent;
+  fireEvent.click(document.querySelectorAll(".finding-item")[1]);
+  expect(props.onFindings).toHaveBeenCalledWith(2);
   cleanup();
   await show(MAP({ panes: [asking("builder", 60), TWO[1]] }), { findings: { findings: FOUR, files_changed: false } });
-  expect(parts()).toEqual([".overview-head", ".overview-card", ".findings-line", ".overview-view"]);
+  expect(parts()).toEqual([".overview-head", ".overview-card", ".findings-block", ".overview-view"]);
+  expect(document.querySelector(".findings-block")!.textContent).toBe(block);
+  expect(screen.queryByText("View all findings ›")).toBeNull();
 });
 
 test("a finished team shows its result card, and no other card or findings line", async () => {
@@ -202,11 +213,11 @@ test("Score is the default; Flow stays chosen after a remount and for another te
   await show(map);
   const seg = (name: string) => screen.getByRole("radio", { name });
   expect(seg("Score")).toBeChecked();
-  expect(screen.getByText("Today, agent by agent")).toBeInTheDocument();
-  expect(within(seg("Score")).getByTitle("Each agent over time")).toBeInTheDocument();
-  expect(within(seg("Flow")).getByTitle("How work moves between agents")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Today, agent by agent" })).toBeInTheDocument();
+  expect(seg("Score")).toHaveAccessibleDescription("Each agent over time");
+  expect(seg("Flow")).toHaveAccessibleDescription("How work moves between agents");
   fireEvent.click(seg("Flow"));
-  expect(screen.getByText("How work moves through the team")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "How work moves through the team" })).toBeInTheDocument();
   expect(localStorage.getItem("assieme.overviewView")).toBe("flow");
   cleanup();
   await show({ ...map, team: "other" }, { team: "other" });
@@ -239,24 +250,24 @@ test("the view keeps focus on its control when it changes", async () => {
   expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Flow" }));
 });
 
-test("+ New instruction is in the header, can't be used until an agent runs, and never on a team Assieme only watches", async () => {
+test("New instruction is in the header, can't be used until an agent runs, and never on a team Assieme only watches", async () => {
   const props = await show(MAP({ panes: [pane("a")] }));
-  expect(button("+ New instruction").closest(".overview-head")).not.toBeNull();
-  fireEvent.click(button("+ New instruction"));
+  expect(button("New instruction").closest(".overview-head")).not.toBeNull();
+  fireEvent.click(button("New instruction"));
   fireEvent.click(screen.getByRole("menuitem", { name: /^Add a Board task…/ }));
   expect(props.onNewTask).toHaveBeenCalled();
   cleanup();
   await show(MAP({ nodes: [node("a")] }), { starting: true });
-  expect(button("+ New instruction")).toBeDisabled();
+  expect(button("New instruction")).toBeDisabled();
   cleanup();
   await show(MAP({ found: true, run_by_assieme: false, panes: [pane("a")] }));
-  expect(screen.queryByRole("button", { name: "+ New instruction" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "New instruction" })).toBeNull();
 });
 
 // ---- the one card
 
 const asking = (role: string, since_s: number) => pane(role, { state: "asking", since_s, fix: Q(`${role}?`) });
-const cardLabel = () => document.querySelector(".overview-card .ui-card-label")?.textContent;
+const cardLabel = () => document.querySelector(".overview-card .ui-card-label .label")?.textContent;
 const next = () => document.querySelector<HTMLButtonElement>(".overview-card .overview-next");
 const answer = (name: string) => act(async () => { fireEvent.click(button(name)); });
 const digit = (key: string) => act(async () => { fireEvent.keyDown(document.body, { key }); });
@@ -266,7 +277,7 @@ test("the digit does not answer a question that has just appeared", async () => 
   await show(MAP({ panes: [asking("planner", 720), asking("tester", 240)] }));
   await answer("Behind a flag");
   await flush();                               // planner is answered: tester's card stands in its place
-  expect(cardLabel()).toBe("tester is waiting for you");
+  expect(cardLabel()).toBe("tester asks");
   await digit("1");
   expect(b.paneAct).toHaveBeenCalledTimes(1);  // the digits wait 600 ms after the card changed
   await tick(650);
@@ -289,13 +300,13 @@ test("a question that comes up where there was no card, or another kind of card,
 
 test("the agent that waits longest has the card; Next shows the others in the same place, round and round", async () => {
   const props = await show(MAP({ panes: [asking("tester", 240), asking("planner", 720), pane("a")] }));
-  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(cardLabel()).toBe("planner asks");
   expect(next()!.textContent).toBe("Next: tester, 4 min ›");
   fireEvent.click(next()!);
-  expect(cardLabel()).toBe("tester is waiting for you");
+  expect(cardLabel()).toBe("tester asks");
   expect(next()!.textContent).toBe("Next: planner, 12 min ›");
   fireEvent.click(next()!);
-  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(cardLabel()).toBe("planner asks");
   expect(props.onSelectAgent).not.toHaveBeenCalled(); // not the agent's own panel
 });
 
@@ -304,7 +315,7 @@ test("the card on screen stays when another agent has waited longer, and one age
   expect(next()).toBeNull();
   const map = MAP({ panes: [asking("tester", 245), asking("planner", 720)] });
   view.rerender(<TeamOverview {...props} map={map} model={listModel(map, [], [], {})} />);
-  expect(cardLabel()).toBe("tester is waiting for you");
+  expect(cardLabel()).toBe("tester asks");
   expect(next()!.textContent).toContain("planner");
 });
 
@@ -317,7 +328,7 @@ test("what was sent is said with Undo, and undoing brings the question back", as
   expect(document.querySelector(".notice")!.textContent).toContain("Sent to planner at 14:31: “Behind a flag”");
   await answer("Undo");
   expect(b.answerUndo).toHaveBeenCalledWith("h1");
-  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(cardLabel()).toBe("planner asks");
 });
 
 test("an answer that never arrived, or that waits for the person's own text, is not hidden", async () => {
@@ -347,10 +358,10 @@ test("no card and no sentence when no agent waits, or when its machine can't be 
 });
 
 test("a whole team at its daily limit is one card, and so are agents stopped by one cause", async () => {
-  const limit = { id: "l", text: "Paused", budget: "*", limit: 2_000_000, buttons: [{ id: "more", label: "Allow 2M more", kind: "budget" as const }, { id: "keep", label: "Keep paused", kind: "keep" as const }] };
+  const limit = { id: "l", text: "The team reached its 2M limit", budget: "*", limit: 2_000_000, buttons: [{ id: "more", label: "Allow 2M more", kind: "budget" as const }, { id: "keep", label: "Wait until midnight", kind: "keep" as const }] };
   await show(MAP({ panes: ["a", "b", "c"].map((r) => pane(r, { state: "idle", fix: { ...limit, id: `l-${r}` } })) }));
-  expect(cardLabel()).toBe("Team paused at its daily limit");
-  expect(screen.getByText("All 3 agents are paused until midnight")).toBeInTheDocument();
+  expect(cardLabel()).toBe("All 3 agents paused");
+  expect(screen.getByText("The team reached its 2M limit")).toBeInTheDocument();
   expect(next()).toBeNull();
   cleanup();
   await show(MAP({ panes: ["a", "b"].map((r) => pane(r, { state: "stuck", since_s: 900, cause: "can’t reach the network", fix: Q("Wait?") })) }));
@@ -425,14 +436,14 @@ test("an answer that was lost, or a question asked again, brings the card back",
   later(ask("q|1", 725));
   expect(cardLabel()).toBeUndefined();
   later(ask("q|2", 5)); // the same words, asked again
-  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(cardLabel()).toBe("planner asks");
   await tick(650);
   await answer("Behind a flag");
   later(ask("q|2", 10));
   expect(cardLabel()).toBeUndefined();
   vi.setSystemTime(at + 40_000); // the service restarted and never sent it: no reason comes, and the agent still waits
   later(ask("q|2", 50));
-  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(cardLabel()).toBe("planner asks");
 });
 
 test("suggested answers that join an answered question don't bring it back", async () => {
@@ -443,18 +454,18 @@ test("suggested answers that join an answered question don't bring it back", asy
   expect(cardLabel()).toBeUndefined();
 });
 
-test("Keep paused for the whole team leaves the place to the next agent that waits, for as long as the service keeps it", async () => {
-  const limit = (r: string, kept = false) => pane(r, { state: "idle", since_s: 900, fix: { id: `l-${r}`, text: "Paused", budget: "*", kept, limit: 2_000_000, buttons: [{ id: "more", label: "Allow 2M more", kind: "budget" }, { id: "keep", label: "Keep paused", kind: "keep" }] } });
+test("Wait until midnight for the whole team leaves the place to the next agent that waits, for as long as the service keeps it", async () => {
+  const limit = (r: string, kept = false) => pane(r, { state: "idle", since_s: 900, fix: { id: `l-${r}`, text: "The team reached its 2M limit", budget: "*", kept, limit: 2_000_000, buttons: [{ id: "more", label: "Allow 2M more", kind: "budget" }, { id: "keep", label: "Wait until midnight", kind: "keep" }] } });
   const map = (kept: boolean) => MAP({ panes: [limit("a", kept), limit("b", kept), asking("planner", 60)] });
   await show(map(false));
   expect(next()).not.toBeNull(); // the pause waits for an answer too, after the agent that needs the person
   fireEvent.click(next()!);
   await tick(650);
-  await answer("Keep paused");
-  expect(cardLabel()).toBe("planner is waiting for you");
+  await answer("Wait until midnight");
+  expect(cardLabel()).toBe("planner asks");
   cleanup();
   await show(map(true)); // another window, or after a restart
-  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(cardLabel()).toBe("planner asks");
   expect(next()).toBeNull();
 });
 
@@ -472,13 +483,14 @@ test("answering from the keyboard moves the focus to the next card", async () =>
   button("Behind a flag").focus();
   await answer("Behind a flag");
   expect(document.activeElement).toBe(document.querySelector(".overview-card [data-card]"));
-  expect(document.activeElement!.textContent).toContain("tester is waiting for you");
+  expect(document.activeElement!.textContent).toContain("tester asks");
 });
 
 test("“No problems” is not said while a change waits for the person", async () => {
   const NONE = { findings: [], files_changed: false };
   const waiting = [waitingFor("tester", 2)];
   const { view, ...props } = await show(MAP({ panes: [pane("a"), pane("b")] }), { findings: NONE });
+  openHelp();
   expect(chosen().getByText(/^No problems/)).toBeInTheDocument();
   const map = MAP({ panes: [pane("a"), pane("tester", { state: "waiting" })] });
   view.rerender(<TeamOverview {...props} map={map} model={listModel(map, waiting, [], {})} waiting={waiting} />);

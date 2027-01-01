@@ -2,10 +2,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { asked, type Answer } from "./answers";
-import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamBringBack, teamStartAgain, type CutOffTeam, type DiscardResult, type MergeResult, type RecentTeam, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
+import { agentWindow, clearRecentTeams, paneAct, recentTeams, teamBringBack, teamStartAgain, type Budget, type CutOffTeam, type DiscardResult, type MergeResult, type RecentTeam, type ReviewWaiting, type Starting, type TaskDraft, type TeamMap } from "./bridge";
 import { useDelivery } from "./MessageWaiting";
 import WindowPanel from "./WindowPanel";
-import AgentList, { VIEWS, WaitingWork, type Selection, type View } from "./AgentList";
+import AgentList, { VIEWS, WaitingWork, type Selection } from "./AgentList";
 import CutOff, { reason } from "./CutOff";
 import CommandPalette, { type PaletteAction } from "./CommandPalette";
 import { IconButton, Key, MenuItem, Sheet, Spinner, StatusMark, TextAction } from "./ui";
@@ -16,7 +16,7 @@ import Review from "./Review";
 import { names } from "./StopTeamSheet";
 import { useFindings } from "./Findings";
 import { isOpen } from "./findingText";
-import { listModel, teamFinished, type ListModel } from "./listModel";
+import { listModel, type ListModel } from "./listModel";
 import { waitingInOrder } from "./mergeOrder";
 import { useMarks } from "./marks";
 import { useTeamMap } from "./useTeamMap";
@@ -64,14 +64,6 @@ function changes(before: TeamMap, after: TeamMap, beforeModel: ListModel, afterM
   return said.join(". ");
 }
 
-/** "Last at 20:33" today; "Last on 8 Nov" on an earlier day, so an old entry never reads as today's. */
-export function lastActivity(at?: string | null, day?: string | null, today = dayKey(new Date())): string {
-  if (!at) return "";
-  if (!day || day === today) return `Last at ${at}`;
-  const [y, m, d] = day.split("-").map(Number);
-  return `Last on ${new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`;
-}
-
 /** The list hidden by its button in the top bar: remembered, unlike an agent at full size. */
 const LIST_KEY = "assieme.listHidden";
 
@@ -88,7 +80,7 @@ function useWindowSize() {
 }
 
 export default function Window({ team, opening = null, bar = null, starting, open, pollMs = 5000, boardKey = 0, paletteKey = 0, onNewTeam, onNewTask, onMerged, onDiscarded, undone,
-  onOpenFixes = () => {}, onSettings = () => {}, onHelp = () => {}, onAddAgent, onStopTeam, onTeamBrief, onFolders, onWaiting, onAddTasks, onOtherApps, cutOff = [], onCutOffStarted = () => {} }: {
+  onOpenFixes = () => {}, onSettings = () => {}, onHelp = () => {}, onAddAgent, onStopTeam, onTeamBrief, onFolders, onWaiting, onBudget, readKey = 0, onAddTasks, onOtherApps, cutOff = [], onCutOffStarted = () => {} }: {
   team: string | null;
   /** Without a team: the one just started, until the service says what runs. */
   opening?: string | null;
@@ -130,9 +122,15 @@ export default function Window({ team, opening = null, bar = null, starting, ope
   onFolders?: () => void;
   /** Every team's work to review, for the team menu. */
   onWaiting?: (waiting: ReviewWaiting[]) => void;
+  /** The team's daily limits and what it used, for the team menu; null without a map. */
+  onBudget?: (budget: Budget | null) => void;
+  /** Each change reads the team again at once. */
+  readKey?: number;
 }) {
   const { map, answeredAt, waiting, offline, error, refresh } = useTeamMap(team, pollMs);
   useEffect(() => onWaiting?.(waiting), [waiting]); // eslint-disable-line react-hooks/exhaustive-deps -- once an answer
+  useEffect(() => onBudget?.(map?.budget ?? null), [map]); // eslint-disable-line react-hooks/exhaustive-deps -- once an answer
+  useEffect(() => { if (readKey) refresh(); }, [readKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const { width, height } = useWindowSize();
   const narrow = width < NARROW_BELOW || undefined;
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
@@ -179,9 +177,9 @@ export default function Window({ team, opening = null, bar = null, starting, ope
     return agents.length ? { ...kept!, agents } : offered;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [offered, runs.join(" "), team]);
-  const model = useMemo(() => map && listModel(map, waiting, starting, recent, new Date(), findings?.findings, !!narrow, cut, mergedAt),
+  const model = useMemo(() => map && listModel(map, waiting, starting, recent, new Date(), findings?.findings, cut, mergedAt),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [map, waiting, starting, JSON.stringify(recent), findings, narrow, cut, passed, team]);
+    [map, waiting, starting, JSON.stringify(recent), findings, cut, passed, team]);
   const queue = useMemo(() => (team ? waiting : waitingInOrder(waiting)), [team, waiting]); // no team runs: the To review list
   const { sel, select: show, reviewing, review: onReview, closeReview, showMerged } = useWindowSelection({ model, team, open, waiting: queue, undone, refresh });
   useEffect(() => { if (undone) unpass(undone.team ?? team ?? "", undone.role); }, [undone]); // eslint-disable-line react-hooks/exhaustive-deps -- once an undo
@@ -269,10 +267,10 @@ export default function Window({ team, opening = null, bar = null, starting, ope
     ...(team ? VIEWS.map((v) => ({ label: v.label, key: v.key, run: () => goView(v.view) })) : []),
     { label: "Settings", key: "⌘,", run: onSettings },
   ];
-  // Answers: each open question, then its options, "planner: 1 Behind a flag".
+  // Answers: each open question, then its options, "planner: Behind a flag".
   const options: PaletteAction[] = (map?.panes ?? []).filter((p) => p.state === "asking" && p.fix).flatMap((p) =>
-    p.fix!.buttons.filter((b) => b.kind === "answer" || b.kind === "menu").map((b, i) => ({
-      label: `\`${p.role}\`: ${i + 1} ${b.label}`, asks: `\`${p.role}\` asks: ${p.fix!.text}`,
+    p.fix!.buttons.filter((b) => b.kind === "answer" || b.kind === "menu").map((b) => ({
+      label: `\`${p.role}\`: ${b.label}`, asks: `\`${p.role}\` asks: ${p.fix!.text}`,
       run: () => {
         goAgent(p.role);
         void paneAct({ team: team!, role: p.role, fix: p.fix!.id, button: b.id }).then((r) => {
@@ -341,28 +339,15 @@ export default function Window({ team, opening = null, bar = null, starting, ope
       : error ? <p className="panel-failed" role="alert">{team} could not be opened: {error}</p>
       : <p className="panel-loading" role="status"><Spinner label={null} />Opening {team ?? opening}…</p>}</div>{spoken}</div>
   );
-  const live = map.panes.filter((p) => p.state !== "exited" && p.reachable !== false).length; // terminals All terminals can show
-  const fixed = map.fixes_today?.fixed ?? 0;
   const watchOnly = map.found && !map.run_by_assieme;
-  const startingNow = model.starting;
-  const finished = teamFinished(model);
   const openFindings = findings?.findings.filter(isOpen).length ?? 0;
-  // the team's own task, its first card, is what the whole team does, not one of the Board's
-  const openTasks = (map.open_tasks ?? 0) - (map.own_task_open ? 1 : 0);
-  const views: Record<View, string> = {
-    overview: model.failed ? "Not started" : startingNow ? "Starting" : watchOnly ? "Watching only" : fixed && !model.stopped ? `${fixed} fixed today` : "",
-    terminals: model.failed ? "None running" : startingNow ? `${model.startingCount} starting` : watchOnly ? "0 in Assieme" : live ? `${live} ${finished ? "open" : "running"}` : "None running",
-    board: openTasks ? plural(openTasks, "open task") : "No open tasks",
-    activity: lastActivity(map.last_at, map.last_day),
-    findings: !findings ? "" : openFindings ? `${openFindings} open` : findings.findings.length ? "None open" : model.stopped || finished ? "None" : "None yet",
-  };
-  const tokensToday = map.spend && (map.budget?.allowed ?? map.budget?.limit) ? { used: map.spend.tokens, limit: map.budget!.allowed ?? map.budget!.limit } : null;
+  const tokensToday = map.spend && (map.budget?.allowed ?? map.budget?.limit) ? { used: map.spend.tokens, limit: map.budget!.allowed ?? map.budget!.limit, warnAt: map.budget!.warn_at } : null;
 
   return (
     <div className="window" data-narrow={narrow}>
       {listButton}
       <div ref={list} className="window-list" hidden={noList} onKeyDown={onListKey}>
-        {sel && <AgentList team={team} model={model} selected={sel} views={views} onSelect={select} start={(
+        {sel && <AgentList team={team} model={model} selected={sel} views={{ findings: openFindings ? `${openFindings} open` : "" }} onSelect={select} start={(
           <GettingStarted team={!watchOnly} onHelp={() => { hideList(false); onHelp(); }} folded={crowded(model, height)} open={{
             review: model.order.length ? () => select({ kind: "agent", role: model.order[0].roles[0] }) : undefined,
             board: () => select({ kind: "view", view: "board" }),

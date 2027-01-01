@@ -3,56 +3,53 @@
 // what Assieme did today.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getSettings, runFound, setSetting, type CutOffTeam, type FindingsData, type ReviewWaiting, type TeamMap } from "./bridge";
-import DailyLimits, { earlyWarning } from "./DailyLimits";
 import Flow from "./Flow";
 import { bare, isGroup, STARTING, teamFinished, type ListModel, type Row } from "./listModel";
 import NewInstruction from "./NewInstruction";
-import ResultCard, { FindingsLine } from "./ResultCard";
+import ResultCard, { HighFindings } from "./ResultCard";
 import Score, { type ViewProps } from "./Score";
 import { useTimeline } from "./TeamMap";
-import { AssiemeBadge, IconButton, Key, Segmented, TextAction } from "./ui";
+import { AssiemeBadge, IconButton, Key, Segmented, TextAction, Tooltip } from "./ui";
 import "./TeamOverview.css";
 import type { Answer } from "./answers";
-import { clock, errorText, plural, taskTitle, tokens } from "./format";
-import { scoreModel, when } from "./teamView";
+import { clock, errorText, plural, taskTitle } from "./format";
 import { useTask } from "./useTask";
 import { useTeamCard } from "./useTeamCard";
 
 const flat = (items: ListModel["working"]): Row[] => items.flatMap((x) => (isGroup(x) ? x.rows : [x]));
 
-/** Score or Flow: one choice for every team, kept like the musicians' setting (musicianMode.ts). */
-const VIEW_KEY = "assieme.overviewView";
-const CHANGED = "assieme-overview-view"; // this window: the storage event only reaches the other windows
 type View = "score" | "flow";
-const VIEWS = [{ value: "score" as View, name: "Score", tip: "Each agent over time" }, { value: "flow" as View, name: "Flow", tip: "How work moves between agents" }];
+const VIEWS = [{ value: "score" as View, label: "Score", tip: "Each agent over time" }, { value: "flow" as View, label: "Flow", tip: "How work moves between agents" }];
+const CHANGED = "assieme-choice"; // this window: the storage event only reaches the other windows
 
-function savedView(): View {
-  try {
-    return localStorage.getItem(VIEW_KEY) === "flow" ? "flow" : "score";
-  } catch {
-    return "score";
-  }
-}
-
-function useView(): [View, (v: View) => void] {
-  const [view, setView] = useState(savedView);
+/** One choice for every team and window, kept like the musicians' setting (musicianMode.ts). The first of `values` is the
+ *  default and is not stored. */
+function useStored<T extends string>(key: string, values: readonly [T, ...T[]]): [T, (v: T) => void] {
+  const saved = () => {
+    try {
+      return values.find((v) => v === localStorage.getItem(key)) ?? values[0];
+    } catch {
+      return values[0];
+    }
+  };
+  const [value, setValue] = useState(saved);
   useEffect(() => {
-    const follow = () => setView(savedView());
-    const fromOther = (e: StorageEvent) => (e.key === VIEW_KEY || e.key === null) && follow();
+    const follow = () => setValue(saved());
+    const fromOther = (e: StorageEvent) => (e.key === key || e.key === null) && follow();
     window.addEventListener(CHANGED, follow);
     window.addEventListener("storage", fromOther);
     return () => {
       window.removeEventListener(CHANGED, follow);
       window.removeEventListener("storage", fromOther);
     };
-  }, []);
-  return [view, (v) => {
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return [value, (v) => {
     try {
-      if (v === "score") localStorage.removeItem(VIEW_KEY);
-      else localStorage.setItem(VIEW_KEY, v);
+      if (v === values[0]) localStorage.removeItem(key);
+      else localStorage.setItem(key, v);
       window.dispatchEvent(new Event(CHANGED));
     } catch {
-      setView(v); // storage refused: the choice lasts until the screen closes
+      setValue(v); // storage refused: the choice lasts until the screen closes
     }
   }];
 }
@@ -61,7 +58,8 @@ function useView(): [View, (v: View) => void] {
 function TeamView({ team, map, day, ...rest }: {
   team: string; map: TeamMap; day: ReturnType<typeof useTimeline>; finished: boolean;
 } & Pick<ViewProps, "onSelect" | "starting" | "watch" | "fixesOn" | "onActivity" | "onOpenFixes">) {
-  const [view, setView] = useView();
+  const [view, setView] = useStored<View>("assieme.overviewView", ["score", "flow"]);
+  const [help, setHelp] = useStored("assieme.helpOpen", ["closed", "open"]);
   // The control sits in the view it changes: focus follows it into the next one.
   const box = useRef<HTMLDivElement>(null);
   const moved = useRef(false);
@@ -70,9 +68,8 @@ function TeamView({ team, map, day, ...rest }: {
     moved.current = false;
   }, [view]);
   const props = {
-    team, map, ...rest, ...day,
-    switcher: <Segmented size="sm" label="View" value={view} onChange={(v) => { moved.current = v !== view; setView(v); }}
-      options={VIEWS.map((v) => ({ value: v.value, label: <span title={v.tip}>{v.name}</span> }))} />,
+    team, map, ...rest, ...day, helpOpen: help === "open", onHelpOpen: (open: boolean) => setHelp(open ? "open" : "closed"),
+    switcher: <Segmented size="sm" label="View" value={view} onChange={(v) => { moved.current = v !== view; setView(v); }} options={VIEWS} />,
   };
   // Both stand in one place, the other one unseen, so the page does not move when the person switches.
   const slot = (v: View) => ({ inert: v !== view, style: v === view ? undefined : { visibility: "hidden" as const } });
@@ -84,34 +81,32 @@ function TeamView({ team, map, day, ...rest }: {
   );
 }
 
-/** Paper TaskHeader: the task, how far it is, since when it runs, and the day's tokens, which open the daily limits. */
-export function TaskHeader({ team, map, starting, began = Infinity, ended, action, onLimits }: {
+/** The task as the page's title, or the team's name. Pointing at it says the whole task where the title shows less. */
+export function TaskTitle({ team, task }: { team: string; task: string | null }) {
+  const title = task ? taskTitle(task) : team;
+  const h = useRef<HTMLHeadingElement>(null);
+  const [cut, setCut] = useState(false); // longer than its two lines
+  useLayoutEffect(() => { if (h.current) setCut(h.current.scrollHeight > h.current.clientHeight + 1); });
+  const heading = <h2 ref={h}>{title}</h2>;
+  const whole = task?.trim().replace(/^#+\s+|\.$/g, "");
+  return whole && (cut || whole !== title) ? <Tooltip text={task}>{heading}</Tooltip> : heading;
+}
+
+/** Paper TaskHeader: the task, and how far it is. */
+export function TaskHeader({ team, map, starting, action }: {
   team: string; map: TeamMap;
   /** How many agents start; 0 once one runs. */
   starting: number;
-  /** When a finished team's first stretch began: a team brought back has run since before its agents' own start. */
-  began?: number;
-  /** When a finished team finished; null while it isn't known. */
-  ended?: number | null;
-  action: React.ReactNode; onLimits: () => void;
+  action: React.ReactNode;
 }) {
   const task = useTask(team);
-  const now = Date.now();
-  const { tasks: t, budget, running_min: ran } = map;
-  const start = map.started_ms ?? (ran == null ? null : now - ran * 60_000); // the brain's start: now minus whole minutes drifts
-  const cap = budget?.allowed ?? budget?.limit ?? null;
-  const parts = [
-    t && `${t.done} of ${plural(t.total, "task")} done${t.review ? `, ${t.review} in review` : ""}`,
-    starting ? `${plural(starting, "agent")} ${starting === 1 ? "is" : "are"} starting`
-      : start === null ? null : ended === undefined ? `Running since ${when(start, now)}` : ended && `Ran from ${when(Math.min(start, began), now)} to ${when(ended, now)}`,
-  ].filter(Boolean);
+  const { tasks: t } = map;
+  const line = starting ? `${plural(starting, "agent")} ${starting === 1 ? "is" : "are"} starting` : t && `${t.done} of ${plural(t.total, "task")} done`;
   return (
     <div className="overview-head">
       <div className="overview-title">
-        <h2 title={task ?? undefined}>{task ? taskTitle(task) : team}</h2>
-        <p>{parts.join(" · ")}{budget && <>{parts.length > 0 && " · "}
-          <button type="button" title={earlyWarning(team, budget.used, cap, budget.warn_at) ?? undefined} onClick={onLimits}>
-            {cap ? `${tokens(budget.used)} of ${tokens(cap)}` : tokens(budget.used)} tokens today ›</button></>}</p>
+        <TaskTitle team={team} task={task} />
+        {line && <p>{line}</p>}
       </div>
       {action}
     </div>
@@ -148,7 +143,6 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
   /** An action on the card failed: why, or "" once one worked. */
   onFailed: (text: string) => void;
 }) {
-  const [limits, setLimits] = useState(false);
   const [notice, setNotice] = useState(false);
   const [fixesOn, setFixesOn] = useState(true);
   const [handOverError, setHandOverError] = useState("");
@@ -175,7 +169,6 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
   };
 
   const live = map.panes.filter((p) => p.state !== "exited");
-  const budget = map.budget ?? null;
   const watchOnly = map.found && !map.run_by_assieme;
   const finished = teamFinished(model);
   // An agent that starts has no terminal yet: it stands in the views from the first moment, in the team's own order.
@@ -187,10 +180,6 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
     : { quiet: !model.needs.length && !model.paused.length && !model.stale && !live.some((p) => p.state === "at-limit" || p.state === "waiting"), checkedAt: clock(new Date(answeredAt)) };
   const shown = { ...map, panes: agents };
   const day = useTimeline(team, shown);
-  // the end of a finished team, as the Score's axis has it
-  const over = finished && day.timeline && day.timeline.ready !== false ? scoreModel({ map: shown, timeline: day.timeline, now: day.now, finished, range: "day" }) : null;
-  const ended = !finished ? undefined : over?.rows.some((r) => r.bars.length) ? over.to : null;
-  const began = over ? Math.min(...[...over.rows, ...over.folded].flatMap((r) => r.bars.map((b) => b.from))) : undefined;
   const { card, notice: sent } = useTeamCard({ team, map, model, cut, watchOnly, answers, onAnswer, onMessage, onChanged: onRefresh, onFailed });
 
   return (
@@ -210,17 +199,15 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
           <IconButton icon="close" aria-label="Close notice" onClick={() => { setNotice(false); void setSetting("fixes_notice", false).catch(() => {}); }} />
         </div>
       )}
-      <TaskHeader team={team} map={map} starting={starting ? model.startingCount || map.nodes.length : 0} began={began} ended={ended} onLimits={() => setLimits(true)}
+      <TaskHeader team={team} map={map} starting={starting ? model.startingCount || map.nodes.length : 0}
         action={<NewInstruction map={map} model={model} onMessage={onMessage} onNewTask={onNewTask} onOtherApps={onOtherApps} />} />
       {card}
       {finished && !card
         ? <ResultCard team={team} map={map} model={model} data={findings} waiting={waiting} onFindings={onFindings}
             onReview={(role) => onReview(team, role)} onTerminal={onSelectAgent} />
-        : findings?.findings.length ? <FindingsLine all={findings.findings} items={card ? 0 : 3} onOpen={onFindings} />
-        : !card && (starting || findings) && <p className="overview-place">{starting ? "Each agent’s line begins when it starts work." : "Questions and findings from your agents appear here"}</p>}
+        : findings && <HighFindings all={findings.findings} onOpen={onFindings} />}
       {agents.length > 0 && <TeamView team={team} map={shown} day={day} finished={finished} starting={startingRoles} watch={watch} onSelect={onSelectAgent} fixesOn={fixesOn}
         onActivity={onSeeAll} onOpenFixes={watchOnly ? undefined : onOpenFixes} />}
-      {limits && budget && <DailyLimits team={team} budget={budget} onClose={() => { setLimits(false); onRefresh(); }} />}
       {sent}
     </div>
   );
