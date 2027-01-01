@@ -9,7 +9,7 @@
 .review .file:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .review button:disabled { cursor: default; }
 
-/* The head: back to the agent, the task, and •••. */
+/* The head: back to the agent, the task, the open file in the editor, and •••. */
 .review-head { flex-shrink: 0; display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-4) var(--spacing-6) var(--spacing-4) var(--spacing-7);
   border-bottom: 1px solid var(--color-border); }
 .review .crumbs { display: flex; align-items: center; gap: var(--spacing-3); flex: 1; min-width: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
@@ -29,11 +29,7 @@
 .review-side { width: 300px; flex-shrink: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: var(--spacing-6);
   padding: var(--spacing-6) var(--spacing-5) var(--spacing-6) var(--spacing-7); border-right: 1px solid var(--color-border); overflow-y: auto; }
 .review .side-group { display: flex; flex-direction: column; gap: var(--spacing-2); }
-.review .side-group.title { gap: var(--spacing-1); }
-.review h1 { margin: 0; font: 500 var(--text-xl)/var(--leading-heading) var(--font-code); }
 .review h2 { margin: 0; color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.review .by { color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
-.review h1.named { font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); }
 
 /* The lines over the files (Paper CheckRow): the one whose proof shows is raised, its fill out to the files' edges. */
 .review .check-lines, .review .pane-checks { display: flex; flex-direction: column; gap: var(--spacing-3); }
@@ -43,7 +39,6 @@
 .review .check-line > button:hover, .review .check-line.on > button { background: var(--color-raised); }
 .review .check-line > button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .review .check-line .opens { flex-shrink: 0; color: var(--color-text-soft); }
-.review .ui-check.failed .text { color: var(--color-needs-you-text); }
 .review .pane-check:not(.wrong) .ui-check.pending .text { color: var(--color-text); } /* only the ring is mute: it cannot tell, it is not off */
 .review .check-line > .ui-check > .ui-text-action { margin-block: calc(-1 * var(--spacing-1)); }
 .review .check-below { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-1); padding: var(--spacing-1) 0 0 22px; }
@@ -89,14 +84,13 @@
 .review .diff-area { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: var(--spacing-2) 0; }
 .review .diff-message { margin: 0; padding: var(--spacing-5); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 
-/* The footer, pinned under the diff: Discard at the start, the consequence over the keys at the end. */
-.review-foot { flex-shrink: 0; display: flex; align-items: flex-end; justify-content: space-between; gap: var(--spacing-6);
+/* The footer, pinned under the diff, in one row: Discard at the start, the consequence and the keys at the end. */
+.review-foot { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-6);
   padding: var(--spacing-4) var(--spacing-6) var(--spacing-4) var(--spacing-7); border-top: 1px solid var(--color-border); background: var(--color-surface); }
-.review .review-discard { margin-left: calc(-1 * var(--spacing-2)); }
-.review-foot-end { display: flex; flex-direction: column; align-items: flex-end; gap: var(--spacing-2); min-width: 0; }
-.review-foot-line { margin: 0; display: flex; gap: var(--spacing-2); color: var(--color-text-soft); text-align: right; font-size: var(--text-sm); line-height: var(--leading-body); }
+.review-foot-end { display: flex; align-items: center; justify-content: flex-end; gap: var(--spacing-5); flex: 1; min-width: 0; }
+.review-foot-line { margin: 0; display: flex; gap: var(--spacing-2); min-width: 0; color: var(--color-text-soft); text-align: right; font-size: var(--text-sm); line-height: var(--leading-body); }
 .review-foot-line .ui-spinner { margin-top: 3px; }
-.review-keys { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--spacing-3); }
+.review-keys { display: flex; flex-shrink: 0; gap: var(--spacing-3); white-space: nowrap; }
 
 /* Narrow window 750: one column, a summary strip over the diff; the footer's line over its keys. */
 .review.narrow .review-body { flex-direction: column; overflow-y: auto; }
@@ -111,9 +105,8 @@
 /* the summary is its heading */
 .review .fold .preview-group h2 { display: none; }
 .review.narrow .review-head { padding-right: var(--spacing-7); }
-.review.narrow .review-foot { padding-left: var(--spacing-6); flex-direction: column; align-items: stretch; gap: var(--spacing-2); }
-.review.narrow .review-foot-end { align-items: stretch; }
-.review.narrow .review-foot-line { justify-content: flex-end; }
+.review.narrow .review-foot { padding-left: var(--spacing-6); }
+.review.narrow .review-foot-end { flex-direction: column; align-items: flex-end; gap: var(--spacing-2); }
 
 /* react-diff-view, to Paper's values: one line-number column, then the code with its + or −. */
 .review-diff { --diff-background-color: transparent; --diff-font-family: var(--font-code); font-size: var(--text-xs);

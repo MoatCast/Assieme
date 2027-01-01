@@ -285,7 +285,7 @@ export function PreviewGroup({ team, role, pv }: { team: string; role: string; p
           <div className="preview-sub">{withCode(p.reason ?? "")}</div>
           {p.output && <pre className="preview-out">{p.output}</pre>}
           <div className="preview-buttons">
-            <Key size="sm" disabled={pv.busy} onClick={() => pv.start(team, role, null, p.fix === "install")}>
+            <Key kind="primary" size="sm" disabled={pv.busy} onClick={() => pv.start(team, role, null, p.fix === "install")}>
               {p.fix === "install" ? "Install and try again" : "Try again"}
             </Key>
             <TextAction size="sm" disabled={pv.busy} onClick={() => pv.change(p)}>Change the start command</TextAction>

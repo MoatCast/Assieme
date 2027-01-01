@@ -12,7 +12,7 @@ import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "
 import { PreviewGroup, usePreviews } from "./Preview";
 import { anyPassed, arrange, CheckLines, ChecksPane, Counts, FileList, MarkedWrong, NOT_RUN_KEY, notedFiles, pageKey, PASSED, rich } from "./ReviewChecks";
 import { covered, ranTogether, toFix } from "./ReviewTests";
-import { Breadcrumb, InlineNote, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, TextAction, TextField } from "./ui";
+import { Breadcrumb, IconButton, InlineNote, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, TextAction, TextField, Tooltip } from "./ui";
 import "./Review.css";
 import { andList, clock, errorText, NOT_YET, plural, didNotFinish } from "./format";
 import { fileList, MergeFailed, Refusal, undoUntil, undoWhen, useMerge } from "./useMerge";
@@ -36,7 +36,7 @@ const NARROW = 640;
 
 export { undoWhen };
 
-/** The line above Merge and the keys beside it, from Paper "Review: footer": the first reason wins. `next` is the ivory
+/** The line beside the keys, and which keys, from Paper "Review: footer": the first reason wins. `next` is the ivory
  *  key, or "changes", the brown one beside an ivory Merge. `asked`: the agent was asked to commit, finish or resolve. */
 export function footer(d: ReviewData, s: { comments: number; edits: string[]; until: string; asked: boolean }): {
   line: ReactNode; spin?: boolean; next: "resolve" | "commit" | "finish" | "comments" | "tests" | "changes" | null;
@@ -70,7 +70,7 @@ export function footer(d: ReviewData, s: { comments: number; edits: string[]; un
   if (left && d.copy_on) return wait(<>{me}’s copy is on the branch <code>{d.copy_on}</code>, with uncommitted edits. Switch it back to its own branch to merge.</>);
   if (left) return wait(<>{rich("uncommitted", left.text)}.</>);
 
-  const merging = <>Merging adds {me}’s {d.files.length ? plural(d.files.length, "file") : plural(d.ahead, "change")} to {base}{d.agent.live && <> and stops {me}</>}. You can undo it until {s.until}.</>;
+  const merging = <>{d.agent.live && <>Merging stops {me}. </>}You can undo it until {s.until}.</>;
   if (s.comments) return first("comments", merging, false);
   const tests = bad("tests");
   if (tests && !covered(d.claim_check)) return first("tests", <>{tests.failed ? `${tests.failed} of ${tests.failed + (tests.passed ?? 0)} tests fail` : didNotFinish(tests) ? "Some tests did not finish" : "The tests fail"}. You can still merge, after a confirmation.</>, false);
@@ -81,6 +81,8 @@ export function footer(d: ReviewData, s: { comments: number; edits: string[]; un
   if (d.reading) return { ...on, reading: true, mergeKind: "secondary", line: <><code>{d.reading}</code> is still reading. You can merge now, and undo it until {s.until}.</> };
   return { ...on, line: merging, next: "changes" };
 }
+
+const GONE = "The file no longer exists";
 
 type Dialog = "ask" | "discard" | "merge" | "pull" | null;
 
@@ -343,7 +345,6 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     setDialog("discard");
     findingsList(team).then((f) => setReopens(discardLine(unmergedFixes(f.findings, [role]))), () => {}); // the sheet stands without the line
   };
-  const discardLabel = `Discard ${role}’s work…`;
 
   const choosing = evidenceNote?.state === "ready" && (evidenceNote.claims_state === "choose" || reopened);
   const summary = <>
@@ -359,11 +360,19 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
     <div className={`review${narrow ? " narrow" : ""}`} ref={root}>
       <div className="review-head">
         {crumbs}
+        {file && !pane && !view && (
+          <IconButton icon="editor" aria-label={`Open ${file.path} in the editor`} disabled={file.missing}
+            {...(file.missing && { tip: GONE, "aria-description": GONE })}
+            onClick={() => act(() => {
+              const parsed = data.diff ? fileIn(parseDiff(data.diff), file.path) : undefined;
+              return reviewEditor(team, role, file.path, parsed ? firstLine(parsed.hunks) : undefined);
+            })} />
+        )}
         <MenuButton label={<Dots />} className="ui-icon-button" ariaLabel="More" align="end" width={312}>
           <MenuItem onSelect={() => askFor("")}>Ask for changes…</MenuItem>
           <MenuItem disabled={busy || data.ahead === 0} onSelect={() => (saved.length ? setDialog("pull") : void pullRequest())}>Open pull request</MenuItem>
           {evidenceNote?.state === "ready" && <MenuItem onSelect={() => setReopened(true)}>Choose who checks claims…</MenuItem>}
-          {narrow && <MenuItem disabled={busy} onSelect={discard}>{discardLabel}</MenuItem>}
+          {narrow && <MenuItem disabled={busy} onSelect={discard}>{`Discard \`${role}\`’s work…`}</MenuItem>}
         </MenuButton>
       </div>
       {problem && <Refused text={problem} />}
@@ -375,10 +384,6 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           </div>
         ) : (
           <aside className="review-side">
-            <div className="side-group title">
-              {title ? <h1 className="named">{title}</h1> : <h1>{role}</h1>}
-              <div className="by">{title && <>By <code>{role}</code> · </>}{plural(data.ahead, "change")}</div>
-            </div>
             {summary}
             <PreviewGroup team={team} role={role} pv={pv} />
           </aside>
@@ -396,10 +401,6 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
                     <Counts {...file} />
                     <div className="grow" />
                     {wrongKey}
-                    <TextAction size="sm" align="end" disabled={file.missing} onClick={() => act(() => {
-                      const parsed = data.diff ? fileIn(parseDiff(data.diff), file.path) : undefined;
-                      return reviewEditor(team, role, file.path, parsed ? firstLine(parsed.hunks) : undefined);
-                    })}>Open in editor</TextAction>
                   </div>
                   {outside && (
                     <div className="file-warning">
@@ -418,7 +419,9 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         </main>
       </div>
       <footer className="review-foot">
-        {!narrow && <TextAction className="review-discard" disabled={busy} onClick={discard}>{discardLabel}</TextAction>}
+        {!narrow && <Tooltip text={<>Discard <code>{role}</code>’s work</>} said>
+          <TextAction align="start" aria-label={`Discard ${role}’s work`} disabled={busy} onClick={discard}>Discard…</TextAction>
+        </Tooltip>}
         <div className="review-foot-end">
           <p className="review-foot-line">{foot.spin && <Spinner label={null} />}<span>{foot.line}</span></p>
           <div className="review-keys">{foot.next === "changes" ? <>{nextKey}{mergeKey}</> : <>{mergeKey}{nextKey}</>}</div>

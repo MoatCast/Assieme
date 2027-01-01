@@ -93,26 +93,26 @@ const lines = () => [...document.querySelectorAll(".check-line")].map((l) => `${
 const fileRows = () => [...document.querySelectorAll(".file")].map((f) => [f.querySelector(".file-path")!.textContent, f.querySelector(".file-note")?.textContent ?? ""]);
 const COUNTED = [{ ...OK[0], command: "just check", passed: 212, failed: 0 }, OK[1], OK[2]] as ReviewData["checks"];
 
-test("the left side: the task, by whom, one line for what passed, then the files", async () => {
+test("the left side: one line for what passed, then the files; the breadcrumb names the task", async () => {
   b.agentWork.mockResolvedValue({ task: "Tests for retry", part: null, summary: null, finished_at: null });
   b.reviewGet.mockResolvedValue(withChecks({ checks: COUNTED }));
   await open();
-  expect(screen.getByRole("heading", { name: "Tests for retry" })).toBeInTheDocument();
-  expect(document.querySelector(".review .by")!.textContent).toBe("By builder-1 · 3 changes");
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
   expect(screen.getByText("Tests for retry", { selector: "strong" })).toBeInTheDocument();
   expect(lines()).toEqual(["Passed: 212 tests pass, no conflicts›"]);
   expect(fileRows()).toEqual([["retry.py", "2 comments"], ["config.py", ""]]);
+  expect(screen.getByRole("button", { name: "Open retry.py in the editor" })).toBeInTheDocument();
+  await click(/212 tests pass/); // no file shows now
+  expect(screen.queryByRole("button", { name: /in the editor$/ })).toBeNull();
   for (const gone of [/^Checked by/, /^Files$/, /on its own copy/]) expect(screen.queryByText(gone)).toBeNull();
   expect(screen.getByRole("button", { name: "Merge into main" })).toBeEnabled();
 });
 
-test("an agent whose copy is gone: its role once, and one line for what could not be checked", async () => {
+test("an agent whose copy is gone: one line for what could not be checked", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ checks: [OK[1]] as ReviewData["checks"], notes: [], ahead: 1 }));
   b.reviewerNote.mockResolvedValue(evidenceNote({ state: "not_found", claims_state: "off", missing: { why: "copy_gone", since: null },
     facts: [{ kind: "working_tree", mark: "cannot_tell", state: "unknown", more: 0, text: { files: [] }, cites: [] }] }));
   await open();
-  expect(screen.getByRole("heading", { level: 1, name: "builder-1" })).toBeInTheDocument();
-  expect(document.querySelector(".review .by")!.textContent).toBe("1 change");
   expect(lines()).toEqual(["Not checked: 2 checks did not run: its copy is gone›", "Passed: No conflicts›"]);
   await click(/2 checks did not run/);
   expect([...document.querySelectorAll(".pane-check .text")].map((x) => x.textContent)).toEqual([
@@ -568,13 +568,13 @@ test("no Details without a detail", async () => {
 
 test("Discard asks first and says what goes", async () => {
   await open();
-  await click("Discard builder-1’s work…");
+  await click("Discard builder-1’s work");
   expect(screen.getByRole("dialog", { name: "Discard builder-1’s work?" })).toBeInTheDocument();
   expect(within(screen.getByRole("dialog")).getByText(/This stops/).textContent).toMatch(
     /^This stops builder-1 and removes its copy\. Undo brings back its 3 changes and its uncommitted edits until tomorrow, \d\d:\d\d, from its row in Activity\.$/);
   await click("Keep it");
   expect(b.reviewDiscard).not.toHaveBeenCalled();
-  await click("Discard builder-1’s work…");
+  await click("Discard builder-1’s work");
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard 3 changes" }));
   await flush();
   expect(b.reviewDiscard).toHaveBeenCalledWith("shop", "builder-1", "abc");
@@ -586,13 +586,13 @@ test("Discard first says which fixed findings open again, and opens without that
   b.findingsList.mockResolvedValue({ files_changed: false, findings: [
     fix(1, "high"), fix(2, "high"), fix(3, "high", { merged: true }), fix(4, "low", { role: "builder-2" }), { ...fix(5, "low"), state: "open" }] });
   await open();
-  await click("Discard builder-1’s work…");
+  await click("Discard builder-1’s work");
   expect(b.findingsList).toHaveBeenCalledWith("shop");
   expect([...screen.getByRole("dialog").querySelectorAll("p")].map((p) => p.textContent!.split(". ")[0])).toEqual([
     "2 high priority findings are fixed in this work", "This stops builder-1 and removes its copy"]);
   await click("Keep it");
   b.findingsList.mockRejectedValue("timed out");
-  await click("Discard builder-1’s work…");
+  await click("Discard builder-1’s work");
   expect(screen.getByRole("dialog").querySelectorAll("p")).toHaveLength(1);
   expect(screen.queryByText("timed out")).toBeNull();
 });
@@ -600,7 +600,7 @@ test("Discard first says which fixed findings open again, and opens without that
 test("Discard says that a container agent's uncommitted edits don't come back", async () => {
   b.reviewGet.mockResolvedValue(withChecks({ container: true }));
   await open();
-  await click("Discard builder-1’s work…");
+  await click("Discard builder-1’s work");
   const sheet = screen.getByRole("dialog");
   expect(sheet).toHaveTextContent("Undo brings back its 3 changes until");
   expect(sheet).toHaveTextContent("Its uncommitted edits are deleted for good, because it works in a container.");
@@ -699,14 +699,19 @@ test("a pushed branch with nowhere to open it says so", async () => {
   expect(screen.getByText(/on your git host/)).toBeInTheDocument();
 });
 
-test("Open in editor goes to the first changed line, and a deleted file can't open", async () => {
+test("the editor icon goes to the first changed line, and a deleted file can't open", async () => {
   await open();
-  await click("Open in editor");
+  await click("Open retry.py in the editor");
   expect(b.reviewEditor).toHaveBeenCalledWith("shop", "builder-1", "retry.py", 14);
   cleanup();
   b.reviewGet.mockResolvedValue(withChecks({ files: [{ path: "retry.py", add: 0, del: 2, binary: false, missing: true }] }));
   await open();
-  expect(screen.getByRole("button", { name: "Open in editor" })).toBeDisabled();
+  const off = screen.getByRole("button", { name: "Open retry.py in the editor" });
+  expect(off).toHaveAttribute("aria-disabled", "true");
+  expect(off).toHaveAccessibleDescription("The file no longer exists");
+  fireEvent.click(off);
+  await flush();
+  expect(b.reviewEditor).toHaveBeenCalledTimes(1);
 });
 
 test("a binary file and a diff too big say so", async () => {
@@ -736,7 +741,7 @@ test("a failed first load clears when the brain answers; a later blip keeps the 
   b.reviewGet.mockRejectedValueOnce("blip");
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
   expect(screen.queryByText("blip")).toBeNull();
-  expect(screen.getByRole("heading", { name: "builder-1" })).toBeInTheDocument();
+  expect(screen.getByText("checkout-service", { selector: "strong" })).toBeInTheDocument();
 });
 
 test("keeps polling for test results while open", async () => {
@@ -808,7 +813,7 @@ test("with no comment open, Merge is the filled key, with what follows under it"
   await open();
   expect(screen.queryByText(/reviewer comment/)).toBeNull();
   expect(screen.getByRole("button", { name: "Merge into main" })).toHaveClass("ui-key-primary");
-  expect(screen.getByText(/You can undo it until/).textContent).toMatch(/^Merging adds builder-1’s 2 files to main and stops builder-1\. You can undo it until tomorrow, \d\d:\d\d\.$/);
+  expect(screen.getByText(/You can undo it until/).textContent).toMatch(/^Merging stops builder-1\. You can undo it until tomorrow, \d\d:\d\d\.$/);
 });
 
 const FAILING = [
@@ -882,7 +887,7 @@ const ON_MAIN = { state: "matches" as const, tests: ["test_a", "test_b", "test_c
 const SOME_ON_MAIN = { state: "matches" as const, tests: ["test_a"], failing: 3, covers: false, others: 2, both: 1 };
 const GONE = "This work started from feature, which is no longer a branch in this project. Make feature again, then merge.";
 const LEFT = bad("uncommitted", "tester has uncommitted edits in its copy");
-const MERGE = "Merging adds tester’s 3 files to main and stops tester. You can undo it until tomorrow, 14:32.";
+const MERGE = "Merging stops tester. You can undo it until tomorrow, 14:32.";
 
 test.each([
   ["the claim check runs", { claim_check: { state: "pending", tests: [], failing: 1 } }, {}, ["Checking on main…", null, "primary", "off", "spinner"]],
@@ -932,7 +937,7 @@ test("the footer names the first reason: each state wins over every one after it
 test("Merge is on in the footer only for the states that say so, also when a service sends less", () => {
   expect(foot({ checks: [bad("conflicts", "Conflicts with main in retry.py")] })).toEqual(["Conflicts with main in retry.py.", "resolve", "secondary", "off"]);
   expect(foot({ checks: [bad("tests", "Tests fail")] }).slice(0, 2)).toEqual(["The tests fail. You can still merge, after a confirmation.", "tests"]);
-  expect(foot({ files: DATA.files.slice(0, 1) })[0]).toMatch(/^Merging adds tester’s 1 file to main/);
+  expect(foot({ files: DATA.files.slice(0, 1) })[0]).toMatch(/^Merging stops tester/);
 });
 
 test("a conflict in a container offers no key that can't work", async () => {
@@ -1132,7 +1137,7 @@ test("the footer says that Merge can't take a file git ignores, and that a stopp
   expect(footLine()).toBe("This merge changes .env in your project folder, which git ignores. Move it first: Merge can’t take it.");
   b.reviewGet.mockResolvedValue(withChecks({ notes: [], agent: { live: false, working: false, address: null } }));
   await later();
-  expect(footLine()).toMatch(/^Merging adds builder-1’s 2 files to main\. You can undo it/);
+  expect(footLine()).toMatch(/^You can undo it until tomorrow, \d\d:\d\d\.$/);
 });
 
 test("the agent's uncommitted edits: Merge waits, and one key asks the agent to commit them", async () => {
@@ -1299,7 +1304,7 @@ test("Discard hands out its Undo and says until when, in the time of day", async
   const result = { role: "builder-1", problem: null, undo: "a7", undo_until: until.toISOString() };
   b.reviewDiscard.mockResolvedValue(result);
   await open();
-  await click("Discard builder-1’s work…");
+  await click("Discard builder-1’s work");
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard 3 changes" }));
   await flush();
   expect(onDiscarded).toHaveBeenCalledWith("Discarded builder-1’s work. Undo stays in Activity until tomorrow, 14:32.", result);
@@ -1322,8 +1327,7 @@ test("at 750 px the panel stacks, and the footer stays pinned under the diff wit
     expect(foot.parentElement).toBe(review); // outside the body that scrolls
     expect(review.querySelector(".review-body")!.contains(foot)).toBe(false);
     expect(within(foot as HTMLElement).getByRole("button", { name: "Merge into main" })).toHaveClass("ui-key-primary");
-    expect(foot.textContent).toMatch(/^Merging adds builder-1’s 2 files to main and stops builder-1\. You can undo it until tomorrow, \d\d:\d\d\.Ask for changes…Merge into main$/);
-    expect(screen.queryByRole("heading", { name: "builder-1" })).toBeNull(); // the breadcrumb has it
+    expect(foot.textContent).toMatch(/^Merging stops builder-1\. You can undo it until tomorrow, \d\d:\d\d\.Ask for changes…Merge into main$/);
     expect(fileRows()).toEqual([["retry.py", ""], ["config.py", ""]]);
     await menu("Discard builder-1’s work…"); // Discard moves into •••
     expect(screen.getByRole("dialog", { name: "Discard builder-1’s work?" })).toBeInTheDocument();
@@ -1361,7 +1365,7 @@ test("changes that could not be read are said so, never as no changes, and the c
     await open();
     expect([...document.querySelectorAll(".diff-message, .nothing")].map((m) => m.textContent)).toEqual(["Assieme couldn’t read the changes. Open Review again to try again."]);
     expect(lines()).toEqual(["Passed: 212 tests pass, no conflicts›"]);
-    expect(screen.getByRole("button", { name: "Discard builder-1’s work…" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Discard builder-1’s work" })).toBeEnabled();
     cleanup();
   }
 });
@@ -1427,10 +1431,10 @@ test("an older service says so plainly, not \"no method\"", async () => {
   expect(screen.getByText("This action isn’t available yet. Update Assieme to use it.")).toBeInTheDocument();
 });
 
-test("without a task the heading and the breadcrumb name the agent and the project", async () => {
+test("without a task the breadcrumb names the agent and the project", async () => {
   b.agentWork.mockResolvedValue({ task: null, part: null, summary: null, finished_at: null });
   await open();
-  expect(screen.getByRole("heading", { name: "builder-1" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "builder-1" })).toBeInTheDocument();
   expect(screen.getByText("checkout-service", { selector: "strong" })).toBeInTheDocument();
 });
 
