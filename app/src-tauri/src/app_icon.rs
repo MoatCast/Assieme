@@ -55,7 +55,10 @@ fn draw(bundles: &[&str]) -> Option<Vec<u8>> {
 /// `app`'s icon, as PNG bytes; empty when it is not one of the two apps or is not installed. AppKit draws on the main
 /// thread, so the command is async and waits for it there.
 #[tauri::command]
-pub async fn app_icon(handle: tauri::AppHandle, app: String) -> Result<tauri::ipc::Response, String> {
+pub async fn app_icon(
+    handle: tauri::AppHandle,
+    app: String,
+) -> Result<tauri::ipc::Response, String> {
     let ids = bundles(&app);
     let (tx, rx) = std::sync::mpsc::channel();
     handle
