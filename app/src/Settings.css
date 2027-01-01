@@ -1,7 +1,6 @@
 /* Settings, from Paper page "Settings". It fills the window: a 52 px bar, a 240 px list of sections, the panel. */
 .settings { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--color-ground); color: var(--color-text); font-family: var(--font-ui); }
 :where(.settings, .modal) button { font: inherit; cursor: pointer; }
-.settings .grow { flex: 1; }
 .settings-bar { flex-shrink: 0; display: flex; align-items: center; height: var(--size-bar); padding-left: 82px; /* the Mac's own window buttons */ }
 .settings-back { display: inline-flex; align-items: baseline; gap: var(--spacing-1); padding: var(--spacing-1) var(--spacing-2); background: none; border: 0; border-radius: var(--radius-row);
   font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
@@ -33,8 +32,6 @@
 .set-group > .set-error { padding-bottom: var(--spacing-3); }
 .set-group .ui-icon-button:hover:not(:disabled, [aria-disabled="true"]) { background: var(--color-ground); } /* the card has the raised colour */
 .set-grid { display: grid; gap: var(--spacing-3); }
-.set-list { display: flex; flex-direction: column; border-top: 1px solid var(--color-border); border-bottom: 1px solid var(--color-border); }
-.set-list > * + * { border-top: 1px solid var(--color-border); }
 .set-row { display: flex; align-items: center; gap: var(--spacing-6); padding: var(--spacing-4) 0; }
 .set-row.marked { gap: var(--spacing-4); padding-block: var(--spacing-3); }
 .set-row.marked > .set-end { margin-left: var(--spacing-2); }
@@ -44,13 +41,11 @@
 .set-row.start { align-items: flex-start; }
 .set-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--spacing-0_5); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 .set-text b { font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); color: var(--color-text); }
-.set-text code, .set-code { font-family: var(--font-code); color: var(--color-text); }
+.set-text code { font-family: var(--font-code); color: var(--color-text); }
 .set-needs { color: var(--color-needs-you-text); }
 .set-app-icon { flex-shrink: 0; width: calc(var(--size-hit) + var(--spacing-3)); height: calc(var(--size-hit) + var(--spacing-3)); }
-.set-note { font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-mute); }
 .state { display: flex; align-items: center; gap: var(--spacing-2); flex-shrink: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 .settings .set-error, .modal .set-error, .ui-sheet .set-error { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-needs-you-text); }
-.set-mute { color: var(--color-text-mute); }
 .set-form { display: flex; flex-direction: column; gap: var(--spacing-4); }
 /* Notifications: the card while macOS has them off, and a picture for each moment. */
 .set-row.set-off { padding-block: var(--spacing-3); font-size: var(--text-sm); line-height: var(--leading-body); }
@@ -65,13 +60,6 @@
 .set-sub { display: flex; flex-direction: column; gap: var(--spacing-1); padding-bottom: var(--spacing-2); }
 .set-sub h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; line-height: var(--leading-lg); color: var(--color-text); }
 .set-sub p { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
-.set-foot { display: flex; align-items: center; gap: var(--spacing-6); padding-top: var(--spacing-1); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
-
-/* A choice inside a row, one level in: its name and a line under it, the control at the end. */
-.set-choice { display: flex; align-items: center; gap: var(--spacing-4); padding-left: var(--spacing-5); }
-.set-choice .set-text { color: var(--color-text-mute); }
-.set-choice .set-text > :first-child { color: var(--color-text); }
-.set-choice .ui-seg.sm button { min-width: 80px; }
 
 /* Fixes: a mode menu per fix, and the pairs whose notes can wait. */
 .set-group.roomy .set-row.marked { padding-block: var(--spacing-4); }
@@ -173,7 +161,6 @@
 .group-row + .group-row { border-top: 1px solid var(--color-border); }
 .group-row > span { flex: 1; min-width: 0; font-family: var(--font-code); font-size: var(--text-sm); line-height: 16px; color: var(--color-text); overflow-wrap: anywhere; }
 .group-row input { width: 190px; flex-shrink: 0; box-sizing: border-box; padding: 5px 10px; border: 1px solid var(--color-control-edge); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-sm); line-height: 18px; }
-
 
 .set-waiting { display: flex; align-items: center; gap: var(--spacing-2); margin-top: var(--spacing-2); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 
