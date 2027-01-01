@@ -9,8 +9,8 @@ PixelLab drew every pose; this script only aligns, recolours and places the badg
 - Stopped: one step darker (x0.82).
 - Lit edge: a very dark pixel whose upper-left neighbour is empty gets lifted, so hair and
   trousers keep their outline on the dark coral Needs you rows.
-- Loops play forward and back (1 2 3 4 3 2), so there is no jump where the loop restarts. The violin and the cello
-  (DRAWN) play a whole stroke instead: finished frames with Blender's motion, copied as they are.
+- Every musician the app shows (DRAWN) plays finished frames with Blender's motion, copied as they are. The conductor's
+  loop plays forward and back (1 2 3 4 3 2), so there is no jump where it restarts.
 - Needs you: the one badge goes beside the raised hand (badge.py). That image is 56 x 66: the
   40 x 52 window sits at (8, 14), so the badge has room on either side and above.
 - The Assieme palette, last: every pixel goes to art/palette/assieme.hex. A shipped musician's colours follow the
@@ -18,9 +18,9 @@ PixelLab drew every pose; this script only aligns, recolours and places the badg
   other colour goes to its nearest palette colour (CIELAB).
 - Breathing: resting-1 is resting with the shoulders 1 px lower under a still head (BREATH: the box the editor
   moved). Bobbing: needs-you-1 and -2 raise the "!" bubble (bob.py).
-- Hand fixes made after the build (FIXES, RECOLOURS, hand-edits.json) are replayed, so a rebuild keeps them.
+- Hand fixes made after the build (RECOLOURS, hand-edits.json) are replayed, so a rebuild keeps them.
 
-Output: final/<name>/{playing-0..5 (0..7 for DRAWN), resting, resting-1, needs-you, needs-you-1, needs-you-2, stopped}.png
+Output: final/<name>/{playing-0..7 (0..5 for the conductor), resting, resting-1, needs-you, needs-you-1, needs-you-2, stopped}.png
     python3 art/band/states/build.py [--out <scratch folder>] [musician...]
 """
 import json
@@ -69,12 +69,10 @@ BREATH = {"bass": (14, 14, 20, 19), "cello": (4, 16, 16, 21), "clarinet": (11, 1
           "pianist": (3, 20, 14, 25), "reviewer": (8, 19, 24, 24), "timpani": (4, 14, 11, 21),
           "trumpet": (12, 15, 22, 23), "violin": (7, 19, 18, 22),
           "harp": (9, 20, 14, 24), "horn": (12, 18, 20, 22), "tuba": (5, 15, 14, 20)}
-# Hand fixes made in PixelLab's editor after a build: (musician, file) -> {(x, y): palette colour}.
-FIXES = {(name, f"playing-{k}"): {(13, 18): "#9c6a3c"} for name, k in (("timpani", 1), ("timpani", 5))}  # the mallet head meets its stick (0a17bf47)
 # Musicians whose playing, resting and needs-you poses sit this many rows lower than the shared window (their feet
 # rest 1 px above stopped's floor otherwise): the violinist moved down to row 51 in PixelLab's editor (BAND-8).
 DROP = {"violin": 1}
-DRAWN = {"violin": 8, "cello": 8}  # musician -> frames in <name>/blender-*.png, already 40 x 52 and on the palette
+DRAWN = {name: 8 for name in BAND if name != "conductor"}  # musician -> frames in <name>/blender-*.png, already 40 x 52 and on the palette
 # Hand edits made in PixelLab's editor on final/ (19 Dec review fixes): "musician/file" -> {"why": [...], "px": {"x,y":
 # "#rrggbbaa"}}, replayed last. `build.py --record "why" <musician>` adds the pixels where final/ differs from a build.
 HAND = json.load(open(os.path.join(HERE, "hand-edits.json")))
@@ -133,8 +131,6 @@ def save(im, d, name, file):
             for x in range(l, r + 1):
                 if src.getpixel((x, y)) in swap:
                     im.putpixel((x, y), swap[src.getpixel((x, y))])
-    for (x, y), c in FIXES.get((name, file), {}).items():
-        im.putpixel((x, y), tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) + (255,))
     for xy, c in HAND.get(f"{name}/{file}", {}).get("px", {}).items():
         im.putpixel(tuple(map(int, xy.split(","))), tuple(int(c[i:i + 2], 16) for i in (1, 3, 5, 7)))
     im.save(f"{d}/{file}.png")

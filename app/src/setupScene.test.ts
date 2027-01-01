@@ -59,7 +59,7 @@ test("every frame of the cast has its file and its feet", () => {
     expect(frames.length, m).toBeGreaterThan(0);
     for (const f of frames) { expect(fileOf(f), f).toBeTruthy(); expect(box(f), f).toBeTruthy(); }
   }
-  for (const s of team(12)) for (let i = 0; i < 6; i++) expect(fileOf(`band/${s.instrument === "piano" ? "pianist" : s.instrument}/playing-${i}`), s.instrument).toBeTruthy();
+  for (const s of team(12)) for (let i = 0; i < 8; i++) expect(fileOf(`band/${s.instrument === "piano" ? "pianist" : s.instrument}/playing-${i}`), s.instrument).toBeTruthy();
 });
 
 test("backstage: the stagehand presses the switches at the band's pace, and a dark backstage dims him", () => {
