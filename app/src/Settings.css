@@ -59,8 +59,9 @@
   background: var(--color-ground); border-radius: var(--radius-row); }
 .set-row.marked:has(> .set-scene) { gap: var(--spacing-5); }
 .set-empty { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
+.set-empty.set-ink { color: var(--color-text); }
+.set-kept { font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); white-space: nowrap; }
 .set-block { display: flex; flex-direction: column; gap: var(--spacing-1); padding-top: var(--spacing-3); }
-.set-block.flush { padding-top: 0; }
 .set-sub { display: flex; flex-direction: column; gap: var(--spacing-1); padding-bottom: var(--spacing-2); }
 .set-sub h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; line-height: var(--leading-lg); color: var(--color-text); }
 .set-sub p { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }

@@ -354,7 +354,9 @@ test("Privacy: pairing a computer checks it first, then asks which of its models
   b.reviewerPair.mockRejectedValueOnce(new Error("The computer refused the key."));
   b.reviewerPair.mockResolvedValue({ models: ["qwen", "gemma"], warning: "This connection is not encrypted." });
   await open("Privacy");
-  fireEvent.click(screen.getByRole("button", { name: "Pair a computer…" }));
+  fireEvent.click(claims());
+  fireEvent.click(screen.getByRole("menuitem", { name: "Pair a computer…" }));
+  await flush();
   const pair = () => screen.getByRole("button", { name: "Pair" });
   expect(screen.getByLabelText("Address")).toHaveFocus();
   fireEvent.change(screen.getByLabelText("Address"), { target: { value: "192.168.1.20:1234" } });
@@ -381,12 +383,12 @@ test("Privacy: Delete logs asks, and the ivory key keeps them", async () => {
   b.logsClear.mockResolvedValue({ ok: true });
   await open("Privacy");
   const ask = () => screen.getByRole("dialog", { name: "Delete agent logs?" });
-  fireEvent.click(screen.getByRole("button", { name: "Delete logs…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete agent logs…" }));
   expect(within(ask()).getByRole("button", { name: "Keep them" })).toHaveFocus();
   expect(ask()).toHaveTextContent("It can’t be undone. The logs Claude Code and Codex save themselves stay.");
   fireEvent.click(within(ask()).getByRole("button", { name: "Keep them" }));
   expect(b.logsClear).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Delete logs…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete agent logs…" }));
   fireEvent.click(within(ask()).getByRole("button", { name: "Delete logs" }));
   await flush();
   expect(b.logsClear).toHaveBeenCalledOnce();
@@ -515,10 +517,11 @@ test("privacy: the switch, and plain words about what's kept", async () => {
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("show_commands", true);
   expect(screen.getByText(/has no server of its own/)).toBeInTheDocument();
-  expect(screen.getByText(/your answers to agents’ questions and the titles of their tasks. Not what your agents said or asked/)).toBeInTheDocument();
+  screen.getByText("What was done, your answers and task titles. Not what agents said.");
   expect(screen.queryByText(/Everything stays/)).toBeNull();
   // the logs behind stuck agents do hold what agents said
-  expect(screen.getByText(/commands, errors and closing messages.*Up to 100 MB; the oldest are removed first\./)).toBeInTheDocument();
+  screen.getByText("Commands, errors and closing messages of Claude Code and Codex agents.");
+  screen.getByText("Up to 100 MB");
 });
 
 test("a failed change shows, and the switch stays as it was", async () => {
@@ -680,8 +683,21 @@ test("How it works opens the phone guide, and Done closes it", async () => {
 
 test("Privacy says what assistants can read and how long reports and drafts stay", async () => {
   await open("Privacy");
-  screen.getByText("What an agent reported when it was blocked, until it continues. A team drafted in another app (Claude, ChatGPT or a Claude Code session), until it opens in New team.");
-  screen.getByText("Once connected, those apps can read your agents’ terminals when asked. What they read goes wherever they normally send your work.");
+  screen.getByText("What a blocked agent reported, and teams drafted in another app.");
+  screen.getByText("They can read your agents’ terminals when asked, and send it where they send your work.");
+});
+
+test.each([
+  [{ kind: "claude" }, "An agent’s last message goes to your Claude plan."],
+  [{ kind: "paired", model: "qwen" }, "An agent’s last message goes to qwen on the computer you paired."],
+  [{ kind: "none" }, null],
+  [LM, null],
+])("Privacy: What leaves this Mac has a claim check row only while a message does leave (%j)", async (source, line) => {
+  b.getSettings.mockResolvedValue({ ...VALUES, reviewer: { source, plan_cap: 20 } });
+  await open("Privacy");
+  const leaves = screen.getByRole("region", { name: "What leaves this Mac" });
+  if (!line) return void expect(within(leaves).queryByText("Check what agents say")).toBeNull();
+  expect(leaves.textContent).toContain(`Check what agents say${line}`);
 });
 
 test("A service older than the app is said in plain words, with the fix", async () => {
@@ -883,7 +899,7 @@ test("Team rules: a Waiting line counts the agents that have not got the latest 
 test("Privacy: Clear activity asks first; Keep it leaves it, Clear activity clears it", async () => {
   b.activityClear.mockResolvedValue({ ok: true });
   await open("Privacy");
-  screen.getByText("Activity: last 30 days");
+  screen.getByText("30 days");
   fireEvent.click(screen.getByRole("button", { name: "Clear activity…" }));
   const ask = screen.getByRole("dialog", { name: "Clear activity?" });
   fireEvent.click(within(ask).getByRole("button", { name: "Keep it" }));
