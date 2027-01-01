@@ -74,7 +74,7 @@ export default function BringOver({ onClose, onImported, script: chosen }: {
     const w = await bringOverWorkspaces(p.id);
     // a cleanup script stays off until the person has read it (Paper 6)
     setPicking({ id: p.id, w, ticked: w.rows.filter((r) => r.ticked).map((r) => r.name),
-      allow: w.scripts.filter((s) => s.which !== "run" && s.ticked !== false).map((s) => s.which) });
+      allow: w.scripts.filter((s) => s.ticked !== false).map((s) => s.which) });
   });
   const folder = () => run("folder", async () => {
     const path = await pickFolder().catch(() => null);
@@ -107,7 +107,10 @@ export default function BringOver({ onClose, onImported, script: chosen }: {
     onContinue={() => run("bring", async () => {
       const ticked = picking.w.rows.map((r) => r.name).filter((n) => picking.ticked.includes(n)); // the page's order
       const draft = await bringOverImport(picking.id, ticked);
-      if (shown.current === picking.w) onImported({ ...draft, allow_scripts: picking.allow }); // else Back or Cancel was pressed meanwhile
+      // the service saves the preview command from `scripts.run`, so an unticked one is left out there
+      const { run: preview, ...others } = draft.scripts ?? {};
+      const scripts = preview && !picking.allow.includes("run") ? others : draft.scripts;
+      if (shown.current === picking.w) onImported({ ...draft, scripts, allow_scripts: picking.allow.filter((x) => x !== "run") }); // else Back or Cancel was pressed meanwhile
     })} />;
   if (herdr) return <Herdr h={herdr} busy={busy} error={error} onChange={setHerdr} onBack={() => setHerdr(null)} onCancel={onClose}
     onCheck={() => run("check", async () => {
@@ -196,17 +199,30 @@ const Block = ({ title, children }: { title: string; children: ReactNode }) => <
 /** "2 agents start at the Safe level: each edits files and runs tests in its own copy" */
 const startsSafe = (n: number) => `${agentsCount(n)} ${n === 1 ? "starts at the Safe level: it" : "start at the Safe level: each"} edits files and runs tests in its own copy`;
 
+const WHEN: Record<ScriptKind, string> = { setup: "in each new copy", run: "for the preview", archive: "before a copy is archived" };
+
 /** One script line with its own tick and Show script (Paper 6). */
 function Script({ s, on, onChange }: { s: BringOverWorkspaces["scripts"][number]; on: boolean; onChange: () => void }) {
   const [shown, setShown] = useState(false);
+  const off = s.which === "archive" && !on;
+  const when = <span className="becomes-when" tabIndex={off ? 0 : undefined}>{WHEN[s.which]}</span>;
   return (<>
     <div className="becomes-script">
       <Box on={on} onChange={onChange} label={s.line} />
-      <span className="grow">Run <code>{s.line}</code>{s.which === "setup" ? " in each new agent’s copy" : ` before a copy is archived.${s.ticked === false ? " Off until you read it." : ""}`}</span>
-      {!!s.text && <TextAction size="sm" onClick={() => setShown(!shown)}>{shown ? "Hide script" : "Show script"}</TextAction>}
+      <code>{s.line}</code>
+      {off ? <Tooltip text="Off until you read it">{when}</Tooltip> : when}
+      {!!s.text && <TextAction size="sm" align="end" aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? "Hide script" : "Show script"}</TextAction>}
     </div>
     {shown && <pre className="becomes-script-text" tabIndex={0} aria-label={`Script ${s.line}`}>{s.text}</pre>}
   </>);
+}
+
+/** What the agent a workspace becomes runs as, and what it keeps; none for a coding agent Assieme doesn't know. */
+function keeps(r: BringOverWorkspaces["rows"][number]) {
+  if (!r.kind) return "";
+  const how = r.in_place === false ? "Starts in a fresh copy of its branch."
+    : r.resumes === false ? "Starts without its memory, where it already is." : "Keeps its memory and works where it already is.";
+  return `${runsAs({ agent: r.kind, model: r.model ?? undefined } as RoleDraft)}. ${how}`;
 }
 
 /** What it becomes (Paper 6): each workspace kept becomes an agent; the tool's scripts, each its own choice. */
@@ -218,47 +234,41 @@ function Workspaces({ p, busy, error, onChange, onBack, onCancel, onContinue }: 
   let k = 0;
   const toggle = (name: string) => onChange({ ...p, ticked: p.ticked.includes(name) ? p.ticked.filter((x) => x !== name) : [...p.ticked, name] });
   const allow = (which: ScriptKind) => onChange({ ...p, allow: p.allow.includes(which) ? p.allow.filter((x) => x !== which) : [...p.allow, which] });
-  const file = w.tool === "Conductor" ? "conductor.json" : w.tool;
   return (
-    <SetupPage step="task" stage={<SetupStage scene={{ at: "becomes", chairs: n }} />} position="Bring your team over" onBack={onBack} onCancel={onCancel}
+    <SetupPage step="task" stage={<SetupStage scene={{ at: "becomes", chairs: n }} />} onBack={onBack} onCancel={onCancel}
       footer={<>
-        <span className="setup-foot-note">{`Agents start from the Team and start page. ${w.tool}’s files stay as they are. You can undo the import from Activity.`}</span>
-        <Key kind="primary" disabled={!n || !!busy} onClick={onContinue}>{busy === "bring" ? "Bringing over…" : "Continue to Team and start"}</Key>
+        <span className="setup-foot-note">{`Environment variables don’t carry over. ${upperFirst(w.tool)}’s files stay as they are.`}</span>
+        <Tooltip text={n ? "Agents start from Team and start. You can undo this from Activity." : "Choose at least one agent"}>
+          <Key kind="primary" disabled={!n || !!busy} onClick={onContinue}>{busy === "bring" ? "Bringing over…" : "Continue"}</Key>
+        </Tooltip>
       </>}>
       <div className="setup-body becomes">
         <div className="setup-head">
           <h1>Bring over <code>{w.label}</code></h1>
-          <p>{`Found ${w.rows.length} workspace${w.rows.length === 1 ? "" : "s"} in ${w.tool}. Each workspace you keep becomes an agent that keeps working where it already is. No files are copied, and agents keep their memory where the coding agent allows it.`}</p>
         </div>
-        <div className="becomes-card">
-        <TickList className="becomes-list" all={() => onChange({ ...p, ticked: w.rows.map((r) => r.name) })}>
+        <TickList className="becomes-card" all={() => onChange({ ...p, ticked: w.rows.map((r) => r.name) })}>
           {w.rows.map((r) => {
             const on = p.ticked.includes(r.name);
             if (on) k += 1;
-            const [role, ...rest] = r.becomes.replace(/^Becomes /, "").split(" · ");
+            const names = <span className="becomes-names" tabIndex={on && keeps(r) ? 0 : undefined}>
+              {on ? <><code className="was">{r.name}</code>{" "}<span className="arrow" aria-hidden="true">→</span><span className="sr-only">becomes</span>{" "}<code>{`builder-${k}`}</code></>
+                : <code className="was">{r.name}</code>}
+            </span>;
             return (
-              <label className={`becomes-row${on ? "" : " out"}`} key={r.name}>
+              <label className={`becomes-row${on ? " tall" : ""}`} key={r.name}>
                 <Box on={on} onChange={() => toggle(r.name)} label={r.name} />
                 {on && <Musician instrument={SPRITES[(k - 1) % 2]} state="idle" role={r.name} noDot />}
-                <span className="becomes-text">
-                  <b>{on ? <><code>{r.name}</code> becomes <code>{role.replace(/builder-\d+/, `builder-${k}`)}</code></> : <><code>{r.name}</code> left out</>}</b>
-                  <span>{on ? rest.join(": ") : `${r.note ? "No new changes in its copy. " : ""}Tick it to bring it anyway.`}</span>
-                </span>
+                {on && keeps(r) ? <Tooltip text={keeps(r)}>{names}</Tooltip> : names}
+                <span className="becomes-work">{r.work}</span>
               </label>
             );
           })}
         </TickList>
-        {n > 0 && <Block title="How they start"><span>{`${startsSafe(n)}, and you merge changes. You can change the level for each agent on Team and start.`}</span></Block>}
-        <Block title="What doesn’t carry over"><span>Environment variables.</span></Block>
         {w.scripts.length > 0 && (
-          <div className="becomes-scripts">
-            <span className="becomes-caption">Scripts from <code>{file}</code></span>
-            {w.scripts.map((s) => s.which === "run"
-              ? <span className="becomes-script note" key={s.which}>Preview: <code>{s.line}</code>, set as the preview command</span>
-              : <Script key={s.which} s={s} on={p.allow.includes(s.which)} onChange={() => allow(s.which)} />)}
+          <div className="becomes-card">
+            {w.scripts.map((s) => <Script key={s.which} s={s} on={p.allow.includes(s.which)} onChange={() => allow(s.which)} />)}
           </div>
         )}
-        </div>
         {error && <p className="row-error" role="alert">{error}</p>}
       </div>
     </SetupPage>

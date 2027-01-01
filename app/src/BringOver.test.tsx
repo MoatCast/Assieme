@@ -23,10 +23,9 @@ const FOUND: BringOverFound = {
 const WORKSPACES = {
   label: "checkout-service", tool: "Conductor",
   rows: [
-    { name: "tokyo", branch: "feature/retry-backoff", ticked: true, becomes: "Becomes builder-1 · Claude Code, Opus · 4 commits not merged", note: "" },
-    { name: "lisbon", branch: "fix/tax-rounding", ticked: true, becomes: "Becomes builder-2 · Codex · 1 commit not merged", note: "" },
-    { name: "osaka", branch: "chore/deps", ticked: false, becomes: "Becomes builder-3 · Claude Code · nothing new yet",
-      note: "Left out: nothing new on its branch. Tick it to bring it anyway." },
+    { name: "tokyo", branch: "feature/retry-backoff", ticked: true, kind: "claude" as const, model: "opus", work: "4 changes not merged", resumes: true, in_place: true },
+    { name: "lisbon", branch: "fix/tax-rounding", ticked: true, kind: "codex" as const, model: null, work: "1 change not merged", resumes: false, in_place: true },
+    { name: "osaka", branch: "chore/deps", ticked: false, kind: "claude" as const, model: null, work: "No changes", resumes: false, in_place: false },
   ],
   scripts: [
     { which: "setup" as const, line: "npm ci", becomes: "runs in each new agent’s copy", text: "#!/bin/sh\nnpm ci", ticked: true },
@@ -110,7 +109,7 @@ test("Back while the workspaces are being brought over stays where Back went", a
   await flush();
   let done: (d: typeof DRAFT) => void = () => {};
   b.bringOverImport.mockReturnValueOnce(new Promise((ok) => { done = ok; }));
-  fireEvent.click(screen.getByRole("button", { name: "Continue to Team and start" }));
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   fireEvent.click(screen.getByRole("button", { name: /Back/ }));
   await act(async () => done(DRAFT));
   screen.getByRole("heading", { name: "Bring your team over" });
@@ -121,12 +120,21 @@ test("what it becomes: ticks follow the person, builders renumber, scripts are e
   const { onImported } = await open();
   fireEvent.click(keys()[0]);
   await flush();
-  screen.getByText("Claude Code, Opus: 4 commits not merged");
-  screen.getByText("No new changes in its copy. Tick it to bring it anyway.");
+  screen.getByRole("heading", { name: "Bring over checkout-service" });
+  const rows = () => [...document.querySelectorAll(".becomes-row")].map((x) => [...x.querySelectorAll(".becomes-names, .becomes-work")].map((y) => y.textContent).join(", "));
+  expect(rows()).toEqual(["tokyo →becomes builder-1, 4 changes not merged", "lisbon →becomes builder-2, 1 change not merged", "osaka, No changes"]);
+  const names = (i: number) => document.querySelectorAll(".becomes-names")[i];
+  expect(said(names(0))).toBe("Claude Code, Opus. Keeps its memory and works where it already is.");
+  expect(said(names(1))).toBe("Codex. Starts without its memory, where it already is.");
+  expect(names(2).getAttribute("aria-describedby")).toBeNull(); // left out: nothing to say
+  fireEvent.click(screen.getByRole("checkbox", { name: "osaka" }));
+  expect(said(names(2))).toBe("Claude Code. Starts in a fresh copy of its branch.");
+  fireEvent.click(screen.getByRole("checkbox", { name: "osaka" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "tokyo" }));
-  screen.getByText("builder-1");  // lisbon is now the first builder
+  expect(rows()[1]).toContain("builder-1"); // lisbon is now the first builder
   fireEvent.click(screen.getByRole("checkbox", { name: "npm ci" }));
-  fireEvent.click(screen.getByRole("button", { name: "Continue to Team and start" }));
+  expect(said(screen.getByRole("button", { name: "Continue" }))).toBe("Agents start from Team and start. You can undo this from Activity.");
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
   await flush();
   expect(b.bringOverImport).toHaveBeenCalledWith("conductor:/p/shop", ["lisbon"]);
   expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ allow_scripts: [] }));
@@ -138,13 +146,32 @@ test("what it becomes: ticks follow the person, builders renumber, scripts are e
   screen.getByRole("heading", { name: "Bring your team over" });
 });
 
+test("the preview command is saved only while its line is ticked", async () => {
+  b.bringOverImport.mockResolvedValue({ ...DRAFT, scripts: { setup: "npm ci", run: "npm run dev" } });
+  for (const [unticked, scripts] of [[false, { setup: "npm ci", run: "npm run dev" }], [true, { setup: "npm ci" }]] as const) {
+    const { onImported } = await open();
+    fireEvent.click(keys()[0]);
+    await flush();
+    expect(screen.getByRole("checkbox", { name: "npm run dev" })).toHaveAttribute("aria-checked", "true");
+    if (unticked) fireEvent.click(screen.getByRole("checkbox", { name: "npm run dev" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await flush();
+    expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ scripts, allow_scripts: ["setup"] }));
+    cleanup();
+  }
+});
+
 test("nothing ticked can't be brought over", async () => {
   await open();
   fireEvent.click(keys()[0]);
   await flush();
   fireEvent.click(screen.getByRole("checkbox", { name: "tokyo" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "lisbon" }));
-  expect((screen.getByRole("button", { name: "Continue to Team and start" }) as HTMLButtonElement)).toBeDisabled();
+  const go = screen.getByRole("button", { name: "Continue" });
+  expect(go).toHaveAttribute("aria-disabled", "true");
+  expect(said(go)).toBe("Choose at least one agent");
+  fireEvent.click(go);
+  expect(b.bringOverImport).not.toHaveBeenCalled();
 });
 
 test("nothing found names the tools; a project folder is looked in", async () => {
@@ -186,22 +213,22 @@ test("a tool that couldn't be read says so, and Escape closes", async () => {
   expect(onClose).toHaveBeenCalled();
 });
 
-test("scripts: setup on, cleanup off until read, and Show script shows what each runs (Paper 6)", async () => {
+test("scripts: setup and preview on, cleanup off until read, and Show script shows what each runs (Paper 6)", async () => {
   await open();
   fireEvent.click(keys()[0]);
   await flush();
   expect(screen.getByRole("checkbox", { name: "npm ci" })).toHaveAttribute("aria-checked", "true");
   expect(screen.getByRole("checkbox", { name: "./scripts/cleanup.sh" })).toHaveAttribute("aria-checked", "false");
-  screen.getByText(/before a copy is archived\. Off until you read it\./);
+  screen.getByText("in each new copy");
+  screen.getByText("for the preview");
+  expect(said(screen.getByText("before a copy is archived"))).toBe("Off until you read it");
+  fireEvent.click(screen.getByRole("checkbox", { name: "./scripts/cleanup.sh" }));
+  expect(screen.getByText("before a copy is archived").getAttribute("aria-describedby")).toBeNull();
+  expect(screen.getAllByRole("button", { name: "Show script" })).toHaveLength(2); // the preview line has no file
   fireEvent.click(screen.getAllByRole("button", { name: "Show script" })[1]);
   screen.getByText("rm -rf tmp");
-  const block = (title: string) => screen.getByText(title).parentElement!.textContent;
-  expect(block("How they start")).toBe("How they start2 agents start at the Safe level: each edits files and runs tests in its own copy, and you merge changes. You can change the level for each agent on Team and start.");
-  expect(block("What doesn’t carry over")).toBe("What doesn’t carry overEnvironment variables.");
-  fireEvent.click(screen.getByRole("checkbox", { name: "tokyo" }));
-  expect(block("How they start")).toContain("1 agent starts at the Safe level: it edits files and runs tests in its own copy, and you merge changes.");
-  fireEvent.click(screen.getByRole("checkbox", { name: "lisbon" }));
-  expect(screen.queryByText("How they start")).toBeNull(); // nobody starts
+  screen.getByRole("button", { name: "Hide script" });
+  expect(document.querySelector(".setup-foot-note")!.textContent).toBe("Environment variables don’t carry over. Conductor’s files stay as they are.");
 });
 
 test("herdr: renamed lead, agents left out, a shared folder, and Check again clears the running note (Paper 6b)", async () => {

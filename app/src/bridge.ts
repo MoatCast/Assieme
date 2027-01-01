@@ -329,9 +329,8 @@ export type BringOverProject = { id: string; tool: string; label: string; summar
 export type BringOverFound = { projects: BringOverProject[]; unreadable: string[]; problems: string[]; looked_for: string[] };
 export type BringOverWorkspaces = {
   label: string; tool: string;
-  rows: { name: string; branch: string; ticked: boolean; becomes: string; note: string;
-    /** null: a coding agent Assieme doesn't know. */
-    kind?: AgentKind | null; model?: string | null; work?: string; resumes?: boolean; in_place?: boolean }[];
+  /** `kind` null: a coding agent Assieme doesn't know. */
+  rows: { name: string; branch: string; ticked: boolean; kind?: AgentKind | null; model?: string | null; work?: string; resumes?: boolean; in_place?: boolean }[];
   /** `text`: the script's content for "Show script" (B3); `ticked` false for a cleanup script ("Off until you read it"). */
   scripts: { which: ScriptKind; line: string; becomes: string; text?: string | null; ticked?: boolean }[];
 };
