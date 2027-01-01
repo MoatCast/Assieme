@@ -60,3 +60,26 @@ test('a browser without JavaScript returns to the page, also when the email fail
   console.error = said;
   assert.deepEqual([failed.status, failed.to], [303, '/contact/#failed']);
 });
+
+test('a count of a visit is stored, and one that is not right is refused', async () => {
+  const good = { view: '0b5f92d7-05a4-41c0-b58c-d70f1a1173a6', path: '/', phone: false, seconds: 42, depth: 60, left: 'task', parts: { opening: 30, task: 12 }, clicks: ['download'] };
+  const count = async (body, { origin = 'https://assieme.dev', success = true } = {}) => {
+    const points = [];
+    const { status } = await worker.fetch(new Request('https://assieme.dev/visit', { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), headers: { origin } }),
+      { VISIT_LIMIT: { limit: async () => ({ success }) }, VISITS: { writeDataPoint: (p) => points.push(p) } });
+    return [status, points];
+  };
+  const indexes = [good.view];
+  assert.deepEqual(await count(good), [204, [
+    { indexes, blobs: ['/', 'page', 'task', 'computer'], doubles: [42, 60] },
+    { indexes, blobs: ['/', 'part', 'opening', 'computer'], doubles: [30] },
+    { indexes, blobs: ['/', 'part', 'task', 'computer'], doubles: [12] },
+    { indexes, blobs: ['/', 'click', 'download', 'computer'], doubles: [] },
+  ]]);
+  for (const wrong of ['', 'null', '{', { ...good, view: 'me' }, { ...good, path: 'https://example.com' }, { ...good, seconds: -1 }, { ...good, seconds: '9' }, { ...good, depth: 101 }, { ...good, left: 'A b' },
+    { ...good, parts: { 'A b': 1 } }, { ...good, parts: { task: null } }, { ...good, clicks: 'download' }, { ...good, clicks: [1] }, { ...good, more: 'x'.repeat(2_000) }]) {
+    assert.deepEqual(await count(wrong), [400, []], JSON.stringify(wrong).slice(0, 90));
+  }
+  assert.deepEqual(await count(good, { origin: 'https://example.com' }), [403, []]);
+  assert.deepEqual(await count(good, { success: false }), [429, []]);
+});

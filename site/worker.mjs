@@ -1,4 +1,4 @@
-// Runs for messages from the contact page and for the clips; wrangler.jsonc names both addresses.
+// Runs for messages from the contact page, for the counts of visits and for the clips; wrangler.jsonc names their addresses.
 const TOPICS = ['Problem', 'Idea', 'Question', 'Other']; // as in src/pages/contact.astro
 const ADDRESS = /^[^\s@<>"(),:;[\]\\]+@[^\s@<>"(),:;[\]\\]+\.[^\s@<>"(),:;[\]\\]+$/;
 
@@ -28,8 +28,28 @@ async function send(request, env) {
   }
 }
 
+/** Stores how a page was read, as src/scripts/visit.ts sends it. Answers with the HTTP status. */
+async function visit(request, env) {
+  if (request.headers.get('origin') !== new URL(request.url).origin) return 403;
+  if (!(await env.VISIT_LIMIT.limit({ key: request.headers.get('cf-connecting-ip') ?? '' })).success) return 429;
+  const text = await request.text();
+  let v;
+  try { v = text.length < 2_000 && JSON.parse(text); } catch { /* refused below */ }
+  const name = (x) => typeof x === 'string' && /^[a-z]{1,12}$/.test(x), number = (x, most) => Number.isInteger(x) && x >= 0 && x <= most;
+  if (!v || !/^[0-9a-f-]{36}$/.test(v.view) || !/^\/[\w./-]{0,120}$/.test(v.path) || !number(v.seconds, 86_400) || !number(v.depth, 100) || !(v.left === '' || name(v.left))) return 400;
+  const parts = Object.entries(v.parts ?? {}), clicks = v.clicks;
+  if (parts.length > 15 || !parts.every(([part, seconds]) => name(part) && number(seconds, 86_400))) return 400;
+  if (!Array.isArray(clicks) || clicks.length > 10 || !clicks.every(name)) return 400;
+  const write = (kind, what, ...doubles) => env.VISITS.writeDataPoint({ indexes: [v.view], blobs: [v.path, kind, what, v.phone ? 'phone' : 'computer'], doubles }); // the columns: visits.sql
+  write('page', v.left, v.seconds, v.depth);
+  for (const [part, seconds] of parts) write('part', part, seconds);
+  for (const click of clicks) write('click', click);
+  return 204;
+}
+
 export default {
   async fetch(request, env) {
+    if (request.method === 'POST' && new URL(request.url).pathname === '/visit') return new Response(null, { status: await visit(request, env) });
     if (request.method === 'POST' && new URL(request.url).pathname === '/contact/send') {
       const status = await send(request, env);
       if (!request.headers.get('accept')?.includes('text/html')) return new Response(null, { status });

@@ -9,6 +9,7 @@ export const links = {
   firstTeam: `${base}docs/your-first-team/`,
   permissions: `${base}docs/permissions-and-privacy/`,
   claims: `${base}docs/how-it-checks-claims/`,
+  privacy: `${base}docs/privacy-policy/`,
 };
 
 export const email = 'hello@assieme.dev';

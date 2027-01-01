@@ -1,7 +1,9 @@
 ---
 import Content from '@astrojs/starlight/components/MarkdownContent.astro';
+import Analytics from '../Analytics.astro';
 ---
 <Content><slot /></Content>
+<Analytics />
 
 <script>
   // Each recording shows its still, until it may play. On a phone, where it is over 1 MB, it waits for its key. Its key stops it and shows the still again.

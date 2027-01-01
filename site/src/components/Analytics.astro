@@ -1,0 +1,68 @@
+---
+// On every page of the site. Visitors in Europe choose first; elsewhere the visit is counted without asking, and
+// Change your choice in the privacy policy opens this again. Cloudflare must not add its script by itself (Web Analytics >
+// Manage site > Enable with JS Snippet installation), or Europe would be counted without a yes.
+// In Paper: "Assieme Website", C · States, "Visitors from Europe: the analytics choice".
+import { links } from '../data/site';
+---
+<aside id="analytics" class="choice-box" aria-label="Analytics choice" hidden>
+  <p><b>May we count your visit?</b> We measure which pages people open, how far they read, what they click and which site they came from. Cloudflare does the counting, without cookies. <a href={links.privacy}>Privacy policy</a></p>
+  <div><button type="button" value="yes">Allow</button><button type="button" value="no">Decline</button></div>
+</aside>
+
+<script>
+  import { measure } from '../scripts/visit';
+
+  const box = document.querySelector<HTMLElement>('#analytics')!;
+  document.body.append(box); // in the docs, the side menu lies over the page's content
+  // The EEA with its overseas regions, the UK and Switzerland. XX and T1 are an unknown place and Tor.
+  const ASK = 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IS IE IT LV LI LT LU MT NL NO PL PT RO SK SI ES SE CH GB AX GF GP MQ RE YT MF XX T1'.split(' ');
+
+  const saved = () => { try { return localStorage.getItem('analytics'); } catch { return null; } };
+  const count = () => {
+    if (document.querySelector('[data-cf-beacon]')) return;
+    const script = Object.assign(document.createElement('script'), { type: 'module', src: 'https://static.cloudflareinsights.com/beacon.min.js' });
+    script.dataset.cfBeacon = '{"token": "15705faf24454d52a974298aa2ef2c29"}'; // public: it only names the site
+    document.head.append(script);
+    measure();
+  };
+  const reopen = () => {
+    if (location.hash !== '#analytics') return;
+    box.hidden = false;
+    box.querySelector('button')!.focus();
+  };
+
+  box.addEventListener('click', ({ target }) => {
+    if (!(target instanceof HTMLButtonElement)) return;
+    box.hidden = true;
+    try { localStorage.setItem('analytics', target.value); } catch { /* a browser that keeps nothing asks again */ }
+    if (location.hash === '#analytics') history.replaceState(null, '', location.pathname + location.search); // so the link works again
+    if (target.value === 'yes') count();
+  });
+  addEventListener('hashchange', reopen);
+  reopen();
+
+  if (saved() === 'yes') count();
+  else if (saved() !== 'no') {
+    // Cloudflare answers this address itself, with the visitor's country. Without an answer, ask.
+    const country = await fetch('/cdn-cgi/trace').then((a) => (a.ok ? a.text() : '')).then((t) => /^loc=(\w\w)$/m.exec(t)?.[1], () => undefined);
+    if (saved()) { /* answered meanwhile, from the privacy policy */ }
+    else if (country && !ASK.includes(country)) count();
+    else box.hidden = false;
+  }
+</script>
+
+<style>
+  .choice-box { position: fixed; z-index: 8; left: 24px; bottom: 24px; width: 420px; padding: 20px 24px 23px; border-radius: var(--radius-panel); background: var(--color-raised); box-shadow: 0 24px 60px #00000080, 0 0 0 1px var(--color-border-strong); color: var(--color-text-soft); font: 400 15px/22px var(--font-ui); }
+  .choice-box[hidden] { display: none; }
+  p { margin: 0; } b { color: var(--color-text); font-weight: 600; }
+  a { color: var(--color-text); text-decoration: underline 1px; text-underline-offset: 4px; }
+  div { display: flex; gap: 12px; margin-top: 16px; }
+  button { flex: 1; min-height: 38px; padding: 0; border: 0; border-radius: var(--radius-key); background: var(--color-key-secondary); box-shadow: 0 3px 0 var(--color-key-secondary-edge); color: var(--color-text); font: 600 15px/20px var(--font-ui); cursor: pointer; }
+  button:hover { background: var(--color-key-secondary-hover); }
+  button:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--color-key-secondary-edge); }
+  :is(a, button):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+  :global(:root:has(#analytics:not([hidden]))) { scroll-padding-bottom: 230px; } /* what the keyboard reaches stays in view */
+  @media (max-width: 767px) { .choice-box { left: 12px; right: 12px; bottom: 12px; width: auto; padding: 16px 20px 19px; } button { min-height: 44px; } }
+  @media print { .choice-box { display: none; } }
+</style>

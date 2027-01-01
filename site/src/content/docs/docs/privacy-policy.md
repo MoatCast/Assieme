@@ -4,7 +4,7 @@ description: What Assieme and its plugin for Claude Code and Codex do with your 
 ---
 
 This policy covers the Assieme app, its plugin for Claude Code and Codex, and the website assieme.dev. It was last changed
-on 30 December 2026.
+on 1 January 2027.
 
 **Assieme's developers do not receive your code, your conversations or information about how you use the app.** Assieme has
 no account, no telemetry and no server of its own. The developers receive only what you send them yourself, such as a
@@ -41,8 +41,25 @@ If the app is missing, the plugin downloads it from GitHub when you ask for Assi
 
 ## The website
 
-The website assieme.dev has no analytics and sets no cookies. Cloudflare hosts it, and handles technical data such as your IP
-address to deliver the pages and to report network errors.
+The website assieme.dev sets no cookies. Cloudflare hosts it, and handles technical data such as your IP address to deliver
+the pages and to report network errors.
+
+The website uses Cloudflare Web Analytics, which shows the developers how many visits each page gets. It counts the page
+you open, the site you came from, your country, your kind of device, browser and system, and how fast the page loads. It
+runs as a script in your browser and sets no cookies. Cloudflare receives your IP address with the count and [does not store
+it](https://developers.cloudflare.com/speed/observatory/rum-beacon/#data-processing).
+
+The website also measures how its pages are read: how long a page is open in front of you, how far you scroll, how long
+each part of the start page is on your screen and where you leave, whether you use a phone or a computer, and whether you
+click Download, copy the Homebrew command, send the link to your Mac, start the demo or open a recording. Your browser sends
+this when you leave or hide the page. It holds no name and no IP address. A random number, new for each page you open and
+not kept in your browser, makes sure that a page is counted once. Cloudflare stores these counts for the developers for
+three months.
+
+In the European Economic Area, the United Kingdom and Switzerland, all of this runs only if you allow it. Elsewhere, it runs
+unless you decline. To know which applies, the page asks Cloudflare for the country you visit from. Your browser keeps your
+answer, and the website does not receive it. You can [change your choice](#analytics) at any time. It applies from the next
+page you open.
 
 When you send a message on the [contact page](https://assieme.dev/contact/), Cloudflare delivers it as an email to
 Assieme's mailbox at Microsoft Outlook. The email holds the topic, your message and your email address, if you give one. The

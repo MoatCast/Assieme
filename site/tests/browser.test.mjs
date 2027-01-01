@@ -15,16 +15,17 @@ const dist = new URL('../dist', import.meta.url).pathname;
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.gif': 'image/gif', '.mp4': 'video/mp4', '.woff2': 'font/woff2' };
 const profile = mkdtempSync(`${tmpdir()}/assieme-site-`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let server, chrome, root, address, mail = [], down = false; // down: emails fail
+let server, chrome, root, address, mail = [], points = [], down = false, country = 'PT'; // points: the counts of visits; down: emails fail
 
 before(async () => {
   if (skip) return;
   server = createServer(async (q, a) => {
     if (q.method === 'POST') {
       const answer = await worker.fetch(new Request(new URL(q.url, root), { method: 'POST', headers: q.headers, body: Buffer.concat(await q.toArray()) }),
-        { MESSAGES: { limit: async () => ({ success: true }) }, EMAIL: { send: async (m) => { if (down) throw Error('down'); mail.push(m); } } });
+        { MESSAGES: { limit: async () => ({ success: true }) }, VISIT_LIMIT: { limit: async () => ({ success: true }) }, VISITS: { writeDataPoint: (p) => points.push(p) }, EMAIL: { send: async (m) => { if (down) throw Error('down'); mail.push(m); } } });
       return a.writeHead(answer.status, Object.fromEntries(answer.headers)).end();
     }
+    if (q.url === '/cdn-cgi/trace') return country ? a.end(`ip=::1\nloc=${country}\ntls=off\n`) : a.writeHead(404).end(); // Cloudflare's own address
     let file = dist + new URL(q.url, 'http://x').pathname;
     if (file.endsWith('/')) file += 'index.html';
     if (!existsSync(file) || !statSync(file).isFile()) return a.writeHead(404).end();
@@ -32,7 +33,7 @@ before(async () => {
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   root = `http://127.0.0.1:${server.address().port}/`;
-  chrome = spawn(program, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  chrome = spawn(program, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--mute-audio', '--host-resolver-rules=MAP *.cloudflareinsights.com ~NOTFOUND', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   let said = '';
   for await (const part of chrome.stderr) if ((address = (said += part).match(/ws:\/\/([^/\s]+)\/\S+/)?.[1])) break;
 });
@@ -168,4 +169,97 @@ test('the contact form works without JavaScript', { skip }, async () => {
   await page.until(`location.hash === '#sent' && ${seen('#sent')} && !${seen('#write')}`);
   assert.equal(mail[0].subject, 'Problem from the contact page');
   await page.close();
+});
+
+test('visitors from Europe are counted only after Allow, others unless they decline', { skip }, async () => {
+  const counted = `!!document.querySelector('script[data-cf-beacon]')`, asked = `!document.querySelector('#analytics').hidden`;
+  const state = async (path, until) => {
+    const page = await open({ path });
+    await page.until(until);
+    return page;
+  };
+  const press = (value) => `document.querySelector('#analytics [value=${value}]').click()`;
+  for (country of ['PT', 'GB', '']) { // without an answer about the country, ask
+    const page = await state('', asked);
+    assert.equal(await page.js(counted), false, country);
+    await page.close();
+  }
+  country = 'PT';
+  let page = await state('docs/', asked);
+  assert.equal(await page.js(`[...document.querySelectorAll('#analytics button')].every((b) => { const r = b.getBoundingClientRect(); return [r.left + 4, r.right - 4].every((x) => document.elementFromPoint(x, r.y + r.height / 2) === b); })`), true, 'the side menu covers no answer');
+  await page.js(press('no'));
+  assert.equal(await page.js(`${counted} + ' ' + ${asked}`), 'false false');
+  await page.close();
+  page = await open();
+  await sleep(500);
+  assert.equal(await page.js(`${counted} + ' ' + ${asked}`), 'false false', 'the answer is kept');
+  await page.close();
+
+  page = await open({ path: 'docs/privacy-policy/' });
+  await page.js(`document.querySelector('a[href="#analytics"]').click()`);
+  await page.until(`${asked} && document.activeElement.value === 'yes'`);
+  await page.js(press('yes'));
+  assert.equal(await page.js(`${counted} + ' ' + ${asked} + ' ' + location.hash`), 'true false ');
+  await page.js(`localStorage.clear()`);
+  await page.close();
+
+  country = 'US';
+  page = await state('', counted);
+  assert.equal(await page.js(asked), false);
+  await page.js(`localStorage.setItem('analytics', 'no')`);
+  await page.close();
+  page = await open();
+  await sleep(500);
+  assert.equal(await page.js(counted), false, 'declined outside Europe');
+  await page.js(`localStorage.clear()`);
+  await page.close();
+  country = 'PT';
+});
+
+test('how a page is read is counted: time, depth, parts and clicks, and only when it may be', { skip }, async () => {
+  const hide = (to) => `Object.defineProperty(document, 'visibilityState', { value: '${to}', configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`;
+  const row = (kind, what) => points.findLast(({ blobs }) => blobs[1] === kind && (!what || blobs[2] === what));
+  const arrived = async (n) => { for (let i = 0; i < 50 && points.length < n; i++) await sleep(50); };
+  points = [];
+  let page = await open(); // in Portugal, without an answer
+  await page.until(`!document.querySelector('#analytics').hidden`);
+  await page.js(hide('hidden'));
+  await sleep(300);
+  assert.deepEqual(points, []);
+  await page.close();
+
+  country = 'US';
+  for (const [width, parts] of [[1280, ['opening', 'try', 'task', 'watch', 'check', 'also', 'rust', 'questions', 'ending']], [390, ['opening', 'see', 'task', 'watch', 'check', 'also', 'rust', 'questions', 'ending']]]) {
+    points = [];
+    page = await open({ width, calm: true });
+    await page.until(`document.querySelector('script[data-cf-beacon]')`);
+    await sleep(2300);
+    await page.js(`document.querySelector('[data-copy]').click(); ${hide('hidden')}`);
+    await arrived(3);
+    const first = row('page');
+    assert.deepEqual(first.blobs, ['/', 'page', 'opening', width < 768 ? 'phone' : 'computer']);
+    assert.ok(first.doubles[0] >= 1 && first.doubles[0] <= 4 && first.doubles[1] < 40, String(first.doubles));
+    assert.equal(row('part', 'opening').doubles[0], first.doubles[0]);
+    assert.ok(row('click', 'homebrew') && !row('part', 'ending') && !row('click', 'download'));
+    await page.js(`${hide('visible')}; scrollTo({ top: 1e6, behavior: 'instant' })`);
+    await sleep(300);
+    points = [];
+    await page.js(hide('hidden'));
+    await arrived(parts.length + 2);
+    assert.deepEqual(row('page').blobs.slice(0, 3), ['/', 'page', 'ending']);
+    assert.equal(row('page').doubles[1], 100);
+    assert.deepEqual(row('page').indexes, first.indexes, 'the same view');
+    assert.deepEqual(points.filter(({ blobs }) => blobs[1] === 'part').map(({ blobs }) => blobs[2]), parts);
+    await page.js(`navigator.sendBeacon = () => true`); // closing sends the count again, into the next page's
+    await page.close();
+  }
+
+  points = [];
+  page = await open({ path: 'docs/install/' });
+  await page.until(`document.querySelector('script[data-cf-beacon]')`);
+  await page.js(hide('hidden'));
+  await arrived(1);
+  assert.deepEqual(points.map(({ blobs }) => blobs), [['/docs/install/', 'page', '', 'computer']]);
+  await page.close();
+  country = 'PT';
 });
