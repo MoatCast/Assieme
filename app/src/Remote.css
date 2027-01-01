@@ -4,18 +4,12 @@
 
 /* New team: where the agents run, and the machine row */
 
-
 /* New team's Where step: push buttons (the .option style in NewTeam.css). */
 
 .rm-path { min-width: 0; padding: 0; border: 0; outline: none; background: none; font: inherit; color: var(--color-text); }
-
-/* Connect a machine */
-.modal.connect { width: 720px; padding: 24px 28px 0; gap: 16px; border-radius: var(--radius-panel); }
-.modal.connect .sheet-actions { margin: 4px -28px 0; padding: 14px 28px; border-top: 1px solid var(--color-border); }
 
 /* The team view while its machine is away */
 .rm-away { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2_5); padding: var(--spacing-5);
   background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-card); }
 .rm-away b { font-size: var(--text-sm); font-weight: 600; line-height: var(--leading-body); color: var(--color-text); }
 .rm-away p { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
-.shell-bar .add-agent:disabled { opacity: 0.45; cursor: default; } /* a team whose machine is away */

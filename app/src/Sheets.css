@@ -1,60 +1,24 @@
 /* Sheets from the right (agent settings, Team brief, Add agent, Daily limits) and the fix card bits they share. */
-:where(.overview, .sheet) button { font: inherit; cursor: pointer; }
-:where(.overview, .sheet) button:disabled { cursor: default; opacity: 0.5; }
+:where(.overview) button { font: inherit; cursor: pointer; }
+:where(.overview) button:disabled { cursor: default; opacity: 0.5; }
 .card-sub, .card-note { margin: 0; font-size: var(--text-sm); line-height: 16px; color: var(--color-text-soft); }
 .card-note { color: var(--color-needs-you-text); }
 .card-code { margin: 0; padding: 10px 12px; background: var(--color-ground); border-radius: var(--radius-row); font-family: var(--font-code); font-size: var(--text-xs); line-height: 18px;
   color: var(--color-text-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .card-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.sheet { position: fixed; top: 53px; right: 0; bottom: 0; width: 440px; max-width: 100%; z-index: 6; display: flex; flex-direction: column; gap: 24px; padding: 24px 28px; box-sizing: border-box; overflow: auto;
-  background: var(--color-surface); border-left: 1px solid var(--color-border); box-shadow: -8px 0 24px color-mix(in srgb, var(--color-scrim) 15%, transparent); font-size: var(--text-sm); line-height: 16px; color: var(--color-text); }
-.sheet section { display: flex; flex-direction: column; gap: 10px; }
-.sheet section > b { font-weight: 600; }
 /* Skills and servers (step 32), Paper "v2 — Tools: agent details, changed". */
 .fine { margin: 0; font-size: var(--text-xs); line-height: 16px; color: var(--color-text-soft); }
-.recent { display: flex; flex-direction: column; gap: 8px; }
-.recent div { display: flex; gap: 12px; }
-.recent span:first-child { width: 40px; flex-shrink: 0; color: var(--color-text-mute); }
-.recent code { font-family: var(--font-code); font-size: var(--text-sm); }
-.wakers { display: flex; flex-wrap: wrap; gap: 8px; }
-.wakers span { padding: 6px 10px; background: var(--color-ground); border-radius: var(--radius-key); color: var(--color-text-soft); }
-.wakers code { font-family: var(--font-code); font-size: var(--text-sm); }
 
-/* Team brief, from Paper "v2 — Team: team brief". */
-
-.decision { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-top: 1px solid var(--color-border); }
-.decision > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
-.decision p { margin: 0; line-height: 18px; color: var(--color-text-soft); }
-.decision b { font-size: var(--text-sm); font-weight: 500; line-height: 19px; }
-.decision small { font-size: var(--text-xs); color: var(--color-text-mute); }
-.decision code { font-family: var(--font-code); }
-.decision .link { flex-shrink: 0; padding: 0; background: none; border: 0; color: var(--color-text-soft); line-height: 18px; }
-.decisions .none { margin: 0; padding: 10px 0; border-top: 1px solid var(--color-border); color: var(--color-text-soft); }
-.pills { display: flex; flex-wrap: wrap; gap: 6px; }
-.pills button { padding: 6px 12px; background: none; border: 1px solid var(--color-border-strong); border-radius: var(--radius-key); color: var(--color-text); line-height: 16px; }
-.pills button.on { background: var(--color-text); border-color: var(--color-text); color: var(--color-key-text); font-weight: 500; }
 .sheet-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 
-/* Daily limits: Paper "v2 — Team: daily limit set", "daily limits sheet", "paused at the limit". */
-.spend .limit { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-.spend .link { color: var(--color-assieme); font-weight: 500; }
 /* Step 31: Agent details › Instrument. Tiles hold the 40 x 52 musician at 1x with a 2 px rim; the chosen one has the accent ring. */
 
 /* Side panels built on ui/SidePanel: Paper "Add agent", "Team brief" and "Daily limits". Fields are ui/TextField and ui/Dropdown. */
 .sp-body { display: flex; flex-direction: column; gap: var(--spacing-3); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.sp-rows { gap: 0; }
-.sp-row { display: flex; align-items: center; gap: var(--spacing-4); padding-block: var(--spacing-3); border-bottom: 1px solid var(--color-border); }
-.sp-row:is(.top, .field) { align-items: flex-start; }
-.sp-row:first-child { padding-top: 0; }
-.sp-row:last-child, .sp-row:has(+ .sp-hint) { border-bottom: 0; }
-.sp-label { flex-shrink: 0; width: 104px; color: var(--color-text-mute); }
-.sp-row.top .sp-label { padding-top: var(--spacing-0_5); }
-.sp-row.field .sp-label { padding-top: var(--spacing-2); }
 .sp-text { color: var(--color-text); }
 .sp-soft { margin: 0; color: var(--color-text-soft); }
-.sp-hint { margin: 0; color: var(--color-text-mute); }
 .sp-small { margin: 0; color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
-.sp-body code, .sp-text code, .sp-soft code, .sp-small code, .sp-hint code { font-family: var(--font-code); color: var(--color-text); }
+.sp-body code, .sp-text code, .sp-soft code, .sp-small code { font-family: var(--font-code); color: var(--color-text); }
 .sp-error { margin: 0; color: var(--color-needs-you-text); }
 /* Add agent (Paper "Add agent"): the name under the musicians, the roles as tiles, and the first task with what runs it. */
 .sp-who { display: inline-flex; align-items: center; justify-content: center; gap: var(--spacing-1); padding-left: var(--spacing-7); } /* the pencil, mirrored */
@@ -112,7 +76,6 @@
 .sp-decision p { margin: 0; color: var(--color-text); overflow-wrap: anywhere; }
 .sp-decision code { font-family: var(--font-code); }
 /* Daily limits: a field's message goes on a line of its own under its row, as the frames draw it. */
-.sp-row .sans { font-family: var(--font-ui); }
 
 /* Rich menus: the coding agent, permissions and tools menus (Paper "Add agent: five agents, menus and states"). */
 .rich-menu { display: flex; flex-direction: column; gap: var(--spacing-1); }
