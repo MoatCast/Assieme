@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Instrument } from "./instruments";
 import { useReducedMotion } from "./motion";
-import { useMusicianMode } from "./musicianMode";
+import { useMusicianMode, type MusicianMode } from "./musicianMode";
 import "./Musician.css";
 
 export type Pose = "play" | "rest" | "hand" | "grey";
@@ -26,8 +26,8 @@ export const musicianLabel = (role: string, instrument: Instrument, state: strin
 
 // The PixelLab sprites (art/band/states/final): 40 x 52, needs you 56 x 66 with the 40 x 52 window at (8, 14).
 const FILES = import.meta.glob<string>("./assets/musicians/*/*.png", { eager: true, query: "?url", import: "default" });
-const sprite = (name: string, file: string) => FILES[`./assets/musicians/${name}/${file}.png`];
-const ART: Partial<Record<Instrument, string>> = { piano: "pianist" };
+export const sprite = (name: string, file: string) => FILES[`./assets/musicians/${name}/${file}.png`];
+export const ART: Partial<Record<Instrument, string>> = { piano: "pianist" };
 export const SPRITE_W = 40;
 export const SPRITE_H = 52;
 const HAND = { w: 56, h: 66, x: 8, y: 14 };
@@ -81,13 +81,14 @@ function useShown(el: Element | null) {
   return shown;
 }
 
-/** `noDot`: with Musicians off, show nothing. */
-type Props = { instrument: Instrument; state: string; role: string; noDot?: boolean };
+/** `noDot`: with Musicians off, show nothing. `mode`: draws this mode in place of the person's setting (Settings shows them side by side). */
+type Props = { instrument: Instrument; state: string; role: string; noDot?: boolean; mode?: MusicianMode };
 
 /** An agent as its musician, never smoothed and never shrunk. Needs you raises a hand above the row (56 x 66 at 1x). */
-export default function Musician({ instrument, state, role, noDot = false }: Props) {
+export default function Musician({ instrument, state, role, noDot = false, mode: shownMode }: Props) {
   const reduced = useReducedMotion();
-  const mode = useMusicianMode();
+  const setting = useMusicianMode();
+  const mode = shownMode ?? setting;
   const pose = poseFor(state);
   const moves = !reduced && mode === "animated"; // Still, or Reduce Motion: first frame
   const playing = pose === "play" && moves;

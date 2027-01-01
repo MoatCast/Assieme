@@ -153,6 +153,11 @@
 .ui-menu-field .error { padding-inline: var(--spacing-1_5); color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
 
+/* Paper AgentFace: 28 px of the musician's picture at twice its size. */
+.ui-face { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 28px; height: 28px; border-radius: var(--radius-sm);
+  background: var(--color-border-strong) no-repeat 0 0 / 80px 104px; image-rendering: pixelated; }
+.ui-face.off { background: none; }
+
 /* Paper Segmented and Segment: the chosen segment raised with a text-mute edge; md 36, sm 28. Focus rings the control. */
 .ui-seg { display: inline-flex; flex-shrink: 0; gap: var(--spacing-0_5); padding: var(--spacing-0_5); box-sizing: border-box; background: var(--color-surface);
   border-radius: var(--radius-key); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }

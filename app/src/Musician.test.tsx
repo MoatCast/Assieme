@@ -141,3 +141,11 @@ describe("the PixelLab sprites", () => {
     vi.useRealTimers();
   });
 });
+
+test("`mode` draws that mode in place of the person's setting", () => {
+  localStorage.setItem("assieme.musicians", "off");
+  render(<Musician instrument="violin" state="working" role="b" mode="still" />);
+  expect(screen.getByRole("img").querySelector("img")!.getAttribute("src")).toContain("violin/playing-0");
+  expect(screen.getByRole("img").className).not.toContain("playing");
+  localStorage.clear();
+});
