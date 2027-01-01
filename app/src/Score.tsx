@@ -5,8 +5,8 @@ import { clock } from "./format";
 import type { Instrument } from "./instruments";
 import Musician, { poseFor } from "./Musician";
 import { FixNotes, Note, said } from "./FixNotes";
-import { COLUMN_GAP, NAMES, STATES, atWhen, details, gaps, assiemeWords, lineEnd, scoreModel, teamNotes, ticks, type FixNote, type Bar, type MarkState, type Range, type ScoreRow, type Watch } from "./teamView";
-import { AssiemeBadge, Segmented, StatusMark, TextAction } from "./ui";
+import { COLUMN_GAP, NAMES, assiemeWords, barText, details, lineEnd, scoreModel, teamNotes, ticks, type FixNote, type Bar, type MarkState, type Range, type ScoreRow, type Watch } from "./teamView";
+import { Segmented, StatusMark, TextAction, Tooltip } from "./ui";
 import "./Score.css";
 
 /** What Score and Flow share: Team overview reads the timeline once and gives it to both. */
@@ -31,9 +31,9 @@ export type ViewProps = {
   onOpenFixes?: () => void;
 };
 
-const NARROW_NAMES = 168;
+const ROW = 32;
 type Place = (t: number) => number;
-const NARROW = 560; // under it the marks, names and states no longer fit side by side
+const NARROW = 560; // under it the track has room for the last hour only
 
 /** The width of the element `ref` is on, 0 until it is known. */
 export function useWidth() {
@@ -63,11 +63,11 @@ export function StateWords({ mark, words, faint }: { mark: MarkState; words: str
   return <span className={`view-state${mark ? ` ${mark}` : ""}${faint ? " faint" : ""}`}><span className="slot">{mark && <StatusMark state={mark} />}</span><span className="words" title={words}>{words}</span></span>;
 }
 
-/** The frame both views stand in: as high as its content; the page scrolls. */
+/** The frame both views stand in: as high as its content; the page scrolls. The switcher names the view, so its title is not drawn. */
 export function ViewFrame({ title, legend, tools, body, className, refTo, style }: { title: string; legend: ReactNode; tools?: ReactNode; body: ReactNode; className: string; refTo: React.Ref<HTMLElement>; style?: CSSProperties }) {
   return (
     <section ref={refTo} className={`team-view ${className}`} aria-label={title} style={style}>
-      <div className="view-head"><h3>{title}</h3><div className="view-legend" aria-hidden="true">{legend}</div>{tools}</div>
+      <div className="view-head"><div className="view-legend" aria-hidden="true">{legend}</div>{tools}</div>
       <div className="view-body">{body}</div>
     </section>
   );
@@ -89,6 +89,8 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
   const [open, setOpen] = useState(false); // the finished agents of a large team
   const [pointed, setPointed] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
+  const [keyed, setKeyed] = useState(false); // the focus came from the keyboard
+  const [dot, setDot] = useState<string | null>(null); // the fix whose dot is pointed at
   const list = useRef<HTMLUListElement>(null);
   const day = scoreModel({ map, timeline: timeline ?? { roles: [], handovers: [] }, now, finished, starting, range: "day" });
   const m = scoreModel({ map, timeline: timeline ?? { roles: [], handovers: [] }, now, finished, starting, range: narrow ? "hour" : chosen });
@@ -102,12 +104,11 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
   const active = [...day.rows, ...day.folded].some((r) => r.bars.length) || day.helps.length > 0;
   const drawn = !m.begun || (!!timeline && (active || !reading));
   const running = m.begun && m.to === now;
-  const height = narrow ? 40 : 32;
-  const track = Math.max(0, (width || 892) - (narrow ? NARROW_NAMES + COLUMN_GAP : NAMES + STATES + 2 * COLUMN_GAP));
+  const track = Math.max(0, (width || 892) - NAMES - COLUMN_GAP);
   const left: Place = (t) => Math.round(((t - m.from) / (m.to - m.from)) * track); // the one place of a time on the track
   const dotAt = (t: number) => Math.max(left(t), 8); // a dot at the start stays whole
   const seen = (t: number) => t >= m.from && t <= m.to;
-  const middle = (i: number) => (i + 0.5) * height;
+  const middle = (i: number) => (i + 0.5) * ROW;
   const indexOf = (role: string) => rows.findIndex((r) => r.role === role);
   const assieme = rows.length + (folded.length ? 1 : 0);
   const helps = m.helps.filter((h) => seen(h.at));
@@ -125,21 +126,18 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
   };
   const setup = notes.find((n) => n.kind === "setup");
   const setupX = setup ? noteAt(setup) : null;
-  const older = helps.filter((h) => !notes.some((n) => n.id === h.id));
   const kinds = new Set(rows.flatMap((r) => r.bars.map((b) => b.kind)));
-  const lastDone = Math.max(...day.folded.flatMap((r) => r.bars.map((b) => b.to)));
   let labelled = -Infinity; // shortcut: a folded agent's name is left out where it would cover the one before, stack them if it is missed
 
   const legend = <>
     {(["working", "no_progress", "waiting"] as const).filter((k) => kinds.has(k) || (k === "working" && !kinds.size)).map((k) => <span key={k}><i className={`score-mark ${k}`} />{LEGEND[k]}</span>)}
-    {(helps.length > 0 || setupX !== null) && <span><i className="score-mark helped" />Assieme helped</span>}
   </>;
 
   const body = <>
     <ViewNote problem={problem} reading={reading} />
-    {!drawn && !problem && <div className="score-room" style={{ height: assieme * height }} />}{/* the note takes the last row's place: the page stays still when the rows come */}
+    {!drawn && !problem && <div className="score-room" style={{ height: assieme * ROW }} />}{/* the note takes the last row's place: the page stays still when the rows come */}
     {drawn && (
-      <div className="score-grid" style={{ "--score-row": `${height}px` } as CSSProperties}>
+      <div className="score-grid">
         <div className="score-axis" aria-hidden="true">
           <span className="score-track">
             <span>{clock(new Date(m.from))}</span>
@@ -149,21 +147,23 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
         </div>
         <ul ref={list}>
           {rows.map((r) => {
-            const said = details(r, m, running);
+            const dots = helps.filter((h) => h.role === r.role);
+            const words = [details(r, m, running), ...dots.map((h) => `${said(h)}.`)].filter(Boolean).join(" ");
+            const note = dots.find((h) => h.id === dot) ?? (keyed && focused === r.role ? dots[dots.length - 1] : undefined);
             const id = `score-${team}-${r.role}`.replace(/\s/g, "-");
             return (
               <li key={r.role} className={lit === r.role ? "lit" : undefined}>
-                <button type="button" className="score-row" aria-label={r.spoken} aria-describedby={said ? id : undefined}
+                <button type="button" className="score-row" aria-label={r.spoken} aria-describedby={words ? id : undefined}
                   onClick={() => onSelect(r.role)} onMouseEnter={() => setPointed(r.role)} onMouseLeave={() => setPointed(null)}
-                  onFocus={() => setFocused(r.role)} onBlur={() => setFocused(null)}>
-                  <span className="view-name">
-                    {!narrow && <Face team={team} role={r.role} state={r.state.mark === "checking" ? "working" : map.panes.find((p) => p.role === r.role)?.state ?? "idle"} />}
-                    <span className="role" title={r.role}>{r.role}</span>
-                  </span>
-                  <Track r={r} m={m} left={left} />
-                  <StateWords {...r.state} />
+                  onFocus={(e) => { setFocused(r.role); setKeyed(e.currentTarget.matches(":focus-visible")); }} onBlur={() => setFocused(null)}>
+                  <span className="view-name"><Tooltip text={r.role} said><span className="role">{r.role}</span></Tooltip></span>
+                  <Track r={r} m={m} left={left} running={running}>
+                    {dots.map((h) => <span key={h.id} className="dot" style={{ left: dotAt(h.at) }} onMouseEnter={() => setDot(h.id)} onMouseLeave={() => setDot(null)} />)}
+                  </Track>
                 </button>
-                {said && <span id={id} className="sr-only">{said}</span>}
+                {/* the row's description says it already */}
+                {note && <ul className="dot-note" aria-hidden="true" style={{ left: NAMES + COLUMN_GAP + Math.max(0, Math.min(dotAt(note.at) - 118, track - 236)) }}><Note note={note} /></ul>}
+                {words && <span id={id} className="sr-only">{words}</span>}
               </li>
             );
           })}
@@ -171,25 +171,21 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
             <li className="score-row">
               <span className="view-name"><TextAction className="score-more" onClick={() => { firstFolded.current = rows.length; setOpen(true); }}>Show {folded.length} finished</TextAction></span>
               <span className="score-track" />
-              {Number.isFinite(lastDone) && <StateWords mark="done" words={`Last one ${atWhen(lastDone, now)}`} />}
             </li>
           )}
           <li className="score-row assieme">
-            <span className="view-name"><span className="view-face badge" aria-hidden="true"><AssiemeBadge /></span><span className="role">Assieme</span></span>
-            <span className="score-track"><i className="line" />{older.map((h) => <OlderDot key={h.id} note={h} x={dotAt(h.at)} track={track} />)}</span>
-            <StateWords mark={null} words={assiemeWords(map, now, finished, starting)} />
+            <span className="view-name"><span className="role">Assieme</span><span className="sr-only">{assiemeWords(map, now, finished, starting)}</span></span>
+            <span className="score-track"><i className="line" /></span>
           </li>
         </ul>
-        <div className="score-under" aria-hidden="true">{round.map((t) => <i key={t} style={{ left: left(t) }} />)}</div>
+        <div className="score-under" aria-hidden="true">{round.map((t) => <i key={t} style={{ left: left(t) }} />)}{running && <i className="now" />}</div>
         <div className="score-over" aria-hidden="true">
-          {running && <i className="now" />}
           {setupX !== null && <i className="dot own" style={{ left: setupX, top: middle(assieme) }} />}
           {helps.map((h, i) => {
             const row = indexOf(h.role);
             return (
               <span key={i}>
                 {row >= 0 && <i className="reach" style={{ left: dotAt(h.at), top: middle(row) + 8, height: middle(assieme) - middle(row) - 8 }} />}
-                {row >= 0 && <i className="dot" style={{ left: dotAt(h.at), top: middle(row) }} />}
                 <i className="dot own" data-help={h.role} style={{ left: dotAt(h.at), top: middle(assieme) }} />
               </span>
             );
@@ -197,14 +193,14 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
           {handovers.map((h, i) => {
             const [a, b] = [indexOf(h.from), indexOf(h.to)];
             const hidden = a < 0 ? h.from : b < 0 ? h.to : null; // folded: the line ends at its name on the folded row
-            const [y1, y2] = hidden ? [middle(Math.max(a, b)), rows.length * height + 6] : [middle(Math.min(a, b)), middle(Math.max(a, b))];
+            const [y1, y2] = hidden ? [middle(Math.max(a, b)), rows.length * ROW + 6] : [middle(Math.min(a, b)), middle(Math.max(a, b))];
             const x = left(h.at);
             const name = hidden && x - labelled > 0.16 * track ? hidden : null;
             if (name) labelled = x;
             return (
               <span key={i}>
                 <i className="handover" data-handover={`${h.from} ${h.to}`} style={{ left: left(h.at), top: y1, height: y2 - y1 }} />
-                {name && <span className="partner" style={{ left: x, top: rows.length * height + 8, transform: `translateX(-${(100 * x) / track}%)` }}>{name}</span>}
+                {name && <span className="partner" style={{ left: x, top: rows.length * ROW + 8, transform: `translateX(-${(100 * x) / track}%)` }}>{name}</span>}
               </span>
             );
           })}
@@ -224,44 +220,18 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
   </>;
 }
 
-/** A fix with no note under the view: its dot says it, on pointing and with the keyboard. */
-function OlderDot({ note, x, track }: { note: FixNote; x: number; track: number }) {
-  const [pointed, setPointed] = useState(false);
-  const [focused, setFocused] = useState(false);
-  return <>
-    <button type="button" className="older" style={{ left: x }} aria-label={said(note)} onMouseEnter={() => setPointed(true)} onMouseLeave={() => setPointed(false)}
-      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-      onKeyDown={(e) => {
-        if (e.key !== "Escape" || !(pointed || focused)) return;
-        e.stopPropagation(); // the first Escape only closes the note
-        setPointed(false);
-        setFocused(false);
-      }} />
-    {(pointed || focused) && <ul className="older-note" aria-hidden="true" style={{ left: Math.max(0, Math.min(x - 118, track - 236)) }}><Note note={note} /></ul>}
-  </>;
-}
-
-/** An agent's line with its bars, and the words for each stretch without one. */
-function Track({ r, m, left }: { r: ScoreRow; m: ReturnType<typeof scoreModel>; left: Place }) {
-  const end = left(m.to);
-  const empty = gaps(r, m);
-  const longest = empty.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a), empty[0]);
+/** An agent's line with its bars, each saying its times when it is pointed at, and the dots on it (`children`). */
+function Track({ r, m, left, running, children }: { r: ScoreRow; m: ReturnType<typeof scoreModel>; left: Place; running: boolean; children: ReactNode }) {
   return (
     <span className="score-track">
       <i className="line" style={{ width: left(lineEnd(r, m)) }} />
       {r.bars.map((b, i) => (
-        // 2 px of the line show between two bars that touch
-        <i key={i} className={`bar ${b.kind}`} style={{ left: left(b.from), width: Math.max(0, left(b.to) - left(b.from) - (b.to === m.to ? 0 : 2)) }} />
+        <Tooltip key={i} text={barText(b, m, running)} said>
+          {/* 2 px of the line show between two bars that touch */}
+          <i className={`bar ${b.kind}`} style={{ left: left(b.from), width: Math.max(0, left(b.to) - left(b.from) - (b.to === m.to ? 0 : 2)) }} />
+        </Tooltip>
       ))}
-      {empty.map((g) => {
-        const x = (left(g.from) + left(g.to)) / 2;
-        return (
-          <span key={g.from} className={`score-gap${g === longest ? " longest" : ""}`}>
-            <i style={{ left: x, width: left(g.to) - left(g.from) }} />
-            <span style={{ left: x, transform: `translateX(-${end ? (100 * x) / end : 0}%)` }}>No activity recorded</span>
-          </span>
-        );
-      })}
+      {children}
     </span>
   );
 }

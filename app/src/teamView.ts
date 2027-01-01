@@ -9,7 +9,9 @@ import type { Mark } from "./ui";
 export const LARGE_TEAM = 8;
 
 export type MarkState = Mark | null; // null: working, or a state that needs no mark
-export type Bar = { from: number; to: number; kind: "working" | "waiting" | "no_progress" }; // epoch ms
+export type Bar = { from: number; to: number; kind: "working" | "waiting" | "no_progress"; // epoch ms
+  /** Its real start, before the cut to the time shown; null when it began before midnight. */
+  began: number | null };
 export type ScoreRow = { role: string; bars: Bar[]; received: { from: string; at: number }[]; state: State; spoken: string };
 export type Range = "hour" | "4h" | "day";
 export type ScoreModel = { from: number; to: number; rows: ScoreRow[]; folded: ScoreRow[]; helps: FixNote[]; canWiden: boolean;
@@ -241,7 +243,7 @@ export function scoreModel({ map, timeline, now, finished, range, starting = [] 
     }
     const stuck = cut(merge(stalled.filter((x) => x.to > midnight).map((x) => ({ from: Math.max(x.from, midnight), to: x.to }))), waiting);
     const bars = ([["waiting", waiting], ["no_progress", stuck], ["working", cut(spans.filter((s) => s.state === "busy"), [...waiting, ...stuck])]] as const)
-      .flatMap(([kind, xs]) => xs.map((x): Bar => ({ from: x.from, to: x.to, kind }))).sort((a, b) => a.from - b.from);
+      .flatMap(([kind, xs]) => xs.map((x): Bar => ({ from: x.from, to: x.to, kind, began: x.from > midnight ? x.from : null }))).sort((a, b) => a.from - b.from);
     const state = starting.includes(p.role) ? STARTING : stateOf(p, map, spans, !!helping, now, finished);
     return { role: p.role, bars, received: handovers.filter((h) => h.to === p.role).map(({ from, at }) => ({ from, at })), state,
       spoken: sentence(p.role, state, handovers) };
@@ -270,9 +272,8 @@ export function scoreModel({ map, timeline, now, finished, range, starting = [] 
 // ---- where the notes under Assieme's line stand
 
 export type NotePlace = { left: number; width: number; path: string | null };
-/** The names, the track, the states and the two spaces between them: the view inside its padding. */
+/** The names and the space between them and the track, which takes the rest of the view. */
 export const NAMES = 132;
-export const STATES = 180;
 export const COLUMN_GAP = 12;
 const NOTE = 236;
 const NOTE_GAP = 20;
@@ -280,9 +281,9 @@ const INSET = 8; // a line enters its note at least this far from its corners
 const LANE = 20;
 
 /** One to three notes under the track, oldest first, and the line from each dot (`xs`, null outside the time shown) down into
- *  its note. The notes reach under the states too; y 0 is the middle of Assieme's line, y 32 the notes' top edge. */
+ *  its note. y 0 is the middle of Assieme's line, y 32 the notes' top edge. */
 export function noteLayout(xs: (number | null)[], trackWidth: number): NotePlace[] {
-  const room = trackWidth + COLUMN_GAP + STATES;
+  const room = trackWidth;
   const n = xs.length;
   const width = n === 1 ? Math.min(NOTE, room) : (room - NOTE_GAP * (n - 1)) / n;
   const left = (k: number, x: number | null) => (n > 1 ? k * (width + NOTE_GAP) : x === null || x <= width ? 0 : Math.min(Math.max(x - width / 2, 0), room - width));
@@ -310,6 +311,14 @@ export const lineEnd = (r: ScoreRow, m: Axis) => (r.state.mark === "done" ? Math
 /** The stretches of a row's line with no bar. Under a minute there is no gap to see. */
 export const gaps = (r: ScoreRow, m: Axis): Stretch[] => r.state === STARTING ? [] :
   cut([{ from: m.from, to: lineEnd(r, m) }], r.bars).filter((g) => g.to - g.from >= MIN);
+
+/** What pointing at a bar says. `running`: the axis ends now. */
+export function barText({ kind, to, began }: Bar, axis: { to: number }, running: boolean): string {
+  const [now, then] = { working: ["Working", "Worked"], waiting: ["Waiting for you", "Waited for you"], no_progress: ["No progress", "No progress"] }[kind];
+  const from = began === null ? "" : clock(new Date(began));
+  if (running && to === axis.to) return from ? `${now} since ${from}` : now;
+  return `${then} ${from ? `from ${from} to` : "until"} ${clock(new Date(to))}`;
+}
 
 const SAID: Record<Bar["kind"], string> = { working: "Working", waiting: "Waiting for you", no_progress: "No progress" };
 /** Every mark drawn on a row, in words, for a screen reader. `running`: the axis ends now. */

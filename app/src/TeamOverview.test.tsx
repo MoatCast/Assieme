@@ -187,11 +187,11 @@ test("Score is the default; Flow stays chosen after a remount and for another te
   await show(map);
   const seg = (name: string) => screen.getByRole("radio", { name });
   expect(seg("Score")).toBeChecked();
-  expect(screen.getByText("Today, agent by agent")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Today, agent by agent" })).toBeInTheDocument();
   expect(seg("Score")).toHaveAccessibleDescription("Each agent over time");
   expect(seg("Flow")).toHaveAccessibleDescription("How work moves between agents");
   fireEvent.click(seg("Flow"));
-  expect(screen.getByText("How work moves through the team")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "How work moves through the team" })).toBeInTheDocument();
   expect(localStorage.getItem("assieme.overviewView")).toBe("flow");
   cleanup();
   await show({ ...map, team: "other" }, { team: "other" });
