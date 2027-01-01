@@ -226,7 +226,7 @@ test("team rules: what new teams may do, and the presets for bigger teams", asyn
   expect(safe).toHaveTextContent("Default");
   expect([safe, trusted, full].map((r) => within(r).queryAllByText("Not allowed:").length)).toEqual([3, 2, 0]);
   const defaults = { agent: null, model: null, level: "trusted" as const, container: false };
-  b.setSetting.mockResolvedValue({ ...VALUES, defaults: { ...defaults, daily_limit: 5e6 } });
+  b.setSetting.mockResolvedValue({ ...VALUES, defaults: { ...defaults, agent: "codex", daily_limit: 5e6 } });
   fireEvent.keyDown(safe, { key: "ArrowRight" });
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("defaults", defaults);
@@ -234,7 +234,7 @@ test("team rules: what new teams may do, and the presets for bigger teams", asyn
   b.setSetting.mockResolvedValue({ ...VALUES, defaults: { ...defaults, level: "full" } });
   fireEvent.click(full);
   await flush();
-  expect(b.setSetting).toHaveBeenLastCalledWith("defaults", { ...defaults, daily_limit: 5e6, level: "full" });
+  expect(b.setSetting).toHaveBeenLastCalledWith("defaults", { ...defaults, agent: "codex", daily_limit: 5e6, level: "full" });
   screen.getByText("These add agents to the next team you start.");
   fireEvent.click(screen.getByRole("switch", { name: "Research pairs" }));
   await flush();
