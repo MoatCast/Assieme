@@ -201,8 +201,8 @@
 .ui-menu-choices.ui-seg:has(:focus-visible) { outline: none; }
 .ui-menu-choices button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
 .ui-menu-choices.ui-seg button:hover:not([aria-checked="true"]) { color: var(--color-text); }
-.ui-menu-choices.steps { display: flex; flex-shrink: 0; gap: var(--spacing-1); width: 172px; height: 36px; }
-.ui-menu-choices.steps button { display: flex; align-items: flex-end; flex: 1; padding: 0; border: 0; border-radius: var(--radius-xs); background: none; cursor: pointer; }
+.ui-menu-choices.steps { display: flex; flex-shrink: 0; gap: var(--spacing-1); justify-content: flex-end; width: 172px; height: 36px; }
+.ui-menu-choices.steps button { display: flex; align-items: flex-end; flex: 1; max-width: 32px; padding: 0; border: 0; border-radius: var(--radius-xs); background: none; cursor: pointer; }
 .ui-menu-choices.steps span { flex: 1; box-sizing: border-box; border: 1px solid var(--color-control-edge); border-radius: var(--radius-xs); }
 .ui-menu-choices.steps .on span { border: 0; background: var(--color-text); }
 
