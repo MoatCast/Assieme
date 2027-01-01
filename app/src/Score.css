@@ -9,16 +9,6 @@
 .view-note { margin: 0; padding: var(--spacing-1_5) 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .view-name { display: flex; align-items: center; gap: var(--spacing-3); width: var(--view-name); min-width: 0; flex-shrink: 0; }
 .view-name .role { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-code); }
-.view-face { position: relative; display: block; flex-shrink: 0; width: 28px; height: 28px; overflow: hidden; }
-.view-face > span { position: absolute; }
-.view-face > span:has(.dot) { inset: 0; display: grid; place-items: center; } /* Musicians off: the state's dot */
-.view-face.badge { display: grid; place-items: center; }
-.view-state { display: flex; align-items: center; gap: var(--spacing-1_5); min-width: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.view-state .slot { display: flex; flex-shrink: 0; width: 14px; }
-.view-state .words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.view-state.needs { color: var(--color-needs-you-text); }
-.view-state.checking { color: var(--color-assieme); }
-.view-state.faint { color: var(--color-text-mute); }
 
 .score.team-view .view-legend:has(+ .ui-seg + .ui-seg) { column-gap: var(--spacing-2); }
 .score-room { padding-bottom: var(--leading-xs); } /* the axis */

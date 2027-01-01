@@ -1,12 +1,9 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { guessSeat, useBand } from "./band";
 import type { TeamMap, Timeline } from "./bridge";
 import { clock } from "./format";
-import type { Instrument } from "./instruments";
-import Musician, { poseFor } from "./Musician";
 import { FixNotes, HelpedLine, Note, said } from "./FixNotes";
-import { COLUMN_GAP, NAMES, barText, details, helpedLine, lineEnd, scoreModel, teamNotes, ticks, type FixNote, type Bar, type MarkState, type Range, type ScoreRow, type Watch } from "./teamView";
-import { Segmented, StatusMark, TextAction, Tooltip } from "./ui";
+import { COLUMN_GAP, NAMES, barText, details, helpedLine, lineEnd, scoreModel, teamNotes, ticks, type FixNote, type Bar, type Range, type ScoreRow, type Watch } from "./teamView";
+import { Segmented, TextAction, Tooltip } from "./ui";
 import "./Score.css";
 
 /** What Score and Flow share: Team overview reads the timeline once and gives it to both. */
@@ -52,25 +49,11 @@ export function useWidth() {
   return [ref, width] as const;
 }
 
-// Where the 40 x 52 musician sits in its 28 px window, so that the head and the instrument show.
-const CROP: Partial<Record<Instrument, [number, number]>> = { piano: [4, -4], violin: [0, 1], cello: [1, 1], bass: [-7, 1], timpani: [5, 3], reviewer: [-6, 0] };
-// With a hand up there is a "!" bubble beside the head: these are moved so that no piece of it is cut into the window.
-const HAND_UP: typeof CROP = { clarinet: [-8, 1], flute: [-10, 1], cello: [1, -3], bass: [-12, 1], timpani: [9, 3], reviewer: [-3, 0], trumpet: [-2, 1], tuba: [6, 1] };
-export function Face({ team, role, state }: { team: string; role: string; state: string }) {
-  const { musician } = useBand(team)[role] ?? guessSeat(role);
-  const [left, top] = (poseFor(state) === "hand" && HAND_UP[musician]) || CROP[musician] || [-6, 1];
-  return <span className="view-face"><span style={{ left, top }}><Musician instrument={musician} role={role} state={state} /></span></span>;
-}
-
-export function StateWords({ mark, words, faint }: { mark: MarkState; words: string; faint?: boolean }) {
-  return <span className={`view-state${mark ? ` ${mark}` : ""}${faint ? " faint" : ""}`}><span className="slot">{mark && <StatusMark state={mark} />}</span><span className="words" title={words}>{words}</span></span>;
-}
-
 /** The frame both views stand in: as high as its content; the page scrolls. The switcher names the view, so its title is not drawn. */
-export function ViewFrame({ title, legend, tools, body, className, refTo, style }: { title: string; legend: ReactNode; tools?: ReactNode; body: ReactNode; className: string; refTo: React.Ref<HTMLElement>; style?: CSSProperties }) {
+export function ViewFrame({ title, legend, tools, body, className, refTo, style }: { title: string; legend?: ReactNode; tools?: ReactNode; body: ReactNode; className: string; refTo: React.Ref<HTMLElement>; style?: CSSProperties }) {
   return (
     <section ref={refTo} className={`team-view ${className}`} aria-label={title} style={style}>
-      <div className="view-head"><div className="view-legend" aria-hidden="true">{legend}</div>{tools}</div>
+      <div className="view-head">{legend && <div className="view-legend" aria-hidden="true">{legend}</div>}{tools}</div>
       <div className="view-body">{body}</div>
     </section>
   );

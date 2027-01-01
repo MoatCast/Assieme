@@ -29,8 +29,6 @@ button.helped:focus-visible { outline: 2px solid var(--color-focus); outline-off
 /* From the middle of Assieme's line, 16 px above this block, down to the notes. */
 .fix-note-lines { position: absolute; top: calc(var(--spacing-4) * -1); left: calc(var(--spacing-7) + 132px + var(--spacing-3)); width: calc(100% - 2 * var(--spacing-7) - 132px - var(--spacing-3)); pointer-events: none; }
 .fix-note-lines path { fill: none; stroke: var(--color-assieme-border); }
-/* Flow's own row of Assieme stands lower than the Score's: with less space here the notes keep their place. */
-.flow:not(.narrow) + .fix-notes:not(.bare) { height: 97px; padding-top: var(--spacing-1); }
 /* Narrow: one below the other, the newest first. */
 .fix-notes.stacked { flex-direction: column; gap: var(--spacing-4); height: auto; padding-top: var(--spacing-1); padding-bottom: var(--spacing-5); }
 .fix-notes.stacked .fix-note-item { flex: none; }
