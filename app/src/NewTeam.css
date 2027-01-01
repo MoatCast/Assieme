@@ -213,29 +213,17 @@
 .change-detail s { color: var(--color-text-mute); }
 .change-detail .now { color: var(--color-text); }
 
-/* 5b More: the side panel's rows. */
-.more-rows { display: flex; flex-direction: column; margin: 0; }
-.more-rows > div { display: flex; gap: var(--spacing-4); padding: var(--spacing-3) 0; border-bottom: 1px solid var(--color-border); }
-.more-rows > div:last-child { border-bottom: 0; }
-.more-rows dt { flex-shrink: 0; width: 104px; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.more-rows dd { display: flex; flex-direction: column; gap: var(--spacing-2); flex: 1; min-width: 0; margin: 0; color: var(--color-text);
-  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.more-rows dd > .ui-dropdown { align-self: flex-start; }
-.more-rows dd.soft { color: var(--color-text-soft); }
-.more-line { display: flex; flex-direction: row !important; align-items: center; justify-content: space-between; gap: var(--spacing-3); color: var(--color-text-soft); }
-.more-line.top { align-items: flex-start; }
-.more-brief { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: pre-wrap;
-  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.more-actions { display: flex; align-items: center; gap: var(--spacing-3); }
-.more-rows .ui-text-action { min-height: 0; padding: 0; font-size: var(--text-sm); }
-.more-runs { gap: var(--spacing-2_5) !important; }
-.more-remove { padding-top: var(--spacing-2); border-top: 1px solid var(--color-border); }
-.more-applies { margin-right: auto; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-
-/* A setting with a line under it (5b). */
-.tools-two { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
-.tools-two small { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.more-rows .tools-two small { color: var(--color-text-soft); }
+/* 5b: an agent's settings, one row each: the name, its control at the right, and what it says under both. */
+.more-rows { display: flex; flex-direction: column; margin: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.more-rows > div { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--spacing-0_5) var(--spacing-2); padding-block: var(--spacing-3); }
+.more-rows > div:not(:last-child) { border-bottom: 1px solid var(--color-border); }
+.more-rows dt { grid-column: 1; }
+.more-rows dd { grid-column: 2; display: flex; align-items: center; gap: var(--spacing-2); margin: 0; }
+.more-rows dd:has(> .ui-icon-button:last-child) { margin-right: calc(var(--spacing-1) * -1); } /* the pencil's drawing on the edge */
+.more-rows dd.under { grid-column: 1 / -1; flex-direction: column; align-items: stretch; gap: var(--spacing-0_5); color: var(--color-text-soft); }
+.more-brief { white-space: pre-wrap; }
+.more-line { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3); }
+.more-remove { margin-right: auto; }
 
 /* 5e Choose a different team. */
 .team-options { display: flex; flex-direction: column; flex-shrink: 0; width: 640px; border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }

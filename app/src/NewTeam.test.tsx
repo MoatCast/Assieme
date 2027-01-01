@@ -960,7 +960,7 @@ test("More shows an agent's job once the person changed it", async () => {
   await toTeam();
   fireEvent.click(button("More settings for reviewer, on this team only"));
   screen.getByText("Same as the team’s task");
-  fireEvent.click(button("Change…"));
+  fireEvent.click(button("Change what reviewer works on"));
   fireEvent.change(screen.getByLabelText("Its job, in one line"), { target: { value: "Checks the wording" } });
   fireEvent.click(button("Save brief"));
   expect(screen.queryByText("Same as the team’s task")).toBeNull();

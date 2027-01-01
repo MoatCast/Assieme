@@ -39,45 +39,50 @@ export default function RoleMoreSheet({ role, roles, ownJob, musician, project, 
   const parents = roles.filter((r) => r.name !== role.name).map((r) => r.name);
   return (
     <SidePanel title={<span className="mono">{role.name}</span>} icon={<Musician instrument={musician} state="idle" role={role.name} noDot />}
-      subtitle={<>{kind}: {jobLine(role.job, roles)}</>} onClose={onClose}
-      footer={<><span className="more-applies">{withCode(`Applies to \`${role.name}\` on this team only.`)}</span><Key kind="primary" onClick={onClose}>Done</Key></>}>
+      subtitle={jobLine(role.job, roles, true)} onClose={onClose}
+      footer={<>
+        {onRemove && <span className="more-remove"><TextAction align="start" onClick={onRemove}>Remove from team</TextAction></span>}
+        <Key kind="primary" onClick={onClose}>Done</Key>
+      </>}>
       <dl className="more-rows">
         <div><dt>Coding agent</dt><dd><AgentMenu i={at} p={p} /></dd></div>
         <div><dt>Tools</dt><dd><ToolsButton i={at} p={p} /></dd></div>
-        <div><dt>Its job</dt><dd className="more-line"><span>{(ownJob && role.job.trim()) || "Same as the team’s task"}</span><TextAction onClick={onBrief}>Change…</TextAction></dd></div>
-        <div><dt>Instructions</dt><dd>
-          <p className="more-brief">{role.brief || "None yet."}</p>
-          <span className="more-actions">
-            <IconButton icon="edit" aria-label="Edit the instructions" onClick={onInstructions} />
-            <TextAction disabled={improving} onClick={() => void improve()}>{improving ? `Improving with ${kind}…` : `Improve with ${kind}`}</TextAction>
-          </span>
-          {error && <p className="row-error" role="alert">{error}</p>}
-        </dd></div>
-        <div><dt>Files it owns</dt><dd className="soft">{role.owns?.length ? role.owns.join(", ") : "None"}</dd></div>
         <div><dt>Reports to</dt><dd>
           <Dropdown size="inline" label={`${role.name} reports to`} value={role.parent ?? ""}
             options={[{ value: "", label: "You" }, ...parents.map((n) => ({ value: n, label: <code>{n}</code> }))]}
             onChange={(v) => onEdit({ parent: v || null })} />
         </dd></div>
-        <div><dt>Runs in</dt><dd className="more-runs">
-          <div className="more-line top">
-            <span className="tools-two"><span>Run in a container</span>
-              <small>{canContain(role.agent) ? withCode(`\`${role.name}\` sees only its copy of \`${name}\`. Needs Docker Desktop, about 1.5 GB.`) : `${kind} can’t run in a container.`}</small></span>
-            {(canContain(role.agent) || role.container) && <Toggle label="Run in a container" checked={!!role.container} onChange={(on) => onEdit({ container: on, ...(on ? {} : { share_signin: false }) })} />}
+        <div><dt>Its job</dt>
+          <dd><IconButton icon="edit" aria-label={`Change what ${role.name} works on`} onClick={onBrief} /></dd>
+          <dd className="under">{(ownJob && role.job.trim()) || "Same as the team’s task"}</dd>
+        </div>
+        <div><dt>Instructions</dt>
+          <dd>
+            <TextAction size="sm" disabled={improving} onClick={() => void improve()}>{improving ? `Improving with ${kind}…` : `Improve with ${kind}`}</TextAction>
+            <IconButton icon="edit" aria-label="Edit the instructions" onClick={onInstructions} />
+          </dd>
+          <dd className="under">
+            <span className="more-brief">{role.brief || "None yet."}</span>
+            {error && <span className="row-error" role="alert">{error}</span>}
+          </dd>
+        </div>
+        <div><dt>Run in a container</dt>
+          {(canContain(role.agent) || role.container) && <dd><Toggle label="Run in a container" checked={!!role.container} onChange={(on) => onEdit({ container: on, ...(on ? {} : { share_signin: false }) })} /></dd>}
+          <dd className="under">
+            <span>{canContain(role.agent) ? withCode(`\`${role.name}\` sees only its copy of \`${name}\`.`) : `${kind} can’t run in a container.`}</span>
+            {role.container && docker && !docker.tool && (
+              <span className="more-line"><span>Needs Docker Desktop, about 1.5 GB.</span>
+                <TextAction size="sm" align="end" onClick={() => void openLink(GET_DOCKER)}>Install…</TextAction></span>
+            )}
+          </dd>
+        </div>
+        {role.container && canShareSignin(role.agent) && (
+          <div><dt>{`Let it use my ${kind} sign-in`}</dt>
+            <dd><Toggle label={`Let it use my ${kind} sign-in`} checked={!!role.share_signin} onChange={(on) => onEdit({ share_signin: on })} /></dd>
+            <dd className="under">When on, the container gets your sign-in, read only.</dd>
           </div>
-          {role.container && docker && !docker.tool && (
-            <span><TextAction onClick={() => void openLink(GET_DOCKER)}>Install Docker Desktop…</TextAction></span>
-          )}
-          {role.container && canShareSignin(role.agent) && (
-            <div className="more-line top">
-              <span className="tools-two"><span>{`Let it use my ${kind} sign-in`}</span>
-                <small>{`The container gets your ${kind} sign-in, read only, so the agent doesn’t sign in again. Leave it off to keep your sign-in outside the container.`}</small></span>
-              <Toggle label={`Let it use my ${kind} sign-in`} checked={!!role.share_signin} onChange={(on) => onEdit({ share_signin: on })} />
-            </div>
-          )}
-        </dd></div>
+        )}
       </dl>
-      {onRemove && <div className="more-remove"><TextAction align="start" onClick={onRemove}>Remove from team</TextAction></div>}
     </SidePanel>
   );
 }
