@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
-import { AnswerKeys, CheckRow, Dropdown, IconButton, Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, Radio, Segmented, Sheet, SidePanel, StatusMark, TerminalFrame, TextAction, Toggle } from ".";
+import { AnswerKeys, CheckRow, Dropdown, IconButton, Key, MenuButton, MenuChoices, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuSwitch, Radio, Segmented, Sheet, SidePanel, StatusMark, TerminalFrame, TextAction, Toggle } from ".";
 import uiCss from "./ui.css?raw";
 
 /** Draws with the parts' own CSS, so a test can read what is dimmed. */
@@ -632,4 +632,101 @@ test("TextAction `align` and StatusMark `inLine` ask for their place", () => {
   expect(screen.getByRole("button", { name: "Undo" })).toHaveClass("align-start");
   expect(screen.getByRole("button", { name: "Show" })).toHaveClass("align-end");
   expect(container.querySelector(".ui-mark")).toHaveClass("in-line");
+});
+
+const openMenu = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+test("MenuItem: with a picture the tick stands at the end of the row", () => {
+  render(<MenuButton label="Agent"><MenuItem checked picture={<i data-testid="face" />} detail="Anthropic" hint="Install…">Claude Code</MenuItem></MenuButton>);
+  openMenu("Agent");
+  const row = screen.getByRole("menuitemradio");
+  expect(row.firstElementChild).toBe(screen.getByTestId("face"));
+  expect(row.lastElementChild).toHaveClass("check");
+  expect(row.lastElementChild!.querySelector("svg")).toBeTruthy();
+});
+
+test("MenuSwitch: the whole row switches, the menu stays open and the arrows reach it", () => {
+  const onChange = vi.fn();
+  render(<MenuButton label="Tools">
+    <MenuItem>First</MenuItem>
+    <MenuSwitch checked={false} mono onChange={onChange} detail="Claude Code turns them on or off together">github</MenuSwitch>
+    <MenuSwitch checked disabled onChange={onChange} detail="Set in the project">linear</MenuSwitch>
+  </MenuButton>);
+  openMenu("Tools");
+  const [github, linear] = screen.getAllByRole("menuitemcheckbox");
+  expect(github).toHaveAttribute("aria-checked", "false");
+  expect(github).toHaveAccessibleName("github Claude Code turns them on or off together");
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" });
+  expect(github).toHaveFocus();
+  fireEvent.click(github); // Enter and Space press a button
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(true);
+  fireEvent.click(linear);
+  expect(onChange).toHaveBeenCalledOnce();
+  expect(screen.getByRole("menu")).toBeTruthy();
+});
+
+test("MenuChoices: a named group; Left and Right move, a choice keeps the menu open, and a step fills those before it", () => {
+  const onChange = vi.fn();
+  const options = [{ value: "low", label: "Low" }, { value: "medium", label: "Medium", tip: "A good default" }, { value: "high", label: "High" }];
+  const { rerender } = render(<MenuButton label="Agent"><MenuChoices label="Model" look="segments" options={options} value="low" onChange={onChange} /></MenuButton>);
+  openMenu("Agent");
+  const choice = (name: string) => screen.getByRole("menuitemradio", { name });
+  expect(screen.getByRole("group", { name: "Model" })).toBeTruthy();
+  expect(choice("Low")).toHaveFocus();
+  fireEvent.keyDown(choice("Low"), { key: "ArrowRight" });
+  expect(choice("Medium")).toHaveFocus();
+  expect(screen.getByRole("tooltip")).toHaveTextContent("A good default");
+  fireEvent.keyDown(choice("Medium"), { key: "ArrowLeft" });
+  expect(choice("Low")).toHaveFocus();
+  fireEvent.click(choice("High"));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith("high");
+  expect(screen.getByRole("menu")).toBeTruthy();
+  rerender(<MenuButton label="Agent"><MenuChoices label="Thinking effort" look="steps" options={options} value="medium" onChange={onChange} /></MenuButton>);
+  expect(screen.getAllByRole("menuitemradio").map((c) => [c.getAttribute("aria-checked"), c.className, (c.firstElementChild as HTMLElement).style.height]))
+    .toEqual([["false", "on", "12px"], ["true", "on", "24px"], ["false", "", "36px"]]);
+  act(() => choice("High").focus()); // a bar has no words of its own
+  expect(screen.getByRole("tooltip")).toHaveTextContent("High");
+});
+
+test("Menu: `data-menu-first` takes the first focus; a text field keeps Home and End, and the arrows leave it", () => {
+  render(<MenuButton label="Tools"><MenuItem>Before</MenuItem><input aria-label="Search tools" data-menu-first /><MenuItem>github</MenuItem></MenuButton>);
+  openMenu("Tools");
+  const search = screen.getByRole("textbox");
+  expect(search).toHaveFocus();
+  expect(fireEvent.keyDown(search, { key: "Home" })).toBe(true); // the field's own
+  expect(fireEvent.keyDown(search, { key: "End" })).toBe(true);
+  expect(search).toHaveFocus();
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  expect(screen.getByRole("menuitem", { name: "github" })).toHaveFocus();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowUp" });
+  expect(search).toHaveFocus();
+  fireEvent.click(search);
+  expect(screen.getByRole("menu")).toBeTruthy();
+});
+
+test("Menu: new items while it is open keep it open, with the focus on the same row", () => {
+  const ui = (rows: string[]) => <MenuButton label="Agent">{rows.map((r) => <MenuItem key={r}>{r}</MenuItem>)}</MenuButton>;
+  const { rerender } = render(ui(["Codex", "Gemini CLI"]));
+  openMenu("Agent");
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "ArrowDown" });
+  rerender(ui(["Claude Code", "Codex", "Gemini CLI", "OpenCode"]));
+  expect(screen.getByRole("menuitem", { name: "Gemini CLI" })).toHaveFocus();
+});
+
+test("MenuItem: submenuWidth sets how wide its submenu is", () => {
+  render(<MenuButton label="Agent"><MenuItem submenu={<MenuItem>GPT</MenuItem>} submenuWidth={360}>Model</MenuItem></MenuButton>);
+  openMenu("Agent");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Model" }));
+  expect(screen.getAllByRole("menu")[1].style.width).toBe("360px");
+});
+
+test("Dropdown: `more` stands last, after a divider, and closes the menu", () => {
+  const other = vi.fn();
+  render(<Dropdown label="Limit" value="a" onChange={() => {}} options={[{ value: "a", label: "None" }]} align="end" more={<MenuItem onSelect={other}>Other…</MenuItem>} />);
+  openMenu("Limit None");
+  const last = screen.getByRole("menuitem", { name: "Other…" });
+  expect(last.previousElementSibling).toBe(screen.getByRole("separator"));
+  fireEvent.click(last);
+  expect(other).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("menu")).toBeNull();
 });

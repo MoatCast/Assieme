@@ -1,6 +1,6 @@
 import { useId, type InputHTMLAttributes, type ReactNode } from "react";
 import { PLAIN_TEXT } from "./Controls";
-import { MenuButton, MenuItem } from "./Menu";
+import { MenuButton, MenuDivider, MenuItem } from "./Menu";
 import { coded, StatusMark } from "./Status";
 import "./ui.css";
 
@@ -21,7 +21,7 @@ export const DropdownLabel = ({ children }: { children: ReactNode }) => (
  *  sentence or a row, with only an underline until pointed at. Arrow Down or a click opens the menu on the chosen item;
  *  arrows, Home and End move; Escape closes. `label` names it for a screen reader (the row names it on screen), or
  *  above the field too with `showLabel`; `error` marks it invalid and is read with it. */
-export function Dropdown<T extends string>({ options, value, onChange, label, size = "md", error, mono, disabled, wide, showLabel, tip }: {
+export function Dropdown<T extends string>({ options, value, onChange, label, size = "md", error, mono, disabled, wide, showLabel, tip, more, align }: {
   /** `hint`: a quiet word at the end of the option's row, such as an agent's state. */
   options: { value: T; label: ReactNode; detail?: ReactNode; hint?: ReactNode; disabled?: boolean }[];
   value: T;
@@ -36,13 +36,17 @@ export function Dropdown<T extends string>({ options, value, onChange, label, si
   showLabel?: boolean;
   /** A second fact, or why it can't be used, on pointing at the field and on keyboard focus. */
   tip?: ReactNode;
+  /** Rows after a divider, such as "Other…". */
+  more?: ReactNode;
+  /** The side on which the menu lines up with the field. */
+  align?: "start" | "end";
 }) {
   const id = useId();
   const chosen = options.find((o) => o.value === value);
   return (
     <div className={`ui-dropdown ${size}`}>
       <span id={`${id}-name`} className="ui-field-label" hidden={!showLabel}>{label}</span>
-      <MenuButton className={`ui-dropdown-field${mono ? " mono" : ""}`} width={wide ? 360 : undefined} tip={tip}
+      <MenuButton className={`ui-dropdown-field${mono ? " mono" : ""}`} width={wide ? 360 : undefined} tip={tip} align={align}
         label={<DropdownLabel><span id={`${id}-value`}>{coded(chosen?.label)}</span></DropdownLabel>}
         buttonProps={{ disabled, "aria-labelledby": `${id}-name ${id}-value`, "aria-invalid": error ? true : undefined,
           "aria-describedby": error ? `${id}-error` : undefined }}>
@@ -51,6 +55,7 @@ export function Dropdown<T extends string>({ options, value, onChange, label, si
             {o.label}
           </MenuItem>
         ))}
+        {more && <><MenuDivider />{more}</>}
       </MenuButton>
       {error && <Message id={`${id}-error`}>{error}</Message>}
     </div>
