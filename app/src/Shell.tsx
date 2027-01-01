@@ -197,7 +197,12 @@ export default function Shell() {
     asked.current = true;
     void notificationsAsk().then((ok) => setNotifyOff(!ok), () => {});
   };
-  const startedTeam = (t: string) => { setJustStarted(t); setAwaiting(true); askNotifications(); };
+  const startedTeam = (t: string) => {
+    setJustStarted(t);
+    setAwaiting(true);
+    askNotifications();
+    void setSetting("first_run_done", true).catch(() => {}); // only a convenience: it asks again next time
+  };
   const { names, neediest } = liveTeams(snap);
   // A pick sticks while the service still lists the team's terminals: after a merge or a stop its finished agents
   // show "The team has stopped" there, instead of the window jumping to another team. It goes when the team does.
@@ -254,7 +259,6 @@ export default function Shell() {
   const openTeam = (t: string) => {
     setTab("window");
     startedTeam(t);
-    void setSetting("first_run_done", true).catch(() => {}); // only a convenience: it asks again next time
   };
 
   // The window says which team it shows, from the first snapshot on: before it, `team` is null and would erase the

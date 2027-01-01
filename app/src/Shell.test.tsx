@@ -732,6 +732,7 @@ test("a team started in New team is shown once it is live, not before", async ()
   await flush();
   act(() => newTeamAsked());
   fireEvent.click(screen.getByText("start delta"));
+  expect(b.setSetting).toHaveBeenCalledWith("first_run_done", true); // the next launch opens here, not on Welcome
   expect(screen.getByText("window for alpha")).toBeInTheDocument(); // not live yet: the window stays put
   expect(screen.getByText("asks for delta")).toBeInTheDocument(); // the poll in FirstRun runs now, not in up to 5 s
   act(() => snap.report!(SNAP([row("alpha", "a", "blocked"), row("delta", "builder")])));
