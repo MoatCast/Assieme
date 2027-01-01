@@ -4,12 +4,14 @@ import {
   listTeams, menuHide, paneAct, quitApp, quitCheck, quitSheet, serviceInstall, teamsByMachine, windowOpen,
   type ActivityRow, type HeldAnswer, type MachineTeams, type MenuButton, type MenuItem as MenuItemData, type MenuState, type MenuTeam, type TeamListing,
 } from "./bridge";
+import AgentFace from "./AgentFace";
+import { MoreMenu } from "./AgentPanelMenu";
 import { guessSeat, useBand } from "./band";
 import { HeldLine } from "./MessageWaiting";
 import Musician from "./Musician";
 import StopTeamSheet, { assiemeTeams, kept, StopAllSheet } from "./StopTeamSheet";
 import { useUpdateState, updateCheck, updateRestart, whatsNewInMain } from "./updates";
-import { Key, MenuDivider, MenuItem, MenuNote, Sheet, StatusMark, TextAction, withCode } from "./ui";
+import { IconButton, Key, MenuDivider, MenuItem, MenuNote, Sheet, StatusMark, TextAction, Tooltip, withCode } from "./ui";
 import "./tokens.css";
 import "./MenuBar.css";
 import { agentsCount, clock, errorText, tokens } from "./format";
@@ -28,63 +30,65 @@ const clockAgo = (secondsAgo: number | null) => (secondsAgo === null ? "" : cloc
 type Press = (t: string, i: MenuItemData, b: MenuButton) => void;
 
 function Item({ team, item, press }: { team: string; item: MenuItemData; press: Press }) {
-  const buttons = item.buttons.length ? item.buttons : [OPEN]; // an agent Assieme can only watch: you can still go and look
-  if (item.buttons.some((b) => b.id === "hint" || b.id === "split")) // Assieme's fix didn't work and it paused the agent
-    return (
-      <div className="mb-card">
-        <Face team={team} role={item.role} state={item.state} />
-        <div className="mb-card-body">
-          <div className="mb-label"><StatusMark state="needs" /><span><Code>{item.role}</Code> paused{item.since_s !== null && ` at ${clockAgo(item.since_s)}`}</span></div>
-          {item.text && <div>{withCode(item.text)}</div>}
-          <div>{buttons.map((b) => <TextAction key={b.id} size="sm" onClick={() => press(team, item, b)}>{b.label}{b.id === "hint" && " ›"}</TextAction>)}</div>
-        </div>
-      </div>
-    );
+  // No Reply key here ("Give it a hint" is the one reply kept); an agent left with no key can still be opened.
+  const answers = item.buttons.filter((b) => b.kind !== "reply" || b.id === "hint");
+  const paused = item.buttons.some((b) => b.id === "hint" || b.id === "split"); // Assieme's fix didn't work and it paused the agent
+  const text = paused ? item.text && withCode(item.text) : item.state === "asking" && `“${item.text}”`;
   // Paper "Menu bar and notifications": every agent that needs you is in the red card, with its answers as keys.
   return (
     <div className="mb-card">
       <Face team={team} role={item.role} state={item.state} />
       <div className="mb-card-body">
-        {item.state === "asking"
-          ? <><div className="mb-label"><StatusMark state="needs" /><span><Code>{item.role}</Code> asks</span></div><div>“{item.text}”</div></>
-          : <div className="mb-label"><StatusMark state="needs" /><span><Code>{item.role}</Code> {item.says}</span></div>}
+        <div className="mb-label">
+          <StatusMark state="needs" />
+          <span><Code>{item.role}</Code> {paused ? <>paused{item.since_s !== null && ` at ${clockAgo(item.since_s)}`}</> : item.state === "asking" ? "asks" : item.says}</span>
+        </div>
+        {text && <div>{text}</div>}
         {item.failed && <div className="mb-note" role="alert">{item.failed}</div>}
         <div className="mb-buttons">
-          {buttons.map((b) => <Key key={b.id} size="sm" kind="secondary" onClick={() => press(team, item, b)}>{b.label}</Key>)}
+          {(answers.length ? answers : [OPEN]).map((b) => <Key key={b.id} size="sm" kind="secondary" onClick={() => press(team, item, b)}>{b.label}</Key>)}
         </div>
       </div>
     </div>
   );
 }
 
-/** A team that needs you: its header line, then its cards. */
+/** A team that needs you: its header line, then its cards. The count shows from two up: one card says it itself. */
 function Team({ team, press }: { team: MenuTeam; press: Press }) {
   return (
     <>
       <div className="mb-head">
         <Code>{team.name}</Code>
         <span className="mb-mute mb-grow">{team.where !== "This Mac" && team.where}</span>
-        <span className="mb-need">{team.need} need{team.need === 1 ? "s" : ""} you</span>
+        {team.need > 1 && <span className="mb-need">{team.need} need you</span>}
       </div>
       {team.items.map((i) => <Item key={i.role} team={team.name} item={i} press={press} />)}
     </>
   );
 }
 
-/** A team nobody waits on: a row with its name in code and what it is doing; `where` under it for another machine. */
-function QuietTeam({ team, agents }: { team: MenuTeam; agents: number | undefined }) {
-  const hint = team.review ? `${team.review} change${team.review === 1 ? "" : "s"} to review` : agents !== undefined ? `${agents} agent${agents === 1 ? "" : "s"} working` : "all quiet";
-  const away = team.where !== "This Mac";
-  return <MenuItem mono hint={hint} detail={away ? `On ${team.where}` : undefined} onSelect={() => void windowOpen({ team: team.name })}>{team.name}</MenuItem>;
+/** An agent Assieme is checking on. */
+function Helped({ team, role }: { team: string | null; role: string }) {
+  const seat = useBand(team)[role] ?? guessSeat(role);
+  return (
+    <div className="mb-checking">
+      <AgentFace instrument={seat.musician} />
+      <span className="mb-helped"><Code>{role}</Code><StatusMark state="checking" /><span className="mb-assieme">Assieme is helping it</span></span>
+    </div>
+  );
 }
 
-/** "Today: 4.2M tokens, Assieme fixed 2 problems". `fixed`: what Assieme fixed today, null while unknown. */
-export function today(m: MenuState, fixed: number | null) {
-  const fixes = fixed ? `Assieme fixed ${fixed} problem${fixed === 1 ? "" : "s"}` : "";
-  if (m.spend_tokens === null) return fixes ? `Today: ${fixes}` : "";
-  if (!m.spend_tokens) return "No tokens used yet today";
-  return `Today: ${tokens(m.spend_tokens)} tokens${fixes ? `, ${fixes}` : ""}`;
+/** What a team's row says. `where`: the machine it runs on, said when that isn't this Mac. */
+export function teamHint({ review, working, agents, where }: { review?: number; working?: number; agents?: number; where?: string }) {
+  const doing = review ? `${review} to review`
+    : working !== undefined ? (working ? `${working} working` : "none working")
+    : agents !== undefined ? `${agents} agent${agents === 1 ? "" : "s"}` : "all quiet";
+  return where && where !== "This Mac" ? `${doing} on \`${where}\`` : doing;
 }
+
+/** A team nobody waits on: a row with its name in code and what it is doing. */
+const TeamRow = ({ name, ...team }: { name: string } & Parameters<typeof teamHint>[0]) =>
+  <MenuItem mono hint={withCode(teamHint(team))} onSelect={() => void windowOpen({ team: name })}>{name}</MenuItem>;
 
 /** What Quit Assieme… asks while agents run (Paper "Menu bar: quitting while agents run"). `agents`: each one's team. */
 export function QuitText({ agents, teams }: { agents: string[]; teams: MenuTeam[] }) {
@@ -124,7 +128,9 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const [ending, setEnding] = useState<{ team: string; agents: number; asking: string[]; others: string[] } | null>(null); // Stop team asks
   const [endingAll, setEndingAll] = useState<TeamListing[] | null>(null); // Stop all teams asks
   const asking = !!ending || !!endingAll;
+  const [openings, setOpenings] = useState(0); // a new one each time the panel opens, so no menu is left open
   const panel = useRef<HTMLDivElement>(null);
+  const rows = useRef<HTMLDivElement>(null);
   const opened = useRef(false); // focus has been placed since the panel last opened
 
   const refresh = useCallback(() => {
@@ -137,7 +143,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   useEffect(() => {
     document.documentElement.classList.add("menu-window");
     refresh();
-    const stop = onMenuOpened(() => { opened.current = false; setNote(""); setUnsure(""); setHeld(false); setSent(null); setAsked(false); setQuitting(null); setEnding(null); setEndingAll(null); refresh(); }); // a sheet left up when the panel hid
+    const stop = onMenuOpened(() => { opened.current = false; setOpenings((n) => n + 1); setNote(""); setUnsure(""); setHeld(false); setSent(null); setAsked(false); setQuitting(null); setEnding(null); setEndingAll(null); refresh(); }); // a sheet left up when the panel hid
     const pushed = onMenuState((got) => { if (got) { setM(got); setOff(false); } });
     const t = setInterval(() => { if (document.hasFocus()) refresh(); }, pollMs);
     return () => { clearInterval(t); void stop.then((f) => f()); void pushed.then((f) => f()); };
@@ -271,34 +277,31 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [quitting, stopping]);
 
-  // The panel is a menu: its items take no Tab stop of their own, so the arrow keys move between them.
-  // The panel is menus between ordinary content: the arrow keys, Home and End move between all their items.
-  const moveInPanel = (e: React.KeyboardEvent) => {
-    const items = menuItems();
-    if (!items.length || (e.target as HTMLElement).closest("[data-popover]")) return;
+  // The team rows are one menu: the arrow keys, Home and End move between them, and one of them is the Tab stop (a roving
+  // tabindex that follows focus).
+  const teamRows = () => [...(rows.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+  const moveInRows = (e: React.KeyboardEvent) => {
+    const items = teamRows();
     const at = items.indexOf(document.activeElement as HTMLElement);
     const to = e.key === "ArrowDown" ? at + 1 : e.key === "ArrowUp" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? -1 : null;
     if (to === null || at < 0) return;
     e.preventDefault();
     items[(to + items.length) % items.length].focus();
   };
-  // MenuItem takes no Tab stop of its own: the first enabled item of the panel is the one stop (a roving tabindex that follows
-  // focus), so Tab reaches the menu after any card keys above it. Where nothing above has a key, focus starts on it.
-  const menuItems = () => [...(panel.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [])].filter((i) => !i.closest("[data-popover]"));
   const rove = (e?: React.FocusEvent) => {
-    const items = menuItems();
+    const items = teamRows();
     const stop = (e && items.find((i) => i === e.target)) || items[0];
     for (const i of items) i.tabIndex = i === stop ? 0 : -1;
   };
-  const focusMenu = () => {
-    const first = menuItems()[0];
-    if (!first || panel.current?.contains(document.activeElement)) return;
-    const keysAbove = [...panel.current!.querySelectorAll<HTMLElement>("button:not(:disabled)")].some((b) => !b.getAttribute("role")?.startsWith("menuitem") && !!(first.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_PRECEDING));
-    if (!keysAbove) first.focus();
+  /** On opening: a card's keys are left to Tab; else the first team row, else Open Assieme, has focus. */
+  const focusFirst = () => {
+    const box = panel.current;
+    if (!box || box.contains(document.activeElement) || box.querySelector(".mb-card button")) return;
+    (teamRows()[0] ?? box.querySelector<HTMLElement>(".mb-open button"))?.focus();
   };
   useLayoutEffect(() => {
     rove();
-    if (m && !opened.current) { opened.current = true; focusMenu(); }
+    if (m && !opened.current) { opened.current = true; focusFirst(); }
   });
   const day = new Date().toLocaleDateString("sv"); // yyyy-mm-dd, as Activity's rows carry it
   const fixed = m ? fixes.filter((r) => r.day === day && r.outcome === "fixed").length : null;
@@ -307,7 +310,10 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const known = new Set((m?.teams ?? []).map((t) => t.name));
   const elsewhere = machines.filter((x) => x.machine !== null && x.reachable).flatMap((x) => x.teams.filter((t) => t.running && !known.has(t.name)).map((t) => ({ ...t, label: x.label })));
   const here = machines.filter((x) => x.machine === null).flatMap((x) => x.teams.filter((t) => t.running));
-  const line = m && today(m, fixed);
+  const spent = !m || off ? "" : m.paused_until ? `Paused until ${m.paused_until}`
+    : m.spend_tokens === null ? "" : m.spend_tokens ? `${tokens(m.spend_tokens)} tokens today` : "No tokens used today";
+  const fixedToday = fixed && !m?.paused_until ? `Assieme fixed ${fixed} problem${fixed === 1 ? "" : "s"} today` : "";
+  const noBell = !m || off || muted; // nothing would be notified, so there is no pause to start or end
   const busy = !!m && (m.teams.length > 0 || elsewhere.length > 0);
 
   if (quitting)
@@ -328,17 +334,16 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const needy = (m?.teams ?? []).filter((t) => t.need);
   const quiet = (m?.teams ?? []).filter((t) => !t.need);
   const agentsOf = (name: string) => here.find((t) => t.name === name)?.agents;
-  const topGroup = off || needy.length > 0 || checking.length > 0;
+  const topGroup = needy.length > 0 || checking.length > 0;
   const teamsGroup = quiet.length > 0 || elsewhere.length > 0 || (m && !busy);
   return (
-    <div className="mb-panel" ref={panel} onKeyDown={moveInPanel} onFocus={rove}>
+    <div className="mb-panel" ref={panel}>
       {update?.state === "ready" && update.version && (
         <>
           <div className="mb-update">
             <div className="mb-update-text">
               <strong>Assieme {update.version} is ready</strong>
-              <span>Your agents keep running while it restarts.</span>
-              <TextAction size="sm" onClick={whatsNew}>What’s new</TextAction>
+              <span className="mb-mute">Agents keep running</span>
             </div>
             <Key size="sm" onClick={() => void updateRestart().catch((e) => setNote(errorText(e)))}>Restart to update</Key>
           </div>
@@ -349,38 +354,41 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
         <>
           <div className="mb-sent">
             <StatusMark state="done" />
-            <div className="mb-grow">
-              <div>Sent to <Code>{sent.role}</Code>: “{sent.text}”</div>
-              <div className="mb-mute">Undo until <Code>{sent.role}</Code> reads it</div>
-            </div>
-            <TextAction size="sm" onClick={() => void undoSent()}>Undo</TextAction>
+            <span className="mb-grow">Sent to <Code>{sent.role}</Code>: “{sent.text}”</span>
+            <Tooltip text={`Until ${sent.role} reads it`}><TextAction size="sm" onClick={() => void undoSent()}>Undo</TextAction></Tooltip>
           </div>
           <MenuDivider />
         </>
       )}
       {off && (
-        <div className="mb-row">
-          <StatusMark state="note" />
-          <span className="mb-grow mb-service">Assieme’s background service isn’t running.</span>
-          <Key size="sm" disabled={starting} onClick={() => void startService()}>Start the service</Key>
-        </div>
+        <>
+          <div className="mb-row">
+            <StatusMark state="note" />
+            <span className="mb-grow mb-service">Background service stopped</span>
+            <Key size="sm" disabled={starting} onClick={() => void startService()}>Start</Key>
+          </div>
+          <MenuNote>Agents keep running, without fixes or notifications</MenuNote>
+          <MenuDivider />
+        </>
       )}
-      {off && <MenuNote>Your agents keep running, but no fixes or notifications reach you until it starts.</MenuNote>}
+      {!off && muted && (
+        <>
+          <div className="mb-row">
+            <StatusMark state="needs" />
+            <span className="mb-grow mb-note">Mac notifications are off</span>
+            <Key size="sm" onClick={() => void notificationSettingsOpen()}>Turn on</Key>
+          </div>
+          <MenuDivider />
+        </>
+      )}
       {needy.map((t) => <Team key={t.name} team={t} press={press} />)}
-      {checking.map((r) => (
-        <div className="mb-checking" key={r.id ?? r.agent}>
-          {r.team && <Face team={r.team} role={r.agent!} state="checking" />}
-          <Code>{r.agent}</Code>
-          <span className="mb-assieme"><StatusMark state="checking" /> Assieme is helping it</span>
-        </div>
-      ))}
+      {checking.map((r) => <Helped key={r.id ?? r.agent} team={r.team ?? null} role={r.agent!} />)}
       {topGroup && teamsGroup && <MenuDivider />}
       {m && !busy && <div className="mb-none">No team is running</div>}
       {(quiet.length > 0 || elsewhere.length > 0) && (
-        <div className="mb-menu" role="menu" aria-label="Teams">
-          {quiet.map((t) => <QuietTeam key={t.name} team={t} agents={agentsOf(t.name)} />)}
-          {elsewhere.map((t) => <MenuItem key={t.name} mono hint={`${t.agents} agent${t.agents === 1 ? "" : "s"} working`} detail={`On ${t.label}`}
-            onSelect={() => void windowOpen({ team: t.name })}>{t.name}</MenuItem>)}
+        <div className="mb-menu" role="menu" aria-label="Teams" ref={rows} onKeyDown={moveInRows} onFocus={rove}>
+          {quiet.map((t) => <TeamRow key={t.name} name={t.name} review={t.review} working={t.working} agents={agentsOf(t.name)} where={t.where} />)}
+          {elsewhere.map((t) => <TeamRow key={t.name} name={t.name} agents={t.agents} where={t.label} />)}
         </div>
       )}
       {note && <div className="mb-row mb-note" role="alert">{note}</div>}
@@ -391,37 +399,28 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
         </div>
       )}
       {held && <div className="mb-row"><HeldLine /></div>}
-      {(topGroup || teamsGroup) && <MenuDivider />}
-      {!off && muted && (
-        <div className="mb-row">
-          <StatusMark state="needs" />
-          <span className="mb-grow mb-note">Mac notifications are off for Assieme.</span>
-          <Key size="sm" onClick={() => void notificationSettingsOpen()}>Turn on</Key>
-        </div>
-      )}
-      <div className="mb-menu" role="menu" aria-label="Assieme">
-      <MenuItem onSelect={() => void windowOpen()}>Open Assieme</MenuItem>
-      {m?.paused_until
-        ? <MenuItem hint={`Paused until ${m.paused_until}`} onSelect={() => void pause(notificationsResume)}>Resume notifications</MenuItem>
-        : <MenuItem disabled={!m || off} onSelect={() => void pause(notificationsPause)}>Pause notifications for 1 hour</MenuItem>}
-      {line && <MenuNote>{line}</MenuNote>}
-      {!off && here.length > 0 && <>
-        <MenuDivider />
-        <MenuItem submenu={<>{here.map((t) => <MenuItem key={t.name} mono onSelect={() => void askStop(t.name)}>{t.name}</MenuItem>)}</>}>Stop team</MenuItem>
-      </>}
-      {!off && here.length > 1 && <><MenuDivider /><MenuItem onSelect={() => void askStopAll()}>Stop all teams…</MenuItem></>}
-      {update?.state !== "ready" && (
-        <>
-          <MenuDivider />
-          {update?.state === "checking"
-            ? <MenuItem disabled>Checking for updates…</MenuItem>
+      {(topGroup || teamsGroup || note || unsure || held) && <MenuDivider />}
+      <div className="mb-foot">
+        <span className="mb-open"><TextAction size="sm" align="start" onClick={() => void windowOpen()}>Open Assieme</TextAction></span>
+        {spent && (fixedToday
+          ? <Tooltip text={fixedToday}><span className="mb-spent" tabIndex={0}>{spent}</span></Tooltip>
+          : <span className="mb-spent">{spent}</span>)}
+        <IconButton icon={off || muted || m?.paused_until ? "bell-off" : "bell"} aria-disabled={noBell || undefined}
+          onClick={() => !noBell && void pause(m.paused_until ? notificationsResume : notificationsPause)} />
+        <MoreMenu key={openings} label="More">
+          {!off && here.length > 0 && <>
+            <MenuItem submenu={<>{here.map((t) => <MenuItem key={t.name} mono onSelect={() => void askStop(t.name)}>{t.name}</MenuItem>)}</>}>Stop team</MenuItem>
+            {here.length > 1 && <MenuItem onSelect={() => void askStopAll()}>Stop all teams…</MenuItem>}
+            <MenuDivider />
+          </>}
+          {update?.state === "ready" && update.version ? <MenuItem onSelect={whatsNew}>What’s new in {update.version}</MenuItem>
+            : update?.state === "checking" ? <MenuItem disabled>Checking for updates…</MenuItem>
             : update?.state === "downloading" ? <MenuItem disabled>Downloading {update.version}…</MenuItem>
-            : <MenuItem hint={asked && update?.state === "latest" ? `${update.current} is the latest` : asked && update?.state === "failed" ? "Couldn’t reach GitHub" : undefined}
+            : <MenuItem keepOpen hint={asked && update?.state === "latest" ? `${update.current} is the latest` : asked && update?.state === "failed" ? "Couldn’t reach GitHub" : undefined}
               onSelect={checkUpdates}>Check for updates…</MenuItem>}
-        </>
-      )}
-      <MenuDivider />
-      <MenuItem onSelect={() => void quit()}>Quit Assieme…</MenuItem>
+          <MenuDivider />
+          <MenuItem onSelect={() => void quit()}>Quit Assieme…</MenuItem>
+        </MoreMenu>
       </div>
     </div>
   );
