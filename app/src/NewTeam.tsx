@@ -13,7 +13,7 @@ import {
 } from "./bridge";
 import BriefEditor, { guessKind } from "./BriefEditor";
 import BringOver, { Notes } from "./BringOver";
-import EditAgents, { agentLabel, GROUP_FROM, type Imported } from "./EditAgents";
+import EditAgents, { agentLabel, GROUP_FROM, toolsWord, type Imported } from "./EditAgents";
 import { useFolderSetup } from "./FolderSetup";
 import HelpMeChoose from "./HelpMeChoose";
 import InstallSheet from "./InstallSheet";
@@ -422,7 +422,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const form = () => ({ project, task: task.trim(), roles, practices: practiceOn });
   // The change list names settings as the agents card's chips do.
   const describe: Describe = { label: (r) => agentLabel(r, models), level: (r) => r.level ?? defaultLevel(r),
-    kind: kindOf };
+    kind: kindOf, tools: (r) => toolsWord(tools[listKey(r)], r) };
   const edits = useDraftEdit({ team: { roles, why, chosen }, form, installed, fit, defaults, describe, touched,
     replace: (to) => { setRoles(to.roles); setWhy(to.why); setChosen(to.chosen); setRemoved(null); } });
   const { words, setWords, changing, changeError, report, changeTeam, editors, editor } = edits;
@@ -668,15 +668,17 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
           {pending ? <span className="keeps-width" data-widest={startLabel}>Starting…</span> : startLabel}</Key>
       </span>
     </>;
-    const steward = (on: boolean, label: string) => <>A steward answers the agents’ routine questions for you.{" "}
-      <TextAction onClick={() => { setPracticeOn({ ...practiceOn, steward: on }); touched(); }}>{label}</TextAction></>;
+    // the card's last line: the action alone, why on hover
+    const offer = (why: string, label: string, act: () => void) => <Tooltip text={why}><TextAction size="sm" onClick={act}>{label}</TextAction></Tooltip>;
+    const steward = (on: boolean, label: string) => offer("A steward answers the agents’ routine questions for you", label,
+      () => { setPracticeOn({ ...practiceOn, steward: on }); touched(); });
     const reviewer = roles.findIndex((r) => (r.kind ?? guessKind(r.name)) === "reviewer");
     const foot = roles.some(noDocker) ? null
       : practiceOn.steward === true ? steward(false, "Remove the steward")
       // the lead answers the others at Full control
       : roles.length >= 4 && level !== "full" && !roles.some((r) => r.name === "steward") ? steward(true, "Add a steward")
-      : reviewer >= 0 && have?.codex && roles.every((r) => r.agent !== "codex") ? <>A second coding agent catches different mistakes.{" "}
-          <TextAction onClick={() => edit(reviewer, { agent: "codex" })}>Use Codex for the reviewer</TextAction></>
+      : reviewer >= 0 && have?.codex && roles.every((r) => r.agent !== "codex")
+        ? offer("A second coding agent catches different mistakes", "Use Codex for the reviewer", () => edit(reviewer, { agent: "codex" }))
       : null;
     // What an agent waits for, in its own row (Paper 5b, 5d); one that needs both Docker and a sign-in says Docker first.
     const say = (tone: "needs" | "neutral", note: Omit<Parameters<typeof InlineNote>[0], "tone">) =>

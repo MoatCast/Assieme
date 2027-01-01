@@ -9,8 +9,8 @@ import { jobPhrase } from "./newTeamSteps";
 import { defaultLevel, levelAt, levelOf, NO_BRANCH, offered, SecretsSheet, teamLevel } from "./PermissionsEditor";
 import type { Clis } from "./newTeamSteps";
 import { ToolsMenu, toolsOn } from "./ToolPicker";
-import { DropdownLabel, MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, TextAction, withCode } from "./ui";
-import { agentsCount, upperFirst } from "./format";
+import { DropdownLabel, IconButton, MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, TextAction, withCode } from "./ui";
+import { upperFirst } from "./format";
 
 /** An import from herdr or another tool: what didn't carry over, and the team still running there (if it is). */
 export type Imported = Pick<TeamDraft, "notes" | "running" | "from" | "tool" | "label" | "scripts" | "allow_scripts" | "cards">;
@@ -68,20 +68,18 @@ export function agentLabel(r: RoleDraft, models: ModelOptions | null) {
   return [kindName(r.agent), model, r.effort && (EFFORT[r.effort] ?? r.effort)].filter(Boolean).join(", ");
 }
 
-/** An agent's setting: an inline Dropdown whose menu is richer than a list. `ring`: an own-words edit just changed it.
- *  `word` ends the label and is hidden where a row is narrow. */
-function Setting({ name, label, word = "", ring, children }: { name: string; label: string; word?: string; ring?: boolean; children: ReactNode }) {
+/** An agent's setting: an inline Dropdown whose menu is richer than a list. `ring`: an own-words edit just changed it. */
+function Setting({ name, label, ring, children }: { name: string; label: string; ring?: boolean; children: ReactNode }) {
   return (
     <div className={`ui-dropdown inline${ring ? " changed" : ""}`}>
-      <MenuButton className="ui-dropdown-field" width={312} ariaLabel={`${name}: ${label}${word}`}
-        label={<DropdownLabel>{label}{word && <span className="setting-word">{word}</span>}</DropdownLabel>}>{children}</MenuButton>
+      <MenuButton className="ui-dropdown-field" width={312} ariaLabel={`${name}: ${label}`} label={<DropdownLabel>{label}</DropdownLabel>}>{children}</MenuButton>
     </div>
   );
 }
 
-/** The job with the team's agents in code font: "reads `builder`’s changes". */
-export const jobLine = (job: string, roles: Pick<RoleDraft, "name">[]) =>
-  withCode(jobPhrase(job).replace(/[a-z0-9-]+/g, (w) => (roles.some((r) => r.name === w) ? `\`${w}\`` : w)));
+/** The job with the team's agents in code font: "reads `builder`’s changes". `capital`: on a line of its own. */
+export const jobLine = (job: string, roles: Pick<RoleDraft, "name">[], capital?: boolean) =>
+  withCode((capital ? upperFirst(jobPhrase(job)) : jobPhrase(job)).replace(/[a-z0-9-]+/g, (w) => (roles.some((r) => r.name === w) ? `\`${w}\`` : w)));
 
 export type RowProps = {
   roles: RoleDraft[]; seats: { musician: Instrument }[]; installed: Clis; models: ModelOptions | null;
@@ -163,13 +161,13 @@ export function AgentMenu({ i, p }: { i: number; p: MenuProps }) {
   );
 }
 
-/** What the agent may do, and its menu (5a, the third menu). `long`: "Safe permissions", where no sentence says it. */
-export function PermissionsMenu({ i, p, long }: { i: number; p: RowProps; long?: boolean }) {
+/** What the agent may do, and its menu (5a, the third menu). */
+export function PermissionsMenu({ i, p }: { i: number; p: RowProps }) {
   const { r, ring } = agentOf(i, p);
   const level = levelOf(r);
   const [asking, setAsking] = useState(false);
   return (<>
-    <Setting name={`Permissions for ${r.name}`} label={LEVEL_NAME[level]} word={long && level !== "read-only" ? " permissions" : ""} ring={ring("level")}>
+    <Setting name={`Permissions for ${r.name}`} label={LEVEL_NAME[level]} ring={ring("level")}>
       <MenuHeading>What <code>{r.name}</code> may do</MenuHeading>
       {LEVELS.filter((l) => offered(l.id, r, p.roles)).map((l) => (
         <MenuItem key={l.id} strong checked={level === l.id} allowed={l.allowed}
@@ -191,53 +189,66 @@ export function PermissionsMenu({ i, p, long }: { i: number; p: RowProps; long?:
   </>);
 }
 
+/** "all 9 tools", "4 tools", "1 tool"; without a list to choose from, "every installed tool". */
+export function toolsWord(items: ToolItem[] | undefined, r: RoleDraft) {
+  if (!items?.length) return "every installed tool";
+  const on = toolsOn(items, r);
+  return on === toolsOn(items, {}) ? `all ${on} tools` : on === 1 ? "1 tool" : `${on} tools`;
+}
+
 /** The agent's tools and their menu (5a, the fourth menu); without a list to choose from, what it gets. */
 export function ToolsButton({ i, p }: { i: number; p: MenuProps }) {
   const r = p.roles[i];
   const items = p.tools[p.listKey(r)];
-  if (!items?.length) return <span>every installed tool</span>;
-  const on = toolsOn(items, r);
+  if (!items?.length) return <span>{toolsWord(items, r)}</span>;
   return (
-    <Setting name={`Tools for ${r.name}`} label={on === toolsOn(items, {}) ? `all ${on} tools` : on === 1 ? "1 tool" : `${on} tools`}>
+    <Setting name={`Tools for ${r.name}`} label={toolsWord(items, r)}>
       <ToolsMenu items={items} role={r} onChange={(c: ToolChoice) => p.onEdit(i, c)} onChoose={() => p.onToolPicker(i)} />
     </Setting>
   );
 }
 
 const More = ({ i, p }: { i: number; p: RowProps }) =>
-  <TextAction size="sm" onClick={() => p.onMore(i)} aria-label={`More for ${p.roles[i].name}`}>More ›</TextAction>;
+  <IconButton icon="more" onClick={() => p.onMore(i)} aria-label={`More settings for ${p.roles[i].name}, on this team only`} />;
 
 /** The row's player has the light on the stage while the pointer or the keyboard is on the row. */
 const lit = (role: string) => ({ "data-role": role, onMouseEnter: () => lightSeat(role), onMouseLeave: () => lightSeat(null), onFocus: () => lightSeat(role), onBlur: () => lightSeat(null) });
 
-/** One agent on Team and start: its musician, name (left out when it only repeats the role), role and job. A first team
- *  (Paper 5) adds its permissions, the rest is under More; a later team (5d) says all its settings in a sentence. */
+/** One agent on Team and start. A first team (Paper 5): musician, name (left out when it only repeats the role), role,
+ *  job and permissions, the rest under the three dots. A later team (5d): the settings in columns, the job under them. */
 function AgentRow({ i, p, first }: { i: number; p: RowProps; first: boolean }) {
   const { r, kind, ring } = agentOf(i, p);
   const note = p.notes[r.name], error = p.roleErrors[i];
+  const job = p.jobOf?.(r) ?? r.job;
+  const isNew = ring("new") && <span className="agent-new">New</span>;
+  const under = <>{note}{error && <p className="row-error" role="alert">{error}</p>}</>;
   return (
-    <div className={`agent-row${first && !note && !error ? " one-line" : ""}`} {...lit(r.name)}>
+    <div className={`agent-row${!first ? " later" : !note && !error ? " one-line" : ""}`} {...lit(r.name)}>
       <Musician instrument={p.seats[i]?.musician ?? "violin"} state="idle" role={r.name} noDot />
-      <div className="agent-main">
-        <div className="agent-title">
-          {r.name !== kind && <code className="agent-name">{r.name}</code>}
-          <RoleMenu i={i} p={p} />
-          <span className="agent-job">{ring("new") && <span className="agent-new">New</span>}{jobLine(p.jobOf?.(r) ?? r.job, p.roles)}</span>
-          {first && <PermissionsMenu i={i} p={p} long />}
-        </div>
-        {!first && (
-          <div className="agent-settings">
-            <span>Uses</span>
-            <AgentMenu i={i} p={p} />
-            <span>with</span>
+      {first ? (
+        <div className="agent-main">
+          <div className="agent-title">
+            {r.name !== kind && <code className="agent-name">{r.name}</code>}
+            <RoleMenu i={i} p={p} />
+            <span className="agent-job">{isNew}{jobLine(job, p.roles)}</span>
             <PermissionsMenu i={i} p={p} />
-            <span>permissions and</span>
-            <ToolsButton i={i} p={p} />
           </div>
-        )}
-        {note}
-        {error && <p className="row-error" role="alert">{error}</p>}
-      </div>
+          {under}
+        </div>
+      ) : (
+        <div className="agent-main">
+          {/* each in a box of its own width, so the rows line up; a longer value is cut, and shows whole on hover */}
+          <div className="agent-columns">
+            <code className="agent-cell agent-name" title={r.name}>{r.name}</code>
+            <span className="agent-cell role"><RoleMenu i={i} p={p} /></span>
+            <span className="agent-cell coding" title={agentLabel(r, p.models)}><AgentMenu i={i} p={p} /></span>
+            <span className="agent-cell permissions"><PermissionsMenu i={i} p={p} /></span>
+            <span className="agent-cell tools" title={toolsWord(p.tools[p.listKey(r)], r)}><ToolsButton i={i} p={p} /></span>
+          </div>
+          <span className="agent-job">{isNew}{jobLine(job, p.roles, true)}</span>
+          {under}
+        </div>
+      )}
       <More i={i} p={p} />
     </div>
   );
@@ -253,7 +264,7 @@ function CompactRow({ i, p }: { i: number; p: RowProps }) {
       <code className="agent-name">{r.name}</code>
       <RoleMenu i={i} p={p} />
       <AgentMenu i={i} p={p} />
-      <PermissionsMenu i={i} p={p} long />
+      <PermissionsMenu i={i} p={p} />
       <More i={i} p={p} />
     </div>
     {(p.notes[r.name] || p.roleErrors[i]) && <div className="agent-line-notes">
@@ -275,8 +286,8 @@ export function roleGroups(roles: RoleDraft[]): { title: string; at: number[] }[
 }
 export const GROUP_FROM = 5;
 
-/** Team and start's agent card: what the whole team may do (`head`), one row per agent, then the card's own line (a suggestion) and Add an agent. `first`: the
- *  person's first team, with one line per agent. */
+/** Team and start's agent card: what the whole team may do (`head`), one row per agent, then the card's own line: a
+ *  suggestion (`foot`) and Add an agent. `first`: the person's first team, with one line per agent. */
 export default function EditAgents({ head, foot, first, onAdd, ...p }: RowProps & { head?: ReactNode; foot: ReactNode; first: boolean; onAdd: () => void }) {
   const grouped = p.roles.length >= GROUP_FROM;
   return (
@@ -293,7 +304,7 @@ export default function EditAgents({ head, foot, first, onAdd, ...p }: RowProps 
         </div>
       ) : p.roles.map((_, i) => <AgentRow key={i} i={i} p={p} first={first} />)}
       <div className="agent-card-foot">
-        <span className="grow">{grouped && !foot ? `${agentsCount(p.roles.length)}, grouped by role.` : foot}</span>
+        {foot}
         <TextAction size="sm" onClick={onAdd}>Add an agent</TextAction>
       </div>
     </div>

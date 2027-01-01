@@ -94,7 +94,8 @@ const LEVEL_WORD: Record<string, string> = { "read-only": "Read only", safe: "Sa
 export type TeamChange = { tag: "Added" | "Changed" | "Removed"; name: string; what: string; from?: string; to?: string };
 
 /** How the agents card names an agent's settings, so the change list says what its chips say. */
-export type Describe = { label: (r: RoleDraft) => string; level: (r: RoleDraft) => string; kind: (r: RoleDraft) => string | null };
+export type Describe = { label: (r: RoleDraft) => string; level: (r: RoleDraft) => string; kind: (r: RoleDraft) => string | null;
+  tools?: (r: RoleDraft) => string };
 
 /** What an edit changed, a row per change, and which settings to ring (":new" marks an added agent). */
 export function editReport(before: RoleDraft[], after: RoleDraft[], d: Describe): { changes: TeamChange[]; changed: string[] } {
@@ -107,7 +108,7 @@ export function editReport(before: RoleDraft[], after: RoleDraft[], d: Describe)
   const level = (r: RoleDraft) => `${LEVEL_WORD[d.level(r)] ?? d.level(r)} permissions`;
   for (const r of after.filter((r) => !was.has(r.name))) {
     const k = d.kind(r);
-    changes.push({ tag: "Added", name: r.name, what: k ? `a ${upperFirst(k)}` : "a custom role", to: `${label(r)} · ${level(r)}` });
+    changes.push({ tag: "Added", name: r.name, what: k ? `a ${upperFirst(k)}` : "a custom role", to: [label(r), level(r), d.tools?.(r)].filter(Boolean).join(" · ") });
     changed.push(`${r.name}:new`);
   }
   for (const r of before.filter((r) => !now.has(r.name))) changes.push({ tag: "Removed", name: r.name, what: role(r), from: label(r) });

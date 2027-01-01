@@ -58,7 +58,7 @@ const footText = () => document.querySelector(".setup-foot-note")!.textContent;
 const said = (el: Element) => document.getElementById(el.getAttribute("aria-describedby")!)!.textContent;
 const sideText = () => screen.getByLabelText("What Assieme does for this team").textContent;
 /** The agent's own row on Team and start, as text (its names are in code font, so they are elements of their own). */
-const rowOf = (agent: string) => button(`More for ${agent}`).parentElement!.textContent;
+const rowOf = (agent: string) => button(`More settings for ${agent}, on this team only`).parentElement!.textContent;
 async function toTeam(task = "Add rate limiting") {
   fireEvent.change(screen.getByLabelText("Task"), { target: { value: task } });
   fireEvent.click(button("Continue"));
@@ -291,7 +291,7 @@ test("an agent that runs in a container without Docker Desktop waits: it goes wi
   b.containerStatus.mockResolvedValue({ tool: null, running: false, image_ready: false });
   await open();
   await toTeam();
-  const row = button("More for reviewer").parentElement!;
+  const row = button("More settings for reviewer, on this team only").parentElement!;
   const note = within(row).getByRole("alert");
   expect(note.textContent).toContain("Docker Desktop isn’t installed, so reviewer can’t start yetWith the container off, reviewer can read other files on this Mac.");
   expect(within(note).getAllByRole("button").map((k) => k.textContent)).toEqual(["Turn off the container", "Install Docker Desktop…"]);
@@ -310,8 +310,8 @@ test("Turn off the container lets the agent start now; each agent without Docker
   await open();
   await toTeam();
   expect(screen.getAllByText(/^With the container off/)).toHaveLength(2);
-  expect(document.querySelector(".agent-card-foot .grow")!.textContent).toBe("");
-  fireEvent.click(within(button("More for builder").parentElement!).getByRole("button", { name: "Turn off the container" }));
+  expect(document.querySelector(".agent-card-foot")!.textContent).toBe("Add an agent"); // no suggestion beside it
+  fireEvent.click(within(button("More settings for builder, on this team only").parentElement!).getByRole("button", { name: "Turn off the container" }));
   expect(screen.getAllByText(/^With the container off/)).toHaveLength(1);
   fireEvent.click(button("Start 1 agent"));
   await flush();
@@ -423,7 +423,7 @@ test("an imported team still running in herdr can't start until Check again find
   expect(button("Start 2 agents")).toBeDisabled();
   fireEvent.click(button(/^Role of builder-1/)); // the list can be changed meanwhile
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Tester/ }));
-  button("More for tester");
+  button("More settings for tester, on this team only");
   fireEvent.click(button("Check again"));
   await flush();
   expect(button("Start 2 agents")).toBeEnabled();
@@ -509,6 +509,7 @@ test("a steward counts in Start and can be taken off again; at Full control it i
   await open();
   await toTeam();
   button("Start 4 agents");
+  expect(said(button("Add a steward"))).toBe("A steward answers the agents’ routine questions for you");
   fireEvent.click(button("Add a steward"));
   button("Start 5 agents");
   fireEvent.click(button("Remove the steward"));
@@ -620,7 +621,7 @@ test("Docker Desktop installed but not running, or a container not built, also w
   render(<NewTeam clis={{ claude: true }} onClose={() => {}} recheckMs={20} />);
   await flush(); await flush();
   await toTeam();
-  expect(within(button("More for reviewer").parentElement!).getByRole("alert").textContent).toContain("Docker Desktop isn’t running, so reviewer can’t start yet");
+  expect(within(button("More settings for reviewer, on this team only").parentElement!).getByRole("alert").textContent).toContain("Docker Desktop isn’t running, so reviewer can’t start yet");
   fireEvent.click(button("Open Docker"));
   expect(b.containerOpen).toHaveBeenCalled();
   b.containerStatus.mockResolvedValue({ tool: "docker", running: true, image_ready: true });
@@ -894,7 +895,7 @@ test("switching an agent to Antigravity takes it out of its container, and no si
     practices: PRACTICES, last: null, models: MODELS, kinds: KINDS, permissions: TABLE, recent: ["/Users/me/shop"] });
   await open({ clis: { codex: true, antigravity: true } });
   await toTeam();
-  fireEvent.click(button("More for builder"));
+  fireEvent.click(button("More settings for builder, on this team only"));
   fireEvent.click(screen.getByRole("button", { name: /^Coding agent for builder/ }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Antigravity/ }));
   await flush();
@@ -942,7 +943,7 @@ test("an improved brief keeps the settings changed while it was written", async 
   b.improveBrief.mockReturnValue(brief.promise);
   await open();
   await toTeam();
-  fireEvent.click(button("More for builder"));
+  fireEvent.click(button("More settings for builder, on this team only"));
   fireEvent.click(button("Improve with Claude Code"));
   fireEvent.click(button("Done"));
   fireEvent.click(button(/^Permissions for builder/));
@@ -956,7 +957,7 @@ test("an improved brief keeps the settings changed while it was written", async 
 test("More shows an agent's job once the person changed it", async () => {
   await open();
   await toTeam();
-  fireEvent.click(button("More for reviewer"));
+  fireEvent.click(button("More settings for reviewer, on this team only"));
   screen.getByText("Same as the team’s task");
   fireEvent.click(button("Change…"));
   fireEvent.change(screen.getByLabelText("Its job, in one line"), { target: { value: "Checks the wording" } });
@@ -970,7 +971,7 @@ test("an improved brief for an agent that left the team is dropped", async () =>
   b.improveBrief.mockReturnValue(brief.promise);
   await open();
   await toTeam();
-  fireEvent.click(button("More for reviewer"));
+  fireEvent.click(button("More settings for reviewer, on this team only"));
   fireEvent.click(button("Improve with Claude Code"));
   fireEvent.click(button("Done"));
   fireEvent.click(button("Choose a different team"));
@@ -984,7 +985,7 @@ test("an improved brief doesn't replace the brief the person wrote in the meanti
   b.improveBrief.mockReturnValue(brief.promise);
   await open();
   await toTeam();
-  fireEvent.click(button("More for reviewer"));
+  fireEvent.click(button("More settings for reviewer, on this team only"));
   fireEvent.click(button("Improve with Claude Code"));
   fireEvent.click(button("Edit the instructions"));
   fireEvent.click(button("You are reviewer."));
@@ -1044,9 +1045,9 @@ test("while own words change the team, its agents and Start are locked, and anot
   b.draftEdit.mockReturnValue(draft.promise);
   await open();
   await toTeam();
-  expect(button("More for reviewer").closest("[inert]")).toBeNull();
+  expect(button("More settings for reviewer, on this team only").closest("[inert]")).toBeNull();
   say("add a tester");
-  expect(button("More for reviewer").closest("[inert]")).not.toBeNull();
+  expect(button("More settings for reviewer, on this team only").closest("[inert]")).not.toBeNull();
   expect(button("Start 2 agents")).toBeDisabled();
   fireEvent.keyDown(document.body, { key: "Enter" });
   expect(b.startTeam).not.toHaveBeenCalled();
@@ -1064,7 +1065,7 @@ test("Undo after own words also brings back a brief that was improved while the 
   b.draftEdit.mockReturnValue(draft.promise);
   await open();
   await toTeam();
-  fireEvent.click(button("More for builder"));
+  fireEvent.click(button("More settings for builder, on this team only"));
   fireEvent.click(button("Improve with Claude Code"));
   fireEvent.click(button("Done"));
   say("drop the reviewer");
@@ -1081,7 +1082,7 @@ const CREW = [r("planner", { kind: "planner", checkout: "read-only" }), r("build
   r("tester", { kind: "tester", parent: "builder" })];
 const crew = (roles = CREW) => b.teamPresets.mockResolvedValue({ presets: [{ id: "full", label: "Full", roles }], practices: PRACTICES, last: null, models: MODELS,
   kinds: KINDS, permissions: TABLE, recent: ["/Users/me/shop"] });
-const removeAgent = (name: string) => { fireEvent.click(button(`More for ${name}`)); fireEvent.click(button("Remove from team")); };
+const removeAgent = (name: string) => { fireEvent.click(button(`More settings for ${name}, on this team only`)); fireEvent.click(button("Remove from team")); };
 const sent = () => b.startTeam.mock.lastCall![0];
 const removedLine = () => screen.queryByText(/^You removed/)?.textContent;
 
@@ -1157,7 +1158,7 @@ test("the last agent can't be removed", async () => {
   await open();
   await toTeam();
   removeAgent("tester");
-  fireEvent.click(button("More for builder"));
+  fireEvent.click(button("More settings for builder, on this team only"));
   expect(screen.queryByRole("button", { name: "Remove from team" })).toBeNull();
 });
 
@@ -1202,7 +1203,7 @@ test("a brief improved for an agent removed meanwhile reaches no other agent", a
   crew();
   await open();
   await toTeam();
-  fireEvent.click(button("More for builder"));
+  fireEvent.click(button("More settings for builder, on this team only"));
   fireEvent.click(button("Improve with Claude Code"));
   fireEvent.click(button("Remove from team"));
   await brief.answer({ brief: "For the builder." });
@@ -1401,7 +1402,7 @@ test("focus goes to Undo after a removal by keyboard, not to the next agent's Mo
   crew();
   await open();
   await toTeam();
-  button("More for builder").focus();
+  button("More settings for builder, on this team only").focus();
   removeAgent("builder");
   expect(document.activeElement).toBe(button("Undo"));
 });

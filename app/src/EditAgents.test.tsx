@@ -23,9 +23,9 @@ function show(roles: RoleDraft[], extra: Partial<Parameters<typeof EditAgents>[0
 const open = (name: RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const item = (name: string | RegExp) => fireEvent.click(screen.getByRole("menuitemradio", { name }));
 
-test("a row reads as a sentence: name, role, job, then coding agent, permissions and tools", () => {
+test("a row has its settings in columns: name, role, coding agent, permissions and tools, then the job", () => {
   show([r("builder", { model: "opus", effort: "high" })]);
-  screen.getByText("writes the change in its own copy.");
+  screen.getByText("Writes the change in its own copy.");
   expect(agentLabel(r("b", { model: "opus", effort: "high" }), MODELS)).toBe("Claude Code, Opus, High");
   screen.getByRole("button", { name: "Coding agent for builder: Claude Code, Opus, High" });
   screen.getByRole("button", { name: "Permissions for builder: Safe" });
@@ -36,9 +36,9 @@ test("a first team's row holds the role, the job and what the agent may do; the 
   show([r("builder"), r("reviewer", { kind: "reviewer", level: "read-only", job: "Reads builder’s changes and reports what it finds" })], { first: true });
   screen.getByRole("button", { name: "Role of builder: Builder" });
   screen.getByText("writes the change in its own copy.");
-  screen.getByRole("button", { name: "Permissions for builder: Safe permissions" });
+  screen.getByRole("button", { name: "Permissions for builder: Safe" });
   screen.getByRole("button", { name: "Permissions for reviewer: Read only" });
-  screen.getByRole("button", { name: "More for builder" });
+  screen.getByRole("button", { name: "More settings for builder, on this team only" });
   expect(screen.queryByRole("button", { name: /^(Coding agent|Tools) for/ })).toBeNull();
   expect(screen.queryByText("every installed tool")).toBeNull();
   // a teammate's name inside the job is in code font
@@ -137,7 +137,7 @@ test("a changed setting is ringed, a name error shows on its row, More and Add a
   const c = show([r("reviewer", { agent: "codex" })], { changed: ["reviewer:agent"], roleErrors: { 0: "Names must differ." } });
   expect(document.querySelector(".ui-dropdown.changed")?.textContent).toContain("Codex");
   screen.getByText("Names must differ.");
-  fireEvent.click(screen.getByRole("button", { name: "More for reviewer" }));
+  fireEvent.click(screen.getByRole("button", { name: "More settings for reviewer, on this team only" }));
   expect(c.onMore).toHaveBeenCalledWith(0);
   fireEvent.click(screen.getByRole("button", { name: "Add an agent" }));
   expect(c.onAdd).toHaveBeenCalled();
@@ -161,16 +161,16 @@ test("five or more agents become one-line rows grouped by role, with the card's 
   const c = show(nine);
   expect([...document.querySelectorAll(".agent-group-title")].map((g) => g.textContent)).toEqual(["Planner", "Builders (4)", "Reviewers (3)", "Tester"]);
   expect(document.querySelectorAll(".agent-line")).toHaveLength(9);
-  expect(screen.queryByText("writes the change in its own copy.")).toBeNull(); // the job sits under More
-  screen.getByText("9 agents, grouped by role.");
+  expect(screen.queryByText(/riting the change|rites the change/)).toBeNull(); // the job sits under More
+  expect(screen.queryByText(/grouped by role/)).toBeNull();
   screen.getByRole("button", { name: /^Coding agent for reviewer-2/ });
   expect(screen.getAllByRole("button", { name: /^Permissions for/ })).toHaveLength(9);
-  fireEvent.click(screen.getByRole("button", { name: "More for tester" }));
+  fireEvent.click(screen.getByRole("button", { name: "More settings for tester, on this team only" }));
   expect(c.onMore).toHaveBeenCalledWith(8);
   cleanup();
   show(nine.slice(0, 4));
   expect(document.querySelector(".agent-line")).toBeNull(); // four agents keep the full rows
-  screen.getAllByText("writes the change in its own copy.");
+  screen.getAllByText("Writes the change in its own copy.");
 });
 
 test("permissions: an agent without a branch is offered Read only, and says why", () => {

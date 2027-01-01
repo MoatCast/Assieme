@@ -109,7 +109,7 @@
 .team-side-title { color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .team-side-part { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .team-side-part b { color: var(--color-text); font-weight: 600; }
-.team-side .ui-text-action, .agent-card-foot .grow .ui-text-action { display: inline; min-height: 0;
+.team-side .ui-text-action { display: inline; min-height: 0;
   padding: 0; font-size: inherit; line-height: inherit; text-decoration: underline 1px; }
 .team-head { display: flex; flex-direction: column; gap: var(--spacing-2); }
 .team-title { display: flex; align-items: center; gap: var(--spacing-2); padding-right: var(--spacing-2); /* in line with the blocks' actions */ }
@@ -135,6 +135,17 @@
 .agent-row { transition: background 200ms; }
 .agent-row + .agent-row, .agent-card-foot { border-top: 1px solid var(--color-border); }
 .agent-main { display: flex; flex-direction: column; gap: var(--spacing-2); flex: 1; min-width: 0; }
+.agent-row.later { padding: var(--spacing-3) var(--spacing-4); }
+.later .agent-main { gap: var(--spacing-1); }
+/* A later team's settings (5d): boxes of one width each, and the tools in the rest; where they don't fit, a second line. */
+.agent-columns { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); }
+.agent-cell { display: flex; flex: 0 0 auto; min-width: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.agent-cell.agent-name { display: block; width: 96px; overflow: hidden; color: var(--color-text); font-family: var(--font-code); white-space: nowrap; text-overflow: ellipsis; }
+.agent-cell.role { width: 108px; }
+.agent-cell.coding { width: 232px; }
+.agent-cell.permissions { width: 120px; }
+.agent-cell.tools { flex: 1 1 96px; }
+.agent-cell .ui-dropdown { max-width: 100%; }
 .agent-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); }
 .agent-name { color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-code); }
 .agent-row.one-line { align-items: center; }
@@ -154,10 +165,9 @@
 /* A setting an own-words edit just changed (5c). */
 .ui-dropdown.changed .ui-dropdown-field { box-shadow: var(--color-key) 0 0 0 1px inset; }
 .agent-job { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.agent-settings { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-1_5); color: var(--color-text-soft);
-  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-/* More › and Add an agent are TextActions (sm) pulled into the row's edge, as Paper's negative margins do. */
-.agent-row > .ui-text-action, .agent-card-foot > .ui-text-action { flex-shrink: 0; margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1); }
+/* The card's actions are TextActions (sm) pulled into its edge, as Paper's negative margins do; Add an agent stays right. */
+.agent-card-foot > .ui-text-action { flex-shrink: 0; margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1); }
+.agent-card-foot > :last-child { margin-left: auto; }
 /* Five or more agents (Paper 5g): one line each, grouped by role, the list scrolling inside the card. The list is one
    grid, so every setting starts at the same place in each row; only the coding agent may be cut short. */
 .agent-groups { display: grid; align-content: start; column-gap: var(--spacing-3); max-height: 320px; overflow-y: auto;
@@ -174,15 +184,12 @@
 .agent-line { align-items: center; justify-items: start; padding: var(--spacing-2) var(--spacing-4); }
 .agent-line > .ui-dropdown { max-width: 100%; }
 .agent-line + .agent-line, .agent-line-notes + .agent-line { border-top: 1px solid var(--color-border); }
-.agent-line > :last-child { margin: calc(var(--spacing-1) * -1) calc(var(--spacing-2) * -1); }
+.agent-line > :last-child { margin-block: calc(var(--spacing-1) * -1); }
 /* Paper draws the 40 x 52 musician at half size (20 x 26) in one-line rows. */
 .agent-line-avatar { zoom: 0.5; }
-/* Beside the side card in a narrow window, "Safe" leaves the room to the coding agent or the job. */
-@media (min-width: 1024px) and (max-width: 1199px) { .agent-card .setting-word { display: none; } }
 .agent-line-notes { display: flex; flex-direction: column; gap: var(--spacing-2); padding: 0 var(--spacing-4) var(--spacing-2); }
 .agent-card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-4); padding: var(--spacing-3) var(--spacing-4);
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.agent-card-foot .grow { flex: 1; }
 .own-words { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3) var(--spacing-3) var(--spacing-3) var(--spacing-4);
   border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 .own-words input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--color-text);

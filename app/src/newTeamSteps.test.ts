@@ -102,6 +102,7 @@ test("editReport lists each change with its before and after, and rings those se
     ],
     changed: ["tester:new", "reviewer:agent"],
   });
+  expect(editReport(before, after, { ...describe, tools: () => "4 tools" }).changes[0].to).toBe("Claude Code · Safe permissions · 4 tools");
 });
 
 test("editReport names model, permission, role and removed agents, and an unchanged team has no rows", () => {
