@@ -1,27 +1,39 @@
-/* Paper "What's new: change log, update ready" */
-.whats-new { display: flex; flex-direction: column; max-height: 520px; overflow-y: auto; }
-.whats-new section > header { display: flex; align-items: baseline; gap: var(--spacing-2); padding-bottom: var(--spacing-3); }
-.whats-new section > header .when { flex: 1; }
-.whats-new section > header .ui-key { align-self: center; }
-.whats-new h3 { margin: 0; color: var(--color-text); font: 600 var(--text-lg)/var(--leading-lg) var(--font-ui); }
-.whats-new h3.big { font-size: var(--text-xl); line-height: var(--leading-heading); }
-.whats-new h4 { margin: 0; color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.whats-new h5 { margin: var(--spacing-1_5) 0 0; color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.whats-new p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.whats-new p[role="alert"] { color: var(--color-needs-you-text); }
-.whats-new .when { color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.whats-new section { display: flex; flex-direction: column; gap: var(--spacing-1_5); padding-bottom: var(--spacing-6); }
-.whats-new section > header { margin-bottom: var(--spacing-1_5); }
-.whats-new h4:not(:first-of-type) { margin-top: var(--spacing-2_5); }
-.whats-new section.installed { padding-top: var(--spacing-6); border-top: 1px solid var(--color-border); }
-.whats-new section.installed:first-child { padding-top: 0; border-top: 0; }
-.whats-new .olders { border-top: 1px solid var(--color-border); }
-.whats-new .older { border-bottom: 1px solid var(--color-border); }
-.whats-new .older > button { display: flex; align-items: center; gap: var(--spacing-2); width: 100%; min-height: var(--size-hit); padding: var(--spacing-3) 0;
-  border: 0; background: none; cursor: pointer; text-align: left; }
-.whats-new .older > button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-.whats-new .older .version { flex-shrink: 0; width: 48px; color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.whats-new .older .when { flex: 1; }
-.whats-new .older .chevron { flex-shrink: 0; }
-.whats-new .older > button[aria-expanded="true"] .chevron { transform: rotate(90deg); }
-.whats-new .older .notes { display: flex; flex-direction: column; gap: var(--spacing-1_5); padding-bottom: var(--spacing-4); }
+/* Paper "What's new: change log, update ready" and "states". The sheet is ui/Sheet. */
+/* no keys at its foot: the body ends the sheet */
+.ui-sheet.pictured > .ui-sheet-body:has(.whats-new) { gap: var(--spacing-6); padding-bottom: var(--spacing-6); }
+.whats-new, .wn-notes, .wn-installed, .wn-open { display: flex; flex-direction: column; }
+.whats-new { gap: var(--spacing-6); }
+.whats-new h3, .whats-new h4, .whats-new h5, .whats-new p { margin: 0; }
+.whats-new h3, .whats-new h4 { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.whats-new h5 { margin-top: var(--spacing-1_5); color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); }
+.whats-new [role="alert"] { color: var(--color-needs-you-text); }
+.wn-current { display: inline-flex; flex-shrink: 0; align-items: center; gap: var(--spacing-1_5); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.wn-features { display: flex; flex-wrap: wrap; gap: var(--spacing-4); }
+.wn-feature { display: flex; flex: 1 1 0; flex-direction: column; gap: var(--spacing-3); min-width: 0; }
+.wn-feature.words { order: 1; flex-basis: 100%; }
+.wn-feature img { width: 100%; height: 128px; border-radius: var(--radius-card); background: var(--color-ground); object-fit: cover; image-rendering: pixelated; }
+.wn-small { display: grid; grid-template-columns: 1fr 1fr; gap: var(--spacing-3) var(--spacing-4); margin: 0; padding: var(--spacing-4);
+  border-radius: var(--radius-card); background: var(--color-surface); list-style: none; }
+.wn-small li { display: flex; align-items: center; gap: var(--spacing-3); min-width: 0; color: var(--color-text); }
+.wn-small svg { flex-shrink: 0; color: var(--color-text-soft); }
+.wn-small span[tabindex]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.wn-notes { gap: var(--spacing-1_5); }
+.wn-notes h4:not(:first-child) { margin-top: var(--spacing-2_5); }
+.wn-fold > button { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3); width: 100%; min-height: var(--size-hit); padding: 0;
+  border: 0; background: none; cursor: pointer; text-align: left; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.wn-fold > button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.wn-fold > button .chevron { flex-shrink: 0; color: var(--color-text-soft); }
+.wn-fold > button[aria-expanded="true"] .chevron { transform: rotate(90deg); }
+.wn-open { gap: var(--spacing-4); padding-top: var(--spacing-3); }
+.wn-older { padding-top: var(--spacing-3); border-top: 1px solid var(--color-border-strong); }
+.wn-older > .wn-open { gap: var(--spacing-1); }
+.wn-older:first-child { padding-top: 0; border-top: 0; }
+.wn-version > button { justify-content: flex-start; min-height: 32px; }
+.wn-version > button:hover { background: var(--color-raised); }
+.wn-version > .wn-open { padding-block: var(--spacing-1_5) var(--spacing-3); }
+.wn-version .version { flex-shrink: 0; width: 56px; font-weight: 600; }
+.wn-version .when { color: var(--color-text-soft); }
+.wn-installed { gap: var(--spacing-2); padding-bottom: var(--spacing-4); }
+.wn-installed > header { display: flex; align-items: baseline; gap: var(--spacing-3); }
+.wn-installed > header .grow { flex: 1; }
+.wn-earlier:empty { display: none; }
