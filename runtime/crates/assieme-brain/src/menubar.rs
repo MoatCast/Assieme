@@ -856,7 +856,7 @@ impl Menubar {
             (
                 "needs.dismiss",
                 Box::new(move |p, _| {
-                    let marks = Some(marks.as_path()).filter(|_| p["question"] != true);
+                    let marks = (p["question"] != true).then_some(marks.as_path());
                     Ok(crate::panes::dismiss(text(&p, "team"), text(&p, "role"), text(&p, "key"), marks, None))
                 }),
             ),
