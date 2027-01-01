@@ -19,6 +19,11 @@ fn names(roles: &[String]) -> String {
     }
 }
 
+/// Agent names as the app sets them, in its code font.
+fn code(roles: &[String]) -> Vec<String> {
+    roles.iter().map(|r| format!("`{r}`")).collect()
+}
+
 /// The id of a rule, empty for a line of the person, and what it tells an agent started outside Assieme.
 type Rule = (String, String);
 
@@ -44,10 +49,15 @@ fn action(id: &str, restart: bool) -> &'static str {
     }
 }
 
+/// The share of today's tokens a pair of `report`'s `send_less` used, as a whole percent.
+fn share(x: &Value) -> f64 {
+    (x["share"].as_f64().unwrap_or(0.0) * 100.0).round_ties_even()
+}
+
 /// `x`: a pair of `report`'s `send_less`.
 fn no_new_work(x: &Value) -> String {
     let from = x["from"].as_str().unwrap_or("");
-    let share = (x["share"].as_f64().unwrap_or(0.0) * 100.0).round_ties_even();
+    let share = share(x);
     format!(
         "{from} messaged {} {} times today and {} of those messages did no work ({share}% of today’s tokens). Give {from} the rules for fewer, cheaper messages.",
         x["to"].as_str().unwrap_or(""),
@@ -58,6 +68,58 @@ fn no_new_work(x: &Value) -> String {
 
 fn finding(id: &str, title: &str, detail: &str, to: &[String], restart: bool) -> Value {
     json!({"id": id, "title": title, "detail": detail, "to": to, "restart": restart, "copy": null, "action": action(id, restart)})
+}
+
+// What a finding's row shows in short, beside its full `detail` (Paper "Improve this team"): whose face it wears, one
+// line, what to draw as marks and what they count.
+
+fn messages_shown(x: &Value) -> Value {
+    let (from, to) = (x["from"].as_str().unwrap_or(""), x["to"].as_str().unwrap_or(""));
+    let (wakes, empty) = (x["wakes"].as_i64().unwrap_or(0), x["empty"].as_i64().unwrap_or(0));
+    json!({
+        "agent": from,
+        "short": format!("`{from}` could send `{to}` fewer, cheaper ones"),
+        "after": format!("`{from}` now sends `{to}` fewer, cheaper ones"),
+        "marks": {"kind": "messages", "count": wakes - empty, "total": wakes},
+        "evidence": format!("{empty} of {wakes} today, {}% of tokens", share(x)),
+    })
+}
+
+fn refused_shown(x: &Value) -> Value {
+    let (agent, command) = (x["agent"].as_str().unwrap_or(""), x["command"].as_str().unwrap_or(""));
+    json!({
+        "agent": agent,
+        "short": format!("`{agent}` tried `{command}`"),
+        "marks": {"kind": "refused", "count": x["count"]},
+        "evidence": format!("{} times, blocked by a rule", x["count"]),
+    })
+}
+
+/// `f`: a loop or review finding of `detect`.
+fn stopping_shown(f: &Value, who: &str) -> Value {
+    let mut shown = json!({"agent": who, "short": format!("With them, `{who}` asks you after five fixes")});
+    let n = &f["count"];
+    if f["kind"] == "loop" {
+        // the command is only inside `what`, between backticks
+        let failed = f["what"].as_str().and_then(|w| w.split('`').nth(1)).unwrap_or("");
+        let failed = if failed.contains("test") { "test" } else { "command" };
+        shown["marks"] = json!({"kind": "failed", "count": n});
+        shown["evidence"] = json!(format!("the same failing {failed}, {n} times"));
+    } else {
+        shown["evidence"] = json!(format!("{n} review rounds"));
+    }
+    shown
+}
+
+fn machine_shown(who: &str) -> Value {
+    json!({"agent": who, "short": format!("With them, `{who}` runs fewer heavy tests at once")})
+}
+
+fn with(mut finding: Value, shown: Value) -> Value {
+    if let (Some(f), Value::Object(shown)) = (finding.as_object_mut(), shown) {
+        f.extend(shown);
+    }
+    finding
 }
 
 /// A finding that some rules answer: nothing reaches an agent started outside Assieme, so it carries their rules.
@@ -114,7 +176,13 @@ fn findings(
     for ns in &shared {
         let detail =
             format!("{} work in the same copy, so they can edit the same files. Give each its own copy.", names(ns));
-        findings.push(finding(&format!("folder:{}", ns[0]), "Agents share one copy", &detail, &[], true));
+        let short = format!(
+            "{} can edit the same files. In Assieme each gets its own copy. {} restart.",
+            names(&code(ns)),
+            if ns.len() == 2 { "Both" } else { "All" }
+        );
+        let f = finding(&format!("folder:{}", ns[0]), "Agents share one copy", &detail, &[], true);
+        findings.push(with(f, json!({"agent": ns[0], "agents": ns, "short": short})));
     }
     if in_folder.len() > 1 && shared.is_empty() {
         in_place.push("each agent has its own copy".into());
@@ -130,8 +198,9 @@ fn findings(
         rep["send_less"].as_array().into_iter().flatten().filter(|x| has(x, "from") && has(x, "to")).collect();
     for x in &wasted {
         let from = x["from"].as_str().unwrap_or("");
-        let (id, title) = (format!("messages:{from}"), "Agents message each other with no new work");
-        findings.extend(rules_finding(&id, title, &no_new_work(x), &names_of[from], &[SHORT_MESSAGES]));
+        let (id, title) = (format!("messages:{from}"), "Messages with no new work");
+        let f = rules_finding(&id, title, &no_new_work(x), &names_of[from], &[SHORT_MESSAGES]);
+        findings.extend(f.map(|f| with(f, messages_shown(x))));
     }
     if talk && wasted.is_empty() {
         in_place.push("no messages without new work".into());
@@ -161,7 +230,9 @@ fn findings(
             ("Heavy test runs", "Give it the rules that keep your Mac usable.", &["relevant-tests", "cores"])
         };
         let detail = format!("{}. {fix}", f["what"].as_str().unwrap_or(""));
-        findings.extend(rules_finding(&format!("{id}:{who}"), title, &detail, &names_of[who], &some(ids)));
+        let shown = if id == "stopping" { stopping_shown(f, who) } else { machine_shown(who) };
+        let row = rules_finding(&format!("{id}:{who}"), title, &detail, &names_of[who], &some(ids));
+        findings.extend(row.map(|row| with(row, shown)));
     }
     for x in rep["refusals"].as_array().into_iter().flatten() {
         let agent = x["agent"].as_str().unwrap_or("");
@@ -172,13 +243,9 @@ fn findings(
                 x["count"]
             );
             // never a one-click allow: widening a rule is the person's call
-            findings.push(finding(
-                &format!("refused:{agent}:{command}"),
-                "A command keeps being refused",
-                &detail,
-                &[],
-                false,
-            ));
+            let f =
+                finding(&format!("refused:{agent}:{command}"), "A command keeps being refused", &detail, &[], false);
+            findings.push(with(f, refused_shown(x)));
         }
     }
 
@@ -190,7 +257,10 @@ fn findings(
     };
     let detail = format!("{} started outside Assieme and {verb} Assieme’s instructions.", names(&everyone));
     let all_on: Vec<&str> = on.iter().map(|r| r.1.as_str()).collect();
-    findings.extend(rules_finding("practices", title, &detail, &everyone, &all_on));
+    let dont = if everyone.len() == 1 { "doesn’t" } else { "don’t" };
+    let short = format!("{} {dont} have the rules your own teams follow", names(&code(&everyone)));
+    let f = rules_finding("practices", title, &detail, &everyone, &all_on);
+    findings.extend(f.map(|f| with(f, json!({"agent": everyone.first(), "agents": &everyone, "short": short}))));
     (findings, in_place)
 }
 
@@ -237,12 +307,21 @@ mod tests {
         let detail = got[1]["detail"].as_str().unwrap();
         assert!(detail.starts_with("a and b started outside Assieme and lack Assieme’s instructions. "), "{detail}");
         assert!(got[1]["copy"].as_str().unwrap().ends_with("follow them:\n- Send less."), "{}", got[1]);
+        // what the rows show in short
+        assert_eq!((&got[0]["agent"], &got[0]["agents"]), (&json!("a"), &json!(["a", "b"])));
+        let short = "`a` and `b` can edit the same files. In Assieme each gets its own copy. Both restart.";
+        assert_eq!(got[0]["short"], short);
+        assert_eq!(got[1]["agents"], json!(["a", "b"]));
+        assert_eq!(got[1]["short"], "`a` and `b` don’t have the rules your own teams follow");
+        let (three, _) = super::findings(&[], &[row("a"), row("b"), row("c")], &[], &[], now);
+        assert!(three[0]["short"].as_str().unwrap().ends_with("its own copy. All restart."), "{}", three[0]);
         // no rules on: only the folders are left to fix
         let (got, _) = super::findings(&[], &[row("a"), row("b")], &[], &[], now);
         assert_eq!(got.len(), 1);
         // one agent, and what is in place already
         let (got, _) = super::findings(&on, &[row("a")], &[], &[], now);
         assert_eq!(got[0]["title"], "An agent lacks Assieme’s instructions");
+        assert_eq!(got[0]["short"], "`a` doesn’t have the rules your own teams follow");
         let mut other = row("b");
         other["cwd"] = json!("/usr");
         let (_, in_place) = super::findings(&on, &[row("a"), other], &[], &[], now);
@@ -270,6 +349,57 @@ mod tests {
             super::no_new_work(&x),
             "reviewer messaged builder 14 times today and 11 of those messages did no work (18% of today’s tokens). \
              Give reviewer the rules for fewer, cheaper messages."
+        );
+        assert_eq!(
+            super::messages_shown(&x),
+            serde_json::json!({
+                "agent": "reviewer",
+                "short": "`reviewer` could send `builder` fewer, cheaper ones",
+                "after": "`reviewer` now sends `builder` fewer, cheaper ones",
+                "marks": {"kind": "messages", "count": 3, "total": 14},
+                "evidence": "11 of 14 today, 18% of tokens",
+            })
+        );
+    }
+
+    /// A row's short line, its marks and what they count, for the findings a session's log makes.
+    #[test]
+    fn a_row_shows_what_the_log_counted() {
+        use serde_json::json;
+        let x = json!({"agent": "builder", "command": "npm run deploy-check", "count": 6});
+        assert_eq!(
+            super::refused_shown(&x),
+            json!({
+                "agent": "builder",
+                "short": "`builder` tried `npm run deploy-check`",
+                "marks": {"kind": "refused", "count": 6},
+                "evidence": "6 times, blocked by a rule",
+            })
+        );
+        let ask = "With them, `tester` asks you after five fixes";
+        let lost = |label: &str| {
+            let what = format!("tester may be going in circles: `{label}` failed 4 times with similar output (11:02)");
+            super::stopping_shown(&json!({"kind": "loop", "what": what, "count": 4}), "tester")
+        };
+        assert_eq!(
+            lost("cargo test"),
+            json!({
+                "agent": "tester",
+                "short": ask,
+                "marks": {"kind": "failed", "count": 4},
+                "evidence": "the same failing test, 4 times",
+            })
+        );
+        // the command says what failed, not the agent's name
+        assert_eq!(lost("make")["evidence"], "the same failing command, 4 times");
+        let rounds = json!({"kind": "review", "what": "tester: 4 review rounds on main", "count": 4});
+        assert_eq!(
+            super::stopping_shown(&rounds, "tester"),
+            json!({"agent": "tester", "short": ask, "evidence": "4 review rounds"})
+        );
+        assert_eq!(
+            super::machine_shown("builder"),
+            json!({"agent": "builder", "short": "With them, `builder` runs fewer heavy tests at once"})
         );
     }
 }

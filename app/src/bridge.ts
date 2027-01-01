@@ -589,7 +589,9 @@ export const addAgentWith = (team: string, role: Partial<RoleDraft> & { kind: st
   call<{ team: string; note?: string }>("team.add_agent", { team, role: { ...role, ...tools }, task }, 120);
 /** Improve this team. `restart`: bringing the team into Assieme fixes it; `copy`: the rules to send or paste. `action` (B4):
  *  the row's key, labelled by its consequence ("Bring into Assieme…", "Review the rule", "Add stop rules"). */
-export type Finding = { id: string; title: string; detail: string; restart: boolean; copy: string | null; to: string[]; action: string };
+export type Finding = { id: string; title: string; detail: string; restart: boolean; copy: string | null; to: string[]; action: string;
+  /** What the row shows in short beside `detail`: whose face, one line (names in backticks), the line once applied, marks and what they count. */
+  agent?: string; agents?: string[]; short?: string; after?: string; marks?: { kind: "refused" | "failed" | "messages"; count: number; total?: number }; evidence?: string };
 export type Improvement = { team: string; found: boolean; findings: Finding[]; in_place: string[] };
 export const teamImprove = (team: string) => call<Improvement>("team.improve", { team }, 60);
 /** What "Deliver now, keep my text" and Send now did: how many messages went in and when, where the person's unsent text is now (null: it was not
