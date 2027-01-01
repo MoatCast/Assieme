@@ -65,7 +65,7 @@ test("every frame of the cast has its file and its feet", () => {
 test("backstage: the stagehand presses the switches at the band's pace, and a dark backstage dims him", () => {
   const { layers, light } = backstage({ at: "service", state: "working" }), hand = layers.find((l) => l.key === "stagehand")!;
   expect(hand.frames).toEqual(framesOf("stagehand/throw-switches"));
-  expect(hand.frames).toHaveLength(16);
+  expect(hand.frames).toHaveLength(8);
   expect(frameMs(hand)).toBe(300);
   expect(light).toBe(1);
   expect(backstage({ at: "service", state: "stopped" }).light).toBe(0.7);

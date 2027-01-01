@@ -151,15 +151,7 @@
         "final/stagehand/throw-switches-4.png",
         "final/stagehand/throw-switches-5.png",
         "final/stagehand/throw-switches-6.png",
-        "final/stagehand/throw-switches-7.png",
-        "final/stagehand/throw-switches-8.png",
-        "final/stagehand/throw-switches-9.png",
-        "final/stagehand/throw-switches-10.png",
-        "final/stagehand/throw-switches-11.png",
-        "final/stagehand/throw-switches-12.png",
-        "final/stagehand/throw-switches-13.png",
-        "final/stagehand/throw-switches-14.png",
-        "final/stagehand/throw-switches-15.png"
+        "final/stagehand/throw-switches-7.png"
        ],
        "x": 358,
        "y": 318,
@@ -1876,9 +1868,9 @@
       {
        "who": "conductor",
        "motion": "downbeat",
-       "kind": "once",
+       "kind": "loop",
        "fps": 8,
-       "hold": "final/conductor/downbeat-7.png",
+       "hold": "final/conductor/downbeat-3.png",
        "frames": [
         "final/conductor/downbeat-0.png",
         "final/conductor/downbeat-1.png",

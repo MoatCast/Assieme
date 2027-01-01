@@ -1,6 +1,6 @@
 import type { AgentKind } from "./bridge";
 import { ART, art, catSpot, chairSpots, inWings, lifted, poolOf, seated, seatSpots, toolSpots, WINGS, type Spot } from "./eveningScene";
-import { playingFrames } from "./Musician";
+import { FRAME_MS, playingFrames } from "./Musician";
 import LAMPS from "./eveningLamps.gen.json";
 import { box, framesOf, PLAYER, type EveningScene, type ToolOnStage } from "./setupScene";
 
@@ -46,6 +46,7 @@ const WELCOME: [string, number, number][] = [["flute", 80, 250], ["clarinet", 18
   ["violin", 134, 271], ["cello", 197, 272], ["pianist", 262, 271], ["timpani", 342, 270]];
 const ROPE_X = 450;            // the stagehand's rope, clear of Cancel
 const WALK = 96, WALK_MS = (WALK / 4) * 90;  // three walk cycles, 4 px a step, so the feet end together
+const TUNING = 16 * FRAME_MS, TUNE_ROUND = 24 * FRAME_MS;  // two loops of eight pictures, then one loop of quiet
 const CUE_FIRST = 600, CUE_MS = 1000;
 const cueStep = (n: number) => Math.min(520, 3120 / n);  // a large team is introduced in the same time as a team of six
 
@@ -212,7 +213,7 @@ export class Show {
     const s = this.scene, { t } = this;
     if (s.at === "ready" && this.tuneAt >= 0) toolSpots(s.tools.length).slice(0, 2).forEach((p, i) => {
       const at = this.tuneAt + 1350 + i * 1600;
-      if (t > at && (t - at) % 6400 < 3200 && this.every(640, at)) this.note(p.x + 12, p.y - 52);
+      if (t > at && (t - at) % TUNE_ROUND < TUNING && this.every(640, at)) this.note(p.x + 12, p.y - 52);
     });
     if ((s.at === "task" || s.at === "team") && this.every(9000, 5000)) this.turnAt = t;
     if ((s.at !== "team" && s.at !== "start") || (s.at === "team" && s.imported)) return;
@@ -420,7 +421,7 @@ export class Show {
       const pose = go < WALK_MS ? play.loop(`${who}/walk`, 90, T - go)
         : tune < 0 ? play.waits(who, "wait", 11000 - i * 700, i * 4200)
         : tune < 1350 ? play.once(`${who}/open-case`, 150, T - tune)
-        : (tune - 1350) % 6400 < 3200 ? play.loop(`${who}/tune`, 200, T - tune + 1350) : `${who}/tune-0`;
+        : (tune - 1350) % TUNE_ROUND < TUNING ? play.loop(`${who}/tune`, FRAME_MS, T - tune + 1350) : `${who}/tune-0`;
       add(p.y, pose, x, p.y, lerp(0.4, light, go / WALK_MS), false, go / 300);
     });
   }
@@ -446,7 +447,7 @@ export class Show {
       if (!still && since < 400 && Math.floor(since / 100) % 2 === 0) return;
       const moves = !still && (now || mine || playing || since < 1600);
       const room = !this.raises ? 1 : clamp(flip ? (T - 700) / 400 : T / 300);  // the stagehand stands there until the sky is up
-      add(z, moves ? `band/${art_}/playing-${(Math.floor(clock / 170) + i * 2) % playingFrames(art_)}` : `band/${art_}`, x, y, light, flip, room);
+      add(z, moves ? `band/${art_}/playing-${(Math.floor(clock / FRAME_MS) + i * 2) % playingFrames(art_)}` : `band/${art_}`, x, y, light, flip, room);
     });
     this.tell(tag);
   }

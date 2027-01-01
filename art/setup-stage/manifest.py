@@ -26,7 +26,7 @@ KIND = {  # motion -> how it plays (fetch_anims.py and handmade.py made them)
     "throw-switches": "loop", "lift-crate": "loop",
     "open-case": "once", "close-case": "once", "turn-away": "once", "step-forward": "once", "shrug": "once",
     "set-chair": "once", "uncover": "once", "open-score": "once", "turn-page": "loop", "pick-score": "once",
-    "downbeat": "once",
+    "downbeat": "loop",
 }
 # Setup frame -> {variant: scene name}; the scene name is the still / window render it matches.
 MOMENTS = {
