@@ -8,6 +8,8 @@ import ChangeGroups from "./ChangeGroups";
 import Settings from "./Settings";
 import { choicesWith } from "./settings/Fixes";
 import { Row, WINDOW_ICON } from "./settings/parts";
+import { teamLine } from "./settings/Teams";
+import type { TeamListing } from "./bridge";
 import { flush } from "./test/helpers";
 
 const VALUES = {
@@ -423,29 +425,59 @@ test("Stop asks the window's own question; Keep them running changes nothing", a
     { name: "ml", kind: "assieme", agents: 2, host: "gpu-box" }], found_agents: [] });
   b.stopTeam.mockResolvedValue({ stopped: 6 });
   await open("Teams");
-  expect(screen.getByText(/Started in Assieme: 6 agents/)).toBeInTheDocument();
   expect(screen.getByText("1 needs you")).toBeInTheDocument();
-  expect(screen.getByText("Started outside Assieme: 2 agents")).toBeInTheDocument();
-  expect(screen.getByText("On gpu-box: 2 agents working")).toBeInTheDocument();
+  expect(screen.getByText("Started outside Assieme. Stop it in its terminal.")).toBeInTheDocument();
   expect(screen.getAllByRole("img").length).toBe(2); // one musician for each of shop's two roles
-  expect(screen.queryByRole("button", { name: "Stop docs" })).toBeNull();
-  expect(screen.getAllByRole("button", { name: /^Stop (shop|ml)$/ })).toHaveLength(2); // a team on another machine too: team.stop reaches it
-  screen.getByText("Started outside Assieme: stop it in its terminal");
-  fireEvent.click(screen.getByRole("button", { name: "Stop shop" }));
+  expect(screen.queryByRole("button", { name: "More for docs" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: /^More for (shop|ml)$/ })).toHaveLength(2); // a team on another machine too: team.stop reaches it
+  const stop = () => {
+    fireEvent.click(screen.getByRole("button", { name: "More for shop" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Stop team…/ }));
+  };
+  stop();
   fireEvent.click(screen.getByRole("button", { name: "Keep them running" }));
   expect(b.stopTeam).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Stop shop" }));
+  stop();
   expect(screen.getByRole("dialog", { name: "Stop shop?" }).textContent).toContain("6 agents stop. Their work stays in their own copies, ready to review. docs keeps running on this Mac.");
   fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
   await flush();
   expect(b.stopTeam).toHaveBeenCalledWith("shop");
+  expect(b.listTeams).toHaveBeenCalledTimes(2);
+});
+
+test("Teams: a team that doesn't exit can be force stopped from Settings", async () => {
+  b.listTeams.mockResolvedValue({ teams: [{ name: "shop", kind: "assieme", agents: 2 }], found_agents: [] });
+  b.stopTeam.mockResolvedValueOnce({ running: ["builder"] });
+  await open("Teams");
+  fireEvent.click(screen.getByRole("button", { name: "More for shop" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop team…/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
+  await flush();
+  screen.getByRole("button", { name: "Force stop" });
+});
+
+test("Teams: each team's line says the most useful fact known about it", () => {
+  const team = (more: Partial<TeamListing>) => ({ name: "t", kind: "assieme" as const, agents: 6, ...more });
+  for (const [t, said] of [
+    [team({ kind: "found", host: "gpu-box", need: 1 }), "Started outside Assieme. Stop it in its terminal."],
+    [team({ agents: 2, host: "gpu-box", need: 1 }), "2 agents on gpu-box"],
+    [team({ need: 1, working: ["a"] }), "6 agents, 1 needs you"],
+    [team({ need: 2 }), "6 agents, 2 need you"],
+    [team({ agents: 2, working: [] }), "2 agents, none working"],
+    [team({ working: ["a", "b"] }), "6 agents, 2 working"],
+    [team({}), "6 agents"],
+  ] as const) {
+    const { container, unmount } = render(<p>{teamLine(t)}</p>);
+    expect(container.textContent).toBe(said);
+    unmount();
+  }
 });
 
 test("Teams: Defaults for new teams, and Change… saves through setTeamDefaults", async () => {
   b.setTeamDefaults.mockResolvedValue({ ...VALUES, defaults: { agent: "codex", model: "gpt-5", level: null, container: false } });
   await open("Teams");
   screen.getByText("Defaults for new teams");
-  screen.getByText("Claude Code chooses the model");
+  screen.getByText("Claude Code chooses the model.");
   fireEvent.click(screen.getByRole("button", { name: "Change model…" }));
   expect(screen.queryByRole("button", { name: "Change permissions…" })).toBeNull(); // Team rules has it
   expect(screen.queryByRole("button", { name: "Change tools…" })).toBeNull();
@@ -455,7 +487,7 @@ test("Teams: Defaults for new teams, and Change… saves through setTeamDefaults
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await flush();
   expect(b.setTeamDefaults).toHaveBeenCalledWith({ agent: "codex", model: "gpt-5", level: null, container: false });
-  screen.getByText("Codex, gpt-5");
+  screen.getByText("Codex, gpt-5.");
 });
 
 test("Teams: any coding agent can be the default, and another one starts without the last one's model", async () => {
@@ -463,7 +495,7 @@ test("Teams: any coding agent can be the default, and another one starts without
   b.getSettings.mockResolvedValue({ ...VALUES, defaults });
   b.setTeamDefaults.mockResolvedValue({ ...VALUES, defaults });
   await open("Teams");
-  screen.getByText("Gemini CLI, gemini-pro");
+  screen.getByText("Gemini CLI, gemini-pro.");
   fireEvent.click(screen.getByRole("button", { name: "Change model…" }));
   const pick = (from: string, to: string) => {
     fireEvent.click(screen.getByRole("button", { name: `Coding agent ${from}` }));
@@ -749,7 +781,7 @@ test("Teams: agents started outside Assieme are hidden until the switch is on, a
   b.setSetting.mockImplementation(async (k: string, v: unknown) => ({ ...VALUES, [k]: v }));
   await open("Teams");
   expect(screen.queryByRole("button", { name: "Change the groups" })).toBeNull();
-  fireEvent.click(screen.getByRole("switch", { name: "Show agents started outside Assieme" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Show them as teams" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("show_found_teams", true);
   expect(b.listTeams).toHaveBeenCalledTimes(2);

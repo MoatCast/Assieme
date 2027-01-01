@@ -24,10 +24,9 @@ function StillRunning({ team, running }: Still) {
 
 /** Stop team asks first (Paper "stop the team (sheet)"), from the window, the menu bar and Settings. `asking`: whose question
  *  waits; `others`: the teams on this Mac that keep running. The sheet stops the team itself and closes; one that doesn't exit
- *  within 10 seconds turns it into "One team didn't stop" with Force stop. A failed stop says why on the sheet. `stop`: the
- *  caller's own way to stop (it then closes the sheet itself and no Force stop is offered). */
-export default function StopTeamSheet({ team, agents, asking, others, stop, onStopped, onClose }:
-  { team: string; agents: number; asking: string[]; others: string[]; stop?: () => Promise<unknown>; /** It has stopped. */ onStopped?: () => void; onClose: () => void }) {
+ *  within 10 seconds turns it into "One team didn't stop" with Force stop. A failed stop says why on the sheet. */
+export default function StopTeamSheet({ team, agents, asking, others, onStopped, onClose }:
+  { team: string; agents: number; asking: string[]; others: string[]; /** It has stopped. */ onStopped?: () => void; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [still, setStill] = useState<string[] | null>(null);
@@ -35,12 +34,9 @@ export default function StopTeamSheet({ team, agents, asking, others, stop, onSt
     setBusy(true);
     setError("");
     try {
-      if (stop) await stop();
-      else {
-        const r = await (force ? stopTeam(team, true) : stopTeam(team));
-        if (r?.running?.length) setStill(r.running);
-        else { onStopped?.(); return onClose(); }
-      }
+      const r = await (force ? stopTeam(team, true) : stopTeam(team));
+      if (r?.running?.length) setStill(r.running);
+      else { onStopped?.(); return onClose(); }
     } catch (e) { setError(errorText(e)); }
     setBusy(false);
   };

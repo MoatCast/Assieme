@@ -1,25 +1,30 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Musician from "../Musician";
 import { guessSeat, useBand } from "../band";
-import { listTeams, setSetting, setTeamDefaults, stopTeam, type Settings as Values, type TeamDefaults, type TeamListing } from "../bridge";
+import { listTeams, setSetting, setTeamDefaults, type Settings as Values, type TeamDefaults, type TeamListing } from "../bridge";
 import { agentsCount, errorText, upperFirst } from "../format";
 import { AGENT_KINDS, kindName } from "../kinds";
-import { Dropdown, Key, Sheet, TextField, Toggle } from "../ui";
+import { MoreMenu } from "../AgentPanelMenu";
+import { Dropdown, Key, MenuItem, Sheet, TextField, Toggle } from "../ui";
 import StopTeamSheet from "../StopTeamSheet";
-import { Head, Row } from "./parts";
+import { Group, Head, Row, Section } from "./parts";
 
 /** A team's musicians: each agent's own seat, as in the main window's list. */
-function TeamBand({ team, roles }: { team: string; roles: string[] }) {
-  const band = useBand(team);
-  return roles.map((role, i) => <Musician key={`${role}${i}`} instrument={(band[role] ?? guessSeat(role)).musician} state="idle" role={role} noDot />);
+function TeamBand({ team }: { team: TeamListing }) {
+  const band = useBand(team.name);
+  return (team.roles ?? []).map((role, i) => (
+    <Musician key={`${role}${i}`} instrument={(band[role] ?? guessSeat(role)).musician} role={role} noDot
+      state={team.asking?.includes(role) ? "asking" : team.working?.includes(role) ? "working" : "idle"} />
+  ));
 }
 
-/** One line for a team: where it started and who is on it. */
-function teamLine(t: TeamListing) {
+/** One line for a team: the most useful fact about it. A service older than this app does not say who works. */
+export function teamLine(t: TeamListing): ReactNode {
   const n = agentsCount(t.agents);
-  if (t.host) return `On ${t.host}: ${n} working`;
-  if (t.kind !== "assieme") return `Started outside Assieme: ${n}`;
-  return `Started in Assieme: ${n}`;
+  if (t.kind !== "assieme") return "Started outside Assieme. Stop it in its terminal.";
+  if (t.host) return <>{n} on <code>{t.host}</code></>;
+  if (t.need) return <>{n}, <span className="team-need">{t.need} {t.need === 1 ? "needs" : "need"} you</span></>;
+  return t.working ? `${n}, ${t.working.length || "none"} working` : n;
 }
 
 const agentLine = (d?: TeamDefaults) => d?.agent || d?.model ? `${kindName(d.agent ?? "claude")}${d?.model ? `, ${(d.agent ?? "claude") === "claude" ? upperFirst(d.model) : d.model}` : ""}` : "Claude Code chooses the model";
@@ -64,52 +69,50 @@ export function Teams({ values, onValues, onChangeGroups }: { values: Values | n
   const defaults = values?.defaults ?? { agent: null, model: null, level: null, container: false };
   return (
     <>
-      <Head title="Teams">Every team Assieme can see. Stopping a team ends its agents; their copies stay.</Head>
+      <Head title="Teams">Every team Assieme can see.</Head>
       {teams && (teams.length ? (
-        <div className="set-list">
+        <div className="set-grid tiles">
           {teams.map((t) => (
-            <div className="team-row" key={t.name}>
-              <div className="set-text">
-                <b>{t.name}</b>
-                <span>{teamLine(t)}{t.need ? <> · <span className="team-need">{t.need} needs you</span></> : null}</span>
+            <div className="set-team" key={t.name}>
+              <div className="set-band"><TeamBand team={t} /></div>
+              <div className="set-team-foot">
+                <div className="set-text"><code>{t.name}</code><span>{teamLine(t)}</span></div>
+                {t.kind === "assieme" && (
+                  <MoreMenu label={`More for ${t.name}`}>
+                    <MenuItem detail="Its agents end. Their copies stay." onSelect={() => setStopping(t)}>Stop team…</MenuItem>
+                  </MoreMenu>
+                )}
               </div>
-              <div className="team-band">
-                <TeamBand team={t.name} roles={t.roles ?? []} />
-              </div>
-              <span className="team-stop">
-                {t.kind === "assieme" ? <Key size="sm" aria-label={`Stop ${t.name}`} onClick={() => setStopping(t)}>Stop team…</Key>
-                  : <span className="outside">Started outside Assieme: stop it in its terminal</span>}
-              </span>
             </div>
           ))}
         </div>
       ) : <p className="set-empty">No teams are running.</p>)}
-      <div className="set-list">
-        <Row title="Show agents started outside Assieme" sub="Claude Code and Codex sessions you started yourself appear as teams you can watch.">
-          <Toggle label="Show agents started outside Assieme" checked={values?.show_found_teams === true} disabled={!values} onChange={showFound} />
-        </Row>
-      </div>
-      {values?.show_found_teams && <div className="note-row">
-        <span className="grow">Agents you started yourself are grouped by project folder.</span>
-        <Key size="sm" onClick={onChangeGroups}>Change the groups</Key>
-      </div>}
-      <div className="set-block">
-        <div className="set-sub small">
-          <h2>Defaults for new teams</h2>
-          <p>Used by every new team. Set them here, or with “Set as default for new teams” while you set up a team. What new teams may do is in Team rules.</p>
-        </div>
-        <div className="set-list">
-          <div className="default-row"><span className="what">Coding agent and model</span><span className="is">{agentLine(values?.defaults)}</span>
-            <Key size="sm" disabled={!values} onClick={() => setEditing(true)}>Change model…</Key></div>
-          <div className="default-row"><span className="what">Tools</span><span className="is">Each role’s suggested tools; tools you install later are turned on</span></div>
-        </div>
-      </div>
+      <Section title="Agents started outside Assieme">
+        <Group>
+          <Row title="Show them as teams" sub="You can watch Claude Code and Codex sessions you started yourself.">
+            <Toggle label="Show them as teams" checked={values?.show_found_teams === true} disabled={!values} onChange={showFound} />
+          </Row>
+          {values?.show_found_teams && (
+            <Row title="Groups" sub="By project folder.">
+              <Key size="sm" onClick={onChangeGroups}>Change the groups</Key>
+            </Row>
+          )}
+        </Group>
+      </Section>
+      <Section title="Defaults for new teams">
+        <Group>
+          <Row title="Coding agent and model" sub={`${agentLine(values?.defaults)}.`}>
+            <Key size="sm" disabled={!values} onClick={() => setEditing(true)}>Change model…</Key>
+          </Row>
+          <Row title="Tools" sub="Suggested for each role. Tools you install later are turned on." />
+        </Group>
+      </Section>
       {error && <p className="set-error">{error}</p>}
       {editing && <DefaultsSheet current={defaults} onClose={() => setEditing(false)} onSaved={(v) => { onValues(v); setEditing(false); }} />}
       {stopping && (
         <StopTeamSheet team={stopping.name} agents={stopping.agents} asking={stopping.asking ?? []}
           others={(teams ?? []).filter((t) => !t.host && t.name !== stopping.name).map((t) => t.name)}
-          stop={async () => { await stopTeam(stopping.name); setStopping(null); void load(); }} onClose={() => setStopping(null)} />
+          onStopped={() => void load()} onClose={() => setStopping(null)} />
       )}
     </>
   );

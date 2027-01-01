@@ -1379,6 +1379,9 @@ impl Brain {
             );
             t["roles"] =
                 json!(panes.iter().filter(|p| p["state"] != "exited").map(|p| p["role"].clone()).collect::<Vec<_>>());
+            t["working"] = json!(
+                panes.iter().filter(|p| p["state"] == panes::WORKING).map(|p| p["role"].clone()).collect::<Vec<_>>()
+            );
             t["host"] = Value::Null; // this Mac; a team on another machine carries its machine
             if let (Some(counts), true) = (lock(&self.to_review).as_ref(), t["kind"] == "assieme") {
                 t["to_review"] = json!(counts.get(text(t, "name")).unwrap_or(&0));

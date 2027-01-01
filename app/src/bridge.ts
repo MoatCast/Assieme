@@ -107,7 +107,9 @@ export type TeamListing = { name: string; kind: "assieme" | "found"; agents: num
 /** Fuller rows for `listTeams` (filled in B2; absent from an older service). */
 export type TeamListingMore = { need?: number; host?: string | null; roles?: string[]; asking?: string[];
   /** Its changes to review, one for each agent with commits main doesn't have. */
-  to_review?: number };
+  to_review?: number;
+  /** The roles working now. */
+  working?: string[] };
 export type FoundAgent = { name: string; cwd: string; group: string };
 export const listTeams = () => call<{ teams: TeamListing[]; found_agents: FoundAgent[] }>("teams.list");
 /** `task` is null when the team has no goal in its brief. */
@@ -124,13 +126,16 @@ export const clearRecentTeams = () => call<{ teams: RecentTeam[] }>("teams.clear
 /** The This Mac menu and menu bar: teams grouped by machine; `machine` null is this Mac. */
 export type MachineTeams = {
   machine: string | null; label: string; reachable: boolean;
-  teams: { name: string; running: boolean; agents: number; need: number }[];
+  teams: { name: string; running: boolean; agents: number; need: number;
+    /** How many agents work now. */
+    working?: number }[];
 };
 export async function teamsByMachine(): Promise<{ machines: MachineTeams[] }> {
   const [{ teams }, others, recent] = await Promise.all([
     listTeams(), call<import("./remote").Machine[]>("remote.machines"), recentTeams().catch(() => ({ teams: [] as RecentTeam[] })),
   ]);
-  const row = (t: TeamListing & { machine?: string }) => ({ name: t.name, running: true, agents: t.agents, need: t.need ?? 0 });
+  const row = (t: TeamListing & { machine?: string }): MachineTeams["teams"][number] => ({ name: t.name, running: true, agents: t.agents, need: t.need ?? 0,
+    working: t.working?.length });
   const here = teams.filter((t) => t.kind === "assieme" && !(t as { machine?: string }).machine).map(row);
   here.push(...recent.teams.filter((r) => !here.some((t) => t.name === r.name)).map((r) => ({ name: r.name, running: false, agents: 0, need: 0 })));
   return {
@@ -1282,7 +1287,9 @@ export const cliRemove = () => invoke<CliStatus>("cli_remove");
 // ---- The app, its windows and the menu bar
 export type MenuButton = { id: string; label: string; kind: PaneButton["kind"]; recommended?: boolean };
 export type MenuItem = { role: string; state: Pane["state"]; since_s: number | null; text: string; says: string; fix: string | null; buttons: MenuButton[]; failed?: string | null };
-export type MenuTeam = { name: string; where: string; need: number; items: MenuItem[]; review?: number }; // review: agents with a change to review
+export type MenuTeam = { name: string; where: string; need: number; items: MenuItem[]; review?: number; // review: agents with a change to review
+  /** How many agents work now. */
+  working?: number };
 export type MenuState = { count: number; teams: MenuTeam[]; spend_tokens: number | null; auto_fixes: number; paused_until: string | null;
   limits?: Record<string, Limit> };
 
