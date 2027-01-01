@@ -1,42 +1,53 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { agentDetail, agentSetRole, agentTools, improveBrief, onWindowClose, setupStatus, teamMap, teamPresets, windowDestroy, type AgentDetail as Detail,
-  type AgentKind, type AgentTools, type Level, type Lines, type MapNode, type RoleChange, type RoleDraft, type SetupStatus,
-  type ToolChoice } from "./bridge";
-import { linesLine, sameLines } from "./agentLines";
+  type AgentKind, type AgentTools, type Level, type Lines, type MapNode, type RoleChange, type RoleDraft, type Rule, type SetupStatus } from "./bridge";
+import { sameLines } from "./agentLines";
 import AgentKindPicker, { type AgentChoice } from "./AgentKindPicker";
 import { AGENT_KINDS, kindName } from "./kinds";
 import { guessKind } from "./BriefEditor";
 import InstallSheet from "./InstallSheet";
 import Instructions, { useRulesLines, writtenFor } from "./Instructions";
-import PermissionsEditor, { levelOf, NO_BRANCH, offered, SecretsSheet } from "./PermissionsEditor";
-import ToolPicker, { toolLabel, toolSummary } from "./ToolPicker";
+import PermissionMenu from "./PermissionMenu";
+import PermissionsEditor, { levelOf, offered, SecretsSheet } from "./PermissionsEditor";
+import { sameSet, toolLabel, toolSummary } from "./ToolPicker";
+import ToolsDropdown from "./ToolsDropdown";
 import { forgetBand, useBand } from "./band";
 import Musician from "./Musician";
 import { useMusicianMode } from "./musicianMode";
 import { useSetupStatus } from "./useSetupStatus";
-import { Dropdown, DropdownLabel, IconButton, Key, MenuButton, MenuHeading, MenuItem, MenuNote, Sheet, SidePanel, StatusMark, TextAction } from "./ui";
+import { IconButton, Key, MenuItem, Sheet, SidePanel, StatusMark, TextAction } from "./ui";
 import type { Instrument } from "./instruments";
-import { errorText } from "./format";
+import { errorText, upperFirst } from "./format";
+import useChanges from "./useChanges";
 import { useKept } from "./useKept";
 import { usePoll } from "./usePoll";
 import "./AgentDetail.css";
 
 type Presets = Awaited<ReturnType<typeof teamPresets>>;
 
-const LEVELS: { value: string; label: string }[] = [{ value: "read-only", label: "Read only" }, { value: "safe", label: "Safe" },
-  { value: "trusted", label: "Trusted" }, { value: "full", label: "Full control" }];
 const PLAYS: [Instrument, string][] = [["piano", "Piano"], ["reviewer", "Score"], ["violin", "Violin"], ["cello", "Cello"],
   ["bass", "Bass"], ["timpani", "Timpani"], ["flute", "Flute"], ["clarinet", "Clarinet"],
   ["trumpet", "Trumpet"], ["harp", "Harp"], ["horn", "Horn"], ["tuba", "Tuba"]];
 
-/** "2 of 3 on. You turned off gsap-timeline and 6 more." */
-function toolsLine(t: AgentTools, v: ToolChoice) {
-  const off = t.items.filter((i) => !i.locked && v.tools_off.includes(i.id)).map((i) => (i.id === "skill:*" ? "all skills" : toolLabel(i)));
-  const more = off.length > 1 ? ` and ${off.length - 1} more` : "";
-  return `${toolSummary(t.items, v)} on.${off.length ? ` You turned off ${off[0]}${more}.` : ""}`;
+/** What can be changed here, as it is saved. */
+type Form = { brief: string; level: string | null; rules: Rule[]; secrets: boolean; lines: Lines | null; agent: AgentKind | undefined;
+  model: string | null; effort: string | null; tools_off: string[]; tools_new: boolean; musician: string | undefined };
+
+/** "You turned off `gsap-timeline` and 6 more." */
+function turnedOff(t: AgentTools, ids: string[]) {
+  const off = t.items.filter((i) => !i.locked && ids.includes(i.id)).map((i) => (i.id === "skill:*" ? "all skills" : `\`${toolLabel(i)}\``));
+  return off.length ? `You turned off ${off[0]}${off.length > 1 ? ` and ${off.length - 1} more` : ""}.` : undefined;
 }
 
-/** What the question about unsaved changes says the draft holds: "You changed its model and tools and haven’t saved them." */
+/** One setting: its name, its value at the right, and what there is to say about it below. */
+const Row = ({ name, children, below }: { name: string; children?: ReactNode; below?: ReactNode }) => (
+  <div className="ad-row">
+    <div className="ad-lead"><span>{name}</span>{children}</div>
+    {below}
+  </div>
+);
+
+/** What the question about unsaved changes says the form holds: "You changed its model and tools and haven’t saved them." */
 function unsaved(d: RoleChange) {
   const names = ([
     [d.brief !== undefined || d.lines !== undefined, "instructions"],
@@ -51,7 +62,6 @@ function unsaved(d: RoleChange) {
   const them = names.length > 1 || ["instructions", "permissions", "tools"].includes(names[0]);
   return `You changed its ${list} and haven’t saved ${them ? "them" : "it"}.`;
 }
-const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 const idle = (n: number) => `${n === 1 ? "One" : n} of today’s messages did no work.`;
 
 /** The open agent details, while they hold changes that aren't saved. */
@@ -77,12 +87,11 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
   onChanged: () => void;
 }) {
   const [d, setD] = useKept<Detail | null>(`agent/${team}/${role}`);
-  const [draft, setDraft] = useState<RoleChange>({}); // only what differs; a poll never touches it
   const [tools, setTools] = useState<AgentTools | null>(null);
   const [presets, setPresets] = useState<Presets | null>(null);
   const [agents, setAgents] = useState<SetupStatus["agents"] | null>(null);
   const [nodes, setNodes] = useState<MapNode[]>([]);
-  const [open, setOpen] = useState<"brief" | "rules" | "tools" | "secrets" | null>(null);
+  const [open, setOpen] = useState<"brief" | "rules" | "secrets" | null>(null);
   const [improving, setImproving] = useState(false);
   const [before, setBefore] = useState<string | null>(null); // the text "Improve with …" replaced, for Undo
   const [installing, setInstalling] = useState<AgentKind | null>(null);
@@ -117,38 +126,29 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
   const saved = d?.project !== undefined; // an agent brought in from outside has no saved settings
   // the saved one, which `agent.tools` answers: a change that waits leaves the old one running as `d.cli`
   const savedAgent = tools?.agent ?? d?.cli;
-  const agent: AgentKind = draft.agent ?? savedAgent ?? "claude";
-  const other = !!draft.agent && draft.agent !== savedAgent;
-  const base = draft.agent ? { model: null, effort: null } : { model: d?.model ?? null, effort: d?.effort ?? null };
-  const model = draft.model !== undefined ? draft.model : base.model;
-  const effort = draft.effort !== undefined ? draft.effort : base.effort;
-  const level = draft.level ?? d?.level ?? null;
-  const secrets = draft.secrets ?? d?.secrets ?? false;
-  const rules = draft.rules ?? d?.rules ?? [];
-  const brief = draft.brief ?? d?.brief ?? "";
-  const dirty = Object.keys(draft).length > 0;
-
-  const set = <K extends keyof RoleChange>(key: K, value: RoleChange[K], same: boolean) => setDraft((was) => {
-    const next = { ...was };
-    if (same) delete next[key];
-    else next[key] = value;
-    return next;
-  });
-  const pickLevel = (to: string) => {
-    set("level", to, to === d?.level);
-    if (to !== "full") set("secrets", false, !d?.secrets);
+  const was: Form = {
+    brief: d?.brief ?? "", level: d?.level ?? null, rules: d?.rules ?? [], secrets: d?.secrets ?? false, lines: d?.lines ?? null,
+    agent: savedAgent, model: d?.model ?? null, effort: d?.effort ?? null,
+    tools_off: tools?.value.tools_off ?? [], tools_new: tools?.value.tools_new ?? true, musician: seat?.musician,
   };
-  // another coding agent has its own models and tools, so what was picked for the last one goes
-  const pickAgent = (k: AgentKind) => {
-    if (k === agent) return;
-    setDraft(({ agent: _a, model: _m, effort: _e, tools_off: _o, tools_new: _n, ...rest }) => (k === savedAgent ? rest : { ...rest, agent: k }));
+  const form = useChanges(was);
+  const changes = form.changes as RoleChange;
+  const { brief, rules, secrets, lines, model, effort, tools_off, tools_new } = form.value;
+  const agent: AgentKind = form.value.agent ?? "claude";
+  const other = changes.agent !== undefined;
+
+  const pickLevel = (to: string) => {
+    if (to !== levelOf(asRole)) form.set({ level: to, ...(to !== "full" && { secrets: false }) });
   };
   const pickCoding = (c: AgentChoice) => {
-    if (c.agent !== agent) return pickAgent(c.agent);
-    set("model", c.model, c.model === base.model);
+    // another coding agent has its own models and tools, so what was picked for the last one goes
+    if (c.agent !== agent) {
+      const back = c.agent === savedAgent;
+      return form.set({ agent: c.agent, model: back ? was.model : null, effort: back ? was.effort : null, tools_off: was.tools_off, tools_new: was.tools_new });
+    }
     // an effort dropped for a model that lacks it returns with the saved model
-    const next = c.effort ?? (c.model !== model && effort === null && c.model === base.model ? base.effort : null);
-    set("effort", next, next === base.effort);
+    const back = !other && c.model !== model && effort === null && c.model === was.model;
+    form.set({ model: c.model, effort: c.effort ?? (back ? was.effort : null) });
   };
 
   const status = setup.status?.agents ?? agents;
@@ -156,38 +156,32 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
     ? Object.fromEntries(AGENT_KINDS.map((k) => [k.id, !!status[k.id]?.installed])) as Record<AgentKind, boolean>
     : { [agent]: true };
   const asker = status && !status.claude?.installed && status.codex?.installed ? "Codex" : "Claude Code";
-  const toolsValue: ToolChoice | null = tools && {
-    tools_off: draft.tools_off ?? tools.value.tools_off, tools_new: draft.tools_new ?? tools.value.tools_new,
-  };
-
   const asRole: RoleDraft = {
     name: role, agent, job: d?.job ?? "",
-    checkout: d?.checkout ?? "branch", // an older brain doesn’t say: today’s three levels
-    parent: nodes.find((n) => n.role === role)?.parent ?? null, brief, level: level as Level | null, secrets, rules, owns: d?.owns,
+    checkout: d?.checkout ?? "branch", // an older brain doesn’t say: all four levels
+    parent: nodes.find((n) => n.role === role)?.parent ?? null, brief, level: form.value.level as Level | null, secrets, rules, owns: d?.owns,
   };
 
-  const lines: Lines | null = draft.lines !== undefined ? draft.lines : d?.lines ?? null;
-  // Assieme's lines follow the level and the coding agent, also while they are only in the draft.
+  const people = nodes.map((n) => ({ name: n.role, parent: n.parent }));
+  const fullToo = offered("full", asRole, people);
+  const summary = tools && toolSummary(tools.items, { tools_off, tools_new });
+
+  // Assieme's lines follow the level and the coding agent, also before they are saved.
   const asked = useRulesLines(d?.brief === undefined ? null : { team, role, change: {
-    ...(draft.level !== undefined && { level: draft.level }), ...(draft.secrets !== undefined && { secrets: draft.secrets }), ...(draft.agent && { agent: draft.agent }) } });
-  const setBrief = (text: string) => set("brief", text, text === (d?.brief ?? ""));
-  /** What was typed counts to the letter while the panel is open; spaces and empty lines alone are no change once it closes. */
-  const closeInstructions = () => {
-    setDraft((was) => {
-      const next = { ...was };
-      if (next.brief?.trim() === (d?.brief ?? "").trim()) delete next.brief;
-      if (sameLines(next.lines, d?.lines)) delete next.lines;
-      return next;
-    });
-    setOpen(null);
-  };
+    ...(changes.level !== undefined && { level: changes.level }), ...(changes.secrets !== undefined && { secrets: changes.secrets }), ...(changes.agent && { agent: changes.agent }) } });
+  // What was typed counts to the letter while the instructions are open; spaces and empty lines alone are no change once they close.
+  useEffect(() => {
+    if (open === "brief") return;
+    if (changes.brief?.trim() === was.brief.trim()) form.set({ brief: was.brief });
+    if (changes.lines !== undefined && sameLines(changes.lines, was.lines)) form.set({ lines: was.lines });
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const improve = async () => {
     setImproving(true);
     setError("");
     try {
       const better = (await improveBrief(d?.project ?? "", asRole)).brief;
       setBefore(brief);
-      setBrief(better);
+      form.set({ brief: better });
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -197,13 +191,19 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
 
   const save = async () => {
     if (sending.current) return; // a double click sends one call
-    if (!dirty) return onClose();
+    if (!form.changed) return onClose();
     sending.current = true;
     setSaving(true);
     setError("");
     try {
-      await agentSetRole(team, role, draft);
-      if (draft.musician) forgetBand(team);
+      const change = { ...changes };
+      // another coding agent starts at Default, so a model or effort picked for it is sent also when the last agent had the same
+      if (other) for (const key of ["model", "effort"] as const) {
+        if (form.value[key] === null) delete change[key];
+        else change[key] = form.value[key];
+      }
+      await agentSetRole(team, role, change);
+      if (change.musician) forgetBand(team);
       onChanged();
       onClose();
       next.current?.();
@@ -221,14 +221,14 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
     if (!sending.current) setLeaving(true);
   }, []);
   useEffect(() => {
-    if (!dirty) return;
+    if (!form.changed) return;
     const mine = unsavedAt = { team, role, ask };
     const off = alone ? onWindowClose(() => ask(() => void windowDestroy())) : null;
     return () => {
       if (unsavedAt === mine) unsavedAt = null;
       void off?.then((f) => f());
     };
-  }, [dirty, team, role, alone, ask]);
+  }, [form.changed, team, role, alone, ask]);
 
   /** Keep editing: a Save later on goes nowhere either. */
   const stay = () => { next.current = null; setLeaving(false); };
@@ -236,11 +236,11 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
   const leave = () => {
     if (sending.current) return; // while Save is on its way the panel stays, so a refusal is seen
     next.current = null;
-    if (dirty) setLeaving(true);
+    if (form.changed) setLeaving(true);
     else onClose();
   };
 
-  const playing = seat && mode !== "off" ? ((draft.musician as Instrument | undefined) ?? seat.musician) : null;
+  const playing = seat && mode !== "off" ? (form.value.musician as Instrument) : null;
   const nameOf = (m: Instrument) => PLAYS.find(([x]) => x === m)?.[1] ?? m;
   const taken = new Map(Object.entries(band).filter(([r]) => r !== role).map(([r, s]) => [s.musician, r]));
   const note = d?.state === "exited" ? <>Changes apply when <code>{role}</code> next starts.</>
@@ -254,9 +254,9 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
       if (e.key === "Escape") e.stopPropagation();
       else if (e.key === "Enter" && (e.target as HTMLElement).closest("button")) e.preventDefault();
     }}>
-      <SidePanel title={<span className="mono">{role}</span>} subtitle={d ? [kindName(d.cli), d.job].filter(Boolean).join(": ") : undefined}
+      <SidePanel title={<span className="mono">{role}</span>} subtitle={d ? (saved ? upperFirst(d.job) : [kindName(d.cli), d.job].filter(Boolean).join(": ")) : undefined}
         icon={d && playing ? <Musician instrument={playing} state={d.state} role={role} noDot /> : undefined}
-        changed={dirty} onClose={leave}
+        changed={form.changed} onClose={leave}
         footer={(d ? !saved : !error) ? undefined : <>
           {error
             ? <p className="ad-note failed" role="alert"><StatusMark state="failed" inLine /> {error}</p>
@@ -268,52 +268,57 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
         {d && (
           <div className="ad">
             {saved && (
-              <section>
-                <div className="ad-head"><h3>Instructions</h3><IconButton icon="edit" aria-label="Edit the instructions" disabled={improving} onClick={() => setOpen("brief")} /></div>
-                <p className="ad-brief">{brief}</p>
-                {asked.lines?.[role] && <p>{linesLine(asked.lines[role], lines)}</p>}
-                <div className="ad-improve">
-                  <TextAction size="sm" align="start" disabled={improving} onClick={() => void improve()}>
-                    {improving ? `Asking ${asker}…` : `Improve with ${asker === "Codex" ? "Codex" : "Claude"}`}</TextAction>
-                  {before !== null && !improving && <TextAction size="sm" onClick={() => { setBrief(before); setBefore(null); }}>Undo</TextAction>}
-                </div>
-                <div className="ad-row">
-                  <span aria-hidden="true">Permissions</span>
-                  {d.checkout === "read-only" && !offered("full", asRole, nodes.map((n) => ({ name: n.role, parent: n.parent }))) ? (
-                    // the one level it can have, and why; a Dropdown holds no heading or note
-                    <div className="ui-dropdown inline">
-                      <MenuButton className="ui-dropdown-field" width={312} ariaLabel="Permissions Read only" label={<DropdownLabel>Read only</DropdownLabel>}>
-                        <MenuHeading>What <code>{role}</code> may do</MenuHeading>
-                        <MenuItem checked>Read only</MenuItem>
-                        {presets?.permissions && <MenuItem checked={false} onSelect={() => setOpen("rules")}>Your own rules…</MenuItem>}
-                        <MenuNote>{NO_BRANCH}</MenuNote>
-                      </MenuButton>
-                    </div>
-                  ) : (
-                    <Dropdown size="inline" label="Permissions" value={d.checkout === "read-only" ? levelOf(asRole) : level ?? ""}
-                      options={[...LEVELS.filter((l) => d.checkout !== "read-only" || ["read-only", "full"].includes(l.value)),
-                        ...(presets?.permissions ? [{ value: "own", label: "Your own rules…" }] : []),
-                        ...(level === "full" ? [{ value: "secrets", label: secrets ? "Close folders with passwords and keys" : "Allow folders with passwords and keys…" }] : [])]}
-                      onChange={(v) => (v === "own" ? setOpen("rules") : v !== "secrets" ? pickLevel(v)
-                        : secrets ? set("secrets", false, !d.secrets) : setOpen("secrets"))} />
-                  )}
-                </div>
-                <div className="ad-row">
-                  <span aria-hidden="true">Coding agent</span>
+              <div className="ad-rows">
+                <Row name="Instructions" below={<p>{brief}</p>}>
+                  <span className="ad-acts">
+                    {before !== null && !improving && <TextAction size="sm" onClick={() => { form.set({ brief: before }); setBefore(null); }}>Undo</TextAction>}
+                    <TextAction size="sm" disabled={improving} onClick={() => void improve()}>
+                      {improving ? `Asking ${asker}…` : `Improve with ${asker === "Codex" ? "Codex" : "Claude"}`}</TextAction>
+                    <IconButton icon="edit" aria-label="Edit the instructions" disabled={improving} onClick={() => setOpen("brief")} />
+                  </span>
+                </Row>
+                <Row name="Coding agent" below={other && <p><code>{role}</code> starts a new conversation with {kindName(agent)}. Its copy and changes stay.</p>}>
                   <AgentKindPicker value={{ agent, model, effort }} installed={installed} models={presets?.models ?? null} onChange={pickCoding} onInstall={setInstalling} />
-                </div>
-                {other && <p><code>{role}</code> starts a new conversation with {kindName(agent)}. Its copy and changes stay.</p>}
-              </section>
+                </Row>
+                <Row name="Permissions">
+                  <PermissionMenu role={role} value={levelOf(asRole)} onChange={pickLevel} secrets={secrets}
+                    noBranch={d.checkout === "read-only" && !fullToo} levels={d.checkout === "read-only" && fullToo ? ["read-only", "full"] : undefined}
+                    onOwnRules={presets?.permissions && (() => setOpen("rules"))}
+                    more={levelOf(asRole) === "full" && (secrets
+                      ? <MenuItem onSelect={() => form.set({ secrets: false })}>Close folders with passwords and keys</MenuItem>
+                      : <MenuItem onSelect={() => setOpen("secrets")}>Allow folders with passwords and keys…</MenuItem>)} />
+                </Row>
+                {!other && tools && (summary ? (
+                  <Row name="Tools">
+                    <ToolsDropdown items={tools.items} value={{ tools_off, tools_new }} suggested={tools.suggested} roleKind={tools.role_kind}
+                      label={summary} tip={turnedOff(tools, tools_off)}
+                      onChange={(c) => form.set({ ...c, tools_off: sameSet(c.tools_off, was.tools_off) ? was.tools_off : c.tools_off })} />
+                  </Row>
+                ) : tools.notices.length > 0 && <Row name="Tools" below={tools.notices.map((n) => <p key={n}>{n}</p>)} />)}
+                {playing && (
+                  <Row name="Instrument" below={choosing && (
+                    <div ref={intoView} className="ad-instruments" role="group" aria-label="Instrument">
+                      {PLAYS.map(([m, label]) => {
+                        const who = taken.get(m);
+                        return (
+                          <button key={m} type="button" aria-label={who ? `${label}, ${who} plays it` : label} aria-pressed={playing === m}
+                            onClick={() => form.set({ musician: m })}>
+                            <Musician instrument={m} state="idle" role={role} noDot />
+                            <span>{label}</span>
+                            {who && <code>{who}</code>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}>
+                    <span className="ad-acts">
+                      <span>{nameOf(playing)}</span>
+                      <TextAction size="sm" align="end" onClick={() => setChoosing(!choosing)}>{choosing ? "Hide" : "Change…"}</TextAction>
+                    </span>
+                  </Row>
+                )}
+              </div>
             )}
-
-            {saved && !other && tools && toolsValue && (toolSummary(tools.items, toolsValue) ? (
-              <section>
-                <div className="ad-head"><h3>Tools</h3><TextAction size="sm" align="end" onClick={() => setOpen("tools")}>Change…</TextAction></div>
-                <p>{toolsLine(tools, toolsValue)}</p>
-              </section>
-            ) : tools.notices.length > 0 && (
-              <section><h3>Tools</h3>{tools.notices.map((n) => <p key={n}>{n}</p>)}</section>
-            ))}
 
             {d.memory && (
               <section>
@@ -341,67 +346,33 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
                 {d.empty_wakes > 0 && ` ${idle(d.empty_wakes)}`}
               </p>
             </section>
-
-            {saved && playing && (
-              <section>
-                <div className="ad-head">
-                  {choosing ? <h3 className="ad-choose">Choose an instrument</h3>
-                    : <p className="ad-playing"><span>Instrument:</span> {nameOf(playing)}</p>}
-                  <TextAction size="sm" align="end" onClick={() => setChoosing(!choosing)}>{choosing ? "Hide" : "Change…"}</TextAction>
-                </div>
-                {choosing && (
-                  <div ref={intoView} className="ad-instruments" role="group" aria-label="Instrument">
-                    {PLAYS.map(([m, label]) => {
-                      const who = taken.get(m);
-                      return (
-                        <button key={m} type="button" aria-label={who ? `${label}, ${who} plays it` : label} aria-pressed={playing === m}
-                          onClick={() => set("musician", m, m === seat.musician)}>
-                          <Musician instrument={m} state="idle" role={role} noDot />
-                          <span>{label}</span>
-                          {who && <code>{who}</code>}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
-            )}
           </div>
         )}
       </SidePanel>
       {open === "brief" && (
-        <Instructions title={<>Instructions for <code>{role}</code></>} subtitle="It reads this text before it starts. Edit, add or delete any line."
+        <Instructions title={<>Instructions for <code>{role}</code></>}
           icon={playing ? <Musician instrument={playing} state="idle" role={role} noDot /> : undefined}
-          who={writtenFor({ ...asRole, kind: tools?.role_kind ?? guessKind(role) }, nodes.map((n) => ({ name: n.role, parent: n.parent })))}
-          brief={brief} onBrief={(text) => { setBefore(null); setBrief(text); }} lines={lines} onLines={(l) => set("lines", l, false)}
-          asked={asked} name={role} onClose={closeInstructions} />
+          who={writtenFor({ ...asRole, kind: tools?.role_kind ?? guessKind(role) }, people)}
+          brief={brief} onBrief={(text) => { setBefore(null); form.set({ brief: text }); }} lines={lines} onLines={(l) => form.set({ lines: l })}
+          asked={asked} name={role} onClose={() => setOpen(null)} />
       )}
       {open === "rules" && presets?.permissions && (
         <PermissionsEditor role={asRole} project={d?.project ?? ""} table={presets.permissions} asker={asker}
           roles={nodes.map((n) => ({ ...asRole, name: n.role, parent: n.parent }))} onCancel={() => setOpen(null)}
           onSave={(c) => {
-            if (c.level !== levelOf(asRole)) pickLevel(c.level);
-            set("rules", c.rules, JSON.stringify(c.rules) === JSON.stringify(d?.rules ?? []));
+            pickLevel(c.level);
+            form.set({ rules: c.rules });
             setOpen(null);
           }} />
       )}
-      {open === "secrets" && <SecretsSheet role={role} onAllow={() => set("secrets", true, !!d?.secrets)} onClose={() => setOpen(null)} />}
-      {open === "tools" && tools && toolsValue && (
-        <ToolPicker items={tools.items} value={toolsValue} suggested={tools.suggested} roleName={role} roleKind={tools.role_kind}
-          kindName={kindName(agent)} onClose={() => setOpen(null)}
-          onDone={(v) => {
-            set("tools_off", v.tools_off, sameIds(v.tools_off, tools.value.tools_off));
-            set("tools_new", v.tools_new, v.tools_new === tools.value.tools_new);
-            setOpen(null);
-          }} />
-      )}
+      {open === "secrets" && <SecretsSheet role={role} onAllow={() => form.set({ secrets: true })} onClose={() => setOpen(null)} />}
       {installing && <InstallSheet agent={installing} start="install" status={setup.status} onClose={() => setInstalling(null)} />}
       {leaving && (
         <Sheet title={<>Discard your changes to <code>{role}</code>?</>} onClose={stay} actions={<>
           <Key onClick={() => { onClose(); next.current?.(); }}>Discard</Key>
           <Key kind="primary" onClick={stay}>Keep editing</Key>
         </>}>
-          <p>{unsaved(draft)}</p>
+          <p>{unsaved(changes)}</p>
         </Sheet>
       )}
     </div>

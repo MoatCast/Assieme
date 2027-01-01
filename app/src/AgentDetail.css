@@ -1,13 +1,19 @@
 /* Paper "Agent details" (Musicians p-G-0): sections divided by hairlines inside ui/SidePanel. */
 .ad { display: flex; flex-direction: column; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .ad section { display: flex; flex-direction: column; gap: var(--spacing-2); padding-block: var(--spacing-2_5); }
-.ad section + section { border-top: 1px solid var(--color-border); }
+.ad section:not(:first-child) { border-top: 1px solid var(--color-border); }
 .ad section:first-child { padding-top: 0; }
 .ad p, .ad h3 { margin: 0; }
 .ad h3 { color: var(--color-text-mute); font: inherit; }
 .ad-head { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3); margin-block: calc(-1 * var(--spacing-1)); }
-.ad-brief { color: var(--color-text); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ad-row { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3); color: var(--color-text-mute); }
+.ad-rows { display: flex; flex-direction: column; margin-top: calc(-1 * var(--spacing-3)); }
+.ad-row { display: flex; flex-direction: column; gap: var(--spacing-0_5); padding-block: var(--spacing-3); }
+.ad-row:not(:last-child) { border-bottom: 1px solid var(--color-border-strong); }
+.ad-row > p { white-space: pre-wrap; overflow-wrap: anywhere; } /* the instructions keep their lines */
+.ad-lead { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-4); min-height: var(--size-hit); color: var(--color-text); }
+.ad-lead > span:first-child { flex-shrink: 0; }
+.ad-acts { display: flex; align-items: center; gap: var(--spacing-1); }
+.ad-acts .ui-icon-button { margin-right: calc(-1 * var(--spacing-1)); } /* its drawing, not its hit area, on the edge */
 .ad-full.amber { color: var(--color-note-text); }
 .ad-bar { height: 6px; border-radius: var(--radius-xs); background: var(--color-border); overflow: hidden; }
 .ad-bar span { display: block; height: 100%; background: var(--color-text-soft); }
@@ -30,5 +36,4 @@
 .ad-instruments button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .ad-note { flex: 1; min-width: 0; margin: 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .ad-note.failed { color: var(--color-needs-you-text); }
-.ad-improve { display: flex; gap: var(--spacing-3); margin-top: var(--spacing-2); }
 .ad-keys { display: contents; }
