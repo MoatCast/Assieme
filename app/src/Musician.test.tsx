@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import Musician, { FRAME_MS, musicianLabel, poseFor } from "./Musician";
+import Musician, { FRAME_MS, musicianLabel, playingFrames, poseFor } from "./Musician";
 
 afterEach(() => {
   cleanup();
@@ -68,19 +68,19 @@ describe("the PixelLab sprites", () => {
     expect(screen.getByRole("img", { name: "v, violin, needs you" })).toBeInTheDocument();
   });
 
-  test("playing steps through the loop together, its six frames in turn (the files already go forward and back)", () => {
+  test("the band changes pose together, each musician through its own number of frames", () => {
     vi.useFakeTimers();
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    const { container } = render(<><Musician instrument="violin" state="working" role="a" /><Musician instrument="cello" state="working" role="b" /></>);
+    const { container } = render(<><Musician instrument="violin" state="working" role="a" /><Musician instrument="bass" state="working" role="b" /></>);
     const frames = () => [...container.querySelectorAll("img")].map((i) => i.getAttribute("src")!.match(/playing-(\d)/)![1]);
-    const seen = [frames()[0]];
+    const seen = [frames()];
     for (let i = 0; i < 10; i++) {
       act(() => vi.advanceTimersByTime(FRAME_MS));
-      const [a, b] = frames();
-      expect(a).toBe(b);
-      seen.push(a);
+      seen.push(frames());
     }
-    expect(seen.join("")).toBe("01234501234");
+    expect(seen.map(([violin]) => violin).join("")).toBe("01234567012");
+    expect(seen.map(([, bass]) => bass).join("")).toBe("01234501234");
+    expect(playingFrames("cello")).toBe(8);
     vi.useRealTimers();
   });
 

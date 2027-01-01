@@ -43,13 +43,14 @@ for r, (label, name) in enumerate(BAND):
         draw(sheet, f"{F}/{name}/needs-you.png", ax + 190, floor, 1)
 sheet.save(f"{HERE}/band-states.png")
 
-# Every musician's playing loop side by side at 3x, on one floor line.
+# Every musician's playing loop side by side at 3x, on one floor line. 24 steps: loops of 6 and of 8 frames both end whole.
 names = [n for _, n in BAND]
 out = []
-for i in range(6):
+frames = {n: sum(f.startswith("playing-") for f in os.listdir(f"{F}/{n}")) for n in names}
+for i in range(24):
     g = Image.new("RGBA", (130 * len(names), 190), GROUND)
     for k, n in enumerate(names):
-        draw(g, f"{F}/{n}/playing-{i}.png", 5 + 130 * k, 180, 3)
+        draw(g, f"{F}/{n}/playing-{i % frames[n]}.png", 5 + 130 * k, 180, 3)
     out.append(g.convert("P", palette=Image.ADAPTIVE))
 out[0].save(f"{HERE}/band-playing.gif", save_all=True, append_images=out[1:], duration=200, loop=0)
 print(f"{HERE}/band-states.png")

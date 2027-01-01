@@ -9,7 +9,8 @@ PixelLab drew every pose; this script only aligns, recolours and places the badg
 - Stopped: one step darker (x0.82).
 - Lit edge: a very dark pixel whose upper-left neighbour is empty gets lifted, so hair and
   trousers keep their outline on the dark coral Needs you rows.
-- Loops play forward and back (1 2 3 4 3 2), so there is no jump where the loop restarts.
+- Loops play forward and back (1 2 3 4 3 2), so there is no jump where the loop restarts. The violin and the cello
+  (DRAWN) play a whole stroke instead: finished frames with Blender's motion, copied as they are.
 - Needs you: the one badge goes beside the raised hand (badge.py). That image is 56 x 66: the
   40 x 52 window sits at (8, 14), so the badge has room on either side and above.
 - The Assieme palette, last: every pixel goes to art/palette/assieme.hex. A shipped musician's colours follow the
@@ -19,7 +20,7 @@ PixelLab drew every pose; this script only aligns, recolours and places the badg
   moved). Bobbing: needs-you-1 and -2 raise the "!" bubble (bob.py).
 - Hand fixes made after the build (FIXES, RECOLOURS, hand-edits.json) are replayed, so a rebuild keeps them.
 
-Output: final/<name>/{playing-0..5, resting, resting-1, needs-you, needs-you-1, needs-you-2, stopped}.png
+Output: final/<name>/{playing-0..5 (0..7 for DRAWN), resting, resting-1, needs-you, needs-you-1, needs-you-2, stopped}.png
     python3 art/band/states/build.py [--out <scratch folder>] [musician...]
 """
 import json
@@ -73,6 +74,7 @@ FIXES = {(name, f"playing-{k}"): {(13, 18): "#9c6a3c"} for name, k in (("timpani
 # Musicians whose playing, resting and needs-you poses sit this many rows lower than the shared window (their feet
 # rest 1 px above stopped's floor otherwise): the violinist moved down to row 51 in PixelLab's editor (BAND-8).
 DROP = {"violin": 1}
+DRAWN = {"violin": 8, "cello": 8}  # musician -> frames in <name>/blender-*.png, already 40 x 52 and on the palette
 # Hand edits made in PixelLab's editor on final/ (19 Dec review fixes): "musician/file" -> {"why": [...], "px": {"x,y":
 # "#rrggbbaa"}}, replayed last. `build.py --record "why" <musician>` adds the pixels where final/ differs from a build.
 HAND = json.load(open(os.path.join(HERE, "hand-edits.json")))
@@ -315,7 +317,10 @@ if __name__ == "__main__":
         for k, i in enumerate([0, 1, 2, 3, 2, 1]):  # forward and back: no jump at the restart
             img, n = cut(loop[i], low)
             lost = max(lost, n)
-            save(finish(img, pal), d, name, f"playing-{k}")
+            if name not in DRAWN:
+                save(finish(img, pal), d, name, f"playing-{k}")
+        for k in range(DRAWN.get(name, 0)):
+            rgba(f"{HERE}/{name}/blender-{k}.png").save(f"{d}/playing-{k}.png")
         rep["playing"] = lost
         report[name] = rep
         print(name, rep)

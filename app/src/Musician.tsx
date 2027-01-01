@@ -31,16 +31,21 @@ export const ART: Partial<Record<Instrument, string>> = { piano: "pianist" };
 export const SPRITE_W = 40;
 export const SPRITE_H = 52;
 const HAND = { w: 56, h: 66, x: 8, y: 14 };
-const LOOP = [0, 1, 2, 3, 4, 5]; // playing-0..5 already go forward and back (build.py), so the clock runs straight through
+/** How many playing frames a musician has: playing-0, -1 and on, as build.py wrote them. Each loop closes by itself. */
+export function playingFrames(name: string) {
+  let n = 0;
+  while (sprite(name, `playing-${n}`)) n++;
+  return n;
+}
 const BOB = ["needs-you", "needs-you-1", "needs-you-2", "needs-you-2", "needs-you-1", "needs-you"]; // the "!" bubble rises 2 px and settles, on the band's clock
 const BREATH = ["resting", "resting", "resting", "resting-1", "resting-1", "resting-1"]; // resting: the shoulders drop 1 px under a still head, and rise
 export const FRAME_MS = 300; // Paper "the stage, storyboard": the band moves 300 ms a frame
 
-/** One clock for every playing musician, so they keep time together. It stops while the window is not in front. */
+/** One clock for every musician, so they change pose together; each takes its own loop from the count. It stops while the window is not in front. */
 const clock = { frame: 0, timer: 0 as ReturnType<typeof setInterval> | 0, subs: new Set<() => void>() };
 const front = () => typeof document === "undefined" || (!document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus()));
 function tick() {
-  clock.frame = (clock.frame + 1) % LOOP.length;
+  clock.frame++;
   clock.subs.forEach((f) => f());
 }
 function runClock() {
@@ -63,9 +68,9 @@ function subscribe(f: () => void) {
   };
 }
 const noop = () => () => {};
-/** The loop frame now, or 0 when still. */
+/** The clock's count now, or 0 when still. */
 function useBandFrame(playing: boolean) {
-  return useSyncExternalStore(playing ? subscribe : noop, () => (playing && clock.timer ? LOOP[clock.frame] : 0));
+  return useSyncExternalStore(playing ? subscribe : noop, () => (playing && clock.timer ? clock.frame : 0));
 }
 
 /** Whether the element is drawn: one inside a `hidden` or `display: none` subtree, or scrolled away, never intersects.
@@ -99,7 +104,7 @@ export default function Musician({ instrument, state, role, noDot = false, mode:
   if (mode === "off") return noDot ? null : <span className={`dot state-${state}`} role="img" aria-label={label} />; // as before
   const name = ART[instrument] ?? (sprite(instrument, "resting") ? instrument : "violin");
   const hand = pose === "hand";
-  const file = hand ? BOB[frame] : pose === "grey" ? "stopped" : pose === "rest" ? BREATH[frame] : `playing-${frame}`;
+  const file = hand ? BOB[frame % BOB.length] : pose === "grey" ? "stopped" : pose === "rest" ? BREATH[frame % BREATH.length] : `playing-${frame % playingFrames(name)}`;
   return (
     <span ref={setEl} className={`musician sprite${pose === "grey" ? " stopped" : ""}${playing ? " playing" : ""}`} role="img" aria-label={label}
       style={{ width: SPRITE_W, height: SPRITE_H }}>

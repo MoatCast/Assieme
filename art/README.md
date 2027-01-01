@@ -9,6 +9,7 @@ kept.
 - `band/`: the band (12 musicians and the conductor) and the Team stage.
   - `states/build.py` builds `states/final/<musician>/` from the PixelLab sources in `states/`, `pianist/` and
     `picks/`, bobbing Needs you frames (`states/bob.py`) included. The app copies are in `app/src/assets/musicians/`.
+    The violin and cello play 8 frames, from `states/<musician>/blender-*.png` (Blender motion, drawn by PixelLab).
     The hand edits made in PixelLab's editor are replayed by the build, so a rebuild keeps them: the palette pass
     (`states/palette-map.json`, applied last), `resting-1.png` (the shoulder box), the timpani mallet pixel and
     the later editor patches in `states/hand-edits.json` (`build.py --record "why" <musician>` adds the pixels where

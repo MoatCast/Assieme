@@ -1,5 +1,6 @@
 import type { AgentKind } from "./bridge";
 import { ART, art, catSpot, chairSpots, inWings, lifted, poolOf, seated, seatSpots, toolSpots, WINGS, type Spot } from "./eveningScene";
+import { playingFrames } from "./Musician";
 import LAMPS from "./eveningLamps.gen.json";
 import { box, framesOf, PLAYER, type EveningScene, type ToolOnStage } from "./setupScene";
 
@@ -445,7 +446,7 @@ export class Show {
       if (!still && since < 400 && Math.floor(since / 100) % 2 === 0) return;
       const moves = !still && (now || mine || playing || since < 1600);
       const room = !this.raises ? 1 : clamp(flip ? (T - 700) / 400 : T / 300);  // the stagehand stands there until the sky is up
-      add(z, moves ? `band/${art_}/playing-${(Math.floor(clock / 170) + i * 2) % 6}` : `band/${art_}`, x, y, light, flip, room);
+      add(z, moves ? `band/${art_}/playing-${(Math.floor(clock / 170) + i * 2) % playingFrames(art_)}` : `band/${art_}`, x, y, light, flip, room);
     });
     this.tell(tag);
   }
