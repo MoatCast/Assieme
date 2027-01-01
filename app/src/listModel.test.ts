@@ -35,18 +35,12 @@ test("stateWord says what the list says of work waiting and of a missing brief",
 
 test("an asking agent needs you, with how long it has waited", () => {
   const m = model(MAP({ panes: [pane("planner", { state: "asking", since_s: 720, fix: Q("Flag or main?") })] }), [], [], {});
-  expect(m.needs[0]).toMatchObject({ role: "planner", dot: "needs", line: "Asking: flag or main?", tone: "needs", right: "12 min" });
-});
-
-test("the line shows the question, not the sentences before it", () => {
-  const q = Q("Status: needs a decision. Delete build/, or keep it? Or leave it?");
-  const m = model(MAP({ panes: [pane("planner", { state: "asking", since_s: 720, fix: q })] }), [], [], {});
-  expect(m.needs[0].line).toBe("Asking: delete build/, or keep it?");
+  expect(m.needs[0]).toMatchObject({ role: "planner", dot: "needs", line: "Has a question", tone: "needs", right: "12 min" });
 });
 
 test("spoken name", () => {
   const m = model(MAP({ panes: [pane("planner", { state: "asking", since_s: 720, fix: Q("Flag or main?") })] }), [], [], {});
-  expect(m.needs[0].spoken).toBe("planner, needs you, asking: flag or main?, 12 minutes");
+  expect(m.needs[0].spoken).toBe("planner, needs you, has a question, 12 minutes");
   const soon = model(MAP({ panes: [pane("planner", { state: "asking", since_s: 60 })] }), [], [], {});
   expect(soon.needs[0].spoken).toMatch(/, 1 minute$/);
 });
@@ -64,7 +58,7 @@ test("an agent that stopped is with the steward while the steward settles it", (
   const settling = pane("builder", { state: "idle", settling: true });
   const m = model(MAP({ panes: [settling, pane("steward")] }), [], [], {});
   expect(m.done).toEqual([]);
-  expect(m.working[0]).toMatchObject({ role: "builder", line: "Stopped, `steward` is settling it", tone: "held", pose: "idle", spinner: false });
+  expect(m.working[0]).toMatchObject({ role: "builder", line: "Stopped, `steward` is settling it", tone: "held", pose: "idle" });
   const changed = model(MAP({ panes: [settling, pane("steward")] }), [waitingFor("builder", 3)], [], {});
   expect(changed.done[0]).toMatchObject({ role: "builder", line: "Stopped, `steward` is settling it", tone: "held", review: 3 });
   expect(stateWord(settling, false, false)).toBe("Stopped");
@@ -73,7 +67,7 @@ test("an agent that stopped is with the steward while the steward settles it", (
 test("a stuck agent with a fix being checked is under Working, in Assieme's words", () => {
   const m = model(MAP({ panes: [pane("builder-3", { state: "stuck" })], done: [fixRow("builder-3", "checking", "14:22")] }), [], [], {});
   expect(m.needs).toEqual([]);
-  expect(m.working[0]).toMatchObject({ role: "builder-3", dot: "assieme", line: "Assieme is helping it", tone: "assieme", spinner: true, right: "" });
+  expect(m.working[0]).toMatchObject({ role: "builder-3", dot: "assieme", line: "Assieme is helping it", tone: "assieme", right: "" });
 });
 
 test("a stuck agent with no automatic fix pending needs you, with the fix's words", () => {
@@ -85,7 +79,7 @@ test("a stuck agent with no automatic fix pending needs you, with the fix's word
 test("work to review stays under Done and is counted", () => {
   const m = model(MAP({ panes: [pane("tester", { state: "waiting" })] }), [waitingFor("tester", 3)], [], {});
   expect(m.needs).toEqual([]);
-  expect(m.done[0]).toMatchObject({ line: "3 changes to review ›", tone: "ink", review: 3, dot: "done" });
+  expect(m.done[0]).toMatchObject({ line: "3 changes", tone: "ink", review: 3, dot: "done" });
   expect(m.toReview).toBe(1);
 });
 
@@ -119,7 +113,7 @@ test("an agent that has started works while the rest of its team still starts", 
 test("an agent that asks while its team starts needs you", () => {
   const s = starting([{ role: "a", state: "starting" }, { role: "b", state: "starting" }]);
   const m = model(MAP({ panes: [pane("a", { state: "asking", since_s: 20, fix: { id: "q", text: "Red or blue?", buttons: [] } }), pane("b")] }), [], [s], {});
-  expect((m.needs as Row[]).map((r) => [r.role, r.line])).toEqual([["a", "Asking: red or blue?"]]);
+  expect((m.needs as Row[]).map((r) => [r.role, r.line])).toEqual([["a", "Has a question"]]);
   expect((m.working as Row[]).map((r) => [r.role, r.line])).toEqual([["b", "Starting…"]]);
   expect(m.starting).toBe(false);
 });
@@ -175,7 +169,7 @@ test("with folded groups, the group with changes to review comes first, and in i
 test("a start that failed says since when, and names the coding agent as it is written", () => {
   const s = starting([{ role: "builder-4", state: "needs-you", detail: "Codex isn’t signed in on this Mac." }], { done: true, done_at: AT_1426.getTime() / 1000 - 120 });
   const m = model(MAP({ panes: [pane("a"), pane("b", { state: "asking", since_s: 60, fix: Q("Go?") })] }), [], [s], {});
-  expect(m.needs.map((r) => [r.role, r.line, r.right])).toEqual([["builder-4", "Didn’t start: Codex isn’t signed in", "2 min"], ["b", "Asking: go?", "1 min"]]);
+  expect(m.needs.map((r) => [r.role, r.line, r.right])).toEqual([["builder-4", "Didn’t start: Codex isn’t signed in", "2 min"], ["b", "Has a question", "1 min"]]);
 });
 
 test("each agent that didn't come back is under Needs you, first, in place of its own row", () => {
@@ -185,9 +179,9 @@ test("each agent that didn't come back is under Needs you, first, in place of it
     gone("tester", null), gone("planner", { text: "long", fresh: true, why: "conversation" })] };
   const s = starting([{ role: "builder-1", state: "failed", detail: "it didn't come up" }], { done: true });
   const m = listModel(MAP({ panes: [pane("reviewer", { state: "exited", live: false }), pane("planner"), pane("b", { state: "asking", since_s: 900, fix: Q("Go?") })] }),
-    [], [s], {}, AT_1426, [], false, cut);
+    [], [s], {}, AT_1426, [], cut);
   expect(m.needs.map((r) => [r.role, r.line])).toEqual([["reviewer", "Its conversation was not found"], ["builder-1", "Its copy is on another branch"],
-    ["tester", "Can go back to its conversation"], ["b", "Asking: go?"]]);
+    ["tester", "Can go back to its conversation"], ["b", "Has a question"]]);
   expect(m.done).toEqual([]);
   expect((m.working as Row[]).map((r) => r.role)).toEqual(["planner"]); // it runs: newer than the list of who is missing
 });
@@ -209,7 +203,7 @@ test("a stopped agent of a running team stays under Done, seated; empty sections
 
 test("a stopped agent with commits to review keeps its review line", () => { // review of bug 18
   const m = model(MAP({ panes: [pane("a", { state: "exited" })] }), [waitingFor("a", 2)], [], {});
-  expect(m.done[0]).toMatchObject({ role: "a", line: "2 changes to review ›", review: 2, pose: "exited" });
+  expect(m.done[0]).toMatchObject({ role: "a", line: "2 changes", review: 2, pose: "exited" });
 });
 
 test("groups nest under Working and Done, with Assieme's work last", () => {
@@ -365,7 +359,7 @@ test("Done lists changes to review in finish order, each with its tests and file
     w("tester", 100, ["t1", "t2", "t3"], { state: "ok", passed: 9, failed: 0, tested: "together" }),
   ], [], {});
   expect((m.done as Row[]).map((r) => [r.role, r.line, r.share])).toEqual([
-    ["tester", "2 changes to review ›", undefined],
+    ["tester", "2 changes", undefined],
     ["builder-2", "Tests passed", "shares `launch.rs`"],
     ["codex-1", "2 of 212 tests failed", undefined],
     ["builder-4", "Tests passed", "shares `launch.rs`"],
@@ -392,7 +386,7 @@ test("a result that is no pass of the change as it merges now counts its changes
   for (const tests of [ok, { ...ok, tested: "earlier" as const }, { ...ok, tested: "conflict" as const }, { ...ok, tested: "together" as const, none_ran: true },
     { state: "bad" as const, passed: null, failed: null, unfinished: true, none_failed: true }]) {
     expect(line(tests)).toBe("3 changes");
-    expect(line(tests, ["b"])).toBe("3 changes to review ›");
+    expect(line(tests, ["b"])).toBe("3 changes");
   }
   expect(line({ state: "bad", passed: 9, failed: 1, unfinished: true })).toBe("1 of 10 tests failed");
   expect(line({ state: "bad", passed: null, failed: null, unfinished: true })).toBe("Tests failed");
@@ -400,7 +394,7 @@ test("a result that is no pass of the change as it merges now counts its changes
 
 test("a change not tested yet counts its changes", () => {
   const m = model(MAP({ panes: [pane("tester", { state: "idle" })] }), [{ ...waitingFor("tester", 3), at: 1, files: ["a"] }], [], {});
-  expect(m.done[0]).toMatchObject({ line: "3 changes to review ›", review: 3 });
+  expect(m.done[0]).toMatchObject({ line: "3 changes", review: 3 });
 });
 
 const WAITS = { notes: [{ from: "builder-1", text: "Tests pass", at: "14:02" }], brief: false };
@@ -422,7 +416,7 @@ test("a held message leads the line of a working and of a finished agent, and mo
 
 test("a held message: a line that needs the person wins, a fix and a shared file give way", () => {
   const asks = model(MAP({ panes: [pane("planner", { state: "asking", since_s: 60, fix: Q("Flag or main?"), waiting: WAITS })] }), [], [], {});
-  expect(asks.needs[0]).toMatchObject({ line: "Asking: flag or main?", tone: "needs" });
+  expect(asks.needs[0]).toMatchObject({ line: "Has a question", tone: "needs" });
   const files = (role: string) => ({ ...waitingFor(role, 1), at: 1, files: ["launch.rs"] });
   const m = model(MAP({ panes: [pane("a", { waiting: WAITS }), pane("b", { state: "idle", waiting: WAITS }), pane("c", { state: "idle" })] }),
     [files("b"), files("c")], [], { a: "14:20" });
@@ -467,17 +461,15 @@ test("a fix that asks first needs you, also while the agent works or rests", () 
 test("a finished team's list says who found and who confirmed the open findings", () => {
   const map = MAP({ panes: [pane("builder", { state: "idle" }), pane("reviewer", { state: "idle" })] });
   const found = [...FOUR, finding({ id: 9, state: "ignored" })];
-  const wide = listModel(map, [], [], {}, AT_1426, found);
-  expect(wide.done.map((r) => !isGroup(r) && r.line)).toEqual(["4 findings ›", "Confirmed 3 findings ›"]);
-  expect(teamFinished(wide)).toBe(true);
-  const narrow = listModel(map, [], [], {}, AT_1426, found, true);
-  expect(narrow.done.map((r) => !isGroup(r) && r.line)).toEqual(["4 findings ›", "Confirmed 3 ›"]);
+  const m = listModel(map, [], [], {}, AT_1426, found);
+  expect(m.done.map((r) => !isGroup(r) && r.line)).toEqual(["4 findings", "Confirmed 3 findings"]);
+  expect(teamFinished(m)).toBe(true);
 });
 
 test("an agent with changes to review keeps that line", () => {
   const map = MAP({ panes: [pane("builder", { state: "idle" })] });
   const m = listModel(map, [waitingFor("builder", 3)], [], {}, AT_1426, FOUR);
-  expect(m.done.map((r) => !isGroup(r) && r.line)).toEqual(["3 changes to review ›"]);
+  expect(m.done.map((r) => !isGroup(r) && r.line)).toEqual(["3 changes"]);
 });
 
 test("a team is finished once one agent has finished and none works, needs you, starts or waits", () => {

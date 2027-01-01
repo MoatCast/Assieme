@@ -7,7 +7,7 @@ import { FOUR } from "./test/fixtures/findings";
 import { MAP, Q, fixRow, pane, waitingFor } from "./test/fixtures/window";
 
 
-const VIEWS = { overview: "2 fixed today", terminals: "6 running", board: "5 open tasks", activity: "Last at 14:22", findings: "3 open" };
+const VIEWS = { findings: "3 open" };
 const MODEL = listModel(MAP({
   panes: [pane("planner", { state: "asking", since_s: 720, fix: Q("Flag or main?") }), pane("builder-3", { state: "stuck" }),
     pane("builder-1", { detail: "Editing retry.py" }), pane("tester", { state: "waiting" })],
@@ -24,9 +24,9 @@ test("starts with its agents: the three sections, no heading and no line above t
   show();
   expect(screen.getByRole("navigation", { name: "Agents" }).firstElementChild).toBe(screen.getByTestId("agent-sections"));
   for (const s of ["Needs you", "Working", "To review"]) expect(screen.getByText(s)).toBeTruthy();
-  expect(screen.getByText("Asking: flag or main?")).toBeInTheDocument();
+  expect(screen.getByText("Has a question")).toBeInTheDocument();
   expect(screen.getByText("Assieme is helping it")).toBeInTheDocument();
-  expect(screen.getByText("3 changes to review ›")).toBeInTheDocument();
+  expect(screen.getByText("3 changes")).toBeInTheDocument();
 });
 
 test("clicking a row selects its agent", () => {
@@ -37,17 +37,18 @@ test("clicking a row selects its agent", () => {
 
 test("the selected row says so", () => {
   show();
-  expect(screen.getByRole("button", { name: "planner, needs you, asking: flag or main?, 12 minutes" }).getAttribute("aria-current")).toBe("true");
+  expect(screen.getByRole("button", { name: "planner, needs you, has a question, 12 minutes" }).getAttribute("aria-current")).toBe("true");
   expect(screen.getByRole("button", { name: /builder-1/ }).getAttribute("aria-current")).toBeNull();
 });
 
-test("the views stay outside the scrolling sections, with their counts", () => {
+test("the views stay outside the scrolling sections, and only Findings has a count", () => {
   const panes = Array.from({ length: 14 }, (_, i) => pane(`builder-${i}`));
   show({ kind: "view", view: "board" }, listModel(MAP({ panes }), [], [], {}));
   const sections = screen.getByTestId("agent-sections");
   const overview = screen.getByRole("button", { name: /Team overview/ });
   expect(sections.contains(overview)).toBe(false);
-  expect(within(overview).getByText("2 fixed today")).toBeInTheDocument();
+  expect(within(screen.getByRole("button", { name: /Findings/ })).getByText("3 open")).toBeInTheDocument();
+  expect([...document.querySelectorAll(".view-count")].map((c) => c.textContent)).toEqual(["", "", "", "", "3 open"]);
   expect(screen.getByRole("button", { name: /Board/ }).getAttribute("aria-current")).toBe("true");
 });
 
@@ -82,7 +83,7 @@ test("rows keep their places and show what is new while the pointer is over the 
   fireEvent.pointerMove(screen.getByTestId("agent-sections"));
   rerender(list(at(true))); // builder-4 now asks
   expect(order()).toEqual(was);
-  expect(screen.getByText("Asking: which file?")).toBeInTheDocument(); // in its old place, with its new line
+  expect(screen.getByText("Has a question")).toBeInTheDocument(); // in its old place, with its new line
   act(() => { vi.advanceTimersByTime(9_000); });
   expect(order()).toEqual(was); // also under a resting pointer
   rerender(list(at(true, ["builder-2"]))); // an agent that joins goes last
@@ -109,23 +110,13 @@ test("another team's list shows at once, even while the pointer holds the rows",
   expect(screen.getByRole("button", { name: /^writer/ })).toBeInTheDocument();
 });
 
-test("Done with several changes: what each shares in the note colour, and Review in order opens the first in merge order", () => {
+test("several changes to review: what each shares in the note colour, under a label without a count or a link", () => {
   const w = (role: string, at: number, files: string[]) => ({ ...waitingFor(role, 1), at, files, tests: null });
   const model = listModel(MAP({ panes: [pane("b2", { state: "idle" }), pane("b4", { state: "idle" }), pane("t", { state: "idle" })] }),
     [w("b4", 3, ["launch.rs"]), w("b2", 2, ["launch.rs", "x"]), w("t", 1, ["y"])], [], {});
-  const onSelect = show({ kind: "agent", role: "t" }, model);
-  expect(screen.getByText("To review · 3")).toBeInTheDocument();
+  show({ kind: "agent", role: "t" }, model);
+  expect([...document.querySelectorAll(".list-label-row")].map((x) => x.textContent)).toEqual(["To review"]);
   expect(screen.getAllByText("launch.rs", { selector: "code" })[0].parentElement!.className).toBe("row-share");
-  fireEvent.click(screen.getByRole("button", { name: "Review in order ›" }));
-  expect(onSelect).toHaveBeenCalledWith({ kind: "agent", role: "t" });
-});
-
-test("Review in order shows when the only two changes share a file", () => {
-  const w = (role: string, at: number) => ({ ...waitingFor(role, 1), at, files: ["launch.rs"], tests: null });
-  const onSelect = show({ kind: "agent", role: "b4" }, listModel(
-    MAP({ panes: [pane("b2", { state: "idle" }), pane("b4", { state: "idle" })] }), [w("b4", 3), w("b2", 2)], [], {}));
-  fireEvent.click(screen.getByRole("button", { name: "Review in order ›" }));
-  expect(onSelect).toHaveBeenCalledWith({ kind: "agent", role: "b2" });
 });
 
 test("a view the brain hasn't renewed says how old it is, from 10 seconds, counting up", () => { // suggestion §6
@@ -142,14 +133,14 @@ test("a view the brain hasn't renewed says how old it is, from 10 seconds, count
   vi.useRealTimers();
 });
 
-test("a marked row says so and keeps what it already shows: the wait, or Assieme's spinner", () => {
+test("a marked row says so and keeps the wait it already shows; an agent Assieme helps has no spinner", () => {
   render(<AgentList model={MODEL} selected={{ kind: "view", view: "overview" }} onSelect={vi.fn()}
     marks={{ on: ["planner", "builder-3"], toggle: vi.fn(), next: vi.fn() }} />);
-  const planner = screen.getByRole("button", { name: "planner, needs you, asking: flag or main?, 12 minutes, marked for follow-up" });
+  const planner = screen.getByRole("button", { name: "planner, needs you, has a question, 12 minutes, marked for follow-up" });
   expect(within(planner).getByText("12 min")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Mark planner for follow-up" }).getAttribute("aria-pressed")).toBe("true");
   expect(planner.parentElement!.style.getPropertyValue("--name")).toBe("7"); // the flag's place: after the name's 7 letters
-  expect(screen.getByRole("button", { name: /^builder-3,.*marked for follow-up$/ }).querySelector(".ui-spinner")).not.toBeNull();
+  expect(screen.getByRole("button", { name: /^builder-3,.*marked for follow-up$/ }).querySelector(".ui-spinner")).toBeNull();
   expect(screen.getByRole("button", { name: /^builder-1,/ }).getAttribute("aria-label")).not.toContain("marked");
 });
 
@@ -162,17 +153,17 @@ test("a closed group shows that an agent in it is marked; open, the agent's own 
   expect(screen.getByRole("button", { name: "Mark f2 for follow-up" }).getAttribute("aria-pressed")).toBe("true");
 });
 
-test.each([[false, "Confirmed 3 findings ›"], [true, "Confirmed 3 ›"]])("a findings line opens Findings, the rest of its row the agent (narrow: %s)", (narrow, confirmed) => {
+test("a findings line opens Findings, the rest of its row the agent", () => {
   const map = MAP({ panes: [pane("builder", { state: "idle" }), pane("reviewer", { state: "idle" })] });
-  const onSelect = show({ kind: "view", view: "overview" }, listModel(map, [], [], {}, new Date(2026, 10, 20, 14, 26), FOUR, narrow));
-  for (const [role, said, text] of [["builder", "4 findings", "4 findings ›"], ["reviewer", "Confirmed 3 findings", confirmed]]) {
+  const onSelect = show({ kind: "view", view: "overview" }, listModel(map, [], [], {}, new Date(2026, 10, 20, 14, 26), FOUR));
+  for (const [role, said] of [["builder", "4 findings"], ["reviewer", "Confirmed 3 findings"]]) {
     const line = screen.getByRole("button", { name: `${role}, ${said}. Open Findings` });
-    expect(line.textContent).toBe(text);
+    expect(line.textContent).toBe(said);
     expect(line.parentElement!.closest("button")).toBeNull();
     fireEvent.click(line);
     expect(onSelect).toHaveBeenLastCalledWith({ kind: "findings", finding: null });
     const row = screen.getByRole("button", { name: new RegExp(`^${role}, done`) });
-    expect(row.textContent).not.toContain("›");
+    expect(row.textContent).not.toContain("finding");
     fireEvent.click(row);
     expect(onSelect).toHaveBeenLastCalledWith({ kind: "agent", role });
   }
@@ -180,11 +171,11 @@ test.each([[false, "Confirmed 3 findings ›"], [true, "Confirmed 3 ›"]])("a f
 
 test("changes to review stay part of the row", () => {
   const onSelect = show();
-  fireEvent.click(screen.getByText("3 changes to review ›"));
+  fireEvent.click(screen.getByText("3 changes"));
   expect(onSelect).toHaveBeenCalledWith({ kind: "agent", role: "tester" });
 });
 
-test("“2 marked ›” stands beside the first group's label, whichever that is, and beside Review in order", () => {
+test("“2 marked ›” stands beside the first group's label, whichever that is", () => {
   const w = (role: string, at: number) => ({ ...waitingFor(role, 1), at, files: ["launch.rs"], tests: null });
   const next = vi.fn();
   const draw = (model: ReturnType<typeof listModel>, on: string[]) => {
@@ -198,7 +189,7 @@ test("“2 marked ›” stands beside the first group's label, whichever that i
   expect(draw(MODEL, ["planner", "builder-3"])).toBe("Needs you2 marked ›");
   expect(draw(listModel(MAP({ panes: [pane("a"), pane("b")] }), [], [], {}), ["b"])).toBe("Working1 marked ›");
   expect(draw(listModel(MAP({ panes: [pane("a", { state: "idle" }), pane("b", { state: "idle" })] }), [w("a", 1), w("b", 2)], [], {}), ["b"]))
-    .toBe("To review · 21 marked ›Review in order ›");
+    .toBe("To review1 marked ›");
   expect(next).toHaveBeenCalledTimes(3);
 });
 

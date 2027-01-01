@@ -1,7 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { resetsAt } from "./DailyLimits";
-import { EXPLAIN } from "./Explain";
 import PlanBars from "./PlanBars";
 
 
@@ -27,10 +26,10 @@ test("a reset on another day names the day", () => {
   expect(screen.getByText(`Back on ${day}`)).toBeInTheDocument();
 });
 
-test("a ? explains plan limits", () => {
+test("the help icon explains plan limits", () => {
   render(<PlanBars limits={{ claude: { used: 90, reached: false, resets_at: AT_15 } }} />);
-  fireEvent.click(screen.getByRole("button", { name: "What are plan limits?" }));
-  expect(screen.getByRole("note").textContent).toBe(EXPLAIN["plan-limits"]);
+  act(() => screen.getByRole("button", { name: "About plan limits" }).focus());
+  expect(screen.getByRole("tooltip")).toHaveTextContent("Your Claude or ChatGPT plan allows a certain amount of work every few hours. Agents wait when it runs out.");
 });
 
 test("far from the limit there is no bar", () => {

@@ -7,7 +7,7 @@ import { plural } from "./format";
 import Musician from "./Musician";
 import { isGroup, type Group, type ListModel, type Row } from "./listModel";
 import { Flag } from "./marks";
-import { IconButton, Spinner, StatusMark, withCode } from "./ui";
+import { IconButton, Spinner, StatusMark, Tooltip, withCode } from "./ui";
 import { useAgentDrag } from "./useAgentDrag";
 import { rows } from "./useWindowSelection";
 import "./AgentList.css";
@@ -46,7 +46,6 @@ export function AgentRow({ team, row, selected, marks, onSelect }: { team?: stri
   const needs = row.dot === "needs" || (row.dot === "stale" && row.tone === "needs");
   const cls = ["list-row", "agent", needs ? "needs" : "", selected ? "selected" : "", dragging ? "dragging" : ""];
   const trailing = needs ? <span className="row-right needs">{row.right}</span>
-    : row.spinner ? <span className="row-mark"><Spinner label={null} /></span>
     : row.line === "Starting…" ? <span className="row-mark"><Spinner kind="pending" label={null} /></span> : null;
   return (
     <div className={marked ? "list-item marked" : "list-item"} style={{ "--name": row.role.length } as CSSProperties}>
@@ -54,7 +53,7 @@ export function AgentRow({ team, row, selected, marks, onSelect }: { team?: stri
         data-entry={`agent:${row.role}`} onClick={() => onSelect({ kind: "agent", role: row.role })}>
         <Face team={team} role={row.role} pose={row.pose} done={row.dot === "done"} />
         <span className="row-lines">
-          <span className="row-name" title={row.role}>{row.role}</span>
+          <Tooltip text={row.role} said><span className="row-name">{row.role}</span></Tooltip>
           {/* a findings line is drawn by the button over this empty line: a button can't sit inside another */}
           {row.findings ? <span className="row-line" aria-hidden="true">&nbsp;</span>
             : <span className={`row-line ${row.tone}`}>{row.tone === "fixed" ? <StatusMark state="done" /> : row.tone === "limit" && <StatusMark state="limit" />}{withCode(row.line)}{row.share && <> · <span className="row-share">{withCode(row.share)}</span></>}</span>}
@@ -102,14 +101,13 @@ function GroupRows({ team, group, selected, marks, onSelect }: { team?: string |
 
 const isAgent = (s: Selection, role: string) => s.kind === "agent" && s.role === role;
 
-function Section({ team, label, cls, items, selected, marks, onSelect, at, action }: {
+function Section({ team, label, cls, items, selected, marks, onSelect, action }: {
   team?: string | null; label: string; cls: string; items: (Row | Group)[]; selected: Selection; marks?: Marks; onSelect: (s: Selection) => void;
-  at?: React.Ref<HTMLDivElement>;
-  action?: ReactNode; // beside the label: "2 marked ›", "Review in order ›"
+  action?: ReactNode; // beside the label: "2 marked ›"
 }) {
   if (!items.length) return null;
   return (
-    <div className={`list-section ${cls}`} ref={at}>
+    <div className={`list-section ${cls}`}>
       <div className="list-label-row"><div className="list-label">{label}</div>{action}</div>
       {items.map((x) => isGroup(x)
         ? <GroupRows key={`g:${x.name}`} team={team} group={x} marks={marks} selected={selected} onSelect={onSelect} />
@@ -123,14 +121,13 @@ export function WaitingWork({ rows, open, onReview }: { rows: ReviewWaiting[]; o
   if (!rows.length) return null;
   return (
     <div className="list-section">
-      <div className="list-label-row"><div className="list-label">To review · {rows.length}</div>
-        {rows.length > 1 && <button type="button" className="list-label-action" onClick={() => onReview(rows[0].team, rows[0].role)}>Review in order ›</button>}</div>
+      <div className="list-label">To review</div>
       {rows.map((w) => {
         const changes = plural(w.ahead, "change");
         return (
           <AgentRow key={`${w.team}/${w.role}`} team={w.team} selected={open?.team === w.team && open.role === w.role} onSelect={() => onReview(w.team, w.role)}
-            row={{ role: w.role, dot: "done", pose: "done", tone: "ink", line: `\`${w.team}\`, ${changes.replace(" ", "\u00a0")}\u00a0›`,
-              right: "", spinner: false, review: w.ahead, spoken: `${w.role}, ${w.team}, ${changes} to review`, waited: 0 }} />
+            row={{ role: w.role, dot: "done", pose: "done", tone: "ink", line: `\`${w.team}\`, ${changes.replace(" ", "\u00a0")}`,
+              right: "", review: w.ahead, spoken: `${w.role}, ${w.team}, ${changes} to review`, waited: 0 }} />
         );
       })}
     </div>
@@ -189,14 +186,6 @@ function useHeld(model: ListModel, team: string | null | undefined) {
   return { shown: holding.current ? inPlace(kept, model) : model, hold, release };
 }
 
-/** "2 in Done: tester and builder-2, 5 to review": the Done section, when the list has scrolled it out of sight. */
-function doneSummary(done: (Row | Group)[]) {
-  const rows = done.flatMap((x) => (isGroup(x) ? x.rows : [x]));
-  const names = rows.map((r) => r.role);
-  const toReview = rows.filter((r) => r.review).map((r) => r.role);
-  return { count: rows.length, names, toReview };
-}
-
 /** The row being dragged out of the list (Paper "More windows 5"). */
 const Dragging = createContext<string | null>(null);
 
@@ -206,8 +195,8 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
   selected: Selection;
   /** Above the views: the Getting started card. */
   start?: ReactNode;
-  /** The views' counts; none when no team runs. */
-  views?: Record<View, string>;
+  /** The views' counts; no views when no team runs. */
+  views?: Partial<Record<View, string>>;
   marks?: Marks;
   /** ⌘⌥1–5 beside the views instead of their counts while ⌘ and ⌥ are held (Paper "keyboard focus order"). */
   onSelect: (s: Selection) => void;
@@ -218,21 +207,9 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
   /** When the brain last answered with this list. */
   answeredAt?: number;
 }) {
-  const sections = useRef<HTMLDivElement>(null);
-  const doneAt = useRef<HTMLDivElement>(null);
-  const [doneHidden, setDoneHidden] = useState(false);
   const [keys, setKeys] = useState(false);
   const { shown, hold, release } = useHeld(model, team);
   const { dragging, props: drag } = useAgentDrag(team ?? null);
-
-  // The Done section out of sight: a line under the list says what is there.
-  useEffect(() => {
-    const el = doneAt.current;
-    if (!el || typeof IntersectionObserver === "undefined") return setDoneHidden(false);
-    const io = new IntersectionObserver(([e]) => setDoneHidden(!e.isIntersecting), { root: sections.current, threshold: 0 });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [shown.done.length]);
 
   useEffect(() => {
     // a terminal keeps these keys for its agent
@@ -244,7 +221,6 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
     return () => { window.removeEventListener("keydown", on); window.removeEventListener("keyup", on); window.removeEventListener("blur", off); };
   }, []);
 
-  const d = doneSummary(shown.done);
   const marked = rows(shown).filter((r) => marks?.on.includes(r.role)).length;
   const next = marked > 0 && <button type="button" className="list-label-action" onClick={marks!.next}>{marked} marked ›</button>;
   const first = [shown.needs, shown.notStarted, shown.working, shown.paused, shown.done].find((x) => x.length); // the first label has the count
@@ -257,24 +233,14 @@ export default function AgentList({ team, model, selected, views, marks, onSelec
           onPointerMove={(e) => { hold(); drag.onPointerMove(e); }} onPointerLeave={release}>
           {/* above the scroller, so it stays in view in a long list */}
           <Section team={team} label="Needs you" cls="needs" items={shown.needs} action={first === shown.needs && next} marks={marks} selected={selected} onSelect={onSelect} />
-          <div className="agent-scroll" ref={sections}>
+          <div className="agent-scroll">
           <Section team={team} label="Not started" cls="" items={shown.notStarted} action={first === shown.notStarted && next} marks={marks} selected={selected} onSelect={onSelect} />
           <Section team={team} label="Working" cls="" items={shown.working} action={first === shown.working && next} marks={marks} selected={selected} onSelect={onSelect} />
           <Section team={team} label="Paused" cls="" items={shown.paused} action={first === shown.paused && next} marks={marks} selected={selected} onSelect={onSelect} />
-          <Section team={team} label={shown.toReview > 1 ? `To review · ${shown.toReview}` : shown.toReview ? "To review" : "Done"} cls="" items={shown.done} marks={marks} selected={selected}
-            onSelect={onSelect} at={doneAt} action={<>{first === shown.done && next}{shown.order.flatMap((s) => s.roles).length > 1 && (
-              <button type="button" className="list-label-action" onClick={() => onSelect({ kind: "agent", role: shown.order[0].roles[0] })}>Review in order ›</button>
-            )}</>} />
+          <Section team={team} label={shown.toReview ? "To review" : "Done"} cls="" items={shown.done} action={first === shown.done && next} marks={marks} selected={selected} onSelect={onSelect} />
           </div>
         </div>
         </Dragging.Provider>
-      )}
-      {!empty && doneHidden && d.count > 0 && (
-        <button type="button" className="list-more" onClick={() => doneAt.current?.scrollIntoView({ block: "nearest" })}>
-          <span>{d.toReview.length ? `${d.toReview.length} to review: ` : `${d.count} in Done: `}
-            {(d.toReview.length ? d.toReview : d.names).map((n, i, all) => <span key={n}>{i ? (i === all.length - 1 ? " and " : ", ") : ""}<code>{n}</code></span>)}</span>
-          <span aria-hidden="true">↓</span>
-        </button>
       )}
       {start}
       {views && <div className="list-views">

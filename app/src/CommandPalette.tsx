@@ -12,7 +12,7 @@ const plain = (s = "") => s.replace(/`/g, "");
 
 export default function CommandPalette({ agents, actions, answers = [], onAgent, onClose }: {
   agents: PaletteAgent[];
-  /** Open questions, e.g. "`planner`: 1 Behind a flag"; running one sends that answer. */
+  /** Open questions, e.g. "`planner`: Behind a flag"; running one sends that answer. */
   answers?: PaletteAction[];
   actions: PaletteAction[];
   onAgent: (role: string) => void;
@@ -70,7 +70,7 @@ export default function CommandPalette({ agents, actions, answers = [], onAgent,
   const answerRows = found.answers.length > 0 && <>
     <div className="palette-label" role="presentation">Answers</div>
     {found.answers.map((x, i) => (
-      <Fragment key={x.label}>
+      <Fragment key={`${i} ${x.label}`}>
         {x.asks && x.asks !== found.answers[i - 1]?.asks && <div className="palette-asks" role="presentation">{withCode(x.asks)}</div>}
         <div {...option(answersAt + i)} aria-description={x.asks && plain(x.asks)}><span className="palette-action">{withCode(x.label)}</span></div>
       </Fragment>

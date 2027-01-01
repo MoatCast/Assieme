@@ -2,8 +2,8 @@
 // kind, the note amber once the limit is reached; the same for Tokens when the team has a daily limit.
 import type { Limit } from "./bridge";
 import { resetsAt } from "./DailyLimits";
-import Explain from "./Explain";
 import { tokens as short } from "./format";
+import { IconButton } from "./ui";
 import "./PlanBars.css";
 
 /** Percent used from which a bar shows. */
@@ -40,7 +40,8 @@ export default function PlanBars({ limits, tokens }: { limits: Record<string, Li
           </div>
         )}
       </div>
-      <Explain term="plan-limits" />
+      <IconButton icon="help" aria-label="About plan limits"
+        tip={["Your Claude or ChatGPT plan allows a certain amount of work every few hours. Agents wait when it runs out."]} />
     </div>
   );
 }
