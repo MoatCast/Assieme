@@ -64,18 +64,14 @@ const choose = async (menu: RegExp, option: string | RegExp, item = "menuitemrad
   await click(option, item);
 };
 const row = (name: string) => screen.getByText(name, { selector: ".ad-lead > span" }).closest<HTMLElement>(".ad-row")!;
-const instrument = () => row("Instrument");
-const openStrip = async () => {
-  fireEvent.click(within(instrument()).getByRole("button", { name: "Change…" }));
-  await flush();
-};
+const openStrip = () => click(/^Instrument /);
 const writes = () => [b.agentSetRole, b.agentRestart];
 
 test("Save sends what changed, once", async () => {
   const calls = await open(D());
   await choose(/^Permissions /, /^Safe/);
   await openStrip();
-  await click("Violin");
+  await click("Violin", "menuitemradio");
   const save = screen.getByRole("button", { name: "Save" });
   fireEvent.click(save);
   fireEvent.click(save);
@@ -116,13 +112,12 @@ test("Cancel, × and Escape each ask before dropping a change, and Discard sends
 
 test("with no change, or one put back, leaving doesn’t ask", async () => {
   const calls = await open(D());
-  await click("Cancel");
   await choose(/^Permissions /, /^Safe/);
   await choose(/^Permissions /, /^Read only/);
   await click("Close");
   await escape(panel());
   expect(question()).toBeNull();
-  expect(calls.close).toHaveBeenCalledTimes(3);
+  expect(calls.close).toHaveBeenCalledTimes(2);
 });
 
 test("a held Escape doesn’t open and close the question in turn", async () => {
@@ -147,7 +142,7 @@ test("the question names what changed", async () => {
   await pickModel("Sonnet");
   await asks("You changed its model and haven’t saved it.");
   await openStrip();
-  await click("Violin");
+  await click("Violin", "menuitemradio");
   await asks("You changed its model and instrument and haven’t saved them.");
   await choose(/^Permissions /, /^Safe/);
   await asks("You changed its permissions, model and instrument and haven’t saved them.");
@@ -166,38 +161,60 @@ test("one plural name is “them”, and another coding agent stands for its mod
   expect(question()).toHaveTextContent("You changed its coding agent and haven’t saved it.");
 });
 
-test("Save with nothing changed only closes; a choice put back is no change", async () => {
-  const calls = await open(D());
+/** The rows by name, from the top. */
+const rows = () => [...document.querySelectorAll(".ad-lead > span:first-child")].map((n) => n.firstChild!.textContent!.trim());
+/** What a row says at the right. */
+const at = (name: string) => row(name).querySelector(".ad-lead")!.lastElementChild!.textContent;
+const key = (name: string) => screen.queryByRole("button", { name });
+
+test("the footer comes with the first change, and goes when the choice is put back", async () => {
+  await open(D());
+  expect([key("Save"), key("Cancel"), document.querySelector(".ui-side-foot")]).toEqual([null, null, null]);
   await choose(/^Permissions /, /^Safe/);
+  expect(screen.getByText(/^Changes reach/)).toHaveTextContent("Changes reach planner at its next task, never mid-work.");
+  expect([key("Save"), key("Cancel")]).not.toContain(null);
   await choose(/^Permissions /, /^Read only/);
-  await click("Save");
+  expect(document.querySelector(".ui-side-foot")).toBeNull();
   expect(b.agentSetRole).not.toHaveBeenCalled();
-  expect(calls.close).toHaveBeenCalled();
+});
+
+test("why Improve failed shows also when there is nothing to save", async () => {
+  b.improveBrief.mockRejectedValue(new Error("Claude Code isn’t signed in."));
+  await open(D());
+  await click("Improve with Claude");
+  expect(screen.getByRole("alert")).toHaveTextContent("Claude Code isn’t signed in.");
+  expect(key("Save")).toBeNull();
 });
 
 test("one row for each setting, and then memory and messages", async () => {
   await open(D({ memory: { pct: 88, amber: true }, wakers: [{ role: "reviewer", count: 5 }, { role: "builder-1", count: 1 }], empty_wakes: 1 }));
   expect(screen.getByRole("dialog", { name: "planner" })).toHaveTextContent("Splits the retry work and hands it out");
   expect(screen.getByRole("dialog", { name: "planner" })).not.toHaveTextContent("Claude Code: ");
-  expect([...document.querySelectorAll(".ad-lead > span:first-child")].map((n) => n.textContent))
-    .toEqual(["Instructions", "Coding agent", "Permissions", "Tools", "Instrument"]);
+  expect(rows())
+    .toEqual(["Instructions", "Coding agent", "Permissions", "Tools", "Instrument", "Memory", "Messages in the last hour"]);
   expect(row("Instructions")).toHaveTextContent("Split the retry work into parts.");
   expect(screen.getByRole("button", { name: "Permissions Read only" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Agent: Claude Code" })).toHaveTextContent("Claude Code, Opus, High");
   expect(screen.getByRole("button", { name: "Tools 3 of 3" })).toBeInTheDocument();
   expect(screen.getByText("88% full")).toBeInTheDocument();
   expect(screen.getByText(/Assieme can have it sum up its conversation so far to make room/)).toBeInTheDocument();
-  expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(["reviewer 5 times", "builder-1 1 time"]);
-  expect(screen.getByText("All in the last hour. One of today’s messages did no work.")).toBeInTheDocument();
-  expect(instrument()).toHaveTextContent("InstrumentPiano");
-  expect(screen.getByText(/^Changes reach/)).toHaveTextContent("Changes reach planner at its next task, never mid-work.");
+  expect(at("Messages in the last hour")).toBe("6");
+  expect(row("Messages in the last hour").querySelector("p")).toHaveTextContent(/^5 from reviewer, 1 from builder-1$/);
+  await click("About messages in the last hour");
+  expect(screen.getByText(/^Messages that other agents sent to/)).toHaveTextContent("Messages that other agents sent to planner.");
+  expect(screen.getByText("One of today’s messages did no work.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Instrument Piano" })).toBeInTheDocument();
 });
 
-test("a memory that isn't nearly full only shows how full it is; no messages says so", async () => {
+test("a memory that isn't nearly full only shows how full it is; without messages it says None", async () => {
   await open(D({ memory: { pct: 40, amber: false } }));
   expect(screen.getByText("40% full")).toBeInTheDocument();
   expect(screen.queryByText(/sum up its conversation/)).toBeNull();
-  expect(screen.getByText("No agent messaged it in the last hour.")).toBeInTheDocument();
+  expect(at("Messages in the last hour")).toBe("None");
+  expect(row("Messages in the last hour").querySelector("p")).toBeNull();
+  await click("About messages in the last hour");
+  expect(screen.getByText(/^Messages that other agents sent to/)).toBeInTheDocument();
+  expect(screen.queryByText(/did no work/)).toBeNull();
 });
 
 test("a poll while the panel is open keeps the draft", async () => {
@@ -250,12 +267,15 @@ test("instructions can’t be opened while Improve runs; its text waits for Save
   let answer!: (v: { brief: string }) => void;
   b.improveBrief.mockReturnValue(new Promise((yes) => { answer = yes; }));
   await open(D());
+  await choose(/^Permissions /, /^Safe/); // so that there is a Save
   await click("Improve with Claude");
   expect(screen.getByRole("button", { name: "Edit the instructions" })).toHaveAttribute("aria-disabled", "true");
   await click("Edit the instructions");
   screen.getByRole("button", { name: "Edit the instructions" }); // still here: it did not open
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   await act(async () => answer({ brief: "Split it by file." }));
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  await choose(/^Permissions /, /^Read only/);
   screen.getByText("Split it by file.");
   await click("Undo");
   screen.getByText("Split the retry work into parts.");
@@ -353,11 +373,13 @@ test("an agent with file limits doesn’t read that it may edit any file", async
 test("a change that waits, and an agent that isn't running, say when it applies", async () => {
   await open(D({ pending: { restart: true, new_conversation: false } }));
   expect(screen.getByText(/^Waiting:/)).toHaveTextContent("Waiting: planner gets your change at its next task.");
+  expect([key("Save"), key("Cancel")]).toEqual([null, null]);
 });
 
 test("an agent that isn't running takes the change when it next starts", async () => {
   await open(D({ state: "exited" }));
   expect(screen.getByText(/^Changes apply/)).toHaveTextContent("Changes apply when planner next starts.");
+  expect([key("Save"), key("Cancel")]).toEqual([null, null]);
 });
 
 test("a refusal keeps the panel open with the reason", async () => {
@@ -371,30 +393,34 @@ test("a refusal keeps the panel open with the reason", async () => {
   expect(b.agentSetRole).toHaveBeenCalledTimes(2);
 });
 
-test("an agent without a saved team shows only Memory and Who messages it", async () => {
+test("an agent without a saved team shows only what happens right now", async () => {
   await open(outside({ memory: { pct: 40, amber: false } }));
-  expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Memory", "Who messages it"]);
-  expect(screen.queryByText("Instrument")).toBeNull();
+  expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Right now"]);
+  expect(rows()).toEqual(["Memory", "Messages in the last hour"]);
+  expect(screen.getByRole("dialog")).toHaveTextContent("Claude Code: splits the retry work and hands it out");
   // nothing to change, so no promise that a change will reach it
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-  expect(screen.queryByText(/^Changes reach/)).toBeNull();
+  expect(document.querySelector(".ui-side-foot")).toBeNull();
 });
 
 test("instruments: each with its name; another agent's shows who plays it and can still be chosen", async () => {
   await open(D());
   await openStrip();
   const group = screen.getByRole("group", { name: "Instrument" });
-  const all = within(group).getAllByRole("button");
+  const all = within(group).getAllByRole("menuitemradio");
   expect(all).toHaveLength(12);
   expect(all.map((x) => x.querySelector("span:not(.musician)")!.textContent)).toContain("Violin");
-  expect(within(group).getByRole("button", { name: "Violin" }).querySelector("code")).toBeNull();
-  const cello = within(group).getByRole("button", { name: /^Cello, .+ plays it$/ });
-  expect(cello.querySelector("code")!.textContent).not.toBe("");
+  expect(within(group).getByRole("menuitemradio", { name: "Violin" }).querySelector("code")).toBeNull();
+  const cello = within(group).getByRole("menuitemradio", { name: "Cello, builder-1 plays it" });
+  expect(cello.querySelector("code")!.textContent).toBe("builder-1");
+  expect(within(group).getByRole("menuitemradio", { name: "Piano" })).toHaveFocus(); // the one it plays
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+  expect(within(group).getByRole("menuitemradio", { name: "Score" })).toHaveFocus();
   fireEvent.click(cello);
-  expect(cello).toHaveAttribute("aria-pressed", "true");
-  expect(b.agentSetRole).not.toHaveBeenCalled();
-  await click("Hide");
   expect(screen.queryByRole("group", { name: "Instrument" })).toBeNull();
+  await click("Instrument Cello");
+  expect(screen.getByRole("menuitemradio", { name: "Cello, builder-1 plays it" })).toHaveAttribute("aria-checked", "true");
+  expect(b.agentSetRole).not.toHaveBeenCalled();
 });
 
 test("Musicians Off: no instrument choice and no picture", async () => {
@@ -451,7 +477,7 @@ test.each(["read-only", "safe"])("an agent without a branch, saved as %s, is off
   expect(within(editor).getByRole("radio")).toBeChecked();
   fireEvent.click(within(editor).getByRole("button", { name: "Save" }));
   await flush();
-  await click("Cancel"); // saving no rule changed nothing
+  await click("Close"); // saving no rule changed nothing
   expect(screen.queryByRole("dialog", { name: /^Discard/ })).toBeNull();
 });
 
@@ -481,7 +507,7 @@ const efforts = async () => {
 };
 const pickEffort = (agent: string, label: string) => inMenu(agent, "Thinking effort", label);
 const asked = async () => {
-  await click("Cancel");
+  await click("Close");
   const line = question()?.querySelector("p")?.textContent ?? null;
   if (line) await click("Keep editing");
   return line;
@@ -554,6 +580,7 @@ test("a line break added at the end of the instructions is no change", async () 
 
 test("a held Enter presses no key twice", async () => {
   await open(D());
+  await choose(/^Permissions /, /^Safe/);
   const save = screen.getByRole("button", { name: "Save" });
   expect(fireEvent.keyDown(save, { key: "Enter", repeat: true })).toBe(false); // its click is cancelled
   expect(fireEvent.keyDown(save, { key: "Enter" })).toBe(true);

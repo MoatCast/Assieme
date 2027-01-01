@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { agentDetail, agentSetRole, agentTools, improveBrief, onWindowClose, setupStatus, teamMap, teamPresets, windowDestroy, type AgentDetail as Detail,
   type AgentKind, type AgentTools, type Level, type Lines, type MapNode, type RoleChange, type RoleDraft, type Rule, type SetupStatus } from "./bridge";
 import { sameLines } from "./agentLines";
@@ -15,7 +15,7 @@ import { forgetBand, useBand } from "./band";
 import Musician from "./Musician";
 import { useMusicianMode } from "./musicianMode";
 import { useSetupStatus } from "./useSetupStatus";
-import { IconButton, Key, MenuItem, Sheet, SidePanel, StatusMark, TextAction } from "./ui";
+import { DropdownLabel, IconButton, Key, MenuButton, MenuItem, Sheet, SidePanel, StatusMark, TextAction } from "./ui";
 import type { Instrument } from "./instruments";
 import { errorText, upperFirst } from "./format";
 import useChanges from "./useChanges";
@@ -40,7 +40,7 @@ function turnedOff(t: AgentTools, ids: string[]) {
 }
 
 /** One setting: its name, its value at the right, and what there is to say about it below. */
-const Row = ({ name, children, below }: { name: string; children?: ReactNode; below?: ReactNode }) => (
+const Row = ({ name, children, below }: { name: ReactNode; children?: ReactNode; below?: ReactNode }) => (
   <div className="ad-row">
     <div className="ad-lead"><span>{name}</span>{children}</div>
     {below}
@@ -73,9 +73,6 @@ export function leaveDetails(to: { team: string; role: string | null; review: bo
   else go();
 }
 
-/** The picker opens below the panel's edge. */
-const intoView = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
-
 /** Paper "Agent details": everything that can be changed about one agent, kept as a draft until Save. */
 export default function AgentDetail({ team, role, alone = false, pollMs = 5000, onClose, onChanged }: {
   team: string;
@@ -95,7 +92,6 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
   const [improving, setImproving] = useState(false);
   const [before, setBefore] = useState<string | null>(null); // the text "Improve with …" replaced, for Undo
   const [installing, setInstalling] = useState<AgentKind | null>(null);
-  const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [leaving, setLeaving] = useState(false); // asking whether to drop the changes
@@ -243,6 +239,7 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
   const playing = seat && mode !== "off" ? (form.value.musician as Instrument) : null;
   const nameOf = (m: Instrument) => PLAYS.find(([x]) => x === m)?.[1] ?? m;
   const taken = new Map(Object.entries(band).filter(([r]) => r !== role).map(([r, s]) => [s.musician, r]));
+  const messages = d?.wakers.reduce((n, w) => n + w.count, 0) ?? 0;
   const note = d?.state === "exited" ? <>Changes apply when <code>{role}</code> next starts.</>
     : d?.pending ? <>Waiting: <code>{role}</code> gets your change at its next task.</>
     : <>Changes reach <code>{role}</code> at its next task, never mid-work.</>;
@@ -257,14 +254,16 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
       <SidePanel title={<span className="mono">{role}</span>} subtitle={d ? (saved ? upperFirst(d.job) : [kindName(d.cli), d.job].filter(Boolean).join(": ")) : undefined}
         icon={d && playing ? <Musician instrument={playing} state={d.state} role={role} noDot /> : undefined}
         changed={form.changed} onClose={leave}
-        footer={(d ? !saved : !error) ? undefined : <>
+        footer={saved && (form.changed || error || d.pending || d.state === "exited") ? <>
           {error
             ? <p className="ad-note failed" role="alert"><StatusMark state="failed" inLine /> {error}</p>
             : <p className="ad-note">{note}</p>}
-          <TextAction size="sm" onClick={leave}>Cancel</TextAction>
-          {d && <Key kind="primary" disabled={saving || improving} onClick={() => void save()}>Save</Key>}
-        </>}>
-        {!d && !error && <p className="ad-note" role="status">Loading…</p>}
+          {form.changed && <>
+            <TextAction size="sm" onClick={leave}>Cancel</TextAction>
+            <Key kind="primary" disabled={saving || improving} onClick={() => void save()}>Save</Key>
+          </>}
+        </> : undefined}>
+        {!d && <p className="ad-note" role="status">Loading…</p>}
         {d && (
           <div className="ad">
             {saved && (
@@ -296,56 +295,45 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
                   </Row>
                 ) : tools.notices.length > 0 && <Row name="Tools" below={tools.notices.map((n) => <p key={n}>{n}</p>)} />)}
                 {playing && (
-                  <Row name="Instrument" below={choosing && (
-                    <div ref={intoView} className="ad-instruments" role="group" aria-label="Instrument">
-                      {PLAYS.map(([m, label]) => {
-                        const who = taken.get(m);
-                        return (
-                          <button key={m} type="button" aria-label={who ? `${label}, ${who} plays it` : label} aria-pressed={playing === m}
-                            onClick={() => form.set({ musician: m })}>
-                            <Musician instrument={m} state="idle" role={role} noDot />
-                            <span>{label}</span>
-                            {who && <code>{who}</code>}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}>
-                    <span className="ad-acts">
-                      <span>{nameOf(playing)}</span>
-                      <TextAction size="sm" align="end" onClick={() => setChoosing(!choosing)}>{choosing ? "Hide" : "Change…"}</TextAction>
+                  <Row name="Instrument">
+                    <span className="ui-dropdown inline">
+                      <MenuButton className="ui-dropdown-field" width={340} align="end" ariaLabel={`Instrument ${nameOf(playing)}`} label={<DropdownLabel>{nameOf(playing)}</DropdownLabel>}>
+                        <div className="ad-instruments" role="group" aria-label="Instrument" data-chips>
+                          {PLAYS.map(([m, label]) => {
+                            const who = taken.get(m);
+                            return (
+                              <button key={m} type="button" role="menuitemradio" tabIndex={-1} aria-label={who ? `${label}, ${who} plays it` : label} aria-checked={playing === m}
+                                onClick={() => form.set({ musician: m })}>
+                                <Musician instrument={m} state="idle" role={role} noDot />
+                                <span>{label}</span>
+                                {who && <code>{who}</code>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </MenuButton>
                     </span>
                   </Row>
                 )}
               </div>
             )}
 
-            {d.memory && (
-              <section>
-                <div className="ad-head">
-                  <h3>Memory</h3><span className={d.memory.amber ? "ad-full amber" : "ad-full"}>{d.memory.pct}% full</span>
-                </div>
-                <div className={d.memory.amber ? "ad-bar amber" : "ad-bar"} aria-hidden="true"><span style={{ width: `${d.memory.pct}%` }} /></div>
-                {d.memory.amber && (
-                  <p>Once it’s done, Assieme can have it sum up its conversation so far to make room. Small details can be lost.</p>
-                )}
-              </section>
-            )}
-
-            <section>
-              <h3>Who messages it</h3>
-              {d.wakers.length > 0 && (
-                <ul className="ad-wakers">
-                  {d.wakers.map((w) => (
-                    <li key={w.role}><code>{w.role}</code> {w.count} {w.count === 1 ? "time" : "times"}</li>
-                  ))}
-                </ul>
+            <div className="ad-now">
+              <h3>Right now</h3>
+              {d.memory && (
+                <Row name="Memory" below={d.memory.amber && <p>Once it’s done, Assieme can have it sum up its conversation so far to make room. Small details can be lost.</p>}>
+                  <span className={`ad-memory${d.memory.amber ? " amber" : ""}`}>
+                    <span className="ad-bar" aria-hidden="true"><span style={{ width: `${d.memory.pct}%` }} /></span>
+                    <span>{d.memory.pct}% full</span>
+                  </span>
+                </Row>
               )}
-              <p>
-                {d.wakers.length > 0 ? "All in the last hour." : "No agent messaged it in the last hour."}
-                {d.empty_wakes > 0 && ` ${idle(d.empty_wakes)}`}
-              </p>
-            </section>
+              <Row name={<>Messages in the last hour <IconButton icon="help" aria-label="About messages in the last hour"
+                tip={[`Messages that other agents sent to \`${role}\`.`, ...(d.empty_wakes > 0 ? [idle(d.empty_wakes)] : [])]} /></>}
+                below={messages > 0 && <p>{d.wakers.map((w, i) => <Fragment key={w.role}>{i > 0 && ", "}{w.count} from <code>{w.role}</code></Fragment>)}</p>}>
+                {messages > 0 ? <span>{messages}</span> : <span className="ad-none">None</span>}
+              </Row>
+            </div>
           </div>
         )}
       </SidePanel>
