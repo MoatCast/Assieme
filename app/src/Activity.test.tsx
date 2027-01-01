@@ -367,6 +367,17 @@ test("each kind of row in words", () => {
   expect(words({ ...held, waiting: false, held_until: "13:58" })[2]).toBe("no new work in it, so Assieme held it until 13:58");
 });
 
+// The service writes the row when it starts holding messages between two agents, not for one message.
+const HELD = { by: "auto", action: "quiet", agent: "reviewer to planner", from: "reviewer", held_for: "planner", outcome: "fixed" as const,
+  title: "Held reviewer's routine notes until planner was free", reason: "38% of today's tokens went on these wake-ups." };
+
+test("a held row that holds no message doesn't say that it does", async () => {
+  expect(words({ ...HELD, waiting: false, held_until: null })).toEqual(["reviewer", HELD.title, "", "", HELD.reason]);
+  await open([row("none", { ...HELD, waiting: false, held_until: null }), row("now", { ...HELD, waiting: true }), row("sent", { ...HELD, waiting: false, held_until: "13:58" })]);
+  for (const id of ["none", "now"]) expect(screen.getByTestId(`row-${id}`)).not.toHaveTextContent("Fixed");
+  expect(screen.getByTestId("row-sent")).toHaveTextContent("Fixed"); // alone: a row that held no message is no help that worked
+});
+
 test("a merge without tests says so once", () => {
   const none = "No tests ran: this project has no test command.";
   const merge = { kind: "merge" as const, agent: "dev", base: "main", files: 2, no_tests: none };

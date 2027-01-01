@@ -112,6 +112,9 @@ const said = (text: string, agent: string | null) => text.split("`").map((part, 
   return part.split(new RegExp(`(?<![\\w-])(${agent.replace(/[^\w-]/g, "\\$&")})(?![\\w-])`)).map((p, j) => (j % 2 ? <code key={`${i}-${j}`}>{p}</code> : p));
 });
 
+/** A held-messages row whose messages reached their agent. Without one the row is only about the hold itself. */
+const delivered = (r: ActivityRow) => !!r.held_until && !r.waiting;
+
 /** Rows whose `agent` is a setting, a schedule or the team itself. */
 const noAgent = (r: ActivityRow) => ["practice", "lines", "fix_mode"].includes(r.action) || r.action.startsWith("schedule_")
   || (r.action === "undo" && !r.team) || (r.agent === r.team && /^(budget_|bring_back$|run_found$|stop_team$)/.test(r.action));
@@ -160,9 +163,9 @@ export function wordsOf(row: ActivityRow): Words {
   } else if (row.kind === "decision") {
     if (row.decision) [what, how] = [withCode(row.decision), "decided without asking you"];
     why = ["It has Full control. The reason is in its report."];
-  } else if (row.action === "quiet" && auto && row.from && row.held_for) {
+  } else if (row.action === "quiet" && auto && row.from && row.held_for && (row.waiting !== false || row.held_until)) {
     what = <>Message to <code>{row.held_for}</code></>;
-    how = `no new work in it, so Assieme ${row.held_until && !row.waiting ? `held it until ${row.held_until}` : "is holding it"}`;
+    how = `no new work in it, so Assieme ${delivered(row) ? `held it until ${row.held_until}` : "is holding it"}`;
   } else if (row.action === "add_agent" && row.by === "you") {
     [what, how] = ["New agent", "added by you"];
     if (reason === "You added it to this team.") why = [];
@@ -185,7 +188,7 @@ export function wordsOf(row: ActivityRow): Words {
 /** What came of Assieme's help, or whether an answer was read, before the row's actions. */
 function Outcome({ row }: { row: ActivityRow }) {
   const [mark, text]: [Mark | null, string] = row.outcome === "checking" ? ["checking", `Checking${row.check_until ? ` until ${row.check_until}` : ""}`]
-    : row.outcome === "fixed" ? ["done", row.measured?.tokens ? `About ${tokens(row.measured.tokens)} tokens saved` : "Fixed"]
+    : row.outcome === "fixed" && (row.action !== "quiet" || delivered(row)) ? ["done", row.measured?.tokens ? `About ${tokens(row.measured.tokens)} tokens saved` : "Fixed"]
     : row.outcome === "still_stuck" ? ["needs", "Still stuck"]
     : row.outcome === "stopped" ? [null, "Stopped"]
     : [null, unread(row) ? "Not read yet" : ""];
@@ -252,7 +255,7 @@ function Row({ row, testid, instrument, note, end, onNote, onDone }: {
 }
 
 /** Help of Assieme that ended well and waits for nothing: two or more of a day are told in one line. */
-const helped = (r: ActivityRow) => r.by === "auto" && r.ok && !r.waiting && (r.outcome === "fixed" || (r.action === "quiet" && !!r.held_until));
+const helped = (r: ActivityRow) => r.by === "auto" && r.ok && (r.action === "quiet" ? delivered(r) : r.outcome === "fixed");
 
 /** `roles`: the team's roles for "About one agent"; left out, Activity asks the service for them. */
 export default function Activity({ team, pollMs = 10000, roles: given }: { team: string | null; pollMs?: number; roles?: string[] }) {
