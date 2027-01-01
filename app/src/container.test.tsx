@@ -5,19 +5,31 @@ import { b } from "./test/bridgeMock";
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("./Terminal", () => ({ default: () => <div /> }));
 
-import { ContainerLine } from "./container";
+import { ContainerLine, GET_DOCKER } from "./container";
 import { flush } from "./test/helpers";
 
 beforeEach(() => vi.clearAllMocks());
 
-test("the container line names the unavailable action only when it is given one", async () => {
+test("with no Docker the line says what the container needs and offers to install it", async () => {
   b.containerStatus.mockResolvedValue({ tool: null, running: false, image_ready: false });
-  const { rerender } = render(<ContainerLine agent="claude" pollMs={1e9} />);
+  render(<ContainerLine agent="claude" pollMs={1e9} />);
   await flush();
-  screen.getByText("Docker missing");
-  rerender(<ContainerLine agent="claude" action="Add agent" pollMs={1e9} />);
+  screen.getByText("Needs Docker Desktop, about 1.5 GB.");
+  fireEvent.click(screen.getByRole("button", { name: "Install…" }));
+  expect(b.openLink).toHaveBeenCalledWith(GET_DOCKER);
+});
+
+test("Apple's container tool not running is named, with no key to open it; several agents are 'they'", async () => {
+  b.containerStatus.mockResolvedValue({ tool: "container", running: false, image_ready: false });
+  const { unmount } = render(<ContainerLine agent="claude" pollMs={1e9} />);
   await flush();
-  screen.getByText("Docker missing: Add agent is unavailable until Docker is installed or the container is turned off.");
+  screen.getByText("Apple’s container tool isn’t running.");
+  expect(screen.queryByRole("button")).toBeNull();
+  unmount();
+  b.containerStatus.mockResolvedValue({ tool: "docker", running: true, image_ready: true });
+  render(<ContainerLine agent="claude" many pollMs={1e9} />);
+  await flush();
+  screen.getByText("On: they can read only their copies.");
 });
 
 test("the container line drops a failed check's error once a check succeeds, and keeps a button's own error", async () => {
@@ -63,7 +75,7 @@ test("a container build that ends between two checks counts as built, not as fai
     const { end } = await building();
     await end();
     expect(screen.queryByText(/The build didn’t finish/)).toBeNull();
-    screen.getByText(/already on this Mac/);
+    screen.getByText("On: it can read only its copy.");
   } finally {
     vi.useRealTimers();
   }
@@ -78,7 +90,7 @@ test("a container build under way is still shown when its line opens again", asy
     await flush();
     screen.getByText("Building the container…");
     await end();
-    screen.getByText(/already on this Mac/);
+    screen.getByText("On: it can read only its copy.");
   } finally {
     vi.useRealTimers();
   }

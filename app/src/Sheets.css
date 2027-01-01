@@ -51,7 +51,7 @@
 .sp-row.top .sp-label { padding-top: var(--spacing-0_5); }
 .sp-row.field .sp-label { padding-top: var(--spacing-2); }
 .sp-grow { display: flex; flex: 1; flex-direction: column; gap: var(--spacing-1); min-width: 0; }
-.sp-grow > .ui-dropdown, .sp-grow > .ui-menu-anchor, .sp-grow > .sp-pick { align-self: flex-start; }
+.sp-grow > .ui-dropdown, .sp-grow > .ui-menu-anchor { align-self: flex-start; }
 .sp-text { color: var(--color-text); }
 .sp-soft { margin: 0; color: var(--color-text-soft); }
 .sp-mute { margin: 0; color: var(--color-text-mute); }
@@ -60,28 +60,44 @@
 .sp-small { margin: 0; color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
 .sp-body code, .sp-text code, .sp-soft code, .sp-small code, .sp-hint code { font-family: var(--font-code); color: var(--color-text); }
 .sp-error { margin: 0; color: var(--color-needs-you-text); }
-.sp-switch { display: flex; flex: 1; align-items: flex-start; justify-content: space-between; gap: var(--spacing-3); }
-.sp-switch > div { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
-/* A menu button that looks like a Dropdown whose menu is not a plain list (Coding agent, Tools). */
-.sp-pick { display: inline-flex; align-items: center; gap: var(--spacing-1); max-width: 100%; min-height: var(--size-hit); box-sizing: border-box;
-  padding: var(--spacing-0_5) var(--spacing-1_5) var(--spacing-0_5) var(--spacing-2); border: 0; border-radius: var(--radius-sm); background: none;
-  box-shadow: var(--color-border-strong) 0 -1px 0 0 inset; cursor: pointer; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.sp-pick:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--color-raised); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
-.sp-pick:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.sp-pick:disabled { opacity: 0.5; cursor: default; }
-.sp-pick .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Add agent (Paper "Add agent"): the name under the musicians, the roles as tiles, and the first task with what runs it. */
+.sp-who { display: inline-flex; align-items: center; justify-content: center; gap: var(--spacing-1); padding-left: var(--spacing-7); } /* the pencil, mirrored */
+.sp-who:has(input) { padding-left: 0; }
+.sp-who.several { display: inline; padding-left: 0; }
+.sp-who code, .sp-code { font-family: var(--font-code); color: var(--color-text); }
+.sp-add { gap: var(--spacing-5); }
+.sp-roles { display: flex; gap: var(--spacing-2); }
+.sp-roles button { display: flex; flex: 1; flex-direction: column; align-items: center; gap: var(--spacing-1_5); min-width: 0; padding: var(--spacing-3) 0 var(--spacing-2);
+  border: 0; border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset; cursor: pointer;
+  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.sp-roles button:hover { color: var(--color-text); }
+.sp-roles button[aria-checked="true"] { background: var(--color-border-strong); box-shadow: var(--color-text) 0 0 0 2px inset; color: var(--color-text); font-weight: 600; }
+.sp-roles button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.sp-add-group { display: flex; flex-direction: column; gap: var(--spacing-2); }
+.sp-add-group.wide { gap: var(--spacing-3); }
+.sp-task { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-3) var(--spacing-4); border-radius: var(--radius-card);
+  background: var(--color-ground); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+.sp-task:has(textarea:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.sp-task > label { color: var(--color-text); font-weight: 600; }
+.sp-task textarea { min-height: 60px; resize: vertical; padding: 0; border: 0; outline: none; background: none; color: var(--color-text); font: inherit; }
+.sp-task textarea::placeholder { color: var(--color-text-mute); }
+.sp-runs { display: flex; flex-wrap: wrap; gap: var(--spacing-3); }
+.sp-setting { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-4); }
+.sp-setting p { margin: 0; }
+.sp-run-in { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
+.sp-lead { color: var(--color-text-soft); font-family: var(--font-ui); }
 /* Add agent's count. */
-.sp-step { display: flex; flex-shrink: 0; align-items: center; border-radius: var(--radius-row); background: var(--color-ground); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
-.sp-step button { min-width: var(--size-hit); min-height: var(--size-hit); padding: var(--spacing-1_5) var(--spacing-3); border: 0; border-radius: var(--radius-row); background: none; cursor: pointer;
+.sp-step { display: flex; flex-shrink: 0; align-items: center; height: 36px; margin-right: auto; border-radius: var(--radius-row); background: var(--color-surface);
+  box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+.sp-step button { align-self: stretch; min-width: var(--size-hit); padding: 0 var(--spacing-3); border: 0; border-radius: var(--radius-row); background: none; cursor: pointer;
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .sp-step button:disabled { color: var(--color-text-mute); cursor: default; }
-.sp-step button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.sp-step output { padding: 0 var(--spacing-1_5); color: var(--color-text); }
-/* Container states under the switch (Paper "Add agent: container lines, coding agent menu"). */
-.sp-container { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-3); border-radius: var(--radius-row);
-  background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.sp-container .status { color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
-.sp-container .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3); }
+.sp-step button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.sp-step output { padding: 0 var(--spacing-1); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: nowrap; }
+/* The line under the container switch, and what goes on from it. */
+.sp-container { display: flex; flex-direction: column; gap: var(--spacing-1); }
+.sp-container > div { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3); }
+.sp-container .ui-spinner { vertical-align: -2px; }
 /* Team brief */
 .sp-field { display: flex; flex-direction: column; gap: var(--spacing-2); }
 .sp-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-3); padding-bottom: var(--spacing-2); border-bottom: 1px solid var(--color-border); color: var(--color-text-mute); }

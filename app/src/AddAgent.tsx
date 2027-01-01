@@ -1,24 +1,32 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import AgentFace from "./AgentFace";
 import AgentKindPicker from "./AgentKindPicker";
 import { ContainerLine } from "./container";
 import Details, { splitDetail } from "./Details";
-import { addAgentWith, fieldOf, teamPresets, toolsFind, toolsSuggest, type AgentKind, type KindInfo, type Level, type ModelOptions,
-  type PermissionTable, type ToolChoice, type ToolItem } from "./bridge";
+import { addAgentWith, fieldOf, teamMap, teamPresets, toolsFind, toolsSuggest, type AgentKind, type KindInfo, type Level, type MapNode,
+  type ModelOptions, type ToolChoice, type ToolItem } from "./bridge";
 import { AGENT_KINDS, canContain, canShareSignin, isFullKind, kindName } from "./kinds";
 import InstallSheet from "./InstallSheet";
-import ToolPicker from "./ToolPicker";
-import { ROLES } from "./EditAgents";
 import { useSetupStatus } from "./useSetupStatus";
 import { forgetBand, guessSeat, useBand } from "./band";
 import Musician from "./Musician";
-import { Dropdown, Key, SidePanel, TextAction, TextField, Toggle } from "./ui";
+import PermissionMenu from "./PermissionMenu";
+import PictureBand from "./PictureBand";
+import ToolsDropdown, { toolsTip } from "./ToolsDropdown";
+import { DropdownLabel, IconButton, Key, MenuButton, MenuDivider, MenuItem, PLAIN_TEXT, SidePanel, TextField, Toggle, Tooltip } from "./ui";
+import addMany from "./assets/sheets/add-many.png";
+import addOne from "./assets/sheets/add-one.png";
 import "./Sheets.css";
 import { andList } from "./format";
-import { NO_BRANCH } from "./PermissionsEditor";
 
-const KINDS = [["builder", "Builder"], ["reviewer", "Reviewer"], ["tester", "Tester"], ["planner", "Planner"]] as const;
+/** The roles, each with what its tile says on pointing. */
+const KINDS = [
+  ["builder", "Builder", "Builder: writes the change in its own copy"],
+  ["reviewer", "Reviewer", "Reviewer: checks finished work. Never edits"],
+  ["tester", "Tester", "Tester: runs the tests in its own copy"],
+  ["planner", "Planner", "Planner: splits the work and hands it out. Never edits"],
+] as const;
 type Kind = (typeof KINDS)[number][0];
-const LEVELS: { id: Level; title: string }[] = [{ id: "safe", title: "Safe" }, { id: "read-only", title: "Read-only" }, { id: "trusted", title: "Trusted" }, { id: "full", title: "Full control" }];
 
 /** The next free name for this kind: builder-4 when builder-1 to 3 are taken. */
 export function nextName(kind: string, taken: string[]) {
@@ -47,26 +55,15 @@ function lastOf(team: string): Partial<Last> {
   try { return JSON.parse(localStorage.getItem(lastKey(team)) ?? "{}") as Partial<Last>; } catch { return {}; }
 }
 
-const Caret = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="var(--color-text-soft)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M3 4.5 6 7.5l3-3" />
-  </svg>
-);
-const enabled = (items: ToolItem[], v: ToolChoice) => items.filter((i) => !i.locked && !v.tools_off.includes(i.id)).length;
-/** The first few tools that are on, then "…": "git, npm, pytest, rg, …". */
-const toolsLine = (items: ToolItem[], v: ToolChoice) => {
-  const on = items.filter((i) => !i.locked && !v.tools_off.includes(i.id)).map((i) => i.name);
-  return on.length > 4 ? `${on.slice(0, 4).join(", ")}, …` : on.join(", ");
-};
-/** What each permission level lets the agent do, under the Permissions dropdown (Paper words the Safe line). */
-const LEVEL_LINE: Record<Level, string> = {
-  safe: "Edits its copy and runs tests; common install and network commands are blocked.",
-  "read-only": "Reads and runs tests; never edits.",
-  trusted: "Edits its copy; installs packages and goes online without asking. Never pushes.",
-  full: "Edits its copy; also pushes, releases and closes programs without asking.",
+/** What the Permissions field says on pointing, Paper "Add agent: five agents, menus and states". */
+const LEVEL_TIP: Record<Level, string> = {
+  "read-only": "Read only: reads files and runs read-only commands. Can’t edit files.",
+  safe: "Safe: edits its copy and runs tests. Blocks common installs and network use",
+  trusted: "Trusted: also installs packages and goes online. Can’t push, release or close programs.",
+  full: "Full control: also pushes, releases and closes programs. If it leads the team, it merges approved work. Folders with passwords and keys stay closed.",
 };
 
-/** One or more agents for a running team, Paper "Add agent": a side panel with one row per choice. */
+/** One or more agents for a running team, Paper "Add agent": a side panel under their musicians. */
 export default function AddAgent({ team, roles, clis, onClose }: {
   team: string;
   roles: string[];
@@ -93,16 +90,19 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   const setup = useSetupStatus(installing !== null);
   const [models, setModels] = useState<ModelOptions | null>(null);
   const [kinds, setKinds] = useState<Record<string, KindInfo>>({});
-  const [table, setTable] = useState<PermissionTable | null>(null);
   const [model, setModel] = useState(agent === last.agent ? last.model ?? "" : "");
   const [effort, setEffort] = useState(agent === last.agent ? last.effort ?? "" : "");
   const [level, setLevel] = useState<Level | null>(null);
   const [items, setItems] = useState<ToolItem[]>([]);
   const [tools, setTools] = useState<ToolChoice>({ tools_off: [], tools_new: true });
   const [suggested, setSuggested] = useState<string[]>([]);
-  const [picking, setPicking] = useState(false);
   const [parent, setParent] = useState(last.parent !== undefined && (!last.parent || roles.includes(last.parent)) ? last.parent : roles[0] ?? "");
   const [task, setTask] = useState("");
+  const [nodes, setNodes] = useState<MapNode[]>([]); // the team as it stands, for Reports to
+  const [editing, setEditing] = useState(false); // the name, as a field
+  const who = useRef<HTMLSpanElement>(null);
+  const backToPencil = useRef(false); // Return or Escape closed the field: focus must not fall out of the panel
+  const taskId = useId();
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const adding = useRef(false); // a second click before React re-renders must not add a second agent
@@ -110,9 +110,15 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   const takenKey = taken.join(" ");
   useEffect(() => { if (!named) setName(nextName(kind, taken)); }, [takenKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    void teamPresets().then((p) => { setModels(p.models); setKinds(p.kinds ?? {}); setTable(p.permissions ?? null); })
+    void teamPresets().then((p) => { setModels(p.models); setKinds(p.kinds ?? {}); })
       .catch(() => {}); // Default still works without the lists
-  }, []);
+    void Promise.resolve(teamMap(team)).then((m) => setNodes(m?.nodes ?? [])).catch(() => {}); // without it: the team in its own order
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (editing || !backToPencil.current) return;
+    backToPencil.current = false;
+    who.current?.querySelector("button")?.focus();
+  }, [editing]);
   // Its tools: what this kind has installed, with the ones the role should avoid turned off as the New team row does.
   useEffect(() => {
     let live = true;
@@ -129,7 +135,6 @@ export default function AddAgent({ team, roles, clis, onClose }: {
   const checkout = kinds[kind]?.checkout ?? (kind === "builder" || kind === "tester" ? "branch" : "read-only");
   const noBranch = checkout === "read-only"; // the brain keeps it from editing, so there is one level to offer
   const levelNow: Level = noBranch ? "read-only" : level ?? "safe";
-  const levels = (table?.levels.map((l) => ({ id: l.id, title: l.title })) ?? LEVELS).filter((l) => !noBranch || l.id === "read-only");
   const pick = (k: Kind) => {
     setKind(k);
     setLevel(null);
@@ -177,102 +182,113 @@ export default function AddAgent({ team, roles, clis, onClose }: {
       setNamed(false);
     }
   };
-  const copy = kind === "builder" ? "Writes the change in its own copy." : ROLES.find(([k]) => k === kind)?.[1];
   const cliName = kindName(agent).replace(" CLI", "");
+
+  const why = !clis?.[agent] ? `Install ${kindName(agent)} first` : inContainer && !containerReady ? "Available when the container is ready" : null;
+  // Reports to: the lead first, the others under it. Without a map, or a lead, the team as it comes.
+  const lead = roles.find((r) => !nodes.find((n) => n.role === r)?.parent && nodes.some((n) => n.parent === r));
+  const team_ = lead ? [lead, ...roles.filter((r) => r !== lead)] : roles;
+  const face = (r: string) => <AgentFace instrument={band[r]?.musician ?? guessSeat(r).musician} />;
+  const roleKeys = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const i = KINDS.findIndex(([k]) => k === kind), n = KINDS.length;
+    const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: n - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    pick(KINDS[(to + n) % n][0]);
+    e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[(to + n) % n].focus();
+  };
+  const closeName = (back: boolean) => { backToPencil.current = back; setEditing(false); };
+  const title = many ? <span className="sp-who several"><code>{names[0]}</code> to <code>{names[count - 1]}</code></span>
+    : <span ref={who} className="sp-who">
+        {editing
+          ? <TextField mono autoFocus aria-label="Name" value={name} onChange={(v) => { setName(v); setNamed(true); }}
+              onFocus={(e) => e.currentTarget.select()} onBlur={() => closeName(false)}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" && e.key !== "Escape") return;
+                e.preventDefault();
+                e.stopPropagation(); // Escape closes the field, not the panel
+                closeName(true);
+              }} />
+          : <><code>{name}</code><IconButton icon="edit" aria-label="Change the name" onClick={() => setEditing(true)} /></>}
+      </span>;
+  const placeholder = [many ? `Optional. Each of the ${count} starts on it.` : "Optional.",
+    parent ? `Without one, ${parent} hands out work.` : ""].filter(Boolean).join(" ");
 
   return (
     <>
-      <SidePanel title={many ? "Add agents" : "Add agent"} subtitle={<>{many ? "Each joins" : "Joins"} <code>{team}</code> in its own copy, with the instructions for its role.</>} onClose={() => onClose(added)}
-        icon={<Musician instrument={guessSeat(names[0]).musician} role={names[0]} state="idle" noDot />}
+      <SidePanel name={many ? "Add agents" : "Add agent"} title={title} subtitle={<>{many ? "Join" : "Joins"} <code className="sp-code">{team}</code></>} onClose={() => onClose(added)}
+        picture={{ src: many ? addMany : addOne, height: 192, children: <PictureBand at="add" people={names.map((n) => guessSeat(n).musician)} /> }}
         footer={<>
-          <TextAction onClick={() => onClose(added)}>Cancel</TextAction>
-          <Key kind="primary" disabled={pending || !clis?.[agent] || (inContainer && !containerReady)} onClick={add}>{pending ? "Adding…" : addLabel}</Key>
+          <div className="sp-step" role="group" aria-label="How many">
+            <button type="button" aria-label="One fewer" disabled={pending || !many} onClick={() => setCount(count - 1)}>−</button>
+            <output>{count === 1 ? "1 agent" : `${count} agents`}</output>
+            <button type="button" aria-label="One more" disabled={pending || count >= MAX_AT_ONCE} onClick={() => setCount(count + 1)}>+</button>
+          </div>
+          <Tooltip text={why ?? "Add agent: your choices stay for the next one"}>
+            <Key kind="primary" disabled={pending || why !== null} onClick={add}>{pending ? "Adding…" : addLabel}</Key>
+          </Tooltip>
         </>}>
-        <div className="sp-body sp-rows">
-          <div className="sp-row">
-            <span className="sp-label">How many</span>
-            <div className="sp-step" role="group" aria-label="How many">
-              <button type="button" aria-label="One fewer" disabled={pending || !many} onClick={() => setCount(count - 1)}>−</button>
-              <output>{count}</output>
-              <button type="button" aria-label="One more" disabled={pending || count >= MAX_AT_ONCE} onClick={() => setCount(count + 1)}>+</button>
-            </div>
-            {many && <span className="sp-soft">Named <code>{names[0]}</code> to <code>{names[count - 1]}</code></span>}
+        <div className="sp-body sp-add">
+          <div className="sp-roles" role="radiogroup" aria-label="Role" onKeyDown={roleKeys}>
+            {KINDS.map(([id, label, tip]) => (
+              <Tooltip key={id} text={tip}>
+                <button type="button" role="radio" aria-checked={id === kind} tabIndex={id === kind ? 0 : -1} onClick={() => pick(id)}>
+                  <span aria-hidden="true"><Musician instrument={guessSeat(nextName(id, taken)).musician} role={id} state="idle" noDot /></span>
+                  {label}
+                </button>
+              </Tooltip>
+            ))}
           </div>
-          {!many && (
-            <div className="sp-row">
-              <span className="sp-label">Name</span>
-              <TextField mono aria-label="Name" className="sp-grow" value={name} onChange={(v) => { setName(v); setNamed(true); }} />
-            </div>
-          )}
-          <div className="sp-row top">
-            <span className="sp-label">Role</span>
-            <div className="sp-grow">
-              <Dropdown size="inline" label="Role" value={kind} onChange={pick} options={KINDS.map(([id, label]) => ({ value: id, label }))} />
-              {copy && <p className="sp-soft">{copy}</p>}
-            </div>
-          </div>
-          <div className="sp-row top">
-            <span className="sp-label">Coding agent</span>
-            <div className="sp-grow">
-            <AgentKindPicker value={{ agent, model: model || null, effort: effort || null }} installed={clis ?? {}} models={models} onInstall={setInstalling}
-              onChange={(c) => { if (c.agent !== agent) switchCli(c.agent); else { setModel(c.model ?? ""); setEffort(c.effort ?? ""); } }} />
-            {!isFullKind(agent) && <p className="sp-hint">Assieme can’t tell when {kindName(agent)} is stuck.</p>}
-            </div>
-          </div>
-          <div className="sp-row top">
-            <span className="sp-label">Permissions</span>
-            <div className="sp-grow">
-              <Dropdown size="inline" label="Permissions" value={levelNow} onChange={setLevel} options={levels.map((l) => ({ value: l.id, label: l.title }))} />
-              <p className="sp-hint">{noBranch ? NO_BRANCH : LEVEL_LINE[levelNow]}</p>
-            </div>
-          </div>
-          <div className="sp-row top">
-            <span className="sp-label">Tools</span>
-            <div className="sp-grow">
-              <button type="button" className="sp-pick" disabled={!items.length} aria-label="Tools" onClick={() => setPicking(true)}>
-                <span className="name">{items.length ? `${enabled(items, tools)} ${enabled(items, tools) === 1 ? "tool" : "tools"}` : "All tools"}</span><Caret />
-              </button>
-              {items.length > 0 && <p className="sp-hint">{toolsLine(items, tools)}</p>}
-            </div>
-          </div>
-          <div className="sp-row top">
-            <span className="sp-label">Reports to</span>
-            <Dropdown size="inline" mono label="Reports to" value={parent} onChange={setParent}
-              options={[{ value: "", label: <span className="sans">Nobody</span> }, ...roles.map((r) => ({ value: r, label: r }))]} />
-          </div>
-          <div className="sp-row field">
-            <span className="sp-label">First task</span>
-            <div className="sp-grow">
-              <TextField aria-label="First task" value={task} placeholder="Optional, for example “Add retry metrics”" onChange={setTask} />
-              {many
-                ? <span className="sp-hint">Each of the {count} starts on it.{parent && <> Or <code>{parent}</code> hands work out.</>}</span>
-                : parent && <span className="sp-hint">Or <code>{parent}</code> hands one out.</span>}
-            </div>
-          </div>
-          <div className="sp-row top">
-            <span className="sp-label">Runs in</span>
-            <div className="sp-grow" style={{ gap: "var(--spacing-3)" }}>
-              <div className="sp-switch">
-                <div>
-                  <span className="sp-text">Run in a container</span>
-                  <p className="sp-soft">{canContain(agent) ? "Off: works in its own copy and can read other files on this Mac. On: can read only its copy, inside a Docker container."
-                    : `${kindName(agent)} can’t run in a container. It works in its own copy and can read other files on this Mac.`}</p>
-                </div>
-                {canContain(agent) && <Toggle label="Run in a container" checked={inContainer} onChange={setInContainer} />}
+          <div className="sp-add-group">
+            <div className="sp-task">
+              <label htmlFor={taskId}>First task</label>
+              <textarea {...PLAIN_TEXT} id={taskId} value={task} placeholder={placeholder} onChange={(e) => setTask(e.target.value)} />
+              <div className="sp-runs">
+                <AgentKindPicker value={{ agent, model: model || null, effort: effort || null }} installed={clis ?? {}} models={models} onInstall={setInstalling}
+                  onChange={(c) => { if (c.agent !== agent) switchCli(c.agent); else { setModel(c.model ?? ""); setEffort(c.effort ?? ""); } }} />
+                <PermissionMenu role={many ? `${names[0]} to ${names[count - 1]}` : names[0]} value={levelNow} onChange={setLevel} noBranch={noBranch} tip={LEVEL_TIP[levelNow]} />
+                <ToolsDropdown items={items} value={tools} suggested={suggested} roleKind={kind} onChange={setTools} tip={toolsTip(items, tools)} />
               </div>
-              {inContainer && <ContainerLine key={agent} agent={agent} action={addLabel} onReady={setContainerReady} onTurnOff={() => setInContainer(false)} />}
-              {inContainer && canShareSignin(agent) && (
-                <div className="sp-switch">
-                  <div>
-                    <span className="sp-text">Let it use my {cliName} sign-in</span>
-                    <p className="sp-soft">{shareSignin ? `On: it can read your ${cliName} sign-in file, read-only, and no other file of yours.` : "Off: it asks you to sign in once, in its terminal."}</p>
-                  </div>
-                  <Toggle label={`Let it use my ${cliName} sign-in`} checked={shareSignin} onChange={setShareSignin} />
-                </div>
-              )}
             </div>
+            {!isFullKind(agent) && <p className="sp-soft">Assieme can’t tell when {kindName(agent)} is stuck.</p>}
           </div>
-          <p className="sp-hint">Your choices stay for the next Add agent in this team.</p>
+          <div className="sp-add-group wide">
+            <div className="sp-setting">
+              <span className="sp-text">{many ? "Report to" : "Reports to"}</span>
+              <span className="ui-dropdown inline">
+                <MenuButton className={`ui-dropdown-field${parent ? " mono" : ""}`} width={312} align="end"
+                  ariaLabel={`${many ? "Report to" : "Reports to"} ${parent || "Nobody"}`} label={<DropdownLabel>{parent || "Nobody"}</DropdownLabel>}>
+                  {team_.map((r) => (
+                    <MenuItem key={r} mono picture={face(r)} checked={parent === r} indent={!!lead && r !== lead} onSelect={() => setParent(r)}>
+                      {r === lead ? <>{r} <span className="sp-lead">leads the team</span></> : r}
+                    </MenuItem>
+                  ))}
+                  <MenuDivider />
+                  <MenuItem checked={!parent} detail="Only you give it work" onSelect={() => setParent("")}>Nobody</MenuItem>
+                </MenuButton>
+              </span>
+            </div>
+            <div className="sp-run-in">
+              {canContain(agent) ? <>
+                <div className="sp-setting">
+                  <span className="sp-text">{many ? "Run in containers" : "Run in a container"}</span>
+                  <Toggle label={many ? "Run in containers" : "Run in a container"} checked={inContainer} onChange={setInContainer}
+                    tip={inContainer ? many ? "Containers on: they can read only their copies" : "Container on: it can read only its copy" : undefined} />
+                </div>
+                {inContainer ? <ContainerLine key={agent} agent={agent} many={many} onReady={setContainerReady} />
+                  : <p className="sp-soft">{many ? "Off: they can read other files on this Mac." : "Off: it can read other files on this Mac."}</p>}
+              </> : <p className="sp-soft">{kindName(agent)} can’t run in a container. It can read other files on this Mac.</p>}
+            </div>
+            {inContainer && canShareSignin(agent) && (
+              <div className="sp-setting">
+                <div>
+                  <span className="sp-text">Let it use my {cliName} sign-in</span>
+                  <p className="sp-soft">{shareSignin ? `On: it can read your ${cliName} sign-in file, read-only, and no other file of yours.` : "Off: it asks you to sign in once, in its terminal."}</p>
+                </div>
+                <Toggle label={`Let it use my ${cliName} sign-in`} checked={shareSignin} onChange={setShareSignin} />
+              </div>
+            )}
+          </div>
           {problem && (
             <div className="sp-error" role="alert">
               {problem.failed.map(([why, who]) => (
@@ -287,10 +303,6 @@ export default function AddAgent({ team, roles, clis, onClose }: {
           )}
         </div>
       </SidePanel>
-      {picking && (
-        <ToolPicker items={items} value={tools} suggested={suggested} roleName={names[0]} roleKind={kind} kindName={kindName(agent)}
-          onDone={(v) => { setTools(v); setPicking(false); }} onClose={() => setPicking(false)} />
-      )}
       {installing && <InstallSheet agent={installing} start="install" status={setup.status} onClose={() => setInstalling(null)} />}
     </>
   );

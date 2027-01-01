@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { containerBuild, containerOpen, containerStatus, openLink, terminalState, type AgentKind, type ContainerState, type RoleDraft } from "./bridge";
 import { errorText } from "./format";
-import { Key, TextAction } from "./ui";
+import { Spinner, TextAction } from "./ui";
 import { usePoll } from "./usePoll";
 import "./Sheets.css";
 
@@ -24,10 +24,9 @@ export function useContainer(on: boolean, agent: RoleDraft["agent"]) {
 /** The build terminal of each coding agent's container while it runs: the build goes on when its line closes. */
 const builds = new Map<AgentKind, string>();
 
-/** The state of containers under Add agent's switch, Paper "Add agent" › "Container line states". `action` names what is
- *  unavailable meanwhile. onReady: whether an agent can start in one now. onTurnOff: "Turn off the container" beside
- *  "Install Docker Desktop…", the way out when Docker is missing. */
-export function ContainerLine({ agent, onReady, onTurnOff, action, pollMs = 3000 }: { agent: AgentKind; onReady?: (ready: boolean) => void; onTurnOff?: () => void; action?: string; pollMs?: number }) {
+/** The one line under Add agent's container switch while it is on, Paper "Add agent": what the container still needs, or
+ *  what it keeps the agent to, with the way to go on. onReady: whether an agent can start in one now. */
+export function ContainerLine({ agent, many = false, onReady, pollMs = 3000 }: { agent: AgentKind; many?: boolean; onReady?: (ready: boolean) => void; pollMs?: number }) {
   const [state, setState] = useState<ContainerState | null>(null);
   const [build, setBuild] = useState(() => builds.get(agent) ?? null); // the build terminal while it runs
   const [error, setError] = useState("");
@@ -66,36 +65,15 @@ export function ContainerLine({ agent, onReady, onTurnOff, action, pollMs = 3000
 
   if (!state) return null;
   const tool = toolName(state.tool);
-  const unavailable = (why: string, until = "") => <span className="status">{action ? `${why}: ${action} is unavailable${until}` : why}</span>;
+  const key = (label: string, onClick: () => void) => <TextAction size="sm" align="end" onClick={onClick}>{label}</TextAction>;
+  const [line, action] = !state.tool ? ["Needs Docker Desktop, about 1.5 GB.", key("Install…", () => void openLink(GET_DOCKER))]
+    : !state.running ? [`${tool} isn’t running.`, state.tool === "docker" && key("Open Docker", () => void act(containerOpen))]
+    : build ? [<><Spinner label={null} /> Building the container…</>]
+    : !state.image_ready ? ["Downloads and builds once, about 1.5 GB.", key("Download and build", () => void act(startBuild))]
+    : [many ? "On: they can read only their copies." : "On: it can read only its copy."];
   return (
     <div className="sp-container">
-      {!state.tool ? (
-        <>
-          <span>Containers need Docker Desktop, and it isn’t installed on this Mac.{" "}
-            {onTurnOff && <><TextAction onClick={onTurnOff}>Turn off the container</TextAction> · </>}
-            <TextAction onClick={() => void openLink(GET_DOCKER)}>Install Docker Desktop…</TextAction></span>
-          {unavailable("Docker missing", " until Docker is installed or the container is turned off.")}
-        </>
-      ) : !state.running ? (
-        <>
-          <span className="actions"><span>{tool} is on this Mac but not running.</span>
-            {state.tool === "docker" && <Key size="sm" onClick={() => void act(containerOpen)}>Open Docker</Key>}</span>
-          {unavailable(`${tool} not running`)}
-        </>
-      ) : build ? (
-        <>
-          <span>Building the container…{action ? ` ${action} is available when this finishes.` : ""}</span>
-          <span className="status">{action ? `Building: ${action} is unavailable` : "Building"}</span>
-        </>
-      ) : !state.image_ready ? (
-        <>
-          <span className="actions"><span>Uses {tool}. The first time, it downloads and builds the container, about 1.5 GB.</span>
-            <Key size="sm" onClick={() => void act(startBuild)}>Download and build</Key></span>
-          {unavailable("Not built yet")}
-        </>
-      ) : (
-        <span>Uses {tool}, already on this Mac. Takes a little longer to start.</span>
-      )}
+      <div><span>{line}</span>{action}</div>
       {(error || pollError) && <span className="sp-error">{error || pollError}</span>}
     </div>
   );
