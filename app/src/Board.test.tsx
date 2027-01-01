@@ -21,6 +21,12 @@ const open = async (data: BoardData, props: Partial<Parameters<typeof Board>[0]>
   await flush();
   return { ...calls, ...view };
 };
+/** A card's lines under its title, without the texts that show on pointing. */
+const news = (id: string) => [...screen.getByTestId(`task-${id}`).querySelectorAll(".task-line")].map((l) => {
+  const line = l.cloneNode(true) as HTMLElement;
+  line.querySelectorAll("[role=tooltip]").forEach((t) => t.remove());
+  return line.textContent;
+});
 const column = (name: string) => within(screen.getByRole("region", { name }));
 
 beforeEach(() => {
@@ -76,14 +82,14 @@ test("the planner's own card says it plans, the head leaves it out, and in Done 
     agent: { role: "planner", state: "working" as const, since_s: 120, detail: "", fix: null, reachable: true } };
   const made = ["2", "3", "4", "5", "6", "7"].map((id) => card(id, id === "7" ? { status: "done", moved_s: 60 } : {}));
   const view = await open(BOARD([card("1", own), ...made]));
-  expect(screen.getByTestId("task-1").textContent).toContain("Planning for 2 min. Its tasks appear here as it adds them.");
+  expect(news("1")).toEqual(["Planning. Its tasks appear here."]);
   expect(screen.getByText(/6 tasks/).textContent).toBe("6 tasks planned by planner, 1 done");
   view.unmount();
   await open(BOARD([card("1", { ...own, status: "done", agent: null, moved_s: 3 * 3600 }), ...made]));
-  expect(screen.getByTestId("task-1").textContent).toContain("6 tasks made 3 hours ago");
+  expect(news("1")).toEqual(["planner made 6 tasks"]);
 });
 
-test("a doing card counts minutes below an hour and names the time from then; a paused one resumes at its agent", async () => {
+test("a working card has no line, its musician says since when; a paused one resumes at its agent", async () => {
   const agent = (over: object) => ({ role: "builder-1", state: "working" as const, since_s: 120, detail: "", fix: null, reachable: true, ...over });
   const pause = { id: "p", text: "No progress.", buttons: [{ id: "resume", label: "Resume", kind: "action" as const }], pause: { at: "14:12", of: "x" } };
   const { term } = await open(BOARD([
@@ -93,16 +99,16 @@ test("a doing card counts minutes below an hour and names the time from then; a 
     card("4", { status: "review", said: "Committed. Ready to review.", branch: BRANCH }),
     card("5", { status: "done", said: "merged into main", moved_s: 7200 }),
   ]));
-  expect(screen.getByTestId("task-1").textContent).toContain("Working for 2 min");
-  expect(screen.getByTestId("task-2").textContent).toMatch(/Working since \d\d:\d\d/);
+  expect([news("1"), news("2")]).toEqual([[], []]);
+  expect(screen.getByTestId("task-1").querySelector(".task-face")).toHaveAccessibleDescription(/^Working since \d\d:\d\d$/);
   const paused = screen.getByTestId("task-3");
-  expect(paused.textContent).toContain("Paused at 14:12. The task waits until builder-1 resumes.");
-  expect(paused.className).not.toContain("needs");
-  expect(within(paused).queryByRole("button", { name: "Resume" })).toBeNull(); // the card's own buttons are at the agent
-  fireEvent.click(within(paused).getByRole("button", { name: "Resume builder-1" }));
+  expect(news("3")).toEqual(["Paused at 14:12"]);
+  expect(within(paused).getByText("Paused at 14:12")).toHaveAccessibleDescription("The task waits until builder-1 resumes.");
+  fireEvent.click(within(paused).getByRole("button", { name: "Resume" })); // its own buttons are at the agent
+  expect(b.paneAct).not.toHaveBeenCalled();
   expect(term).toHaveBeenCalledWith("builder-1");
   expect(screen.getByTestId("task-4").textContent).not.toContain("Ready to review");
-  expect(screen.getByTestId("task-5").textContent).toMatch(/Merged at \d\d:\d\d/);
+  expect(news("5")[0]).toMatch(/^builder-1, merged \d\d:\d\d$/);
 });
 
 test("Assieme helping, and a running preview with a still mark", async () => {
@@ -111,10 +117,9 @@ test("Assieme helping, and a running preview with a still mark", async () => {
     card("1", { status: "doing", agent: { role: "builder-1", state: "stuck", since_s: 60, detail: "", fix: null, reachable: true } }),
     card("2", { status: "review", branch: BRANCH }),
   ]), { helping: ["builder-1"] });
-  expect(screen.getByTestId("task-1").textContent).toContain("Assieme is helping it");
-  expect(screen.getByTestId("task-1").textContent).not.toContain("seems stuck");
+  expect(news("1")).toEqual(["Assieme is helping it"]);
   const preview = screen.getByTestId("task-2");
-  expect(preview.textContent).toContain("Preview running at localhost:5175");
+  expect(within(preview).getByRole("button", { name: "Open preview" })).toHaveAccessibleDescription("Running at localhost:5175");
   expect(preview.querySelector(".ui-spinner")).toBeNull();
 });
 
@@ -126,70 +131,81 @@ test("cards sit in their columns, with the head counting them, and no planner na
   expect(screen.getByText(/3 tasks/).textContent).toBe("3 tasks, 1 done");
   expect(screen.queryByText(/Today:/)).toBeNull();
   expect(column("To do").getByText("task 1")).toBeTruthy();
-  expect(column("To do").getByText("Not assigned yet")).toBeTruthy();
+  expect(news("1")).toEqual([]); // nobody has it: "Give it to" says so
   expect(column("Doing").getByText("task 2")).toBeTruthy();
-  expect(column("Done").getByText("212 tests pass · 9 min ago")).toBeTruthy();
+  expect(news("3")).toEqual(["builder-1, 212 tests pass"]);
   expect(screen.queryByText(/see retry\.py/)).toBeNull(); // a done card keeps to what happened
   expect(column("Review").queryByText(/No work to review yet/)).toBeNull(); // Paper leaves an empty column empty
 });
 
-test("a doing card shows its agent, and its fix when the agent needs you", async () => {
-  const fix = { id: "f1", text: "Seems stuck.", buttons: [{ id: "b1", label: "Ask it to try another way", kind: "action" as const }] };
-  const { term } = await open(BOARD([
-    card("1", { status: "doing", agent: { role: "builder-1", state: "working", since_s: 120, detail: "", fix: null, reachable: true } }),
-    card("2", { status: "doing", role: "builder-3", agent: { role: "builder-3", state: "stuck", since_s: 1080, detail: "", fix, reachable: true } }),
-  ]));
-  expect(screen.getByTestId("task-1").textContent).toContain("Working for 2 min");
-  const stuck = screen.getByTestId("task-2");
-  expect(stuck.className).toContain("needs");
-  expect(stuck.textContent).toContain("seems stuck · 18 min");
-  fireEvent.click(within(stuck).getByRole("button", { name: "Ask it to try another way" }));
-  await flush();
-  expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "builder-3", fix: "f1", button: "b1" });
-  expect(b.boardGet).toHaveBeenCalledTimes(2); // it reads again after the press
-  fireEvent.click(within(stuck).getByRole("button", { name: "Write a reply" }));
-  expect(term).toHaveBeenCalledWith("builder-3");
+test("a card whose agent makes no progress, has work waiting or asks says so in a few words, and opens the agent", async () => {
+  const agent = (role: string, state: Pane["state"]) => ({ status: "doing" as const, role, agent: { role, state, since_s: 1080, detail: "", reachable: true,
+    fix: { id: "f1", text: "Use a flag?", buttons: [{ id: "b1", label: "Yes", kind: "answer" as const }] } } });
+  const { term } = await open(BOARD([card("1", agent("builder-1", "asking")), card("2", agent("builder-3", "stuck")), card("3", agent("builder-2", "waiting"))]));
+  expect([news("1"), news("2"), news("3")]).toEqual([["Has a question"], ["No progress"], ["Has work waiting"]]);
+  expect(screen.queryByText(/Use a flag/)).toBeNull(); // the question and its answers are at the agent
+  expect(screen.queryByRole("button", { name: "Yes" })).toBeNull();
+  const press = (id: string, name: string) => fireEvent.click(within(screen.getByTestId(`task-${id}`)).getByRole("button", { name }));
+  press("1", "Answer");
+  press("2", "See why");
+  press("3", "See why");
+  expect(term.mock.calls).toEqual([["builder-1"], ["builder-3"], ["builder-2"]]);
 });
 
-test("a review card shows its branch, and Review changes opens that agent's review", async () => {
+test("at a limit, idle or stopped: the card says it quietly, with no key", async () => {
+  const agent = (state: Pane["state"]) => ({ status: "doing" as const, agent: { role: "builder-1", state, since_s: 5, detail: "", fix: null, reachable: true } });
+  await open(BOARD([card("1", agent("at-limit")), card("2", agent("idle")), card("3", agent("exited")), card("4")]));
+  expect(["1", "2", "3", "4"].map(news)).toEqual([["Waiting for a limit"], ["Not working right now"], ["Stopped"], ["builder-1 takes it next"]]);
+  expect(screen.queryByRole("button", { name: /Answer|See why|Resume/ })).toBeNull();
+});
+
+test("a review card shows its branch, and Review opens that agent's review", async () => {
   const { review } = await open(BOARD([
-    card("1", { status: "review", branch: { ahead: 2, files: 3, add: 42, del: 6, tests: { state: "ok", text: "Tests pass" }, notes: ["reviewer", "reviewer"] } }),
+    card("1", { status: "review", branch: { ahead: 2, files: 3, add: 42, del: 6, tests: { state: "ok", text: "Tests pass, 212 of 212", passed: 212, failed: 0 }, notes: ["reviewer", "qa", "reviewer"] } }),
     card("2", { status: "review", role: "builder-2", branch: { ahead: 0, files: 0, add: 0, del: 0, tests: null, notes: [] } }),
     card("3", { status: "review", role: "builder-9", branch: null, note: "ready when you are" }),
+    card("4", { status: "review", role: "builder-4", branch: { ...BRANCH, tests: { state: "none", text: "Tests passed earlier" } } }),
+    card("5", { status: "review", role: "builder-5", branch: { ...BRANCH, tests: { state: "ok", text: "Tests pass, 9 of 10", passed: 9, failed: 1 } } }),
   ]));
   const one = screen.getByTestId("task-1");
-  expect(one.textContent).toContain("3 files · +42 −6");
-  expect(one.textContent).toContain("Tests pass");
-  expect(one.textContent).toContain("reviewer left 2 comments");
-  fireEvent.click(within(one).getByRole("button", { name: "Review changes" }));
+  expect(news("1")).toEqual(["Tests pass", "3 comments"]);
+  // a second fact shows on keyboard focus too
+  for (const [words, tip] of [["Tests pass", "212 of 212, after the last edit"], ["3 comments", "From reviewer and qa"], ["+42 −6", "3 files"]]) {
+    const el = within(one).getByText((_, e) => e?.textContent === words && e.hasAttribute("tabindex"));
+    expect(el).toHaveAttribute("tabindex", "0");
+    expect(el).toHaveAccessibleDescription(tip);
+  }
+  fireEvent.click(within(one).getByRole("button", { name: "Review" }));
   expect(review).toHaveBeenCalledWith("shop", "builder-1");
-  expect(within(screen.getByTestId("task-2")).queryByRole("button", { name: "Review changes" })).toBeNull();
-  expect(screen.getByTestId("task-3").textContent).toContain("ready when you are");
+  expect(within(screen.getByTestId("task-2")).queryByRole("button", { name: "Review" })).toBeNull();
+  expect(screen.getByTestId("task-3").textContent).not.toContain("ready when you are"); // its notes are in Edit…
+  expect([news("4"), news("5")]).toEqual([["Tests passed earlier"], ["Tests pass, 9 of 10"]]); // the service's words, where they say more
   expect(screen.queryByText(/No work to review yet/)).toBeNull();
 });
 
-test("a card waiting for the person says so, and a fresh merge stands out", async () => {
-  await open(BOARD([
-    card("1", { role: null, needs_you: true, note: "see retry.py", said: "Waiting for your answer on the flag" }),
+test("a card waiting for the person says so, and Answer opens who asks; a merge says when", async () => {
+  const { term } = await open(BOARD([
+    card("1", { role: null, needs_you: true, note: "see retry.py", said: "planner asks: flag or main?" }),
     card("2", { status: "done", said: "merged into main", moved_s: 5 }),
-    card("3", { status: "done", said: "merged into main", moved_s: 5000 }),
     card("4", { status: "done", note: "merged into the notes only", moved_s: 5 }),
-    card("5", { role: null, needs_you: true, note: "see retry.py" }),
+    card("5", { role: null, by: "you", needs_you: true, note: "see retry.py" }),
+    card("6", { role: "builder-2", needs_you: true, said: "Flag or main?" }),
   ]));
-  expect(screen.getByTestId("task-1").querySelector(".task-waits")?.textContent).toBe("Waiting for your answer on the flag");
-  expect(screen.getByTestId("task-2").textContent).toMatch(/Merged at \d\d:\d\d/);
-  expect(screen.getByTestId("task-2").className).toContain("merged");
-  expect(screen.getByTestId("task-3").className).not.toContain("merged");
-  expect(screen.getByTestId("task-4").className).not.toContain("merged");
-  expect(screen.getByTestId("task-5").querySelector(".task-waits")?.textContent).toBe("Waiting for your answer");
+  expect([news("1"), news("5"), news("6")]).toEqual([["planner asks: flag or main?"], ["Waiting for your answer"], ["Has a question"]]);
+  expect(within(screen.getByTestId("task-1")).getByText("planner").tagName).toBe("CODE");
+  fireEvent.click(within(screen.getByTestId("task-1")).getByRole("button", { name: "Answer" }));
+  expect(term).toHaveBeenLastCalledWith("planner");
+  expect(within(screen.getByTestId("task-5")).queryByRole("button", { name: "Answer" })).toBeNull(); // no agent to open
+  fireEvent.click(within(screen.getByTestId("task-6")).getByRole("button", { name: "Answer" }));
+  expect(term).toHaveBeenLastCalledWith("builder-2");
+  expect(news("2")[0]).toMatch(/^builder-1, merged \d\d:\d\d$/);
+  expect(news("4")).toEqual(["builder-1"]);
 });
 
-test("a card shows its latest line, or its notes until there is one; Edit… changes the notes", async () => {
+test("a card's notes and its agent's latest line are not on it; Edit… has the notes", async () => {
   b.boardEdit.mockResolvedValue({});
   await open(BOARD([card("1", { note: "see retry.py" }), card("2", { note: "see retry.py", said: "halfway there" })]));
-  expect(screen.getByTestId("task-1").textContent).toContain("see retry.py");
-  expect(screen.getByTestId("task-2").textContent).toContain("halfway there");
-  expect(screen.getByTestId("task-2").textContent).not.toContain("see retry.py");
+  expect(screen.queryByText(/see retry\.py|halfway there/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "More for task 2" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /Edit/ }));
   expect((screen.getByLabelText("Notes") as HTMLTextAreaElement).value).toBe("see retry.py");
@@ -383,14 +399,14 @@ test("a review card previews its branch: start, then open and stop, or see why i
   expect(b.previewStart).toHaveBeenCalledWith("shop", "builder-1", null, false, null);
   await flush();
   const two = screen.getByTestId("task-2");
-  expect(two.textContent).toContain("Preview running at localhost:5175");
   fireEvent.click(within(two).getByRole("button", { name: "Open preview" }));
   expect(b.openLink).toHaveBeenCalledWith("http://localhost:5175");
-  fireEvent.click(within(two).getByRole("button", { name: "Stop preview" }));
+  fireEvent.click(within(two).getByRole("button", { name: "More for task 2" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop preview/ }));
   await flush();
   expect(b.previewStop).toHaveBeenCalledWith("shop", "builder-2");
   const three = screen.getByTestId("task-3");
-  expect(three.textContent).toContain("The preview didn’t start");
+  expect(news("3")).toEqual(["The preview didn’t start"]);
   fireEvent.click(within(three).getByRole("button", { name: "See why" }));
   expect(review).toHaveBeenCalledWith("shop", "builder-3");
 });
@@ -560,19 +576,6 @@ test("an empty board, with or without a planner, offers + New task; it says so w
   expect(task).toHaveBeenCalled();
 });
 
-test("number keys answer one card: the first question, or the one in focus; the others show no numbers", async () => {
-  const asking = (id: string, role: string, ask?: "permission") => card(id, { status: "doing", role, agent: { role, state: "asking", since_s: 5, detail: "", reachable: true,
-    fix: { id: `fix-${role}`, text: "Go?", ask, buttons: [{ id: "yes", label: "Yes", kind: "answer" }, { id: "no", label: "No", kind: "answer" }] } } });
-  await open(BOARD([asking("1", "builder-1", "permission"), asking("2", "builder-2"), asking("3", "builder-3")]));
-  const numbered = () => screen.getAllByRole("button", { name: "Yes" }).map((k) => k.getAttribute("aria-keyshortcuts"));
-  expect(numbered(), "a permission request needs a click, so it never holds the numbers").toEqual([null, "1", null]);
-  fireEvent.focus(screen.getByTestId("task-3"));
-  expect(numbered()).toEqual([null, null, "1"]);
-  fireEvent.keyDown(screen.getByTestId("task-3"), { key: "1" });
-  await flush();
-  expect(b.paneAct.mock.calls).toEqual([[{ team: "shop", role: "builder-3", fix: "fix-builder-3", button: "yes" }]]);
-});
-
 test("an edit the brain refuses keeps the sheet open with the words typed, and says why", async () => {
   b.boardEdit.mockRejectedValueOnce(new Error("Notes can have up to 2,000 characters.")).mockResolvedValue({});
   await open(BOARD([card("1")]));
@@ -643,23 +646,15 @@ test("undoing several moves takes back every card it can, says how many, and off
 
 test("a Review card without commits keeps its agent's sentence", async () => {
   await open(BOARD([card("1", { status: "review", said: "No change needed.", branch: { ...BRANCH, ahead: 0, files: 0, add: 0, del: 0 } })]));
-  expect(screen.getByTestId("task-1").textContent).toContain("No change needed.");
+  expect(screen.getByTestId("task-1").textContent).toContain("No change needed."); // and no Review key
+  expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
 });
 
-test("an agent that asks while Assieme's help is still on the map is shown with its numbered answers", async () => {
+test("an agent that asks while Assieme's help is still on the map is shown as asking", async () => {
   const agent = { role: "builder-1", state: "asking" as const, since_s: 5, detail: "", reachable: true,
     fix: { id: "f", text: "Go?", buttons: [{ id: "yes", label: "Yes", kind: "answer" as const }] } };
   await open(BOARD([card("1", { status: "doing", agent })]), { helping: ["builder-1"] });
-  const asking = screen.getByTestId("task-1");
-  expect(asking.textContent).not.toContain("Assieme is helping it");
-  expect(within(asking).getByRole("button", { name: "Yes" })).toHaveAttribute("aria-keyshortcuts", "1");
-});
-
-test("an unassigned card's own line comes before Not assigned yet", async () => {
-  await open(BOARD([card("1", { role: null, note: "see retry.py" })]));
-  const text = screen.getByTestId("task-1").textContent!;
-  expect(text).toContain("see retry.py");
-  expect(text.indexOf("see retry.py")).toBeLessThan(text.indexOf("Not assigned yet"));
+  expect(news("1")).toEqual(["Has a question"]);
 });
 
 test("moving two cards that stops partway still says the moved work isn't merged", async () => {
@@ -699,18 +694,8 @@ test("the times are counted back from now, and a pause at the daily limit says s
       card("2", { status: "done", said: "merged into main", moved_s: 7440 }),
       card("3", { status: "doing", agent: { ...agent, state: "stuck", fix: spent as never } }),
     ]));
-    expect(screen.getByTestId("task-1").textContent).toContain("Working since 13:06");
-    expect(screen.getByTestId("task-2").textContent).toContain("Merged at 13:02");
-    expect(screen.getByTestId("task-3").textContent).toContain("Paused at the daily limit");
+    expect(screen.getByTestId("task-1").querySelector(".task-face")).toHaveAccessibleDescription("Working since 13:06");
+    expect(news("2")).toEqual(["builder-1, merged 13:02"]);
+    expect(news("3")).toEqual(["Paused at the daily limit"]);
   } finally { vi.useRealTimers(); }
-});
-
-test("number keys skip a paused card and one Assieme is helping", async () => {
-  const fix = (role: string, over = {}) => ({ id: `fix-${role}`, text: "Go?", buttons: [{ id: "yes", label: "Yes", kind: "answer" as const }], ...over });
-  const stall = (id: string, role: string, over = {}) => card(id, { status: "doing", role,
-    agent: { role, state: "stuck", since_s: 5, detail: "", reachable: true, fix: fix(role, over) } });
-  await open(BOARD([stall("1", "builder-1", { pause: { at: "14:12", of: "x" } }), stall("2", "builder-2"), stall("3", "builder-3")]),
-    { helping: ["builder-2"] });
-  expect(screen.getAllByRole("button", { name: "Yes" }).map((k) => k.getAttribute("aria-keyshortcuts"))).toEqual(["1"]);
-  expect(within(screen.getByTestId("task-3")).getByRole("button", { name: "Yes" })).toHaveAttribute("aria-keyshortcuts", "1");
 });

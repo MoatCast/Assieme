@@ -23,39 +23,33 @@
 .board-empty h3 { margin: 0; color: var(--color-text); font: 500 var(--text-lg)/var(--leading-lg) var(--font-ui); }
 .board-empty p { margin: 0; }
 
-/* A card. */
-.task { display: flex; flex-direction: column; gap: var(--spacing-3); flex-shrink: 0; padding: var(--spacing-3); box-sizing: border-box;
+/* A card, from Paper BoardCard. */
+.task { position: relative; display: flex; flex-direction: column; gap: var(--spacing-2); flex-shrink: 0; padding: var(--spacing-3); box-sizing: border-box;
   background: var(--color-raised); border-radius: var(--radius-card); box-shadow: inset 0 0 0 1px var(--color-border);
-  color: var(--color-text-mute); font-size: var(--text-sm); line-height: var(--leading-body); }
-.task.needs { background: var(--color-needs-you-tint); box-shadow: inset 0 0 0 1px var(--color-needs-you-border); }
-.task.merged { box-shadow: inset 0 0 0 1px var(--color-working); }
+  color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }
+.task:hover { box-shadow: inset 0 0 0 1px var(--color-control-edge); }
+.task.done { gap: var(--spacing-1); }
 .task-head { display: flex; align-items: flex-start; gap: var(--spacing-2); }
 .task-title { flex: 1; min-width: 0; color: var(--color-text); font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); overflow-wrap: anywhere; }
 .task.resting .task-title { color: var(--color-text-soft); }
-.task-head .task-more { margin-top: -2px; }
-.task-line { display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--spacing-2); }
-.task-line .ui-mark { margin-top: 3px; }
-.task-line > span:not(.ui-mark) { flex: 1 1 0; min-width: 0; }
-.task-unassigned { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-3); }
-
-/* Who, as a sprite beside its name. */
-.task-who { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); }
-.task-seat { display: inline-flex; align-items: center; gap: var(--spacing-2); }
-.task-seat .name { color: var(--color-text); font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); }
-.task.resting .task-seat .name { color: var(--color-text-soft); }
-.task .says, .task-waits { color: var(--color-needs-you-text); }
-.task-helped { color: var(--color-assieme); }
-.task-paused { color: var(--color-text); }
-.task .add { color: var(--color-diff-add-text); font-weight: 400; }
-.task .del { color: var(--color-diff-del-text); font-weight: 400; }
-
-/* Checks on a card: Paper StatusMark before each. */
-.task-checks { display: flex; flex-direction: column; gap: var(--spacing-2); color: var(--color-text); }
-.task-checks .check-warn { color: var(--color-note-text); }
-.task-checks .check-running { color: var(--color-assieme); }
-.task-preview { display: flex; flex: 1 1 0; min-width: 0; flex-direction: column; align-items: flex-start; }
-.task .card-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-1) var(--spacing-3); }
-.task > .ui-key { align-self: flex-start; }
+/* ••• and ×: over the end of the title, on pointing and on keyboard focus. */
+.task-tools { position: absolute; top: calc(var(--spacing-3) - 2px); right: var(--spacing-2); display: flex; padding-left: var(--spacing-6);
+  background: linear-gradient(to right, transparent, var(--color-raised) var(--spacing-6)); opacity: 0; }
+.task:is(:hover, :focus-within) .task-tools, .task-tools:has([aria-expanded="true"]) { opacity: 1; }
+.task-body { display: flex; align-items: flex-end; gap: var(--spacing-2); }
+.task-news { align-self: stretch; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-1); overflow-wrap: anywhere; }
+.task-news .name { color: var(--color-text-soft); }
+.task-face { flex-shrink: 0; line-height: 0; }
+.task-line { display: flex; align-items: flex-start; gap: var(--spacing-2); }
+.task-line.mute { color: var(--color-text-mute); }
+.task-line.needs { color: var(--color-needs-you-text); }
+.task-line.note { color: var(--color-note-text); }
+.task-line.assieme { color: var(--color-assieme); }
+.task-actions { display: flex; align-items: center; gap: var(--spacing-3); padding-top: var(--spacing-1); }
+.task-size { margin-left: auto; white-space: nowrap; }
+.task-size b { font-weight: 400; }
+.task .add { color: var(--color-diff-add-text); }
+.task .del { color: var(--color-diff-del-text); }
 .task:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; } /* outside, the column cuts it */
 .task { -webkit-user-select: none; user-select: none; } /* a press on a card starts a drag, never a text selection */
 .task.dragging { opacity: 0.4; }
