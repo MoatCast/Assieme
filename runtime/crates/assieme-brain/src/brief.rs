@@ -120,8 +120,8 @@ pub fn remove(team: &str, id: &str) -> Result<Value, BrainError> {
     .map(|b| b.unwrap_or_default())
 }
 
-/// The person changes a decision's answer from its Dropdown: one of the answers the question offered, when it offered
-/// any. The decision keeps its question, agent and time; agents read the new answer in the brief.
+/// The person changes a decision's answer from its Dropdown, to one the question offered or to their own words. The
+/// decision keeps its question, agent, offered answers and time; agents read the new answer in the brief.
 pub fn answer(team: &str, id: &str, answer: &str) -> Result<Value, BrainError> {
     let a = clip(answer, 500);
     if a.is_empty() {
@@ -133,11 +133,6 @@ pub fn answer(team: &str, id: &str, answer: &str) -> Result<Value, BrainError> {
             why = Some("This decision was removed.");
             return false;
         };
-        let offered = d["options"].as_array().filter(|o| !o.is_empty());
-        if offered.is_some_and(|o| !o.iter().any(|x| x.as_str() == Some(a.as_str()))) {
-            why = Some("Choose one of the answers the question offered.");
-            return false;
-        }
         d["a"] = json!(a);
         d["by"] = json!("you");
         true
@@ -205,9 +200,9 @@ mod tests {
         assert!(text("shop", true).contains("- Which date library? -> jiff, as the core has it"));
     }
 
-    /// A decision keeps the answers its question offered; the person picks another of them, and only one of them.
+    /// A decision keeps the answers its question offered; the person picks another of them, or writes their own.
     #[test]
-    fn a_decision_answer_changes_to_one_it_offered() {
+    fn a_decision_answer_changes_to_any_other() {
         let _env = util::lock(&crate::testkit::ENV);
         let tmp = crate::testkit::Temp::new();
         tmp.set_env();
@@ -221,7 +216,10 @@ mod tests {
             (b["decisions"][0]["a"].as_str(), b["decisions"][0]["role"].as_str()),
             (Some("To main"), Some("builder-1"))
         );
-        assert!(answer("shop", &id, "Somewhere else").unwrap_err().message.contains("offered"));
+        let own = answer("shop", &id, "Somewhere else").unwrap();
+        assert_eq!(own["decisions"][0]["a"], "Somewhere else");
+        assert_eq!(own["decisions"][0]["options"], json!(options));
+        assert!(answer("shop", &id, "  ").is_err());
         assert!(answer("shop", "gone", "To main").unwrap_err().message.contains("removed"));
         let free = add("shop", "reviewer", "Name?", "cart", &[], "agent", None).unwrap().unwrap();
         let free_id = free["decisions"][1]["id"].as_str().unwrap().to_string();
