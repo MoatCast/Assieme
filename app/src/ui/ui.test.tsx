@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
 import { AnswerKeys, CheckRow, Dropdown, IconButton, Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, Radio, Segmented, Sheet, SidePanel, StatusMark, TerminalFrame, TextAction, Toggle } from ".";
@@ -103,6 +103,86 @@ test("IconButton: named by what it does; the flag says whether it is on", () => 
   expect(screen.getByRole("button", { name: "More" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Mark for follow-up" }).getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByRole("button", { name: "Close the find bar" })).toBeTruthy();
+});
+
+const focus = (el: HTMLElement) => act(() => el.focus());
+
+test("IconButton: every icon says its name on focus, in a hover text and never in a title", () => {
+  const names = { more: "More", close: "Close", flag: "Mark for follow-up", list: "Hide the list", reply: "Write a reply", previous: "Previous",
+    next: "Next", editor: "Open in editor", edit: "Edit", remove: "Remove", expand: "Open full size", shrink: "Show the list", settings: "Settings",
+    history: "Show history", add: "New task", bell: "Pause notifications for 1 hour", "bell-off": "Resume notifications" } as const;
+  for (const [icon, name] of Object.entries(names)) {
+    const { unmount } = render(<IconButton icon={icon as keyof typeof names} />);
+    const button = screen.getByRole("button", { name });
+    expect(button, icon).not.toHaveAttribute("title");
+    expect(button.querySelector("svg")!.children.length, icon).toBeGreaterThan(0);
+    focus(button);
+    expect(screen.getByRole("tooltip"), icon).toHaveTextContent(new RegExp(`^${name}$`));
+    unmount();
+  }
+});
+
+test("IconButton: a tip and a shortcut show in place of the name, which stays the label; words beside the icon need none", () => {
+  const { unmount } = render(<IconButton icon="flag" aria-label="Mark planner for follow-up" tip="Mark for follow-up" keys="⌘⇧L" />);
+  const flag = screen.getByRole("button", { name: "Mark planner for follow-up" });
+  focus(flag);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("Mark for follow-up ⌘⇧L");
+  expect(flag).toHaveAttribute("aria-pressed", "false");
+  unmount();
+  render(<IconButton icon="list">2 agents need you</IconButton>);
+  focus(screen.getByRole("button"));
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+test("IconButton: an open history says what a click does, and is not a pressed button", () => {
+  const { rerender } = render(<IconButton icon="history" />);
+  expect(screen.getByRole("button", { name: "Show history" })).not.toHaveAttribute("aria-pressed");
+  rerender(<IconButton icon="history" on />);
+  expect(screen.getByRole("button", { name: "Hide history" })).not.toHaveAttribute("aria-pressed");
+});
+
+test("IconButton: the question mark explains on focus and on a click, and the text is its description", () => {
+  render(<IconButton icon="help" aria-label="About tools" tip={["One.", "Two."]} />);
+  const help = screen.getByRole("button", { name: "About tools" });
+  expect(help).toHaveAccessibleDescription("One. Two.");
+  const paragraphs = () => [...screen.getByRole("tooltip").children].map((c) => c.textContent);
+  focus(help);
+  expect(paragraphs()).toEqual(["One.", "Two."]);
+  act(() => help.blur());
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.click(help);
+  expect(paragraphs()).toEqual(["One.", "Two."]);
+});
+
+test("Segmented: the arrows reach an unavailable choice that says why, and don't choose it", () => {
+  const onChange = vi.fn();
+  render(<Segmented label="Start from" value="new" onChange={onChange}
+    options={[{ value: "new", label: "New" }, { value: "saved", label: "Saved team", disabled: true, tip: "You have no saved team yet" }, { value: "file", label: "File" }]} />);
+  const [first, saved] = screen.getAllByRole("radio");
+  focus(first);
+  fireEvent.keyDown(first, { key: "ArrowRight" });
+  expect(saved).toHaveFocus();
+  expect(screen.getByRole("tooltip")).toHaveTextContent("You have no saved team yet");
+  fireEvent.click(saved);
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.keyDown(saved, { key: "ArrowRight" });
+  expect(onChange).toHaveBeenLastCalledWith("file");
+});
+
+test("Toggle, MenuButton and Dropdown say a second fact; an open menu hides it", () => {
+  render(<>
+    <Toggle label="Keep awake" checked onChange={() => {}} tip="Only while agents run" />
+    <MenuButton label="Appearance" tip="Light comes later"><MenuItem checked={false}>Dark</MenuItem></MenuButton>
+    <Dropdown label="Limit" value="a" onChange={() => {}} options={[{ value: "a", label: "None" }]} tip="For each day" />
+  </>);
+  expect(screen.getByRole("switch", { name: "Keep awake" })).toHaveAccessibleDescription("Only while agents run");
+  expect(screen.getByRole("button", { name: "Limit None" })).toHaveAccessibleDescription("For each day");
+  const menu = screen.getByRole("button", { name: "Appearance" });
+  focus(menu);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("Light comes later");
+  fireEvent.click(menu);
+  expect(screen.getByRole("menu")).toBeTruthy();
+  expect(screen.queryByRole("tooltip")).toBeNull();
 });
 
 test("SidePanel: × and the scrim close it", () => {

@@ -298,7 +298,7 @@ export default function Window({ team, opening = null, bar = null, starting, ope
   const needing = noList ? model?.needs.length ?? 0 : 0; // with the list out of sight, its button says who waits
   const needWords = needing ? `${plural(needing, "agent")} ${needing === 1 ? "needs" : "need"} you` : "";
   const listButton = bar && createPortal(
-    <IconButton icon="list" className={needing ? "needs" : ""} title={`${noList ? "Show" : "Hide"} the list (⌃⌘S)`} onClick={() => hideList(!noList)}
+    <IconButton icon="list" className={needing ? "needs" : ""} tip={noList ? "Show the list" : "Hide the list"} keys="⌃⌘S" onClick={() => hideList(!noList)}
       aria-label={[noList ? "Show the list" : "Hide the list", needWords].filter(Boolean).join(", ")}>{needWords && <><StatusMark state="needs" />{needWords}</>}</IconButton>, bar);
 
   const offer = <CutOff teams={cutOff.filter((t) => t !== offered)} full={!team} onStarted={onCutOffStarted} />;

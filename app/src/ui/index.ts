@@ -1,7 +1,7 @@
 export { AnswerKeys, Key, TextAction, type Ask } from "./Key";
 export { Sheet, SidePanel } from "./Sheet";
 export { MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote } from "./Menu";
-export { Chip, IconButton, PLAIN_TEXT, Segmented, Toggle } from "./Controls";
+export { Chip, type Icon, IconButton, PLAIN_TEXT, Segmented, Toggle } from "./Controls";
 export { AssiemeBadge, CheckRow, Notice, Spinner, StatusMark, TerminalFrame, withCode, type Check, type Mark } from "./Status";
 export { Checkbox, Dropdown, DropdownLabel, TextField } from "./Fields";
 export { InlineNote, QuestionCard, type CardTone } from "./Cards";

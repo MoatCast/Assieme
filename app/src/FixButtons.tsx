@@ -160,7 +160,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
 
 /** Write a reply: an icon beside answer keys, in words where it is the only way to answer. */
 export const WriteReply = ({ icon, onClick }: { icon: boolean; onClick: () => void }) => (icon
-  ? <IconButton icon="reply" lg className="reply" title="Write a reply" onClick={onClick} />
+  ? <IconButton icon="reply" lg className="reply" onClick={onClick} />
   : <TextAction className="reply" onClick={onClick}>Write a reply</TextAction>);
 
 /** Closes an agent's question and sends no answer; its next question shows again. Not on a permission request, whose "Don't allow" does that. */
@@ -181,7 +181,7 @@ export function Dismiss({ team, pane, disabled, onChanged, onNote }: {
       setBusy(false);
     }
   };
-  return <IconButton icon="close" lg aria-label="Dismiss" title="Dismiss" disabled={disabled || busy} onClick={() => void dismiss()} />;
+  return <IconButton icon="close" lg aria-label="Dismiss" disabled={disabled || busy} onClick={() => void dismiss()} />;
 }
 
 /** `role`: the agent was stuck, so the reply set it going again. */

@@ -115,7 +115,10 @@ test("the queue keeps what is merged and what was left for later, and the number
   await show({ role: "codex-1", queue: { order, past, onSelect } }); // back at the one left: it stands in its place again
   expect(screen.getByText("Review 2 of 4 in merge order")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "2 codex-1 now reviewing" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled(); // only a merged one before it
+  expect(screen.getByRole("button", { name: "Previous" })).toHaveAttribute("aria-disabled", "true"); // only a merged one before it
+  onSelect.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+  expect(onSelect).not.toHaveBeenCalled();
   const onPass = vi.fn();
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   cleanup();

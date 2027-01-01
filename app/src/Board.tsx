@@ -239,7 +239,7 @@ export function Task({ team, card, pv, digits, helping, planning, made, onChange
         {(choosing || chosen) && <Checkbox checked={chosen} onChange={onChoose} aria-label={`Choose ${card.title}`} />}
         <div className="task-title" title={card.own ? card.title : undefined}>{card.own ? taskTitle(card.title) : card.title}</div>
         <CardMenu card={card} onGive={onGive} onEdit={onEdit} onMove={onMove} onRemove={onRemove} />
-        {done && <IconButton icon="close" className="task-more" aria-label={`Remove ${card.title}`} title="Remove" onClick={onRemove} />}
+        {done && <IconButton icon="close" className="task-more" aria-label={`Remove ${card.title}`} tip="Remove" onClick={onRemove} />}
       </div>
       {card.needs_you && (
         <div className="task-line task-waits"><StatusMark state="needs" label="Needs you" />

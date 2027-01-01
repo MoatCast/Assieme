@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
 import { PLAIN_TEXT } from "./Controls";
 import { coded, StatusMark } from "./Status";
+import { Tooltip } from "./Tooltip";
 import "./ui.css";
 
 const ITEMS = '[role^="menuitem"]:not(:disabled)';
@@ -25,7 +26,7 @@ function moveFocus(e: React.KeyboardEvent, items: HTMLElement[]) {
 
 /** A button that opens a popover menu (Paper "Appearance menu open", "This Mac menu"). Arrow keys, Home and End move
  *  between items; Escape or Tab closes and focus returns to the button; a click outside or on an item closes it. */
-export function MenuButton({ label, children, className = "", align = "start", width, ariaLabel, onOpen, buttonProps }: {
+export function MenuButton({ label, children, className = "", align = "start", width, ariaLabel, onOpen, buttonProps, tip }: {
   label: ReactNode;
   children: ReactNode;
   className?: string;
@@ -36,6 +37,8 @@ export function MenuButton({ label, children, className = "", align = "start", w
   onOpen?: () => void;
   /** More attributes for the button (Dropdown: its name, description, invalid and disabled). */
   buttonProps?: ButtonHTMLAttributes<HTMLButtonElement>;
+  /** A second fact, or why it can't be used, on pointing at the button and on keyboard focus. */
+  tip?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
@@ -120,13 +123,16 @@ export function MenuButton({ label, children, className = "", align = "start", w
     if (item && !item.hasAttribute("data-keep-open")) close();
   };
 
+  const opener = (
+    <button ref={button} type="button" className={className} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
+      aria-label={ariaLabel} {...buttonProps} onClick={() => setOpen((o) => !o)}
+      onKeyDown={(e) => e.key === "ArrowDown" && !open && (e.preventDefault(), setOpen(true))}>
+      {label}
+    </button>
+  );
   return (
     <span className="ui-menu-anchor" ref={anchor}>
-      <button ref={button} type="button" className={className} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
-        aria-label={ariaLabel} {...buttonProps} onClick={() => setOpen((o) => !o)}
-        onKeyDown={(e) => e.key === "ArrowDown" && !open && (e.preventDefault(), setOpen(true))}>
-        {label}
-      </button>
+      {tip ? <Tooltip text={tip}>{opener}</Tooltip> : opener}
       {open && (
         <div ref={menu} id={id} role="menu" className="ui-menu" style={{ ...(width ? { width } : {}), ...at }}
           onKeyDown={onKeyDown} onClick={onClick}>

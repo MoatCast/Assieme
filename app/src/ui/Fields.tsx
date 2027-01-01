@@ -21,7 +21,7 @@ export const DropdownLabel = ({ children }: { children: ReactNode }) => (
  *  sentence or a row, with only an underline until pointed at. Arrow Down or a click opens the menu on the chosen item;
  *  arrows, Home and End move; Escape closes. `label` names it for a screen reader (the row names it on screen), or
  *  above the field too with `showLabel`; `error` marks it invalid and is read with it. */
-export function Dropdown<T extends string>({ options, value, onChange, label, size = "md", error, mono, disabled, wide, showLabel }: {
+export function Dropdown<T extends string>({ options, value, onChange, label, size = "md", error, mono, disabled, wide, showLabel, tip }: {
   /** `hint`: a quiet word at the end of the option's row, such as an agent's state. */
   options: { value: T; label: ReactNode; detail?: ReactNode; hint?: ReactNode; disabled?: boolean }[];
   value: T;
@@ -34,13 +34,15 @@ export function Dropdown<T extends string>({ options, value, onChange, label, si
   /** The 360 px menu, for lists of teams or machines. */
   wide?: boolean;
   showLabel?: boolean;
+  /** A second fact, or why it can't be used, on pointing at the field and on keyboard focus. */
+  tip?: ReactNode;
 }) {
   const id = useId();
   const chosen = options.find((o) => o.value === value);
   return (
     <div className={`ui-dropdown ${size}`}>
       <span id={`${id}-name`} className="ui-field-label" hidden={!showLabel}>{label}</span>
-      <MenuButton className={`ui-dropdown-field${mono ? " mono" : ""}`} width={wide ? 360 : undefined}
+      <MenuButton className={`ui-dropdown-field${mono ? " mono" : ""}`} width={wide ? 360 : undefined} tip={tip}
         label={<DropdownLabel><span id={`${id}-value`}>{coded(chosen?.label)}</span></DropdownLabel>}
         buttonProps={{ disabled, "aria-labelledby": `${id}-name ${id}-value`, "aria-invalid": error ? true : undefined,
           "aria-describedby": error ? `${id}-error` : undefined }}>

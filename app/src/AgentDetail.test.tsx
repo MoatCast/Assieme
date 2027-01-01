@@ -247,7 +247,9 @@ test("instructions can’t be opened while Improve runs; its text waits for Save
   b.improveBrief.mockReturnValue(new Promise((yes) => { answer = yes; }));
   await open(D());
   await click("Improve with Claude");
-  expect(screen.getByRole("button", { name: "Edit the instructions" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Edit the instructions" })).toHaveAttribute("aria-disabled", "true");
+  await click("Edit the instructions");
+  screen.getByRole("button", { name: "Edit the instructions" }); // still here: it did not open
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   await act(async () => answer({ brief: "Split it by file." }));
   screen.getByText("Split it by file.");

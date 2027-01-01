@@ -61,7 +61,7 @@ function Text({ label, text, on, many, onChoose, onChange, onDone }: {
 /** Instructions for an agent or a role (Paper "Instructions"): its part of the task, then each line on how it works. Every change
  *  applies as it is made, so each way of closing keeps it. */
 export default function Instructions({ title, subtitle, icon, who, brief, onBrief, lines, onLines, asked, name, links, onClose }: {
-  title: ReactNode; subtitle: string; icon?: ReactNode;
+  title: ReactNode; subtitle?: string; icon?: ReactNode;
   /** `writtenFor`. */
   who: string;
   /** Its part of the task; left out for a role. */
@@ -132,7 +132,7 @@ export default function Instructions({ title, subtitle, icon, who, brief, onBrie
                       <div className="instr-yours">
                         {change !== undefined && <span>{deleted ? "Deleted by you." : "Changed by you."}</span>}
                         {change !== undefined && <TextAction size="sm" onClick={() => { put(id, own); setOn(null); }}>Put back Assieme’s line</TextAction>}
-                        {!deleted && <IconButton icon="remove" aria-label="Delete" title="Delete" onClick={() => { put(id, ""); setOn(null); }} />}
+                        {!deleted && <IconButton icon="remove" aria-label="Delete" onClick={() => { put(id, ""); setOn(null); }} />}
                       </div>
                     )}
                   </div>
@@ -143,7 +143,7 @@ export default function Instructions({ title, subtitle, icon, who, brief, onBrie
                   <Text label="Your line" text={fill(t, of.words)} {...row(`+${i}`)} onChange={(x) => setAdded(i, x)} />
                   <div className="instr-yours">
                     <span>Added by you.</span>
-                    <IconButton icon="remove" aria-label="Delete" title="Delete" onClick={() => { setAdded(i, null); setOn(null); }} />
+                    <IconButton icon="remove" aria-label="Delete" onClick={() => { setAdded(i, null); setOn(null); }} />
                   </div>
                 </div>
               ))}
