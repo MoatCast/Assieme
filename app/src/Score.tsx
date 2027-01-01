@@ -4,8 +4,8 @@ import type { TeamMap, Timeline } from "./bridge";
 import { clock } from "./format";
 import type { Instrument } from "./instruments";
 import Musician, { poseFor } from "./Musician";
-import { FixNotes, Note, said } from "./FixNotes";
-import { COLUMN_GAP, NAMES, assiemeWords, barText, details, lineEnd, scoreModel, teamNotes, ticks, type FixNote, type Bar, type MarkState, type Range, type ScoreRow, type Watch } from "./teamView";
+import { FixNotes, HelpedLine, Note, said } from "./FixNotes";
+import { COLUMN_GAP, NAMES, barText, details, helpedLine, lineEnd, scoreModel, teamNotes, ticks, type FixNote, type Bar, type MarkState, type Range, type ScoreRow, type Watch } from "./teamView";
 import { Segmented, StatusMark, TextAction, Tooltip } from "./ui";
 import "./Score.css";
 
@@ -26,6 +26,9 @@ export type ViewProps = {
   /** null when Assieme doesn't watch: a finished team, one it doesn't run, fixes switched off. */
   watch?: Watch | null;
   fixesOn?: boolean;
+  /** Assieme's line under the view is open and shows what it did. */
+  helpOpen: boolean;
+  onHelpOpen: (open: boolean) => void;
   onActivity: () => void;
   /** The fixes' settings; absent on a team Assieme only watches. */
   onOpenFixes?: () => void;
@@ -82,7 +85,7 @@ export function ViewNote({ problem, reading }: { problem?: string | null; readin
 const LEGEND: Record<Bar["kind"], string> = { working: "Working", no_progress: "No progress", waiting: "Waiting for you" };
 
 /** Each agent over time: what it did today, when it waited or made no progress, and where Assieme helped. */
-export default function Score({ team, map, timeline, finished, now, onSelect, switcher, problem, starting = [], watch = null, fixesOn, onActivity, onOpenFixes }: ViewProps & { finished: boolean }) {
+export default function Score({ team, map, timeline, finished, now, onSelect, switcher, problem, starting = [], watch = null, fixesOn, helpOpen, onHelpOpen, onActivity, onOpenFixes }: ViewProps & { finished: boolean }) {
   const [ref, width] = useWidth();
   const narrow = width > 0 && width < NARROW;
   const [chosen, setChosen] = useState<Range>("4h");
@@ -110,7 +113,7 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
   const seen = (t: number) => t >= m.from && t <= m.to;
   const middle = (i: number) => (i + 0.5) * ROW;
   const indexOf = (role: string) => rows.findIndex((r) => r.role === role);
-  const assieme = rows.length + (folded.length ? 1 : 0);
+  const assieme = rows.length + (folded.length ? 1 : 0); // the index of Assieme's line
   const helps = m.helps.filter((h) => seen(h.at));
   const lit = pointed ?? focused;
   const handovers = [...rows, ...folded].flatMap((r) => r.received.map((x) => ({ from: x.from, to: r.role, at: x.at })))
@@ -118,6 +121,9 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
   const edge = (narrow ? 0.25 : 0.12) * (m.to - m.from); // a label nearer to an end would run into the end's own
   const round = (m.begun ? ticks(m.from, m.to, narrow ? 2 : 4) : []).filter((t) => t > m.from + edge && t < m.to - edge);
   const { notes, more } = teamNotes(map, now, watch);
+  const helped = helpedLine(map, now, finished, starting);
+  const canOpen = notes.length > 0 || !!onOpenFixes;
+  const opened = helpOpen && canOpen && helped !== null; // Assieme's line is one more row, with its notes under it
   /** Where a note's dot stands; the team's start can be a minute before its first agent's. Null: before the time shown. */
   const noteAt = (n: FixNote) => {
     if (n.kind === "watching") return running ? track - 0.5 : null;
@@ -135,7 +141,7 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
 
   const body = <>
     <ViewNote problem={problem} reading={reading} />
-    {!drawn && !problem && <div className="score-room" style={{ height: assieme * ROW }} />}{/* the note takes the last row's place: the page stays still when the rows come */}
+    {!drawn && !problem && <div className="score-room" style={{ height: (assieme - (helped === null ? 1 : 0)) * ROW }} />}{/* the note takes the last row's place: the page stays still when the rows come */}
     {drawn && (
       <div className="score-grid">
         <div className="score-axis" aria-hidden="true">
@@ -173,15 +179,17 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
               <span className="score-track" />
             </li>
           )}
-          <li className="score-row assieme">
-            <span className="view-name"><span className="role">Assieme</span><span className="sr-only">{assiemeWords(map, now, finished, starting)}</span></span>
-            <span className="score-track"><i className="line" /></span>
-          </li>
+          {helped !== null && (
+            <li className={`score-helped${opened ? " open" : ""}`}>
+              <HelpedLine words={helped} open={opened} row={opened} onOpen={canOpen ? onHelpOpen : undefined} />
+              {opened && <span className="score-track"><i className="line" /></span>}
+            </li>
+          )}
         </ul>
-        <div className="score-under" aria-hidden="true">{round.map((t) => <i key={t} style={{ left: left(t) }} />)}{running && <i className="now" />}</div>
+        <div className="score-under" aria-hidden="true" style={{ bottom: helped === null || opened ? 0 : ROW }}>{/* the last row ends them */}{round.map((t) => <i key={t} style={{ left: left(t) }} />)}{running && <i className="now" />}</div>
         <div className="score-over" aria-hidden="true">
-          {setupX !== null && <i className="dot own" style={{ left: setupX, top: middle(assieme) }} />}
-          {helps.map((h, i) => {
+          {opened && setupX !== null && <i className="dot own" style={{ left: setupX, top: middle(assieme) }} />}
+          {opened && helps.map((h, i) => {
             const row = indexOf(h.role);
             return (
               <span key={i}>
@@ -215,8 +223,8 @@ export default function Score({ team, map, timeline, finished, now, onSelect, sw
   </>;
   return <>
     <ViewFrame refTo={ref} className={`score${narrow ? " narrow" : ""}`} title="Today, agent by agent" legend={drawn ? legend : null} tools={tools} body={body} />
-    <FixNotes notes={notes} more={more} xs={drawn ? notes.map(noteAt) : undefined} trackWidth={track} stacked={narrow}
-      fixesOn={fixesOn} onActivity={onActivity} onOpenFixes={onOpenFixes} />
+    {opened && <FixNotes notes={notes} more={more} xs={drawn ? notes.map(noteAt) : undefined} trackWidth={track} stacked={narrow}
+      fixesOn={fixesOn} onActivity={onActivity} onOpenFixes={onOpenFixes} />}
   </>;
 }
 

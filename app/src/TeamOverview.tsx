@@ -18,39 +18,38 @@ import { useTeamCard } from "./useTeamCard";
 
 const flat = (items: ListModel["working"]): Row[] => items.flatMap((x) => (isGroup(x) ? x.rows : [x]));
 
-/** Score or Flow: one choice for every team, kept like the musicians' setting (musicianMode.ts). */
-const VIEW_KEY = "assieme.overviewView";
-const CHANGED = "assieme-overview-view"; // this window: the storage event only reaches the other windows
 type View = "score" | "flow";
 const VIEWS = [{ value: "score" as View, label: "Score", tip: "Each agent over time" }, { value: "flow" as View, label: "Flow", tip: "How work moves between agents" }];
+const CHANGED = "assieme-choice"; // this window: the storage event only reaches the other windows
 
-function savedView(): View {
-  try {
-    return localStorage.getItem(VIEW_KEY) === "flow" ? "flow" : "score";
-  } catch {
-    return "score";
-  }
-}
-
-function useView(): [View, (v: View) => void] {
-  const [view, setView] = useState(savedView);
+/** One choice for every team and window, kept like the musicians' setting (musicianMode.ts). The first of `values` is the
+ *  default and is not stored. */
+function useStored<T extends string>(key: string, values: readonly [T, ...T[]]): [T, (v: T) => void] {
+  const saved = () => {
+    try {
+      return values.find((v) => v === localStorage.getItem(key)) ?? values[0];
+    } catch {
+      return values[0];
+    }
+  };
+  const [value, setValue] = useState(saved);
   useEffect(() => {
-    const follow = () => setView(savedView());
-    const fromOther = (e: StorageEvent) => (e.key === VIEW_KEY || e.key === null) && follow();
+    const follow = () => setValue(saved());
+    const fromOther = (e: StorageEvent) => (e.key === key || e.key === null) && follow();
     window.addEventListener(CHANGED, follow);
     window.addEventListener("storage", fromOther);
     return () => {
       window.removeEventListener(CHANGED, follow);
       window.removeEventListener("storage", fromOther);
     };
-  }, []);
-  return [view, (v) => {
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return [value, (v) => {
     try {
-      if (v === "score") localStorage.removeItem(VIEW_KEY);
-      else localStorage.setItem(VIEW_KEY, v);
+      if (v === values[0]) localStorage.removeItem(key);
+      else localStorage.setItem(key, v);
       window.dispatchEvent(new Event(CHANGED));
     } catch {
-      setView(v); // storage refused: the choice lasts until the screen closes
+      setValue(v); // storage refused: the choice lasts until the screen closes
     }
   }];
 }
@@ -59,7 +58,8 @@ function useView(): [View, (v: View) => void] {
 function TeamView({ team, map, day, ...rest }: {
   team: string; map: TeamMap; day: ReturnType<typeof useTimeline>; finished: boolean;
 } & Pick<ViewProps, "onSelect" | "starting" | "watch" | "fixesOn" | "onActivity" | "onOpenFixes">) {
-  const [view, setView] = useView();
+  const [view, setView] = useStored<View>("assieme.overviewView", ["score", "flow"]);
+  const [help, setHelp] = useStored("assieme.helpOpen", ["closed", "open"]);
   // The control sits in the view it changes: focus follows it into the next one.
   const box = useRef<HTMLDivElement>(null);
   const moved = useRef(false);
@@ -68,7 +68,7 @@ function TeamView({ team, map, day, ...rest }: {
     moved.current = false;
   }, [view]);
   const props = {
-    team, map, ...rest, ...day,
+    team, map, ...rest, ...day, helpOpen: help === "open", onHelpOpen: (open: boolean) => setHelp(open ? "open" : "closed"),
     switcher: <Segmented size="sm" label="View" value={view} onChange={(v) => { moved.current = v !== view; setView(v); }} options={VIEWS} />,
   };
   // Both stand in one place, the other one unseen, so the page does not move when the person switches.

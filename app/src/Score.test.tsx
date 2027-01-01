@@ -28,7 +28,7 @@ const LINE: Timeline = {
   handovers: [gave("planner", "builder-1", "11:39"), gave("planner", "builder-2", "11:39"), gave("builder-2", "reviewer", "13:34")],
 };
 const show = async (over: Partial<Parameters<typeof Score>[0]> = {}, map: Partial<TeamMap> = {}) => {
-  const props = { team: "shop", map: { ...TEAM, ...map }, timeline: LINE, finished: false, now: t("14:32"), onSelect: vi.fn(), onActivity: vi.fn(), onOpenFixes: vi.fn(), ...over };
+  const props = { team: "shop", map: { ...TEAM, ...map }, timeline: LINE, finished: false, now: t("14:32"), onSelect: vi.fn(), helpOpen: false, onHelpOpen: vi.fn(), onActivity: vi.fn(), onOpenFixes: vi.fn(), ...over };
   const view = render(<Score {...props} />);
   await flush();
   return { ...props, view };
@@ -60,18 +60,28 @@ test("each agent is one button that says its state and opens it", async () => {
   expect(screen.getByRole("region", { name: "Today, agent by agent" }).style.height).toBe(""); // a small team leaves no empty space
 });
 
-test("Assieme's line: the agents it helped, or how many it watches", async () => {
+test("Assieme's line: how often it helped, or how many it watches; closed it shows no row and no notes", async () => {
   const { view } = await show();
-  expect(screen.getByText("Watching 4 agents")).toBeInTheDocument();
+  expect(screen.getByText("Assieme is watching 4 agents")).toBeInTheDocument();
   view.unmount();
-  await show({}, { done: [fixRow("reviewer", "fixed", "13:41", { day: DAY, action: "quiet" }), fixRow("builder-1", "checking", "14:22", { day: DAY })] });
-  expect(screen.getByText("Last helped at 14:22")).toBeInTheDocument();
+  const closed = await show({}, { done: [fixRow("reviewer", "fixed", "13:41", { day: DAY })] });
+  expect(document.querySelectorAll("[data-help], .fix-notes, .score-over .reach")).toHaveLength(0);
+  expect(document.querySelectorAll(".score-track .dot")).toHaveLength(1); // the dot on the agent's own bar stays
+  fireEvent.click(screen.getByRole("button", { name: "Assieme helped once today" }));
+  expect(closed.onHelpOpen).toHaveBeenCalledWith(true);
+  closed.view.unmount();
+  const plain = await show({ helpOpen: true, onOpenFixes: undefined });
+  expect(screen.queryByRole("button", { name: /^Assieme/ })).toBeNull(); // neither a note nor a link to open
+  expect(document.querySelector(".fix-notes")).toBeNull();
+  plain.view.unmount();
+  await show({ helpOpen: true }, { done: [fixRow("reviewer", "fixed", "13:41", { day: DAY, action: "quiet" }), fixRow("builder-1", "checking", "14:22", { day: DAY })] });
+  expect(screen.getByRole("button", { name: "Assieme helped 2 times today" })).toHaveAttribute("aria-expanded", "true");
   expect(document.querySelectorAll("[data-help]")).toHaveLength(2);
   expect(agent(/^reviewer/)).toHaveAccessibleDescription(/Assieme helped at 13:41\. reviewer, 13:41\. .*\.$/);
 });
 
-test("Assieme's row counts what it fixed and what it checks, with the notes under it", async () => {
-  await show({}, { fixes_today: { fixed: 2, checking: 1 }, done: [fixRow("builder-1", "checking", "14:22", { day: DAY }), fixRow("reviewer", "fixed", "13:41", { day: DAY }), fixRow("planner", "fixed", "13:02", { day: DAY })] });
+test("Assieme's open row has a dot for each fix, with the notes under it", async () => {
+  await show({ helpOpen: true }, { fixes_today: { fixed: 2, checking: 1 }, done: [fixRow("builder-1", "checking", "14:22", { day: DAY }), fixRow("reviewer", "fixed", "13:41", { day: DAY }), fixRow("planner", "fixed", "13:02", { day: DAY })] });
   expect(screen.getAllByRole("listitem").filter((x) => x.closest(".fix-notes")).map((x) => x.querySelector(".who")!.textContent)).toEqual(["planner 13:02", "reviewer 13:41", "builder-1 14:22"]);
   // 13:02 stands at 397 of 748, and each line starts at its dot
   const dots = [...document.querySelectorAll<HTMLElement>("[data-help]")].map((x) => x.style.left);
@@ -106,7 +116,7 @@ const WATCHING = "When an agent makes no progress or its messages bring no new w
 
 test("a starting team shows its agents before its logs, with its start and no Now", async () => {
   const panes = ["a", "b", "c", "d", "e", "f"].map((r) => pane(r));
-  await show({ timeline: null, starting: panes.map((p) => p.role), now: t("11:20"), watch: { quiet: true, checkedAt: "11:20" } }, { panes, started_ms: null, done: setUp("11:20", 6) });
+  await show({ helpOpen: true, timeline: null, starting: panes.map((p) => p.role), now: t("11:20"), watch: { quiet: true, checkedAt: "11:20" } }, { panes, started_ms: null, done: setUp("11:20", 6) });
   expect(spoken()).toEqual(panes.map((p) => `${p.role}, starting…`));
   expect(document.querySelector(".score-axis")!.textContent).toBe("11:20");
   expect(document.querySelector(".score-under .now")).toBeNull();
@@ -118,26 +128,27 @@ test("a new team's notes: its start and what Assieme watches for, until the firs
   const map = { panes: [pane("builder"), pane("reviewer")], started_ms: t("14:10"), done: setUp("14:10") };
   const watch = { quiet: true, checkedAt: "14:31" };
   const timeline: Timeline = { roles: [{ role: "builder", spans: [busy("14:11", null)], step: 1 }], handovers: [] };
-  const { view } = await show({ timeline, now: t("14:31"), watch }, map);
+  const { view } = await show({ helpOpen: true, timeline, now: t("14:31"), watch }, map);
   expect(notes()).toEqual([["2 agents 14:10", "Each got its own copy of the project and the instructions for its role", "Set up"], ["Watching Now", WATCHING, "No problems, checked at 14:31"]]);
   expect([...document.querySelectorAll(".fix-note-lines path")].map((x) => x.getAttribute("d"))).toEqual(["M8 5V32", "M747.5 16V32"]);
   view.unmount();
-  const { view: held } = await show({ timeline, now: t("14:31"), watch: { ...watch, quiet: false } }, map);
+  const { view: held } = await show({ helpOpen: true, timeline, now: t("14:31"), watch: { ...watch, quiet: false } }, map);
   expect(notes()[1]).toEqual(["Watching Now", WATCHING, undefined]); // an agent waits or is stuck: no claim
   held.unmount();
-  await show({ timeline, now: t("14:31"), watch }, { ...map, done: [fixRow("builder", "fixed", "14:20", { day: DAY }), ...map.done] });
+  await show({ helpOpen: true, timeline, now: t("14:31"), watch }, { ...map, done: [fixRow("builder", "fixed", "14:20", { day: DAY }), ...map.done] });
   expect(notes().map((n) => n[0])).toEqual(["builder 14:20"]);
 });
 
-test("a finished team that needed no fix has only its start as a note", async () => {
-  await show({ finished: true, timeline: { roles: [{ role: "builder", spans: [busy("14:10", "14:31")], step: 1 }], handovers: [] } }, { panes: [idle("builder")], started_ms: t("14:10"), done: setUp("14:10", 1) });
+test("a finished team that needed no fix has no line and no notes", async () => {
+  await show({ helpOpen: true, finished: true, timeline: { roles: [{ role: "builder", spans: [busy("14:10", "14:31")], step: 1 }], handovers: [] } }, { panes: [idle("builder")], started_ms: t("14:10"), done: setUp("14:10", 1) });
   expect(spoken()).toEqual(["builder, finished at 14:31"]);
-  expect(notes()).toEqual([["1 agent 14:10", "It got its own copy of the project and the instructions for its role", "Set up"]]);
+  expect(document.querySelector(".helped")).toBeNull();
+  expect(document.querySelector(".fix-notes")).toBeNull();
 });
 
 test("a narrow window has the notes one below the other, the newest first, without lines", async () => {
   width = 418;
-  await show({}, { done: [fixRow("builder-1", "checking", "14:22", { day: DAY }), fixRow("reviewer", "fixed", "13:41", { day: DAY })] });
+  await show({ helpOpen: true }, { done: [fixRow("builder-1", "checking", "14:22", { day: DAY }), fixRow("reviewer", "fixed", "13:41", { day: DAY })] });
   expect(notes().map((n) => n[0])).toEqual(["builder-1 14:22", "reviewer 13:41"]);
   expect(document.querySelector(".fix-note-lines")).toBeNull();
   expect(document.querySelectorAll("[data-help]")).toHaveLength(2); // the dots stay

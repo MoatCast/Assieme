@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Handover, Pane, Span, TeamMap, Timeline } from "./bridge";
 import { MAP, fixRow, pane } from "./test/fixtures/window";
-import { barText, details, fixNotes, flowLayout, flowModel, gaps, noteLayout, scoreModel, ticks, when, type Range } from "./teamView";
+import { barText, details, fixNotes, flowLayout, flowModel, gaps, helpedLine, noteLayout, scoreModel, ticks, when, type Range } from "./teamView";
 
 const DAY = "2026-12-23";
 const t = (hm: string, day = DAY) => new Date(`${day}T${hm}:00`).getTime();
@@ -354,16 +354,16 @@ test("the map needs room between its columns, or the view is a list", () => {
 
 test("a line goes straight down, or bends into its note", () => {
   expect(noteLayout([295, 408, 527], 748)).toEqual([
-    { left: 0, width: 236, path: "M295 5V16Q295 20 291 20H232Q228 20 228 24V32" },
+    { left: 0, width: 236, path: "M295 5V18Q295 22 291 22H232Q228 22 228 26V32" },
     { left: 256, width: 236, path: "M408 5V32" },
     { left: 512, width: 236, path: "M527 5V32" }]);
 });
 test("right bends mirror left ones", () =>
-  expect(noteLayout([20, 100, 527], 748)[1].path).toBe("M100 5V16Q100 20 104 20H260Q264 20 264 24V32"));
+  expect(noteLayout([20, 100, 527], 748)[1].path).toBe("M100 5V18Q100 22 104 22H260Q264 22 264 26V32"));
 test("two bends that overlap use two lanes, the outer one above", () => {
   const [a, b, c] = noteLayout([500, 510, 520], 748).map((p) => p.path);
   expect(a).toBe("M500 5V8Q500 12 496 12H232Q228 12 228 16V32");
-  expect(b).toBe("M510 5V16Q510 20 506 20H488Q484 20 484 24V32");
+  expect(b).toBe("M510 5V18Q510 22 506 22H488Q484 22 484 26V32");
   expect(c).toBe("M520 5V32");
 });
 test("one note stands under its dot, two share the width", () => {
@@ -374,6 +374,20 @@ test("one note stands under its dot, two share the width", () => {
 });
 test("a fix before the range has a note without a line", () =>
   expect(noteLayout([null, 408, 527], 748)[0].path).toBeNull());
+
+test("Assieme's line: how often it helped today, else how many agents it watches; a finished team without help has none", () => {
+  const says = (done: TeamMap["done"], over: { now?: number; finished?: boolean; starting?: string[]; panes?: Pane[] } = {}) =>
+    helpedLine(MAP({ panes: over.panes ?? [pane("a"), pane("b")], done, started_ms: t("20:00", "2026-12-22") }), over.now ?? t("14:32"), over.finished ?? false, over.starting);
+  const three = [fix("a", "fixed", "14:20"), fix("b", "checking", "14:10"), fix("a", "fixed", "13:00")];
+  expect(says(three)).toBe("Assieme helped 3 times today");
+  expect(says(three.slice(0, 1))).toBe("Assieme helped once today");
+  expect(says(three, { finished: true })).toBe("Assieme helped 3 times today");
+  expect(says([])).toBe("Assieme is watching 2 agents");
+  expect(says([], { panes: [pane("a"), pane("b", { state: "exited" })], starting: ["b"] })).toBe("Assieme is watching 2 agents");
+  expect(says([], { finished: true })).toBeNull();
+  // after midnight a fix of the evening before no longer counts
+  expect(says([fix("a", "fixed", "23:50", { day: "2026-12-22" })], { now: t("00:20") })).toBe("Assieme is watching 2 agents");
+});
 
 const noted = (...done: TeamMap["done"]) => fixNotes(MAP({ panes: [pane("tester"), pane("reviewer"), pane("planner")], done }), t("14:32"));
 const measured = (over: object) => ({ minutes: null, what: "", tokens: null, ...over });

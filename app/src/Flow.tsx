@@ -1,7 +1,7 @@
 import { useId, type CSSProperties } from "react";
 import { Face, StateWords, ViewFrame, ViewNote, useWidth, type ViewProps } from "./Score";
 import { FixNotes } from "./FixNotes";
-import { assiemeWords, flowLayout, flowModel, teamNotes, type FlowAgent, type FlowMap } from "./teamView";
+import { flowLayout, flowModel, helpedLine, teamNotes, type FlowAgent, type FlowMap } from "./teamView";
 import { AssiemeBadge, StatusMark } from "./ui";
 import "./Flow.css";
 
@@ -70,7 +70,7 @@ export default function Flow({ team, map, timeline, finished, now, onSelect, swi
       : <ol className="flow-list">{steps}</ol>)}
     <div className="flow-assieme">
       <span className="view-name"><span className="view-face badge" aria-hidden="true"><AssiemeBadge /></span><span className="role">Assieme</span></span>
-      <StateWords mark={null} words={assiemeWords(map, now, finished, starting)} />
+      <StateWords mark={null} words={helpedLine(map, now, finished, starting) ?? ""} />
     </div>
   </>;
   const legend = drawn && any && <span><svg width="20" height="10" viewBox="0 0 20 10"><path className="flow-line" d="M1 5h17M14 1l4 4-4 4" /></svg>Work handed over, and when</span>;

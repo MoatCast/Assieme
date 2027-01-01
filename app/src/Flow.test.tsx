@@ -18,7 +18,7 @@ const roles = (n: number) => Array.from({ length: n }, (_, i) => `a${i}`);
 const line = (n: number): Timeline => ({ roles: roles(n).map((role, i) => ({ role, step: i ? 2 : 1, spans: [{ from: iso("09:00"), to: null, state: "busy" }] })),
   handovers: roles(n).slice(1).map((r) => gave("a0", r, "09:30")) });
 const show = async (over: Partial<Parameters<typeof Flow>[0]> = {}) => {
-  const props = { team: "shop", map: MAP({ panes: roles(8).map((r) => pane(r)) }), timeline: line(8), finished: false, now: t("14:32"), onSelect: vi.fn(), onActivity: vi.fn(), onOpenFixes: vi.fn(), ...over };
+  const props = { team: "shop", map: MAP({ panes: roles(8).map((r) => pane(r)) }), timeline: line(8), finished: false, now: t("14:32"), onSelect: vi.fn(), helpOpen: false, onHelpOpen: vi.fn(), onActivity: vi.fn(), onOpenFixes: vi.fn(), ...over };
   const view = render(<Flow {...props} />);
   await flush();
   return { ...props, view };
@@ -88,7 +88,7 @@ test("before work is handed over the cards stand without lines, and not while to
 
 test("Assieme's row and its notes stand under the map, without lines, at the Score's height", async () => {
   await show({ map: MAP({ panes: roles(6).map((r) => pane(r)), fixes_today: { fixed: 1, checking: 0 }, done: [fixRow("a1", "fixed", "13:02", { day: DAY })] }), timeline: line(6) });
-  expect(document.querySelector(".flow-assieme")!.textContent).toContain("1 fixed");
+  expect(document.querySelector(".flow-assieme")!.textContent).toContain("Assieme helped once today");
   expect(document.querySelector(".fix-note-item .who")!.textContent).toBe("a1 13:02");
   expect(document.querySelector(".fix-note-lines")).toBeNull();
   // Paper: the Score of six agents is 280 high, and Flow's notes stand 12 px nearer to it

@@ -162,13 +162,11 @@ export function teamNotes(map: TeamMap, now: number, watch: Watch | null): { not
   return { notes: [setupNote(map, now), watching].filter((n) => n !== null), more: 0 };
 }
 
-/** The words at the end of Assieme's own line. */
-export function assiemeWords(map: TeamMap, now: number, finished: boolean, starting: string[] = []): string {
-  const { fixed = 0, checking = 0 } = map.fixes_today ?? {};
-  const counted = [fixed && `${fixed} fixed`, checking && `${checking} checking`].filter(Boolean).join(", ");
-  const last = helpsOf(map, now).pop();
-  return counted || (last ? `Last helped ${atWhen(last.at, now)}` : finished ? "No fixes needed"
-    : `Watching ${plural(map.panes.filter((p) => p.state !== "exited" || starting.includes(p.role)).length, "agent")}`);
+/** What Assieme's line under the view says. Null: a finished team that needed no help has no line. */
+export function helpedLine(map: TeamMap, now: number, finished: boolean, starting: string[] = []): string | null {
+  const times = fixNotes(map, now).length;
+  if (times) return `Assieme helped ${times === 1 ? "once" : `${times} times`} today`;
+  return finished ? null : `Assieme is watching ${plural(map.panes.filter((p) => p.state !== "exited" || starting.includes(p.role)).length, "agent")}`;
 }
 
 // ---- an agent's state, in the list's words
@@ -278,7 +276,7 @@ export const COLUMN_GAP = 12;
 const NOTE = 236;
 const NOTE_GAP = 20;
 const INSET = 8; // a line enters its note at least this far from its corners
-const LANE = 20;
+const LANE = 22;
 
 /** One to three notes under the track, oldest first, and the line from each dot (`xs`, null outside the time shown) down into
  *  its note. y 0 is the middle of Assieme's line, y 32 the notes' top edge. */

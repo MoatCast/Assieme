@@ -31,8 +31,10 @@ button.score-row { cursor: pointer; }
 .score-row:focus-visible { outline-offset: -2px; outline-color: transparent; }
 .score-grid li:has(> .score-row:focus-visible)::after { content: ""; position: absolute; inset: 1px calc(var(--spacing-2) * -1); border-radius: var(--radius-sm); outline: 2px solid var(--color-focus); outline-offset: -2px; pointer-events: none; }
 .score-grid li.lit::before { content: ""; position: absolute; z-index: -1; inset: 1px calc(var(--spacing-2) * -1); border-radius: var(--radius-sm); background: var(--color-raised); }
-.score-row.assieme .role { color: var(--color-assieme); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.score-row.assieme .line { width: 100%; background: var(--color-assieme-border); }
+/* Assieme's line; open, it is a row like the agents' */
+.score-helped { height: var(--spacing-8); }
+.score-helped.open { display: grid; grid-template-columns: var(--view-name) minmax(0, 1fr); column-gap: var(--spacing-3); }
+.score-helped .line { width: 100%; background: var(--color-assieme-border); }
 /* A fix on its agent's bar: 24 px to point at around its dot. Where two are close the later one is on top. */
 .score-track .dot { position: absolute; z-index: 2; top: 50%; display: grid; place-items: center; width: var(--size-hit); height: var(--size-hit); transform: translate(-50%, -50%); }
 .score-track .dot::after { content: ""; box-sizing: border-box; width: 9.5px; height: 9.5px; border: 1.5px solid var(--color-surface); border-radius: 50%; background: var(--color-assieme); }

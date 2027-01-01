@@ -90,7 +90,7 @@ test("what Assieme did stands under the view, once: at most three notes, the lin
   try {
     const done = ["a", "b", "c", "d"].map((r, i) => fixRow(r, "fixed", `13:0${i}`)).reverse();
     const props = await show(MAP({ panes: ["a", "b", "c", "d"].map((r) => pane(r)), done: [...done, fixRow("a", "fixed", "13:00", { day: "2026-12-22" })], fixes_today: { fixed: 4, checking: 0 } }));
-    expect(screen.queryByText(/What Assieme did today/)).toBeNull();
+    openHelp();
     const score = within(document.querySelector<HTMLElement>(".overview-view > :not([inert])")!);
     expect(score.getAllByText("Fixed")).toHaveLength(3);
     fireEvent.click(score.getByRole("button", { name: "See all 4 in Activity ›" })); // yesterday's isn't one of them
@@ -100,6 +100,29 @@ test("what Assieme did stands under the view, once: at most three notes, the lin
   } finally { vi.useRealTimers(); }
 });
 
+test("Assieme's line opens its row in place and is remembered: after a remount, for another team, and in Flow", async () => {
+  const map = MAP({ panes: [pane("a")] });
+  await show(map);
+  const line = () => chosen().getByRole("button", { name: "Assieme is watching 1 agent" });
+  const first = line();
+  expect(first).toHaveAttribute("aria-expanded", "false");
+  expect(document.querySelector(".score ~ .fix-notes")).toBeNull();
+  first.focus();
+  fireEvent.click(first);
+  expect(line()).toBe(first);
+  expect(first).toHaveFocus();
+  expect(first).toHaveAttribute("aria-expanded", "true");
+  expect(document.querySelector(".score ~ .fix-notes")).not.toBeNull();
+  expect(localStorage.getItem("assieme.helpOpen")).toBe("open");
+  cleanup();
+  await show({ ...map, team: "other" }, { team: "other" });
+  fireEvent.click(line());
+  expect(line()).toHaveAttribute("aria-expanded", "false");
+  expect(document.querySelector(".score ~ .fix-notes")).toBeNull();
+  expect(localStorage.getItem("assieme.helpOpen")).toBeNull();
+});
+
+const openHelp = () => fireEvent.click(chosen().getByRole("button", { name: /^Assieme (helped|is watching)/ }));
 const chosen = () => within(document.querySelector<HTMLElement>(".overview-view > :not([inert])")!);
 
 test("a starting team shows every agent, in the team's order", async () => {
@@ -111,10 +134,12 @@ test("a starting team shows every agent, in the team's order", async () => {
 test("no problems is claimed only while no agent waits or is stuck", async () => {
   const NONE = { findings: [], files_changed: false };
   await show(MAP({ panes: [pane("a"), pane("b")] }), { findings: NONE, answeredAt: new Date(2026, 11, 23, 14, 31).getTime() });
+  openHelp();
   expect(chosen().getByText("No problems, checked at 14:31")).toBeInTheDocument();
   for (const p of [pane("b", { state: "asking" }), pane("b", { state: "stuck" }), pane("b", { state: "idle", paused_by_fix: true }), pane("b", { state: "at-limit" })]) {
     cleanup();
     await show(MAP({ panes: [pane("a"), p] }), { findings: NONE });
+    expect(chosen().getByText("Watching")).toBeInTheDocument(); // still open
     expect(screen.queryByText(/No problems/)).toBeNull();
   }
 });
@@ -122,6 +147,7 @@ test("no problems is claimed only while no agent waits or is stuck", async () =>
 test("with the fixes off Assieme doesn't say that it fixes problems", async () => {
   b.getSettings.mockResolvedValue({ ...SETTINGS, fixes: { nudge: "off", compact: "off", quiet: "off" } });
   await show(MAP({ panes: [pane("a")] }));
+  openHelp();
   expect(screen.queryByText(/Assieme fixes it/)).toBeNull();
   expect(chosen().getByRole("button", { name: "Automatic fixes: off ›" })).toBeInTheDocument();
 });
@@ -464,6 +490,7 @@ test("“No problems” is not said while a change waits for the person", async 
   const NONE = { findings: [], files_changed: false };
   const waiting = [waitingFor("tester", 2)];
   const { view, ...props } = await show(MAP({ panes: [pane("a"), pane("b")] }), { findings: NONE });
+  openHelp();
   expect(chosen().getByText(/^No problems/)).toBeInTheDocument();
   const map = MAP({ panes: [pane("a"), pane("tester", { state: "waiting" })] });
   view.rerender(<TeamOverview {...props} map={map} model={listModel(map, waiting, [], {})} waiting={waiting} />);
