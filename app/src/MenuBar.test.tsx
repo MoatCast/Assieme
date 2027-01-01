@@ -343,7 +343,7 @@ test.each<[number, string[], string]>([
 test("what Assieme is checking, a paused agent and a team on another machine each have their row", async () => {
   const today = new Date().toLocaleDateString("sv");
   b.activityList.mockResolvedValue({ rows: [
-    { id: "1", day: today, outcome: "checking", agent: "builder-3", team: "checkout-service" }, { id: "2", day: today, outcome: "fixed", agent: "tester" }, { id: "3", day: today, outcome: "fixed", agent: "tester" },
+    { id: "1", day: today, outcome: "checking", agent: "builder-3", team: "checkout-service" }, { id: "2", day: today, outcome: "fixed", agent: "tester" }, { id: "3", day: today, outcome: "fixed", agent: "tester" }, { id: "4", day: "2026-01-01", outcome: "fixed", agent: "tester" },
   ] });
   b.teamsByMachine.mockResolvedValue({ machines: [{ machine: "gpu", label: "gpu-box", reachable: true, teams: [{ name: "ml-pipeline", running: true, agents: 2, need: 0 }] }] });
   b.menuState.mockResolvedValue({ ...STATE, count: 1, teams: [{ name: "checkout-service", where: "This Mac", need: 1, items: [
