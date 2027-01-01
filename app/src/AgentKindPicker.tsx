@@ -56,7 +56,7 @@ export default function AgentKindPicker({ value, installed, models, onChange, on
             {here.map((k) => {
               const chosen = k.id === value.agent;
               return (
-                <div key={k.id} role="presentation" className={chosen ? "rich-box" : undefined}>
+                <div key={k.id} role="presentation" className={chosen ? "rich-box chosen" : undefined}>
                   <MenuItem {...row(k)} checked={chosen} keepOpen={chosen || k.id !== "antigravity"} onSelect={() => void choose(k.id)}>{k.name}</MenuItem>
                   {chosen && cli && <Settings value={value} cli={cli} model={model} effort={effort} onChange={onChange} />}
                 </div>

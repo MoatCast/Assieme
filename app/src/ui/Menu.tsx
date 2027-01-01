@@ -248,7 +248,8 @@ function MenuRow({ rowMenu, submenu, submenuWidth, extra, item }: {
   );
 }
 
-const TICK = <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="var(--color-text)" strokeWidth="2" strokeLinecap="round"
+/** The mark of the chosen row, for a row that is not a MenuItem. */
+export const TICK = <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="var(--color-text)" strokeWidth="2" strokeLinecap="round"
   strokeLinejoin="round" aria-hidden="true"><path d="M2.5 7.5l3 3 6-7" /></svg>;
 const CHEVRON = <svg className="chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5"
   strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4.5 3 7.5 6l-3 3" /></svg>;

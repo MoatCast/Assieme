@@ -123,7 +123,8 @@
 .rich-menu > * { flex-shrink: 0; }
 .rich-menu .ui-menu-heading { padding-top: var(--spacing-3); color: var(--color-text-soft); }
 .rich-menu .ui-menu-divider { background: var(--color-border-strong); }
-.rich-box { border-radius: var(--radius-row); background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset; }
+.rich-box { border-radius: var(--radius-row); background: var(--color-surface); }
+.rich-box.chosen { box-shadow: var(--color-border-strong) 0 0 0 1px inset; }
 .rich-face { display: block; flex-shrink: 0; width: 40px; height: 40px; border-radius: var(--radius-row); background: var(--color-ground); image-rendering: pixelated; }
 .rich-settings { display: flex; flex-direction: column; gap: var(--spacing-3); padding: var(--spacing-1) var(--spacing-1_5) var(--spacing-3); }
 .rich-settings .ui-menu-row > .ui-menu-item { padding-inline: var(--spacing-1_5); }
@@ -132,3 +133,14 @@
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .rich-effort > span { display: flex; flex-direction: column; }
 .rich-effort strong { color: var(--color-text); font-weight: 600; }
+.rich-columns { display: flex; align-items: center; padding: var(--spacing-2) var(--spacing-3); color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.rich-columns code { font-family: var(--font-code); }
+.rich-columns > span { width: 60px; text-align: center; }
+.rich-columns > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: left; }
+.rich-level { align-items: center; gap: 0; height: 40px; }
+.rich-level .name { display: flex; flex: 1; align-items: center; gap: var(--spacing-2); font-weight: 600; }
+.rich-level .can { display: flex; justify-content: center; width: 60px; }
+.rich-details { display: grid; padding: var(--spacing-3); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.rich-details > div { display: flex; grid-area: 1 / 1; flex-direction: column; gap: var(--spacing-1); }
+.rich-details strong { font-weight: 600; }
+.rich-details > div > span { display: flex; gap: var(--spacing-2); }
