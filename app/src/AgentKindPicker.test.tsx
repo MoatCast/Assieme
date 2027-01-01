@@ -39,6 +39,17 @@ test("Antigravity already connected is picked straight away", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("opened on a setup page, Connect keeps that page's colours", async () => {
+  b.setupStatus.mockResolvedValue(status(false));
+  render(<div className="evening"><div data-colours="team">
+    <AgentKindPicker value={CLAUDE} models={null} installed={{ claude: true, antigravity: true }} onChange={() => {}} onInstall={() => {}} />
+  </div></div>);
+  fireEvent.click(screen.getByRole("button", { name: /Agent: Claude Code/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /Antigravity/ }));
+  await flush();
+  expect(screen.getByRole("dialog").closest(".evening")).toHaveAttribute("data-colours", "team");
+});
+
 test("the Coding agent chip keeps its caret beside the label, whatever other sheets style", async () => { // bug 7
   const style = document.createElement("style");
   style.textContent = boardCss; // it stacks its fields in a column
