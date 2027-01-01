@@ -5,13 +5,13 @@ import { asked, isAnswered, type Answer } from "./answers";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, openLink, queueStartNow, signinOutcome, teamBringBack,
   type ActivityRow, type AgentDetail as Detail, type AgentWork, type CutOffTeam, type HeldAnswer, type Limit, type MergeResult, type Pane, type Queued, type ReviewWaiting, type SigninOutcome, type WaitFor } from "./bridge";
-import AgentDetail, { Recent } from "./AgentDetail";
+import AgentDetail from "./AgentDetail";
+import AgentHistory from "./AgentHistory";
 import { AgentPanelMenu, stoppedNote } from "./AgentPanelMenu";
 import FinishedCard, { type ReviewQueue } from "./FinishedCard";
 import { useUnsent, type Reply, type Sent } from "./FixButtons";
 import { HeldLine, MessageWaiting, type Delivery } from "./MessageWaiting";
 import { NeedsCard, ReturnCard, UsageCard } from "./NeedsCards";
-import FixRow from "./FixRow";
 import { startsOnce } from "./listModel";
 import { guessSeat, useBand } from "./band";
 import Musician from "./Musician";
@@ -480,34 +480,12 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
         </div>
         {beside && (
           <div className="panel-fold">
-            <span className="last">{d?.recent[0] && <><time>{d.recent[0].at}</time> <Recent text={d.recent[0].text} /></>}</span>
+            <span className="last">{d?.recent[0] && <><time>{d.recent[0].at}</time> {d.recent[0].text}</>}</span>
             <TextAction size="sm" onClick={() => setDetails(true)}>What <code>{role}</code> did ›</TextAction>
             {fixes.length > 0 && <button type="button" className="assieme" onClick={onActivity}>Assieme: {fixes.length} ›</button>}
           </div>
         )}
-        {beside && history && (
-          <div className="panel-side">
-            {pane.subagents && (
-              <section data-testid="subagents">
-                <h3>Subagents <code>{role}</code> started</h3>
-                {pane.subagents.map((s, i) => <CheckRow key={i} state={s.state === "silent" ? "note" : s.state}
-                  detail={`${s.state === "silent" ? "No output, " : ""}${s.seconds < 60 ? "under 1 min" : `${Math.round(s.seconds / 60)} min`}`}>{s.task}</CheckRow>)}
-              </section>
-            )}
-            <section data-testid="agent-did">
-              <h3>What <code>{role}</code> did</h3>
-              {(d?.recent ?? []).map((r, i) => <div className="did-row" key={i}><span className="did-at">{r.at}</span><span><Recent text={r.text} /></span></div>)}
-              {d === undefined && <p className="fine">Loading…</p>}
-              {d && !d.recent.length && <p className="fine">No actions yet.</p>}
-            </section>
-            {fixes.length > 0 && (
-              <section className="assieme-did" data-testid="assieme-did">
-                <h3>What Assieme did</h3>
-                {fixes.map((r, i) => <FixRow key={r.id ?? i} row={r} compact team={team} panel={role} onChanged={onChanged} />)}
-              </section>
-            )}
-          </div>
-        )}
+        {beside && history && <AgentHistory team={team} pane={pane} recent={d?.recent} fixes={fixes} onChanged={onChanged} />}
       </div>
       {details && <AgentDetail team={team} role={role} alone={alone} onClose={() => setDetails(false)} onChanged={onChanged} />}
       {removing && (

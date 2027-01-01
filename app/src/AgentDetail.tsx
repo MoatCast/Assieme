@@ -21,16 +21,6 @@ import { useKept } from "./useKept";
 import { usePoll } from "./usePoll";
 import "./AgentDetail.css";
 
-/** "Ran pytest, failed" with the program in the mono face, as on Paper. */
-function Recent({ text }: { text: string }) {
-  // "Ran the tests: 708 passed" and "Committed" are plain; "Ran git 4 times" sets only `git` in code
-  const m = /^((?:Ran|Not allowed to run)(?! the tests\b)|Edited|Not allowed to edit|Took a note from) (.+?)((?:, failed)?(?: \d+ times)?)$/.exec(text);
-  if (!m) return <>{text}</>;
-  return <>{m[1]} <code>{m[2]}</code>{m[3]}</>;
-}
-
-export { Recent };
-
 type Presets = Awaited<ReturnType<typeof teamPresets>>;
 
 const LEVELS: { value: string; label: string }[] = [{ value: "read-only", label: "Read only" }, { value: "safe", label: "Safe" },

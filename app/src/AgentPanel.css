@@ -56,17 +56,36 @@
 .panel-term > .ui-terminal { flex: 1; min-height: 0; }
 .panel-term:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-md); }
 .panel-term .terminal { flex: 1; min-height: 0; }
-/* Paper "History": 260 px beside the terminal; HistoryStep rows. */
+/* Paper "History": 260 px beside the terminal; HistoryStep rows on a line. */
 .panel-side { display: flex; flex-direction: column; gap: var(--spacing-3); width: 260px; flex-shrink: 0; overflow-y: auto; }
+.panel-side:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; border-radius: var(--radius-sm); }
 .panel-side section { display: flex; flex-direction: column; gap: var(--spacing-3); }
 .panel-side h3 { margin: 0; color: var(--color-text-mute); font-size: var(--text-xs); font-weight: 600; line-height: var(--leading-xs); }
-.panel-side h3 code, .panel-fold code { font-family: var(--font-code); }
-.panel-side section + section { padding-top: var(--spacing-3); border-top: 1px solid var(--color-border); }
-.panel-side .assieme-did h3 { color: var(--color-assieme); }
-.did-row { display: flex; gap: var(--spacing-3); color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }
-.did-at { width: 40px; flex-shrink: 0; color: var(--color-text-mute); }
-.did-row code { font-family: var(--font-code); }
-.panel-side .fine { margin: 0; color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.panel-side code, .panel-fold code { font-family: var(--font-code); }
+.panel-side section + * { padding-top: var(--spacing-4); border-top: 1px solid var(--color-border); }
+.panel-side > p { margin: 0; color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.panel-side ol { display: flex; flex-direction: column; margin: 0; padding-inline: 0; list-style: none; }
+.step { display: flex; gap: var(--spacing-3); overflow-wrap: anywhere; }
+.step-mark { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; width: var(--spacing-2); }
+.step-mark::before { content: ""; flex-shrink: 0; width: var(--spacing-2); height: var(--spacing-2); margin-block: calc((var(--leading-body) - var(--spacing-2)) / 2);
+  border-radius: var(--radius-xs); background: var(--color-control-edge); }
+.step.assieme .step-mark::before { background: var(--color-assieme); }
+.step.you .step-mark::before { border-radius: 0; background: var(--color-needs-you); }
+.step:not(:last-child) .step-mark::after { content: ""; flex: 1; width: 1px; background: var(--color-border-strong); }
+.step-words { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-1); flex: 1; min-width: 0; padding-bottom: var(--spacing-5); }
+.step:last-child .step-words { padding-bottom: 0; }
+.step-text, .step-part { color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }
+.step-text.short { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } /* the card has it whole */
+.step-part { color: var(--color-text-soft); }
+.step-after, .step-state { display: flex; align-items: center; gap: var(--spacing-2); color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.step-state { gap: var(--spacing-1); }
+.step-state.checking { color: var(--color-assieme); }
+.step-state.fixed { color: var(--color-text-soft); }
+.step-state.stuck { color: var(--color-needs-you-text); }
+.step-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); }
+.step-actions > .ui-text-action { margin-inline-start: calc(-1 * var(--spacing-2)); } /* its words on the text's edge */
+.step-actions .undo-ask { align-items: flex-start; text-align: left; }
+.step-note { color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
 
 /* Card answers, the hint field (Paper "action results": Give it a hint). */
 .reply-sent { display: flex; align-items: center; gap: var(--spacing-2); margin: 0; color: var(--color-text); font-size: var(--text-sm); line-height: var(--leading-body); }

@@ -39,6 +39,10 @@ const show = async (p: Pane, over: Partial<Parameters<typeof AgentPanel>[0]> = {
   return { ...r, props };
 };
 
+const DID = { name: "What builder-3 and Assieme did" };
+/** The one list of steps beside the terminal. */
+const steps = () => screen.getByRole("list", { name: "History" });
+
 const label = () => screen.getByTestId("card").querySelector(".ui-card-label .label")!.textContent;
 
 beforeEach(() => {
@@ -73,14 +77,13 @@ test("the subagents it started stand above what it did, each with its state and 
     { task: "Read the timeout rules", state: "silent", seconds: 720 },
     { task: "List the tests", state: "done", seconds: 20 },
   ] }));
-  const list = screen.getByTestId("subagents");
-  expect(within(list).getByRole("heading").textContent).toBe("Subagents builder-3 started");
+  const list = screen.getByRole("heading", { name: "Subagents" }).closest("section")!;
   expect([...list.querySelectorAll(".ui-check")].map((r) => r.textContent)).toEqual([
     "In progress: Find every caller of retry 4 min", "Note: Read the timeout rules No output, 12 min", "Done: List the tests under 1 min"]);
-  expect(list.nextElementSibling).toBe(screen.getByTestId("agent-did"));
+  expect(list.nextElementSibling).toBe(steps());
   cleanup();
   await show(pane("builder-3"));
-  expect(screen.queryByTestId("subagents")).toBeNull();
+  expect(screen.queryByText("Subagents")).toBeNull();
 });
 
 test("an agent that waits for its turn says who runs and until when, and starts on a click", async () => {
@@ -529,17 +532,15 @@ test("a preview's question or error shows on the panel it was started from", asy
 test("the history beside the terminal is closed until it is opened, and the choice holds for every agent", async () => {
   localStorage.clear();
   await show(pane("builder-3"), { fixes: [fixRow("builder-3", "fixed", "14:02")] });
-  expect(screen.queryByTestId("agent-did")).toBeNull();
-  expect(screen.queryByTestId("assieme-did")).toBeNull();
+  expect(screen.queryByRole("region", DID)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Show history" }));
-  expect(screen.getByTestId("agent-did")).toBeInTheDocument();
-  expect(screen.getByTestId("assieme-did")).toBeInTheDocument();
+  expect(screen.getByRole("region", DID)).toHaveAttribute("tabindex", "0"); // the keyboard can scroll it
   cleanup();
   await show(pane("tester"));
-  expect(screen.getByTestId("agent-did")).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "What tester and Assieme did" })).toBeInTheDocument();
   act(() => term.onElsewhere!(true)); // its terminal shows in another window
   fireEvent.click(screen.getByRole("button", { name: "Hide history" }));
-  expect(screen.queryByTestId("agent-did")).toBeNull();
+  expect(screen.queryByRole("region", { name: "What tester and Assieme did" })).toBeNull();
   cleanup();
   await show(pane("tester"));
   expect(screen.getByRole("button", { name: "Show history" })).toHaveAttribute("aria-expanded", "false");
@@ -551,15 +552,13 @@ test("the history beside the terminal is closed until it is opened, and the choi
   }
 });
 
-test("what the agent did never lists Assieme's actions; Assieme's are under their own title", async () => {
+test("what the agent and Assieme did is one list, newest first", async () => {
   b.agentDetail.mockResolvedValue(DETAIL({ recent: [{ at: "14:11", text: "Edited test_retry.py" }] }));
   await show(pane("builder-3"), { fixes: [fixRow("builder-3", "fixed", "13:41", { title: "Asked builder-3 to try another way" })] });
-  const did = screen.getByTestId("agent-did");
-  expect(within(did).getByRole("heading", { name: "What builder-3 did" })).toBeInTheDocument();
-  expect(within(did).queryByText(/Assieme|try another way/)).toBeNull();
-  const assieme = screen.getByTestId("assieme-did");
-  expect(within(assieme).getByText("What Assieme did")).toBeInTheDocument();
-  expect(within(assieme).getByText("Fixed")).toBeInTheDocument();
+  const [edit, fix, ...more] = within(steps()).getAllByRole("listitem");
+  expect(edit.textContent).toBe("Edited test_retry.py14:11");
+  expect(fix.textContent).toBe("No progress for 9 min, so Assieme asked it to try another way13:41Fixed");
+  expect(more).toEqual([]);
 });
 
 test("what the agent did fills in before agent.work answers, and says it is loading until then ", async () => {
@@ -567,7 +566,7 @@ test("what the agent did fills in before agent.work answers, and says it is load
   b.agentDetail.mockReturnValue(new Promise<AgentDetail>((r) => { detail = r; }));
   b.agentWork.mockReturnValue(new Promise(() => {})); // never answers
   await show(pane("builder-3"));
-  const did = screen.getByTestId("agent-did");
+  const did = screen.getByRole("region", DID);
   expect(within(did).getByText("Loading…")).toBeInTheDocument();
   await act(async () => detail(DETAIL()));
   expect(within(did).getByText("test_retry.py")).toBeInTheDocument();
@@ -765,8 +764,8 @@ test("what it did sets the program in code and leaves named steps plain", async 
   b.agentDetail.mockResolvedValue(DETAIL({ recent: [{ at: "14:11", text: "Ran git 4 times" }, { at: "14:12", text: "Ran the tests: 708 passed" },
     { at: "14:13", text: "Committed" }] }));
   await show(pane("builder-3"));
-  const did = screen.getByTestId("agent-did");
-  expect([...did.querySelectorAll(".did-row code")].map((c) => c.textContent)).toEqual(["git"]);
+  const did = steps();
+  expect([...did.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["git"]);
   expect(did.textContent).toContain("Ran git 4 times");
   expect(did.textContent).toContain("Ran the tests: 708 passed");
 });
@@ -921,7 +920,7 @@ test("in its own window the panel's head is the top bar, and the terminal is the
   expect(within(bar as HTMLElement).getByText("checkout-service")).toBeInTheDocument();
   expect(within(bar as HTMLElement).getByRole("button", { name: "More for planner" })).toBeInTheDocument();
   expect(screen.queryByText("Writes the backoff test")).toBeNull();
-  expect(screen.queryByTestId("agent-did")).toBeNull();
+  expect(screen.queryByRole("region", { name: "What planner and Assieme did" })).toBeNull();
   for (const name of ["Open full size", "Show history", "Hide history"]) expect(screen.queryByRole("button", { name })).toBeNull();
   act(() => screen.getByLabelText("Terminal input").focus());
   expect(document.querySelector(".ui-terminal")).toHaveClass("focused");
