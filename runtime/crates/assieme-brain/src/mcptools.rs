@@ -1233,6 +1233,13 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_listed_team_names_the_roles_at_work() {
+        let _env = lock(&ENV);
+        let (tools, _core, _tmp) = crew(row("working"), "", &[]);
+        assert_eq!(tools.brain.teams()["teams"][0]["working"], json!(["b"]));
+    }
+
+    #[test]
     fn question_reports_the_current_fix() {
         let _env = lock(&ENV);
         let (tools, _core, _tmp) = asking();

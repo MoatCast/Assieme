@@ -6,6 +6,10 @@ vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import ChangeGroups from "./ChangeGroups";
 import Settings from "./Settings";
+import { choicesWith } from "./settings/Fixes";
+import { Row, WINDOW_ICON } from "./settings/parts";
+import { teamLine } from "./settings/Teams";
+import type { TeamListing } from "./bridge";
 import { flush } from "./test/helpers";
 
 const VALUES = {
@@ -62,6 +66,12 @@ test("seven sections, and the sheet has no max width of its own", async () => {
   expect(document.querySelector(".settings-sheet")!.className).toBe("settings-sheet");
 });
 
+test("a row's explanation is behind its question mark", () => {
+  render(<><Row title="Ready" help={["a"]} /><Row title="Steady" /></>);
+  expect(screen.getByRole("button", { name: "About Ready" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "About Steady" })).toBeNull();
+});
+
 test("Back and Escape close", async () => {
   const calls = await open();
   fireEvent.click(screen.getByRole("button", { name: /^Back/ }));
@@ -71,14 +81,15 @@ test("Back and Escape close", async () => {
 
 test("General: running, then stopped with Start it", async () => {
   await open();
-  expect(screen.getByText("Running")).toBeInTheDocument();
+  expect(screen.queryByText("Background service")).toBeNull(); // no row while it runs
+  expect(screen.queryByText("Running")).toBeNull();
   expect(screen.queryByRole("button", { name: "Start it" })).toBeNull();
   expect(screen.queryByText("First run")).toBeNull(); // the row is gone from Settings
   cleanup();
   b.serviceRunning.mockResolvedValue(false);
   b.serviceInstall.mockResolvedValue(undefined);
   await open();
-  expect(screen.getByText("Stopped")).toBeInTheDocument();
+  expect(screen.getByText("The background service is stopped.")).toBeInTheDocument();
   expect(screen.getByText(/no fixes or notifications reach you/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Start it" }));
   await flush();
@@ -89,11 +100,12 @@ test("General: Command line tools Install, then Installed with Remove", async ()
   b.cliInstall.mockResolvedValue({ state: "installed", path: "/Users/me/.local/bin/assieme" });
   b.cliRemove.mockResolvedValue({ state: "missing", path: null });
   await open();
-  expect(screen.getByText(/for scripts and one-off commands. Installing adds it to your PATH/)).toBeInTheDocument();
+  expect(screen.getByText("For scripts and one-off commands.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Install" }));
   await flush();
   expect(screen.getByText("Installed")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Remove the command line tools" }));
+  fireEvent.click(screen.getByRole("button", { name: "More for the command line tools" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
   await flush();
   expect(b.cliRemove).toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Install" })).toBeInTheDocument();
@@ -128,11 +140,12 @@ test("General: Daily limit saves with the other defaults for new teams kept", as
   b.getSettings.mockResolvedValue({ ...(await b.getSettings()), defaults });
   b.setTeamDefaults.mockImplementation(async (d) => ({ ...(await b.getSettings()), defaults: d }));
   await open();
-  fireEvent.click(screen.getByRole("button", { name: /^Daily limit/ }));
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "2M tokens" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Daily limit for each new team/ }));
+  expect(screen.getByRole("menuitemradio", { name: "3,000,000 tokens" })).toBeInTheDocument(); // a saved amount stays in the list
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "25M tokens" }));
   await flush();
-  expect(b.setTeamDefaults).toHaveBeenLastCalledWith({ ...defaults, daily_limit: 2_000_000 });
-  fireEvent.click(screen.getByRole("button", { name: /^Daily limit/ }));
+  expect(b.setTeamDefaults).toHaveBeenLastCalledWith({ ...defaults, daily_limit: 25_000_000 });
+  fireEvent.click(screen.getByRole("button", { name: /^Daily limit for each new team/ }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "No limit" }));
   await flush();
   expect(b.setTeamDefaults).toHaveBeenLastCalledWith({ ...defaults, daily_limit: null });
@@ -142,14 +155,14 @@ test("General: Run ready check lists what it found", async () => {
   b.setupStatus.mockResolvedValue({ git: true, agents: { codex: { installed: true, signed_in: false } } });
   b.teamPresets.mockResolvedValue({ presets: [], recent: [] });
   await open();
-  fireEvent.click(screen.getByRole("button", { name: "Run ready check" }));
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
   await flush();
   screen.getByText("Apple’s developer tools installed");
   screen.getByText("Sign in to Codex");
 });
 
 const pick = async (title: string, mode: string) => {
-  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${title} `) }));
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${title} (Automatic|Ask first|Off)$`) }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }));
   await flush();
 };
@@ -170,10 +183,10 @@ test("Fixes lists three fixes, and the menu says what each one does", async () =
   expect(screen.getAllByRole("button", { name: /Automatic$/ }).length).toBe(2);
   expect(screen.getByRole("button", { name: "Memory full Off" })).toBeInTheDocument();
   for (const t of ["No progress", "Memory full", "Messages with no new work"]) expect(screen.getAllByText(t).length).toBeGreaterThan(0);
-  fireEvent.click(screen.getByRole("button", { name: /^No progress / }));
+  fireEvent.click(screen.getByRole("button", { name: /^No progress (Automatic|Ask first|Off)$/ }));
   screen.getByText("Assieme asks you before it acts");
   screen.getByText("Assieme does not act; it lists the problem in Activity");
-  expect(screen.getByText("Assieme fixes these problems on its own and lists what it did. If a fix doesn’t work, it pauses the agent and asks you.")).toBeInTheDocument();
+  expect(screen.getByText("Assieme fixes these on its own. If a fix doesn’t work, it pauses the agent and asks you.")).toBeInTheDocument();
 });
 
 test("pairs: Remove, and Add a pair from this team's agents", async () => {
@@ -183,8 +196,8 @@ test("pairs: Remove, and Add a pair from this team's agents", async () => {
   expect(screen.getByText("a")).toBeInTheDocument();
   expect(screen.getByText("b")).toBeInTheDocument();
   expect(screen.getByText("docs")).toBeInTheDocument(); // "In docs": the pair's own team, not the window's
-  expect(screen.getByText("saved about 4% today")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(screen.getByText("Saved about 4% today")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Remove a to b" }));
   await flush();
   expect(b.quietSet).toHaveBeenCalledWith({ from_cwd: "/w/a", to_cwd: "/w/b", label: "a to b", on: false });
   fireEvent.click(screen.getByRole("button", { name: "Add a pair…" }));
@@ -206,16 +219,23 @@ test("Add a pair needs a team in Assieme", async () => {
 
 test("team rules: what new teams may do, and the presets for bigger teams", async () => {
   await open("Team rules");
-  screen.getByText("Edit, test and commit in their own copies. They ask you when a decision is needed.");
-  screen.getByText("No agent can raise its own permissions or approve a request in your place.");
+  screen.getByText("At every level, no agent can raise its own permissions or approve a request in your place.");
   const levels = screen.getByRole("radiogroup", { name: "What new teams may do" });
-  expect(within(levels).getByRole("radio", { name: "Safe" })).toBeChecked();
-  const defaults = { agent: null, model: null, level: "full" as const, container: false };
-  b.setSetting.mockResolvedValue({ ...VALUES, defaults });
-  fireEvent.click(within(levels).getByRole("radio", { name: "Full control" }));
+  const [safe, trusted, full] = within(levels).getAllByRole("radio");
+  expect(safe).toBeChecked();
+  expect(safe).toHaveTextContent("Default");
+  expect([safe, trusted, full].map((r) => within(r).queryAllByText("Not allowed:").length)).toEqual([3, 2, 0]);
+  const defaults = { agent: null, model: null, level: "trusted" as const, container: false };
+  b.setSetting.mockResolvedValue({ ...VALUES, defaults: { ...defaults, agent: "codex", daily_limit: 5e6 } });
+  fireEvent.keyDown(safe, { key: "ArrowRight" });
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("defaults", defaults);
-  screen.getByText("Do the whole job: install, push, merge and release. They decide without asking. Assieme starts at Safe until you choose this.");
+  expect(trusted).toBeChecked();
+  b.setSetting.mockResolvedValue({ ...VALUES, defaults: { ...defaults, level: "full" } });
+  fireEvent.click(full);
+  await flush();
+  expect(b.setSetting).toHaveBeenLastCalledWith("defaults", { ...defaults, agent: "codex", daily_limit: 5e6, level: "full" });
+  screen.getByText("These add agents to the next team you start.");
   fireEvent.click(screen.getByRole("switch", { name: "Research pairs" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("practices.research-pairs", true);
@@ -225,9 +245,10 @@ test("team rules: a role's own line is saved once, as its panel closes, and Assi
   b.rulesLines.mockResolvedValue({ builder: { lines: [{ id: "report-line", text: "Tell `planner` when done." }], words: [["`{lead}`", "`planner`"]] } });
   await open("Team rules");
   expect(screen.getAllByText("Assieme’s text")).toHaveLength(4);
-  expect(screen.queryByRole("button", { name: /^Put back/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Edit the instructions for builders" }));
+  const tile = screen.getByRole("button", { name: "Instructions for new builders" });
+  fireEvent.click(tile);
   await flush();
+  expect(screen.queryByRole("button", { name: /^Put back Assieme’s text/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add a line" }));
   fireEvent.change(screen.getByLabelText("Your line"), { target: { value: "Write in English. " } });
   expect(b.setSetting).not.toHaveBeenCalled();
@@ -236,9 +257,12 @@ test("team rules: a role's own line is saved once, as its panel closes, and Assi
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   await flush();
   expect(b.setSetting.mock.calls).toEqual([["lines.builder", lines]]);
-  screen.getByText("1 line added by you");
+  expect(tile).toHaveAccessibleDescription(expect.stringContaining("1 line added"));
   b.setSetting.mockResolvedValue(VALUES);
-  fireEvent.click(screen.getByRole("button", { name: "Put back Assieme’s text for builders" }));
+  fireEvent.click(tile);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Put back Assieme’s text" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   await flush();
   expect(b.setSetting).toHaveBeenLastCalledWith("lines.builder", null);
   expect(screen.getAllByText("Assieme’s text")).toHaveLength(4);
@@ -254,10 +278,14 @@ test("Improve this team says so when no team started outside Assieme is running"
 });
 
 test("notifications: what each switch covers", async () => {
+  b.getSettings.mockResolvedValue({ ...VALUES, thresholds: { quiet_minutes: 15, memory_full: 0.75 } });
   await open("Notifications");
-  screen.getByText("A Mac notification when you are needed, when a team stalls or when work finishes. Routine progress and fixes that worked never notify.");
+  screen.getByText("Routine progress and fixes that worked never notify.");
   screen.getByRole("switch", { name: "When you are needed" });
-  screen.getByText("Agents are waiting on each other and no agent is moving.");
+  const needed = screen.getByText("Questions, permissions, plans, stopped agents and runs that didn’t start.");
+  expect(needed.tabIndex).toBe(0);
+  expect(needed).toHaveAccessibleDescription("Also no progress for 15 minutes, unless Assieme fixes that on its own.");
+  screen.getByText("Agents wait on each other and none is moving.");
   screen.getByText("An agent’s work is ready to review.");
   expect(screen.queryByText("Mac notifications are off for Assieme.")).toBeNull();
 });
@@ -326,7 +354,9 @@ test("Privacy: pairing a computer checks it first, then asks which of its models
   b.reviewerPair.mockRejectedValueOnce(new Error("The computer refused the key."));
   b.reviewerPair.mockResolvedValue({ models: ["qwen", "gemma"], warning: "This connection is not encrypted." });
   await open("Privacy");
-  fireEvent.click(screen.getByRole("button", { name: "Pair a computer…" }));
+  fireEvent.click(claims());
+  fireEvent.click(screen.getByRole("menuitem", { name: "Pair a computer…" }));
+  await flush();
   const pair = () => screen.getByRole("button", { name: "Pair" });
   expect(screen.getByLabelText("Address")).toHaveFocus();
   fireEvent.change(screen.getByLabelText("Address"), { target: { value: "192.168.1.20:1234" } });
@@ -353,12 +383,12 @@ test("Privacy: Delete logs asks, and the ivory key keeps them", async () => {
   b.logsClear.mockResolvedValue({ ok: true });
   await open("Privacy");
   const ask = () => screen.getByRole("dialog", { name: "Delete agent logs?" });
-  fireEvent.click(screen.getByRole("button", { name: "Delete logs…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete agent logs…" }));
   expect(within(ask()).getByRole("button", { name: "Keep them" })).toHaveFocus();
   expect(ask()).toHaveTextContent("It can’t be undone. The logs Claude Code and Codex save themselves stay.");
   fireEvent.click(within(ask()).getByRole("button", { name: "Keep them" }));
   expect(b.logsClear).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Delete logs…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete agent logs…" }));
   fireEvent.click(within(ask()).getByRole("button", { name: "Delete logs" }));
   await flush();
   expect(b.logsClear).toHaveBeenCalledOnce();
@@ -397,29 +427,59 @@ test("Stop asks the window's own question; Keep them running changes nothing", a
     { name: "ml", kind: "assieme", agents: 2, host: "gpu-box" }], found_agents: [] });
   b.stopTeam.mockResolvedValue({ stopped: 6 });
   await open("Teams");
-  expect(screen.getByText(/Started in Assieme: 6 agents/)).toBeInTheDocument();
   expect(screen.getByText("1 needs you")).toBeInTheDocument();
-  expect(screen.getByText("Started outside Assieme: 2 agents")).toBeInTheDocument();
-  expect(screen.getByText("On gpu-box: 2 agents working")).toBeInTheDocument();
+  expect(screen.getByText("Started outside Assieme. Stop it in its terminal.")).toBeInTheDocument();
   expect(screen.getAllByRole("img").length).toBe(2); // one musician for each of shop's two roles
-  expect(screen.queryByRole("button", { name: "Stop docs" })).toBeNull();
-  expect(screen.getAllByRole("button", { name: /^Stop (shop|ml)$/ })).toHaveLength(2); // a team on another machine too: team.stop reaches it
-  screen.getByText("Started outside Assieme: stop it in its terminal");
-  fireEvent.click(screen.getByRole("button", { name: "Stop shop" }));
+  expect(screen.queryByRole("button", { name: "More for docs" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: /^More for (shop|ml)$/ })).toHaveLength(2); // a team on another machine too: team.stop reaches it
+  const stop = () => {
+    fireEvent.click(screen.getByRole("button", { name: "More for shop" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Stop team…/ }));
+  };
+  stop();
   fireEvent.click(screen.getByRole("button", { name: "Keep them running" }));
   expect(b.stopTeam).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Stop shop" }));
+  stop();
   expect(screen.getByRole("dialog", { name: "Stop shop?" }).textContent).toContain("6 agents stop. Their work stays in their own copies, ready to review. docs keeps running on this Mac.");
   fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
   await flush();
   expect(b.stopTeam).toHaveBeenCalledWith("shop");
+  expect(b.listTeams).toHaveBeenCalledTimes(2);
+});
+
+test("Teams: a team that doesn't exit can be force stopped from Settings", async () => {
+  b.listTeams.mockResolvedValue({ teams: [{ name: "shop", kind: "assieme", agents: 2 }], found_agents: [] });
+  b.stopTeam.mockResolvedValueOnce({ running: ["builder"] });
+  await open("Teams");
+  fireEvent.click(screen.getByRole("button", { name: "More for shop" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /^Stop team…/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
+  await flush();
+  screen.getByRole("button", { name: "Force stop" });
+});
+
+test("Teams: each team's line says the most useful fact known about it", () => {
+  const team = (more: Partial<TeamListing>) => ({ name: "t", kind: "assieme" as const, agents: 6, ...more });
+  for (const [t, said] of [
+    [team({ kind: "found", host: "gpu-box", need: 1 }), "Started outside Assieme. Stop it in its terminal."],
+    [team({ agents: 2, host: "gpu-box", need: 1 }), "2 agents on gpu-box"],
+    [team({ need: 1, working: ["a"] }), "6 agents, 1 needs you"],
+    [team({ need: 2 }), "6 agents, 2 need you"],
+    [team({ agents: 2, working: [] }), "2 agents, none working"],
+    [team({ working: ["a", "b"] }), "6 agents, 2 working"],
+    [team({}), "6 agents"],
+  ] as const) {
+    const { container, unmount } = render(<p>{teamLine(t)}</p>);
+    expect(container.textContent).toBe(said);
+    unmount();
+  }
 });
 
 test("Teams: Defaults for new teams, and Change… saves through setTeamDefaults", async () => {
   b.setTeamDefaults.mockResolvedValue({ ...VALUES, defaults: { agent: "codex", model: "gpt-5", level: null, container: false } });
   await open("Teams");
   screen.getByText("Defaults for new teams");
-  screen.getByText("Claude Code chooses the model");
+  screen.getByText("Claude Code chooses the model.");
   fireEvent.click(screen.getByRole("button", { name: "Change model…" }));
   expect(screen.queryByRole("button", { name: "Change permissions…" })).toBeNull(); // Team rules has it
   expect(screen.queryByRole("button", { name: "Change tools…" })).toBeNull();
@@ -429,7 +489,7 @@ test("Teams: Defaults for new teams, and Change… saves through setTeamDefaults
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await flush();
   expect(b.setTeamDefaults).toHaveBeenCalledWith({ agent: "codex", model: "gpt-5", level: null, container: false });
-  screen.getByText("Codex, gpt-5");
+  screen.getByText("Codex, gpt-5.");
 });
 
 test("Teams: any coding agent can be the default, and another one starts without the last one's model", async () => {
@@ -437,7 +497,7 @@ test("Teams: any coding agent can be the default, and another one starts without
   b.getSettings.mockResolvedValue({ ...VALUES, defaults });
   b.setTeamDefaults.mockResolvedValue({ ...VALUES, defaults });
   await open("Teams");
-  screen.getByText("Gemini CLI, gemini-pro");
+  screen.getByText("Gemini CLI, gemini-pro.");
   fireEvent.click(screen.getByRole("button", { name: "Change model…" }));
   const pick = (from: string, to: string) => {
     fireEvent.click(screen.getByRole("button", { name: `Coding agent ${from}` }));
@@ -457,10 +517,11 @@ test("privacy: the switch, and plain words about what's kept", async () => {
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("show_commands", true);
   expect(screen.getByText(/has no server of its own/)).toBeInTheDocument();
-  expect(screen.getByText(/your answers to agents’ questions and the titles of their tasks. Not what your agents said or asked/)).toBeInTheDocument();
+  screen.getByText("What was done, your answers and task titles. Not what agents said.");
   expect(screen.queryByText(/Everything stays/)).toBeNull();
   // the logs behind stuck agents do hold what agents said
-  expect(screen.getByText(/commands, errors and closing messages.*Up to 100 MB; the oldest are removed first\./)).toBeInTheDocument();
+  screen.getByText("Commands, errors and closing messages of Claude Code and Codex agents.");
+  screen.getByText("Up to 100 MB");
 });
 
 test("a failed change shows, and the switch stays as it was", async () => {
@@ -532,16 +593,16 @@ test("Use Assieme from other apps lists each app", async () => {
   b.assistantsStatus.mockResolvedValue(APPS({ code: true, app: true }));
   await open();
   screen.getByText("Use Assieme from other apps");
-  screen.getByText("Assieme in the apps you already use: they see your teams, design new ones and run them. Steering needs no approval. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.");
+  screen.getByText("Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.");
   screen.getByText("Claude Code");
   screen.getByText("The Claude app");
   screen.getByText("Codex in the ChatGPT app");
-  expect(screen.getAllByText("plugin")).toHaveLength(2);
-  screen.getByText("connector");
+  expect(screen.getAllByText("Plugin")).toHaveLength(2);
+  screen.getByText("Connector");
   expect(screen.getAllByText("Installed")).toHaveLength(2);
-  expect(screen.getAllByRole("button", { name: /^Remove/ })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: /^More for (Claude Code|The Claude app)$/ })).toHaveLength(2);
   screen.getByRole("button", { name: "Install Assieme in Codex in the ChatGPT app" });
-  screen.getByText("Use your session from your phone, while this Mac is awake and online.");
+  screen.getByText("Continue a session while this Mac is awake and online.");
 });
 
 test("Install and Remove act on one app", async () => {
@@ -553,7 +614,16 @@ test("Install and Remove act on one app", async () => {
   await flush();
   expect(b.assistantsInstall).toHaveBeenCalledWith("codex");
   screen.getByText("Installed");
-  fireEvent.click(screen.getByRole("button", { name: "Remove Assieme from Codex in the ChatGPT app" }));
+  const remove = () => {
+    fireEvent.click(screen.getByRole("button", { name: "More for Codex in the ChatGPT app" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Remove…/ }));
+    screen.getByRole("dialog", { name: "Remove Assieme from Codex in the ChatGPT app?" });
+  };
+  remove();
+  fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+  expect(b.assistantsRemove).not.toHaveBeenCalled();
+  remove();
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
   await flush();
   expect(b.assistantsRemove).toHaveBeenCalledWith("codex");
   expect(screen.queryByText("Installed")).toBeNull();
@@ -566,18 +636,29 @@ test("an older version offers Install again", async () => {
   b.assistantsInstall.mockResolvedValue(APPS({ code: true }));
   await open();
   screen.getByText("Installed");
-  screen.getByRole("button", { name: "Remove Assieme from Claude Code" });
+  screen.getByRole("button", { name: "More for Claude Code" });
   fireEvent.click(screen.getByRole("button", { name: "Install Assieme in Claude Code again" }));
   await flush();
   expect(b.assistantsInstall).toHaveBeenCalledWith("claude-code");
   expect(screen.queryByRole("button", { name: "Install Assieme in Claude Code again" })).toBeNull();
 });
 
+test("The Claude and ChatGPT apps show their own icon, and a plain window without it", async () => {
+  b.assistantsStatus.mockResolvedValue(APPS({ code: true }));
+  b.appIcon.mockImplementation(async (app) => (app === "claude-app" ? "blob:claude" : null));
+  await open();
+  const row = (name: string) => screen.getByText(name).closest(".set-row")!;
+  expect(row("The Claude app").querySelector("img")!.getAttribute("src")).toBe("blob:claude");
+  expect(row("Codex in the ChatGPT app").querySelector("img")).toBeNull();
+  expect(row("Codex in the ChatGPT app").querySelector(".set-icon path")!.getAttribute("d")).toBe(WINDOW_ICON);
+  expect(b.appIcon).not.toHaveBeenCalledWith("claude-code");
+});
+
 test("A problem shows under its app; the others are unaffected", async () => {
   b.assistantsStatus.mockResolvedValue(APPS({ code: true }, { "claude-app": "Finish in the Claude app’s install window." }));
   await open();
   screen.getByText("Finish in the Claude app’s install window.");
-  screen.getByRole("button", { name: "Remove Assieme from Claude Code" });
+  screen.getByRole("button", { name: "More for Claude Code" });
 });
 
 test("An app that isn't on this Mac has no button", async () => {
@@ -602,8 +683,21 @@ test("How it works opens the phone guide, and Done closes it", async () => {
 
 test("Privacy says what assistants can read and how long reports and drafts stay", async () => {
   await open("Privacy");
-  screen.getByText("What an agent reported when it was blocked, until it continues. A team drafted in another app (Claude, ChatGPT or a Claude Code session), until it opens in New team.");
-  screen.getByText("Once connected, those apps can read your agents’ terminals when asked. What they read goes wherever they normally send your work.");
+  screen.getByText("What a blocked agent reported, and teams drafted in another app.");
+  screen.getByText("They can read your agents’ terminals when asked, and send it where they send your work.");
+});
+
+test.each([
+  [{ kind: "claude" }, "An agent’s last message goes to your Claude plan."],
+  [{ kind: "paired", model: "qwen" }, "An agent’s last message goes to qwen on the computer you paired."],
+  [{ kind: "none" }, null],
+  [LM, null],
+])("Privacy: What leaves this Mac has a claim check row only while a message does leave (%j)", async (source, line) => {
+  b.getSettings.mockResolvedValue({ ...VALUES, reviewer: { source, plan_cap: 20 } });
+  await open("Privacy");
+  const leaves = screen.getByRole("region", { name: "What leaves this Mac" });
+  if (!line) return void expect(within(leaves).queryByText("Check what agents say")).toBeNull();
+  expect(leaves.textContent).toContain(`Check what agents say${line}`);
 });
 
 test("A service older than the app is said in plain words, with the fix", async () => {
@@ -642,48 +736,35 @@ test("Scheduled runs opens a run's team from Settings", async () => {
   expect(onOpenTeam).toHaveBeenCalledWith("nightly", null);
 });
 
-test("Fixes: the threshold fields save on blur and Return", async () => {
-  b.getSettings.mockResolvedValue({ ...VALUES, thresholds: { quiet_minutes: 15, memory_full: 0.75 } });
-  b.setSetting.mockImplementation(async (k: string, v: number) =>
-    ({ ...VALUES, thresholds: { quiet_minutes: 15, memory_full: 0.75, [k.split(".")[1]]: v } }));
+test("Fixes: when a fix starts is chosen from a menu", async () => {
   await open("Fixes");
-  const quiet = screen.getByRole("textbox", { name: "Minutes of quiet" }) as HTMLInputElement;
-  expect(quiet.closest(".threshold-line")!.textContent).toBe("Ask the agent to try another way when it has no saved edit or passing test for  min.");
-  expect(quiet.value).toBe("15");
-  fireEvent.change(quiet, { target: { value: "20" } });
-  fireEvent.blur(quiet);
+  fireEvent.click(screen.getByRole("button", { name: /^No progress after / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "After 15 min" }));
   await flush();
-  expect(b.setSetting).toHaveBeenLastCalledWith("thresholds.quiet_minutes", 20);
-  expect(quiet.value).toBe("20");
-  const memory = screen.getByRole("textbox", { name: "Memory full, in percent" }) as HTMLInputElement;
-  expect(memory.value).toBe("75%");
-  fireEvent.change(memory, { target: { value: "80" } });
-  fireEvent.keyDown(memory, { key: "Enter" });
+  expect(b.setSetting).toHaveBeenCalledWith("thresholds.quiet_minutes", 15);
+  fireEvent.click(screen.getByRole("button", { name: /^Memory full at / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "At 80%" }));
   await flush();
   expect(b.setSetting).toHaveBeenLastCalledWith("thresholds.memory_full", 0.8);
-  expect(memory.value).toBe("80%");
 });
 
-test("Fixes: a threshold out of range or as text is refused with the bounds, and the saved value stays", async () => {
-  b.getSettings.mockResolvedValue({ ...VALUES, thresholds: { quiet_minutes: 15, memory_full: 0.75 } });
-  b.setSetting.mockRejectedValue("Enter a number of minutes from 5 to 120.");
+test("Fixes: a saved value that is not listed stays in its menu", () => {
+  expect(choicesWith([5, 10, 15], 12)).toEqual([5, 10, 12, 15]);
+  expect(choicesWith([5, 10, 15], 10)).toEqual([5, 10, 15]);
+});
+
+test("Fixes: Memory full that is off shows no percentage", async () => {
+  b.getSettings.mockResolvedValue({ ...VALUES, fixes: { ...VALUES.fixes, compact: "off" } });
   await open("Fixes");
-  const quiet = screen.getByRole("textbox", { name: "Minutes of quiet" }) as HTMLInputElement;
-  for (const typed of ["200", "soon"]) {
-    fireEvent.change(quiet, { target: { value: typed } });
-    fireEvent.blur(quiet);
-    await flush();
-    expect(screen.getByText("Enter a number of minutes from 5 to 120.")).toBeInTheDocument();
-    expect(quiet.value).toBe("15");
-  }
-  expect(b.setSetting.mock.calls).toEqual([["thresholds.quiet_minutes", 200], ["thresholds.quiet_minutes", "soon"]]);
+  expect(screen.queryByRole("button", { name: /^Memory full at / })).toBeNull();
+  expect(screen.getByRole("button", { name: /^No progress after / })).toBeInTheDocument();
 });
 
 test("a failed pair change shows why", async () => {
   b.quietPairs.mockResolvedValue({ pairs: [{ from_cwd: "/w/a", to_cwd: "/w/b", label: "a to b", saved: null }], agents: [], held: 0 });
   b.quietSet.mockRejectedValue("Could not save the pair.");
   await open("Fixes");
-  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove a to b" }));
   await flush();
   expect(screen.getByText("Could not save the pair.")).toBeInTheDocument();
 });
@@ -703,7 +784,7 @@ test("the phone guide's Keep awake switch moves General's switch too", async () 
 
 test("Team rules: how many full tests and builds run at once, one at a time until changed", async () => {
   await open("Team rules");
-  const row = screen.getByRole("radiogroup", { name: "Full tests and builds on this Mac" });
+  const row = screen.getByRole("radiogroup", { name: "Full tests and builds" });
   expect(within(row).getByRole("radio", { name: "One at a time" })).toBeChecked();
   b.setSetting.mockResolvedValue({ ...VALUES, heavy_jobs: 0 });
   fireEvent.click(within(row).getByRole("radio", { name: "No limit" }));
@@ -716,7 +797,7 @@ test("Teams: agents started outside Assieme are hidden until the switch is on, a
   b.setSetting.mockImplementation(async (k: string, v: unknown) => ({ ...VALUES, [k]: v }));
   await open("Teams");
   expect(screen.queryByRole("button", { name: "Change the groups" })).toBeNull();
-  fireEvent.click(screen.getByRole("switch", { name: "Show agents started outside Assieme" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Show them as teams" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("show_found_teams", true);
   expect(b.listTeams).toHaveBeenCalledTimes(2);
@@ -725,25 +806,29 @@ test("Teams: agents started outside Assieme are hidden until the switch is on, a
 
 test("Fixes: freeing memory says what it can lose, and there is no Troubleshooting", async () => {
   await open("Fixes");
-  screen.getByText("The agent sums up its conversation so far to make room. Small details can be lost.");
+  screen.getByText("Sums up an idle agent’s conversation. Small details can be lost.");
   expect(screen.queryByRole("button", { name: /Troubleshooting/ })).toBeNull();
   expect(screen.queryByRole("radiogroup", { name: "Suggestions" })).toBeNull();
 });
 
-test("General: the Appearance row sets the musician mode, and Light is not offered yet", async () => {
+test("General: the musicians are three pictures that set the mode, with no Look row", async () => {
   const { savedMusicianMode, setMusicianMode } = await import("./musicianMode");
   setMusicianMode("animated");
   await open();
-  screen.getByText("Dark is the only look for now. Light comes in a later release.");
-  expect(screen.getByRole("radio", { name: "Light" })).toBeDisabled();
-  expect(screen.getByRole("radio", { name: "Dark" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.queryByText("Look")).toBeNull();
+  expect(screen.queryByRole("radio", { name: "Dark" })).toBeNull();
   const musicians = screen.getByRole("radiogroup", { name: "Musicians" });
-  expect(within(musicians).getByRole("radio", { name: "Animated" }).getAttribute("aria-checked")).toBe("true");
-  fireEvent.click(within(musicians).getByRole("radio", { name: "Still" }));
+  const radio = (name: string) => within(musicians).getByRole("radio", { name });
+  expect(radio("Animated").getAttribute("aria-checked")).toBe("true");
+  expect([radio("Animated").tabIndex, radio("Still").tabIndex]).toEqual([0, -1]); // one Tab stop
+  fireEvent.click(radio("Still"));
   expect(savedMusicianMode()).toBe("still");
-  expect(within(musicians).getByRole("radio", { name: "Still" }).getAttribute("aria-checked")).toBe("true");
-  fireEvent.click(within(musicians).getByRole("radio", { name: "Off" }));
+  expect(radio("Still").getAttribute("aria-checked")).toBe("true");
+  fireEvent.keyDown(radio("Still"), { key: "ArrowRight" });
   expect(savedMusicianMode()).toBe("off");
+  expect(document.activeElement).toBe(radio("Off"));
+  expect(radio("Off").querySelector(".musician")).toBeNull();
+  expect(radio("Still").querySelectorAll(".musician")).toHaveLength(2);
   setMusicianMode("animated");
 });
 
@@ -753,18 +838,20 @@ test("General: the version row says when it checked, asks for a check, and opens
   b.updateCheck.mockResolvedValue({ state: "checking", version: null, current: "0.4.0", checked_at: null });
   await open();
   screen.getByText("Assieme 0.4.0");
-  screen.getByText(/^Updates download by themselves\. Checked at \d\d:\d\d\.$/);
+  screen.getByText(/^Checked at \d\d:\d\d\. Updates download by themselves\.$/);
   expect(screen.queryByRole("button", { name: "Restart to update" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
   expect(b.updateCheck).toHaveBeenCalledOnce();
-  fireEvent.click(screen.getByRole("button", { name: "What’s new" }));
+  fireEvent.click(screen.getByRole("button", { name: "More for Assieme" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "What’s new" }));
   expect(opened).toHaveBeenCalledOnce();
   window.removeEventListener("assieme-whats-new-open", opened);
 });
 
 test("General: Report a problem in the version row opens a new issue on GitHub", async () => {
   await open();
-  fireEvent.click(screen.getByRole("button", { name: "Report a problem" }));
+  fireEvent.click(screen.getByRole("button", { name: "More for Assieme" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Report a problem" }));
   expect(b.openLink).toHaveBeenCalledWith("https://github.com/MoatCast/assieme/issues/new/choose");
 });
 
@@ -792,11 +879,11 @@ test("General: no other check while an update is coming down", async () => {
 
 test("Fixes: no progress waits 10 minutes unless the settings say otherwise", async () => {
   await open("Fixes");
-  expect((screen.getByRole("textbox", { name: "Minutes of quiet" }) as HTMLInputElement).value).toBe("10");
+  expect(screen.getByRole("button", { name: "No progress after After 10 min" })).toBeInTheDocument();
   cleanup();
   b.getSettings.mockResolvedValue({ ...VALUES, thresholds: { quiet_minutes: 25, memory_full: 0.75 } });
   await open("Notifications");
-  screen.getByText(/Also no progress for 25 min, unless Assieme fixes that on its own \(Settings › Fixes\)\./);
+  screen.getByText("Also no progress for 25 minutes, unless Assieme fixes that on its own.");
 });
 
 test("Team rules: a Waiting line counts the agents that have not got the latest change", async () => {
@@ -812,7 +899,7 @@ test("Team rules: a Waiting line counts the agents that have not got the latest 
 test("Privacy: Clear activity asks first; Keep it leaves it, Clear activity clears it", async () => {
   b.activityClear.mockResolvedValue({ ok: true });
   await open("Privacy");
-  screen.getByText("Activity: last 30 days");
+  screen.getByText("30 days");
   fireEvent.click(screen.getByRole("button", { name: "Clear activity…" }));
   const ask = screen.getByRole("dialog", { name: "Clear activity?" });
   fireEvent.click(within(ask).getByRole("button", { name: "Keep it" }));

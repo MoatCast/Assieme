@@ -181,7 +181,7 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
     ) : !outside ? (
       <Sheet title="Choose a team" onClose={onClose} size="sm"
         actions={<><TextAction onClick={onClose}>Cancel</TextAction><Key kind="primary" disabled={busy} onClick={() => void showOutside()}>Turn it on</Key></>}>
-        <p>Assieme isn’t looking for teams started outside it, because “Show agents started outside Assieme” is off in Settings › Teams. When it is on, you can check them here, and they also appear as teams you can watch.</p>
+        <p>Assieme isn’t looking for teams started outside it, because “Show them as teams” is off in Settings › Teams, under “Agents started outside Assieme”. When it is on, you can check them here, and they also appear as teams you can watch.</p>
         {err}
       </Sheet>
     ) : nothing(nonePicture, "No teams outside Assieme", "A team appears here while its agents run.");

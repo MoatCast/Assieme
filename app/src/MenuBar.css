@@ -1,13 +1,13 @@
 /* The panel's window is see-through, so the panel's own rounded corners show (Paper "Menu bar and notifications"). */
 html.menu-window, html.menu-window body { background: transparent; overflow: hidden; }
-.mb-panel { box-sizing: border-box; width: 360px; max-height: 640px; overflow-y: auto; padding: var(--spacing-1); display: flex; flex-direction: column;
+.mb-panel { box-sizing: border-box; width: 360px; max-height: min(640px, 100vh); overflow-y: auto; padding: var(--spacing-1); display: flex; flex-direction: column;
   background: var(--color-raised); border-radius: var(--radius-card); box-shadow: inset 0 0 0 1px var(--color-border-strong);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); color: var(--color-text); cursor: default; user-select: none; -webkit-user-select: none; }
 .mb-panel > * { flex-shrink: 0; }
 .mb-code { font-family: var(--font-code); color: var(--color-text); }
 .mb-grow { flex: 1 1 0; min-width: 0; }
 .mb-mute, .mb-mute .mb-code { color: var(--color-text-mute); }
-.mb-assieme { display: inline-flex; align-items: center; gap: var(--spacing-2); color: var(--color-assieme); }
+.mb-assieme { color: var(--color-assieme); }
 .mb-head { display: flex; align-items: baseline; gap: var(--spacing-2); padding: var(--spacing-2) var(--spacing-3); }
 .mb-head .mb-code { font-weight: 500; }
 .mb-need { color: var(--color-needs-you-text); font-weight: 500; white-space: nowrap; }
@@ -21,21 +21,32 @@ html.menu-window, html.menu-window body { background: transparent; overflow: hid
 .mb-label .mb-code { color: inherit; }
 .mb-buttons { display: flex; flex-wrap: wrap; gap: var(--spacing-2); }
 .mb-face { position: relative; display: inline-flex; align-items: flex-end; justify-content: center; flex-shrink: 0; width: 40px; height: 52px; overflow: visible; } /* the 40 x 52 sprite at 1x, never shrunk (Paper "Menu bar") */
-.mb-checking { display: flex; align-items: center; gap: var(--spacing-2); padding: var(--spacing-1) var(--spacing-3) var(--spacing-1) var(--spacing-2); }
-.mb-checking .mb-code { font-weight: 500; }
+.mb-checking { display: flex; align-items: center; gap: 14px; height: 40px; padding: 0 var(--spacing-3) 0 14px; }
+.mb-helped { display: flex; align-items: center; gap: var(--spacing-2); min-width: 0; }
 .mb-row { display: flex; align-items: center; gap: var(--spacing-2); padding: var(--spacing-1) var(--spacing-3); }
 .mb-none { padding: var(--spacing-2) var(--spacing-3); color: var(--color-text-soft); }
 .mb-note { color: var(--color-needs-you-text); }
 .mb-service { color: var(--color-note-text); }
-/* The quit sheet is drawn in the panel's own window, which Rust has made as big as the sheet and centred; no scrim over a see-through window. */
+/* A question is drawn in the panel's own window, which Rust has made big enough; no scrim over a see-through window. The
+   panel keeps to the right edge, where it was. */
+html.menu-window #root { display: flex; justify-content: flex-end; align-items: flex-start; }
 .menu-window .ui-scrim { background: transparent; }
+/* Beside the panel: the question at the window's left edge, level with the row that asked. A longer answer keeps that top
+   and moves up only when it would leave the window. */
+.mb-ask.beside .ui-scrim { flex-direction: column; justify-content: flex-start; align-items: flex-start; }
+.mb-ask.beside .ui-scrim::before { content: ""; flex: 0 1 var(--mb-top); }
+.mb-ask.beside .ui-sheet { flex-shrink: 0; }
 .mb-quit { display: flex; flex-direction: column; gap: var(--spacing-3); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .mb-quit p { margin: 0; }
-.mb-update { display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-2) var(--spacing-3); }
-.mb-update-text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; }
+.mb-update { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2) var(--spacing-3); }
+.mb-update-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .mb-update-text strong { font-weight: 600; }
-.mb-update-text > span { color: var(--color-text-soft); }
-.mb-update-text .ui-text-action { margin: var(--spacing-1) calc(var(--spacing-2) * -1) calc(var(--spacing-1) * -1); }
-.mb-sent { display: flex; align-items: flex-start; gap: var(--spacing-2); padding: var(--spacing-3); }
-.mb-sent .ui-mark { height: var(--leading-body); align-items: center; }
+.mb-sent { display: flex; align-items: center; gap: var(--spacing-2); padding: var(--spacing-1) var(--spacing-3); overflow-wrap: anywhere; }
+/* The one footer row: Open Assieme, today's tokens, the bell and the three dots. */
+.mb-foot { display: flex; align-items: center; gap: var(--spacing-1); height: 36px; padding: 0 var(--spacing-2) 0 var(--spacing-3); }
+.mb-open { display: flex; flex: 1; min-width: 0; }
+.mb-spent { padding-right: var(--spacing-1); color: var(--color-text-mute); white-space: nowrap; border-radius: var(--radius-sm); }
+.mb-spent:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
+/* The panel is already raised, so what is pointed at or open takes the next step up. */
+.mb-foot :is(.ui-text-action, .ui-icon-button):hover:not([aria-disabled="true"]), .mb-foot .ui-icon-button[aria-expanded="true"] { background: var(--color-border-strong); color: var(--color-text); }
 .mb-menu { display: flex; flex-direction: column; }

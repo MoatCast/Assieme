@@ -169,16 +169,21 @@ fn when_words(every: &Value) -> String {
     }
 }
 
-fn day_words(t: Timestamp, now: Timestamp, tz: &TimeZone) -> String {
+/// "today", "yesterday", "Monday" within six days, else "5 Dec".
+fn day_only(t: Timestamp, now: Timestamp, tz: &TimeZone) -> String {
     let (t, now) = (t.to_zoned_datetime(tz.clone()), now.to_zoned_datetime(tz.clone()));
-    let day = match (t.date() - now.date()).get_days() {
+    match (t.date() - now.date()).get_days() {
         0 => "today".to_string(),
         1 => "tomorrow".to_string(),
         -1 => "yesterday".to_string(),
-        2..=6 => DAYS[t.weekday().to_monday_zero_offset() as usize].to_string(),
+        -6..=-2 | 2..=6 => DAYS[t.weekday().to_monday_zero_offset() as usize].to_string(),
         _ => format!("{} {}", t.day(), MONTHS[t.month() as usize - 1]),
-    };
-    format!("{day} at {:02}:{:02}", t.hour(), t.minute())
+    }
+}
+
+fn day_words(t: Timestamp, now: Timestamp, tz: &TimeZone) -> String {
+    let at = t.to_zoned_datetime(tz.clone());
+    format!("{} at {:02}:{:02}", day_only(t, now, tz), at.hour(), at.minute())
 }
 
 fn parse_every(raw: &Value) -> Result<Value, ScheduleError> {
@@ -813,32 +818,31 @@ impl Scheduler {
             let nxt = slot(&s["every"], created, parse(&s["handled"]).unwrap_or(created).max(now), &tz).1;
             let result = if running { json!("running") } else { last["result"].clone() };
             let mut note = Value::Null;
+            let limit = running && crate::budget::at_limit(text(s, "team"));
             let line = if running {
-                if let Some(sk) = s["skipped"].as_str().filter(|s| !s.is_empty()) {
-                    // an earlier version kept only the time
-                    let sk = parse(&s["skipped"]).map_or(sk.to_string(), |t| day_words(t, now, &tz));
-                    note = format!("Skipped {sk}: the last run was still going.").into();
+                if let Some(sk) = parse(&s["skipped"]) {
+                    let sk = day_words(sk, now, &tz);
+                    note = format!("The run {sk} was skipped because the last run was still going.").into();
                 }
-                format!(
-                    "Running now, started {}. Its agents stop when they say they are done.",
-                    at.map_or("just now".into(), hhmm)
-                )
+                if limit {
+                    "Reached its limit today. It goes on after midnight.".to_string()
+                } else {
+                    format!("Running since {}", at.map_or("just now".into(), hhmm))
+                }
             } else if paused {
-                "Paused. It won’t start until you resume it.".to_string()
+                "Paused".to_string()
             } else {
                 let said = at.zip(result.as_str()).and_then(|(a, r)| {
-                    let day = day_words(a, now, &tz);
+                    let day = day_only(a, now, &tz);
                     Some(match r {
-                        "finished" => format!("Last run {day} finished; its work waits in Review."),
-                        "ended" => {
-                            format!("Last run {day} ended without finishing. What it committed waits in Review.")
-                        }
-                        "stopped" => format!("Last run {day} was stopped by you. What it committed waits in Review."),
+                        "finished" => format!("Finished {day}. Its work waits in Review."),
+                        "ended" => format!("Ended early {day}. What it committed waits in Review."),
+                        "stopped" => format!("Stopped by you {day}. What it committed waits in Review."),
                         "failed" => format!("Didn’t start {day}: {}.", text(last, "detail").trim_end_matches('.')),
                         _ => return None,
                     })
                 });
-                format!("{}Next: {}.", said.map_or(String::new(), |s| s + " "), day_words(nxt, now, &tz))
+                said.unwrap_or_else(|| format!("Next run {}.", day_words(nxt, now, &tz)))
             };
             let (project, preset) = (text(s, "project"), text(s, "preset"));
             let label = Some(text(s, "preset_label"))
@@ -848,7 +852,7 @@ impl Scheduler {
                 "id": s["id"], "name": s["name"], "team": s["team"], "project": project, "project_name": base(project), "preset": preset,
                 "preset_label": label, "who": text(s, "who"), "task": s["task"], "every": s["every"], "when": when_words(&s["every"]),
                 "paused": paused, "state": if running { "running" } else if paused { "paused" } else { "waiting" },
-                "result": result, "line": line, "note": note, "next": iso(nxt), "review_role": s["review_role"],
+                "result": result, "line": line, "limit": limit, "note": note, "next": iso(nxt), "review_role": s["review_role"],
                 "inline": s["inline"],
             }));
         }

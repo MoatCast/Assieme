@@ -9,6 +9,10 @@ const list = (items: ReactNode[]) => items.map((n, i) => <Fragment key={i}>{i > 
 /** Names in code: `a`, `b` and `c`. */
 export const names = (of: string[]) => list(of.map((n) => <code key={n}>{n}</code>));
 const keep = (agents: number) => (agents === 1 ? "Keep it running" : "Keep them running");
+/** What a stop keeps, in one sentence. `asking`: whose question waits. */
+export const kept = (agents: number, asking: string[]) => (
+  <>{agents === 1 ? "Its work" : "Their work"}{asking.length === 0 ? " is" : <> and {asking.length === 1 ? <>{names(asking)}’s question</> : `${asking.length} questions`} are</>} kept.</>
+);
 
 /** One team that is still running after Stop waited 10 seconds: the agents that did not exit (`team.stop`'s `running`). */
 type Still = { team: string; running: string[] };
@@ -17,17 +21,16 @@ function StillRunning({ team, running }: Still) {
   const one = running.length === 1;
   return (
     <CheckRow state="failed">
-      <code>{team}</code> is still running: {names(running)} didn’t exit within 10 seconds. Force stop ends {one ? "it" : "them"} without saving {one ? "its last step" : "their last steps"}.
+      <code>{team}</code> is still running. Force stop loses {one ? <>{names(running)}’s last step</> : <>the last steps of {names(running)}</>}.
     </CheckRow>
   );
 }
 
 /** Stop team asks first (Paper "stop the team (sheet)"), from the window, the menu bar and Settings. `asking`: whose question
  *  waits; `others`: the teams on this Mac that keep running. The sheet stops the team itself and closes; one that doesn't exit
- *  within 10 seconds turns it into "One team didn't stop" with Force stop. A failed stop says why on the sheet. `stop`: the
- *  caller's own way to stop (it then closes the sheet itself and no Force stop is offered). */
-export default function StopTeamSheet({ team, agents, asking, others, stop, onStopped, onClose }:
-  { team: string; agents: number; asking: string[]; others: string[]; stop?: () => Promise<unknown>; /** It has stopped. */ onStopped?: () => void; onClose: () => void }) {
+ *  within 10 seconds turns it into "One team didn't stop" with Force stop. A failed stop says why on the sheet. */
+export default function StopTeamSheet({ team, agents, asking, others, onStopped, onClose }:
+  { team: string; agents: number; asking: string[]; others: string[]; /** It has stopped. */ onStopped?: () => void; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [still, setStill] = useState<string[] | null>(null);
@@ -35,12 +38,9 @@ export default function StopTeamSheet({ team, agents, asking, others, stop, onSt
     setBusy(true);
     setError("");
     try {
-      if (stop) await stop();
-      else {
-        const r = await (force ? stopTeam(team, true) : stopTeam(team));
-        if (r?.running?.length) setStill(r.running);
-        else { onStopped?.(); return onClose(); }
-      }
+      const r = await (force ? stopTeam(team, true) : stopTeam(team));
+      if (r?.running?.length) setStill(r.running);
+      else { onStopped?.(); return onClose(); }
     } catch (e) { setError(errorText(e)); }
     setBusy(false);
   };
@@ -108,15 +108,15 @@ export function StopAllSheet({ teams, onClose }: { teams: TeamListing[]; onClose
       </>}>
       <div className="stop-all">
         {results ? <>
-          {done.map((t) => <CheckRow key={t} state="done"><code>{t}</code> stopped. Its work stays in its copies.</CheckRow>)}
+          {done.map((t) => <CheckRow key={t} state="done"><code>{t}</code> stopped</CheckRow>)}
           {still.map((t) => <StillRunning key={t.team} {...t} />)}
           {failed.map((f) => <CheckRow key={f.team} state="failed"><code>{f.team}</code> couldn’t be stopped. {f.why}</CheckRow>)}
         </> : <>
-          <p>{agentsCount(agents)} in {names(left.map((t) => t.name))} stop{agents === 1 ? "s. Its work stays in its own copy" : ". Their work stays in their own copies"}, ready to review{
-            asking.length === 1 ? <>, and {names(asking)}’s question waits for you</> : asking.length > 1 && `, and ${asking.length} questions wait for you`}.</p>
+          <p>{agentsCount(agents)} in {names(left.map((t) => t.name))} stop{agents === 1 && "s"}. {kept(agents, asking)}</p>
           {away.map((t) => <p key={`${t.host}/${t.name}`}><code>{t.name}</code> keeps running on <code>{t.host}</code>.</p>)}
           {failed.map((f) => <p key={f.team} className="error" role="alert"><code>{f.team}</code> couldn’t be stopped. {f.why}</p>)}
         </>}
+        {busy && <p role="status">Stopping. An agent that is working gets up to 10 seconds to exit.</p>}
       </div>
     </Sheet>
   );

@@ -156,11 +156,11 @@ say = [
 [[bigger]]
 id = "steward"
 title = "Steward agent"
-summary = "Settles routine stops, so only real decisions reach you"
+summary = "Settles routine stops, so only real decisions reach you."
 detail = "Adds a read-only steward that answers routine stops itself and asks you only what is yours to decide."
 
 [[bigger]]
 id = "research-pairs"
 title = "Research pairs"
-summary = "An investigator and a critic who checks every claim"
+summary = "A critic checks each researcher’s claims."
 detail = "Adds a read-only critic to each researcher in the team. A team without researchers is unchanged."

@@ -378,8 +378,11 @@ impl Menubar {
                     -((attention::cost(kind) * 1000.0) as i64)
                 });
             }
-            shown.push(json!({"name": name, "where": "This Mac", "need": items.len(), "items": items,
-                              "review": to_review(name, built, waiting)}));
+            let working = panes_of(built).filter(|p| p["state"] == panes::WORKING).count();
+            shown.push(
+                json!({"name": name, "where": "This Mac", "need": items.len(), "working": working, "items": items,
+                              "review": to_review(name, built, waiting)}),
+            );
         }
         shown.sort_by_key(|t| -t["need"].as_i64().unwrap_or(0)); // stable: what needs you first, otherwise as the Team tab lists them
         json!({"count": shown.iter().map(|t| t["need"].as_i64().unwrap_or(0)).sum::<i64>(), "teams": shown,
@@ -1618,6 +1621,16 @@ mod tests {
         let sent = poll(&bar, &teams, &json!({"notify": {"finished": false}}));
         assert_eq!((sent.len(), &sent[0]["kind"]), (1, &json!("needs_you")), "{sent:?}");
         assert_eq!(attention::kind_of(text(&sent[0], "key")), "waiting");
+    }
+
+    #[test]
+    fn a_team_in_the_panel_counts_the_agents_at_work() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        let (bar, _, _home) = bar(&tmp, "idle");
+        let built = json!({"panes": [{"role": "builder", "state": "working"}, {"role": "tester", "state": "idle"}]});
+        let teams: Teams = vec![("t".to_string(), built, BTreeMap::new())];
+        assert_eq!(bar.panel(&teams, &json!({}), &[])["teams"][0]["working"], 1);
     }
 
     #[test]

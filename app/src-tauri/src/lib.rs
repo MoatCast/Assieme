@@ -1,3 +1,4 @@
+mod app_icon;
 mod assieme_service;
 mod bridge;
 mod cli_install;
@@ -719,6 +720,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             menubar::page_ready,
+            app_icon::app_icon,
             brain_call,
             terminal_open,
             terminal_input,
