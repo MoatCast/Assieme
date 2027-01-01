@@ -150,17 +150,18 @@ const ORDER = [".overview-notice", ".overview-head", ".overview-card", ".result"
 /** The parts of the page, as they stand in it. */
 const parts = () => [...document.querySelector(".overview")!.children].map((x) => ORDER.find((c) => x.matches(c)));
 
-test("the order: header, findings, the view, and no line about other teams; with a card it stands first and the findings are one line", async () => {
+test("the order: header, the card, the high priority findings, the view, and no line about other teams", async () => {
   const props = await show(MAP({ panes: [pane("builder"), TWO[1]] }), { findings: { findings: FOUR, files_changed: false }, waiting: [waitingFor("docs-writer", 3, "website")] });
   expect(parts()).toEqual([".overview-head", ".findings-block", ".overview-view"]);
   expect(document.body.textContent).not.toContain("website"); // the team switcher says it
-  expect(screen.getByText("4 findings · 2 high priority")).toBeInTheDocument();
-  expect(document.querySelectorAll(".finding-item")).toHaveLength(3);
-  fireEvent.click(button("View all findings ›"));
-  expect(props.onFindings).toHaveBeenCalled();
+  const block = document.querySelector(".findings-block")!.textContent;
+  fireEvent.click(document.querySelectorAll(".finding-item")[1]);
+  expect(props.onFindings).toHaveBeenCalledWith(2);
   cleanup();
   await show(MAP({ panes: [asking("builder", 60), TWO[1]] }), { findings: { findings: FOUR, files_changed: false } });
-  expect(parts()).toEqual([".overview-head", ".overview-card", ".findings-line", ".overview-view"]);
+  expect(parts()).toEqual([".overview-head", ".overview-card", ".findings-block", ".overview-view"]);
+  expect(document.querySelector(".findings-block")!.textContent).toBe(block);
+  expect(screen.queryByText("View all findings ›")).toBeNull();
 });
 
 test("a finished team shows its result card, and no other card or findings line", async () => {

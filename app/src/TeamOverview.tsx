@@ -6,7 +6,7 @@ import { getSettings, runFound, setSetting, type CutOffTeam, type FindingsData, 
 import Flow from "./Flow";
 import { bare, isGroup, STARTING, teamFinished, type ListModel, type Row } from "./listModel";
 import NewInstruction from "./NewInstruction";
-import ResultCard, { FindingsLine } from "./ResultCard";
+import ResultCard, { HighFindings } from "./ResultCard";
 import Score, { type ViewProps } from "./Score";
 import { useTimeline } from "./TeamMap";
 import { AssiemeBadge, IconButton, Key, Segmented, TextAction, Tooltip } from "./ui";
@@ -205,7 +205,7 @@ export default function TeamOverview({ team, map, model, findings, waiting, star
       {finished && !card
         ? <ResultCard team={team} map={map} model={model} data={findings} waiting={waiting} onFindings={onFindings}
             onReview={(role) => onReview(team, role)} onTerminal={onSelectAgent} />
-        : findings && <FindingsLine all={findings.findings} items={card ? 0 : 3} onOpen={onFindings} />}
+        : findings && <HighFindings all={findings.findings} onOpen={onFindings} />}
       {agents.length > 0 && <TeamView team={team} map={shown} day={day} finished={finished} starting={startingRoles} watch={watch} onSelect={onSelectAgent} fixesOn={fixesOn}
         onActivity={onSeeAll} onOpenFixes={watchOnly ? undefined : onOpenFixes} />}
       {sent}

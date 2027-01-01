@@ -1109,12 +1109,12 @@ const overviewReads = () => {
   b.teamTimeline.mockResolvedValue({ roles: [], handovers: [] });
 };
 
-test("a finding's title on Team overview opens that finding, not the list", async () => {
+test("a finding on Team overview opens that finding, not the list", async () => {
   overviewReads();
   b.findingsList.mockResolvedValue({ findings: FOUR, files_changed: false });
   await show(MAP({ panes: [pane("builder"), pane("reviewer")] }));
-  const second = document.querySelectorAll<HTMLButtonElement>(".finding-item button")[1];
-  const title = second.textContent!.replace(" ›", "");
+  const second = document.querySelectorAll<HTMLButtonElement>("button.finding-item")[1];
+  const title = second.querySelector(".finding-title")!.textContent!;
   fireEvent.click(second);
   await flush();
   expect(title).toBe("Failed sign-ins write the password to the log");

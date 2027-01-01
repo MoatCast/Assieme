@@ -7,7 +7,7 @@ import { finding, FOUR, task } from "./test/fixtures/findings";
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import { listModel } from "./listModel";
-import ResultCard, { FindingsLine } from "./ResultCard";
+import ResultCard, { FindingsLine, HighFindings } from "./ResultCard";
 import { MAP, pane, waitingFor } from "./test/fixtures/window";
 import { button, flush } from "./test/helpers";
 
@@ -171,20 +171,20 @@ test("the findings line counts the open ones, and is absent without any", () => 
   expect(one.container.textContent).toBe("");
 });
 
-test("with items, the findings line lists the first of them by priority, and each title opens its own", () => {
+test("the high priority findings: open ones only, at most three, and each row opens its own", () => {
   const onOpen = vi.fn();
-  const seven = [4, 3, 5, 6, 7].map((id) => ({ ...FOUR[3], id })).concat(FOUR[1], FOUR[0]);
-  const r = render(<FindingsLine all={seven} items={3} onOpen={onOpen} />);
-  expect(r.container.querySelector(".findings-line")?.textContent).toBe("7 findings · 2 high priorityView all findings ›");
-  expect(texts(".finding-item button")).toEqual([`${FOUR[0].title} ›`, `${FOUR[1].title} ›`, `${FOUR[3].title} ›`]);
-  expect(screen.getAllByText("Not confirmed")).toHaveLength(1);
-  expect(document.querySelectorAll(".finding-item .ui-mark")).toHaveLength(2);
-  fireEvent.click(button(`${FOUR[1].title} ›`));
-  expect(onOpen).toHaveBeenLastCalledWith(2);
-  fireEvent.click(button("View all findings ›"));
-  expect(onOpen).toHaveBeenLastCalledWith();
-  r.rerender(<FindingsLine all={seven} onOpen={onOpen} />);
-  expect(document.querySelector(".finding-item")).toBeNull();
+  const five = [FOUR[2], FOUR[1], FOUR[0], finding({ id: 6, checks: [], at_ms: 2 }), finding({ id: 5, checks: [], at_ms: 1 })];
+  const r = render(<HighFindings all={five} onOpen={onOpen} />);
+  expect(screen.getByRole("list", { name: "High priority findings" })).toBeInTheDocument();
+  const rows = screen.getAllByRole("button");
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toHaveAccessibleName("High priority Sign-in accepts unlimited password attempts auth/login.py, line 42 Not confirmed");
+  expect(rows[2].textContent).toBe("High priority Sign-in accepts unlimited password attempts auth/login.py, line 42 Confirmed");
+  expect(document.querySelectorAll(".finding-item .ui-mark")).toHaveLength(1);
+  fireEvent.click(rows[0]);
+  expect(onOpen).toHaveBeenLastCalledWith(5);
+  r.rerender(<HighFindings all={[FOUR[2], FOUR[3], { ...FOUR[0], state: "fixed" }]} onOpen={onOpen} />);
+  expect(r.container.innerHTML).toBe("");
 });
 
 test("the last agent finished without a report: its own last activity is the finish", async () => {
