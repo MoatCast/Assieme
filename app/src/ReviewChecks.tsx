@@ -4,7 +4,7 @@ import { called, evidenceRows, LOOK, MISSING, NoteState, warns, type Evidence } 
 import { andList, errorText, plural } from "./format";
 import { StepBody, useEscape, type OpenStep } from "./ReviewDiff";
 import { covered, onMain, TestQuestion } from "./ReviewTests";
-import { Breadcrumb, StatusMark, TextAction, withCode } from "./ui";
+import { StatusMark, TextAction, Tooltip, withCode } from "./ui";
 import { usePoll } from "./usePoll";
 
 /** Review's left side, from Paper "Review: each fact once": what needs attention, one line each, then one line for what
@@ -32,6 +32,7 @@ export function rich(id: string, text: string): ReactNode {
   return text;
 }
 
+const passes = (n: number) => `${plural(n, "test")} ${n === 1 ? "passes" : "pass"}`;
 const together = (c: ReviewCheck) => c.with && <> together with <code>{c.with}</code></>;
 /** The one line for what passed. */
 function passedText(checks: ReviewCheck[]): ReactNode {
@@ -39,7 +40,7 @@ function passedText(checks: ReviewCheck[]): ReactNode {
   const [tests, conflicts] = [ok("tests"), ok("conflicts")];
   if (!tests) return conflicts ? "No conflicts" : "Other checks passed";
   // a command can end well after a failed test: the service's words have both counts
-  const pass = tests.failed ? tests.text : tests.passed ? `${plural(tests.passed, "test")} ${tests.passed === 1 ? "passes" : "pass"}` : "Tests pass";
+  const pass = tests.failed ? tests.text : tests.passed ? passes(tests.passed) : "Tests pass";
   return tests.with ? <>{pass}{together(tests)}</> : conflicts ? `${pass}, no conflicts` : pass;
 }
 
@@ -49,11 +50,12 @@ const byAssieme = (c: ReviewCheck) => c.state === "none" && !!(c.command || c.wi
 /** The tests as the opened checks say them: who ran what, on which commit. Runs in several folders have no one command:
  *  the service's words name the folders. */
 function ranText(c: ReviewCheck, tip: string): ReactNode {
-  if (byAssieme(c)) return <>{c.text}. Assieme ran {c.command ? <code>{c.command}</code> : "the tests"}{together(c)} on commit <code>{tip.slice(0, 8)}</code></>;
+  const at = c.at && ` at ${c.at}`;
+  if (byAssieme(c)) return <>{c.text}. Assieme ran {c.command ? <code>{c.command}</code> : "the tests"}{together(c)}{at} on commit <code>{tip.slice(0, 8)}</code></>;
   if (c.state !== "ok" && c.state !== "bad") return c.text;
-  const says = c.command && c.state === "ok" && c.passed ? `${c.passed} of ${c.passed + (c.failed ?? 0)} tests pass` : c.text;
+  const says = !c.command || c.state !== "ok" || !c.passed ? c.text : c.failed ? `${c.passed} of ${c.passed + c.failed} tests pass` : passes(c.passed);
   return <>
-    {says}{c.command && c.skipped ? `, ${c.skipped} skipped` : ""}{c.command && <>, run by Assieme with <code>{c.command}</code></>} on
+    {says}{c.command && c.skipped ? `, ${c.skipped} skipped` : ""}{c.command && <>, run by Assieme with <code>{c.command}</code></>}{at} on
     commit <code>{tip.slice(0, 8)}</code>{c.with && ","}{together(c)}{!c.command && c.skipped ? `, ${c.skipped} skipped in total` : ""}{c.state === "ok" && c.detail && `. ${c.detail}`}
   </>;
 }
@@ -112,10 +114,12 @@ const lastRun = (note: ReviewerNote | null): Fact["state"] | null =>
 const others = (checks: ReviewCheck[]) => checks.filter((c) => c.id === "own-files" && c.state === "warn")
   .flatMap((c) => c.text.split("; ").map((text) => ({ text, with: text.match(/^(\S+) also changed/)?.[1] })));
 
-/** One line: its mark, what it says, and › when it opens its proof. `end`: its action, `below`: a follow-up under it. */
-function Line({ look, on, wrong, onOpen, end, below, children }: {
-  look: Look; on?: boolean; wrong?: boolean; onOpen?: () => void; end?: ReactNode; below?: ReactNode; children: ReactNode;
+/** One line: its mark, what it says, and › when it opens its proof. Open, it goes `onBack`. `end`: its action, `below`:
+ *  a follow-up under it. */
+function Line({ look, on, wrong, onOpen, onBack, end, below, children }: {
+  look: Look; on?: boolean; wrong?: boolean; onOpen?: () => void; onBack?: () => void; end?: ReactNode; below?: ReactNode; children: ReactNode;
 }) {
+  const back = on ? onBack : undefined;
   const inner = <>
     <span className="mark"><StatusMark state={look.state} label={look.label} /></span>
     <span className="text">{children}</span>
@@ -125,7 +129,9 @@ function Line({ look, on, wrong, onOpen, end, below, children }: {
   const classes = `ui-check ${look.state}`;
   return (
     <div className={`check-line${on ? " on" : ""}${wrong ? " wrong" : ""}`}>
-      {onOpen ? <button type="button" className={classes} aria-current={on || undefined} onClick={onOpen}>{inner}</button> : <div className={classes}>{inner}</div>}
+      {/* always in a Tooltip, empty while closed: drawn anew, the button would lose the keyboard */}
+      {onOpen ? <Tooltip text={back ? "Back to the changes" : ""}><button type="button" className={classes} aria-current={on || undefined} onClick={back ?? onOpen}>{inner}</button></Tooltip>
+        : <div className={classes}>{inner}</div>}
       {below && <div className="check-below">{below}</div>}
     </div>
   );
@@ -169,7 +175,7 @@ export const anyPassed = (data: ReviewData, lines: Lines) => data.checks.some((c
 /** What `open` calls a line whose page of the copy shows: a check, or the other agent compared. */
 export const pageKey = (of: string) => `page:${of}`;
 
-export function CheckLines({ data, note, lines, open, choosing, readingSaid, follow, opener, compare, onOpen, onCheck, onAgain, onTestsStarted, onTestsSet }: {
+export function CheckLines({ data, note, lines, open, choosing, readingSaid, follow, opener, compare, onOpen, onCheck, onBack, onAgain, onTestsStarted, onTestsSet }: {
   data: ReviewData;
   note: ReviewerNote | null;
   lines: Lines;
@@ -181,6 +187,7 @@ export function CheckLines({ data, note, lines, open, choosing, readingSaid, fol
   compare: (other: string) => void;
   onOpen: (e: Evidence) => void;
   onCheck: (key: string) => void;
+  onBack: () => void; // from an open line to the changes
   onAgain: () => void; // read the note again
   onTestsStarted: () => void;
   onTestsSet: () => void;
@@ -194,7 +201,7 @@ export function CheckLines({ data, note, lines, open, choosing, readingSaid, fol
     const main = fails && onMain(data.claim_check, c.failed ?? 0, data.role, data.base);
     const disagree = fails && !c.with && lines.beside && !lines.beside.wrong && lastRun(note) === "passed";
     return (
-      <Line key={key} look={fails && covered(data.claim_check) ? MARKS.warn : MARKS[c.state]} on={open === key || open === pageKey(c.id)} onOpen={opener(c) ?? (fails || c.detail.trim() || (c.id === "tests" && byAssieme(c)) ? () => onCheck(key) : undefined)} below={follow(c)}>
+      <Line key={key} look={fails && covered(data.claim_check) ? MARKS.warn : MARKS[c.state]} on={open === key || open === pageKey(c.id)} onOpen={opener(c) ?? (fails || c.detail.trim() || (c.id === "tests" && byAssieme(c)) ? () => onCheck(key) : undefined)} onBack={onBack} below={follow(c)}>
         {fails ? <>{c.text}{main || together(c)}{!main && disagree && <>, but <code>{data.role}</code>’s last run passed</>}</> : rich(c.id, c.text)}
       </Line>
     );
@@ -204,17 +211,17 @@ export function CheckLines({ data, note, lines, open, choosing, readingSaid, fol
     <div className="check-lines">
       {of("bad")}
       {of("warn", "none")}
-      {others(data.checks).map((o) => <Line key={o.text} look={MARKS.warn} on={!!o.with && open === pageKey(o.with)} onOpen={o.with ? () => compare(o.with!) : undefined}>{rich("own-files", o.text)}</Line>)}
+      {others(data.checks).map((o) => <Line key={o.text} look={MARKS.warn} on={!!o.with && open === pageKey(o.with)} onOpen={o.with ? () => compare(o.with!) : undefined} onBack={onBack}>{rich("own-files", o.text)}</Line>)}
       {lines.attention.map((e) => (
-        <Line key={e.key} look={lookOf(e)} on={open === e.key} onOpen={e.open && (() => onOpen(e))}
+        <Line key={e.key} look={lookOf(e)} on={open === e.key} onOpen={e.open && (() => onOpen(e))} onBack={e.open?.file ? undefined : onBack} // a line of the diff is in the changes
           below={e.line === "tests" && run && <RunNow data={data} run={run} onStarted={onTestsStarted} />}>{e.text}</Line>
       ))}
-      {note?.missing && <Line look={NOT_RUN} on={open === NOT_RUN_KEY} onOpen={() => onCheck(NOT_RUN_KEY)}>
+      {note?.missing && <Line look={NOT_RUN} on={open === NOT_RUN_KEY} onOpen={() => onCheck(NOT_RUN_KEY)} onBack={onBack}>
         {plural(lines.gone.length + 1, "check")} did not run: {WHY[note.missing.why]}</Line>}
       {of("running")}
       {anyPassed(data, lines) && (onlyWrong
-        ? <Line look={WRONG} on={open === PASSED} onOpen={() => onCheck(PASSED)}>{plural(lines.passed.length, "check")} marked wrong</Line>
-        : <Line look={MARKS.ok} on={open === PASSED} onOpen={() => onCheck(PASSED)}>{passedText(data.checks)}</Line>)}
+        ? <Line look={WRONG} on={open === PASSED} onOpen={() => onCheck(PASSED)} onBack={onBack}>{plural(lines.passed.length, "check")} marked wrong</Line>
+        : <Line look={MARKS.ok} on={open === PASSED} onOpen={() => onCheck(PASSED)} onBack={onBack}>{passedText(data.checks)}</Line>)}
       {note && <NoteState note={note} role={data.role} choosing={choosing} onAgain={onAgain} />}
     </div>
   );
@@ -222,12 +229,11 @@ export function CheckLines({ data, note, lines, open, choosing, readingSaid, fol
 
 /** Paper "Main window: review, passed checks open", in place of the diff: each check, then the agent's own run. `open`: a
  *  failing check's line, with what it wrote, what did not run, or the passed ones. */
-export function ChecksPane({ data, note, lines, open, at, busy, load, onProblem, onMark, onBack }: {
+export function ChecksPane({ data, note, lines, open, busy, load, onProblem, onMark, onBack }: {
   data: ReviewData;
   note: ReviewerNote | null;
   lines: Lines;
   open: string;
-  at: string;
   busy: boolean;
   load: (e: Evidence) => Promise<OpenStep>; // the agent's own run
   onProblem: (e: unknown) => void;
@@ -262,36 +268,28 @@ export function ChecksPane({ data, note, lines, open, at, busy, load, onProblem,
   const inOrder = [...rows.filter((e) => !e.wrong && e.line !== "tests"), ...rows.filter((e) => !e.wrong && e.line === "tests"), ...rows.filter((e) => e.wrong)];
   const detail = one?.detail.trim();
   return (
-    <>
-      <div className="step-head">
-        <Breadcrumb label="Changes" onClick={onBack} />
-        <span className="crumb-sep">/</span>
-        <strong>Checks</strong>
-        {at && <span className="step-at">{at}</span>}
-        <span className="grow" />
-        {note?.session?.started && <span className="step-at">Read: the {note.session.started} session</span>}
+    <div className="step-area">
+      <div className={`pane-checks${detail || step ? " over" : ""}`}>
+        {checks.map((c) => <PaneCheck key={c.id} look={MARKS[c.state]}>{c.id === "tests" ? ranText(c, data.tip) : rich(c.id, c.text)}</PaneCheck>)}
+        {inOrder.map((e) => (
+          <PaneCheck key={e.key} look={lookOf(e)} wrong={e.wrong} quiet={e.mark === "matches" && !warns(e)}
+            end={!e.wrong && e.open && <TextAction size="sm" align="end" disabled={busy} onClick={() => onMark(e, false)}>This {called(e)} is wrong</TextAction>}
+            below={e.wrong && <MarkedWrong e={e} busy={busy} onUndo={() => onMark(e, true)} />}>{e.text}</PaneCheck>
+        ))}
+        {!one && !missing && headline?.lint && <PaneCheck look={MARKS.ok}>Lint passed in <code>{data.role}</code>’s session</PaneCheck>}
+        {missing && <PaneCheck look={NOT_RUN}>{MISSING(missing)}</PaneCheck>}
+        {not && <PaneCheck look={NOT_CHECKED}>{withCode(not)}</PaneCheck>}
+        {note?.session?.started && <p className="pane-session">Read: the {note.session.started} session</p>}
       </div>
-      <div className="step-area">
-        <div className={`pane-checks${detail || step ? " over" : ""}`}>
-          {checks.map((c) => <PaneCheck key={c.id} look={MARKS[c.state]}>{c.id === "tests" ? ranText(c, data.tip) : rich(c.id, c.text)}</PaneCheck>)}
-          {inOrder.map((e) => (
-            <PaneCheck key={e.key} look={lookOf(e)} wrong={e.wrong}
-              end={!e.wrong && e.open && <TextAction size="sm" align="end" disabled={busy} onClick={() => onMark(e, false)}>This {called(e)} is wrong</TextAction>}
-              below={e.wrong && <MarkedWrong e={e} busy={busy} onUndo={() => onMark(e, true)} />}>{e.text}</PaneCheck>
-          ))}
-          {!one && !missing && headline?.lint && <PaneCheck look={MARKS.ok}>Lint passed in <code>{data.role}</code>’s session</PaneCheck>}
-          {missing && <PaneCheck look={NOT_RUN}>{MISSING(missing)}</PaneCheck>}
-          {not && <PaneCheck look={NOT_CHECKED}>{withCode(not)}</PaneCheck>}
-        </div>
-        {detail && <pre className="step-output wraps">{detail}</pre>}
-        {step && <StepBody step={step} foot={`Step ${step.n}${step.at ?? step.when ? ` at ${step.at ?? step.when}` : ""}, as the agent’s session recorded it: the last 4,000 characters of its output, with keys hidden. Esc or ‹ Changes goes back to the diff.`} />}
-      </div>
-    </>
+      {detail && <pre className="step-output wraps">{detail}</pre>}
+      {step && <StepBody step={step} role={data.role} />}
+    </div>
   );
 }
 
-const PaneCheck = ({ look, wrong, end, below, children }: { look: Look; wrong?: boolean; end?: ReactNode; below?: ReactNode; children: ReactNode }) => (
-  <div className={`pane-check${wrong ? " wrong" : ""}`}>
+/** `quiet`: its action shows on pointing and on keyboard focus. */
+const PaneCheck = ({ look, wrong, quiet, end, below, children }: { look: Look; wrong?: boolean; quiet?: boolean; end?: ReactNode; below?: ReactNode; children: ReactNode }) => (
+  <div className={`pane-check${wrong ? " wrong" : quiet ? " quiet" : ""}`}>
     <div className={`ui-check ${look.state}`}>
       <span className="mark"><StatusMark state={look.state} label={look.label} /></span>
       <span className="text">{children}</span>

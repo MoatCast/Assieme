@@ -14,7 +14,7 @@ import { anyPassed, arrange, CheckLines, ChecksPane, FileList, MarkedWrong, NOT_
 import { covered, ranTogether, toFix } from "./ReviewTests";
 import { Breadcrumb, IconButton, InlineNote, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, TextAction, TextField, Tooltip } from "./ui";
 import "./Review.css";
-import { andList, clock, errorText, NOT_YET, plural, didNotFinish } from "./format";
+import { andList, errorText, NOT_YET, plural, didNotFinish } from "./format";
 import { fileList, MergeFailed, Refusal, undoUntil, undoWhen, useMerge } from "./useMerge";
 import { usePoll } from "./usePoll";
 
@@ -110,7 +110,6 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const filled = useRef(""); // what the request was filled with: words the person did not write
   const [acting, setBusy] = useState(false);
   const [title, setTitle] = useState<string | null>(null); // the agent's task, from its board card
-  const [checkedAt, setCheckedAt] = useState("");
   const [view, setView] = useState<ReviewView | OpenStep | null>(null);
   const page = useRef<(() => Promise<ReviewView>) | null>(null); // reads the open page of edits or conflicts again
   const [cited, setCited] = useState<{ file: string; line: number } | null>(null); // the diff line a note's citation opened
@@ -147,7 +146,6 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
         if (!loaded.current) setProblem(""); // an action's refusal stays; only a failed first load clears here
         loaded.current = true;
         setData(d);
-        setCheckedAt(clock(new Date()));
       }
     } catch (e) {
       if (live() && !loaded.current) setProblem(words(e)); // later blips: the last good view stays
@@ -350,7 +348,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
   const summary = <>
     <CheckLines data={shown} note={evidenceNote} lines={lines} open={pane ?? proof} choosing={choosing} readingSaid={foot.reading} follow={follow} opener={opener}
       compare={(other) => show(other, () => reviewCompare(team, role, other))}
-      onOpen={openRow} onCheck={openChecks} onAgain={again} onTestsStarted={() => refresh()} onTestsSet={() => refresh()} />
+      onOpen={openRow} onCheck={openChecks} onBack={back} onAgain={again} onTestsStarted={() => refresh()} onTestsSet={() => refresh()} />
     {m.failed && <MergeFailed failed={m.failed} />}
     <FileList files={files} unread={data.unread} open={file?.path} shows={!pane && !view} onPick={pick} />
     {evidenceNote && choosing && <ClaimChoice key={data.tip} team={team} note={evidenceNote} reopened={reopened} onReopened={setReopened} onAgain={again} />}
@@ -389,8 +387,8 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
           </aside>
         )}
         <main className="review-main">
-          {pane ? <ChecksPane data={shown} note={evidenceNote} lines={lines} open={pane} at={checkedAt} busy={busy} load={stepOf} onProblem={(e) => setProblem(words(e))} onMark={setWrong} onBack={back} />
-            : view ? ("diff" in view ? <ViewPane view={view} onBack={back} /> : <StepPane step={view} end={wrongKey} onBack={back} />) : (
+          {pane ? <ChecksPane data={shown} note={evidenceNote} lines={lines} open={pane} busy={busy} load={stepOf} onProblem={(e) => setProblem(words(e))} onMark={setWrong} onBack={back} />
+            : view ? ("diff" in view ? <ViewPane view={view} onBack={back} /> : <StepPane step={view} role={role} end={wrongKey} onBack={back} />) : (
             <>
               {data.too_big && <p className="diff-message">This diff is too big to show here. Open it in your editor.</p>}
               {data.unread && <p className="diff-message">Assieme couldn’t read the changes. Open Review again to try again.</p>}

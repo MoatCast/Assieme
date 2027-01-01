@@ -301,8 +301,7 @@ test("a confirmation links to its recorded step, which opens with ‹ Findings",
   expect(b.findingStep).toHaveBeenCalledWith("shop", 1, 0);
   expect(detail()?.textContent).toContain("Step 31 · 14:27 · python3");
   fireEvent.click(button("Step 31"));
-  expect(screen.getByText("Ran a command")).toBeInTheDocument();
-  expect(screen.getByText(/Esc or ‹ Findings goes back to the finding\./)).toBeInTheDocument();
+  expect(document.querySelector(".step-row")!.textContent).toMatch(/^python3 try\.pyStep 31, 14:27/);
   fireEvent.click(button("Findings"));
   expect(button("Step 31")).toHaveFocus();
 });

@@ -35,6 +35,7 @@
 .review .check-lines, .review .pane-checks { display: flex; flex-direction: column; gap: var(--spacing-3); }
 .review .check-line > .ui-check { box-sizing: border-box; width: calc(100% + 2 * var(--spacing-3)); margin: calc(-1 * var(--spacing-1)) calc(-1 * var(--spacing-3)); padding: var(--spacing-1) var(--spacing-3);
   border: 0; border-radius: var(--radius-row); background: none; text-align: left; }
+.review .check-line > .ui-tip:has(> span:empty) { display: none; } /* a closed line has no hover text */
 .review .check-line > button { cursor: pointer; }
 .review .check-line > button:hover, .review .check-line.on > button { background: var(--color-raised); }
 .review .check-line > button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
@@ -47,6 +48,8 @@
 /* The opened checks, in place of the diff. */
 .review .pane-checks.over { margin-bottom: var(--spacing-2); padding-bottom: var(--spacing-6); border-bottom: 1px solid var(--color-border); }
 .review .pane-check .ui-text-action { margin-block: calc(-1 * var(--spacing-1)); }
+.review .pane-check.quiet:not(:hover, :focus-within) .ui-text-action { opacity: 0; }
+.review .pane-session { margin: 0; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .review .marked-wrong { display: inline-flex; align-items: center; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 /* Asked once per team when no test command was found. */
 .review .test-question { display: flex; flex-direction: column; gap: var(--spacing-3); }
@@ -158,25 +161,25 @@
 .review .line-note .ui-note > .text { padding-right: 28px; }
 .review .line-note > .ui-icon-button { position: absolute; top: calc(2 * var(--spacing-2)); right: calc(var(--spacing-6) + var(--spacing-2)); }
 
-/* A step a note's citation opened, from Paper "a step opened from the evidence note (row D, 8 Dec)". */
-/* Also over a view a check links to: conflicts, a comparison, uncommitted edits. */
+/* The head over a step that Findings opened. */
 .review .step-head { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2_5) var(--spacing-6) var(--spacing-2_5) var(--spacing-5);
   border-bottom: 1px solid var(--color-border); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.review .step-head .ui-text-action { margin-block: calc(-1 * var(--spacing-0_5)); } /* as high as the file's head */
-.review .step-output + .step-title { margin-top: var(--spacing-2); }
 .review .step-head strong { font-weight: 600; }
 .review .step-at { color: var(--color-text-mute); }
+/* A step a line opened, from Paper "review, passed checks open": what it did, whose step it is and when, then its output. */
 .review .step-area { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--spacing-4);
   padding: var(--spacing-6) var(--spacing-6) var(--spacing-6) var(--spacing-5); }
-.review .step-title { display: flex; flex-direction: column; gap: var(--spacing-1); }
-.review .step-title h2 { color: var(--color-text); font: 600 var(--text-lg)/var(--leading-lg) var(--font-ui); }
-.review .step-title code { color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-code); white-space: pre-wrap; }
+.review .step-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-4); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.review .step-did { flex: 1; min-width: 0; color: var(--color-text-soft); white-space: pre-wrap; }
+.review .step-where { flex-shrink: 0; color: var(--color-text-mute); }
+.review .step-end { flex-shrink: 0; }
+.review .step-end .ui-text-action { margin-block: calc(-1 * var(--spacing-1)); }
 .review .step-output { margin: 0; padding: var(--spacing-4) var(--spacing-4); overflow-x: auto; border-radius: var(--radius-md); background: var(--color-terminal);
   color: var(--color-terminal-text); font: var(--text-xs)/var(--leading-code) var(--font-code); white-space: pre; }
 .review .step-output.wraps { white-space: pre-wrap; }
 .review .step-missing { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .review .step-message { margin: 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); white-space: pre-wrap; }
-.review .step-foot { margin: 0; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.review .view-title { margin: 0; padding: var(--spacing-6) var(--spacing-6) 0 var(--spacing-5); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
 .review .view-files { margin: 0; padding: var(--spacing-2_5) var(--spacing-5) 0; color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-code); }
 
 /* A sheet's code words. */

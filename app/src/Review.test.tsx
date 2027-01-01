@@ -143,15 +143,17 @@ test("the passed line opens the checks: Assieme's run, the rest, the agent's own
   await click(/212 tests pass, no conflicts/);
   expect(b.reviewerStep).toHaveBeenCalledWith("shop", "builder-1", "abc", 9);
   expect(document.querySelector(".check-line")).toHaveClass("on");
-  expect(document.querySelector(".step-head")!.textContent).toMatch(/^‹Changes\/Checks\d\d:\d\dRead: the 13:02 session$/);
+  expect(document.querySelector(".step-head")).toBeNull();
+  expect(document.querySelector(".pane-checks")!.lastElementChild!.textContent).toBe("Read: the 13:02 session");
   const pane = [...document.querySelectorAll(".pane-check")].map((l) => l.textContent);
   expect(pane).toEqual([
-    "212 of 212 tests pass, run by Assieme with just check on commit abc", "No conflicts with main", "Changes test files only", "No test was removed or switched off",
+    "212 tests pass, run by Assieme with just check on commit abc", "No conflicts with main", "Changes test files only", "No test was removed or switched off",
     "Tests passed after builder-1’s last edit, in step 38This check is wrong",
   ]);
-  expect(screen.getByRole("heading", { name: "Ran a command" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Ran a command" })).toBeNull();
   expect(screen.getByText("212 passed")).toBeInTheDocument();
-  expect(screen.getByText(/^Step 38 at 14:07, as the agent’s session recorded it/)).toBeInTheDocument();
+  expect(stepRow()).toEqual(["pytest -q", "builder-1’s step 38, 14:07"]);
+  expect(document.querySelector(".step-where")).toHaveAccessibleDescription("The last 4,000 characters of the output, with keys hidden");
   await click("This check is wrong");
   expect(b.reviewerWrong).toHaveBeenCalledWith("shop", "builder-1", "abc", "tests", "matches", 9, false);
   expect([...document.querySelectorAll(".pane-check")].slice(-1)[0].textContent).toBe("Tests passed after builder-1’s last edit, in step 38You marked this check wrongUndo");
@@ -161,6 +163,22 @@ test("the passed line opens the checks: Assieme's run, the rest, the agent's own
   expect(document.querySelector(".check-line")).not.toHaveClass("on");
 });
 
+test("the tests row says when they ran; a second click on the open line goes back to the changes", async () => {
+  b.reviewGet.mockResolvedValue(withChecks({ checks: [{ ...COUNTED[0], at: "14:31" }, OK[1]] as ReviewData["checks"], notes: [] }));
+  await open();
+  const passed = screen.getByRole("button", { name: /212 tests pass, no conflicts/ });
+  expect(passed).not.toHaveAccessibleDescription();
+  await click(/212 tests pass, no conflicts/);
+  expect(paneChecks()[0]).toBe("212 tests pass, run by Assieme with just check at 14:31 on commit abc");
+  expect(passed).toHaveAccessibleDescription("Back to the changes");
+  expect(passed).toBeInTheDocument(); // the same button, so the keyboard stays on it
+  await click(/212 tests pass, no conflicts/);
+  expect(paneChecks()).toEqual([]);
+  expect(document.querySelector(".review-diff")).not.toBeNull();
+});
+
+/** What the opened step did, and whose step it is; then its action. */
+const stepRow = () => [...document.querySelectorAll(".step-row > :not([role=tooltip])")].map((l) => l.textContent);
 const paneChecks = () => [...document.querySelectorAll(".pane-check")].map((l) => l.textContent);
 test("the opened checks name the skipped tests, the commit, a lint that passed and what was not checked", async () => {
   const tip = "4f2a91c0d1e2f3";
@@ -173,7 +191,7 @@ test("the opened checks name the skipped tests, the commit, a lint that passed a
     await click(/^Passed/);
     return paneChecks();
   };
-  const run = "212 of 212 tests pass, 3 skipped, run by Assieme with just check on commit 4f2a91c0";
+  const run = "212 tests pass, 3 skipped, run by Assieme with just check on commit 4f2a91c0";
   const NEWER = "Not checked: the tests together with main’s newest commits";
   expect(await pane({ skipped: 3, with: "main" }, { lint: true, unchecked: [] }))
     .toEqual([`${run}, together with main`, "No conflicts with main", "Lint passed in builder-1’s session"]);
@@ -181,7 +199,7 @@ test("the opened checks name the skipped tests, the commit, a lint that passed a
   expect(await pane({ skipped: 3 }, { unchecked: ["combined"] })).toEqual([run, "No conflicts with main", NEWER]);
   // no count is unknown, never 0
   expect(await pane({}, { unchecked: ["combined", "skipped", "changes"] })).toEqual([
-    "212 of 212 tests pass, run by Assieme with just check on commit 4f2a91c0", "No conflicts with main", `${NEWER}, how many tests were skipped and the changes`]);
+    "212 tests pass, run by Assieme with just check on commit 4f2a91c0", "No conflicts with main", `${NEWER}, how many tests were skipped and the changes`]);
   // a starting branch that is gone is a commit id: never shown as a branch
   expect((await pane({}, { unchecked: ["combined"], base: "a".repeat(40) }, { base: "release" })).pop())
     .toBe("Not checked: the tests together with the starting branch’s newest commits");
@@ -851,14 +869,16 @@ test("each check that needs a follow-up links to it", async () => {
   await click(/Conflicts with main in retry.py$/);
   expect(b.reviewConflicts).toHaveBeenCalledWith("shop", "builder-1");
   expect(screen.getByText("Conflicts with main")).toBeInTheDocument();
-  await click("Changes");
+  await click(/Conflicts with main in retry.py$/); // the open line goes back
   await click(/builder-2 also changed config.py$/);
   expect(b.reviewCompare).toHaveBeenCalledWith("shop", "builder-1", "builder-2");
   expect(screen.getByText("Compared with builder-2")).toBeInTheDocument();
-  await click("Changes");
+  await click(/builder-2 also changed config.py$/); // the open line goes back
   await click(/has uncommitted edits in its copy$/);
   expect(b.reviewUnsaved).toHaveBeenCalledWith("shop", "builder-1");
-  await click("Changes");
+  fireEvent.keyDown(window, { key: "Escape" });
+  await flush();
+  expect(document.querySelectorAll(".check-line.on")).toHaveLength(0);
   expect(screen.getByRole("button", { name: "Ask builder-1 to resolve it" })).toHaveClass("ui-key-primary"); // the conflict comes before the failing tests
   fireEvent.click(screen.getByRole("button", { name: "Ask builder-1 to fix it" }));
   await flush();
@@ -1458,27 +1478,26 @@ test("a line opens its step, or the diff at its line", async () => {
   await open();
   await click(/step 3 shows otherwise/);
   expect(b.reviewerStep).toHaveBeenCalledWith("shop", "builder-1", "abc", 7);
-  // Paper "a step opened from the evidence note": ‹ Changes / Step N  HH:MM, the title, the command, the output
-  expect(document.querySelector(".step-head")!.textContent).toBe("‹Changes/Step 314:27This warning is wrong");
-  expect(screen.getByRole("heading", { name: "Ran a command" })).toBeInTheDocument();
+  expect(document.querySelector(".step-head")).toBeNull();
+  expect(stepRow()).toEqual(["ruff check", "builder-1’s step 3, 14:27", "This warning is wrong"]);
   expect(screen.getByText("2 errors")).toBeInTheDocument();
-  expect(screen.getByText(/^The step as the agent’s session recorded it/)).toBeInTheDocument();
   expect(line(/shows otherwise/)).toHaveClass("on");
   fireEvent.keyDown(window, { key: "Escape" });
   await flush();
   expect(screen.queryByText("2 errors")).toBeNull();
   expect(document.querySelectorAll(".check-line.on")).toHaveLength(0);
-  for (const [title, heading] of [["apply_patch", "Edited a file"], ["WebFetch", "WebFetch"]]) {
-    b.reviewerStep.mockResolvedValue({ title, command: "", at: "14:20", output: "" });
+  for (const [title, command, says] of [["apply_patch", "retry.py", "retry.py"], ["WebFetch", "", "WebFetch"]]) {
+    b.reviewerStep.mockResolvedValue({ title, command, at: "14:20", output: "" });
     await click(/step 3 shows otherwise/);
-    expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
-    await click("Changes");
+    expect(stepRow()[0]).toBe(says);
+    await click(/step 3 shows otherwise/); // the open line goes back
+    expect(stepRow()).toEqual([]);
   }
   b.reviewerStep.mockResolvedValue({});
   await click(/step 3 shows otherwise/);
   expect(screen.getByText("Assieme could not find this step")).toBeInTheDocument();
   b.reviewerStep.mockRejectedValue(new Error("This agent's branch changed after the review opened. Open the review again to see its steps."));
-  await click("Changes");
+  await click(/step 3 shows otherwise/);
   await click(/step 3 shows otherwise/);
   expect(screen.getByText(/branch changed after the review opened/)).toBeInTheDocument();
   await click(/Skip added in config.py/);
@@ -1494,7 +1513,7 @@ test("a claim without a step opens the agent's message, as plain text", async ()
   await open();
   await click(/Said “It builds”, but no step shows it/);
   expect(b.reviewerStep).toHaveBeenCalledWith("shop", "builder-1", "abc", 90);
-  expect(document.querySelector(".step-head")!.textContent).toBe("‹Changes/builder-1’s message14:30This warning is wrong");
+  expect(stepRow()).toEqual(["builder-1’s message, 14:30", "This warning is wrong"]);
   expect(screen.getByText("Done. <b>It builds</b>.")).toBeInTheDocument();
 });
 
@@ -1506,7 +1525,7 @@ test("a warning marked wrong leaves the list; the opened checks keep it, with Un
   await click(/It builds/);
   await click("This warning is wrong");
   expect(b.reviewerWrong).toHaveBeenCalledWith("shop", "builder-1", "abc", "builds", "cannot_tell", null, false);
-  expect(document.querySelector(".step-head")!.textContent).toMatch(/You marked this warning wrongUndo$/);
+  expect(stepRow().pop()).toBe("You marked this warning wrongUndo");
   expect(line(/It builds/)).toBeUndefined();
   cleanup();
   b.reviewerNote.mockResolvedValue(evidenceNote({ facts: [], claims_state: "ready", claims: [{ ...claims[0], wrong: true }] }));

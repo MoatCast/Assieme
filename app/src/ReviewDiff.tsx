@@ -79,6 +79,7 @@ function DiffTable({ file, hunks, widgets, selected = [] }: {
 
 /** A check's view (conflicts, a comparison, unsaved changes): git's diff, file by file. */
 export function ViewPane({ view, onBack }: { view: ReviewView; onBack: () => void }) {
+  useEscape(onBack);
   const files = useMemo(() => {
     try {
       return parseDiff(view.diff);
@@ -88,7 +89,7 @@ export function ViewPane({ view, onBack }: { view: ReviewView; onBack: () => voi
   }, [view.diff]);
   return (
     <>
-      <div className="step-head"><Breadcrumb label="Changes" onClick={onBack} /><span className="crumb-sep">/</span><strong>{view.title}</strong></div>
+      <p className="view-title">{view.title}</p>
       {view.files.length > 0 && <p className="view-files">{view.files.join(", ")}</p>}
       <div className="diff-area">
         {files.length === 0 ? <p className="diff-message">This change has no lines to show.</p> : files.map((f) => (
@@ -105,8 +106,6 @@ export function ViewPane({ view, onBack }: { view: ReviewView; onBack: () => voi
 /** What a row of the evidence note opened: a step, with its number and time, what it did and the end of its output, or
  *  the message of the agent `by` names. */
 export type OpenStep = ReviewerStep & { n: number; when: string | null; by?: string };
-const RAN = ["Bash", "exec_command"];
-const EDITED = ["Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"];
 
 /** Escape goes back from a page shown in place of the diff. */
 export function useEscape(onBack: () => void) {
@@ -123,41 +122,39 @@ export function useEscape(onBack: () => void) {
   }, []);
 }
 
-/** What a step did and the end of its output, or an agent's message. */
-export function StepBody({ step, foot }: { step: OpenStep; foot: string }) {
-  const title = step.title === undefined ? null
-    : RAN.includes(step.title) ? "Ran a command" : EDITED.includes(step.title) ? "Edited a file" : step.title;
+const LAST = "The last 4,000 characters of the output, with keys hidden";
+const WHOLE = "The message as the agent’s session recorded it, with keys hidden.";
+
+/** What a step did and the end of its output, or an agent's message. `role`: whose step it is, when its page does not
+ *  say so. `end`: at the end of its row, "This warning is wrong". */
+export function StepBody({ step, role, end }: { step: OpenStep; role?: string; end?: ReactNode }) {
+  const found = step.title !== undefined, at = step.at ?? step.when;
+  const tip = !found ? null : step.by ? WHOLE : step.output ? LAST : null;
+  const where = <span className="step-where" tabIndex={tip ? 0 : undefined}>
+    {step.by ? <><code>{step.by}</code>’s message</> : role ? <><code>{role}</code>’s step {step.n}</> : `Step ${step.n}`}{at && `, ${at}`}</span>;
   return <>
-    {title === null ? <p className="step-missing">Assieme could not find this {step.by ? "message" : "step"}</p> : step.by ? <p className="step-message">{step.output}</p> : (
-      <>
-        <div className="step-title">
-          <h2>{title}</h2>
-          {step.command && <code>{step.command}</code>}
-        </div>
-        {step.output && <pre className="step-output">{step.output}</pre>}
-      </>
-    )}
-    <p className="step-foot">{foot}</p>
+    <div className="step-row">
+      {found && !step.by && <code className="step-did">{step.command || step.title}</code>}
+      {tip ? <Tooltip text={tip}>{where}</Tooltip> : where}
+      {end && <span className="step-end">{end}</span>}
+    </div>
+    {!found ? <p className="step-missing">Assieme could not find this {step.by ? "message" : "step"}</p>
+      : step.by ? <p className="step-message">{step.output}</p> : step.output && <pre className="step-output">{step.output}</pre>}
   </>;
 }
 
-/** Paper "Main window: a step opened from the evidence note (row D, 8 Dec)", in place of the diff. */
-/** `end`: at the end of its head, "This warning is wrong". */
-export function StepPane({ step, onBack, back = "Changes", end }: { step: OpenStep; onBack: () => void; back?: "Changes" | "Findings"; end?: ReactNode }) {
+/** A step or a message, in place of the diff. `back`: where its head goes back to; in Review the open line does that. */
+export function StepPane({ step, role, onBack, back, end }: { step: OpenStep; role?: string; onBack: () => void; back?: "Findings"; end?: ReactNode }) {
   useEscape(onBack);
   return (
     <>
-      <div className="step-head">
+      {back && <div className="step-head">
         <Breadcrumb label={back} onClick={onBack} />
         <span className="crumb-sep">/</span>
-        <strong>{step.by ? <><code>{step.by}</code>’s message</> : `Step ${step.n}`}</strong>
+        <strong>Step {step.n}</strong>
         {(step.at ?? step.when) && <span className="step-at">{step.at ?? step.when}</span>}
-        <span className="grow" />
-        {end}
-      </div>
-      <div className="step-area">
-        <StepBody step={step} foot={`${step.by ? "The message as the agent’s session recorded it, with keys hidden." : "The step as the agent’s session recorded it: the last 4,000 characters of its output, with keys hidden."} ${back === "Changes" ? "Esc or ‹ Changes goes back to the diff." : "Esc or ‹ Findings goes back to the finding."}`} />
-      </div>
+      </div>}
+      <div className="step-area"><StepBody step={step} role={role} end={end} /></div>
     </>
   );
 }

@@ -40,7 +40,7 @@ function Host() {
   return <>
     <button type="button" onClick={() => setReopened(true)}>Choose who checks claims…</button>
     <CheckLines data={DATA} note={note} lines={arrange(DATA, note)} open={open} choosing={choosing} follow={() => null} opener={() => undefined} compare={() => {}}
-      onOpen={(e) => { setOpen(e.key); onOpen(e.key, e.open); }} onCheck={setOpen} onAgain={again} onTestsStarted={onTestsStarted} onTestsSet={() => {}} />
+      onOpen={(e) => { setOpen(e.key); onOpen(e.key, e.open); }} onCheck={setOpen} onBack={() => setOpen(null)} onAgain={again} onTestsStarted={onTestsStarted} onTestsSet={() => {}} />
     {note && choosing && <ClaimChoice team="shop" note={note} reopened={reopened} onReopened={setReopened} onAgain={again} />}
   </>;
 }
