@@ -21,12 +21,11 @@ const MORE = (
 export const stoppedNote = (role: string) => `${role} stopped.`;
 
 /** The panel's ··· menu (Paper "the agent's ··· menu open"). Stop and Remove ask first in a sheet. alone: the menu of the
- *  agent's own window, which has no full size and is its own window already. */
-export function AgentPanelMenu({ team, role, agent, full, alone = false, only = false, question, holds, onDetails, onFullSize, onChanged, onNote }: {
+ *  agent's own window, which is its own window already. */
+export function AgentPanelMenu({ team, role, agent, alone = false, only = false, question, holds, onDetails, onChanged, onNote }: {
   team: string;
   role: string;
   agent: string;
-  full: boolean;
   alone?: boolean;
   /** No other agent of the team runs: the stop sheet names none. */
   only?: boolean;
@@ -35,7 +34,6 @@ export function AgentPanelMenu({ team, role, agent, full, alone = false, only = 
   /** The title of the Board card that waits for that answer. */
   holds?: string;
   onDetails: () => void;
-  onFullSize: (full: boolean) => void;
   onChanged: () => void;
   /** What happened, for the panel to say: "planner stopped." */
   onNote: (note: string) => void;
@@ -60,7 +58,6 @@ export function AgentPanelMenu({ team, role, agent, full, alone = false, only = 
     <>
       <MoreMenu label={`More for ${role}`}>
         <MenuItem onSelect={onDetails}>Agent details</MenuItem>
-        {!alone && <MenuItem onSelect={() => onFullSize(!full)}>{full ? "Show the list" : "Open terminal full size"}</MenuItem>}
         {!alone && <MenuItem onSelect={() => void agentWindow(team, role).then(() => tickStep("agent_window"), fail)}>Open in its own window</MenuItem>}
         <MenuDivider />
         <MenuItem detail={isFullKind(agent) ? "Stops the current task and its background commands, then resumes with its memory" : "Stops the current task and its background commands, then starts a new conversation in the same copy"} onSelect={() => void run(() => agentRestart(team, role), `${role} is restarting.`)}>

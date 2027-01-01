@@ -57,13 +57,14 @@ beforeEach(() => {
 });
 
 test.each([
-  ["its role's job", null, "Claude Code: writes the backoff test"],
-  ["its board card, which replaces the job", "Retry with backoff", "Claude Code: Retry with backoff"],
-])("the header names the agent, its kind and %s", async (_, task, says) => {
+  ["what it is for", null, "Writes the backoff test"],
+  ["its board card, which replaces that", "Retry with backoff", "Retry with backoff"],
+])("the header names the agent and %s", async (_, task, says) => {
   b.agentWork.mockResolvedValue({ task, part: null, summary: null, finished_at: null });
   await show(pane("builder-3"));
   expect(screen.getByRole("heading", { name: "builder-3" })).toBeInTheDocument();
   expect(screen.getByText(says)).toBeInTheDocument();
+  expect(document.body.textContent).not.toContain("Claude Code"); // in Agent details
 });
 
 test("the subagents it started stand above what it did, each with its state and time", async () => {
@@ -651,10 +652,13 @@ test("an outside agent that can't be brought in says why, and Try again asks aga
   expect(screen.getByTestId("card").textContent).toContain("builder runs in Assieme, and its Terminal session has stopped");
 });
 
-test("Open full size hides the list", async () => {
-  const { props } = await show(pane("builder-3"));
+test("Open full size hides the list, and Show the list brings it back", async () => {
+  const { props, rerender } = await show(pane("builder-3"));
   fireEvent.click(screen.getByRole("button", { name: "Open full size" }));
   expect(props.onFullSize).toHaveBeenCalledWith(true);
+  rerender(<AgentPanel {...props} full />);
+  fireEvent.click(screen.getByRole("button", { name: "Show the list" }));
+  expect(props.onFullSize).toHaveBeenLastCalledWith(false);
 });
 
 const STUCK_FIX = { id: "s-2", text: "Its test run is hung", buttons: [{ id: "rerun", label: "Tell it to stop and rerun", kind: "action" as const },
@@ -837,18 +841,20 @@ test("the header's flag marks the agent for follow-up, and shows its key", async
   const { rerender, props } = await show(pane("builder-3"), { mark: { on: false, toggle } });
   const flag = screen.getByRole("button", { name: "Mark builder-3 for follow-up" });
   expect(flag.getAttribute("aria-pressed")).toBe("false");
-  expect(within(flag.parentElement!).getByText("⌘⇧L")).toBeInTheDocument();
+  act(() => flag.focus());
+  expect(screen.getByRole("tooltip").textContent).toBe("Mark for follow-up ⌘⇧L");
   fireEvent.click(flag);
   expect(toggle).toHaveBeenCalledTimes(1);
   rerender(<AgentPanel {...props} mark={{ on: true, toggle }} />);
   expect(flag.getAttribute("aria-pressed")).toBe("true");
-  expect(within(flag.parentElement!).getByText("Remove the mark")).toBeInTheDocument();
+  act(() => { flag.blur(); flag.focus(); });
+  expect(screen.getByRole("tooltip").textContent).toBe("Remove the mark ⌘⇧L");
 });
 
 test("while typing goes to the terminal its frame has the ring and the way out, and the digits", async () => {
   term.inputs = true;
   const { props, rerender } = await show(pane("planner", { state: "asking", fix: Q("Go?") }));
-  const said = () => [document.querySelector(".ui-terminal")!.classList.contains("focused"), !!screen.queryByText("⌘L to leave")];
+  const said = () => [document.querySelector(".ui-terminal")!.classList.contains("focused"), !!screen.queryByText("⌘L to leave the terminal")];
   expect(said()).toEqual([false, false]);
   const input = () => screen.getByLabelText("Terminal input");
   act(() => input().focus());
@@ -867,7 +873,7 @@ test("while typing goes to the terminal its frame has the ring and the way out, 
   expect(said()).toEqual([false, false]);
 });
 
-test("no full size for a terminal in another window", async () => {
+test("no full size and no way out for a terminal in another window, until it is back", async () => {
   term.inputs = true;
   await show(pane("planner"));
   act(() => screen.getByLabelText("Terminal input").focus());
@@ -876,6 +882,7 @@ test("no full size for a terminal in another window", async () => {
   expect(screen.queryByText(/⌘L to leave/)).toBeNull();
   expect(screen.queryByRole("button", { name: "Open full size" })).toBeNull();
   act(() => term.onElsewhere!(false));
+  expect(screen.getByText(/⌘L to leave/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Open full size" })).toBeInTheDocument();
 });
 
@@ -884,11 +891,16 @@ test("an outside agent's terminal opens full size too", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Open full size" }));
   expect(props.onFullSize).toHaveBeenCalledWith(true);
   cleanup();
+  term.inputs = true;
+  await show(pane("builder", { reachable: false }), { watchOnly: true });
+  act(() => screen.getByLabelText("Terminal input").focus());
+  expect(screen.queryByText(/⌘L to leave/)).toBeNull(); // it is read only
+  cleanup();
   await show(pane("builder", { reachable: false }), { watchOnly: true, alone: true }); // its own window has no list to make room from
   expect(screen.queryByRole("button", { name: "Open full size" })).toBeNull();
 });
 
-test("+ New instruction passes the plan warning by", async () => {
+test("New instruction passes the plan warning by", async () => {
   const fix = { id: "p", text: "Still no progress.", ask: "assieme" as const, pause: { at: "14:32", of: "f1" },
     buttons: [{ id: "resume", label: "Resume without a hint", kind: "action" as const }] };
   await show(pane("codex-1", { agent: "codex", state: "idle", fix }), { focusTell: 1, limits: { codex: { used: 86, resets_at: 1, reached: false } } as never });
@@ -898,19 +910,28 @@ test("+ New instruction passes the plan warning by", async () => {
 
 test("in its own window the panel's head is the top bar, and the terminal is the panel", async () => {
   const toggle = vi.fn();
+  term.inputs = true;
   await show(pane("planner"), { team: "checkout-service", alone: true, mark: { on: false, toggle } });
   const bar = screen.getByRole("heading", { name: "planner" }).closest(".panel-bar")!;
   fireEvent.click(within(bar as HTMLElement).getByRole("button", { name: "Mark planner for follow-up" }));
   expect(toggle).toHaveBeenCalledTimes(1);
-  expect(within(bar as HTMLElement).queryByText("⌘⇧L")).toBeNull(); // that key is the team window's
+  act(() => screen.getByRole("button", { name: "Mark planner for follow-up" }).focus());
+  expect(screen.getByRole("tooltip").textContent).toBe("Mark for follow-up"); // ⌘⇧L is the team window's
   expect(bar).toHaveAttribute("data-tauri-drag-region");
   expect(within(bar as HTMLElement).getByText("checkout-service")).toBeInTheDocument();
   expect(within(bar as HTMLElement).getByRole("button", { name: "More for planner" })).toBeInTheDocument();
-  expect(screen.queryByText("Claude Code: writes the backoff test")).toBeNull();
+  expect(screen.queryByText("Writes the backoff test")).toBeNull();
   expect(screen.queryByTestId("agent-did")).toBeNull();
+  for (const name of ["Open full size", "Show history", "Hide history"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  act(() => screen.getByLabelText("Terminal input").focus());
+  expect(document.querySelector(".ui-terminal")).toHaveClass("focused");
   expect(screen.queryByText(/⌘L to leave/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Open full size" })).toBeNull();
   expect(term.own).toBe(true);
+});
+
+test("in its own window, which has no list, the card says how long the agent waits", async () => {
+  await show(pane("planner", { state: "asking", since_s: 720, fix: Q("Go?"), holds: "Add retry metrics" }), { alone: true });
+  expect(label()).toBe("Asking you for 12 min, holding up “Add retry metrics”");
 });
 
 test("in its own window the whole top bar moves the window, not only the gaps between its parts", async () => {
@@ -998,7 +1019,7 @@ test("at 750 the history folds to one line under the terminal; its links open th
   }
 });
 
-test("the budget pause: Allow N more, then Keep paused in ivory, no reply, no digits, and the card is where + New instruction lands", async () => {
+test("the budget pause: Allow N more, then Keep paused in ivory, no reply, no digits, and the card is where New instruction lands", async () => {
   const fix = { id: "budget:shop", text: "shop reached today’s limit of 2M tokens.", ask: "assieme" as const, budget: "*", limit: 2_000_000, detail: "Today: 2.1M", buttons: [
     { id: "allow", label: "Allow 1M more", kind: "budget" as const },
     { id: "keep", label: "Keep paused", kind: "keep" as const, recommended: true }] };
