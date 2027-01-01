@@ -6,6 +6,7 @@ import {
 import { agentLabel } from "./EditAgents";
 import Musician from "./Musician";
 import type { Instrument } from "./instruments";
+import { USABLE } from "./SetupPage";
 import SetupStage from "./SetupStage";
 import { SetupPage } from "./TaskStep";
 import { Checkbox, InlineNote, Key, TextAction, withCode } from "./ui";
@@ -32,7 +33,7 @@ type FromHerdr = { draft: TeamDraft; kept: string[]; list: boolean; cleared?: bo
 /** Up and Down move between a list's rows (gap 3 A5): `pick` is what each row's tab stop matches. */
 const arrows = (pick: string) => (e: React.KeyboardEvent<HTMLElement>) => {
   if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-  const all = [...e.currentTarget.querySelectorAll<HTMLElement>(pick)].filter((x) => !(x as HTMLButtonElement).disabled);
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>(pick)].filter((x) => x.matches(USABLE));
   const at = all.indexOf(document.activeElement as HTMLElement);
   if (at < 0) return;
   e.preventDefault();
@@ -109,7 +110,7 @@ export default function BringOver({ onClose, onImported, script: chosen }: {
   // Paper 3: the project used most recently is recommended, with the page's ivory key
   const used = (p: BringOverProject) => (p.last_used ? Date.parse(p.last_used) : 0);
   const best = projects.reduce<BringOverProject | null>((a, p) => (used(p) > (a ? used(a) : 0) ? p : a), null);
-  useEffect(() => { if (!picking && !herdr) ivory.current?.querySelector<HTMLElement>(".ui-key-primary")?.focus(); }, [best?.id, picking, herdr]);
+  useEffect(() => { if (!picking && !herdr) ivory.current?.querySelector<HTMLElement>(`.ui-key-primary${USABLE}`)?.focus(); }, [best?.id, picking, herdr]);
 
   if (picking) return <Workspaces p={picking} busy={busy} error={error} onChange={setPicking} onBack={() => setPicking(null)} onCancel={onClose}
     onContinue={() => run("bring", async () => {
@@ -187,7 +188,7 @@ function TickList({ className, all, children }: { className: string; all: () => 
   const last = useRef<Element | null>(null);
   // Set on the boxes themselves: the shared Checkbox takes no tabIndex.
   const stop = () => {
-    const boxes = [...list.current!.querySelectorAll<HTMLElement>("[role='checkbox']:not(:disabled)")];
+    const boxes = [...list.current!.querySelectorAll<HTMLElement>(`[role='checkbox']${USABLE}`)];
     const at = boxes.find((x) => x === last.current) ?? boxes[0];
     for (const x of boxes) x.tabIndex = x === at ? 0 : -1;
   };

@@ -27,6 +27,7 @@ import PermissionsEditor, { defaultLevel, leads, levelAt, teamLevel } from "./Pe
 import ProjectStep, { base } from "./ProjectStep";
 import { folderSaveOn, remoteCheck, remoteMachines, startTeamOn } from "./remote";
 import { fadeIn, fadeOut, turnPage } from "./setupFade";
+import { USABLE } from "./SetupPage";
 import SetupStage, { type SeatOnStage, type SetupScene } from "./SetupStage";
 import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
@@ -294,7 +295,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     else if (page !== "bring") cancel();
   };
   const startKey = useRef<HTMLSpanElement>(null); // Team and start's keys
-  useEffect(() => { if (page === "team" && !asking) startKey.current?.querySelector<HTMLElement>(".ui-key-primary")?.focus({ preventScroll: true }); }, [page, asking]); // focus starts on the ivory key
+  useEffect(() => { if (page === "team" && !asking) startKey.current?.querySelector<HTMLElement>(`.ui-key-primary${USABLE}`)?.focus({ preventScroll: true }); }, [page, asking]); // focus starts on the ivory key
   const undoKey = useRef<HTMLSpanElement>(null);
   useEffect(() => { if (removed) undoKey.current?.querySelector("button")?.focus(); }, [removed]); // after the closing panel hands focus back
   const enter = useRef<(() => void) | null>(null); // Return presses the page's ivory key (gap 3 A5)

@@ -6,6 +6,7 @@ import {
 } from "./bridge";
 import { kindName } from "./kinds";
 import { installAgentOn, setupStatusOn, signinAgentOn } from "./remote";
+import { USABLE } from "./SetupPage";
 import Terminal from "./Terminal";
 import { CheckRow, Key, Sheet, Spinner, TextAction } from "./ui";
 import { errorText } from "./format";
@@ -272,8 +273,8 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
   // Focus goes to the safe key of each step: the footer's last action.
   useEffect(() => {
     const root = dialog.current?.closest<HTMLElement>('[role="dialog"]');
-    if (step === "confirm") return void root?.querySelector<HTMLElement>(".sheet-actions .ui-key-primary:not(:disabled)")?.focus(); // Install, once its command has loaded
-    const keys = root?.querySelectorAll<HTMLElement>(".sheet-actions button:not(:disabled)");
+    if (step === "confirm") return void root?.querySelector<HTMLElement>(`.sheet-actions .ui-key-primary${USABLE}`)?.focus(); // Install, once its command has loaded
+    const keys = root?.querySelectorAll<HTMLElement>(`.sheet-actions button${USABLE}`);
     keys?.[keys.length - 1]?.focus();
   }, [phase, !!commands]); // eslint-disable-line react-hooks/exhaustive-deps
 

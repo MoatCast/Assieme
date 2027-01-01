@@ -11,6 +11,8 @@ const rm = vi.hoisted(() => ({ remoteMachines: vi.fn(), remoteCheck: vi.fn(), ch
 vi.mock("./remote", async (orig) => ({ ...(await orig<typeof import("./remote")>()), ...rm }));
 
 import NewTeam from "./NewTeam";
+import SetupPage from "./SetupPage";
+import { Key, Tooltip } from "./ui";
 import { button, flush } from "./test/helpers";
 
 const r = (name: string, extra: Partial<RoleDraft> = {}): RoleDraft => ({
@@ -61,6 +63,15 @@ async function toTeam(task = "Add rate limiting") {
   fireEvent.click(button("Continue"));
   await flush();
 }
+
+test("an unavailable key with a hover text never takes the first focus or ⌘Return", () => {
+  const onClick = vi.fn();
+  render(<SetupPage step="team" footer={<Tooltip text="x"><Key kind="primary" disabled onClick={onClick}>Go</Key></Tooltip>}>body</SetupPage>);
+  expect(button("Go")).not.toHaveFocus();
+  fireEvent.keyDown(window, { key: "Enter", metaKey: true });
+  expect(button("Go")).not.toHaveFocus();
+  expect(onClick).not.toHaveBeenCalled();
+});
 
 test("Task opens on the last project, and Continue waits for a task and a usable folder", async () => {
   b.teamPresets.mockResolvedValue({ presets: PRESETS, practices: PRACTICES, last: PRESETS[0], models: MODELS, kinds: KINDS, permissions: TABLE, recent: ["/Users/me/shop"] });

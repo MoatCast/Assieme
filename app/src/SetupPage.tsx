@@ -8,6 +8,8 @@ export type SetupStep = "mac" | "task" | "team";
 
 /** Over these, ⌘Return is theirs. */
 const OVER = "[role='menu'], [role='listbox'], [aria-modal='true'], .settings, .service-over";
+/** A key that can be used: one with a hover text is not `disabled` when it is off, only `aria-disabled`. */
+export const USABLE = ':not(:disabled, [aria-disabled="true"])';
 
 /** The page every Setup page shares (Paper "Setup flow"): the 52 px bar with Back at the left, the position label
  *  ("2 of 4 · This Mac") in the middle and Cancel at the right, the stage behind, the body, and a footer with the keys.
@@ -42,7 +44,7 @@ export default function SetupPage({ step, stage, position, onBack, backLabel = "
     const kept = first.current && root.current?.contains(document.activeElement);
     first.current = false;
     if (inert || kept) return;
-    root.current?.querySelector<HTMLElement>(".ui-key-primary:not(:disabled)")?.focus({ preventScroll: true }); // the page opens at its title, also when the key is further down
+    root.current?.querySelector<HTMLElement>(`.ui-key-primary${USABLE}`)?.focus({ preventScroll: true }); // the page opens at its title, also when the key is further down
   }, [inert, refocus]);
   // ⌘Return presses the page's ivory key from anywhere (Paper 3k), the footer's first: a row or a note can hold one too. Caught on
   // its way down, before a field or a tick box takes it for a plain Return.
@@ -54,8 +56,8 @@ export default function SetupPage({ step, stage, position, onBack, backLabel = "
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return; // a held key would run through the pages
-      const foot = page.querySelectorAll<HTMLButtonElement>(".setup-foot .ui-key-primary");
-      const key = [...(foot.length ? foot : page.querySelectorAll<HTMLButtonElement>(".ui-key-primary"))].find((k) => !k.disabled);
+      const from = page.querySelector(".setup-foot .ui-key-primary") ? ".setup-foot " : "";
+      const key = page.querySelector<HTMLButtonElement>(`${from}.ui-key-primary${USABLE}`);
       if (!key) return;
       flushSync(() => key.focus()); // as a click does: a field that saves when it is left saves first
       key.click();
