@@ -1,7 +1,7 @@
 ---
 // On every page of the site. Visitors in Europe choose first; elsewhere the visit is counted without asking, and
-// Change your choice in the privacy policy opens this again. Cloudflare must not add its script by itself (Web Analytics >
-// Manage site > Enable with JS Snippet installation), or Europe would be counted without a yes.
+// Change your choice in the privacy policy opens this again. Cloudflare must not add its script by itself, or Europe would be
+// counted without a yes: no-transform in public/_headers forbids it, and Web Analytics > Manage site is set to Enable with JS Snippet installation.
 // In Paper: "Assieme Website", C · States, "Visitors from Europe: the analytics choice".
 import { links } from '../data/site';
 ---

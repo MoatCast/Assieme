@@ -24,6 +24,7 @@ test('no tracking, and no request to another site', () => {
   assert.doesNotMatch(html, /<(script|img|video|source|iframe)[^>]+(src|srcset)="https?:/);
   assert.doesNotMatch(css, /url\(["']?https?:/);
 });
+test('Cloudflare may not add its own analytics script to a page', () => assert.match(readFileSync(dist + '_headers', 'utf8'), /^\/\*\n  Cache-Control: [^\n]*no-transform$/m));
 test('every file the page names is there', () => {
   const files = new Set([...(html + css).matchAll(/(?<=["'(=\s,])\/([\w@-][\w./@-]*\.\w+)/g)].map((m) => m[1]));
   assert.ok(files.size > 40);
