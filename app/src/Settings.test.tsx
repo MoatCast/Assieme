@@ -249,8 +249,8 @@ test("Improve this team says so when no team started outside Assieme is running"
   await open("Team rules");
   fireEvent.click(screen.getByRole("button", { name: "Improve a team…" }));
   await flush();
-  expect(screen.getByRole("dialog", { name: "Choose a team" })).toBeInTheDocument();
-  screen.getByText(/No teams started outside Assieme are running on this Mac/);
+  expect(screen.getByRole("dialog", { name: "No teams outside Assieme" })).toBeInTheDocument();
+  screen.getByText("A team appears here while its agents run.");
 });
 
 test("notifications: what each switch covers", async () => {

@@ -1,27 +1,43 @@
 import { useEffect, useState } from "react";
 import { fieldOf, listTeams, setSetting, teamBringIn, teamImprove, type Finding, type FoundAgent, type Improvement, type Settings, type TeamListing } from "./bridge";
-import { CheckRow, Key, Sheet, StatusMark, TextAction } from "./ui";
-import { guessSeat } from "./band";
+import AgentFace from "./AgentFace";
+import { IconButton, Key, Sheet, StatusMark, TextAction, Tooltip, withCode } from "./ui";
+import { guessSeat, useBand } from "./band";
 import Musician from "./Musician";
-import { names } from "./StopTeamSheet";
+import { useMusicianMode } from "./musicianMode";
+import improvePicture from "./assets/sheets/improve.png";
+import nonePicture from "./assets/sheets/none.png";
+import okPicture from "./assets/sheets/ok.png";
 import "./ImproveTeam.css";
 import { agentsCount, andList, errorText } from "./format";
 
-const RESTART = "This needs a restart, so Assieme won’t change it while they work.";
-const AGAIN = "The same agents start again in Assieme, each in its own copy and with the instructions for its role.";
+/** What a suggestion's key does, on pointing. */
+const TIPS: Record<string, string> = {
+  "Bring into Assieme…": "Bring into Assieme: their conversations and unsaved edits come along",
+  "Review the rule": "Review the rule: allow it, or change the team brief",
+  "Add stop rules": "Add stop rules: it asks you after five fixes, from its next task",
+};
+const tipped = (action: string, key: React.ReactElement) => (TIPS[action] ? <Tooltip text={TIPS[action]}>{key}</Tooltip> : key);
 
-function InPlace({ items }: { items: string[] }) {
-  return items.length ? <CheckRow state="done">Already in place: {items.join(", ")}.</CheckRow> : null;
-}
+const Applied = () => <span className="improve-applied"><StatusMark state="done" /> Applied</span>;
 
-/** The row's detail when its key only explains: why it isn't applied here, and what to do instead. */
-function ReviewBox() {
-  return <p>Assieme leaves your rules and briefs as they are. Change them where the agent reads them; it picks them up at its next start.</p>;
+/** What the evidence counts, drawn: a mark for each refusal or failure, a square for each message, filled for those with
+ *  work. Beyond 14 the words say it alone. */
+function Marks({ marks }: { marks: NonNullable<Finding["marks"]> }) {
+  const total = marks.total ?? marks.count;
+  if (total > 14) return null;
+  return (
+    <span className="improve-marks" aria-hidden="true">
+      {Array.from({ length: total }, (_, i) => marks.kind === "messages"
+        ? <span key={i} className={`improve-square${i < marks.count ? " on" : ""}`} />
+        : <StatusMark key={i} state={marks.kind === "refused" ? "limit" : "failed"} />)}
+    </span>
+  );
 }
 
 /** "Bring notes into Assieme?" (Paper "Improve this team: states"): the same agents start again in Assieme. Return and Escape both
  *  keep them as they are, so the one key that changes anything is chosen with the pointer or Tab. */
-function BringIn({ team, agents, roles, onKeep, onBrought }: { team: string; agents: number; roles: string[]; onKeep: () => void; onBrought: () => void }) {
+function BringIn({ team, agents, onKeep, onBrought }: { team: string; agents: number; onKeep: () => void; onBrought: () => void }) {
   const one = agents === 1;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -43,34 +59,33 @@ function BringIn({ team, agents, roles, onKeep, onBrought }: { team: string; age
         <Key kind="primary" onClick={onKeep}>{one ? "Keep it as it is" : "Keep them as they are"}</Key>
       </>}>
       <div className="improve-confirm" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onKeep(); } }}>
-        <p>{roles.length ? names(roles) : one ? "The agent" : "The agents"} {one ? "moves" : "move"} into Assieme, {one ? "in its" : "each in its"} own copy and with the instructions for its role. {one ? "Its conversation" : "Their conversations"} and unsaved edits come along.</p>
-        <p>{one ? "The old session stops once the new agent runs. If Assieme can’t tell which session it is" : "Each old session stops once its new agent runs. If Assieme can’t tell which session is the old one"}, it leaves it running and tells you.</p>
+        <p>{one ? "It restarts in its own copy. Its conversation and unsaved edits come along, and the old session stops."
+          : `${agents === 2 ? "Both" : "All"} restart, each in its own copy. Their conversations and unsaved edits come along, and the old sessions stop.`}</p>
         {error && <p className="improve-error" role="alert">{error}</p>}
       </div>
     </Sheet>
   );
 }
 
-/** "An agent lacks Assieme's instructions" (Paper "Improve this team: states"): the person pastes them as the agent's next
- *  message, as Assieme can't write to an agent started outside it. */
-function PasteRules({ team, f, onClose, onCopied }: { team: string; f: Finding; onClose: () => void; onCopied: () => void }) {
+/** Rules to paste (Paper "Improve this team: states"): the person sends them as the agent's next message, as Assieme can't
+ *  write to an agent started outside it. */
+function PasteRules({ f, onClose, onCopied }: { f: Finding; onClose: () => void; onCopied: () => void }) {
   const [all, setAll] = useState(false);
   const [error, setError] = useState("");
   const rules = f.copy!.split("\n").slice(1).filter(Boolean);
   const n = rules.length;
   const several = f.to.length > 1;
+  const who = withCode(andList(f.to.map((w) => `\`${w}\``)));
   return (
-    <Sheet size="sm" onClose={onClose}
-      title={<>{several ? "Some agents lack Assieme’s instructions" : "An agent lacks Assieme’s instructions"}
-        <span className="improve-sub"><code>{andList(f.to)}</code> in <code>{team}</code> started outside Assieme and {several ? "lack" : "lacks"} Assieme’s instructions.</span></>}
+    <Sheet size="sm" onClose={onClose} close
+      title={f.id === "practices" ? <>{who} {several ? "lack" : "lacks"} Assieme’s instructions</> : f.title}
       actions={<>
-        <TextAction onClick={onClose}>Not now</TextAction>
+        {n > 3 && <TextAction size="sm" align="start" className="improve-left" onClick={() => setAll(!all)}>{all ? "Show the first three" : `Show all ${n} lines`}</TextAction>}
         <Key kind="primary" onClick={() => void navigator.clipboard.writeText(f.copy!).then(onCopied, (e) => setError(errorText(e)))}>{n === 1 ? "Copy the line" : "Copy the lines"}</Key>
       </>}>
       <div className="improve-confirm">
-        <p>Copy the {n === 1 ? "line" : `${n} lines`} and paste {n === 1 ? "it" : "them"} to {f.to.map((w, i) => <span key={w}>{i > 0 && ", "}<code>{w}</code></span>)} as {several ? "their" : "its"} next message.{n > 3 && !all ? " The first three:" : ""}</p>
+        <p>Paste {n === 1 ? "it" : "them"} to {who} as {several ? "their" : "its"} next message.</p>
         <pre className="improve-code">{(all ? rules : rules.slice(0, 3)).join("\n")}</pre>
-        {n > 3 && <TextAction size="sm" className="improve-left" onClick={() => setAll(!all)}>{all ? "Show the first three" : `Show all ${n} lines`}</TextAction>}
         {error && <p className="improve-error" role="alert">{error}</p>}
       </div>
     </Sheet>
@@ -78,20 +93,25 @@ function PasteRules({ team, f, onClose, onCopied }: { team: string; f: Finding; 
 }
 
 /** Improve this team: a team started outside Assieme against the recommended setup. Paper "Improve this team: review open,
- *  one applied" and "Improve this team: states". Each row's key is labelled by what it does (`Finding.action`). `outside`: Settings › Teams shows agents
- *  started outside Assieme; while it doesn't, the service looks for none. */
+ *  one applied" and "Improve this team: states". Each suggestion's key is labelled by what it does (`Finding.action`).
+ *  `outside`: Settings › Teams shows agents started outside Assieme; while it doesn't, the service looks for none. */
 export default function ImproveTeam({ onClose, outside, onValues }: { onClose: () => void; outside: boolean; onValues: (v: Settings) => void }) {
   const [teams, setTeams] = useState<TeamListing[] | null>(null);
   const [agents, setAgents] = useState<FoundAgent[]>([]);
   const [team, setTeam] = useState<string | null>(null);
   const [got, setGot] = useState<Improvement | null>(null);
-  const [handled, setHandled] = useState<Record<string, string>>({}); // by finding: "Brought in", "Copied"
+  const [handled, setHandled] = useState<string[]>([]); // findings applied from here
   const [open, setOpen] = useState<string[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
   const [bringing, setBringing] = useState<Finding | null>(null);
   const [rules, setRules] = useState<Finding | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const band = useBand(team);
+  const musicians = useMusicianMode() !== "off";
+  useEffect(() => { // a hidden or applied row took the focus with it: Escape must still reach the sheet
+    if (document.activeElement === document.body) document.querySelector<HTMLElement>(".ui-sheet")?.focus();
+  }, [hidden.length, handled.length]);
 
   const check = (name: string) => {
     setTeam(name);
@@ -124,31 +144,36 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
     else if (f.restart) setBringing(f);
     else setOpen((o) => (o.includes(f.id) ? o.filter((x) => x !== f.id) : [...o, f.id]));
   };
-  const [again, setAgain] = useState(false); // checked after an improvement, and none is left
-  const done = (fs: Finding[], how: string) => {
-    void teamImprove(got!.team).then((r) => { if (!r.findings.length) { setGot(r); setAgain(true); } }, () => {}); // the rows stay as they are
-    setHandled((h) => ({ ...h, ...Object.fromEntries(fs.map((f) => [f.id, how])) }));
+  const done = (fs: Finding[]) => {
+    void teamImprove(got!.team).then((r) => { if (!r.findings.length) setGot(r); }, () => {}); // the rows stay as they are
+    setHandled((h) => [...h, ...fs.map((f) => f.id)]);
     setBringing(null);
     setRules(null);
   };
 
-  const applied = got?.findings.filter((f) => handled[f.id]).length ?? 0;
   const rolesOf = (t: string) => agents.filter((a) => a.group === t).map((a) => a.name);
+  const face = (role: string) => <AgentFace key={role} instrument={band[role]?.musician ?? guessSeat(role).musician} />;
+  const hide = (f: Finding) => <IconButton icon="close" aria-label="Hide this suggestion" onClick={() => setHidden((h) => [...h, f.id])} />;
   const err = error && <p className="improve-error" role="alert">{error}</p>;
-  const named = (t: string) => <code>{t}</code>;
+  /** A small sheet under a picture, with one key: nothing to choose. */
+  const nothing = (picture: string, title: React.ReactNode, line: string) => (
+    <Sheet size="sm" onClose={onClose} picture={{ src: picture, height: 140 }} title={<span className="improve-small">{title}</span>} subtitle={line}
+      titleEnd={<Key kind="primary" onClick={onClose}>Done</Key>} />
+  );
 
   if (teams && !team)
     return teams.length ? (
-      <Sheet title="Choose a team" onClose={onClose} size="md" close actions={<TextAction onClick={onClose}>Cancel</TextAction>}>
-        <p>Teams started outside Assieme can be checked for ways to improve their setup.</p>
+      <Sheet title="Choose a team to improve" onClose={onClose} size="sm" close>
         <div className="improve-teams">
           {teams.map((t) => (
-            <div className="improve-team" key={t.name}>
-              <span className="grow"><b>{t.name}</b><span className="improve-band">
-                {rolesOf(t.name).map((r) => <span key={r} className="improve-face"><Musician instrument={guessSeat(r).musician} role={r} state="idle" noDot /></span>)}
-                <small>{agentsCount(t.agents)}</small></span></span>
-              <Key size="sm" onClick={() => check(t.name)}>Check this team</Key>
-            </div>
+            <button type="button" className="improve-team" key={t.name} aria-label={`${t.name}, ${agentsCount(t.agents)}`} onClick={() => check(t.name)}>
+              <code>{t.name}</code>
+              <span className="improve-band" aria-hidden="true">
+                {musicians ? rolesOf(t.name).map((r) => <span key={r} className="improve-face"><Musician instrument={guessSeat(r).musician} role={r} state="idle" noDot /></span>)
+                  : agentsCount(t.agents)}
+              </span>
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4.5 3 7.5 6l-3 3" /></svg>
+            </button>
           ))}
         </div>
         {err}
@@ -159,11 +184,7 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
         <p>Assieme isn’t looking for teams started outside it, because “Show agents started outside Assieme” is off in Settings › Teams. When it is on, you can check them here, and they also appear as teams you can watch.</p>
         {err}
       </Sheet>
-    ) : (
-      <Sheet title="Choose a team" onClose={onClose} size="md" close actions={<Key kind="primary" onClick={onClose}>Done</Key>}>
-        <p>No teams started outside Assieme are running on this Mac. A team appears here while its agents are running.</p>
-      </Sheet>
-    );
+    ) : nothing(nonePicture, "No teams outside Assieme", "A team appears here while its agents run.");
 
   if (!got)
     return (
@@ -173,58 +194,62 @@ export default function ImproveTeam({ onClose, outside, onValues }: { onClose: (
       </Sheet>
     );
 
-  if (!got.findings.length)
-    return (
-      <Sheet title={<>No improvements to suggest for {named(got.team)}</>} onClose={onClose} size="sm" actions={<Key kind="primary" onClick={onClose}>Done</Key>}>
-        <div className="improve-head">
-          {again && <p className="mute">Checked after applying improvements.</p>}
-          <p>This team already matches the recommended setup.</p>
-        </div>
-        <InPlace items={got.in_place} />
-      </Sheet>
-    );
+  if (!got.findings.length) return nothing(okPicture, <><code>{got.team}</code> needs no changes</>, "It matches the recommended setup.");
 
+  const shown = got.findings.filter((f) => !hidden.includes(f.id));
+  const main = shown.find((f) => f.restart); // the one that takes a restart, drawn as before and after
+  const applied = got.findings.filter((f) => handled.includes(f.id)).length;
+  const inMain = main ? main.agents ?? (main.to.length ? main.to : rolesOf(got.team)) : [];
   return (
     <>
-      <Sheet title={<>Improve {named(got.team)}</>} onClose={onClose} size="lg"
-        actions={<>
-          <Key kind="primary" onClick={onClose}>Done</Key>
-        </>}>
-        <div className="improve-head">
-          <p className="mute">{named(got.team)} was started outside Assieme.</p>
-          <p>Assieme compared your running team with the recommended setup and found {got.findings.length === 1 ? "1 improvement" : `${got.findings.length} improvements`}{applied > 0 && `; ${applied} ${applied === 1 ? "is" : "are"} applied`}. Each applies at the agent’s next task unless its row says otherwise.</p>
-        </div>
+      <Sheet title={<>Improve <code>{got.team}</code></>} onClose={onClose} size="md" picture={{ src: improvePicture, height: 216 }}
+        subtitle={`Started outside Assieme. ${got.findings.length === 1 ? "1 suggestion" : `${got.findings.length} suggestions`}${applied ? `, ${applied} applied` : ""}.`}>
+        {main && (
+          <div className="improve-main">
+            <div className="improve-main-head">
+              <div><b>{main.title}</b><span className="soft">{withCode((handled.includes(main.id) && main.after) || main.short || main.detail)}</span></div>
+              {!handled.includes(main.id) && hide(main)}
+            </div>
+            <div className="improve-main-foot">
+              <div><small>Now</small><span className="improve-box">{inMain.map(face)}</span></div>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--color-text-soft)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14M12 5l7 7-7 7" /></svg>
+              <div><small>In Assieme</small><span className="improve-boxes">{inMain.map((r) => <span className="improve-box" key={r}>{face(r)}</span>)}</span></div>
+              <span className="end">{handled.includes(main.id) ? <Applied />
+                : tipped(main.action, <Key kind="primary" onClick={() => act(main)}>{main.action}</Key>)}</span>
+            </div>
+          </div>
+        )}
         <div className="improve-list">
-          {got.findings.filter((f) => !hidden.includes(f.id)).map((f) => (
-            <div className="improve-row" key={f.id}>
-              <div className="grow">
-                <b>{f.title}</b>
-                <span>{f.detail}</span>
-                {f.restart && <span>{RESTART} {AGAIN}</span>}
-                {open.includes(f.id) && <div className="improve-review"><ReviewBox /></div>}
-              </div>
-              <div className="improve-side">
-                {handled[f.id] ? (
-                  <span className="improve-applied"><StatusMark state="done" /> {handled[f.id]}</span>
-                ) : (
-                  <>
-                    <Key kind="secondary" size="sm" onClick={() => act(f)}>{f.action}</Key>
-                    <TextAction size="sm" onClick={() => setHidden((h) => [...h, f.id])}>Hide</TextAction>
-                  </>
+          {shown.filter((f) => f !== main).map((f) => {
+            const over = handled.includes(f.id);
+            const review = !f.copy && !f.restart;
+            const reviewing = open.includes(f.id);
+            return (
+              <div className="improve-row" key={f.id}>
+                {face(f.agent ?? f.agents?.[0] ?? f.to[0] ?? "")}
+                <div className="grow">
+                  <b>{f.title}</b>
+                  <span className="soft">{withCode((over && f.after) || f.short || f.detail)}</span>
+                  {(f.marks || f.evidence) && <span className="improve-evidence">{f.marks && <Marks marks={f.marks} />}{f.evidence}</span>}
+                  {reviewing && <div className="improve-review"><p>{withCode(f.detail)}</p><p>Assieme leaves your rules and briefs as they are. Change them where the agent reads them; it picks them up at its next start.</p></div>}
+                </div>
+                {over ? <Applied /> : (
+                  <div className="improve-side">
+                    {tipped(f.action, <Key size="sm" aria-expanded={review ? reviewing : undefined} onClick={() => act(f)}>{f.action}</Key>)}
+                    {hide(f)}
+                  </div>
                 )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
-        <InPlace items={got.in_place} />
         {err}
       </Sheet>
       {bringing && ( // the whole team comes in, so no other row may bring it in again
-        <BringIn team={got.team} agents={teams?.find((t) => t.name === got.team)?.agents ?? bringing.to.length}
-          roles={rolesOf(got.team)}
-          onKeep={() => setBringing(null)} onBrought={() => done(got.findings.filter((f) => f.restart), "Brought in")} />
+        <BringIn team={got.team} agents={teams?.find((t) => t.name === got.team)?.agents ?? rolesOf(got.team).length}
+          onKeep={() => setBringing(null)} onBrought={() => done(got.findings.filter((f) => f.restart))} />
       )}
-      {rules && <PasteRules team={got.team} f={rules} onClose={() => setRules(null)} onCopied={() => done([rules], "Copied")} />}
+      {rules && <PasteRules f={rules} onClose={() => setRules(null)} onCopied={() => done([rules])} />}
     </>
   );
 }
