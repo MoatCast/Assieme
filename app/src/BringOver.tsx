@@ -9,21 +9,11 @@ import type { Instrument } from "./instruments";
 import { USABLE } from "./SetupPage";
 import SetupStage from "./SetupStage";
 import { SetupPage } from "./TaskStep";
-import { Checkbox, InlineNote, Key, TextAction, withCode } from "./ui";
+import { Checkbox, InlineNote, Key, MenuButton, MenuItem, StatusMark, TextAction, Tooltip, withCode } from "./ui";
 import { code, keptWhen, removeRole } from "./newTeamSteps";
 import "./BringOver.css";
 import { agentsCount, andList, errorText, upperFirst } from "./format";
 
-export const TOOL_NAMES: Record<string, string> = {
-  conductor: "Conductor", "vibe-kanban": "Vibe Kanban", "claude-squad": "Claude Squad", herdr: "herdr",
-};
-/** Each tool's heading, in the order the page lists them (Paper 3). */
-export const GROUPS: [string[], string][] = [
-  [["conductor"], "From Conductor"], [["vibe-kanban"], "From Vibe Kanban"], [["claude-squad", "herdr"], "From Claude Squad and herdr"],
-  [["other"], "Other agent work found in its copies and agent history"],
-];
-const groupName = (tools: string[], present: string[]) =>
-  tools.length > 1 && present.length === 1 ? `From ${TOOL_NAMES[present[0]]}` : GROUPS.find(([t]) => t === tools)![1];
 const SPRITES: Instrument[] = ["violin", "reviewer", "cello"];
 const guessKind = (name: string) => /^(planner|builder|reviewer|tester)/.exec(name)?.[1] ?? null;
 
@@ -106,7 +96,8 @@ export default function BringOver({ onClose, onImported, script: chosen }: {
     return () => window.removeEventListener("keydown", onKey);
   }, [picking, herdr, busy, onClose]);
 
-  const projects = found?.projects ?? [];
+  // one list, in the order the service sends it; copies of no known tool come last
+  const projects = [...(found?.projects ?? [])].sort((a, b) => Number(a.tool === "other") - Number(b.tool === "other"));
   // Paper 3: the project used most recently is recommended, with the page's ivory key
   const used = (p: BringOverProject) => (p.last_used ? Date.parse(p.last_used) : 0);
   const best = projects.reduce<BringOverProject | null>((a, p) => (used(p) > (a ? used(a) : 0) ? p : a), null);
@@ -128,50 +119,48 @@ export default function BringOver({ onClose, onImported, script: chosen }: {
       .reduce((left, out) => removeRole(left, left.findIndex((r) => r.name === out.name)).roles, herdr.draft.roles) })} />;
 
   const notices = [...(found?.problems ?? []), ...(found?.unreadable ?? []).map((r) => `Couldn’t read ${r}.`)];
-  const link = (label: string, onClick: () => void) => <button type="button" className="inline-action" disabled={!!busy} onClick={onClick}>{label}</button>;
+  const row = (p: BringOverProject) => {
+    const key = <Key kind={p === best ? "primary" : "secondary"} size="sm" className="bring-go" disabled={!!busy} onClick={() => void open(p)}>
+      {busy === p.id ? "Reading…" : "Bring over"}</Key>;
+    const text = (
+      <span className="bring-text" tabIndex={p.where ? 0 : undefined}>
+        <code>{p.label}</code>
+        {p.running ? <span className="bring-running"><StatusMark state="needs" inLine />{p.running}</span> : <span>{p.summary}</span>}
+      </span>
+    );
+    return (
+      // the whole row brings over; its key is what Up and Down move between
+      <div className="bring-source" key={p.id} onClick={(e) => { if (!busy && !(e.target as HTMLElement).closest("button")) void open(p); }}>
+        <span className="bring-sprites">
+          {SPRITES.slice(0, Math.min(p.count, p.count > 3 ? 2 : 3)).map((s, i) => <Musician key={i} instrument={s} state="idle" role={p.label} noDot />)}
+          {p.count > 3 && <span className="bring-more">{`+${p.count - 2}`}</span>}
+        </span>
+        {p.where ? <Tooltip text={p.where}>{text}</Tooltip> : text}
+        {p === best ? <Tooltip text={`Used most recently, ${keptWhen(used(p))}`}>{key}</Tooltip> : key}
+      </div>
+    );
+  };
   return (
-    <SetupPage step="task" stage={<SetupStage scene={{ at: "bring" }} />} position="Bring your team over" onBack={onClose} onCancel={onClose}
+    <SetupPage step="task" stage={<SetupStage scene={{ at: "bring" }} />} onBack={onClose} onCancel={onClose}
       footer={<>
-        <span className="setup-foot-note"><span>{link("Choose a project folder", folder)} or {link("a launch script", () => void script())} if yours isn’t listed</span></span>
-        <Key onClick={onClose}>Start a new team instead</Key>
+        <MenuButton className="ui-text-action bring-other" label="Choose a folder or launch script…" buttonProps={{ disabled: !!busy }}>
+          <MenuItem onSelect={() => void folder()}>Choose a folder…</MenuItem>
+          <MenuItem onSelect={() => void script()}>Choose a launch script…</MenuItem>
+        </MenuButton>
+        <Key onClick={onClose}>Start a new team</Key>
       </>}>
       <div className="setup-body bring">
         <div className="setup-head">
           <h1>Bring your team over</h1>
-          <p>{found && !projects.length
-            ? `No agent work from other tools on this Mac. Assieme looks for ${(found.looked_for.length ? found.looked_for : ["Conductor", "Vibe Kanban", "Claude Squad", "herdr"]).join(", ").replace(/, ([^,]*)$/, " and $1")}, and for any project with agent branches and history.`
-            : "Assieme looked for teams in other tools on this Mac. The other tool’s files stay as they are."}</p>
+          {found && !projects.length && <p>{`No agent work from other tools on this Mac. Assieme looks for ${(found.looked_for.length ? found.looked_for : ["Conductor", "Vibe Kanban", "Claude Squad", "herdr"]).join(", ").replace(/, ([^,]*)$/, " and $1")}, and for any project with agent branches and history.`}</p>}
         </div>
-        <div className="bring-list" ref={ivory} onKeyDown={arrows(".bring-go")}>
-          {notices.map((n) => <p className="bring-notice" role="status" key={n}>{n}</p>)}
-          {found === null && <p className="bring-notice" role="status">Looking for agent work…</p>}
-          {GROUPS.map(([tools]) => {
-            const its = projects.filter((p) => tools.includes(p.tool));
-            if (!its.length) return null;
-            return (
-              <div key={tools.join()} role="group" aria-label={groupName(tools, [...new Set(its.map((p) => p.tool))])}>
-                <div className="bring-section">{groupName(tools, [...new Set(its.map((p) => p.tool))])}</div>
-                {its.map((p) => (
-                  // the whole row brings over; its key is the row's one Tab stop
-                  <div className="bring-source" key={p.id} onClick={(e) => { if (!busy && !(e.target as HTMLElement).closest("button")) void open(p); }}>
-                    <span className="bring-sprites">
-                      {SPRITES.slice(0, Math.min(p.count, p.count > 3 ? 2 : 3)).map((s, i) => <Musician key={i} instrument={s} state="idle" role={p.label} noDot />)}
-                      {p.count > 3 && <span className="bring-more">{`+${p.count - 2}`}</span>}
-                    </span>
-                    <span className="bring-text">
-                      <span><code>{p.label}</code>{`: ${p.summary.replace(/ · /g, ", ")}`}</span>
-                      {p === best && <span>{`Recommended: used most recently, ${keptWhen(used(p))}`}</span>}
-                      {p.running && <span className="bring-running">{`Still running in ${TOOL_NAMES[p.tool] ?? p.tool}. Stop it there before you start the team; Assieme checks again when you choose it.`}</span>}
-                    </span>
-                    {p === best
-                      ? <Key kind="primary" size="sm" className="bring-go" disabled={!!busy} onClick={() => void open(p)}>{busy === p.id ? "Reading…" : "Bring over"}</Key>
-                      : <TextAction className="bring-go" disabled={!!busy} onClick={() => void open(p)}>{busy === p.id ? "Reading…" : "Bring over ›"}</TextAction>}
-                  </div>
-                ))}
-              </div>
-            );
-          })}
-        </div>
+        {(!found || notices.length > 0 || projects.length > 0) && (
+          <div className="bring-list" ref={ivory} onKeyDown={arrows(".bring-go")}>
+            {notices.map((n) => <p className="bring-notice" role="status" key={n}>{n}</p>)}
+            {found === null && <p className="bring-notice" role="status">Looking for agent work…</p>}
+            {projects.map(row)}
+          </div>
+        )}
         {error && <p className="row-error" role="alert">{error}</p>}
       </div>
     </SetupPage>

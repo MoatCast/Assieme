@@ -2,21 +2,22 @@
 .setup-body.bring, .setup-body.becomes { gap: var(--spacing-5); }
 .setup-body.becomes { gap: var(--spacing-3); }
 .setup-body:is(.bring, .becomes) .setup-head { width: 680px; }
-.bring-list { display: flex; flex-direction: column; flex-shrink: 0; width: 680px; border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
-.bring-section { padding: var(--spacing-3) var(--spacing-4) var(--spacing-1_5); border-bottom: 1px solid var(--color-border);
-  color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.bring-list { display: flex; flex-direction: column; flex-shrink: 0; width: 600px; border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
 .bring-notice { margin: 0; padding: var(--spacing-3) var(--spacing-4); color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.bring-source { display: flex; align-items: center; gap: var(--spacing-4); padding: var(--spacing-2) var(--spacing-4); border-bottom: 1px solid var(--color-border); cursor: pointer; }
-.bring-list > :last-child .bring-source:last-child { border-bottom: 0; }
-.bring-sprites { display: flex; align-items: flex-end; flex-shrink: 0; width: 112px; }
-.bring-sprites > * + * { margin-left: calc(-1 * var(--spacing-1)); }
-.bring-more { padding: 0 0 var(--spacing-1) var(--spacing-1); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.bring-text { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.bring-text code { color: var(--color-text); }
-/* Paper 3: a running team's needs-you box under its line. */
-.bring-running { margin-top: var(--spacing-1); padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-row); background: var(--color-needs-you-tint);
-  box-shadow: var(--color-needs-you-border) 0 0 0 1px inset; color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.bring-source { display: flex; align-items: center; gap: var(--spacing-4); box-sizing: border-box; min-height: 68px; padding: var(--spacing-2) var(--spacing-4);
+  border-bottom: 1px solid var(--color-border); cursor: pointer; }
+.bring-source:last-child { border-bottom: 0; }
+.bring-sprites { display: flex; align-items: flex-end; flex-shrink: 0; width: 124px; }
+/* Paper 3: a musician every 36 px; the art is never shrunk, so each overlaps the one before. */
+.bring-sprites > .musician + .musician { margin-left: calc(-1 * var(--spacing-1)); }
+.bring-more { padding-left: var(--spacing-2); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.bring-text { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-0_5); flex: 1; min-width: 0; color: var(--color-text-soft);
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.bring-text code { color: var(--color-text); font-weight: 500; }
+.bring-text:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.bring-running { display: flex; align-items: center; gap: var(--spacing-2); color: var(--color-needs-you-text); }
 .bring-go { flex-shrink: 0; }
+.setup-foot .ui-text-action.bring-other { display: inline-block; padding: var(--spacing-1) 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
 /* One card: the agents, how they start, what stays behind, the scripts. */
 .becomes-card { display: flex; flex-direction: column; flex-shrink: 0; width: 680px; border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }

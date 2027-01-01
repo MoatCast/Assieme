@@ -11,12 +11,12 @@ import { flush } from "./test/helpers";
 const DRAFT: TeamDraft = { id: "d1", project: "/Users/me/shop", task: "", roles: [], practices: {}, why: "", from: "bringover" };
 const FOUND: BringOverFound = {
   projects: [
-    { id: "conductor:/p/shop", tool: "conductor", label: "checkout-service", summary: "3 workspaces · Claude Code, Codex · 2 with unmerged work", count: 3, running: null,
+    { id: "conductor:/p/shop", tool: "conductor", label: "checkout-service", summary: "3 in Conductor, 2 not merged", count: 3, running: null,
       last_used: new Date().toISOString() },
-    { id: "claude-squad:/p/ml", tool: "claude-squad", label: "ml-pipeline", summary: "2 sessions · Claude Code", count: 2, running: null },
-    { id: "herdr:running:shop-api", tool: "herdr", label: "shop-api", summary: "Running in herdr · 9 agents", count: 9,
-      running: "Still running in herdr: stop it there first." },
-    { id: "other:/p/billing", tool: "other", label: "billing-web", summary: "2 workspaces · Codex", count: 2, running: null },
+    { id: "claude-squad:/p/ml", tool: "claude-squad", label: "ml-pipeline", summary: "2 in Claude Squad", count: 2, running: null },
+    { id: "other:/p/billing", tool: "other", label: "billing-web", summary: "2 copies from Codex and OpenCode", count: 2, running: null },
+    { id: "herdr:running:shop-api", tool: "herdr", label: "shop-api", summary: "9 in herdr", where: "Running in herdr", count: 9,
+      running: "Still running in herdr. Stop it there first." },
   ],
   unreadable: [], problems: [], looked_for: ["Conductor", "Vibe Kanban", "Claude Squad", "herdr"],
 };
@@ -50,25 +50,37 @@ async function open() {
   await flush();
   return { onImported, onClose };
 }
+/** The rows' keys, in the page's order: checkout-service, ml-pipeline, shop-api, billing-web. */
+const keys = () => screen.getAllByRole("button", { name: "Bring over" });
+/** What is said about a control on pointing and on focus. */
+const said = (el: Element) => document.getElementById(el.getAttribute("aria-describedby")!)!.textContent;
+/** "Choose a folder…" or "Choose a launch script…", from the footer. */
+const choose = (item: "folder" | "launch script") => {
+  fireEvent.click(screen.getByRole("button", { name: "Choose a folder or launch script…" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: `Choose a ${item}…` }));
+};
 
-test("lists what other tools left, grouped by tool, and says when a team still runs there", async () => {
+test("lists what other tools left in one list, other copies last, and says when a team still runs there", async () => {
   await open();
-  for (const h of ["From Conductor", "From Claude Squad and herdr", "Other agent work found in its copies and agent history"]) screen.getByText(h);
-  screen.getByText(": 3 workspaces, Claude Code, Codex, 2 with unmerged work");
-  screen.getByText("Still running in herdr. Stop it there before you start the team; Assieme checks again when you choose it.");
+  expect([...document.querySelectorAll(".bring-source code")].map((x) => x.textContent)).toEqual(["checkout-service", "ml-pipeline", "shop-api", "billing-web"]);
+  expect(screen.queryByRole("group")).toBeNull(); // no headings
+  screen.getByText("3 in Conductor, 2 not merged");
+  screen.getByText("Still running in herdr. Stop it there first.");
+  expect(screen.queryByText("9 in herdr")).toBeNull(); // the running line stands in its place
+  expect(said(screen.getByText("shop-api").closest(".bring-text")!)).toBe("Running in herdr");
   screen.getByText("+7");
 });
 
-test("the project used most recently is recommended with the ivory key, focused; Start a new team instead goes back (Paper 3)", async () => {
+test("the project used most recently has the ivory key, focused, and says so on focus; Start a new team goes back (Paper 3)", async () => {
   const { onClose, onImported } = await open();
-  expect(screen.queryByRole("button", { name: /A new team/ })).toBeNull();
-  screen.getByText("Recommended: used most recently, today");
-  const ivory = screen.getByRole("button", { name: "Bring over" });
+  const ivory = keys()[0];
   expect(ivory).toHaveClass("ui-key-primary");
+  expect(keys().slice(1).every((k) => k.classList.contains("ui-key-secondary"))).toBe(true);
+  expect(said(ivory)).toBe("Used most recently, today");
   expect(document.activeElement).toBe(ivory);
   fireEvent.keyDown(ivory, { key: "ArrowDown" }); // Up and Down move between the rows
-  expect(document.activeElement).toBe(screen.getAllByRole("button", { name: "Bring over ›" })[0]);
-  fireEvent.click(screen.getByRole("button", { name: "Start a new team instead" }));
+  expect(document.activeElement).toBe(keys()[1]);
+  fireEvent.click(screen.getByRole("button", { name: "Start a new team" }));
   expect(onClose).toHaveBeenCalled();
   expect(onImported).not.toHaveBeenCalled();
 });
@@ -77,7 +89,7 @@ test("a herdr team shows what it becomes; untick its agents and only the kept on
   b.herdrImport.mockResolvedValue({ ...DRAFT, from: "herdr", label: "shop-api", running: "shop-api", task: "Add a cart",
     roles: ["lead", "builder-1", "builder-2"].map((name) => ({ name, agent: "claude", job: "", checkout: "branch", parent: null, brief: "" })) });
   const { onImported } = await open();
-  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[1]);
+  fireEvent.click(keys()[2]);
   await flush();
   expect(b.herdrImport).toHaveBeenCalledWith("running:shop-api");
   expect(screen.getByRole("alert").textContent).toContain("shop-api is still running in herdr. Stop it there before you start this team");
@@ -94,7 +106,7 @@ test("a herdr team shows what it becomes; untick its agents and only the kept on
 
 test("Back while the workspaces are being brought over stays where Back went", async () => {
   const { onImported } = await open();
-  fireEvent.click(screen.getByRole("button", { name: "Bring over" }));
+  fireEvent.click(keys()[0]);
   await flush();
   let done: (d: typeof DRAFT) => void = () => {};
   b.bringOverImport.mockReturnValueOnce(new Promise((ok) => { done = ok; }));
@@ -107,7 +119,7 @@ test("Back while the workspaces are being brought over stays where Back went", a
 
 test("what it becomes: ticks follow the person, builders renumber, scripts are each a choice, and Back returns", async () => {
   const { onImported } = await open();
-  fireEvent.click(screen.getByRole("button", { name: "Bring over" }));
+  fireEvent.click(keys()[0]);
   await flush();
   screen.getByText("Claude Code, Opus: 4 commits not merged");
   screen.getByText("No new changes in its copy. Tick it to bring it anyway.");
@@ -120,7 +132,7 @@ test("what it becomes: ticks follow the person, builders renumber, scripts are e
   expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ allow_scripts: [] }));
   cleanup();
   await open();
-  fireEvent.click(screen.getByRole("button", { name: "Bring over" }));
+  fireEvent.click(keys()[0]);
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "‹ Back" }));
   screen.getByRole("heading", { name: "Bring your team over" });
@@ -128,7 +140,7 @@ test("what it becomes: ticks follow the person, builders renumber, scripts are e
 
 test("nothing ticked can't be brought over", async () => {
   await open();
-  fireEvent.click(screen.getByRole("button", { name: "Bring over" }));
+  fireEvent.click(keys()[0]);
   await flush();
   fireEvent.click(screen.getByRole("checkbox", { name: "tokyo" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "lisbon" }));
@@ -140,7 +152,7 @@ test("nothing found names the tools; a project folder is looked in", async () =>
   b.pickFolder.mockResolvedValue("/p/shop");
   await open();
   screen.getByText(/No agent work from other tools on this Mac. Assieme looks for Conductor, Vibe Kanban, Claude Squad and herdr/);
-  fireEvent.click(screen.getByRole("button", { name: "Choose a project folder" }));
+  choose("folder");
   await flush();
   expect(b.bringOverFind).toHaveBeenLastCalledWith("/p/shop");
 });
@@ -151,10 +163,10 @@ test("a launch script imports through herdr's reader, and a failure says why", a
     left_out: [{ name: "scout", why: "Gemini CLI can’t be brought over." }], notes: [{ text: "The --verbose setting was left out.", agents: [] }] });
   b.herdrImport.mockRejectedValueOnce(new Error("That script starts no agents."));
   const { onImported } = await open();
-  fireEvent.click(screen.getByRole("button", { name: "a launch script" }));
+  choose("launch script");
   await flush();
   screen.getByText("That script starts no agents.");
-  fireEvent.click(screen.getByRole("button", { name: "a launch script" }));
+  choose("launch script");
   await flush();
   expect(b.herdrImport).toHaveBeenLastCalledWith("script:/p/start.sh");
   // what it becomes comes first, as for a saved workspace: who is left out and what is lost
@@ -176,7 +188,7 @@ test("a tool that couldn't be read says so, and Escape closes", async () => {
 
 test("scripts: setup on, cleanup off until read, and Show script shows what each runs (Paper 6)", async () => {
   await open();
-  fireEvent.click(screen.getByRole("button", { name: "Bring over" }));
+  fireEvent.click(keys()[0]);
   await flush();
   expect(screen.getByRole("checkbox", { name: "npm ci" })).toHaveAttribute("aria-checked", "true");
   expect(screen.getByRole("checkbox", { name: "./scripts/cleanup.sh" })).toHaveAttribute("aria-checked", "false");
@@ -200,7 +212,7 @@ test("herdr: renamed lead, agents left out, a shared folder, and Check again cle
     left_out: [{ name: "helper", why: "Bringing over a Gemini CLI agent’s memory isn’t supported yet." }] });
   b.herdrFind.mockResolvedValue({ teams: [{ id: "x", label: "shop-api", where: "", agents: 3, running: false }] });
   await open();
-  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[1]);
+  fireEvent.click(keys()[2]);
   await flush();
   expect(document.querySelector(".setup-head p")!.textContent).toContain("The task comes from lead’s first message: “Add a cart”.");
   expect([...document.querySelectorAll(".becomes-text b")].map((x) => x.textContent)).toContain("lead becomes planner");
@@ -222,7 +234,7 @@ test("herdr: a Check again that fails says why, and the key waits while it check
   let fail: (e: Error) => void = () => {};
   b.herdrFind.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
   await open();
-  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[1]);
+  fireEvent.click(keys()[2]);
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));
   expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
@@ -239,7 +251,7 @@ const checking = async () => {
   let answer: (r: object) => void = () => {};
   b.herdrFind.mockReturnValue(new Promise((r) => { answer = r; }));
   await open();
-  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[1]);
+  fireEvent.click(keys()[2]);
   await flush();
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));
   return async () => { answer({ teams: [] }); await flush(); };
@@ -265,7 +277,7 @@ test("herdr: who only reads, and the reviewers stay available (Paper 6b)", async
   b.herdrImport.mockResolvedValue({ ...DRAFT, from: "herdr", label: "shop-api", roles: [role("planner", "planner", "read-only"), role("builder-1", "builder"),
     ...["reviewer-1", "reviewer-2", "reviewer-3"].map((n) => role(n, "reviewer", "read-only"))] });
   await open();
-  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[1]);
+  fireEvent.click(keys()[2]);
   await flush();
   const starts = () => screen.getByText("How they start").parentElement!.textContent;
   expect(starts()).toContain("1 agent starts at the Safe level: it edits files and runs tests in its own copy.");
@@ -279,7 +291,7 @@ test("herdr: who only reads, and the reviewers stay available (Paper 6b)", async
 
 test("a tick list is one Tab stop: Up and Down move it, and it comes back to the box left last", async () => {
   await open();
-  fireEvent.click(screen.getByRole("button", { name: "Bring over" }));
+  fireEvent.click(keys()[0]);
   await flush();
   const box = (name: string) => screen.getByRole("checkbox", { name });
   const stops = () => ["tokyo", "lisbon", "osaka"].map((n) => box(n).tabIndex);
@@ -296,7 +308,7 @@ test("herdr: the agents below one that stays behind report to its parent, so the
   const role = (name: string, parent: string | null) => ({ name, agent: "claude" as const, job: "", checkout: "branch" as const, parent, brief: "" });
   b.herdrImport.mockResolvedValue({ ...DRAFT, from: "herdr", label: "shop-api", roles: [role("planner", null), role("builder", "planner"), role("tester", "builder")] });
   const { onImported } = await open();
-  fireEvent.click(screen.getAllByRole("button", { name: "Bring over ›" })[1]);
+  fireEvent.click(keys()[2]);
   await flush();
   const goOn = () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue to Team and start" }));
