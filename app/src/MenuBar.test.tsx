@@ -8,6 +8,7 @@ vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => core.invoke(...a) })); // update_whats_new
 
 import MenuBar, { QuitText } from "./MenuBar";
+import { kept } from "./StopTeamSheet";
 import type { MenuTeam } from "./bridge";
 import { flush } from "./test/helpers";
 
@@ -293,9 +294,22 @@ test("the quit text names the agents here, the teams that keep running elsewhere
   const teams = [{ name: "ml-pipeline", where: "gpu-box", need: 0, items: [] }, ...STATE.teams] as MenuTeam[];
   const { container } = render(<QuitText agents={["checkout-service", "checkout-service", "docs-site"]} teams={teams} />);
   expect(container.textContent).toBe(
-    "3 agents in checkout-service and docs-site are running on this Mac. Quitting stops them and Assieme’s background service. Their work stays in their copies." +
-    "ml-pipeline keeps running on gpu-box." +
-    "planner’s question stays open for you. Scheduled runs don’t start until you open Assieme again.");
+    "3 agents in checkout-service and docs-site stop. Their work and planner’s question are kept." +
+    "ml-pipeline keeps running on gpu-box. Scheduled runs wait until you open Assieme again.");
+});
+
+test("the quit text of one agent, with no team elsewhere and nothing asked", () => {
+  const { container } = render(<QuitText agents={["docs-site"]} teams={[]} />);
+  expect(container.textContent).toBe("1 agent in docs-site stops. Its work is kept.Scheduled runs wait until you open Assieme again.");
+});
+
+test.each<[number, string[], string]>([
+  [3, [], "Their work is kept."],
+  [3, ["planner"], "Their work and planner’s question are kept."],
+  [3, ["planner", "tester"], "Their work and 2 questions are kept."],
+  [1, ["planner"], "Its work and planner’s question are kept."],
+])("what a stop keeps (%i agents, asking %j)", (agents, asking, text) => {
+  expect(render(<p>{kept(agents, asking)}</p>).container.textContent).toBe(text);
 });
 
 test("what Assieme is checking, a paused agent and a team on another machine each have their row", async () => {
@@ -381,6 +395,7 @@ test("Stop all teams shows with two teams on this Mac, and stops both without qu
   fireEvent.click(screen.getByRole("menuitem", { name: "Stop all teams…" }));
   await flush();
   expect(b.quitSheet).toHaveBeenLastCalledWith(true);
+  expect(screen.getByRole("dialog", { name: "Stop all teams on this Mac?" }).textContent).toContain("3 agents in checkout-service and docs-site stop. Their work and planner’s question are kept.");
   expect(screen.getByRole("dialog", { name: "Stop all teams on this Mac?" }).textContent).toContain("ml-pipeline keeps running on gpu-box.");
   fireEvent.click(screen.getByRole("button", { name: "Stop all teams" }));
   await flush();
@@ -472,12 +487,29 @@ test("a team whose agent doesn’t exit within 10 seconds says so, and Force sto
   fireEvent.click(screen.getByRole("button", { name: "Stop team" }));
   await flush();
   const sheet = screen.getByRole("dialog", { name: "One team didn’t stop" });
-  expect(sheet.textContent).toContain("checkout-service is still running: builder-3 didn’t exit within 10 seconds. Force stop ends it without saving its last step.");
+  expect(sheet.textContent).toContain("checkout-service is still running. Force stop loses builder-3’s last step.");
   expect(b.stopTeam.mock.calls).toEqual([["checkout-service"]]);
   fireEvent.click(screen.getByRole("button", { name: "Force stop" }));
   await flush();
   expect(b.stopTeam.mock.calls).toEqual([["checkout-service"], ["checkout-service", true]]);
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("while the teams stop, Stop all teams says how long it can take; two agents that didn’t exit are both named", async () => {
+  let stop!: (r: { stopped: number; running?: string[] }) => void;
+  b.teamsByMachine.mockResolvedValue({ machines: [HERE] });
+  b.listTeams.mockResolvedValue({ ...LISTED, teams: LISTED.teams.slice(0, 1) });
+  b.stopTeam.mockReturnValue(new Promise((r) => { stop = r; }));
+  render(<MenuBar />);
+  await flush();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Stop all teams…" }));
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Stop all teams" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Stopping. An agent that is working gets up to 10 seconds to exit.");
+  stop({ stopped: 0, running: ["builder-3", "tester"] });
+  await flush();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByRole("dialog", { name: "One team didn’t stop" }).textContent).toContain("Force stop loses the last steps of builder-3 and tester.");
 });
 
 test("Keep it running leaves a team that didn’t stop as it is", async () => {
@@ -509,8 +541,9 @@ test("Stop all teams with one team that didn’t stop names what stopped and wha
   fireEvent.click(screen.getByRole("button", { name: "Stop all teams" }));
   await flush();
   const sheet = screen.getByRole("dialog", { name: "One team didn’t stop" });
-  expect(sheet.textContent).toContain("docs-site stopped. Its work stays in its copies.");
-  expect(sheet.textContent).toContain("checkout-service is still running: builder-3 didn’t exit within 10 seconds. Force stop ends it without saving its last step.");
+  expect(sheet.textContent).toContain("docs-site stopped");
+  expect(sheet.textContent).not.toContain("stays in its copies");
+  expect(sheet.textContent).toContain("checkout-service is still running. Force stop loses builder-3’s last step.");
   fireEvent.click(screen.getByRole("button", { name: "Force stop" }));
   await flush();
   expect(b.stopTeam.mock.calls).toEqual([["checkout-service"], ["docs-site"], ["checkout-service", true]]);

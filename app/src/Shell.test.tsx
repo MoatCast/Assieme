@@ -497,7 +497,7 @@ test("Stop All Teams… asks for every team on this Mac; one that can't be stopp
   pressFile("onStopAll");
   await flush();
   const sheet = screen.getByRole("dialog", { name: "Stop all teams on this Mac?" });
-  expect(sheet.textContent).toContain("8 agents in alpha and beta stop. Their work stays in their own copies, ready to review, and planner’s question waits for you.");
+  expect(sheet.textContent).toContain("8 agents in alpha and beta stop. Their work and planner’s question are kept.");
   expect(sheet.textContent).toContain("ml keeps running on gpu-box.");
   expect(sheet.textContent).not.toContain("mine");
   expect(document.activeElement?.textContent).toBe("Keep them running");

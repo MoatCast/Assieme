@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   activityList, answerUndo, notificationSettingsOpen, menuFit, menuState, notificationsOff, notificationsPause, notificationsResume, onMenuOpened, onMenuState, onQuitAsk,
   listTeams, menuHide, paneAct, quitApp, quitCheck, quitSheet, serviceInstall, teamsByMachine, windowOpen,
@@ -7,12 +7,12 @@ import {
 import { guessSeat, useBand } from "./band";
 import { HeldLine } from "./MessageWaiting";
 import Musician from "./Musician";
-import StopTeamSheet, { assiemeTeams, StopAllSheet } from "./StopTeamSheet";
+import StopTeamSheet, { assiemeTeams, kept, StopAllSheet } from "./StopTeamSheet";
 import { useUpdateState, updateCheck, updateRestart, whatsNewInMain } from "./updates";
 import { Key, MenuDivider, MenuItem, MenuNote, Sheet, StatusMark, TextAction, withCode } from "./ui";
 import "./tokens.css";
 import "./MenuBar.css";
-import { clock, errorText, tokens } from "./format";
+import { agentsCount, clock, errorText, tokens } from "./format";
 
 const OPEN: MenuButton = { id: "open", label: "Open", kind: "reply" };
 
@@ -95,12 +95,10 @@ export function QuitText({ agents, teams }: { agents: string[]; teams: MenuTeam[
   const list = names.map((x, i) => <span key={x}>{i === 0 ? "" : i === names.length - 1 ? " and " : ", "}<Code>{x}</Code></span>);
   return (
     <>
-      <p>{n} agent{n === 1 ? "" : "s"} in {list} {n === 1 ? "is" : "are"} running on this Mac. Quitting stops them and Assieme’s background service. Their work stays in their copies.</p>
-      {away.map((t) => <p key={t.name}><Code>{t.name}</Code> keeps running on <Code>{t.where}</Code>.</p>)}
+      <p>{agentsCount(n)} in {list} stop{n === 1 && "s"}. {kept(n, asking.map((i) => i.role))}</p>
       <p>
-        {asking.length === 1 ? <><Code>{asking[0].role}</Code>’s question stays open for you. </>
-          : asking.length > 1 ? `${asking.length} questions stay open for you. ` : ""}
-        Scheduled runs don’t start until you open Assieme again.
+        {away.map((t) => <Fragment key={t.name}><Code>{t.name}</Code> keeps running on <Code>{t.where}</Code>. </Fragment>)}
+        Scheduled runs wait until you open Assieme again.
       </p>
     </>
   );

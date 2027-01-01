@@ -9,6 +9,10 @@ const list = (items: ReactNode[]) => items.map((n, i) => <Fragment key={i}>{i > 
 /** Names in code: `a`, `b` and `c`. */
 export const names = (of: string[]) => list(of.map((n) => <code key={n}>{n}</code>));
 const keep = (agents: number) => (agents === 1 ? "Keep it running" : "Keep them running");
+/** What a stop keeps, in one sentence. `asking`: whose question waits. */
+export const kept = (agents: number, asking: string[]) => (
+  <>{agents === 1 ? "Its work" : "Their work"}{asking.length === 0 ? " is" : <> and {asking.length === 1 ? <>{names(asking)}’s question</> : `${asking.length} questions`} are</>} kept.</>
+);
 
 /** One team that is still running after Stop waited 10 seconds: the agents that did not exit (`team.stop`'s `running`). */
 type Still = { team: string; running: string[] };
@@ -17,7 +21,7 @@ function StillRunning({ team, running }: Still) {
   const one = running.length === 1;
   return (
     <CheckRow state="failed">
-      <code>{team}</code> is still running: {names(running)} didn’t exit within 10 seconds. Force stop ends {one ? "it" : "them"} without saving {one ? "its last step" : "their last steps"}.
+      <code>{team}</code> is still running. Force stop loses {one ? <>{names(running)}’s last step</> : <>the last steps of {names(running)}</>}.
     </CheckRow>
   );
 }
@@ -104,15 +108,15 @@ export function StopAllSheet({ teams, onClose }: { teams: TeamListing[]; onClose
       </>}>
       <div className="stop-all">
         {results ? <>
-          {done.map((t) => <CheckRow key={t} state="done"><code>{t}</code> stopped. Its work stays in its copies.</CheckRow>)}
+          {done.map((t) => <CheckRow key={t} state="done"><code>{t}</code> stopped</CheckRow>)}
           {still.map((t) => <StillRunning key={t.team} {...t} />)}
           {failed.map((f) => <CheckRow key={f.team} state="failed"><code>{f.team}</code> couldn’t be stopped. {f.why}</CheckRow>)}
         </> : <>
-          <p>{agentsCount(agents)} in {names(left.map((t) => t.name))} stop{agents === 1 ? "s. Its work stays in its own copy" : ". Their work stays in their own copies"}, ready to review{
-            asking.length === 1 ? <>, and {names(asking)}’s question waits for you</> : asking.length > 1 && `, and ${asking.length} questions wait for you`}.</p>
+          <p>{agentsCount(agents)} in {names(left.map((t) => t.name))} stop{agents === 1 && "s"}. {kept(agents, asking)}</p>
           {away.map((t) => <p key={`${t.host}/${t.name}`}><code>{t.name}</code> keeps running on <code>{t.host}</code>.</p>)}
           {failed.map((f) => <p key={f.team} className="error" role="alert"><code>{f.team}</code> couldn’t be stopped. {f.why}</p>)}
         </>}
+        {busy && <p role="status">Stopping. An agent that is working gets up to 10 seconds to exit.</p>}
       </div>
     </Sheet>
   );
