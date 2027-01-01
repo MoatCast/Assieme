@@ -3,7 +3,7 @@
 # table turns on the presets for bigger teams, which are off unless true. Titles and details are for assistants
 # (assieme://practices).
 # `say`: the sentences of a rule. An agent gets those whose every word in `to` is true of it (`preset::traits`), and
-# false for a word with `!` before it. {lead} is the agent it reports to; {ask} is how it asks: the person, the team's
+# false for a word with `!` before it. A sentence's `title`, if it has one, stands for the rule's. {lead} is the agent it reports to; {ask} is how it asks: the person, the team's
 # steward or a lead with Full control; {merger} is who merges; {reviewer} its reviewers, or the one beside it under the
 # same lead; {base} the project's branch.
 # The words were tried with real agents on 26 December 2026: change them only with a new trial.
@@ -37,7 +37,7 @@ say = [
 
 [[group.rule]]
 id = "third-review"
-title = "Three reviews, then a question"
+title = "Three reviews at most"
 detail = "The agent that receives reviews asks when the third review of a change still wants changes. At Full control it has the change done another way."
 say = [
   { to = ["gets-reviews", "full"], text = "If the third review of the same change still says \"changes needed\", have it done another way. If that is not approved either, leave it out and record why with record_decision." },
@@ -59,7 +59,7 @@ say = [
   { to = ["edits", "has-lead", "!sends-reviews", "!takes-reviews"], text = "When a piece of work is done or blocked, or needs a decision, tell `{lead}` which in one short message with message_agent. Include what changed or what you need, the commit, the tests you ran with their results, and what you did not check. When it is done, also call `report` with `done` and one line on the result." },
   { to = ["edits", "!has-lead"], text = "When your work is done, report what you changed, the commit, the tests you ran with their results, and what you did not check." },
   { to = ["takes-reviews"], text = "The builders send you their finished work themselves. When a review is done, also send the verdict, each problem and what you did not check in one message with message_agent: to the agent that sent you the work if changes are needed, or to `{lead}` if you approve, with that agent's name and the commit. From the third \"changes needed\" for the same change, tell `{lead}` instead of that agent. If you are blocked, send `{lead}` what you need." },
-  { to = ["skipped"], text = "The builders send their finished work to {reviewer} themselves, and {reviewer} tells you when it is approved. Do not ask for these reviews, and do not pass their results on." },
+  { to = ["skipped"], title = "Finished work goes to the reviewer", text = "The builders send their finished work to {reviewer} themselves, and {reviewer} tells you when it is approved. Do not ask for these reviews, and do not pass their results on." },
   { to = ["leads", "gets-reviews", "!skipped", "!merges"], text = "When a builder is done, ask {reviewer} to review its commit." },
   { to = ["reviews", "has-lead", "!takes-reviews"], text = "When a review is done, also send `{lead}` the verdict, each problem and what you did not check, in one message with message_agent. If you are blocked, send what you need instead." },
 ]
@@ -147,7 +147,7 @@ say = [
 
 [[group.rule]]
 id = "limits"
-title = "Damage that cannot be undone"
+title = "No damage that cannot be undone"
 detail = "Unless the task asks for it, an agent does not force-push, spend money, close programs it did not start, or delete work it did not create."
 say = [
   { to = ["full"], text = "Unless the task asks for it, do not force-push, spend money, close programs you did not start, or delete branches, uncommitted changes or data you did not create." },

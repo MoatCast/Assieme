@@ -212,7 +212,7 @@ export type WaitFor = { kind: "signin"; agent: AgentKind } | { kind: "docker" };
  *  `added`: their own lines, after Assieme's. Both hold "{ask}", "`{lead}`" and the like for the names of the team. */
 export type Lines = { changed?: Record<string, string>; added?: string[] };
 /** The lines Assieme writes for one agent, and what each of the words above stands for in its team. */
-export type AgentLines = { lines: { id: string; text: string }[]; words: [string, string][] };
+export type AgentLines = { lines: { id: string; text: string; title?: string }[]; words: [string, string][] };
 /** By the agent's name: for a team on a form, or for an agent of a running team with `change` applied to it. */
 export const rulesLines = (of: { roles: RoleDraft[]; practices: Record<string, boolean>; project: string } | { team: string; role: string; change: RoleChange }) =>
   call<Record<string, AgentLines>>("rules.lines", of);

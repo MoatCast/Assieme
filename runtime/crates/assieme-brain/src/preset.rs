@@ -382,10 +382,18 @@ pub fn gets_commits(r: &Role, team: &[Role]) -> bool {
 }
 
 /// The sentences whose every `to` word is true; one with `!` before it has to be false.
-fn said(rule: &Value, traits: &BTreeSet<&str>, words: &[(&str, &str)]) -> Option<String> {
+fn applying<'a>(rule: &'a Value, traits: &'a BTreeSet<&str>) -> impl Iterator<Item = &'a Value> {
     let is = |t: &str| t.strip_prefix('!').map_or_else(|| traits.contains(t), |t| !traits.contains(t));
-    let texts: Vec<String> = arr(rule, "say")
-        .filter(|s| arr(s, "to").all(|t| t.as_str().is_some_and(is)))
+    arr(rule, "say").filter(move |s| arr(s, "to").all(|t| t.as_str().is_some_and(is)))
+}
+
+/// What the line of `rule` is called for an agent: a sentence it gets can rename it.
+fn title_of<'a>(rule: &'a Value, traits: &'a BTreeSet<&str>) -> &'a str {
+    applying(rule, traits).find_map(|s| s["title"].as_str()).or_else(|| rule["title"].as_str()).unwrap_or_default()
+}
+
+fn said(rule: &Value, traits: &BTreeSet<&str>, words: &[(&str, &str)]) -> Option<String> {
+    let texts: Vec<String> = applying(rule, traits)
         .filter_map(|s| s["text"].as_str())
         .map(|t| words.iter().fold(t.to_string(), |t, (word, is)| t.replace(word, is)))
         .collect();
@@ -459,7 +467,7 @@ fn as_they_run(roles: Vec<Role>, chosen: &Map<String, Value>) -> Vec<Role> {
 }
 
 /// `rules.lines`: the lines Assieme writes for each agent of a team that is not saved like this yet, by its name:
-/// `{lines: [{id, text}], words: [[placeholder, name]]}`.
+/// `{lines: [{id, title, text}], words: [[placeholder, name]]}`.
 pub fn lines_of(roles: Vec<Role>, chosen: &Map<String, Value>, name: &str, project: &str) -> Value {
     if roles.is_empty() {
         return json!({});
@@ -467,8 +475,12 @@ pub fn lines_of(roles: Vec<Role>, chosen: &Map<String, Value>, name: &str, proje
     let team = as_they_run(roles, chosen);
     let base = base_of(name, project, &team);
     let one = |r: &Role| {
-        let lines: Vec<Value> =
-            own_lines(r, &team, &base).into_iter().map(|(id, text)| json!({"id": id, "text": text})).collect();
+        let traits = traits(r, &team);
+        let title = |id: &str| rules().find(|x| id_of(x) == id).map(|x| title_of(x, &traits));
+        let lines: Vec<Value> = own_lines(r, &team, &base)
+            .into_iter()
+            .map(|(id, text)| json!({"id": id, "title": title(&id), "text": text}))
+            .collect();
         (r.name.clone(), json!({"lines": lines, "words": words(r, &team, &base)}))
     };
     Value::Object(team.iter().map(one).collect())
@@ -983,6 +995,10 @@ mod tests {
             ["no-weakening", "third-review", "report-line", "refusal", "decide", "merge", "push", "limits"]
         );
         assert!(got["planner"]["lines"][5]["text"].as_str().unwrap().contains("Once `reviewer` approves"), "{got}");
+        let title = |r: &str, id: &str| arr(&got[r], "lines").find(|l| id_of(l) == id).unwrap()["title"].clone();
+        assert_eq!(title("builder", "no-weakening"), "Tests are never weakened");
+        assert_eq!(title("planner", "report-line"), "Finished work goes to the reviewer");
+        assert_eq!(title("builder", "report-line"), "A report when work is done or blocked");
         let words = got["builder"]["words"].as_array().unwrap();
         assert!(words.contains(&json!(["`{lead}`", "`planner`"])), "{got}");
         assert!(words.contains(&json!(["{ask}", "ask `planner` with message_agent"])), "{got}");
