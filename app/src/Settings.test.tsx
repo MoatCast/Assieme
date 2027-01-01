@@ -6,6 +6,7 @@ vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import ChangeGroups from "./ChangeGroups";
 import Settings from "./Settings";
+import { Row } from "./settings/parts";
 import { flush } from "./test/helpers";
 
 const VALUES = {
@@ -60,6 +61,12 @@ test("seven sections, and the sheet has no max width of its own", async () => {
   await open();
   for (const s of ["General", "Fixes", "Team rules", "Notifications", "Teams", "Scheduled runs", "Privacy"]) expect(screen.getByRole("button", { name: s })).toBeTruthy();
   expect(document.querySelector(".settings-sheet")!.className).toBe("settings-sheet");
+});
+
+test("a row's explanation is behind its question mark", () => {
+  render(<><Row title="Ready" help={["a"]} /><Row title="Steady" /></>);
+  expect(screen.getByRole("button", { name: "About Ready" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "About Steady" })).toBeNull();
 });
 
 test("Back and Escape close", async () => {

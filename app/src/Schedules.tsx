@@ -316,7 +316,7 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
   };
 
   return (
-    <div className="set-page">
+    <>
       <Head title="Scheduled runs">Teams that start on their own, such as nightly tests. Each run works in its own copy and waits in Review. With Full control, it merges and pushes its own work without asking you.</Head>
       {rows && (rows.length ? (
         <div className="set-list">
@@ -354,6 +354,6 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
         <ScheduleSheet edit={editing === "new" ? null : editing} teams={teams} onClose={() => setEditing(null)}
           onSaved={(r) => { setRows(r); setEditing(null); }} />
       )}
-    </div>
+    </>
   );
 }

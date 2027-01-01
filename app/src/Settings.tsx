@@ -37,7 +37,7 @@ export default function Settings({ team, section: first, onClose, onOpenTeam = (
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, grouping]);
 
-  // "+ New instruction" opens General at the other apps; focus scrolls there.
+  // The team menus open General at the other apps; focus scrolls there.
   useEffect(() => { if (first === "apps") document.getElementById("set-apps")?.focus(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (key: string, value: unknown) => {
@@ -57,6 +57,7 @@ export default function Settings({ team, section: first, onClose, onOpenTeam = (
           ))}
         </nav>
         <div className="settings-sheet" key={section}>{/* each page opens at its top */}
+          <div className="set-page">
           {error && <p className="set-error">{error}</p>}
           {section === "general" && <General values={values} onValues={setValues} />}
           {section === "fixes" && values && <Fixes values={values} set={set} team={team} />}
@@ -65,6 +66,7 @@ export default function Settings({ team, section: first, onClose, onOpenTeam = (
           {section === "teams" && <Teams values={values} onValues={setValues} onChangeGroups={() => setGrouping(true)} />}
           {section === "schedules" && <Schedules onOpen={onOpenTeam} />}
           {section === "privacy" && values && <Privacy values={values} set={set} />}
+          </div>
         </div>
       </div>
       {grouping && <ChangeGroups onClose={() => setGrouping(false)} />}
