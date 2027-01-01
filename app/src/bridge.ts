@@ -1138,6 +1138,8 @@ export type Schedule = {
   next: string; review_role: string | null;
   /** B3: the inline one-agent team, when the run uses one instead of a saved team. */
   inline?: InlineTeam | null;
+  /** The running team is paused at a daily limit. */
+  limit?: boolean;
 };
 export type ScheduleTeam = { id: string; label: string; who: string };
 /** B3: an inline one-agent team (`preset` ""): builder, its coding agent, model (null: default), level and daily limit

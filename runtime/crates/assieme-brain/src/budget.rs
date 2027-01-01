@@ -111,6 +111,11 @@ pub fn is_paused(team: &str, role: &str) -> bool {
     get(team).paused.values().any(|p| p.roles.contains_key(role))
 }
 
+/// Someone in the team is paused at a daily limit.
+pub fn at_limit(team: &str) -> bool {
+    !get(team).paused.is_empty()
+}
+
 /// 4200000 -> 4.2M, as the app writes it.
 pub fn words(n: i64) -> String {
     let f = n as f64;

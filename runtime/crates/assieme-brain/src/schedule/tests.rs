@@ -243,11 +243,11 @@ fn a_run_whose_agents_all_failed_to_start_says_why() {
     assert_eq!((&last["result"], &last["detail"]), (&json!("failed"), &json!("dev failed: The folder is gone.")));
 }
 
-/// The words of Settings › Scheduled runs about a last run that did not end well.
+/// The words of Settings › Scheduled runs about a run: one short line each.
 #[test]
 fn a_schedule_says_what_became_of_its_last_run() {
     let _env = lock(&testkit::ENV);
-    let (_tmp, _core, sched) = scheduler_on_a_silent_core("words", vec![]);
+    let (tmp, _core, sched) = scheduler_on_a_silent_core("words", vec![]);
     let now = Timestamp::now().to_zoned_datetime(TimeZone::system());
     let yesterday = |h: i8| {
         let day = now.date().yesterday().unwrap();
@@ -257,23 +257,42 @@ fn a_schedule_says_what_became_of_its_last_run() {
         update("s1", fields);
         sched.rows().remove(0)
     };
-    let said = |last: Value| text(&row(json!({"running": false, "last": last})), "line").to_string();
+    let said = |last: Value| {
+        let r = row(json!({"running": false, "last": last}));
+        assert!(parse(&r["next"]).is_some(), "{r}");
+        text(&r, "line").to_string()
+    };
     let failed =
         said(json!({"at": yesterday(7), "result": "failed", "detail": "a team was already running in shop-api."}));
-    assert!(
-        failed.starts_with("Didn’t start yesterday at 07:00: a team was already running in shop-api. Next: "),
-        "{failed}"
-    );
+    assert_eq!(failed, "Didn’t start yesterday: a team was already running in shop-api.");
     let ended = said(json!({"at": yesterday(23), "result": "ended"}));
-    assert!(
-        ended.starts_with(
-            "Last run yesterday at 23:00 ended without finishing. What it committed waits in Review. Next: "
-        ),
-        "{ended}"
-    );
-    let note = |skipped: Value| row(json!({"running": true, "skipped": skipped}))["note"].clone();
-    assert_eq!(note(json!(yesterday(18))), "Skipped yesterday at 18:00: the last run was still going.");
-    assert_eq!(note(json!("18:00")), "Skipped 18:00: the last run was still going.", "saved by an earlier version");
+    assert_eq!(ended, "Ended early yesterday. What it committed waits in Review.");
+    let stopped = said(json!({"at": yesterday(23), "result": "stopped"}));
+    assert_eq!(stopped, "Stopped by you yesterday. What it committed waits in Review.");
+    let finished = said(json!({"at": iso(Timestamp::now()), "result": "finished"}));
+    assert_eq!(finished, "Finished today. Its work waits in Review.");
+    assert!(said(json!(null)).starts_with("Next run to"), "never ran");
+    assert_eq!(text(&row(json!({"paused": true})), "line"), "Paused");
+    let going = row(json!({"paused": false, "running": true, "skipped": yesterday(18)}));
+    assert!(text(&going, "line").starts_with("Running since "), "{going}");
+    assert_eq!(going["note"], "The run yesterday at 18:00 was skipped because the last run was still going.");
+    assert_eq!(going["limit"], false);
+    let budgets = json!({"words": {"paused": {"team": {"at": yesterday(18), "roles": {}}}}});
+    std::fs::write(tmp.state().join("assieme/budgets.json"), budgets.to_string()).unwrap();
+    let held = sched.rows().remove(0);
+    assert_eq!(held["line"], "Reached its limit today. It goes on after midnight.");
+    assert_eq!(held["limit"], true);
+}
+
+/// A past day is named by its weekday for six days, then by its date.
+#[test]
+fn a_run_of_some_days_ago_is_named_by_its_weekday() {
+    let tz = TimeZone::UTC;
+    let at = |s: &str| s.parse::<Timestamp>().unwrap();
+    let now = at("2026-12-28T12:00:00Z"); // a Monday
+    assert_eq!(day_only(at("2026-12-25T07:00:00Z"), now, &tz), "Friday");
+    assert_eq!(day_only(at("2026-12-20T07:00:00Z"), now, &tz), "20 Dec");
+    assert_eq!(day_words(at("2026-12-22T07:00:00Z"), now, &tz), "Tuesday at 07:00");
 }
 
 #[test]
@@ -285,7 +304,7 @@ fn a_skipped_time_is_kept_with_its_day() {
     let s = load().remove(0);
     assert!(parse(&s["skipped"]).is_some(), "{s}");
     let note = sched.rows()[0]["note"].as_str().unwrap().to_string();
-    assert!(note.starts_with("Skipped today at ") || note.starts_with("Skipped yesterday at "), "{note}");
+    assert!(note.starts_with("The run today at ") || note.starts_with("The run yesterday at "), "{note}");
 }
 
 /// The app says it: the menu bar's notification, and the team switcher until the person has seen it.
