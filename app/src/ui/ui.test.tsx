@@ -730,3 +730,33 @@ test("Dropdown: `more` stands last, after a divider, and closes the menu", () =>
   expect(other).toHaveBeenCalledOnce();
   expect(screen.queryByRole("menu")).toBeNull();
 });
+
+test("Sheet and SidePanel with a picture: the × closes, the picture is silent, and the title or `name` names the dialog", () => {
+  const onClose = vi.fn();
+  const picture = { src: "/mountain.png", height: 216, children: <i data-testid="musician" /> };
+  for (const Part of [Sheet, SidePanel]) {
+    const { unmount } = render(<Part title="Improve this team" subtitle="2 suggestions" picture={picture} onClose={onClose}>Body</Part>);
+    const dialog = screen.getByRole("dialog", { name: "Improve this team" });
+    expect(dialog).toHaveTextContent("2 suggestions");
+    const art = screen.getByTestId("musician").parentElement!;
+    expect(art).toHaveAttribute("aria-hidden", "true");
+    expect([art.style.height, art.style.backgroundImage]).toEqual(["216px", 'url("/mountain.png")']);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    unmount();
+  }
+  expect(onClose).toHaveBeenCalledTimes(2);
+  render(<SidePanel title={<><code>builder-4</code><button>Rename</button></>} name="Add agent" picture={{ src: "/a.png" }} icon={<i data-testid="icon" />} onClose={onClose}>Body</SidePanel>);
+  expect(screen.getByRole("dialog", { name: "Add agent" })).toBeTruthy();
+  expect(screen.queryByTestId("icon")).toBeNull(); // the picture has the musician
+  expect(document.querySelector(".ui-picture-art")).toHaveStyle({ height: "168px" });
+});
+
+test("Sheet with a picture: a key at the end of the title's row", () => {
+  render(<Sheet title="What’s new" size="md" titleEnd={<Key>Restart</Key>} picture={{ src: "/a.png" }} onClose={() => {}} />);
+  expect(screen.getByRole("heading").closest(".ui-title-row")).toContainElement(screen.getByRole("button", { name: "Restart" }));
+});
+
+test("SidePanel: no footer without one, also with a picture", () => {
+  const { container } = render(<SidePanel title="Team brief" picture={{ src: "/a.png" }} onClose={() => {}}>Goal</SidePanel>);
+  expect(container.querySelector(".ui-side-foot")).toBeNull();
+});

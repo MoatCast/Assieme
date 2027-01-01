@@ -89,6 +89,22 @@
 .ui-side-foot { display: flex; align-items: center; justify-content: flex-end; gap: var(--spacing-3); padding: var(--spacing-4) var(--spacing-5);
   border-top: 1px solid var(--color-border); }
 
+/* Paper PictureHeader, and the title under it: at the left in a sheet, centred in a side panel. */
+.ui-picture { position: relative; flex-shrink: 0; }
+.ui-picture-art { position: relative; overflow: hidden; border-radius: var(--radius-panel) var(--radius-panel) 0 0; background-size: 100% 100%; image-rendering: pixelated; }
+.ui-picture > .ui-icon-button { position: absolute; top: var(--spacing-3); right: var(--spacing-3); background: var(--color-surface); }
+.ui-picture > .ui-icon-button:hover { background: var(--color-raised); }
+.ui-title-row { display: flex; align-items: center; gap: var(--spacing-4); flex-shrink: 0; }
+.ui-title-row > div { display: flex; flex-direction: column; gap: var(--spacing-0_5); flex: 1; min-width: 0; }
+.ui-title-row h2 { margin: 0; color: var(--color-text); font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); }
+.ui-title-row p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.ui-side .ui-title-row { text-align: center; }
+.ui-side .ui-title-row > div { align-items: center; }
+.ui-sheet.pictured { gap: 0; overflow: hidden; padding: 0; }
+.ui-sheet.pictured > .ui-sheet-body { display: flex; flex-direction: column; gap: var(--spacing-5); flex: 1; min-height: 0; overflow: auto;
+  padding: var(--spacing-6) var(--spacing-6) var(--spacing-2); }
+.ui-sheet.pictured > .ui-actions { padding: var(--spacing-3) var(--spacing-6) var(--spacing-6); }
+
 /* Paper Menu: a popover under its trigger, 312 wide (360 for menus that list teams or machines). */
 .ui-menu-anchor { position: relative; display: inline-flex; }
 .ui-menu { position: fixed; z-index: 30; display: flex; flex-direction: column;
