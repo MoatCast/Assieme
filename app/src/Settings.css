@@ -64,7 +64,6 @@
 .set-sub { display: flex; flex-direction: column; gap: var(--spacing-1); padding-bottom: var(--spacing-2); }
 .set-sub h2 { margin: 0; font-size: var(--text-lg); font-weight: 600; line-height: var(--leading-lg); color: var(--color-text); }
 .set-sub p { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
-.set-small-label { font-size: var(--text-sm); font-weight: 600; line-height: var(--leading-body); color: var(--color-text-mute); }
 .set-foot { display: flex; align-items: center; gap: var(--spacing-6); padding-top: var(--spacing-1); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 
 /* A choice inside a row, one level in: its name and a line under it, the control at the end. */
@@ -82,17 +81,25 @@
 .pair .arrow { color: var(--color-text-soft); }
 .pair .saved { color: var(--color-working); }
 
-/* Team rules: what new teams start with, a row per role, and beside it what every level has in common. */
-.settings-rules-layout { display: flex; align-items: flex-start; gap: var(--spacing-6); }
-.settings-rules-layout > .set-list { flex: 1; min-width: 0; }
-.settings-rules-layout .set-row { gap: var(--spacing-6); padding: var(--spacing-4) 0; }
-.role-lines { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2) 0 var(--spacing-2) var(--spacing-4);
-  font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
-.role-lines .role { flex-shrink: 0; width: 96px; color: var(--color-text); }
-.always-card { flex-shrink: 0; width: 280px; display: flex; flex-direction: column; gap: var(--spacing-2); box-sizing: border-box; padding: var(--spacing-4); border-radius: var(--radius-card);
-  box-shadow: var(--color-border) 0 0 0 1px inset; }
-.always-card h2 { margin: 0; font-size: var(--text-sm); font-weight: 600; line-height: var(--leading-body); color: var(--color-text); }
-.always-card p { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
+/* Team rules: a card for each level, and a tile for each role. */
+.set-levels { display: flex; gap: var(--spacing-3); }
+.set-level { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--spacing-3); box-sizing: border-box; padding: var(--spacing-4); border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-card); background: var(--color-ground); color: var(--color-text); text-align: left; font-size: var(--text-sm); line-height: var(--leading-body); }
+.set-level[aria-checked="true"] { background: var(--color-raised); border-color: var(--color-text); outline: 1px solid var(--color-text); }
+.set-level:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.set-level-name { display: flex; justify-content: space-between; gap: var(--spacing-2); }
+.set-level-name > span { color: var(--color-text-soft); }
+.set-may { display: flex; flex-direction: column; gap: var(--spacing-1_5); }
+.set-may > span { display: flex; align-items: center; gap: var(--spacing-2); }
+.set-may svg { flex-shrink: 0; color: var(--color-working); }
+.set-may .no, .set-may .no svg { color: var(--color-text-mute); }
+.set-roles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--spacing-3); }
+.set-role { display: flex; flex-direction: column; align-items: center; gap: var(--spacing-3); min-width: 0; padding: var(--spacing-5) var(--spacing-2) var(--spacing-4); border: 0;
+  border-radius: var(--radius-card); background: var(--color-raised); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-mute); }
+.set-role:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.set-role > span[id] { display: flex; flex-direction: column; align-items: center; }
+.set-role b { font-weight: 500; color: var(--color-text); }
+.set-role .mine { color: var(--color-text-soft); }
 
 /* Teams: sprites beside each team, and the defaults a new team starts with. */
 .team-row { display: flex; align-items: center; gap: var(--spacing-4); padding: var(--spacing-1) 0; min-height: 60px; box-sizing: border-box; }
@@ -172,13 +179,12 @@
 
 @media (max-width: 899px) {
   .set-grid { grid-template-columns: minmax(0, 1fr); }
-  .set-grid.tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .set-grid.tiles, .set-roles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .set-levels { flex-direction: column; }
 }
 
-/* The narrow window (Window's data-narrow width): the rules and what every level has in common go one above the other. */
+/* The narrow window (Window's data-narrow width). */
 @media (max-width: 1023px) {
-  .settings-rules-layout { flex-direction: column; align-items: stretch; }
-  .always-card { width: auto; }
   .team-row .set-text { flex: 1 1 0; }
   .team-band { flex: 0 1 auto; }
   .default-row .what { width: 120px; }

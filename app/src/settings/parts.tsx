@@ -1,8 +1,18 @@
-import { useState, type HTMLAttributes, type ReactNode } from "react";
+import { useState, type HTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { errorText } from "../format";
 import { IconButton, Key, Sheet } from "../ui";
 
 /** The pieces every Settings page is built from (Paper page "Settings"): its head, a section, a card and a row. */
+
+/** Arrow keys in a radiogroup of pictures or cards, whose buttons carry `data-value`: they move and choose. */
+export const radioArrows = <T extends string>(values: T[], on: T, choose: (v: T) => void) => (e: KeyboardEvent<HTMLElement>) => {
+  const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+  if (!step) return;
+  e.preventDefault();
+  const next = values[(values.indexOf(on) + step + values.length) % values.length];
+  choose(next);
+  e.currentTarget.querySelector<HTMLElement>(`[data-value="${next}"]`)?.focus();
+};
 
 /** The question mark after a title: a longer explanation, one paragraph for each line. */
 const Help = ({ name, help }: { name: string; help?: string[] }) => (help ? <IconButton icon="help" aria-label={`About ${name}`} tip={help} /> : null);

@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useState } from "react";
 import PhoneGuide from "../PhoneGuide";
 import { appIcon, assistantsInstall, assistantsRemove, assistantsStatus, cliInstall, cliRemove, cliStatus, keepAwake, openLink, serviceInstall, serviceRunning, setTeamDefaults, type AssistantApp, type Assistants, type CliStatus, type Settings as Values } from "../bridge";
 import { readyCheck, type ReadyRow } from "../ReadyCheck";
@@ -12,7 +12,7 @@ import { CheckRow, Dropdown, Key, MenuItem, StatusMark, TextAction, Toggle } fro
 import { setMusicianMode, useMusicianMode, type MusicianMode } from "../musicianMode";
 import type { Instrument } from "../instruments";
 import { openWhatsNew, updateCheck, updateRestart, useUpdateState } from "../updates";
-import { Ask, Group, Head, Row, Section, WINDOW_ICON } from "./parts";
+import { Ask, Group, Head, radioArrows, Row, Section, WINDOW_ICON } from "./parts";
 
 const TERMINAL_ICON = "m7 11 2-2-2-2M11 13h4M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z";
 const PHONE_ICON = "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM12 18h.01";
@@ -186,14 +186,7 @@ const PLAYERS: [Instrument, string, string][] = [["violin", "builder-1", "Workin
 /** Paper "Settings: General", Musicians: the three choices as pictures of what each looks like. */
 function Musicians() {
   const mode = useMusicianMode();
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
-    if (!step) return;
-    e.preventDefault();
-    const [next] = MODES[(MODES.findIndex(([m]) => m === mode) + step + MODES.length) % MODES.length];
-    setMusicianMode(next);
-    e.currentTarget.querySelector<HTMLElement>(`[data-value="${next}"]`)?.focus();
-  };
+  const onKeyDown = radioArrows(MODES.map(([m]) => m), mode, setMusicianMode);
   return (
     <Section title="Musicians" sub="The band beside your agents and in the menu bar.">
       <div className="set-pictures" role="radiogroup" aria-label="Musicians" onKeyDown={onKeyDown}>

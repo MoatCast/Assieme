@@ -217,16 +217,23 @@ test("Add a pair needs a team in Assieme", async () => {
 
 test("team rules: what new teams may do, and the presets for bigger teams", async () => {
   await open("Team rules");
-  screen.getByText("Edit, test and commit in their own copies. They ask you when a decision is needed.");
-  screen.getByText("No agent can raise its own permissions or approve a request in your place.");
+  screen.getByText("At every level, no agent can raise its own permissions or approve a request in your place.");
   const levels = screen.getByRole("radiogroup", { name: "What new teams may do" });
-  expect(within(levels).getByRole("radio", { name: "Safe" })).toBeChecked();
-  const defaults = { agent: null, model: null, level: "full" as const, container: false };
+  const [safe, trusted, full] = within(levels).getAllByRole("radio");
+  expect(safe).toBeChecked();
+  expect(safe).toHaveTextContent("Default");
+  expect([safe, trusted, full].map((r) => within(r).queryAllByText("Not allowed:").length)).toEqual([3, 2, 0]);
+  const defaults = { agent: null, model: null, level: "trusted" as const, container: false };
   b.setSetting.mockResolvedValue({ ...VALUES, defaults });
-  fireEvent.click(within(levels).getByRole("radio", { name: "Full control" }));
+  fireEvent.keyDown(safe, { key: "ArrowRight" });
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("defaults", defaults);
-  screen.getByText("Do the whole job: install, push, merge and release. They decide without asking. Assieme starts at Safe until you choose this.");
+  expect(trusted).toBeChecked();
+  b.setSetting.mockResolvedValue({ ...VALUES, defaults: { ...defaults, level: "full" } });
+  fireEvent.click(full);
+  await flush();
+  expect(b.setSetting).toHaveBeenLastCalledWith("defaults", { ...defaults, level: "full" });
+  screen.getByText("These add agents to the next team you start.");
   fireEvent.click(screen.getByRole("switch", { name: "Research pairs" }));
   await flush();
   expect(b.setSetting).toHaveBeenCalledWith("practices.research-pairs", true);
@@ -236,9 +243,10 @@ test("team rules: a role's own line is saved once, as its panel closes, and Assi
   b.rulesLines.mockResolvedValue({ builder: { lines: [{ id: "report-line", text: "Tell `planner` when done." }], words: [["`{lead}`", "`planner`"]] } });
   await open("Team rules");
   expect(screen.getAllByText("Assieme’s text")).toHaveLength(4);
-  expect(screen.queryByRole("button", { name: /^Put back/ })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Edit the instructions for builders" }));
+  const tile = screen.getByRole("button", { name: "Instructions for new builders" });
+  fireEvent.click(tile);
   await flush();
+  expect(screen.queryByRole("button", { name: /^Put back Assieme’s text/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add a line" }));
   fireEvent.change(screen.getByLabelText("Your line"), { target: { value: "Write in English. " } });
   expect(b.setSetting).not.toHaveBeenCalled();
@@ -247,9 +255,12 @@ test("team rules: a role's own line is saved once, as its panel closes, and Assi
   fireEvent.click(screen.getByRole("button", { name: "Done" }));
   await flush();
   expect(b.setSetting.mock.calls).toEqual([["lines.builder", lines]]);
-  screen.getByText("1 line added by you");
+  expect(tile).toHaveAccessibleDescription(expect.stringContaining("1 line added"));
   b.setSetting.mockResolvedValue(VALUES);
-  fireEvent.click(screen.getByRole("button", { name: "Put back Assieme’s text for builders" }));
+  fireEvent.click(tile);
+  await flush();
+  fireEvent.click(screen.getByRole("button", { name: "Put back Assieme’s text" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   await flush();
   expect(b.setSetting).toHaveBeenLastCalledWith("lines.builder", null);
   expect(screen.getAllByText("Assieme’s text")).toHaveLength(4);
@@ -725,7 +736,7 @@ test("the phone guide's Keep awake switch moves General's switch too", async () 
 
 test("Team rules: how many full tests and builds run at once, one at a time until changed", async () => {
   await open("Team rules");
-  const row = screen.getByRole("radiogroup", { name: "Full tests and builds on this Mac" });
+  const row = screen.getByRole("radiogroup", { name: "Full tests and builds" });
   expect(within(row).getByRole("radio", { name: "One at a time" })).toBeChecked();
   b.setSetting.mockResolvedValue({ ...VALUES, heavy_jobs: 0 });
   fireEvent.click(within(row).getByRole("radio", { name: "No limit" }));

@@ -37,10 +37,10 @@ const counts = (l: Lines | null | undefined) => {
   const changed = texts.filter((t) => t.trim()).length;
   return ([[changed, "changed"], [own?.added?.length ?? 0, "added"], [texts.length - changed, "deleted"]] as const).filter(([n]) => n > 0);
 };
-/** "1 line changed and 2 added by you"; empty when the lines are all Assieme's. */
+/** "1 line changed and 2 added"; empty when the lines are all Assieme's. */
 export function yours(l: Lines | null | undefined): string {
   const parts = counts(l).map(([n, what], i) => `${n}${i ? "" : n === 1 ? " line" : " lines"} ${what}`);
-  return parts.length ? `${andList(parts)} by you` : "";
+  return andList(parts);
 }
 /** "How it works: 5 lines from Assieme, 1 added by you." `of`: the lines this agent gets at its level. */
 export function linesLine(of: AgentLines, l: Lines | null | undefined): string {
