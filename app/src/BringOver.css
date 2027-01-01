@@ -17,7 +17,6 @@
 .bring-text:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .bring-running { display: flex; align-items: center; gap: var(--spacing-2); color: var(--color-needs-you-text); }
 .bring-go { flex-shrink: 0; }
-.setup-foot .setup-foot-note .ui-text-action { display: inline-block; align-self: flex-start; padding-block: var(--spacing-0_5); } /* under the sentence, 24 px high */
 .setup-foot .ui-text-action.bring-other { display: inline-block; padding: var(--spacing-1) 0; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
 /* A card of agents, and on 6 a second one of scripts. */

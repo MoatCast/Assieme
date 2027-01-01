@@ -55,6 +55,7 @@ async function open(extra: Partial<Parameters<typeof NewTeam>[0]> = {}) {
   return { onClose, onStarted };
 }
 const footText = () => document.querySelector(".setup-foot-note")!.textContent;
+const said = (el: Element) => document.getElementById(el.getAttribute("aria-describedby")!)!.textContent;
 const sideText = () => screen.getByLabelText("What Assieme does for this team").textContent;
 /** The agent's own row on Team and start, as text (its names are in code font, so they are elements of their own). */
 const rowOf = (agent: string) => button(`More for ${agent}`).parentElement!.textContent;
@@ -167,7 +168,7 @@ test("unsaved files left out stay out, until another project is chosen", async (
   expect(b.folderSave).toHaveBeenLastCalledWith("/Users/me/shop", { leaveOut: true });
   expect(b.startTeam).toHaveBeenCalled();
   b.pickFolder.mockResolvedValue("/Users/me/other");
-  fireEvent.click(button("Edit task"));
+  fireEvent.click(button("Edit the task"));
   fireEvent.click(screen.getByRole("button", { name: /shop/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: /Choose a folder/ }));
   await flush(); await flush();
@@ -186,7 +187,7 @@ test("a private file the person ticks goes with the team, and never into the sav
   await flush();
   expect(b.startTeam.mock.calls[0][0].private_files).toEqual([".env"]);
   expect(JSON.stringify(b.folderSave.mock.calls)).not.toContain(".env");
-  fireEvent.click(button("Edit task")); // left out together: the private file stays behind too
+  fireEvent.click(button("Edit the task")); // left out together: the private file stays behind too
   fireEvent.click(unsavedBox());
   await toTeam();
   fireEvent.click(button("Start 2 agents"));
@@ -331,7 +332,7 @@ test("Download and build says the container is being built, also after another p
   await flush();
   screen.getByText("Building the container…");
   expect(screen.queryByRole("button", { name: "Download and build" })).toBeNull();
-  fireEvent.click(button("Edit task"));
+  fireEvent.click(button("Edit the task"));
   await toTeam();
   screen.getByText("Building the container…");
   b.terminalState.mockResolvedValue("finished");
@@ -418,7 +419,7 @@ test("an imported team still running in herdr can't start until Check again find
     from: "herdr", running: "shop-api", label: "shop-api", tool: "herdr", notes: [] } });
   expect(screen.getByRole("alert").textContent).toBe("shop-api is still running in herdr. Stop it there; Start stays off until it has stopped.Check again");
   screen.getByText("Once the team stops in herdr, you can start its 2 agents here.");
-  expect(document.querySelector(".team-about")!.textContent).toBe("TaskEditAdd a cartProjectshop on This Mac"); // no Change
+  expect(document.querySelector(".team-about")!.textContent).toBe("Add a cartshop on This Mac"); // no Change
   expect(button("Start 2 agents")).toBeDisabled();
   fireEvent.click(button(/^Role of builder-1/)); // the list can be changed meanwhile
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Tester/ }));
@@ -632,8 +633,7 @@ test("Undo after a change in own words puts back the team, the chosen preset and
   b.draftEdit.mockResolvedValue({ roles: [r("builder", { kind: "builder" }), r("tester", { kind: "tester" })], why: "", questions: [] });
   await open();
   await toTeam();
-  // one header line (Paper 5): the reason, then how to change it; no two-questions block
-  screen.getByText("Why this team: one agent builds, and a second checks each change before you see it. Click any setting to change it.");
+  expect(screen.queryByText(/^Why this team/)).toBeNull(); // the page gives no reason (Paper 5)
   expect(screen.getAllByRole("radiogroup")).toHaveLength(1); // what the team may do
   const words = screen.getByLabelText("Change the team in your own words");
   fireEvent.change(words, { target: { value: "add a tester" } });
@@ -641,7 +641,6 @@ test("Undo after a change in own words puts back the team, the chosen preset and
   await flush();
   fireEvent.click(button("Undo"));
   screen.getByRole("heading", { name: "Builder and reviewer" });
-  screen.getByText(/Why this team: one agent builds/);
 });
 
 test("a new agent from own words starts from Settings defaults; the agents already there keep theirs", async () => {
@@ -796,14 +795,15 @@ test("the daily limit shows before the team starts; Change opens it, and a reach
   await open({ onDailyLimit });
   await toTeam();
   await flush();
-  screen.getByText(/^The team pauses until midnight if it uses 2M tokens today\./);
-  fireEvent.click(button("Change"));
+  const limit = screen.getByText("Daily limit: 2M tokens");
+  expect(said(limit)).toBe("The team pauses until midnight if it uses 2M tokens today");
+  fireEvent.click(button("Change the daily limit"));
   expect(onDailyLimit).toHaveBeenCalled();
   const over = document.body.appendChild(Object.assign(document.createElement("div"), { className: "settings" }));
   fireEvent.keyDown(window, { key: "Enter" });
   fireEvent.keyDown(window, { key: "Escape" });
   expect(b.startTeam).not.toHaveBeenCalled(); // the keys are Settings' while it lies over New team
-  screen.getByText(/^The team pauses until midnight if it uses 2M tokens today\./);
+  screen.getByText("Daily limit: 2M tokens");
   over.remove();
   cleanup();
   localStorage.clear(); // the first window kept its answers as a draft
@@ -1089,11 +1089,9 @@ test("Remove from team takes the agent out of what Start sends, and the agents b
   crew();
   await open();
   await toTeam();
-  screen.getByText(/^Why this team/);
   removeAgent("builder");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(removedLine()).toBe("You removed builder");
-  expect(screen.queryByText(/^Why this team/)).toBeNull();
   fireEvent.click(button("Start 2 agents"));
   await flush();
   expect(sent().roles.map((x: RoleDraft) => [x.name, x.parent])).toEqual([["planner", null], ["tester", "planner"]]);
@@ -1109,7 +1107,6 @@ test("Undo puts the agent back in its place with its reports, and keeps what cha
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Trusted/ }));
   fireEvent.click(button("Undo"));
   expect(removedLine()).toBeUndefined();
-  screen.getByText(/^Why this team/);
   fireEvent.click(button("Start 3 agents"));
   await flush();
   expect(sent().roles.map((x: RoleDraft) => [x.name, x.parent, x.level])).toEqual([["planner", null, "read-only"], ["builder", "planner", "safe"], ["tester", "builder", "trusted"]]);
@@ -1222,7 +1219,7 @@ test("after an agent is removed from the last team, another project still gets n
   await toTeam("Fix login");
   removeAgent("reviewer");
   b.pickFolder.mockResolvedValue("/Users/me/other");
-  fireEvent.click(button("Edit task"));
+  fireEvent.click(button("Edit the task"));
   fireEvent.click(screen.getByRole("button", { name: /shop/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: /Choose a folder/ }));
   await flush(); await flush();
@@ -1256,7 +1253,7 @@ test("a team on another machine shows no plan or daily limit of this Mac", async
   await toTeam();
   await flush();
   expect(footText()).toContain("Claude plan");
-  fireEvent.click(button("Change project"));
+  fireEvent.click(button("Change the project"));
   fireEvent.click(button("Machine: This Mac"));
   fireEvent.click(screen.getByRole("menuitemradio", { name: /gpu-box/ }));
   await flush();
@@ -1329,7 +1326,7 @@ test("a team discarded while its files are being saved never starts", async () =
 
 test("going back to the task while the files are being saved doesn't start the team", async () => {
   const save = await saving();
-  fireEvent.click(button("Edit task"));
+  fireEvent.click(button("Edit the task"));
   await save.answer({ ok: true });
   expect(b.startTeam).not.toHaveBeenCalled();
 });
@@ -1368,7 +1365,7 @@ test("another machine's unsaved files are saved, or left out, there", async () =
   fireEvent.click(button(/^Start/));
   await flush();
   expect(rm.folderSaveOn).toHaveBeenLastCalledWith("~/shop", "gpu-box", { without: ["a.py"] });
-  fireEvent.click(button("Edit task"));
+  fireEvent.click(button("Edit the task"));
   fireEvent.click(unsavedBox()); // mixed, with a.py left out: one press includes all, the next leaves all out
   fireEvent.click(unsavedBox());
   await toTeam();
@@ -1391,7 +1388,7 @@ test("Undo on another machine gives the agent a coding agent that is installed t
   await open({ clis: { claude: true, codex: true } });
   await toTeam();
   removeAgent("builder");
-  fireEvent.click(button("Edit task"));
+  fireEvent.click(button("Edit the task"));
   await onGpuBox();
   fireEvent.click(button("Continue"));
   fireEvent.click(button("Undo"));
@@ -1433,4 +1430,30 @@ test("a Check again that answers late keeps what changed since, and brings no im
   fireEvent.click(button("Start 1 agent"));
   await flush();
   expect(sent().origin).toBeUndefined();
+});
+
+test("an import shows what didn't carry over from the footer; without notes, and from herdr, there is no link", async () => {
+  await open({ draft: { ...BROUGHT, notes: [{ text: "Setup scripts run in bash.", agents: ["builder"] }], roles: CREW } });
+  expect(screen.queryByText(/Setup scripts run in bash\./)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Change the project" })).toBeNull();
+  fireEvent.click(button("Show details"));
+  expect(document.querySelector(".becomes-card.notes")!.textContent).toBe("Setup scripts run in bash. (builder)");
+  fireEvent.click(button("Hide details"));
+  expect(document.querySelector(".becomes-card.notes")).toBeNull();
+  for (const extra of [{}, { from: "herdr" as const, notes: [{ text: "Left out.", agents: [] }] }]) {
+    cleanup();
+    localStorage.clear();
+    await open({ draft: { ...BROUGHT, ...extra, roles: CREW } });
+    expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
+  }
+});
+
+test("a task the line cuts shows whole on hover; one that fits gets none", async () => {
+  await open({ draft: { ...BROUGHT, from: undefined, task: "Fix login. Keep the old cookie names.", roles: CREW } });
+  const line = screen.getByText("Fix login");
+  expect(said(line)).toBe("Fix login. Keep the old cookie names.");
+  fireEvent.click(button("Edit the task"));
+  fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login." } });
+  fireEvent.click(button("Continue"));
+  expect(screen.getByText("Fix login")).not.toHaveAttribute("aria-describedby");
 });

@@ -12,7 +12,7 @@ import {
   type UsageToday, type WaitFor,
 } from "./bridge";
 import BriefEditor, { guessKind } from "./BriefEditor";
-import BringOver from "./BringOver";
+import BringOver, { Notes } from "./BringOver";
 import EditAgents, { agentLabel, GROUP_FROM, type Imported } from "./EditAgents";
 import { useFolderSetup } from "./FolderSetup";
 import HelpMeChoose from "./HelpMeChoose";
@@ -33,19 +33,14 @@ import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
 import { addedAgents, jobNow, levelLine, sideParts } from "./teamMay";
 import ToolPicker from "./ToolPicker";
-import { PLAIN_TEXT, Dropdown, InlineNote, Key, Segmented, Sheet, TextAction, TextField, withCode, Tooltip } from "./ui";
+import { PLAIN_TEXT, Dropdown, IconButton, InlineNote, Key, Segmented, Sheet, TextAction, TextField, withCode, Tooltip } from "./ui";
 import Details, { splitDetail } from "./Details";
 import { useSetupStatus } from "./useSetupStatus";
 import "./NewTeam.css";
-import { agentsCount, andList, errorText, lowerFirst, taskTitle, tokens } from "./format";
+import { agentsCount, andList, errorText, taskTitle, tokens } from "./format";
 
 const NAME = /^[a-z0-9-]+$/;
 const BAD_NAME = "Names use lower-case letters, digits and dashes, and must differ.";
-const WHY: Record<string, string> = {
-  "one-agent": "one agent works through the task on its own.",
-  "builder-reviewer": "one agent builds, and a second checks each change before you see it.",
-  full: "a planner splits the work for 3 builders, a reviewer and a tester.",
-};
 type Page = "task" | "team" | "other" | "bring";
 /** A message below the visible part of the page scrolls into view when it appears. */
 const intoView = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: "nearest" });
@@ -108,6 +103,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const [chosen, setChosen] = useState("");
   const [roles, setRoles] = useState<RoleDraft[]>([]);
   const [why, setWhy] = useState("");
+  const [details, setDetails] = useState(false); // what an import left out, under the agents
   const [roleErrors, setRoleErrors] = useState<Record<number, string>>({});
   const [imported, setImported] = useState<Imported | null>(null);
   // The agent just removed, for Undo: also its brought-over cards and the team's reason. Gone once a name could clash.
@@ -577,15 +573,18 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   else {
     const where = machine ?? "This Mac";
     const tool = imported?.tool ?? "herdr";
+    // a hover text where the line shows less than the task; the browser's own where only its width cuts it
+    const cut = task.trim().replace(/\.$/, "") !== taskTitle(task);
+    const taskText = <p className="team-task" tabIndex={cut ? 0 : undefined} title={cut ? undefined : task.trim() || undefined}>{taskTitle(task) || "No task"}</p>;
     const taskLine = (
       <div className="team-about">
         <div className="team-block">
-          <div><span className="label">Task</span><TextAction size="sm" align="end" aria-label="Edit task" onClick={() => setPage("task")}>Edit</TextAction></div>
-          <p className="team-task" title={task.trim() || undefined}>{taskTitle(task) || "No task"}</p>
+          {cut ? <Tooltip text={task.trim()}>{taskText}</Tooltip> : taskText}
+          <IconButton icon="edit" aria-label="Edit the task" onClick={() => setPage("task")} />
         </div>
-        <div className="team-block project">
-          <div><span className="label">Project</span>{!imported && <TextAction size="sm" align="end" aria-label="Change project" onClick={() => setPage("task")}>Change</TextAction>}</div>
+        <div className={`team-block project${imported ? " imported" : ""}`}>
           <p><code>{name}</code> on {where}</p>
+          {!imported && <IconButton icon="edit" aria-label="Change the project" onClick={() => setPage("task")} />}
         </div>
       </div>
     );
@@ -599,13 +598,13 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
                 if (e.key === "Escape") { e.preventDefault(); setRenaming(null); setRenameError(""); }
               }} />
           : <h1>{teamName ? <code>{teamName}</code> : imported ? <><code>{imported.label ?? name}</code>{` from ${tool}`}</> : teamTitle(roles)}</h1>}
-        {renaming === null && <TextAction size="sm" onClick={() => setRenaming(teamName)}>Rename team</TextAction>}
+        {renaming === null && <IconButton icon="edit" aria-label="Rename team" onClick={() => setRenaming(teamName)} />}
       </div>
     );
     const level = teamLevel(roles);
     const head = (
       <div className="agent-card-head">
-        <div><b>What this team may do</b><span>{withCode(levelLine(roles))}</span></div>
+        <span className="agent-card-level">{withCode(levelLine(roles))}</span>
         <Segmented label="What this team may do" value={level ?? ""} onChange={(to) => setLevel(to as Level)}
           options={[{ value: "safe", label: "Safe" }, { value: "trusted", label: "Trusted" }, { value: "full", label: "Full control" }]} />
       </div>
@@ -624,12 +623,22 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     // The footer (Paper 5, 5d, 5g, 5h): the plans, the daily limit, then who starts later; or the one reason Start is off.
     const change = (label: string) => onDailyLimit && <TextAction onClick={onDailyLimit}>{label}</TextAction>;
     const today = machine === null ? usage : null; // another machine has its own plans and limit
-    const limit = today && (today.limit != null
-      ? <span>{`The team pauses until midnight if it uses ${tokens(today.limit)} tokens today. `}{change("Change")}</span>
-      : <span>No daily limit. {change("Set a limit…")}</span>);
     const plan = machine === null ? planLine(roles, limits ?? {}) : null;
-    // One plan and the limit share a line; two plans need a line of their own.
-    const spend: ReactNode[] = plan && limit && !plan.includes("left. ") ? [<>{withCode(plan)} {limit}</>] : [plan && withCode(plan), limit];
+    const one = !!plan && !plan.includes("left. "); // one plan and the limit share a line; two plans need a line of their own
+    const capped = today?.limit;
+    const limit = today && (capped != null
+      ? <span className="limit-line">
+          <span>
+            {one && <>{withCode(plan.replace(/\.$/, ""))} · </>}
+            <Tooltip text={`The team pauses until midnight if it uses ${tokens(capped)} tokens today`}>
+              <span className="daily-limit" tabIndex={0}>{`Daily limit: ${tokens(capped)} tokens`}</span>
+            </Tooltip>
+          </span>
+          {onDailyLimit && <IconButton icon="edit" aria-label="Change the daily limit" onClick={onDailyLimit} />}
+        </span>
+      : <span>{one && <>{withCode(plan)} </>}No daily limit. {change("Set a limit…")}</span>);
+    const spend: ReactNode[] = [!(one && limit) && plan && withCode(plan), limit];
+    const leftOut = imported?.from === "bringover" ? imported.notes ?? [] : []; // a herdr team showed these on the page before
     const needNet = [...new Set(roles.map((r) => kindName(r.agent)))];
     const signins = [...new Set(roles.map((r) => waitFor(r)).flatMap((w) => (w?.kind === "signin" ? [w.agent] : [])))];
     const offlineNow = machine === null && !online;
@@ -649,7 +658,10 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     const startLabel = `Start ${agentsCount((blocked ? roles.length : startCount) + added)}`;
     enter.current = startOn && page === "team" ? () => void start() : null;
     const footer = <>
-      <span className="setup-foot-note">{lines.filter(Boolean).map((l, i) => <span key={i}>{l}</span>)}</span>
+      <span className="setup-foot-note">
+        {lines.filter(Boolean).map((l, i) => <span key={i}>{l}</span>)}
+        {leftOut.length > 0 && <TextAction size="sm" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? "Hide details" : "Show details"}</TextAction>}
+      </span>
       <span className="setup-foot-keys" ref={startKey}>
         <Key onClick={() => setPage("other")}>Choose a different team</Key>
         <Key kind="primary" disabled={!startOn} onClick={() => void start()}>
@@ -701,7 +713,6 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
             <div className="team-head">
               {title}
               {taskLine}
-              {!report && !removed && (why || WHY[chosen]) && <p className="team-why">{`Why this team: ${lowerFirst(why || WHY[chosen])} Click any setting to change it.`}</p>}
             </div>
             {/* Only Start waits for the other tool: the team can be changed meanwhile (Paper "5 blocked"). */}
             {blocked && say("needs", { beside: true,
@@ -720,12 +731,12 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
                 placeholder="Change the team in your own words, for example “add a tester”"
                 onChange={(e) => setWords(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), void changeTeam())} />
               {changing ? <span className="own-words-hint">{`${editor?.[1] ?? asker} is changing the team…`}</span> : <>
-                <span className="own-words-hint">with</span>
                 {editors.length > 1
                   ? <Dropdown size="inline" label="Changes made by" value={editor![0]} options={editors.map(([value, label]) => ({ value, label }))} onChange={edits.pickEditor} />
                   : <span className="own-words-hint">{editor?.[1] ?? asker}</span>}
-                <span className="own-words-hint">{"  Return ↵"}</span></>}
+                {words.trim() && <span className="own-words-hint">Return ↵</span>}</>}
             </div>
+            {details && leftOut.length > 0 && <div ref={intoView} className="team-notes"><Notes notes={leftOut} /></div>}
             {changeError && <p ref={intoView} className="row-error" role="alert">{changeError}</p>}
             {report && <ChangeList by={report.by} changes={report.changes} busy={changing} onUndo={edits.undoChange} />}
             {removed && (
