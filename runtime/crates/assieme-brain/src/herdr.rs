@@ -650,8 +650,7 @@ fn team(env: &Env, members: Vec<Member>, project: Option<String>, mut notes: Vec
             if has(HERDR_KINDS, &prog) {
                 // anything else (a shell, a dev server) isn't an agent
                 let kind = crate::launch::name_of(&prog);
-                left_out.push(json!({"name": shown.clone().unwrap_or(prog.clone()), "why": format!(
-                    "Bringing over a {kind} agent’s memory isn’t supported yet. You can add a {kind} agent on Team and start.")}));
+                left_out.push(json!({"name": shown.clone().unwrap_or(prog.clone()), "why": format!("{kind} memory can’t carry over")}));
                 notes.push(("other-cli".into(), Some(shown.unwrap_or(prog.clone())), prog));
             }
             continue;

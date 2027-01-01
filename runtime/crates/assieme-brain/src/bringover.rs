@@ -794,24 +794,30 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+/// "2 in Conductor, 1 not merged"; copies of no known tool say which coding agents worked in them.
 fn summary(items: &[Found]) -> String {
-    let mut kinds: Vec<&str> = vec![];
-    for f in items {
-        let name = f.kind.as_deref().and_then(|k| crate::launch::NAMES.iter().find(|(i, _)| *i == k)).map(|(_, n)| *n);
-        if let Some(n) = name.filter(|n| !kinds.contains(n)) {
-            kinds.push(n);
+    let tool = items[0].tool.as_str();
+    let mut text = if tool == "other" {
+        let mut names: Vec<String> = vec![];
+        for f in items {
+            let name = f.kind.as_deref().and_then(|k| crate::launch::NAMES.iter().find(|(i, _)| *i == k));
+            if let Some((_, n)) = name.filter(|(_, n)| !names.iter().any(|x| x == n)) {
+                names.push(n.to_string());
+            }
         }
-    }
+        let copies = plural(items.len(), "copy", "copies");
+        match names.is_empty() {
+            true => copies,
+            false => format!("{copies} from {}", crate::util::and_list(&names, names.len())),
+        }
+    } else {
+        format!("{} in {}", items.len(), tool_label(tool))
+    };
     let unmerged = items.iter().filter(|f| f.ahead > 0).count();
-    let noun = if items[0].tool == "claude-squad" { ("session", "sessions") } else { ("workspace", "workspaces") };
-    let mut parts = vec![plural(items.len(), noun.0, noun.1)];
-    if !kinds.is_empty() {
-        parts.push(kinds.join(", "));
-    }
     if unmerged > 0 {
-        parts.push(format!("{unmerged} with unmerged work"));
+        text.push_str(&format!(", {unmerged} not merged"));
     }
-    parts.join(" · ")
+    text
 }
 
 /// What the sheet lists: one row per tool and project. `folder`: a project the person chose, looked in even when no
@@ -920,7 +926,7 @@ pub fn find(folder: Option<&str>) -> Value {
         projects.push(json!({
             "id": id, "tool": tool, "label": base_name(&project), "summary": summary(&group.items), "count": group.items.len(),
             "last_used": last_used,
-            "running": if group.items.iter().any(|f| f.running_elsewhere) { json!(format!("Still running in {where_}: stop it there first.")) } else { Value::Null },
+            "running": if group.items.iter().any(|f| f.running_elsewhere) { json!(format!("Still running in {where_}. Stop it there first.")) } else { Value::Null },
         }));
         last.insert(id, Arc::new(group));
     }
@@ -929,8 +935,8 @@ pub fn find(folder: Option<&str>) -> Value {
         let n = t["agents"].as_u64().unwrap_or(0) as usize;
         projects.push(json!({
             "id": format!("herdr:{}", t["id"].as_str().unwrap_or("")), "tool": "herdr", "label": t["label"], "count": n,
-            "summary": format!("{} · {}", t["where"].as_str().unwrap_or(""), plural(n, "agent", "agents")),
-            "running": if crate::util::is_set(&t["running"]) { json!("Still running in herdr: stop it there first.") } else { Value::Null },
+            "summary": format!("{n} in herdr"), "where": t["where"],
+            "running": if crate::util::is_set(&t["running"]) { json!("Still running in herdr. Stop it there first.") } else { Value::Null },
         }));
     }
     let problems: Vec<String> = [squad_problem, vibe_problem, cond_problem].into_iter().flatten().collect();
@@ -941,22 +947,15 @@ fn group(id: &str) -> Result<Arc<Group>, BrainError> {
     lock(&LAST).get(id).cloned().ok_or_else(|| BrainError::new("That project isn't in the list any more. Look again."))
 }
 
-fn becomes(f: &Found, n: usize) -> String {
-    let name = |k: &str| crate::launch::NAMES.iter().find(|(i, _)| *i == k).map(|(_, n)| *n);
-    let who = [name(f.kind.as_deref().unwrap_or("claude")).map(String::from), f.model.clone()]
-        .into_iter()
-        .flatten()
-        .filter(|x| !x.is_empty())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let work = if f.ahead > 0 {
-        format!("{} not merged", plural(f.ahead as usize, "commit", "commits"))
+/// What a workspace holds, for its row.
+fn work(f: &Found) -> String {
+    if f.ahead > 0 {
+        format!("{} not merged", plural(f.ahead as usize, "change", "changes"))
     } else if f.dirty {
-        "uncommitted changes".into()
+        "Unsaved changes".into()
     } else {
-        "nothing new yet".into()
-    };
-    format!("Becomes builder-{n} · {who} · {work}")
+        "No changes".into()
+    }
 }
 
 /// "Show script": the file a script line runs (`./scripts/cleanup.sh`, `sh scripts/x.sh`), when it is in the project;
@@ -974,12 +973,16 @@ fn script_text(project: &str, line: &str) -> Option<String> {
 /// `{label, tool, rows, scripts}`: the "What it becomes" step for one project.
 pub fn workspaces(id: &str) -> Result<Value, BrainError> {
     let g = group(id)?;
-    let (mut rows, mut n) = (vec![], 0usize);
+    let mut rows = vec![];
     for f in &g.items {
-        let ticked = f.ahead > 0 || f.dirty;
-        n += usize::from(ticked);
-        rows.push(json!({"name": f.name, "branch": f.branch, "ticked": ticked, "becomes": becomes(f, if ticked { n } else { n + 1 }),
-                         "note": if ticked { "" } else { "Left out: nothing new on its branch. Tick it to bring it anyway." }}));
+        let kind = f.kind.as_deref().unwrap_or("claude");
+        let known = crate::launch::NAMES.iter().any(|(i, _)| *i == kind);
+        let resumes =
+            f.session.is_some() && f.kind.as_deref().is_some_and(|k| RESUMES.contains(&k)) && f.folder.is_some();
+        rows.push(
+            json!({"name": f.name, "branch": f.branch, "ticked": f.ahead > 0 || f.dirty, "kind": known.then_some(kind),
+                         "model": f.model, "work": work(f), "resumes": resumes, "in_place": f.folder.is_some()}),
+        );
     }
     let lines: Vec<Value> = SCRIPT_ORDER
         .iter()
@@ -1061,7 +1064,7 @@ pub fn draft(id: &str, ticked: &[String]) -> Result<Value, BrainError> {
         }
         if f.running_elsewhere {
             note(
-                &format!("Still running in {tool}: stop them there first, or they are skipped at Start."),
+                &format!("Still running in {tool}. Stop them there first, or they are skipped at Start."),
                 Some(&name),
             );
         }
@@ -1117,7 +1120,7 @@ pub fn draft(id: &str, ticked: &[String]) -> Result<Value, BrainError> {
         .map(|(k, v)| (k.clone(), json!(crate::scripts::rewrite(v).0)))
         .collect();
     let running =
-        chosen.iter().any(|f| f.running_elsewhere).then(|| format!("Still running in {tool}: stop it there first."));
+        chosen.iter().any(|f| f.running_elsewhere).then(|| format!("Still running in {tool}. Stop it there first."));
     Ok(json!({"project": g.project, "task": "", "roles": roles, "cards": cards, "scripts": scripts,
               "notes": notes.iter().map(|(t, a)| json!({"text": t, "agents": a})).collect::<Vec<_>>(), "running": running,
               "from": "bringover", "tool": tool, "label": base_name(&g.project)}))
@@ -1134,7 +1137,7 @@ pub fn not_running(roles: &[Value], tool: &str) -> (Vec<Value>, Vec<Value>) {
             r["worktree"].as_str().filter(|w| !w.is_empty()).is_some_and(|w| procs.iter().any(|p| inside(&p.cwd, w)));
         if busy {
             skipped
-                .push(json!({"role": r["name"], "reason": format!("Still running in {tool}: stop it there first.")}));
+                .push(json!({"role": r["name"], "reason": format!("Still running in {tool}. Stop it there first.")}));
         } else {
             kept.push(r.clone());
         }

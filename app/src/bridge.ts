@@ -306,7 +306,7 @@ export type ImportNote = { text: string; agents: string[] };
 export type TeamDraft = TeamForm & {
   id: string; why: string; from?: "herdr" | "bringover"; notes?: ImportNote[]; running?: string | null;
   tool?: string; label?: string;
-  /** B3: agents that can't be brought over, and why ("Bringing over a Gemini CLI agent’s memory isn’t supported yet."). */
+  /** B3: agents that can't be brought over, and why ("Gemini CLI memory can’t carry over"). */
   left_out?: { name: string; why: string }[];
   /** B3: agents that worked in one shared folder in the other tool; each gets a fresh copy. */
   shared?: string[];
@@ -323,11 +323,15 @@ export const herdrImport = (source: string) => call<TeamDraft>("herdr.import", {
 /** Step 30: one row of "Bring your team over": a project from one tool. */
 /** `last_used`: when the person last worked in it in that tool, ISO (B3; "Recommended: used most recently, today"). */
 export type BringOverProject = { id: string; tool: string; label: string; summary: string; count: number; running: string | null;
-  last_used?: string | null };
+  last_used?: string | null;
+  /** herdr only: where its team was found. */
+  where?: string | null };
 export type BringOverFound = { projects: BringOverProject[]; unreadable: string[]; problems: string[]; looked_for: string[] };
 export type BringOverWorkspaces = {
   label: string; tool: string;
-  rows: { name: string; branch: string; ticked: boolean; becomes: string; note: string }[];
+  rows: { name: string; branch: string; ticked: boolean; becomes: string; note: string;
+    /** null: a coding agent Assieme doesn't know. */
+    kind?: AgentKind | null; model?: string | null; work?: string; resumes?: boolean; in_place?: boolean }[];
   /** `text`: the script's content for "Show script" (B3); `ticked` false for a cleanup script ("Off until you read it"). */
   scripts: { which: ScriptKind; line: string; becomes: string; text?: string | null; ticked?: boolean }[];
 };

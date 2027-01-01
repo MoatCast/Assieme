@@ -90,7 +90,7 @@ fn matches_the_recorded_answers() {
         assert_eq!(summary(&items), c["out"].as_str().unwrap());
     }
     for c in data["becomes"].as_array().unwrap() {
-        assert_eq!(becomes(&found(&c["item"]), c["n"].as_u64().unwrap() as usize), c["out"].as_str().unwrap());
+        assert_eq!(work(&found(&c["item"])), c["out"].as_str().unwrap());
     }
     for c in data["tools"].as_array().unwrap() {
         assert_eq!(

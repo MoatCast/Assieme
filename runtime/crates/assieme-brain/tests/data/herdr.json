@@ -5473,7 +5473,7 @@ null
 "left_out": [
 {
 "name": "other",
-"why": "Bringing over a Gemini CLI agent’s memory isn’t supported yet. You can add a Gemini CLI agent on Team and start."
+"why": "Gemini CLI memory can’t carry over"
 }
 ],
 "shared": [
@@ -5838,7 +5838,7 @@ null
 "left_out": [
 {
 "name": "pi",
-"why": "Bringing over a pi agent’s memory isn’t supported yet. You can add a pi agent on Team and start."
+"why": "pi memory can’t carry over"
 }
 ],
 "shared": [

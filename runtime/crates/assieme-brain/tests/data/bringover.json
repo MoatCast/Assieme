@@ -937,7 +937,7 @@
 "notes": []
 }
 ],
-"out": "1 workspace · Claude Code · 1 with unmerged work"
+"out": "1 in Conductor, 1 not merged"
 },
 {
 "tool": "conductor",
@@ -971,7 +971,7 @@
 "notes": []
 }
 ],
-"out": "2 workspaces · Claude Code · 1 with unmerged work"
+"out": "2 in Conductor, 1 not merged"
 },
 {
 "tool": "conductor",
@@ -1019,7 +1019,7 @@
 "notes": []
 }
 ],
-"out": "3 workspaces · Claude Code · 2 with unmerged work"
+"out": "3 in Conductor, 2 not merged"
 },
 {
 "tool": "claude-squad",
@@ -1039,7 +1039,7 @@
 "notes": []
 }
 ],
-"out": "1 session"
+"out": "1 in Claude Squad"
 },
 {
 "tool": "conductor",
@@ -1087,7 +1087,41 @@
 "notes": []
 }
 ],
-"out": "3 workspaces · Claude Code · 3 with unmerged work"
+"out": "3 in Conductor, 3 not merged"
+},
+{
+"tool": "other",
+"items": [
+{
+"tool": "other",
+"project": "/p",
+"name": "a",
+"folder": "/p/a",
+"branch": "b",
+"ahead": 0,
+"dirty": false,
+"kind": "codex",
+"model": null,
+"session": null,
+"running_elsewhere": false,
+"notes": []
+},
+{
+"tool": "other",
+"project": "/p",
+"name": "b",
+"folder": "/p/b",
+"branch": "b",
+"ahead": 0,
+"dirty": false,
+"kind": "opencode",
+"model": null,
+"session": null,
+"running_elsewhere": false,
+"notes": []
+}
+],
+"out": "2 copies from Codex and OpenCode"
 }
 ],
 "becomes": [
@@ -1106,26 +1140,7 @@
 "running_elsewhere": false,
 "notes": []
 },
-"n": 1,
-"out": "Becomes builder-1 · Claude Code, opus · 2 commits not merged"
-},
-{
-"item": {
-"tool": "conductor",
-"project": "/p",
-"name": "a",
-"folder": "/p/a",
-"branch": "b",
-"ahead": 2,
-"dirty": false,
-"kind": "claude",
-"model": "opus",
-"session": null,
-"running_elsewhere": false,
-"notes": []
-},
-"n": 3,
-"out": "Becomes builder-3 · Claude Code, opus · 2 commits not merged"
+"out": "2 changes not merged"
 },
 {
 "item": {
@@ -1142,26 +1157,7 @@
 "running_elsewhere": false,
 "notes": []
 },
-"n": 1,
-"out": "Becomes builder-1 · Claude Code · uncommitted changes"
-},
-{
-"item": {
-"tool": "conductor",
-"project": "/p",
-"name": "b",
-"folder": null,
-"branch": "b2",
-"ahead": 0,
-"dirty": true,
-"kind": null,
-"model": null,
-"session": null,
-"running_elsewhere": false,
-"notes": []
-},
-"n": 3,
-"out": "Becomes builder-3 · Claude Code · uncommitted changes"
+"out": "Unsaved changes"
 },
 {
 "item": {
@@ -1178,26 +1174,7 @@
 "running_elsewhere": false,
 "notes": []
 },
-"n": 1,
-"out": "Becomes builder-1 ·  · 1 commit not merged"
-},
-{
-"item": {
-"tool": "conductor",
-"project": "/p",
-"name": "c",
-"folder": "/p/c",
-"branch": "b3",
-"ahead": 1,
-"dirty": false,
-"kind": "weird",
-"model": null,
-"session": null,
-"running_elsewhere": false,
-"notes": []
-},
-"n": 3,
-"out": "Becomes builder-3 ·  · 1 commit not merged"
+"out": "1 change not merged"
 },
 {
 "item": {
@@ -1214,26 +1191,7 @@
 "running_elsewhere": false,
 "notes": []
 },
-"n": 1,
-"out": "Becomes builder-1 · Claude Code · nothing new yet"
-},
-{
-"item": {
-"tool": "claude-squad",
-"project": "/p",
-"name": "d",
-"folder": "/p/d",
-"branch": "b4",
-"ahead": 0,
-"dirty": false,
-"kind": null,
-"model": null,
-"session": null,
-"running_elsewhere": false,
-"notes": []
-},
-"n": 3,
-"out": "Becomes builder-3 · Claude Code · nothing new yet"
+"out": "No changes"
 }
 ],
 "tools": [
