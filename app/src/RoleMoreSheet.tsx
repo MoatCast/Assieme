@@ -10,14 +10,14 @@ import { errorText } from "./format";
 
 /** More › for one agent (Paper 5b): its coding agent, tools, job, instructions, files, who it reports to and where it runs. Changes apply
  *  as they are made, to this agent on this team only. */
-export default function RoleMoreSheet({ role, roles, ownJob, musician, project, onEdit, onBrief, onInstructions, onClose, onToolPicker, onRemove, ...menus }: {
+export default function RoleMoreSheet({ role, roles, ownJob, musician, project, onEdit, onBrief, onInstructions, onClose, onRemove, ...menus }: {
   role: RoleDraft; roles: RoleDraft[]; musician: Instrument; project: string;
   /** Its job is not one a role or preset comes with. */
   ownJob: boolean;
-  onEdit: (c: Partial<RoleDraft>) => void; onBrief: () => void; onInstructions: () => void; onClose: () => void; onToolPicker: () => void;
+  onEdit: (c: Partial<RoleDraft>) => void; onBrief: () => void; onInstructions: () => void; onClose: () => void;
   /** Left out for the team's last agent. */
   onRemove?: () => void;
-} & Pick<MenuProps, "installed" | "models" | "tools" | "listKey" | "onInstall" | "onDefaults">) {
+} & Pick<MenuProps, "installed" | "models" | "tools" | "listKey" | "onInstall" | "suggested" | "onDefaults">) {
   const [improving, setImproving] = useState(false);
   const [error, setError] = useState("");
   const docker = useContainer(!!role.container, role.agent);
@@ -35,7 +35,7 @@ export default function RoleMoreSheet({ role, roles, ownJob, musician, project, 
     }
   };
   const at = roles.indexOf(role);
-  const p: MenuProps = { ...menus, roles, changed: [], onEdit: (_, c) => onEdit(c), onToolPicker };
+  const p: MenuProps = { ...menus, roles, changed: [], onEdit: (_, c) => onEdit(c) };
   const parents = roles.filter((r) => r.name !== role.name).map((r) => r.name);
   return (
     <SidePanel title={<span className="mono">{role.name}</span>} icon={<Musician instrument={musician} state="idle" role={role.name} noDot />}

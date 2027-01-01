@@ -32,7 +32,6 @@ import SetupStage, { type SeatOnStage, type SetupScene } from "./SetupStage";
 import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
 import { addedAgents, jobNow, levelLine, sideParts } from "./teamMay";
-import ToolPicker from "./ToolPicker";
 import { PLAIN_TEXT, Dropdown, IconButton, InlineNote, Key, Segmented, Sheet, TextAction, TextField, withCode, Tooltip } from "./ui";
 import Details, { splitDetail } from "./Details";
 import { useSetupStatus } from "./useSetupStatus";
@@ -139,7 +138,6 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
 
   // Step 32's tool lists, per kind and per where the agent works; each agent without a choice gets its role's suggestion.
   const [tools, setTools] = useState<Record<string, ToolItem[]>>({});
-  const [toolsOf, setToolsOf] = useState<number | null>(null);
   const [suggestedTools, setSuggested] = useState<Record<string, string[]>>({});
   const inFlight = useRef(new Set<string>());
   const toolsHere = machine === null && project ? project : "";
@@ -148,6 +146,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const own = (r: RoleDraft) => r.checkout === "branch" && !r.worktree;
   const listKey = (r: RoleDraft) => `${r.agent}|${own(r)}`;
   const suggestKey = (r: RoleDraft) => `${r.name}|${r.agent}|${r.kind ?? guessKind(r.name)}|${own(r)}`;
+  const suggestedFor = (r: RoleDraft) => suggestedTools[suggestKey(r)] ?? [];
   const listsUsed = [...new Set(roles.map(listKey))].join(",");
   useEffect(() => { setTools({}); setSuggested({}); inFlight.current.clear(); }, [toolsHere]);
   useEffect(() => {
@@ -349,7 +348,6 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
     setInstructionsOf(null);
     setBriefOf(null);
     setRulesOf(null);
-    setToolsOf(null);
     setRoleErrors({});
     setStartError("");
     setDirtyCopy(null);
@@ -726,7 +724,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
                 changed={report?.changed ?? []} notes={notes} roleErrors={roleErrors} foot={foot} first={!last} jobOf={(r) => jobNow(r, roles, builtIn(r))}
                 head={head}
                 onEdit={edit} onAdd={add} onMore={setMoreOf} onInstall={(k) => setInstalling({ agent: k, start: "install" })}
-                onRules={setRulesOf} onToolPicker={setToolsOf} onDefaults={saveDefaults} />
+                onRules={setRulesOf} suggested={suggestedFor} onDefaults={saveDefaults} />
             </div>
             <div className="own-words">
               <input {...PLAIN_TEXT} aria-label="Change the team in your own words" value={words} disabled={changing}
@@ -781,7 +779,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
         <RoleMoreSheet role={roles[moreOf]} roles={roles} musician={seats[moreOf].musician} project={project}
           ownJob={!builtIn(roles[moreOf])}
           installed={have ?? {}} models={models} tools={tools} listKey={listKey} onInstall={(k) => setInstalling({ agent: k, start: "install" })}
-          onToolPicker={() => setToolsOf(moreOf)} onDefaults={saveDefaults}
+          suggested={suggestedFor} onDefaults={saveDefaults}
           onRemove={roles.length > 1 ? () => remove(moreOf) : undefined}
           onEdit={(c) => edit(moreOf, c)} onBrief={() => setBriefOf(moreOf)} onInstructions={() => setInstructionsOf(moreOf)} onClose={() => setMoreOf(null)} />
       )}
@@ -804,13 +802,6 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       {rulesOf !== null && roles[rulesOf] && perms && (
         <PermissionsEditor role={roles[rulesOf]} roles={roles} project={project} table={perms} asker={asker}
           onCancel={() => setRulesOf(null)} onSave={(c) => { edit(rulesOf, c); setRulesOf(null); }} />
-      )}
-      {toolsOf !== null && roles[toolsOf] && tools[listKey(roles[toolsOf])] && (
-        <ToolPicker items={tools[listKey(roles[toolsOf])]!} roleName={roles[toolsOf].name}
-          roleKind={roles[toolsOf].kind ?? guessKind(roles[toolsOf].name)} kindName={kindName(roles[toolsOf].agent)}
-          value={{ tools_off: roles[toolsOf].tools_off ?? [], tools_new: roles[toolsOf].tools_new ?? true }}
-          suggested={suggestedTools[suggestKey(roles[toolsOf])] ?? []}
-          onClose={() => setToolsOf(null)} onDone={(v) => { edit(toolsOf, v); setToolsOf(null); }} />
       )}
       {connecting && <ConnectSheet command={setup.status?.agents.antigravity?.connect_command} onClose={() => setConnecting(false)}
         onConnected={() => setConnecting(false)} />}

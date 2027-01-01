@@ -1,67 +1,29 @@
 import { lightSeat } from "./eveningShow";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { AgentKind, KindInfo, Level, ModelOptions, RoleDraft, TeamDefaults, TeamDraft, ToolChoice, ToolItem } from "./bridge";
-import { AGENT_KINDS, kindName } from "./kinds";
+import { useState, type ReactNode } from "react";
+import type { AgentKind, KindInfo, Level, ModelOptions, RoleDraft, TeamDefaults, TeamDraft, ToolItem } from "./bridge";
+import AgentKindPicker from "./AgentKindPicker";
+import { kindName } from "./kinds";
 import Musician from "./Musician";
 import type { Instrument } from "./instruments";
 import { guessKind } from "./BriefEditor";
 import { jobPhrase } from "./newTeamSteps";
-import { defaultLevel, levelAt, levelOf, NO_BRANCH, offered, SecretsSheet, teamLevel } from "./PermissionsEditor";
+import { defaultLevel, leads, levelAt, levelOf, offered, SecretsSheet, teamLevel } from "./PermissionsEditor";
+import PermissionMenu from "./PermissionMenu";
 import type { Clis } from "./newTeamSteps";
-import { ToolsMenu, toolsOn } from "./ToolPicker";
+import { toolsOn } from "./ToolPicker";
+import ToolsDropdown from "./ToolsDropdown";
 import { DropdownLabel, IconButton, MenuButton, MenuDivider, MenuHeading, MenuItem, MenuNote, TextAction, withCode } from "./ui";
 import { upperFirst } from "./format";
 
 /** An import from herdr or another tool: what didn't carry over, and the team still running there (if it is). */
 export type Imported = Pick<TeamDraft, "notes" | "running" | "from" | "tool" | "label" | "scripts" | "allow_scripts" | "cards">;
 
+const LEVELS: Level[] = ["read-only", "safe", "trusted", "full"];
 const EFFORT: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra" };
 export const ROLES: [string, string][] = [
   ["planner", "Splits the work and hands it out. Read only."], ["builder", "Writes changes in its own copy."],
   ["reviewer", "Reviews a builder’s changes and reports what it finds."], ["tester", "Writes and runs tests in its own copy."],
 ];
-// Paper 5a: what each level allows and refuses, each line with its mark (MenuItem's allowed and refused).
-const LEVELS: { id: Level; title: string; allowed: string; refused: string }[] = [
-  { id: "read-only", title: "Read only", allowed: "Reads files, runs read-only commands", refused: "Can’t edit files" },
-  { id: "safe", title: "Safe", allowed: "Edits, tests and commits in its own copy", refused: "Can’t install packages, go online or push" },
-  { id: "trusted", title: "Trusted", allowed: "Also installs packages and goes online", refused: "Can’t push, release or close programs" },
-  { id: "full", title: "Full control", allowed: "Also pushes, releases and closes programs. If it leads the team, it merges approved work.", refused: "Folders with passwords and keys stay closed" },
-];
-const LEVEL_NAME: Record<Level, string> = { "read-only": "Read only", safe: "Safe", trusted: "Trusted", full: "Full control" };
-const AGENT_HINT: Partial<Record<AgentKind, string>> = { codex: "OpenAI: ChatGPT plan, limited on the free plan" };
-
-type Kind = (typeof AGENT_KINDS)[number];
-/** The coding agents in the agent menu (Paper "5a Coding agent menu, more than two agents installed"). With more than
- *  two installed, only the one in use and "Change coding agent…", which lists them all in the open menu, so the model
- *  and thinking effort fit the window. */
-function AgentChoices({ here, missing, agent, onPick, onInstall }: {
-  here: Kind[]; missing: Kind[]; agent: AgentKind; onPick: (agent: AgentKind) => void; onInstall: (agent: AgentKind) => void;
-}) {
-  const [all, setAll] = useState(here.length <= 2);
-  const first = useRef<HTMLDivElement>(null);
-  const [opened, setOpened] = useState(false);
-  useEffect(() => { if (opened) first.current?.querySelector<HTMLElement>("[role^=menuitem]")?.focus(); }, [opened]);
-  if (!all) {
-    const current = here.find((k) => k.id === agent);
-    return <>
-      {current && <MenuItem checked onSelect={() => {}}>{current.name}</MenuItem>}
-      <MenuItem keepOpen hint={`${here.length - (current ? 1 : 0)} more`} onSelect={() => { setAll(true); setOpened(true); }}>
-        Change coding agent…</MenuItem>
-    </>;
-  }
-  return <div ref={first} style={{ display: "contents" }}>
-    {here.map((k) => (
-      <MenuItem key={k.id} checked={agent === k.id} detail={AGENT_HINT[k.id]}
-        onSelect={() => onPick(k.id)}>{k.name}</MenuItem>
-    ))}
-    {missing.length > 0 && <>
-      <MenuHeading>Not on this Mac yet</MenuHeading>
-      {missing.map((k) => <MenuItem key={k.id} hint="Install…" onSelect={() => onInstall(k.id)}>{k.name}</MenuItem>)}
-    </>}
-  </div>;
-}
-const MODEL_NOTE: Partial<Record<AgentKind, string>> = { claude: "Opus uses more of your plan. Sonnet is a good default for reviews." };
-
 /** "Claude Code, Opus, High": the coding agent chip. */
 export function agentLabel(r: RoleDraft, models: ModelOptions | null) {
   const model = r.model ? models?.[r.agent]?.models.find((m) => m.id === r.model)?.label ?? r.model : null;
@@ -89,10 +51,11 @@ export type RowProps = {
   notes: Record<string, ReactNode>; // a notice under an agent's settings (sign-in, Connect)
   roleErrors: Record<number, string>;
   onEdit: (i: number, c: Partial<RoleDraft>) => void; onMore: (i: number) => void; onInstall: (k: AgentKind) => void;
-  onRules: (i: number) => void; onToolPicker: (i: number) => void; onDefaults: (d: Partial<TeamDefaults>) => void;
+  onRules: (i: number) => void; onDefaults: (d: Partial<TeamDefaults>) => void;
+  suggested: (r: RoleDraft) => string[]; // the tools Assieme advises turning off for the agent's role
 };
 /** What the coding agent and tools menus need: they sit in the rows and in More. */
-export type MenuProps = Pick<RowProps, "roles" | "installed" | "models" | "tools" | "listKey" | "changed" | "onEdit" | "onInstall" | "onToolPicker" | "onDefaults">;
+export type MenuProps = Pick<RowProps, "roles" | "installed" | "models" | "tools" | "listKey" | "changed" | "onEdit" | "onInstall" | "suggested" | "onDefaults">;
 
 /** Everything a row's menus need about one agent. */
 function agentOf(i: number, p: Pick<RowProps, "roles" | "changed">) {
@@ -124,67 +87,37 @@ function RoleMenu({ i, p }: { i: number; p: RowProps }) {
   );
 }
 
-/** The coding agent, model and effort, and their menu (5a, the second menu). */
+/** The coding agent, model and effort: Add agent's menu (5a, the second menu). */
 export function AgentMenu({ i, p }: { i: number; p: MenuProps }) {
   const { r, ring } = agentOf(i, p);
-  const cli = p.models?.[r.agent];
-  const model = cli?.models.find((m) => m.id === r.model);
-  const efforts = model?.efforts ?? cli?.efforts ?? [];
-  const here = AGENT_KINDS.filter((k) => p.installed[k.id]);
-  const missing = AGENT_KINDS.filter((k) => !p.installed[k.id]);
   return (
-    <Setting name={`Coding agent for ${r.name}`} label={agentLabel(r, p.models)} ring={ring("agent")}>
-      <MenuHeading>Coding agent</MenuHeading>
-      <AgentChoices here={here} missing={missing} agent={r.agent} onPick={(agent) => agent !== r.agent && p.onEdit(i, { agent })}
-        onInstall={p.onInstall} />
-      {cli && <>
-        <MenuDivider />
-        <MenuHeading>Model</MenuHeading>
-        {MODEL_NOTE[r.agent] && <MenuNote>{MODEL_NOTE[r.agent]}</MenuNote>}
-        <MenuItem checked={!r.model} hint={`${kindName(r.agent)} chooses`} onSelect={() => p.onEdit(i, { model: null, effort: null })}>Default</MenuItem>
-        {cli.models.map((m) => (
-          <MenuItem key={m.id} checked={r.model === m.id} detail={m.about}
-            onSelect={() => p.onEdit(i, { model: m.id, effort: r.effort && m.efforts.includes(r.effort) ? r.effort : null })}>{m.label}</MenuItem>
-        ))}
-        {efforts.length > 0 && <>
-          <MenuHeading aside={`Default: ${kindName(r.agent)} chooses`}>Thinking effort</MenuHeading>
-          <div className="effort-chips" data-chips role="group" aria-label="Thinking effort">
-            <MenuItem checked={!r.effort} onSelect={() => p.onEdit(i, { effort: null })}>Default</MenuItem>
-            {efforts.map((e) => <MenuItem key={e} checked={r.effort === e} onSelect={() => p.onEdit(i, { effort: e })}>{EFFORT[e] ?? e}</MenuItem>)}
-          </div>
-        </>}
-      </>}
-      <MenuDivider />
-      <MenuNote>Another coding agent resets the model, effort and tools.</MenuNote>
-      <MenuItem onSelect={() => p.onDefaults({ agent: r.agent, model: r.model ?? null })}>Set as default for new teams</MenuItem>
-    </Setting>
+    <AgentKindPicker value={{ agent: r.agent, model: r.model ?? null, effort: r.effort ?? null }} installed={p.installed} models={p.models}
+      field={{ name: `Coding agent for ${r.name}`, className: ring("agent") ? "changed" : "" }} onInstall={p.onInstall}
+      // another coding agent brings its own model and effort: the team's form resets them
+      onChange={(c) => p.onEdit(i, c.agent !== r.agent ? { agent: c.agent } : { model: c.model, effort: c.effort })}
+      more={<>
+        <MenuNote>Another coding agent resets the model, effort and tools.</MenuNote>
+        <MenuItem onSelect={() => p.onDefaults({ agent: r.agent, model: r.model ?? null })}>Set as default for new teams</MenuItem>
+      </>} />
   );
 }
 
-/** What the agent may do, and its menu (5a, the third menu). */
+/** What the agent may do: Add agent's menu (5a, the third menu). */
 export function PermissionsMenu({ i, p }: { i: number; p: RowProps }) {
   const { r, ring } = agentOf(i, p);
   const level = levelOf(r);
   const [asking, setAsking] = useState(false);
   return (<>
-    <Setting name={`Permissions for ${r.name}`} label={LEVEL_NAME[level]} ring={ring("level")}>
-      <MenuHeading>What <code>{r.name}</code> may do</MenuHeading>
-      {LEVELS.filter((l) => offered(l.id, r, p.roles)).map((l) => (
-        <MenuItem key={l.id} strong checked={level === l.id} allowed={l.allowed}
-          refused={l.id === "full" && r.secrets ? undefined : l.refused} onSelect={() => p.onEdit(i, { level: l.id, ...(l.id !== "full" && { secrets: undefined }) })}>
-          {l.title}{l.id === defaultLevel(r) && ", recommended"}
-        </MenuItem>
-      ))}
-      {r.checkout === "read-only" && level === "read-only" && <MenuNote>{NO_BRANCH}</MenuNote>}
-      <MenuDivider />
-      {level === "full" && <MenuItem checked={r.secrets || undefined} onSelect={() => (r.secrets ? p.onEdit(i, { secrets: undefined }) : setAsking(true))}>
-        {r.secrets ? "Folders with passwords and keys are open" : "Allow folders with passwords and keys…"}</MenuItem>}
-      <MenuItem onSelect={() => p.onRules(i)}>Block a program…</MenuItem>
-      {level !== "read-only" && <>
-        <MenuDivider />
-        <MenuItem onSelect={() => p.onDefaults({ level })}>Set as default for new teams</MenuItem>
-      </>}
-    </Setting>
+    <PermissionMenu role={r.name} value={level} levels={LEVELS.filter((l) => offered(l, r, p.roles))} recommended={defaultLevel(r)}
+      noBranch={r.checkout === "read-only" && !leads(r.name, p.roles)} secrets={r.secrets}
+      field={{ name: `Permissions for ${r.name}`, className: ring("level") ? "changed" : "" }}
+      onChange={(l) => p.onEdit(i, { level: l, ...(l !== "full" && { secrets: undefined }) })}
+      more={<>
+        {level === "full" && <MenuItem checked={r.secrets || undefined} onSelect={() => (r.secrets ? p.onEdit(i, { secrets: undefined }) : setAsking(true))}>
+          {r.secrets ? "Folders with passwords and keys are open" : "Allow folders with passwords and keys…"}</MenuItem>}
+        <MenuItem onSelect={() => p.onRules(i)}>Block a program…</MenuItem>
+        {level !== "read-only" && <MenuItem onSelect={() => p.onDefaults({ level })}>Set as default for new teams</MenuItem>}
+      </>} />
     {asking && <SecretsSheet role={r.name} onAllow={() => p.onEdit(i, { secrets: true })} onClose={() => setAsking(false)} />}
   </>);
 }
@@ -196,15 +129,14 @@ export function toolsWord(items: ToolItem[] | undefined, r: RoleDraft) {
   return on === toolsOn(items, {}) ? `all ${on} tools` : on === 1 ? "1 tool" : `${on} tools`;
 }
 
-/** The agent's tools and their menu (5a, the fourth menu); without a list to choose from, what it gets. */
+/** The agent's tools: Add agent's menu (5a, the fourth menu); without a list to choose from, what it gets. */
 export function ToolsButton({ i, p }: { i: number; p: MenuProps }) {
-  const r = p.roles[i];
+  const { r, kind } = agentOf(i, p);
   const items = p.tools[p.listKey(r)];
   if (!items?.length) return <span>{toolsWord(items, r)}</span>;
   return (
-    <Setting name={`Tools for ${r.name}`} label={toolsWord(items, r)}>
-      <ToolsMenu items={items} role={r} onChange={(c: ToolChoice) => p.onEdit(i, c)} onChoose={() => p.onToolPicker(i)} />
-    </Setting>
+    <ToolsDropdown items={items} value={{ tools_off: r.tools_off ?? [], tools_new: r.tools_new ?? true }} suggested={p.suggested(r)} roleKind={kind}
+      label={toolsWord(items, r)} field={{ name: `Tools for ${r.name}` }} onChange={(c) => p.onEdit(i, c)} />
   );
 }
 

@@ -231,25 +231,10 @@
 .more-remove { padding-top: var(--spacing-2); border-top: 1px solid var(--color-border); }
 .more-applies { margin-right: auto; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
-/* 5a's thinking effort: menu items that look like Chips, so the arrow keys still reach them. */
-.effort-chips { display: flex; flex-wrap: wrap; gap: var(--spacing-1_5); padding: var(--spacing-1) var(--spacing-3) var(--spacing-2); }
-.effort-chips .ui-menu-item { width: auto; min-height: 0; padding: var(--spacing-1) var(--spacing-3); border-radius: var(--radius-sm); background: var(--color-surface);
-  box-shadow: var(--color-control-edge) 0 0 0 1px inset; color: var(--color-text-soft); }
-.effort-chips .ui-menu-item[aria-checked="true"] { background: var(--color-raised); box-shadow: var(--color-text-mute) 0 0 0 1px inset; color: var(--color-text); font-weight: 600; }
-.effort-chips .check { display: none; }
-/* 5a's tools menu. */
-.tools-menu { display: flex; flex-direction: column; }
-.tools-menu .tools-search { margin: var(--spacing-1) var(--spacing-1) var(--spacing-1_5); padding: 7px var(--spacing-2_5); border: 0; outline: none;
-  border-radius: var(--radius-sm); background: var(--color-surface); box-shadow: var(--color-control-edge) 0 0 0 1px inset;
-  color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.tools-menu .tools-search::placeholder { color: var(--color-text-mute); }
-.tools-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--spacing-2_5); padding: var(--spacing-1_5) var(--spacing-2_5);
-  color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+/* A setting with a line under it (5b). */
 .tools-two { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
 .tools-two small { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .more-rows .tools-two small { color: var(--color-text-soft); }
-.tools-note { display: flex; align-items: center; gap: var(--spacing-2); padding: var(--spacing-1_5) var(--spacing-2_5); color: var(--color-text-mute);
-  font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
 /* 5e Choose a different team. */
 .team-options { display: flex; flex-direction: column; flex-shrink: 0; width: 640px; border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }

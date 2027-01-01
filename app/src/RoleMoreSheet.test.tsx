@@ -8,7 +8,7 @@ import RoleMoreSheet from "./RoleMoreSheet";
 import type { AgentKind, RoleDraft } from "./bridge";
 
 const menus = { installed: { claude: true, codex: true }, models: null, tools: {}, listKey: (r: RoleDraft) => r.agent,
-  onInstall: vi.fn(), onToolPicker: vi.fn(), onDefaults: vi.fn() };
+  onInstall: vi.fn(), suggested: () => [], onDefaults: vi.fn() };
 
 async function more(agent: AgentKind, container: boolean) {
   b.containerStatus.mockResolvedValue({ tool: "docker", running: true, image_ready: true });
@@ -63,7 +63,7 @@ test("More starts with the coding agent and the tools, and a choice there is sav
   fireEvent.click(screen.getByRole("menuitemradio", { name: /^Codex/ }));
   expect(onEdit).toHaveBeenLastCalledWith({ agent: "codex" });
   fireEvent.click(screen.getByRole("button", { name: /^Tools for reviewer/ }));
-  fireEvent.click(screen.getByRole("switch", { name: "github" }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /^github/ }));
   expect(onEdit).toHaveBeenLastCalledWith({ tools_off: ["s:github"], tools_new: true });
 });
 

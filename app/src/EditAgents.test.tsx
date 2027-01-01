@@ -14,9 +14,9 @@ const ITEMS: ToolItem[] = [
 ];
 
 function show(roles: RoleDraft[], extra: Partial<Parameters<typeof EditAgents>[0]> = {}) {
-  const calls = { onEdit: vi.fn(), onAdd: vi.fn(), onMore: vi.fn(), onInstall: vi.fn(), onRules: vi.fn(), onToolPicker: vi.fn(), onDefaults: vi.fn() };
+  const calls = { onEdit: vi.fn(), onAdd: vi.fn(), onMore: vi.fn(), onInstall: vi.fn(), onRules: vi.fn(), onDefaults: vi.fn() };
   render(<EditAgents roles={roles} seats={roles.map(() => ({ musician: "violin" as const }))} installed={{ claude: true, codex: true }}
-    models={MODELS} kinds={KINDS} tools={{}} listKey={(x) => x.agent} changed={[]} notes={{}} roleErrors={{}} foot={null} first={false}
+    models={MODELS} kinds={KINDS} tools={{}} suggested={() => []} listKey={(x) => x.agent} changed={[]} notes={{}} roleErrors={{}} foot={null} first={false}
     {...calls} {...extra} />);
   return calls;
 }
@@ -45,26 +45,11 @@ test("a first team's row holds the role, the job and what the agent may do; the 
   expect([...document.querySelectorAll(".agent-job code")].map((c) => c.textContent)).toEqual(["builder"]);
 });
 
-test("thinking effort looks like chips and stays in the menu's arrow keys", () => {
-  show([r("builder", { model: "opus", effort: "high" })]);
-  open(/Coding agent for builder/);
-  const effort = screen.getByRole("group", { name: "Thinking effort" });
-  expect([...effort.querySelectorAll('[role="menuitemradio"]')].map((e) => e.textContent)).toEqual(["Default", "High", "Max"]);
-  const max = screen.getByRole("menuitemradio", { name: "Max" });
-  screen.getByRole("menuitemradio", { name: "High" }).focus();
-  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
-  expect(max).toHaveFocus();
-  fireEvent.keyDown(max, { key: "ArrowLeft" }); // they stand side by side
-  expect(screen.getByRole("menuitemradio", { name: "High" })).toHaveFocus();
-  fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
-  expect(max).toHaveFocus();
-});
-
-test("all four menus are 312 wide", () => {
+test("the role's menu is 312 wide; Add agent's three menus are 360", () => {
   show([r("builder")], { tools: { claude: ITEMS } });
-  for (const name of [/Role of/, /Coding agent for/, /Permissions for/, /Tools for/]) {
+  for (const [name, width] of [[/Role of/, 312], [/Coding agent for/, 360], [/Permissions for/, 360], [/Tools for/, 360]] as const) {
     open(name);
-    expect(screen.getByRole("menu").style.width).toBe("312px");
+    expect(screen.getByRole("menu").style.width).toBe(`${width}px`);
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   }
 });
@@ -89,6 +74,7 @@ test("coding agent, model and effort; an agent not on this Mac offers Install…
   open(/Coding agent for builder/);
   item("Opus");
   expect(c.onEdit).toHaveBeenCalledWith(0, { model: "opus", effort: null });
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" }); // the menu stays open for a model
   open(/Coding agent for builder/);
   fireEvent.click(screen.getByRole("menuitem", { name: /Codex/ }));
   expect(c.onInstall).toHaveBeenCalledWith("codex");
@@ -100,17 +86,29 @@ test("coding agent, model and effort; an agent not on this Mac offers Install…
   expect(c.onDefaults).toHaveBeenCalledWith({ agent: "claude", model: null });
 });
 
-test("no effort chosen ticks the effort's Default; a Codex model shows Codex's own line for it", () => {
-  const models = { ...(MODELS as object), codex: { models: [{ id: "gpt-6-luna", label: "gpt-6-luna", efforts: ["low"],
-    about: "Fast and affordable model for easier tasks" }], efforts: ["low"] } } as never;
-  show([r("reviewer", { agent: "codex", model: "gpt-6-luna" })], { models });
-  open(/Coding agent for reviewer/);
-  const defaults = screen.getAllByRole("menuitemradio", { name: /^Default/ });
-  expect(defaults.map((d) => d.getAttribute("aria-checked"))).toEqual(["false", "true"]);
-  const effort = screen.getByRole("group", { name: "Thinking effort" }); // three to a row, the default's hint in the heading
-  expect(effort.contains(defaults[1])).toBe(true);
-  expect(screen.getByText("Default: Codex chooses")).toBeInTheDocument();
-  expect(screen.getByRole("menuitemradio", { name: /gpt-6-luna.*Fast and affordable model for easier tasks/ })).toBeInTheDocument();
+test("with no effort chosen the menu says Default and no step is on", () => {
+  show([r("builder", { model: "opus" })]);
+  open(/Coding agent for builder/);
+  expect(document.querySelector(".rich-effort strong")!.textContent).toBe("Default");
+  expect([...screen.getByRole("group", { name: "Thinking effort" }).querySelectorAll("button")].map((x) => x.getAttribute("aria-checked"))).toEqual(["false", "false"]);
+});
+
+test("another coding agent is chosen without a model or effort of the old one", () => {
+  const c = show([r("builder", { model: "opus", effort: "high" })]);
+  open(/Coding agent for builder/);
+  item(/^Codex/);
+  expect(c.onEdit).toHaveBeenCalledExactlyOnceWith(0, { agent: "codex" });
+});
+
+test("the details of a reviewer that leads others say that Read only is recommended; one that leads none gets the plain menu", () => {
+  const reviewer = r("reviewer", { kind: "reviewer", checkout: "read-only", level: "read-only" });
+  show([reviewer]);
+  open(/Permissions for reviewer/);
+  expect(document.querySelector(".rich-details")).toBeNull();
+  cleanup();
+  show([reviewer, r("builder", { parent: "reviewer" })]);
+  open(/Permissions for reviewer/);
+  expect(document.querySelector(".rich-details")!.textContent).toContain("Read only, recommended");
 });
 
 test("permissions: a level, or a rule in the person's own words", () => {
@@ -126,7 +124,7 @@ test("permissions: a level, or a rule in the person's own words", () => {
 test("tools: a server switches off in the menu, and the count follows", () => {
   const c = show([r("builder", { tools_off: [] })], { tools: { claude: ITEMS } });
   open(/Tools for builder/);
-  fireEvent.click(screen.getByRole("switch", { name: "github" }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /^github/ }));
   expect(c.onEdit).toHaveBeenCalledWith(0, { tools_off: ["s:github"], tools_new: true });
   cleanup();
   show([r("builder", { tools_off: ["s:github"] })], { tools: { claude: ITEMS } });
@@ -143,16 +141,11 @@ test("a changed setting is ringed, a name error shows on its row, More and Add a
   expect(c.onAdd).toHaveBeenCalled();
 });
 
-test("with more than two coding agents installed, the menu lists the one in use and Change coding agent… shows the rest", () => {
-  const c = show([r("builder")], { installed: { claude: true, codex: true, gemini: true, opencode: true } });
+test("with six coding agents installed, all six and the models are there at once", () => {
+  show([r("builder")], { installed: { claude: true, codex: true, antigravity: true, gemini: true, opencode: true, cursor: true } });
   open(/Coding agent for builder/);
-  expect(screen.queryByRole("menuitemradio", { name: /^Codex/ })).toBeNull();
-  const change = screen.getByRole("menuitem", { name: /^Change coding agent…/ });
-  expect(change.textContent).toContain("3 more");
-  fireEvent.click(change);
-  expect(screen.getByRole("menu")).toBeInTheDocument(); // the menu stays open, now with every installed agent
-  item(/^Codex/);
-  expect(c.onEdit).toHaveBeenCalledWith(0, { agent: "codex" });
+  expect([...document.querySelectorAll('.rich-menu > div > [role="menuitemradio"]')]).toHaveLength(6);
+  screen.getByRole("menuitemradio", { name: "Opus" });
 });
 
 test("five or more agents become one-line rows grouped by role, with the card's own line (Paper 5g)", () => {

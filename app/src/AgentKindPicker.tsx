@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { setupStatus, type AgentKind, type ModelOptions } from "./bridge";
 import ConnectSheet from "./ConnectSheet";
@@ -33,6 +33,7 @@ export default function AgentKindPicker({ value, installed, models, onChange, on
   const here = AGENT_KINDS.filter((k) => installed[k.id]);
   const missing = AGENT_KINDS.filter((k) => !installed[k.id]);
   const [connecting, setConnecting] = useState<{ command?: string } | null>(null);
+  const anchor = useRef<HTMLSpanElement>(null);
   const start = (agent: AgentKind) => onChange({ agent, model: null, effort: null });
   // Antigravity's team tools come from Assieme's plugin: until it's in, picking it asks to connect first.
   const choose = async (agent: AgentKind) => {
@@ -49,7 +50,7 @@ export default function AgentKindPicker({ value, installed, models, onChange, on
   const row = (k: (typeof AGENT_KINDS)[number]) => ({ strong: true, detail: k.maker, picture: <img className="rich-face" src={FACES[`./assets/agent-faces/${k.id}.png`]} alt="" /> });
   return (
     <>
-      <span className={`ui-dropdown inline ${field?.className ?? ""}`.trim()}>
+      <span ref={anchor} className={`ui-dropdown inline ${field?.className ?? ""}`.trim()}>
         <MenuButton className="ui-dropdown-field" width={360} tip={tip} ariaLabel={field ? `${field.name}: ${text}` : `Agent: ${kindName(value.agent)}`}
           label={<DropdownLabel>{text}</DropdownLabel>}>
           <div className="rich-menu" role="presentation">
@@ -73,12 +74,16 @@ export default function AgentKindPicker({ value, installed, models, onChange, on
           </div>
         </MenuButton>
       </span>
-      {connecting && createPortal(
+      {connecting && createPortal(inColoursOf(anchor.current,
         <ConnectSheet command={connecting.command} onClose={() => setConnecting(null)}
-          onConnected={() => { setConnecting(null); start("antigravity"); }} />, document.body)}
+          onConnected={() => { setConnecting(null); start("antigravity"); }} />), document.body)}
     </>
   );
 }
+
+/** The sheet leaves the page it was opened on, so on a setup page it takes that page's colours with it. */
+const inColoursOf = (from: HTMLElement | null, sheet: ReactNode) => (from?.closest(".evening")
+  ? <div className="evening" data-colours={from.closest<HTMLElement>("[data-colours]")?.dataset.colours}>{sheet}</div> : sheet);
 
 /** The chosen kind's model and thinking effort. Few short model names are one row; others a list beside the menu. */
 function Settings({ value, cli, model, effort, onChange }: {
