@@ -173,11 +173,12 @@ pub fn view(team: &str, used: &BTreeMap<String, i64>, total: i64, now: Timestamp
             json!({"scope": scope, "who": who, "limit": over.then_some(allowed),
                "roles": entry.roles.iter().filter(|(_, x)| x.stopped).map(|(r, _)| r).collect::<Vec<_>>(),
                "title": format!("{who} is paused at today’s limit"),
-               "text": if over { format!("`{who}` reached its {} limit for today.", words(allowed)) } else { "Carry on?".into() },
+               "text": if !over { "Carry on?".into() } else if scope == TEAM { format!("The team reached its {} limit", words(allowed)) }
+                       else { format!("`{who}` reached its {} limit", words(allowed)) },
                "detail": detail + if entry.kept { "Messages to it wait until it carries on." } else { "Messages to it wait until you decide." },
                "kept": entry.kept,
                "label": if over { format!("Allow {} more", words(step)) } else { "Carry on".into() },
-               "keep": if scope == TEAM { "Keep paused" } else { "Keep it paused until midnight" },
+               "keep": "Wait until midnight",
                "add": add,
                "since_s": parse_ts(&json!(entry.at)).map(|at| (now - at).as_secs().max(0))})
         })
@@ -542,7 +543,7 @@ fn carry_on(
     json!({"ok": failed.is_empty(), "detail": detail})
 }
 
-/// The person's "Keep it paused until midnight" (or "Keep paused", for the team).
+/// The person's "Wait until midnight".
 pub fn keep(team: &str, scope: &str) -> Value {
     let _one = lock(&LOCK);
     let mut b = get(team);

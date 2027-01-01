@@ -358,10 +358,10 @@ test("no card and no sentence when no agent waits, or when its machine can't be 
 });
 
 test("a whole team at its daily limit is one card, and so are agents stopped by one cause", async () => {
-  const limit = { id: "l", text: "Paused", budget: "*", limit: 2_000_000, buttons: [{ id: "more", label: "Allow 2M more", kind: "budget" as const }, { id: "keep", label: "Keep paused", kind: "keep" as const }] };
+  const limit = { id: "l", text: "The team reached its 2M limit", budget: "*", limit: 2_000_000, buttons: [{ id: "more", label: "Allow 2M more", kind: "budget" as const }, { id: "keep", label: "Wait until midnight", kind: "keep" as const }] };
   await show(MAP({ panes: ["a", "b", "c"].map((r) => pane(r, { state: "idle", fix: { ...limit, id: `l-${r}` } })) }));
-  expect(cardLabel()).toBe("Team paused at its daily limit");
-  expect(screen.getByText("All 3 agents are paused until midnight")).toBeInTheDocument();
+  expect(cardLabel()).toBe("All 3 agents paused");
+  expect(screen.getByText("The team reached its 2M limit")).toBeInTheDocument();
   expect(next()).toBeNull();
   cleanup();
   await show(MAP({ panes: ["a", "b"].map((r) => pane(r, { state: "stuck", since_s: 900, cause: "can’t reach the network", fix: Q("Wait?") })) }));
@@ -454,14 +454,14 @@ test("suggested answers that join an answered question don't bring it back", asy
   expect(cardLabel()).toBeUndefined();
 });
 
-test("Keep paused for the whole team leaves the place to the next agent that waits, for as long as the service keeps it", async () => {
-  const limit = (r: string, kept = false) => pane(r, { state: "idle", since_s: 900, fix: { id: `l-${r}`, text: "Paused", budget: "*", kept, limit: 2_000_000, buttons: [{ id: "more", label: "Allow 2M more", kind: "budget" }, { id: "keep", label: "Keep paused", kind: "keep" }] } });
+test("Wait until midnight for the whole team leaves the place to the next agent that waits, for as long as the service keeps it", async () => {
+  const limit = (r: string, kept = false) => pane(r, { state: "idle", since_s: 900, fix: { id: `l-${r}`, text: "The team reached its 2M limit", budget: "*", kept, limit: 2_000_000, buttons: [{ id: "more", label: "Allow 2M more", kind: "budget" }, { id: "keep", label: "Wait until midnight", kind: "keep" }] } });
   const map = (kept: boolean) => MAP({ panes: [limit("a", kept), limit("b", kept), asking("planner", 60)] });
   await show(map(false));
   expect(next()).not.toBeNull(); // the pause waits for an answer too, after the agent that needs the person
   fireEvent.click(next()!);
   await tick(650);
-  await answer("Keep paused");
+  await answer("Wait until midnight");
   expect(cardLabel()).toBe("planner asks");
   cleanup();
   await show(map(true)); // another window, or after a restart

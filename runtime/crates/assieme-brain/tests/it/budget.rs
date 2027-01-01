@@ -50,15 +50,15 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
     // the 200 already over the limit and the step more (bug 66); the button names the step, and keeping the pause is the
     // other answer (21 Dec)
     assert_eq!((team["add"].as_i64(), team["label"].as_str()), (Some(1200 - 1000 + 1000), Some("Allow 1K more")));
-    assert_eq!((&team["keep"], &team["limit"]), (&json!("Keep paused"), &json!(1000)));
-    assert_eq!(team["text"], "`t` reached its 1K limit for today.");
+    assert_eq!((&team["keep"], &team["limit"]), (&json!("Wait until midnight"), &json!(1000)));
+    assert_eq!(team["text"], "The team reached its 1K limit");
     let steps: Vec<i64> = [3_000_000, 10_000_000, 400].map(budget::step).into();
     assert_eq!(steps, [1_000_000, 2_000_000, 400]);
     // only dev is stopped: qa's question is the person's first, and ops couldn't be interrupted (no core)
     assert_eq!(team["roles"], json!(["dev"]));
     assert_eq!(team["detail"], "t used 1K of the team’s 1K tokens. Messages to it wait until you decide.");
 
-    // "Keep paused" is kept, by the service: the pause stays and asks no more
+    // "Wait until midnight" is kept, by the service: the pause stays and asks no more
     let kept = || {
         budget::view("t", &used, 1200, now)["asks"]
             .as_array()
@@ -121,7 +121,12 @@ fn limits_pause_once_and_extras_raise_the_allowance() {
                      "panes": [{"role": "dev", "state": "idle", "address": "a1"}]});
     assert_eq!(budget::check("u", &dev, &rt, now, None, Some(&log)).len(), 1, "at the limit");
     set_u(json!({"dev": 500}));
-    assert_eq!(budget::view("u", &used, 1200, now)["asks"].as_array().unwrap().len(), 1, "still at it");
+    let asks = budget::view("u", &used, 1200, now)["asks"].as_array().unwrap().clone();
+    assert_eq!(asks.len(), 1, "still at it");
+    assert_eq!(
+        (&asks[0]["text"], &asks[0]["keep"]),
+        (&json!("`dev` reached its 500 limit"), &json!("Wait until midnight"))
+    );
     set_u(json!({"dev": 501}));
     assert!(budget::view("u", &used, 1200, now)["asks"].as_array().unwrap().is_empty(), "the new limit lets it go");
 

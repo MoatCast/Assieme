@@ -70,8 +70,8 @@ const buttons = () => within(screen.getByTestId("card")).queryAllByRole("button"
 const digit = (key: string) => act(async () => { fireEvent.keyDown(window, { key }); });
 const asking = ({ role = "planner", ...over }: Partial<Pane>) => pane(role, { state: "asking", fix: Q("Flag or main?"), key: `k-${role}`, ...over });
 const atLimit = (role: string, budget: string) => pane(role, { state: "idle", key: `k-${role}`, fix: { id: `budget:${budget}`, budget, limit: 3_000_000, ask: "assieme",
-  text: `\`${role}\` reached its 3M limit for today.`, detail: "Today: 3.1M", buttons: [{ id: "allow", label: "Allow 1M more", kind: "budget" },
-    { id: "keep", label: budget === "*" ? "Keep paused" : "Keep it paused until midnight", kind: "keep", recommended: true }] } });
+  text: budget === "*" ? "The team reached its 3M limit" : `\`${role}\` reached its 3M limit`, detail: "Today: 3.1M", buttons: [{ id: "allow", label: "Allow 1M more", kind: "budget" },
+    { id: "keep", label: "Wait until midnight", kind: "keep", recommended: true }] } });
 
 test.each([
   ["team", "planner asks, holding up “Add retry metrics to the dashboard”", "planner asks"],
@@ -107,31 +107,30 @@ test("an agent that needs no card has none", () => {
 test("a limit is yellow and offers more first", () => {
   card({ pane: atLimit("builder-1", "builder-1") });
   expect(screen.getByTestId("card")).toHaveClass("note");
-  expect(label()).toBe("Paused at its daily limit");
-  expect(screen.getByTestId("card").querySelector(".ui-card-question")!.textContent).toBe("builder-1 reached its 3M limit for today.");
+  expect(label()).toBe("Paused");
+  expect(screen.getByTestId("card").querySelector(".ui-card-question")!.textContent).toBe("builder-1 reached its 3M limit");
   expect(screen.queryByText(/3\.1M/)).toBeNull();
-  expect(buttons()).toEqual(["Allow 1M more", "Keep it paused until midnight"]);
+  expect(buttons()).toEqual(["Allow 1M more", "Wait until midnight"]);
 });
 
 test("the whole team at its limit is one card", async () => {
   const p = atLimit("planner", "*");
   card({ pane: p, panes: [p, ...["a", "b", "c", "d", "e"].map((r) => atLimit(r, "*")), pane("gone", { live: false, state: "exited" })], place: "team" });
-  expect(label()).toBe("Team paused at its daily limit");
-  expect(screen.getByText("All 6 agents are paused until midnight")).toBeInTheDocument();
-  expect(buttons()).toEqual(["Allow 1M more", "Keep paused"]);
+  expect(label()).toBe("All 6 agents paused");
+  expect(screen.getByText("The team reached its 3M limit")).toBeInTheDocument();
+  expect(buttons()).toEqual(["Allow 1M more", "Wait until midnight"]);
   await digit("1");
   expect(b.paneAct).not.toHaveBeenCalled();
 });
 
 test("only the agents that are paused are counted, and two are both", () => {
   const p = atLimit("planner", "*");
-  const said = () => screen.getByTestId("card").querySelector(".ui-card-question")!.textContent;
   const { rerender } = card({ pane: p, panes: [p, atLimit("a", "*"), asking({ role: "b" })] });
-  expect(said()).toBe("2 agents are paused until midnight");
+  expect(label()).toBe("2 agents paused");
   rerender({ pane: p, panes: [p, atLimit("a", "*")] });
-  expect(said()).toBe("Both agents are paused until midnight");
+  expect(label()).toBe("Both agents paused");
   rerender({ pane: p, panes: [p, pane("a")] });
-  expect(said()).toBe("planner is paused until midnight");
+  expect(label()).toBe("planner paused");
 });
 
 test.each(["*", "planner"])("a pause that outlived its limit (%s) says why it still asks, not that it lasts until midnight", (scope) => {
@@ -139,7 +138,7 @@ test.each(["*", "planner"])("a pause that outlived its limit (%s) says why it st
   card({ pane: { ...p, fix: { ...p.fix!, limit: undefined, text: "Carry on?", detail: "It was paused at its limit, which no longer applies. Messages to it wait until you decide." } } });
   expect(screen.getByTestId("card").querySelector(".ui-card-question")!.textContent).toBe("Carry on?");
   expect(screen.getByText(/which no longer applies/)).toBeInTheDocument();
-  expect(screen.queryByText(/until midnight$/, { selector: ".ui-card-question" })).toBeNull();
+  expect(screen.queryByText(/reached its/)).toBeNull();
 });
 
 test("Next stands on every card that asks", () => {

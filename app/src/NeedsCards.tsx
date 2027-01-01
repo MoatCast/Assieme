@@ -31,7 +31,7 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
   reply?: Reply;
   onTerminal: () => void; onChanged: () => void;
   onSent: (label: string, held?: HeldAnswer) => void; onHinted: (h: Sent) => void; onNote: (text: string) => void;
-  /** Another of its buttons went through ("Keep paused", "Don't allow", "Resume"). */
+  /** Another of its buttons went through ("Wait until midnight", "Don't allow", "Resume"). */
   onActed?: (b: PaneButton) => void;
   /** Digits answer; false while another question owns them. */
   keys?: boolean;
@@ -64,10 +64,8 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
     const detail = !over && fix.detail && <p className="card-sub">{withCode(fix.detail)}</p>;
     const n = panes.filter((p) => p.fix?.budget === "*").length;
     const all = n === panes.filter((p) => p.live).length;
-    return budget === "*"
-      ? <QuestionCard testId="card" tone="note" label="Team paused at its daily limit" end={end} actions={buttons()}
-          question={over ? `${n < 2 ? `${code(role)} is` : !all ? `${n} agents are` : n === 2 ? "Both agents are" : `All ${n} agents are`} paused until midnight` : fix.text}>{detail}</QuestionCard>
-      : <QuestionCard testId="card" tone="note" label="Paused at its daily limit" end={end} actions={buttons()} question={fix.text}>{detail}</QuestionCard>;
+    const who = n < 2 ? code(role) : !all ? `${n} agents` : n === 2 ? "Both agents" : `All ${n} agents`;
+    return <QuestionCard testId="card" tone="note" label={budget === "*" ? `${who} paused` : "Paused"} end={end} actions={buttons()} question={fix.text}>{detail}</QuestionCard>;
   }
 
   const asking = state === "asking";
