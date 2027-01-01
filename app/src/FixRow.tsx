@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { heldSendNow, type ActivityRow } from "./bridge";
 import { UndoButton } from "./UndoButton";
-import { AssiemeBadge, Key, Spinner, StatusMark, withCode } from "./ui";
+import { Key, Spinner, StatusMark, withCode } from "./ui";
 import "./FixRow.css";
 import { errorText, lowerFirst, tokens } from "./format";
 
@@ -25,10 +25,11 @@ export function didText(row: ActivityRow) {
   return lowerFirst(t);
 }
 
-/** The agent whose routine messages Assieme holds: named in the row as "sender -> receiver", else the agent whose panel
- *  shows a row it did not send. Null when it can't be told. */
+/** The agent whose routine messages Assieme holds: `held_for`, else named in the row as "sender -> receiver", else the agent
+ *  whose panel shows a row it did not send. Null when it can't be told. */
 export function heldFor(row: ActivityRow, panel?: string): string | null {
   if (row.action !== "quiet") return null;
+  if (row.held_for) return row.held_for;
   const m = /(\S+) -> (\S+)/.exec(`${row.reason} ${row.title}`);
   if (m) return m[2];
   return panel && row.agent !== panel ? panel : null;
@@ -43,7 +44,7 @@ export function OutcomeTag({ row }: { row: ActivityRow }) {
 }
 
 /** Send now: the messages held for a busy agent go to it at once. Its note stays once none wait. */
-function SendNow({ team, role, waiting, onChanged }: { team: string; role: string; waiting: boolean; onChanged?: () => void }) {
+export function SendNow({ team, role, waiting, onChanged }: { team: string; role: string; waiting: boolean; onChanged?: () => void }) {
   const [state, setState] = useState<"idle" | "busy" | "sent">("idle");
   const [note, setNote] = useState("");
   const send = async () => {
@@ -75,9 +76,8 @@ function Sentence({ row }: { row: ActivityRow }) {
   return measured ? <><code>{row.agent}</code> {withCode(measured)} → {did}</> : <>{row.title}</>;
 }
 
-export default function FixRow({ row, compact = false, team, panel, onChanged }: {
+export default function FixRow({ row, team, panel, onChanged }: {
   row: ActivityRow;
-  compact?: boolean;
   /** With a team, a row holding routine messages offers Send now. */
   team?: string;
   /** The agent whose panel shows the row. */
@@ -87,9 +87,8 @@ export default function FixRow({ row, compact = false, team, panel, onChanged }:
   const [note, setNote] = useState("");
   const held = team && row.outcome !== "checking" ? heldFor(row, panel) : null;
   return (
-    <div className={compact ? "fix-row compact" : "fix-row"}>
+    <div className="fix-row">
       <span className="fix-at">{row.at}</span>
-      {compact && <AssiemeBadge />}
       <span className="fix-lines">
         <span className="fix-text" data-testid="fix-text">{note || <Sentence row={row} />}</span>
         {(row.outcome || held || row.undo) && (

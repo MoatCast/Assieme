@@ -51,7 +51,7 @@ export default function AgentWindow({ team, agent }: { team: string; agent: stri
       {map.unreachable && <div className="panel-away"><Unreachable key={map.unreachable.name} line={map.unreachable} onRetried={refresh} /></div>}
       {said && <p className="panel-said" role="status">{said}</p>}
       <AgentPanel alone team={team} pane={waitsFor?.kind === "signin" ? { ...shown, agent: waitsFor.agent } : shown}
-        waitsFor={waitsFor} panes={map.panes} limits={map.limits ?? {}} onFullSize={() => {}}
+        waitsFor={waitsFor} panes={map.panes} limits={map.limits ?? {}}
         watchOnly={map.found && !map.run_by_assieme}
         fixes={map.done.filter((r) => (r.agent === agent || heldFor(r, agent) === agent) && r.day === dayKey())}
         failed={failed} mark={{ on: marks.on.includes(agent), toggle: () => marks.toggle(agent) }}

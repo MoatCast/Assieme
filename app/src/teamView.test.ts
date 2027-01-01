@@ -413,7 +413,10 @@ test("a note says why and what: the warning's own reason", () => {
 });
 
 test("a note says why and what: a held message, before and after it is delivered, belongs to its sender", () => {
-  const held = (held_until: string | null) => noted(fixRow("reviewer to planner", null, "13:41", { day: DAY, action: "quiet", from: "reviewer", held_for: "planner", held_until, measured: null }))[0];
+  const held = (held_until: string | null, waiting?: boolean) => noted(fixRow("reviewer to planner", null, "13:41", { day: DAY, action: "quiet", from: "reviewer", held_for: "planner", held_until, waiting, measured: null,
+    title: "Held reviewer's routine notes until planner was free" }))[0];
+  expect(held(null, false).text).toBe("Held reviewer's routine notes until planner was free"); // none waits
+  expect(held("13:58", false).text).toContain("it was held until 13:58");
   expect(held(null)).toMatchObject({ role: "reviewer", result: "fixed", text: "Its message to `planner` had no new work, so it is held until `planner` is working" });
   expect(held("13:58")).toMatchObject({ role: "reviewer", result: "fixed", text: "Its message to `planner` had no new work, so it was held until 13:58" });
 });

@@ -1,34 +1,33 @@
-/* Paper "Agent details" (Musicians p-G-0): sections divided by hairlines inside ui/SidePanel. */
+/* Paper "Agent details": one row for each setting, then what happens right now, inside ui/SidePanel. */
 .ad { display: flex; flex-direction: column; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.ad section { display: flex; flex-direction: column; gap: var(--spacing-2); padding-block: var(--spacing-2_5); }
-.ad section + section { border-top: 1px solid var(--color-border); }
-.ad section:first-child { padding-top: 0; }
 .ad p, .ad h3 { margin: 0; }
-.ad h3 { color: var(--color-text-mute); font: inherit; }
-.ad-head { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3); margin-block: calc(-1 * var(--spacing-1)); }
-.ad-brief { color: var(--color-text); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ad-row { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-3); color: var(--color-text-mute); }
-.ad-full.amber { color: var(--color-note-text); }
-.ad-bar { height: 6px; border-radius: var(--radius-xs); background: var(--color-border); overflow: hidden; }
+.ad-rows { display: flex; flex-direction: column; margin-top: calc(-1 * var(--spacing-3)); }
+.ad-row { display: flex; flex-direction: column; gap: var(--spacing-0_5); padding-block: var(--spacing-3); }
+.ad-row:not(:last-child) { border-bottom: 1px solid var(--color-border-strong); }
+.ad-row > p { white-space: pre-wrap; overflow-wrap: anywhere; } /* the instructions keep their lines */
+.ad-lead { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-4); min-height: var(--size-hit); color: var(--color-text); }
+.ad-lead > span:first-child { flex-shrink: 0; display: flex; align-items: center; gap: var(--spacing-1); }
+.ad-acts { display: flex; align-items: center; gap: var(--spacing-1); }
+.ad-acts .ui-icon-button { margin-right: calc(-1 * var(--spacing-1)); } /* its drawing, not its hit area, on the edge */
+.ad-rows + .ad-now { padding-top: var(--spacing-6); }
+.ad-now h3 { padding-bottom: var(--spacing-2); border-bottom: 1px solid var(--color-border-strong); color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.ad-memory { display: flex; align-items: center; gap: var(--spacing-3); }
+.ad-memory.amber { color: var(--color-note-text); }
+.ad-bar { width: 96px; height: var(--spacing-1_5); border-radius: var(--radius-xs); background: var(--color-border-strong); overflow: hidden; }
 .ad-bar span { display: block; height: 100%; background: var(--color-text-soft); }
-.ad-bar.amber span { background: var(--color-note-text); }
-.ad-wakers { display: flex; flex-wrap: wrap; gap: var(--spacing-2); margin: 0; padding: 0; list-style: none; }
-.ad-wakers li { padding: var(--spacing-1) var(--spacing-2_5); border: 1px solid var(--color-control-edge); border-radius: var(--radius-sm); }
-.ad-wakers code { color: var(--color-text); }
-.ad h3.ad-choose, .ad-playing { color: var(--color-text); }
-.ad-playing span { color: var(--color-text-mute); }
+.ad-memory.amber .ad-bar span { background: var(--color-note-text); }
+.ad-none { color: var(--color-text-soft); }
 /* twelve players, four to a row */
-.ad-instruments { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--spacing-2); }
-.ad-instruments button { display: flex; flex-direction: column; align-items: center; height: 116px; box-sizing: border-box; padding: var(--spacing-3) var(--spacing-1) 0;
+.ad-instruments { display: grid; grid-template-columns: repeat(4, 76px); justify-content: center; gap: var(--spacing-1_5); padding: var(--spacing-1); }
+.ad-instruments button { display: flex; flex-direction: column; align-items: center; height: 108px; box-sizing: border-box; padding: var(--spacing-2) var(--spacing-1) 0;
   border: 0; border-radius: var(--radius-row); background: var(--color-surface); box-shadow: inset 0 0 0 1px var(--color-border); cursor: pointer;
   color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .ad-instruments button > span:not(.musician) { margin-top: var(--spacing-1); }
 .ad-instruments code { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-mute); font: inherit; font-family: var(--font-code); }
 .ad-instruments button:hover { color: var(--color-text); box-shadow: inset 0 0 0 1px var(--color-border-strong); }
-.ad-instruments button[aria-pressed="true"] { color: var(--color-text); font-weight: 600; box-shadow: inset 0 0 0 2px var(--color-text); }
-.ad-instruments button[aria-pressed="true"] code { font-weight: 400; }
+.ad-instruments button[aria-checked="true"] { color: var(--color-text); font-weight: 600; box-shadow: inset 0 0 0 2px var(--color-text); }
+.ad-instruments button[aria-checked="true"] code { font-weight: 400; }
 .ad-instruments button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .ad-note { flex: 1; min-width: 0; margin: 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .ad-note.failed { color: var(--color-needs-you-text); }
-.ad-improve { display: flex; gap: var(--spacing-3); margin-top: var(--spacing-2); }
 .ad-keys { display: contents; }

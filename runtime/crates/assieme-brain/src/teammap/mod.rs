@@ -626,6 +626,15 @@ impl Brain {
             &self.limits(now),
         );
         let mut d = detail_of(role, &built, &agents, &roster, now, &rows, st["show_commands"] == true);
+        if let Some(recent) = d["recent"].as_array_mut() {
+            recent.extend(tasks::given_out(team_name, role, now).into_iter().map(|(at, parts)| {
+                let n = parts.len();
+                json!({"at": local(at).strftime("%H:%M").to_string(), "ms": at.as_millisecond(),
+                       "text": format!("Gave out {n} {}", if n == 1 { "task" } else { "tasks" }),
+                       "parts": parts.into_iter().map(|(role, text)| json!({"role": role, "text": text})).collect::<Vec<_>>()})
+            }));
+            recent.sort_by_key(|r| -r["ms"].as_i64().unwrap_or(0));
+        }
         let row = rows.iter().find(|r| r["state"] == "live" && r["labels"][team::ROLE] == role);
         let set = (!found).then(|| crate::agenttools::shown(&newteam::teams_dir(), team_name, role, row)).flatten();
         if let (Some(d), Some(set)) = (d.as_object_mut(), set) {
@@ -2151,6 +2160,35 @@ mod saved_team_tests {
         assert_eq!(pane("builder")["edits"], true, "{built}");
         assert_eq!(pane("reviewer")["edits"], false, "{built}");
         assert_eq!(pane("planner")["kind"], "planner", "{built}");
+    }
+
+    /// Only tasks for a teammate count, and only today's; a task it kept, and one the person gave, are not its step.
+    #[test]
+    fn the_details_list_the_tasks_an_agent_gave_out() {
+        let _env = lock(&ENV);
+        let (brain, _core, _tmp) = saved(&[("planner", "live"), ("builder", "live"), ("reviewer", "live")]);
+        let now = status::now_utc();
+        let add = |title: &str, role: &str, by: &str, at: Timestamp| {
+            crate::tasks::add("crew", title, Some(role), by, Some(at)).unwrap();
+        };
+        add("Add retry metrics", "builder", "planner", now);
+        add("Check the retry tests", "reviewer", "planner", now);
+        add("Write the plan", "planner", "planner", now);
+        add("Fix the login page", "builder", "you", now);
+        add("Yesterday's task", "builder", "planner", now - jiff::SignedDuration::from_hours(26));
+        let gave = |role: &str| -> Vec<Value> {
+            let d = brain.detail("crew", role).unwrap();
+            objects(&d, "recent").into_iter().filter(|r| r["parts"].is_array()).collect()
+        };
+        let steps = gave("planner");
+        assert_eq!(steps.len(), 1, "{steps:?}");
+        assert_eq!(steps[0]["text"], "Gave out 2 tasks");
+        assert_eq!(steps[0]["ms"], now.as_millisecond());
+        assert_eq!(
+            steps[0]["parts"],
+            json!([{"role": "builder", "text": "Add retry metrics"}, {"role": "reviewer", "text": "Check the retry tests"}])
+        );
+        assert!(gave("builder").is_empty());
     }
 
     #[test]

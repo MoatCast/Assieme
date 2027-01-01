@@ -4,7 +4,7 @@ import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
-import FixRow from "./FixRow";
+import FixRow, { heldFor } from "./FixRow";
 import { fixRow } from "./test/fixtures/window";
 
 afterEach(() => { b.heldSendNow.mockReset(); });
@@ -76,4 +76,11 @@ test("Send now shows only while a message waits, and what it sent stays readable
   await waitFor(() => expect(screen.getByText("1 message sent")).toBeTruthy());
   rerender(<FixRow row={row(false)} team="shop" />);
   expect(screen.getByText("1 message sent")).toBeTruthy();
+});
+
+test("a held row belongs to its receiver, never to another agent whose page is open", () => {
+  // as the brain sends it: both names in `agent`, no arrow in the title or reason
+  const row = fixRow("reviewer to builder-1", "fixed", "13:41", { action: "quiet", from: "reviewer", held_for: "builder-1",
+    title: "Held reviewer's routine notes until builder-1 was free", reason: "3% of today's tokens went on these wake-ups." });
+  expect([heldFor(row, "builder-1"), heldFor(row, "tester")]).toEqual(["builder-1", "builder-1"]);
 });

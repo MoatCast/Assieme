@@ -11,10 +11,10 @@ vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 const real = vi.hoisted(() => ({ on: false, card: false })); // the real Team overview and agent's panel, for the way from one to the other
 vi.mock("./Terminal", () => ({ default: () => <textarea aria-label="Terminal input" /> }));
 vi.mock("./AgentPanel", async (actual) => { const Real = (await actual<typeof import("./AgentPanel")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <FakePanel {...p} /> }; });
-const FakePanel = vi.hoisted(() => ({ team, pane, fixes, onReview, onFullSize, delivery }: { team: string; pane: Pane; fixes: unknown[]; onReview: (t: string, r: string) => void; onFullSize: (on: boolean) => void; delivery: Delivery }) => (
+const FakePanel = vi.hoisted(() => ({ team, pane, fixes, onReview, onFullSize, delivery }: { team: string; pane: Pane; fixes: unknown[]; onReview: (t: string, r: string) => void; onFullSize?: (on: boolean) => void; delivery: Delivery }) => (
   <><MessageWaiting pane={pane} delivery={delivery} />{real.card && <div className="agent-panel"><div className="panel-usage"><div data-card><div className="ui-card-actions"><button type="button">Move remaining work</button></div></div></div><div data-card><button type="button">Next: tester ›</button><div className="ui-card-actions"><button type="button">Behind a flag</button></div></div></div>}<div data-testid="panel-agent" data-fixes={fixes.length}>{pane.role}<div data-terminal tabIndex={-1} data-testid="term" /></div>
     <button type="button" onClick={() => onReview(team, pane.role)}>Review changes</button>
-    <button type="button" onClick={() => onFullSize(true)}>Open full size</button></>));
+    <button type="button" onClick={() => onFullSize?.(true)}>Open full size</button></>));
 vi.mock("./Review", () => ({ default: ({ team, role, from, onBack, onMerged, onDiscarded }: { team: string; role: string; from: string; onBack: () => void; onMerged: (m: object) => void; onDiscarded: (t: string) => void }) => (
   <div data-testid="panel-review" data-team={team}>review of {role} from {from}
     <button type="button" onClick={onBack}>back</button>

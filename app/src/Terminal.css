@@ -1,9 +1,11 @@
-/* One terminal: a thin bar of notes above the xterm screen. Colours from tokens only. */
-.terminal { flex: 1; display: flex; flex-direction: column; gap: var(--spacing-1_5); min-height: 0; }
-.terminal-bar { display: flex; gap: var(--spacing-2_5); align-items: center; min-height: var(--size-hit); }
+/* One terminal: the xterm screen, with its notes over the top so that one never changes its size. Colours from tokens only. */
+.terminal { position: relative; flex: 1; display: flex; flex-direction: column; gap: var(--spacing-1_5); min-height: 0; }
+.terminal-bar { position: absolute; z-index: 1; top: var(--spacing-2); left: var(--spacing-2_5); display: flex; gap: var(--spacing-2_5); align-items: center; }
+.terminal-bar:has(button) { position: static; min-height: var(--size-hit); } /* "Type here" covers no line of the screen */
 .terminal-bar button { padding: 3px var(--spacing-2_5); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm);
   background: var(--color-surface); color: var(--color-text); font: var(--text-xs)/var(--leading-xs) var(--font-ui); cursor: pointer; }
-.terminal-note { color: var(--color-text-mute); font-size: var(--text-xs); line-height: var(--leading-xs); }
+.terminal-note { padding: 3px var(--spacing-2_5); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); background: var(--color-surface);
+  color: var(--color-text); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .terminal-view { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .terminal-screen { isolation: isolate; flex: 1; min-height: 0; padding: var(--spacing-2) var(--spacing-2_5); background: var(--color-terminal); border-radius: var(--radius-md); }
 /* Over the corner, as in a browser: a line of its own would move the terminal under the pointer. */

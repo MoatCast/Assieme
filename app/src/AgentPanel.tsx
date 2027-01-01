@@ -5,13 +5,13 @@ import { asked, isAnswered, type Answer } from "./answers";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { agentBringIn, agentDetail, agentRemove, agentRestart, agentSignin, agentWork, answerUndo, openLink, queueStartNow, signinOutcome, teamBringBack,
   type ActivityRow, type AgentDetail as Detail, type AgentWork, type CutOffTeam, type HeldAnswer, type Limit, type MergeResult, type Pane, type Queued, type ReviewWaiting, type SigninOutcome, type WaitFor } from "./bridge";
-import AgentDetail, { Recent } from "./AgentDetail";
+import AgentDetail from "./AgentDetail";
+import AgentHistory from "./AgentHistory";
 import { AgentPanelMenu, stoppedNote } from "./AgentPanelMenu";
 import FinishedCard, { type ReviewQueue } from "./FinishedCard";
 import { useUnsent, type Reply, type Sent } from "./FixButtons";
 import { HeldLine, MessageWaiting, type Delivery } from "./MessageWaiting";
 import { NeedsCard, ReturnCard, UsageCard } from "./NeedsCards";
-import FixRow from "./FixRow";
 import { startsOnce } from "./listModel";
 import { guessSeat, useBand } from "./band";
 import Musician from "./Musician";
@@ -22,7 +22,7 @@ import { CheckRow, IconButton, InlineNote, Key, Notice, PanelHeader, QuestionCar
 import "./AgentPanel.css";
 import mark16 from "./assets/topbar-16-ivory.png";
 import mark32 from "./assets/topbar-32-ivory.png";
-import { clock, errorText } from "./format";
+import { clock, errorText, upperFirst } from "./format";
 import { useKept } from "./useKept";
 import { usePoll } from "./usePoll";
 
@@ -197,7 +197,7 @@ const sentOf = (a: Answer, p: Pane) => ({ label: a.label!, at: a.held?.at ?? clo
 const HISTORY_KEY = "assieme.history";
 const ASKS = ".agent-panel > .ui-card.needs, .agent-panel > .ui-card.note";
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, cut, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, onAnswered, focusTell, delivery, queue, mark, onActivity, onMerged, onNotice }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, cut, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, onAnswered, focusTell, delivery, queue, mark, narrow = false, onMerged, onNotice }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -206,8 +206,6 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   limits?: Record<string, Limit>;
   /** Assieme's fix rows for this agent, newest first. */
   fixes: ActivityRow[];
-  /** Not shown: the card names the task that waits, not the agents. WindowPanel still passes it. */
-  waiters?: string[];
   /** Its start failed: why, and when ("14:30"). */
   failed: { reason: string; at: string | null } | null;
   /** It hasn't started: what it waits for before it starts by itself. */
@@ -226,7 +224,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   alone?: boolean;
   onReview: (team: string, role: string) => void;
   onChanged: () => void;
-  onFullSize: (full: boolean) => void;
+  /** Not in its own window, which has no list to hide. */
+  onFullSize?: (full: boolean) => void;
   /** What the person last answered this agent, here, on Team overview or from the command palette. */
   answered?: Answer | null;
   /** An answer given here, or null once it is taken back. */
@@ -239,8 +238,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   queue?: ReviewQueue;
   /** The person's follow-up mark on this agent. */
   mark?: { on: boolean; toggle: () => void };
-  /** The narrow window's "Assieme: 1 ›": Activity, where Assieme's work on it is listed. */
-  onActivity?: () => void;
+  /** The window has no room for the history beside the terminal: it takes the terminal's place. */
+  narrow?: boolean;
   /** A merge from the finished card (its claim check answered). */
   onMerged?: (m: MergeResult) => void;
   /** What stays to be said once this panel has gone. */
@@ -263,6 +262,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const [elsewhere, setElsewhere] = useState(false); // the terminal shows in another window (Paper "More windows 4")
   const [now, setNow] = useState(Date.now());
   const [history, setHistory] = useState(() => localStorage.getItem(HISTORY_KEY) === "1");
+  const [over, setOver] = useState(false); // in a narrow window: the history is open in the terminal's place, not remembered
+  const [toTerm, setToTerm] = useState(0);
   const term = useRef<HTMLDivElement>(null);
   const [typing, setTyping] = useState(false); // typing goes to the terminal
   // a terminal that leaves the page with the focus in it says no blur: another agent's, or one taken by another window
@@ -311,16 +312,22 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answered]);
 
-  // "+ New instruction" opens this agent with typing in its terminal; one that needs the person opens at that card.
+  const reply = () => {
+    setOver(false);
+    setToTerm((n) => n + 1);
+  };
+  useEffect(() => { if (toTerm) term.current?.focus(); }, [toTerm]); // once it is drawn again
+  // "New instruction" opens this agent with typing in its terminal; one that needs the person opens at that card.
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!focusTell) return;
     const card = panel.current?.querySelector<HTMLElement>(ASKS);
-    if (card) card.tabIndex = -1;
-    (card ?? term.current)?.focus();
+    if (!card) return reply();
+    setOver(false);
+    card.tabIndex = -1;
+    card.focus();
   }, [focusTell]);
 
-  const reply = () => term.current?.focus();
   const replyHere: Reply | undefined = pane.reachable === false ? undefined
     : { draft, setDraft, restored, last: replied, sent: (s) => { setDraft(null); setReplied(s); onChanged(); } };
   const act = async (call: () => Promise<{ ok: boolean; detail: string }>) => {
@@ -404,7 +411,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       return review?.ahead ? <>{stopped}{finished()}</> : stopped;
     }
     if (pane.fix || (pane.state === "stuck" && fixes.some((r) => r.outcome === "checking")))
-      return <NeedsCard team={team} pane={pane} panes={panes} doing={work?.doing ? work.task : null} fixes={fixes} place="agent" reply={replyHere}
+      return <NeedsCard team={team} pane={pane} panes={panes} doing={work?.doing ? work.task : null} fixes={fixes} place={alone ? "window" : "agent"} reply={replyHere}
         onTerminal={reply} onChanged={onChanged} onHinted={setHinted} onNote={setNote}
         onSent={(label, held) => {
           const a = { role, label, held: held ?? null, nonce: Date.now(), key: asked(pane) };
@@ -416,24 +423,25 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   })();
 
   const subtitle = watchOnly ? `${kindName(pane.agent)}: started outside Assieme, in Terminal`
-    : d ? [kindName(d.cli), work?.task ?? d.job].filter(Boolean).join(": ") : "";
+    : d ? upperFirst(work?.task ?? d.job) : "";
   const terminal = pane.address && <Terminal session={pane.session ?? "assieme"} address={pane.address} typing={pane.live && !watchOnly} own={alone} onElsewhere={setElsewhere} />;
 
   const flag = mark && (
-    <span className="panel-flag">
-      <IconButton icon="flag" on={mark.on} aria-label={`Mark ${role} for follow-up`} onClick={mark.toggle} />
-      <span className="panel-flag-tip" aria-hidden="true">{mark.on ? "Remove the mark" : "Mark for follow-up"}{!alone && <kbd>⌘⇧L</kbd>}</span>
-    </span>
+    <IconButton icon="flag" on={mark.on} aria-label={`Mark ${role} for follow-up`} tip={mark.on ? "Remove the mark" : "Mark for follow-up"}
+      keys={alone ? undefined : "⌘⇧L"} onClick={mark.toggle} />
   );
-  const beside = !full && !watchOnly && !alone; // its history has room beside the terminal
+  const beside = !full && !watchOnly && !alone; // its history can be shown
+  const open = beside && (narrow ? over : history);
+  const covered = narrow && open;
   const showHistory = (open: boolean) => {
     setHistory(open);
     try { localStorage.setItem(HISTORY_KEY, open ? "1" : ""); } catch { /* not remembered */ }
   };
-  const historyAction = beside && (
-    <TextAction size="sm" className="history-action" aria-expanded={history} onClick={() => showHistory(!history)}>{history ? "Hide history" : "Show history"}</TextAction>
+  const here = !elsewhere || full; // its terminal shows in this panel
+  const menu = (
+    <AgentPanelMenu team={team} role={role} agent={pane.agent} alone={alone} only={!panes.some((p) => p.role !== role && p.state !== "exited")} question={pane.state === "asking" ? pane.fix?.text : null} holds={pane.holds}
+      onDetails={() => setDetails(true)} onChanged={onChanged} onNote={setSaid} />
   );
-  const fullSize = <TextAction size="sm" onClick={() => onFullSize(!full)}>{full ? "Show the list" : "Open full size"}</TextAction>;
 
   return (
     <div className="agent-panel" ref={panel}>
@@ -443,15 +451,15 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           <h2 data-tauri-drag-region><code>{role}</code></h2>
           <span className="panel-team" data-tauri-drag-region>{team}</span>
           {flag}
-          <AgentPanelMenu team={team} role={role} agent={pane.agent} full={false} alone only={!panes.some((p) => p.role !== role && p.state !== "exited")} question={pane.state === "asking" ? pane.fix?.text : null} holds={pane.holds}
-            onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
+          {menu}
         </div>
       ) : (
         // its line is kept while it loads, so the card's keys never move
-        <PanelHeader name={role} mono line={subtitle || "\u00a0"} end={<>
+        <PanelHeader name={role} mono line={subtitle || "\u00a0"} hint={typing && !watchOnly && here && !covered && "⌘L to leave the terminal"} end={<>
           {flag}
-          <AgentPanelMenu team={team} role={role} agent={pane.agent} full={full} only={!panes.some((p) => p.role !== role && p.state !== "exited")} question={pane.state === "asking" ? pane.fix?.text : null} holds={pane.holds}
-            onDetails={() => setDetails(true)} onFullSize={onFullSize} onChanged={onChanged} onNote={setSaid} />
+          {beside && <IconButton icon="history" on={open} aria-expanded={open} onClick={() => (narrow ? setOver(!over) : showHistory(!history))} />}
+          {here && <IconButton icon={full ? "shrink" : "expand"} onClick={() => onFullSize?.(!full)} />}
+          {menu}
         </>} />
       )}
       {said && !(pane.state === "exited" && said === stoppedNote(role)) && <p className="panel-said" role="status">{withCode(said)}</p>}
@@ -466,52 +474,19 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
         </Notice>
       )}
       <div className="panel-lower">
-        <div className="panel-term" ref={term} data-terminal tabIndex={-1}
+        <div className="panel-term" ref={term} data-terminal tabIndex={-1} hidden={covered}
           onFocus={(e) => {
             if (e.target === e.currentTarget) e.currentTarget.querySelector<HTMLElement>("textarea")?.focus();
             else if (e.target.matches("textarea")) setTyping(true); // the terminal's own; the find bar is an input
           }}
           onBlur={(e) => { if (e.target.matches("textarea")) setTyping(false); }}>
           {watchOnly ? (
-            <TerminalFrame title="Last screen, read only" action={alone ? undefined : fullSize} aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
+            <TerminalFrame title="Last screen, read only" aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
           ) : (
-            <TerminalFrame title="Terminal" focused={typing} aside={alone || (elsewhere && !full) ? undefined : "⌘L to leave"}
-              action={<>{historyAction}{!alone && (!elsewhere || full) && fullSize}</>}
-              foot={<MessageWaiting key={role} pane={pane} delivery={delivery} />}>
-              {terminal}
-            </TerminalFrame>
+            <TerminalFrame focused={typing} foot={<MessageWaiting key={role} pane={pane} delivery={delivery} />}>{terminal}</TerminalFrame>
           )}
         </div>
-        {beside && (
-          <div className="panel-fold">
-            <span className="last">{d?.recent[0] && <><time>{d.recent[0].at}</time> <Recent text={d.recent[0].text} /></>}</span>
-            <TextAction size="sm" onClick={() => setDetails(true)}>What <code>{role}</code> did ›</TextAction>
-            {fixes.length > 0 && <button type="button" className="assieme" onClick={onActivity}>Assieme: {fixes.length} ›</button>}
-          </div>
-        )}
-        {beside && history && (
-          <div className="panel-side">
-            {pane.subagents && (
-              <section data-testid="subagents">
-                <h3>Subagents <code>{role}</code> started</h3>
-                {pane.subagents.map((s, i) => <CheckRow key={i} state={s.state === "silent" ? "note" : s.state}
-                  detail={`${s.state === "silent" ? "No output, " : ""}${s.seconds < 60 ? "under 1 min" : `${Math.round(s.seconds / 60)} min`}`}>{s.task}</CheckRow>)}
-              </section>
-            )}
-            <section data-testid="agent-did">
-              <h3>What <code>{role}</code> did</h3>
-              {(d?.recent ?? []).map((r, i) => <div className="did-row" key={i}><span className="did-at">{r.at}</span><span><Recent text={r.text} /></span></div>)}
-              {d === undefined && <p className="fine">Loading…</p>}
-              {d && !d.recent.length && <p className="fine">No actions yet.</p>}
-            </section>
-            {fixes.length > 0 && (
-              <section className="assieme-did" data-testid="assieme-did">
-                <h3>What Assieme did</h3>
-                {fixes.map((r, i) => <FixRow key={r.id ?? i} row={r} compact team={team} panel={role} onChanged={onChanged} />)}
-              </section>
-            )}
-          </div>
-        )}
+        {open && <AgentHistory team={team} pane={pane} recent={d?.recent} fixes={fixes} onChanged={onChanged} />}
       </div>
       {details && <AgentDetail team={team} role={role} alone={alone} onClose={() => setDetails(false)} onChanged={onChanged} />}
       {removing && (

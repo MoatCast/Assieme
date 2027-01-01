@@ -22,7 +22,8 @@
 .terminals .pane.assieme .pane-time { color: var(--color-assieme); }
 .terminals .pane-screen { isolation: isolate; flex: 1; min-height: 0; overflow: hidden; display: flex; background: var(--color-terminal); }
 .terminals .pane-screen .terminal { flex: 1; min-width: 0; gap: 0; }
-.terminals .pane-screen .terminal-bar { padding: var(--spacing-1) var(--spacing-3); min-height: 20px; }
+.terminals .pane-screen .terminal-bar { position: static; padding: var(--spacing-1) var(--spacing-3); min-height: 20px; }
+.terminals .pane-screen .terminal-note { padding: 0; border: 0; background: none; color: var(--color-text-mute); }
 .terminals .pane-screen .terminal-screen { border-radius: 0; }
 /* A tile selects its agent (Paper has no "Type here" on it); the bar stays only for a note such as "Reconnecting…". */
 .terminals .pane-screen .terminal-bar button { display: none; }
