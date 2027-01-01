@@ -36,7 +36,6 @@
 .setup-title { font-size: var(--text-xl); line-height: var(--leading-heading); color: var(--color-text); }
 .setup-lede { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .setup .setup-head { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2); }
-.ready-head { width: 600px; max-width: 100%; }
 
 /* Service screens 0a, 0b, 0c: the text column at the left, the stage behind; the window's buttons sit at 20 px. */
 .service { flex-direction: row; align-items: center; padding-left: var(--spacing-10); gap: var(--spacing-10); }
@@ -77,14 +76,14 @@
 /* A low window has a low sky: the words move up, clear of the hills. */
 @media (max-height: 759px) { .welcome-main { padding-top: var(--spacing-2); } }
 
-/* Ready check (2): one row for each finding, its mark and two lines at the left, its action at the right. */
-.ready-list { display: flex; flex-direction: column; flex-shrink: 0; width: 600px; max-width: calc(100% - var(--spacing-10)); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
-.ready-row { display: flex; align-items: center; gap: var(--spacing-4); min-height: 52px; box-sizing: border-box; padding: var(--spacing-3) var(--spacing-4); }
+/* Ready check (2): one line for each finding, its mark and name at the left, what can be done at the right. */
+.ready-list { display: flex; flex-direction: column; flex-shrink: 0; width: 480px; max-width: calc(100% - var(--spacing-10)); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
+.ready-row { display: flex; align-items: center; gap: var(--spacing-3); height: 48px; box-sizing: border-box; padding: 0 var(--spacing-4); }
+.ready-row.two { height: auto; min-height: 48px; padding-block: var(--spacing-2); }
 .ready-row + .ready-row { border-top: 1px solid var(--color-border); }
-.ready-go { display: flex; align-items: center; gap: var(--spacing-4); max-width: 600px; }
-.ready-go p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.ready-row .ui-check { flex: 1; min-width: 0; }
-.ready-row .act { flex-shrink: 0; min-width: 96px; display: flex; justify-content: flex-end; }
+.ready-what { flex: 1; min-width: 0; border-radius: var(--radius-xs); }
+.ready-row .act { flex-shrink: 0; display: flex; align-items: center; gap: var(--spacing-3); }
+.ready-aside { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); border-radius: var(--radius-xs); }
 .ready-error { margin: 0; color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
 /* The sheets of 2a, 2b, 2c are ui Sheets (md, 560 wide). What goes inside: a checklist, one card for the step. */

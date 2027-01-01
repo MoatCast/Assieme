@@ -19,6 +19,10 @@ import { button, flush } from "./test/helpers";
 const NOT = { installed: false, signed_in: false };
 const st = (git: boolean, agents: SetupStatus["agents"]): SetupStatus => ({ git, agents });
 const row = (id: string) => screen.getByTestId(`ready-${id}`);
+/** What pointing at this element says. */
+const tipOf = (el: Element) => document.getElementById(el.getAttribute("aria-describedby")!)!.textContent;
+const what = (id: string) => row(id).querySelector<HTMLElement>(".ready-what")!;
+const title = (name: string) => screen.getByRole("heading", { name });
 
 beforeEach(() => {
   Object.values(b).forEach((f) => f.mockReset());
@@ -41,26 +45,28 @@ const show = async (status: SetupStatus, props: Partial<Parameters<typeof ReadyC
   return p;
 };
 
-test("everything ready: a checklist of tools, agents and git projects, and Continue", async () => {
+test("everything ready: one line for tools, agents and projects, and Continue", async () => {
   const p = await show(st(true, { claude: { installed: true, signed_in: true }, codex: { installed: true, signed_in: false } }));
-  screen.getByRole("heading", { name: "What Assieme found on this Mac" });
-  screen.getByText("A team needs Apple’s developer tools, one coding agent and a project.");
+  title("This Mac is ready");
   expect(screen.getAllByRole("listitem")).toHaveLength(4);
-  within(row("tools")).getByText("Installed");
-  within(row("claude")).getByText("Installed and signed in");
+  expect(tipOf(what("tools"))).toBe("Installed");
+  act(() => what("claude").focus());
+  expect(screen.getByRole("tooltip")).toHaveTextContent("Installed and signed in");
   expect(screen.queryByText(/Required/)).toBeNull();
-  within(row("codex")).getByText("Installed, not signed in. Optional: Claude Code is enough to start.");
-  within(row("projects")).getByText("3 git projects");
-  within(row("projects")).getByText("checkout-service, docs-site and ml-pipeline");
+  const optional = within(row("codex")).getByText("Optional");
+  expect(optional).toHaveAttribute("tabindex", "0");
+  expect(tipOf(optional)).toBe("Claude Code is enough to start");
+  within(row("projects")).getByText("3 projects");
+  expect(tipOf(what("projects"))).toBe("checkout-service, docs-site and ml-pipeline");
   fireEvent.click(button("Continue"));
   expect(p.onContinue).toHaveBeenCalledTimes(1);
 });
 
-test("more than three git projects name three and count the rest", async () => {
+test("more than three projects name three and count the rest", async () => {
   b.projectsList.mockResolvedValue({ projects: ["a", "b", "c", "d", "e"].map((n) => ({ path: `/x/${n}`, name: n, git: true, last_used: null })) });
   await show(st(true, { claude: { installed: true, signed_in: true } }));
-  within(row("projects")).getByText("5 git projects");
-  within(row("projects")).getByText("a, b, c and 2 more");
+  within(row("projects")).getByText("5 projects");
+  expect(tipOf(what("projects"))).toBe("a, b, c and 2 more");
 });
 
 test("the page says where it is: 2 of 4, and Back and Cancel are its own", async () => {
@@ -94,14 +100,15 @@ test("Sign in on a row opens the setting-up sheet at sign-in", async () => {
 test("with no coding agent: one Coding agent row, Continue off and why, and the choice waits for the person", async () => {
   const p = await show(st(true, { claude: NOT, codex: NOT }));
   expect(screen.queryByRole("dialog")).toBeNull(); // 2a no longer opens by itself
+  title("Choose a coding agent");
   within(row("agent")).getByText("Coding agent");
-  within(row("agent")).getByText("None installed. A team needs one, such as Claude Code or Codex.");
-  expect(button("Continue")).toBeDisabled();
-  screen.getByText("Continue needs a coding agent. Choose one above; Assieme installs it only when you say so.");
+  expect(button("Continue")).toHaveAttribute("aria-disabled", "true");
+  expect(tipOf(button("Continue"))).toBe("Choose a coding agent first");
   fireEvent.click(button("Continue"));
   expect(p.onContinue).not.toHaveBeenCalled();
-  expect(button("Choose a coding agent…")).toHaveFocus();
-  fireEvent.click(button("Choose a coding agent…"));
+  expect(document.querySelectorAll(".ui-key-primary")).toHaveLength(1);
+  expect(button("Choose…")).toHaveFocus();
+  fireEvent.click(button("Choose…"));
   screen.getByRole("heading", { name: "Which coding agent should your team use?" });
   fireEvent.click(button("Not now"));
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -109,8 +116,10 @@ test("with no coding agent: one Coding agent row, Continue off and why, and the 
 
 test("an installed agent that isn't signed in does not block Continue", async () => {
   const p = await show(st(true, { claude: { installed: true, signed_in: false }, codex: NOT }));
-  within(row("claude")).getByText("Installed, sign-in needed");
+  title("Sign in to Claude Code");
+  within(row("claude")).getByText("Needs you:");
   expect(button("Sign in")).toHaveClass("ui-key-primary");
+  expect(document.querySelectorAll(".ui-key-primary")).toHaveLength(1);
   expect(button("Sign in")).toHaveFocus();
   expect(button("Continue")).not.toHaveClass("ui-key-primary");
   fireEvent.click(button("Continue"));
@@ -125,7 +134,7 @@ test("two installed agents, both signed out: only the first Sign in is ivory", a
 
 test("choosing Install in the sheet starts the install already confirmed", async () => {
   await show(st(true, { claude: NOT, codex: NOT }));
-  fireEvent.click(button("Choose a coding agent…"));
+  fireEvent.click(button("Choose…"));
   await flush();
   fireEvent.click(button("Install Claude Code"));
   screen.getByText("sheet claude at install confirmed");
@@ -135,11 +144,14 @@ test("choosing Install in the sheet starts the install already confirmed", async
 
 test("Apple's developer tools missing: Install opens Apple's installer and says it is waiting", async () => {
   await show(st(false, { claude: { installed: true, signed_in: true } }));
-  within(row("tools")).getByText("Not installed");
+  title("Install Apple’s developer tools");
+  expect(document.querySelectorAll(".ui-key-primary")).toHaveLength(1);
+  expect(button("Continue")).not.toHaveAttribute("aria-disabled");
   fireEvent.click(within(row("tools")).getByRole("button", { name: "Install" }));
   await flush();
   expect(b.installTools).toHaveBeenCalledTimes(1);
-  within(row("tools")).getByText("Waiting for Apple’s installer. Finish in its window; this updates by itself.");
+  within(row("tools")).getByText("Click Install in the macOS window. About 5 minutes.");
+  within(row("tools")).getByRole("button", { name: "Open window again" });
 });
 
 test("a failed tools install says why", async () => {
@@ -174,19 +186,22 @@ test("readyCheck reads tools, agents and projects from setup status and recent p
   expect(rows[1]).toMatchObject({ text: "Sign in to Claude Code", signin: "claude" });
 });
 
-test("after Welcome, with motion on, the rows get their answers one after another", async () => {
+test("after Welcome, with motion on, the rows get their answers one after another and then the title changes", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   Element.prototype.animate = vi.fn() as never;
   vi.useFakeTimers();
   try {
     const pass = () => act(async () => { await vi.advanceTimersByTimeAsync(300); });
     await show(st(true, { claude: { installed: true, signed_in: true } }), { first: true });
-    within(row("tools")).getByText("Checking…");
+    within(row("tools")).getByText("In progress:");
     await pass();
-    within(row("tools")).getByText("Installed");
-    within(row("claude")).getByText("Checking…");
+    within(row("tools")).getByText("Done:");
+    within(row("claude")).getByText("In progress:");
+    expect(screen.getByRole("status")).toHaveTextContent("Checking this Mac…");
     await pass();
-    within(row("claude")).getByText("Installed and signed in");
+    await pass();
+    title("This Mac is ready");
+    expect(tipOf(what("claude"))).toBe("Installed and signed in");
   } finally {
     vi.useRealTimers();
     vi.unstubAllGlobals();

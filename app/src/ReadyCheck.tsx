@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { installTools, projectsList, setupStatus, teamPresets, type AgentKind, type SetupStatus } from "./bridge";
 import ChooseAgent from "./ChooseAgent";
 import InstallSheet from "./InstallSheet";
 import { AGENT_KINDS, kindName } from "./kinds";
 import SetupPage from "./SetupPage";
-import { CheckRow, Key } from "./ui";
+import { CheckRow, Key, Tooltip, type Check } from "./ui";
 import { useSetupStatus } from "./useSetupStatus";
 import type { StageProps } from "./StageSlot";
 import type { ToolState } from "./setupScene";
@@ -54,8 +54,10 @@ function useChecked(ready: boolean, first: boolean) {
   return n;
 }
 
-/** Paper 2 "Ready check": Apple's developer tools, coding agents and git projects, one two-line row each. A gap never
- *  blocks, except that a team needs a coding agent: with none installed Continue stays off until one is. */
+type Line = { id: string; state: Check; title: string; /** On pointing at the row. */ tip?: string; /** A second line, while Apple's installer runs. */ detail?: string; act?: ReactNode };
+
+/** Paper 2 "Ready check": Apple's developer tools, coding agents and projects, one line each; the title says what is next.
+ *  A gap never blocks, except that a team needs a coding agent: with none installed Continue stays off until one is. */
 export default function ReadyCheck({ onContinue, onBack, onCancel, active = true, first = false }: {
   /** It follows Welcome: the rows show their checks one after another. */
   first?: boolean; onContinue: () => void; onBack: () => void; onCancel?: () => void; active?: boolean }) {
@@ -84,57 +86,65 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
     installTools().catch((e) => setToolsError(errorText(e)));
   };
   const git = status?.git;
-  let at = 0;
-  const row = (key: string, state: "done" | "warn" | "pending", title: string, detail: string, act?: React.ReactNode) => {
-    const known = at++ < checked;
-    return (
-      <div role="listitem" className="ready-row" key={key} data-testid={`ready-${key}`}>
-        <CheckRow state={known ? state : "running"} twoLine detail={known ? detail : "Checking…"}>{title}</CheckRow>
-        <div className="act">{known && act}</div>
-      </div>
-    );
-  };
   const choose = () => setSheet({ kind: "choose", initial: "claude" });
+  const sign = (a: AgentKind, ivory: boolean) => (
+    <Key size="sm" kind={ivory ? "primary" : "secondary"} onClick={() => setSheet({ kind: "flow", agent: a, start: "signin" })}>Sign in</Key>
+  );
+  const toolsKey = <Key kind="primary" size="sm" onClick={openTools}>{asked ? "Open window again" : "Install"}</Key>;
+  const lines: Line[] = !status ? [] : [
+    git ? { id: "tools", state: "done", title: "Apple’s developer tools", tip: "Installed" }
+      : { id: "tools", state: asked ? "running" : "warn", title: "Apple’s developer tools", act: toolsKey,
+          detail: asked ? "Click Install in the macOS window. About 5 minutes." : undefined },
+    ...(none ? [{ id: "agent", state: "warn" as const, title: "Coding agent",
+      act: <Key kind={git ? "primary" : "secondary"} size="sm" onClick={choose}>Choose…</Key> }] : []),
+    ...rows.map((a): Line => {
+      if (ready(a.id)) return { id: a.id, state: "done", title: a.name, tip: "Installed and signed in" };
+      // Antigravity can't be asked whether it is signed in, so it is no reason to skip another sign-in
+      const other = readyNames.filter((n) => n !== a.name && n !== kindName("antigravity"))[0];
+      if (!other) return { id: a.id, state: "warn", title: a.name, act: sign(a.id, !!git && signedOut && a === rows[0]) };
+      return { id: a.id, state: "pending", title: a.name, act: <>
+        <Tooltip text={`${other} is enough to start`}><span className="ready-aside" tabIndex={0}>Optional</span></Tooltip>
+        {sign(a.id, false)}
+      </> };
+    }),
+    projects?.length
+      ? { id: "projects", state: "done", title: `${projects.length} project${projects.length > 1 ? "s" : ""}`,
+          tip: projects.length > 3 ? `${projects.slice(0, 3).join(", ")} and ${projects.length - 3} more` : andList(projects) }
+      : { id: "projects", state: "pending", title: "A project", act: <span className="ready-aside">Chosen with the task</span> },
+  ];
+  const done = !!status && lines.length <= checked; // the title changes once, when every row has its answer
+  const title = !done ? "Checking this Mac…" : !git ? "Install Apple’s developer tools" : none ? "Choose a coding agent"
+    : signedOut ? `Sign in to ${rows[0].name}` : "This Mac is ready";
+  const go = (
+    <Key kind={status && git && !none && !signedOut ? "primary" : "secondary"} disabled={none} onClick={onContinue}>Continue</Key>
+  );
 
   return (
     <>
       <SetupPage step="mac" stage={{ step: "ready", tools: stageTools(status), signin: sheet?.kind === "flow" ? { kind: sheet.agent, state: signing } : null }} onBack={onBack} onCancel={onCancel}
-        position="2 of 4 · This Mac" bodyClass="setup-body" inert={!!sheet} refocus={status ? (none ? "choose" : signedOut ? "signin" : "continue") + (at <= checked) : "loading"}>
-        <div className="setup-head ready-head">
-          <h1 className="setup-title">What Assieme found on this Mac</h1>
-          <p className="setup-lede">A team needs Apple’s developer tools, one coding agent and a project.</p>
-        </div>
-        {error && !status ? (
-          <p className="ready-error" role="alert">Couldn’t check this Mac: {error}</p>
-        ) : !status ? (
-          <p className="setup-lede" role="status">Checking this Mac…</p>
-        ) : (
+        position="2 of 4 · This Mac" bodyClass="setup-body" inert={!!sheet} refocus={status ? (!git ? "tools" : none ? "choose" : signedOut ? "signin" : "continue") + done : "loading"}>
+        <h1 className="setup-title" role={done ? undefined : "status"}>{title}</h1>
+        {error && !status && <p className="ready-error" role="alert">Couldn’t check this Mac: {error}</p>}
+        {status && (
           <div className="ready-list" role="list">
-            {row("tools", git ? "done" : "warn", "Apple’s developer tools",
-              git ? "Installed" : asked ? "Waiting for Apple’s installer. Finish in its window; this updates by itself." : "Not installed",
-              !git && <Key size="sm" onClick={openTools}>{asked ? "Open again" : "Install"}</Key>)}
-            {none && row("agent", "warn", "Coding agent", "None installed. A team needs one, such as Claude Code or Codex.",
-              <Key kind="primary" size="sm" onClick={choose}>Choose a coding agent…</Key>)}
-            {rows.map((a) => {
-              // Antigravity can't be asked whether it is signed in, so it is no reason to skip another sign-in
-              const other = readyNames.filter((n) => n !== a.name && n !== kindName("antigravity"))[0];
-              const detail = ready(a.id) ? "Installed and signed in"
-                : other ? `Installed, not signed in. Optional: ${other} is enough to start.`
-                : "Installed, sign-in needed";
-              return row(a.id, ready(a.id) ? "done" : other ? "pending" : "warn", a.name, detail,
-                !ready(a.id) && <Key size="sm" kind={signedOut && a === rows[0] ? "primary" : "secondary"} onClick={() => setSheet({ kind: "flow", agent: a.id, start: "signin" })}>Sign in</Key>);
+            {lines.map((l, i) => {
+              const known = i < checked;
+              const what = (
+                <div className="ready-what" tabIndex={known && l.tip ? 0 : undefined}>
+                  <CheckRow state={known ? l.state : "running"} twoLine={known && !!l.detail} detail={known ? l.detail : undefined}>{l.title}</CheckRow>
+                </div>
+              );
+              return (
+                <div role="listitem" className={`ready-row${known && l.detail ? " two" : ""}`} key={l.id} data-testid={`ready-${l.id}`}>
+                  {known && l.tip ? <Tooltip text={l.tip}>{what}</Tooltip> : what}
+                  <div className="act">{known && l.act}</div>
+                </div>
+              );
             })}
-            {row("projects", projects?.length ? "done" : "pending",
-              projects?.length ? `${projects.length} git project${projects.length > 1 ? "s" : ""}` : "A project",
-              projects?.length ? (projects.length > 3 ? `${projects.slice(0, 3).join(", ")} and ${projects.length - 3} more` : andList(projects))
-                : "Chosen with the task")}
           </div>
         )}
         {toolsError && <p className="ready-error" role="alert">{toolsError}</p>}
-        <div className="ready-go">
-          <Key kind={none || signedOut ? "secondary" : "primary"} disabled={none} onClick={onContinue}>Continue</Key>
-          {none && <p>Continue needs a coding agent. Choose one above; Assieme installs it only when you say so.</p>}
-        </div>
+        {none ? <Tooltip text="Choose a coding agent first">{go}</Tooltip> : go}
       </SetupPage>
       {sheet?.kind === "choose" && (
         <ChooseAgent initial={sheet.initial} onClose={() => setSheet(null)} signin={(k) => installed(k) && !ready(k)}
