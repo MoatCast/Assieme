@@ -108,11 +108,12 @@ test("an agent that waits for its turn says who runs and until when, and starts 
   expect(screen.queryByTestId("queued")).toBeNull();
 });
 
-test("a question: how long it asks, the question, its answers and a reply link", async () => {
+test("a question: since when it asks, the question, its answers and a reply link", async () => {
   await show(pane("planner", { state: "asking", since_s: 720, fix: Q("Ship the retry change behind a flag, or straight to main?") }),
     { waiters: ["builder-1", "reviewer"] });
   const card = screen.getByTestId("card");
-  expect(label()).toBe("Asking you for 12 min"); // no names of the agents that wait
+  expect(label()).toBe("Asking you"); // no names of the agents that wait
+  expect(within(card).getByText(/^Waiting for you since \d\d:\d\d$/).closest("[role=tooltip]")).not.toBeNull();
   expect(within(card).getByText("“Ship the retry change behind a flag, or straight to main?”")).toBeInTheDocument();
   const [one, two] = [within(card).getByRole("button", { name: "Behind a flag" }), within(card).getByRole("button", { name: "To main" })];
   expect(one.className).toContain("secondary"); // Paper: no answer is ivory unless the agent recommended it
@@ -135,13 +136,13 @@ test("the agent's recommended answer is the one ivory key, named above the answe
 test("a question no Board card waits for holds up the agent's own task, by its title", async () => {
   b.agentWork.mockResolvedValue({ task: "Retry with backoff", doing: true, part: "10", summary: null, finished_at: null });
   await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }));
-  expect(label()).toBe("Asking you for 12 min, holding up “Retry with backoff”");
+  expect(label()).toBe("Holding up “Retry with backoff”");
 });
 
 test("a question doesn't hold up a task that is already finished", async () => {
   b.agentWork.mockResolvedValue({ task: "Retry with backoff", doing: false, part: "10", summary: null, finished_at: null });
   await show(pane("codex-4", { state: "asking", since_s: 720, fix: Q("Go?") }));
-  expect(label()).toBe("Asking you for 12 min");
+  expect(label()).toBe("Asking you");
 });
 
 test("Write a reply puts the cursor in this panel's terminal", async () => {

@@ -1218,7 +1218,7 @@ test("an answer given on Team overview shows as sent, with Undo, in the agent's 
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Undo" })); });
   overview();
   await flush();
-  expect(document.querySelector(".overview-card")!.textContent).toContain("planner is waiting for you");
+  expect(document.querySelector(".overview-card")!.textContent).toContain("planner asks");
   fireEvent.click(document.querySelector<HTMLElement>("[data-entry='agent:planner']")!);
   await flush();
   await act(async () => { fireEvent.click(within(document.querySelector<HTMLElement>(".agent-panel")!).getByRole("button", { name: /Behind a flag/ })); });

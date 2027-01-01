@@ -267,7 +267,7 @@ test("New instruction is in the header, can't be used until an agent runs, and n
 // ---- the one card
 
 const asking = (role: string, since_s: number) => pane(role, { state: "asking", since_s, fix: Q(`${role}?`) });
-const cardLabel = () => document.querySelector(".overview-card .ui-card-label")?.textContent;
+const cardLabel = () => document.querySelector(".overview-card .ui-card-label .label")?.textContent;
 const next = () => document.querySelector<HTMLButtonElement>(".overview-card .overview-next");
 const answer = (name: string) => act(async () => { fireEvent.click(button(name)); });
 const digit = (key: string) => act(async () => { fireEvent.keyDown(document.body, { key }); });
@@ -277,7 +277,7 @@ test("the digit does not answer a question that has just appeared", async () => 
   await show(MAP({ panes: [asking("planner", 720), asking("tester", 240)] }));
   await answer("Behind a flag");
   await flush();                               // planner is answered: tester's card stands in its place
-  expect(cardLabel()).toBe("tester is waiting for you");
+  expect(cardLabel()).toBe("tester asks");
   await digit("1");
   expect(b.paneAct).toHaveBeenCalledTimes(1);  // the digits wait 600 ms after the card changed
   await tick(650);
@@ -300,13 +300,13 @@ test("a question that comes up where there was no card, or another kind of card,
 
 test("the agent that waits longest has the card; Next shows the others in the same place, round and round", async () => {
   const props = await show(MAP({ panes: [asking("tester", 240), asking("planner", 720), pane("a")] }));
-  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(cardLabel()).toBe("planner asks");
   expect(next()!.textContent).toBe("Next: tester, 4 min ›");
   fireEvent.click(next()!);
-  expect(cardLabel()).toBe("tester is waiting for you");
+  expect(cardLabel()).toBe("tester asks");
   expect(next()!.textContent).toBe("Next: planner, 12 min ›");
   fireEvent.click(next()!);
-  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(cardLabel()).toBe("planner asks");
   expect(props.onSelectAgent).not.toHaveBeenCalled(); // not the agent's own panel
 });
 
@@ -315,7 +315,7 @@ test("the card on screen stays when another agent has waited longer, and one age
   expect(next()).toBeNull();
   const map = MAP({ panes: [asking("tester", 245), asking("planner", 720)] });
   view.rerender(<TeamOverview {...props} map={map} model={listModel(map, [], [], {})} />);
-  expect(cardLabel()).toBe("tester is waiting for you");
+  expect(cardLabel()).toBe("tester asks");
   expect(next()!.textContent).toContain("planner");
 });
 
@@ -328,7 +328,7 @@ test("what was sent is said with Undo, and undoing brings the question back", as
   expect(document.querySelector(".notice")!.textContent).toContain("Sent to planner at 14:31: “Behind a flag”");
   await answer("Undo");
   expect(b.answerUndo).toHaveBeenCalledWith("h1");
-  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(cardLabel()).toBe("planner asks");
 });
 
 test("an answer that never arrived, or that waits for the person's own text, is not hidden", async () => {
@@ -436,14 +436,14 @@ test("an answer that was lost, or a question asked again, brings the card back",
   later(ask("q|1", 725));
   expect(cardLabel()).toBeUndefined();
   later(ask("q|2", 5)); // the same words, asked again
-  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(cardLabel()).toBe("planner asks");
   await tick(650);
   await answer("Behind a flag");
   later(ask("q|2", 10));
   expect(cardLabel()).toBeUndefined();
   vi.setSystemTime(at + 40_000); // the service restarted and never sent it: no reason comes, and the agent still waits
   later(ask("q|2", 50));
-  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(cardLabel()).toBe("planner asks");
 });
 
 test("suggested answers that join an answered question don't bring it back", async () => {
@@ -462,10 +462,10 @@ test("Keep paused for the whole team leaves the place to the next agent that wai
   fireEvent.click(next()!);
   await tick(650);
   await answer("Keep paused");
-  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(cardLabel()).toBe("planner asks");
   cleanup();
   await show(map(true)); // another window, or after a restart
-  expect(cardLabel()).toBe("planner is waiting for you");
+  expect(cardLabel()).toBe("planner asks");
   expect(next()).toBeNull();
 });
 
@@ -483,7 +483,7 @@ test("answering from the keyboard moves the focus to the next card", async () =>
   button("Behind a flag").focus();
   await answer("Behind a flag");
   expect(document.activeElement).toBe(document.querySelector(".overview-card [data-card]"));
-  expect(document.activeElement!.textContent).toContain("tester is waiting for you");
+  expect(document.activeElement!.textContent).toContain("tester asks");
 });
 
 test("“No problems” is not said while a change waits for the person", async () => {

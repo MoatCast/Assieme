@@ -73,16 +73,30 @@ const atLimit = (role: string, budget: string) => pane(role, { state: "idle", ke
   text: `\`${role}\` reached its 3M limit for today.`, detail: "Today: 3.1M", buttons: [{ id: "allow", label: "Allow 1M more", kind: "budget" },
     { id: "keep", label: budget === "*" ? "Keep paused" : "Keep it paused until midnight", kind: "keep", recommended: true }] } });
 
-test("the label names the card that waits, in the agent's words or the team's", () => {
-  const p = asking({ since_s: 720, holds: "Add retry metrics to the dashboard" });
-  const { rerender } = card({ pane: p, doing: "Its own task" });
-  expect(label()).toBe("Asking you for 12 min, holding up “Add retry metrics to the dashboard”");
-  rerender({ pane: p, place: "team" });
-  expect(label()).toBe("planner is waiting for you, holding up “Add retry metrics to the dashboard”");
-  rerender({ pane: asking({ since_s: 20 }), doing: "Split the retry work" });
-  expect(label()).toBe("Asking you, holding up “Split the retry work”");
-  rerender({ pane: asking({ since_s: 20 }) });
-  expect(label()).toBe("Asking you");
+test.each([
+  ["team", "planner asks, holding up “Add retry metrics to the dashboard”", "planner asks"],
+  ["agent", "Holding up “Add retry metrics to the dashboard”", "Asking you"],
+  ["window", "Asking you for 12 min, holding up “Add retry metrics to the dashboard”", "Asking you for 12 min"],
+] as const)("the label names the card that waits (%s); how long it waits is on its hover text, or in an own window in words", (place, held, alone) => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 23, 14, 31), toFake: ["Date"] });
+  try {
+    const p = asking({ since_s: 720, holds: "Add retry metrics to the dashboard" });
+    const { rerender } = card({ pane: p, place, doing: "Its own task" });
+    const since = () => {
+      const el = screen.getByTestId("card").querySelector<HTMLElement>(".ui-card-label .label")!;
+      act(() => el.focus());
+      const tip = screen.queryByRole("tooltip")?.textContent ?? null;
+      act(() => el.blur());
+      return tip;
+    };
+    expect(label()).toBe(held);
+    expect(since()).toBe(place === "window" ? null : "Waiting for you since 14:19");
+    rerender({ pane: asking({ since_s: 720 }), place });
+    expect(label()).toBe(alone);
+    rerender({ pane: asking({ since_s: null }), place, doing: "Split the retry work" });
+    expect(label()).toBe({ team: "planner asks, holding", agent: "Holding", window: "Asking you, holding" }[place] + " up “Split the retry work”");
+    expect(since()).toBeNull();
+  } finally { vi.useRealTimers(); }
 });
 
 test("an agent that needs no card has none", () => {
