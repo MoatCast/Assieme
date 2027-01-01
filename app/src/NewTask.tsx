@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useRef, useState, type ReactNode } from "react";
 import { boardAdd, isNotAvailableYet, reviewWaiting, teamMap, type Pane, type ReviewWaiting, type TaskDraft, type TeamMap, type Told } from "./bridge";
-import { Dropdown, Key, PLAIN_TEXT, SidePanel, TextAction } from "./ui";
+import { Dropdown, Key, PLAIN_TEXT, Sheet, TextAction } from "./ui";
 import "./NewTask.css";
 import { errorText, NOT_YET } from "./format";
 import { useQueuedPoll } from "./usePoll";
@@ -22,12 +22,12 @@ const WAITS: Partial<Record<Told, string>> = {
 export const heldLine = (role: string, told: Told) => (WAITS[told] ? `${role} ${WAITS[told]}` : "");
 
 /** What happens if `role` is given a task now; "" for an agent that can't get it, so nothing is claimed. */
-export function toldLine(role: string, pane: Pane | undefined): string {
+export function toldLine(role: string, pane: Pane | undefined, several = false): string {
   if (!pane || pane.state === "exited" || pane.reachable === false) return "";
   // the brain's own order: a pause holds the message first, then its brief, then a question on screen, then your unsent text
   const held: Told | null = pane.paused_by_fix || pane.fix?.budget || pane.fix?.pause ? "paused"
     : pane.brief_coming ? "brief" : pane.state === "asking" ? "question" : pane.waiting ? "unsent_text" : null;
-  return held ? heldLine(role, held) : `${role} is told now and moves the card as it works.`;
+  return held ? heldLine(role, held) : `${role} is told as soon as you add ${several ? "them" : "it"}.`;
 }
 
 /** The agents whose stall Assieme is working on. */
@@ -49,7 +49,7 @@ export const giveRows = ({ roles, states = {}, reads = [], finding }: {
 ];
 
 const GiveTo = ({ role, onChange, label, ...who }: Parameters<typeof giveRows>[0] & { role: string; onChange: (role: string) => void; label: string }) => (
-  <Dropdown label={label} wide value={role} onChange={onChange} options={giveRows(who)} />
+  <Dropdown label={label} size="inline" align="end" value={role} onChange={onChange} options={giveRows(who)} />
 );
 
 /** "What needs doing": stops at the brain's limit and says how near it is. Words pasted past it go to the front of Notes, so nothing
@@ -82,13 +82,13 @@ function NoteCount({ length }: { length: number }) {
     : `${length.toLocaleString("en-US")} of 2,000 characters`}</small>;
 }
 
-/** A card as the panel holds it: filled in from a finding, or typed. */
+/** A card as the sheet holds it: filled in from a finding, or typed. */
 export type Draft = { title: string; notes: string; finding?: number; fixer?: string | null; confirmedBy?: string | null };
 
-/** The New task panel. Paper "Board: new task"; filled in from findings, "Findings: new task(s)" on "Main window". */
+/** The New task sheet. Paper "Board: new task"; filled in from findings, "New task from findings" on "Main window". */
 export default function NewTask({ team, drafts, picked: joining, onClose, onAddAgent }: {
   team: string;
-  /** One card each, filled in from findings; without them the panel starts empty. */
+  /** One card each, filled in from findings; without them the sheet starts empty. */
   drafts?: TaskDraft[] | Draft[];
   /** The agent just added for these cards: they go to it, also before its terminal is listed. */
   picked?: string;
@@ -111,7 +111,7 @@ export default function NewTask({ team, drafts, picked: joining, onClose, onAddA
       const changes = await reviewWaiting();
       if (live()) setWaiting(changes ?? []);
     } catch {
-      if (live()) setUnread(true); // the panel still adds tasks; adding says what is wrong
+      if (live()) setUnread(true); // the sheet still adds tasks; adding says what is wrong
     }
   }, 3000, [team]);
   const running = (panes ?? []).filter((p) => p.state !== "exited");
@@ -148,7 +148,7 @@ export default function NewTask({ team, drafts, picked: joining, onClose, onAddA
     && !(filled && !panes && !unread); // who gets it is not known yet
 
   const first = useRef<HTMLInputElement>(null), who = useRef<HTMLDivElement>(null);
-  // The panel starts on its primary key (disabled until there is a title): the title field is where typing begins, and
+  // The sheet starts on its primary key (disabled until there is a title): the title field is where typing begins, and
   // "Give it to" is what a task filled in from a finding was opened for.
   useEffect(() => {
     const t = setTimeout(() => (filled ? who.current?.querySelector("button") : first.current)?.focus(), 0);
@@ -192,24 +192,17 @@ export default function NewTask({ team, drafts, picked: joining, onClose, onAddA
   /** Where a title's overflow goes: that task's own notes. */
   const spill = (at: number) => (f: (n: string) => string) =>
     several ? setItems((all) => all.map((x, i) => (i === at ? { ...x, notes: f(x.notes) } : x))) : setEdited(f(field));
-  const planner = running.find((p) => p.kind === "planner" || /plan/i.test(p.role))?.role;
-  const goes = several ? "The cards go in To do." : "The card goes in To do.";
-  const rest = role ? toldLine(role, pane(role)).slice(role.length) : "";
-  const shared = <textarea {...PLAIN_TEXT} rows={2} value={field}
-    onChange={(e) => setEdited(e.target.value)} />;
+  const told = role && toldLine(role, pane(role), several);
+  const says = several ? "Give them to" : "Give it to";
 
   return (
-    <SidePanel title={several ? `${items.length} new tasks` : "New task"} onClose={close}
-      subtitle={<>{several ? `${items.length} cards` : "A card"} on <code>{team}</code>’s board.</>}
-      footer={<>
-        <TextAction onClick={close}>Cancel</TextAction>
-        <Key kind="primary" type="submit" form="new-task" disabled={!ready}>
-          {pending ? "Adding…" : several ? `Add ${items.length} tasks` : "Add task"}
-        </Key>
-      </>}>
+    <Sheet size="sm" close title={several ? `${items.length} new tasks` : "New task"} onClose={close} actions={<>
+      <TextAction onClick={close}>Cancel</TextAction>
+      <Key kind="primary" type="submit" form="new-task" disabled={!ready}>
+        {pending ? "Adding…" : several ? `Add ${items.length} tasks` : "Add task"}
+      </Key>
+    </>}>
       <form id="new-task" className="new-task" onSubmit={add}>
-        {filled && <p className="new-task-text">{several ? "Filled in from the findings. Change them if you need to."
-          : "Filled in from the finding. Change it if you need to."}</p>}
         {several ? (
           <div className="board-field">
             <span>What needs doing</span>
@@ -218,45 +211,33 @@ export default function NewTask({ team, drafts, picked: joining, onClose, onAddA
             ))}
           </div>
         ) : <TitleField key={items[0].finding ?? "new"} ref={first} title={items[0].title} setTitle={(t) => setTitle(0, t)} setNote={spill(0)} />}
-        <div ref={who} className="board-field">
-          <span>{several ? "Give them to" : "Give it to"}</span>
-          <GiveTo label={several ? "Give them to" : "Give it to"} roles={[...running.map((p) => p.role), ...(coming ? [coming] : [])]} role={role} onChange={setPicked}
-            reads={running.filter((p) => p.edits === false).map((p) => p.role)} finding={filled}
-            states={map ? agentStates(team, running, helpedRoles(map), waiting) : {}} />
+        <div className="board-field">
+          <label className="board-field">
+            <span>{!several ? "Notes" : items.length === 2 ? "Add to both notes" : "Add to every note"}</span>
+            <textarea {...PLAIN_TEXT} rows={several ? 2 : filled ? 6 : 3} value={field} placeholder={filled ? undefined : "Links, files to read, what done looks like"}
+              onChange={(e) => setEdited(e.target.value)} />
+          </label>
+          {several && <small>Each task already has its finding’s details.</small>}
+          <NoteCount length={longest} />
+        </div>
+        <div ref={who} className="new-task-who">
+          <div className="new-task-row">
+            <strong>{says}</strong>
+            <GiveTo label={says} roles={[...running.map((p) => p.role), ...(coming ? [coming] : [])]} role={role} onChange={setPicked}
+              reads={running.filter((p) => p.edits === false).map((p) => p.role)} finding={filled}
+              states={map ? agentStates(team, running, helpedRoles(map), waiting) : {}} />
+          </div>
+          {told && <p><code>{role}</code>{told.slice(role.length)}</p>}
           {running.length > 0 && !coming && running.every((p) => p.edits === false) && (
-            <div className="new-task-no-editor">
+            <div className="new-task-row">
               <span>No agent in this team can edit files.</span>
               {/* edited notes keep what they say: the check is not asked for a second time when they come back */}
               <Key size="sm" onClick={() => onAddAgent(edited === null ? items : items.map((i) => ({ ...i, notes: noteOf(i), confirmedBy: null })))}>+ Add agent</Key>
             </div>
           )}
         </div>
-        {several ? <>
-          <div className="board-field">
-            <span>Notes</span>
-            <p className="new-task-text">Each card gets its finding’s place, priority, explanation and confirmation. You can edit each card on the Board.</p>
-          </div>
-          <div className="board-field">
-            <label className="board-field"><span>{items.length === 2 ? "Add to both notes" : "Add to every note"} <em>Optional</em></span>{shared}</label>
-            <NoteCount length={longest} />
-          </div>
-        </> : (
-          <div className="board-field">
-            <label className="board-field">
-              <span>Notes <em>Optional</em></span>
-              <textarea {...PLAIN_TEXT} rows={filled ? 6 : 3} value={field} placeholder={filled ? undefined : "Links, files to read, what done looks like"}
-                onChange={(e) => setEdited(e.target.value)} />
-            </label>
-            <NoteCount length={longest} />
-          </div>
-        )}
         {error && <p className="error" role="alert">{error}</p>}
-        <p className="new-task-says">{role
-          ? <>{goes}{rest && <> <code>{role}</code>{several ? rest.replace("moves the card", "moves each card") : rest}</>}</>
-          : several ? goes
-          : planner ? <>{goes} <code>{planner}</code>, or you, can give it to an agent later.</>
-          : `${goes} You can give it to an agent later.`}</p>
       </form>
-    </SidePanel>
+    </Sheet>
   );
 }

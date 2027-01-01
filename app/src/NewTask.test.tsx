@@ -28,7 +28,7 @@ const open = async (drafts?: TaskDraft[]) => {
 const title = () => screen.getByLabelText("What needs doing") as HTMLInputElement;
 const notes = () => screen.getByRole("textbox", { name: /^Notes/ }) as HTMLTextAreaElement;
 const key = (name = "Add task") => screen.getByRole("button", { name }) as HTMLButtonElement;
-const says = () => document.querySelector(".new-task-says")!.textContent;
+const says = () => document.querySelector(".new-task-who p")?.textContent ?? null;
 const give = (from: string, to: string | RegExp) => {
   fireEvent.click(screen.getByRole("button", { name: new RegExp(`^Give (it|them) to ${from}`) }));
   // a row's name goes on with what its agent is doing
@@ -43,15 +43,14 @@ beforeEach(() => {
   team(pane("builder"), pane("reviewer", { edits: false }));
 });
 
-test("one finding fills the panel in, on the agent that suits it, with Give it to focused", async () => {
+test("one finding fills the sheet in, on the agent that suits it, with Give it to focused", async () => {
   const { close } = await open([SIGN_IN]);
-  expect(screen.getByRole("dialog", { name: "New task" })).toHaveTextContent("A card on shop’s board.");
-  expect(screen.getByText("Filled in from the finding. Change it if you need to.")).toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "New task" })).toBeInTheDocument();
   expect(title().value).toBe(SIGN_IN.title);
   expect(notes().value).toBe(`${BASE} ${CHECK}`);
   expect(chosen()).toBe("builder");
   await vi.waitFor(() => expect(screen.getByRole("button", { name: /^Give it to/ })).toHaveFocus());
-  expect(says()).toBe("The card goes in To do. builder is told now and moves the card as it works.");
+  expect(says()).toBe("builder is told as soon as you add it.");
   fireEvent.click(key());
   await flush();
   expect(b.boardAdd).toHaveBeenCalledWith("shop", SIGN_IN.title, "builder", `${BASE} ${CHECK}`, 1);
@@ -143,12 +142,13 @@ test("with no agent that edits, the panel says so and offers + Add agent", async
 });
 
 test("toldLine: what the agent’s state means for telling it", () => {
-  const now = "builder is told now and moves the card as it works.";
+  const now = "builder is told as soon as you add it.";
   const question = "builder is told after you answer its question.";
   const paused = "builder is told when it carries on.";
   const unsent = "builder is told once you send or clear your text in its terminal.";
   const fix = { id: "f", text: "", buttons: [] };
   expect(toldLine("builder", pane("builder"))).toBe(now);
+  expect(toldLine("builder", pane("builder"), true)).toBe("builder is told as soon as you add them.");
   expect(toldLine("builder", pane("builder", { state: "working" }))).toBe(now);
   expect(toldLine("builder", pane("builder", { state: "asking" }))).toBe(question);
   expect(toldLine("builder", pane("builder", { paused_by_fix: true }))).toBe(paused);
@@ -167,11 +167,11 @@ test("the sentence stays true while the panel is open: the team is read every 3 
     await open([SIGN_IN]);
     team(pane("builder", { state: "asking" }));
     await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
-    expect(says()).toBe("The card goes in To do. builder is told after you answer its question.");
+    expect(says()).toBe("builder is told after you answer its question.");
     team(pane("builder", { state: "exited" }), pane("fixer"));
     await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
     expect(chosen()).toBe("Not assigned yet");
-    expect(says()).toBe("The card goes in To do. You can give it to an agent later.");
+    expect(says()).toBeNull();
   } finally {
     vi.useRealTimers();
   }
@@ -193,14 +193,13 @@ test("a task the agent can’t get yet is reported in the brain’s words", asyn
 
 test("two findings make two tasks, one agent for both and one line added to each note", async () => {
   const { close } = await open([SIGN_IN, LOG]);
-  expect(screen.getByRole("dialog", { name: "2 new tasks" })).toHaveTextContent("2 cards on shop’s board.");
-  expect(screen.getByText("Filled in from the findings. Change them if you need to.")).toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "2 new tasks" })).toBeInTheDocument();
   expect(screen.getAllByLabelText("What needs doing").map((e) => (e as HTMLInputElement).value)).toEqual([SIGN_IN.title, LOG.title]);
-  expect(screen.getByText("Each card gets its finding’s place, priority, explanation and confirmation. You can edit each card on the Board.")).toBeInTheDocument();
+  expect(screen.getByText("Each task already has its finding’s details.")).toBeInTheDocument();
   const shared = screen.getByRole("textbox", { name: /^Add to both notes/ }) as HTMLTextAreaElement;
   expect(shared.value).toBe(CHECK);
   expect(screen.getByRole("button", { name: "Give them to builder" })).toBeInTheDocument();
-  expect(says()).toBe("The cards go in To do. builder is told now and moves each card as it works.");
+  expect(says()).toBe("builder is told as soon as you add them.");
   fireEvent.click(key("Add 2 tasks"));
   await flush();
   expect(b.boardAdd.mock.calls).toEqual([
@@ -215,10 +214,10 @@ test("three findings share a line labelled for every note; two left over share o
   await open([SIGN_IN, LOG, { ...LOG, finding: 3 }]);
   expect(screen.getByRole("dialog", { name: "3 new tasks" })).toBeInTheDocument();
   expect(screen.queryByText(/both/)).toBeNull();
-  expect((screen.getByRole("textbox", { name: /^Add to every note Optional/ }) as HTMLTextAreaElement).value).toBe(CHECK);
+  expect((screen.getByRole("textbox", { name: "Add to every note" }) as HTMLTextAreaElement).value).toBe(CHECK);
   fireEvent.click(key("Add 3 tasks"));
   await flush();
-  expect(screen.getByRole("textbox", { name: /^Add to both notes Optional/ })).toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Add to both notes" })).toBeInTheDocument();
 });
 
 test("findings confirmed by different agents share no sentence", async () => {
@@ -295,13 +294,13 @@ test("New task adds a card, for nobody or for an agent", async () => {
   const { close } = await open();
   expect(key()).toBeDisabled(); // nothing to add yet
   type(title(), "Add retry metrics");
-  expect(says()).toBe("The card goes in To do. planner, or you, can give it to an agent later.");
+  expect(says()).toBeNull(); // given to nobody: no agent to tell
   fireEvent.click(key());
   await flush();
   expect(b.boardAdd).toHaveBeenCalledWith("shop", "Add retry metrics", null, undefined, undefined);
   expect(close).toHaveBeenCalledWith(true, undefined);
   give("Not assigned yet", "builder-1");
-  expect(says()).toBe("The card goes in To do. builder-1 is told now and moves the card as it works.");
+  expect(says()).toBe("builder-1 is told as soon as you add it.");
   b.boardAdd.mockResolvedValue({ card, told: "not_running" });
   fireEvent.click(key());
   await flush();
@@ -319,7 +318,7 @@ test("an agent that is still starting is told once it has its brief", async () =
   const { close } = await open();
   type(title(), "Add retry metrics");
   give("Not assigned yet", "builder-1");
-  expect(says()).toBe("The card goes in To do. builder-1 is told once it has its brief.");
+  expect(says()).toBe("builder-1 is told once it has its brief.");
   b.boardAdd.mockResolvedValue({ card, told: "brief" });
   fireEvent.click(key());
   await flush();
