@@ -133,6 +133,7 @@ export function wordsOf(row: ActivityRow): Words {
   let what: ReactNode = titleOf(row, who?.name ?? "");
   let how: ReactNode = null;
   let why = [reason];
+  const used = m?.tokens ? `${tokens(m.tokens)} tokens used on it.` : ""; // by the agent before the fix: what a fix saves is not measured
 
   if (row.finding) {
     const f = row.finding;
@@ -140,12 +141,12 @@ export function wordsOf(row: ActivityRow): Words {
     why = [`${PRIORITY[f.priority]}, \`${f.file}\`, line ${f.line}`];
   } else if (row.action === "nudge" && auto) {
     if (m?.minutes != null && m.filling == null) [what, how] = [`No progress for ${m.minutes} min`, `Assieme ${didText(row)}`];
-    why = [m?.what ? sentence(upperFirst(m.what)) : reason];
+    why = [m?.what ? sentence(upperFirst(m.what)) : reason, used];
   } else if (row.action === "compact" && auto) {
     if (m?.memory_pct != null) [what, how] = [`Memory ${m.memory_pct}% full`, "Assieme freed it"];
-    why = [m?.what ? sentence(upperFirst(m.what)) : reason];
+    why = [m?.what ? sentence(upperFirst(m.what)) : reason, used];
   } else if (row.action === "tell" && auto) {
-    why = [m?.what ? sentence(upperFirst(m.what)) : reason];
+    why = [m?.what ? sentence(upperFirst(m.what)) : reason, used];
   } else if (row.kind === "finished") {
     if (row.task) [what, how] = [withCode(row.task), "finished"];
   } else if (row.kind === "answer") {
@@ -188,7 +189,7 @@ export function wordsOf(row: ActivityRow): Words {
 /** What came of Assieme's help, or whether an answer was read, before the row's actions. */
 function Outcome({ row }: { row: ActivityRow }) {
   const [mark, text]: [Mark | null, string] = row.outcome === "checking" ? ["checking", `Checking${row.check_until ? ` until ${row.check_until}` : ""}`]
-    : row.outcome === "fixed" && (row.action !== "quiet" || delivered(row)) ? ["done", row.measured?.tokens ? `About ${tokens(row.measured.tokens)} tokens saved` : "Fixed"]
+    : row.outcome === "fixed" && (row.action !== "quiet" || delivered(row)) ? ["done", "Fixed"]
     : row.outcome === "still_stuck" ? ["needs", "Still stuck"]
     : row.outcome === "stopped" ? [null, "Stopped"]
     : [null, unread(row) ? "Not read yet" : ""];
@@ -328,7 +329,6 @@ export default function Activity({ team, pollMs = 10000, roles: given }: { team:
     const good = list.filter((r) => helped(r) && !(r.id && notes[r.id])); // a note just written stays in sight
     if (good.length < 2) return list.map(draw);
     const rest = list.filter((r) => !good.includes(r));
-    const saved = good.reduce((n, r) => n + (r.measured?.tokens ?? 0), 0);
     const open = !!shownHelp[day];
     return (
       <>
@@ -337,8 +337,7 @@ export default function Activity({ team, pollMs = 10000, roles: given }: { team:
           <Who name="Assieme" agent={false} instrument="assieme" />
           <div className="activity-text">
             <div className="activity-first">
-              <span className="activity-words"><span className="line"><span className="what">Helped {good.length}{rest.some((r) => r.by === "auto") ? " more" : ""} times</span>
-                {saved > 0 && <> <span className="how">about {tokens(saved)} tokens saved</span></>}</span></span>
+              <span className="activity-words"><span className="line"><span className="what">Helped {good.length}{rest.some((r) => r.by === "auto") ? " more" : ""} times</span></span></span>
               <div className="activity-end"><TextAction size="sm" aria-expanded={open} onClick={() => setShownHelp((s) => ({ ...s, [day]: !open }))}>{open ? "Hide" : "Show"}</TextAction></div>
               <span className="activity-at" />
             </div>

@@ -414,7 +414,8 @@ const help = (id: string, over: Partial<ActivityRow> = {}) => row(id, { by: "aut
 test("help that worked is one line per day from two on, and Show opens it", async () => {
   await open([help("1"), row("y"), help("2"), help("c", { outcome: "checking", check_until: "14:32" }), help("w", { action: "quiet", from: "a", held_for: "b", waiting: true })]);
   const fold = screen.getByTestId(`helped-${today}`);
-  expect(fold).toHaveTextContent("Helped 2 more times about 170K tokens saved");
+  expect(fold).toHaveTextContent("Helped 2 more times");
+  expect(fold).not.toHaveTextContent("token");
   expect(screen.queryByTestId("row-1")).toBeNull();
   for (const id of ["y", "c", "w"]) screen.getByTestId(`row-${id}`); // still being checked, or still waiting
   const show = within(fold).getByRole("button", { name: "Show" });
@@ -427,6 +428,11 @@ test("help that worked is one line per day from two on, and Show opens it", asyn
 
 test("one fix keeps its row, and without other help the line leaves out more", async () => {
   await open([help("1"), help("2", { day: "2026-01-02" }), help("3", { day: "2026-01-02", measured: null }), help("4", { day: "2026-01-02", measured: null })]);
-  expect(within(screen.getByTestId("row-1")).getByText("About 85K tokens saved")).toBeInTheDocument();
-  expect(screen.getByTestId("helped-2026-01-02")).toHaveTextContent("Helped 3 times about 85K tokens saved");
+  expect(within(screen.getByTestId("row-1")).getByText("Fixed")).toBeInTheDocument();
+  expect(screen.getByTestId("helped-2026-01-02")).toHaveTextContent("Helped 3 times");
+});
+
+test("the tokens of a fix are what the agent used before it, never a saving", () => {
+  const measured = { minutes: 10, what: "the same test failed 4 times", tokens: 85_000 };
+  for (const action of ["nudge", "compact", "tell"]) expect(words({ by: "auto", action, agent: "dev", measured })[4]).toBe("The same test failed 4 times. 85K tokens used on it.");
 });
