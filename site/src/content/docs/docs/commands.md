@@ -9,7 +9,8 @@ The app does everyday work without any commands. Use `assieme` in Terminal for s
 
 ## Install it
 
-Open **Settings › General**, find **Command line tools** and click **Install**. Then check it in a new Terminal window:
+Open **Settings › General**, find **`assieme` in Terminal** and click **Install**. Then check it in a new Terminal
+window:
 
 ```bash
 assieme --help

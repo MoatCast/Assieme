@@ -37,8 +37,8 @@ keychain. Other places are not protected, such as a `.env` file in the project, 
 sign-in.
 
 When you choose the project folder, Assieme leaves unsaved files that look private out of the agents' copies, such as
-`.env`, `*.pem` and `*.key` files. If the agents need one, click **Include it**, or **Show files** and select it when
-there are several. Each agent then gets a copy, and Assieme does not save the file in git. Leaving a file out does not
+`.env`, `*.pem` and `*.key` files. If the agents need one, tick its box, or click **Show files** and tick it when there
+are several. Each agent then gets a copy, and Assieme does not save the file in git. Leaving a file out does not
 lock it: an agent can still read the original in your project folder. A file that is already in git is in every copy.
 
 ### Full control
@@ -170,8 +170,8 @@ A container is the strongest limit Assieme offers. The agent sees its own copy o
 files. Use one when an agent works with code or web pages you do not trust.
 
 1. Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) and open it.
-2. On the team page, open the agent's **More** and turn on **Run in a container**.
-3. The first time you use a coding agent in a container, click **Download and build** below the list of agents. This
+2. On the team page, click **•••** in the agent's row and turn on **Run in a container**.
+3. The first time you use a coding agent in a container, click **Download and build** in the agent's row. This
    downloads about 1.5 GB. Each coding agent has its own container.
 
 The agent signs in once for each project, inside the container. For Codex, Gemini CLI and OpenCode, you can turn on
@@ -214,15 +214,15 @@ Assieme contacts GitHub to look for updates. The [privacy policy](./privacy-poli
 Assieme reads the logs that the coding agents already save on your Mac. **Settings › Privacy** lists the main items that
 Assieme itself keeps:
 
-- **Activity**, for 30 days: which agent did what, why, and the answers you gave. To delete it now, click **Clear
-  activity…**.
+- **Activity**, for 30 days: which agent did what, why, and the answers you gave. To delete it now, click **Clear…**
+  beside **Activity**, then **Clear activity**.
 - **Messages that wait** for an agent, until they are delivered.
 - **The latest report** of an agent that is blocked, until it continues.
 
 The page also lists **Agent logs**. Assieme keeps them in `~/.local/state/assieme` and uses them to spot stuck agents.
 They can hold commands, parts of their output, error messages and the closing messages of Claude Code and Codex agents.
-They stay on your Mac, up to 100 MB, and the oldest are removed first. **Clear activity…** does not delete them. To
-delete them, click **Delete logs…** beside **Agent logs**, then **Delete logs**. You cannot undo this. The logs that
+They stay on your Mac, up to 100 MB, and the oldest are removed first. Clearing the activity does not delete them. To
+delete them, click **Delete…** beside **Agent logs**, then **Delete logs**. You cannot undo this. The logs that
 Claude Code and Codex save themselves stay.
 
 Commands can contain passwords, so in most places Assieme's window shows only the names of programs and files. Two

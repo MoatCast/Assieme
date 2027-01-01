@@ -26,12 +26,12 @@ Activity](./review-and-merge.md#when-an-agent-merges-for-you).
 
 ![The agent builder-2 asks whether a discount code should work in capitals and small letters alike. A click on Yes, both work answers it. The agent then updates the code, runs the tests and finishes.](../../assets/readme/needs-you.gif)
 
-The card shows the question, how long the agent has waited, and the task it is holding up. If the agent recommends
-an answer, the card says which one.
+The card shows the question and the task it is holding up. In the main window, point at the card's title to see since
+when the agent has waited. If the agent recommends an answer, the card says which one.
 
-Click an answer, or press its number: **1** for the first, **2** for the second. To use your own words, click **Write a
-reply** and type in the agent's terminal. If the terminal shows a list of options, first choose the one for your own
-answer, such as **Type something else**.
+Click an answer, or press its number: **1** for the first, **2** for the second. To use your own words, click the arrow
+icon (**Write a reply**) and type in the agent's terminal. If the terminal shows a list of options, first choose the one
+for your own answer, such as **Type something else**.
 
 If a Claude Code agent's question needs no answer, press **Esc** in its terminal. The agent stops there and leaves
 **Needs you**.
@@ -78,7 +78,7 @@ refuse most commands without asking you. The other coding agents ask about any c
 
 You do not have to wait for a question. Select the agent and type in its terminal.
 
-You can also start from **Team overview**. Click **+ New instruction** and choose one of these:
+You can also start from **Team overview**. Click **New instruction** and choose one of these:
 
 - **Ask planner**, for work that needs several agents. The planner splits it up and hands it out. It appears if the team
   has a planner, with that agent's name.
@@ -107,7 +107,7 @@ in these situations:
 The **Board** (**⌥⌘3**) lists the team's tasks under **To do**, **Doing**, **Review** and **Done**. Agents move their
 own cards as they work, and a planner adds the tasks it hands out.
 
-To add a task, choose **+ New instruction**, then **Add a Board task…**:
+To add a task, choose **New instruction**, then **Add a Board task…**:
 
 1. Under **What needs doing**, describe the task in one line. Put the details in **Notes**.
 2. Under **Give it to**, choose an agent, or leave the task unassigned.
@@ -136,8 +136,8 @@ Choose which notifications you get in **Settings › Notifications**. To stop th
 
 ## Answer once for the whole team
 
-The **Team brief**, in the top bar, holds the team's goal, constraints and decisions. Agents read it when they start and
-before they ask you for a decision.
+The **Team brief** holds the team's goal, constraints and decisions. To open it, click the team's name in the top bar
+and choose **Team brief…**. Agents read it when they start and before they ask you for a decision.
 
 When you click a suggested answer to a plain-text question, Assieme saves it in the brief as a decision. It does not
 save other answers itself. It tells agents to record them, but an agent can forget, so check the brief when the whole

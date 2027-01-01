@@ -75,7 +75,8 @@ wait their turn. Its tokens are counted, except for the Cursor CLI.
 
 [Install Assieme](./install.md) lists the plan, key or account that each one needs. Assieme can install any of them:
 open an agent's coding agent menu and click **Install…** beside the one you want. In your first team, this menu is under
-**More**. Assieme shows the command before it runs it. Gemini CLI and OpenCode also need [Node.js](https://nodejs.org).
+**•••** in the agent's row. Assieme shows the command before it runs it. Gemini CLI and OpenCode also need
+[Node.js](https://nodejs.org).
 
 ### Notes on each one
 
@@ -103,7 +104,8 @@ On the team page, describe the change in your own words, for example "add a test
 Code or Codex makes the change, which uses a small part of your plan. Assieme lists the differences below, under a
 heading such as **Claude Code made 2 changes**, with **Undo**.
 
-You can also click a setting of an agent. In your first team, the coding agent and the tools are under **More**:
+You can also click a setting of an agent. In your first team, the coding agent and the tools are under **•••** in its
+row:
 
 | Setting | What it controls |
 |---|---|
@@ -113,12 +115,12 @@ You can also click a setting of an agent. In your first team, the coding agent a
 | **Tools** | Which extra tools it can use |
 
 In a team of five agents or more, each agent is shown on one line with its role, coding agent and permissions. To choose
-its tools, click **More**.
+its tools, click **•••**.
 
-Open **More** to change its job, [its instructions](#read-and-change-the-instructions), the files it owns and the agent
+Click **•••** to change its job, [its instructions](#read-and-change-the-instructions), the files it owns and the agent
 it reports to. You can also run it in a container there, which needs Docker Desktop.
 
-To take an agent out of the team, click **More**, then **Remove from team**. **Undo** brings it back. A team keeps at
+To take an agent out of the team, click **•••**, then **Remove from team**. **Undo** brings it back. A team keeps at
 least one agent. To add one, click **Add an agent** below the list.
 
 Changes to a ready-made team apply to this team only.
@@ -156,21 +158,22 @@ To have new teams start at another level, open **Settings › Team rules** and c
 Each agent reads its instructions before it starts. Assieme writes them for its role, its permissions and its coding
 agent, for example how to run tests, when to ask and what to report. You can change every line.
 
-To open them on the team page, click **Read the instructions** under **What Assieme does for this team**, or open an
-agent's **More** and click **Edit** beside **Instructions**.
+To open them on the team page, click **Read** under **What Assieme does for this team**, or click **•••** in an
+agent's row and then the pencil icon beside **Instructions**.
 
-The panel has two parts: **Its part of the task**, and **How it works**, with one line for each instruction.
+The panel has two parts: **Its part of the task**, and **How it works**, with a title for each instruction. Click a
+title to read its words.
 
 | To | Do this |
 |---|---|
-| Change a line | Click it, type, and press **Return** |
-| Remove a line | Click it, then click **Delete** |
+| Change a line | Click its title, then type in the field that opens |
+| Remove a line | Click its title, then the bin icon (**Delete**) |
 | Add a line of your own | Click **Add a line** |
-| Undo your change to a line | Click **Put back Assieme's line** below it |
-| Give your lines to the other agents with the same role | Click **Use for builder-2 too** (the link names your agents) |
-| Use your lines in later teams | Click **Save as default for new builders** (the link names the role) |
+| Undo your change to a line | Click its title, then **Put back Assieme's line** |
+| Give your lines to the other agents with the same role | Open **Also use for** and choose the agent |
+| Use your lines in later teams | Open **Also use for** and choose **New builders** (the menu names the role) |
 
-The last two links are only on the team page, and only after you have changed or added a line. The panel keeps each
+**Also use for** is only on the team page, and only after you have changed or added a line. The panel keeps each
 change as you make it. Click **Done** to close it.
 
 If you choose another permission level, Assieme's own lines change with it. The lines you changed or added stay as you
@@ -182,8 +185,8 @@ command](./permissions-and-privacy.md#allow-or-block-one-command).
 
 ### Set the instructions for a role
 
-Open **Settings › Team rules**. Under **Instructions for each role**, click **Edit** beside **Planner**, **Builder**,
-**Reviewer** or **Tester**. New agents with that role start with your text, also in scheduled runs. Running agents get
+Open **Settings › Team rules**. Under **Instructions for each role**, click **Planner**, **Builder**, **Reviewer**
+or **Tester**. New agents with that role start with your text, also in scheduled runs. Running agents get
 the change at their next task, but lines you wrote for one agent stay as they are. To return to the original, click
 **Put back Assieme's text**.
 
@@ -191,10 +194,11 @@ the change at their next task, but lines you wrote for one agent stay as they ar
 
 You can add agents while the team is running:
 
-1. Press **⌘K** and choose **Add a builder to this team**.
+1. Click **Add agent** in the top bar, or press **⌘K** and choose **Add a builder to this team**.
 2. Choose the role, the coding agent and its permissions. The role does not have to be builder. The permissions start at
    **Safe**, whatever the rest of the team has.
-3. Set **How many** you want, up to 10 at once, and click **Add agent** (or **Add 3 agents**, with your own number).
+3. To add several, click **+** at the bottom of the panel, up to 10 at once. Then click **Add agent** (or **Add 3
+   agents**, with your own number).
 
 Each new agent gets its own copy of the project and the instructions for its role. One that can edit also gets its own
 branch.
@@ -209,9 +213,9 @@ To take an agent out, open its **•••** menu and choose **Remove … from t
 ## Change an agent while the team runs
 
 1. Select the agent, open its **•••** menu and choose **Agent details**.
-2. Change its **Instructions**, **Permissions**, **Coding agent** or **Tools**. For the instructions, click **Edit…**:
-   it opens [the same panel](#read-and-change-the-instructions). **Model** and **Effort** are in the coding agent's
-   menu.
+2. Change its **Instructions**, **Permissions**, **Coding agent** or **Tools**. For the instructions, click the pencil
+   icon: it opens [the same panel](#read-and-change-the-instructions). **Model** and **Thinking effort** are in the
+   coding agent's menu.
 3. Click **Save**. Changes to the instructions are not saved before this step.
 
 The agent gets the change at its next task, not in the middle of its work. A stopped agent gets it when it next starts.

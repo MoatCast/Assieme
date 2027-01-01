@@ -14,8 +14,8 @@ builds](./limits-and-schedules.md#full-tests-and-builds-take-turns).
 
 ## Switch between teams
 
-Click the team's name in the top bar to open the team menu, then click a team. The menu shows how many agents each team
-has, which teams need you and which have changes to review. Teams on [other machines](./other-machines.md) are listed
+Click the team's name in the top bar to open the team menu, then click a team. The menu shows which teams need
+you and which have changes to review. Teams on [other machines](./other-machines.md) are listed
 under the machine's name.
 
 ![The team menu, open over a team's window. The folder Work is open and holds the teams bookshop and payments-api. The folder Open source is closed and holds 3 teams.](../../../assets/pictures/window-bookshop.webp)

@@ -141,8 +141,9 @@ an instruction. Read each approval before you accept it: it shows what will happ
 
 ## Remove it
 
-In **Settings › General**, click **Remove** beside the app. This also removes a plugin that you added from GitHub. For the Claude app, remove it in the Claude app itself,
-under **Settings › Extensions › Assieme**.
+In **Settings › General**, open the **•••** menu beside the app and choose **Remove…**. This also removes a plugin that
+you added from GitHub. For the Claude app, remove it in the Claude app itself, under **Settings › Extensions ›
+Assieme**.
 
 ## Next step
 

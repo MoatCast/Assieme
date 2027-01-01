@@ -18,8 +18,9 @@ lists them under **To review**. Click one to open its review.
 While another team is running, open the team menu in the top bar: it shows which teams have changes to review, and lists
 stopped teams under **Stopped**. Click a stopped team to open its review.
 
-If several agents have changes, Assieme suggests an order. Click **Review in order** beside **To review** in the list to
-start with the first change. Changes that share no files come first. When two changes edit the same file, the card says
+If several agents have changes, Assieme suggests an order. Select an agent that has finished: its card shows **Merge
+order** and the place of this change, such as **Review 1 of 3 in merge order**. Use the arrows to go to the previous or
+the next change. Changes that share no files come first. When two changes edit the same file, the card says
 which to take first. The order looks only at shared files, so two changes to different files can still affect each
 other.
 
@@ -36,7 +37,7 @@ also names what Assieme did not check.
 |---|---|
 | Tests | Whether the project's tests pass on the agent's last commit, together with your branch |
 | Conflicts | Whether git can merge the change into your branch |
-| Shared files | Whether another agent changed the same files. Click **Compare with** to see both changes |
+| Shared files | Whether another agent changed the same files. Click the line to see both changes |
 | Uncommitted changes | Appears when the agent left edits out of its commit |
 | Your saved edits | Appears when the merge also brings edits of yours that Assieme saved for the team. It names the files |
 | Reviewer | Appears while a reviewer is still reading this change. You can merge without waiting |
@@ -104,13 +105,13 @@ text of the message goes.
 
 ## Read the changed lines
 
-Choose a file to see its changes. A reviewer agent's comments appear beside the lines they refer to. Click **Ignore** on
+Choose a file to see its changes. A reviewer agent's comments appear beside the lines they refer to. Click **×** on
 a comment you disagree with. Comments come from Claude Code and Codex reviewers that do not run in a container. For any
 other reviewer, read its terminal.
 
-**Open in editor** opens the file in Cursor, VS Code, Zed or Sublime Text, in that order. Assieme first looks for an
-editor whose terminal command is installed (`cursor`, `code`, `zed` or `subl`), then for one in your Applications
-folder. If it finds none, the file opens in your Mac's default text editor.
+The editor icon above the changed lines opens the file in Cursor, VS Code, Zed or Sublime Text, in that order. Assieme
+first looks for an editor whose terminal command is installed (`cursor`, `code`, `zed` or `subl`), then for one in your
+Applications folder. If it finds none, the file opens in your Mac's default text editor.
 
 For a web project, click **Start preview** to run the agent's version before you merge it. The preview runs with your
 permissions. If the agent changed the scripts that start it, Assieme asks you to read those changes first. The preview
@@ -185,9 +186,10 @@ read the change again and merge it. Assieme cannot send your version to an agent
 
 ### Resolve a conflict
 
-Click **Show conflicts ›** to see the files and lines, then click **Ask builder to resolve it**. Assieme starts merging
-your branch into the agent's copy, and the agent edits the conflicting files and commits the result. Your own branch
-does not change. When the agent has finished, read the change again before you merge it.
+Click the line **Conflicts with `main`** (it names your own branch) to see the files and lines, then click **Ask builder
+to resolve it**. Assieme starts merging your branch into the agent's copy, and the agent edits the conflicting files and
+commits the result. Your own branch does not change. When the agent has finished, read the change again before you merge
+it.
 
 Assieme starts this only when the agent has stopped working and has no uncommitted changes. For an agent in a container,
 resolve the conflict yourself with git.
@@ -226,7 +228,7 @@ In a team with [Full control](./permissions-and-privacy.md#full-control), the ag
 works alone, merges the work into your branch and pushes it. It does not ask you first. Assieme runs the tests on the
 result of each merge, and refuses the merge if they fail.
 
-**Activity** lists what the agent did. To see only these rows, choose the filter **By agents**.
+**Activity** lists what the agent did. To see only these rows, choose the filter **All agents**.
 
 | Row | What it tells you |
 |---|---|
@@ -272,7 +274,7 @@ A pull request does not stop the agent or remove its copy.
 
 ## Discard a change
 
-To reject a change, click **Discard builder's work…**, then confirm with **Discard 3 changes** (the button shows your
+To reject a change, click **Discard…** below the review, then confirm with **Discard 3 changes** (the button shows your
 own number). In a narrow window, the command is in the **•••** menu. This stops the agent and removes its branch and its
 copy. You can undo it from **Activity** for 24 hours, unless you have started the agent again. The agent's uncommitted
 edits come back too. Files that git ignores do not come back. For an agent in a container, uncommitted edits are lost.

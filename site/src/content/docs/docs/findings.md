@@ -26,7 +26,7 @@ A reviewer's comments on another agent's change are not findings. They appear in
 ## Open the Findings page
 
 In **Team overview**, click **View all findings**. You can also click an agent's line in the list, such as
-**3 findings ›**, or **View findings** on the card of an agent that has finished.
+**3 findings**, or **View findings** on the card of an agent that has finished.
 
 Open findings come first, with the highest priority at the top. Fixed and ignored findings follow. A new team starts
 with an empty list.
@@ -34,8 +34,8 @@ with an empty list.
 ## Read a finding
 
 Select a finding to see the explanation, the lines of code as they were when it was reported, and **Who checked it**. If
-a check has a recorded step, click it, such as **Step 21**, to see the command and its output. **Open in editor** opens
-the file.
+a check has a recorded step, click it, such as **Step 21**, to see the command and its output. The icon **Open in
+editor**, above the lines of code, opens the file.
 
 The line under each title gives its state:
 

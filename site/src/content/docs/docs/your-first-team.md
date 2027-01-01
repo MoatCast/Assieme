@@ -20,14 +20,14 @@ Open Assieme and click **Continue** on the Welcome page. The next page lists wha
 that needs attention has a button:
 
 - **Install** adds Apple's developer tools.
-- **Choose a coding agent…** installs one, such as Claude Code or Codex, if you have none.
+- **Choose…**, beside **Coding agent**, installs one, such as Claude Code or Codex, if you have none.
 - **Sign in** appears when a coding agent is installed but signed out. You need one that is signed in.
 
 Then click **Continue**.
 
 ## 2. Describe the task
 
-1. Click **Choose a project folder…** and pick a project from the list, or click **Choose a folder…** in the same menu.
+1. Click **Choose a project…** and pick a project from the list, or click **Choose a folder…** in the same menu.
    If a project is already filled in, check that it is the right one.
 2. Type the task in one line, or click a suggestion such as **Add missing tests**.
 3. Click **Continue**.
@@ -36,12 +36,13 @@ To start a team before you have a task, leave the field empty and click **Contin
 start and wait until you give them one.
 
 If the project has unsaved files, Assieme includes them, so that the agents see your latest work. Your branch and files
-stay as they are. Click **Show files** to leave out single files, or **Leave them out** to start from your last saved
-version.
+stay as they are. To start from your last saved version instead, clear the box **Include 5 unsaved files** (the box
+shows your own number). To leave out single files, click **Show files** and clear their boxes.
 
 Files that look private, such as `.env` or `*.key` files, are left out. If the agents need one, tick it under **Show
-files**. If it is the only unsaved file, click **Include it**. Each agent gets a copy, which is never saved in git.
-Include only what the task needs, because an agent can read the file.
+files**. If only private files are unsaved, tick the box that names the file, such as **Include `.env` (looks
+private)**, or the number of files. Each agent gets a copy, which is never saved in git. Include only what the task
+needs, because an agent can read the file.
 
 If the project has no saved version yet, click **Save and continue**.
 
@@ -79,7 +80,7 @@ The list on the left groups the agents by what they need from you:
 | **Done** or **To review** | The agent has finished. **To review** means it has changes for you to read |
 
 Click an agent to see its live terminal. If a Claude Code or Codex agent started subagents, the list shows how many are
-running. Click **Show history** above the terminal to see the task of each one and how long it has run.
+running. Click the clock icon (**Show history**) above the terminal to see the task of each one and how long it has run.
 
 You can close the window: the agents keep running, and Assieme stays in the menu bar.
 
@@ -88,9 +89,9 @@ time](./limits-and-schedules.md#full-tests-and-builds-take-turns). It starts by 
 
 ### See the whole team
 
-Click **Team overview** below the list of agents, or press **⌥⌘1**. It shows the task, how many tasks are done and the
-tokens used today. Click the tokens to set a daily limit. If an agent needs you, its card is here too. When several
-agents need you, click **Next** on the card to go to the following one.
+Click **Team overview** below the list of agents, or press **⌥⌘1**. It shows the task and how many tasks are
+done. If an agent needs you, its card is here too. When several agents need you, click **Next** on the card to go to the
+following one. The tokens used today are in the team menu, beside **Daily limits…**.
 
 Below the card, choose a view:
 
@@ -106,7 +107,7 @@ changes or [findings](./findings.md) for you to read.
 ### When an agent asks a question
 
 The agent moves to **Needs you**, and its question appears above its terminal. Click one of the answers, or click
-**Write a reply** to use your own words. If the question has no answer buttons, reply in the terminal.
+the arrow icon (**Write a reply**) to use your own words. If the question has no answer buttons, reply in the terminal.
 
 ![An agent's question above its terminal, with a button for each answer and Write a reply. After a click on an answer, the agent continues and finishes its work.](../../assets/readme/needs-you.gif)
 

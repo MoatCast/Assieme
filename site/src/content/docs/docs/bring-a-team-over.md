@@ -27,17 +27,18 @@ conversation.
 1. Open **Bring your team over**:
    - The first time you open Assieme, click **Moving from another tool?**.
    - Later, open a new team, click the project, and choose **Bring your team over from another tool**.
-2. Find your project in the list and click **Bring over**. If it is not there, click **Choose a project folder**.
+2. Find your project in the list and click **Bring over**. If it is not there, click
+   **Choose a folder or launch script…**, then **Choose a folder…**.
 3. Choose which workspaces to keep. Assieme leaves out those with no new work.
-4. Click **Continue to Team and start**.
+4. Click **Continue**.
 5. Check each agent, then start the team.
 
 Agents do not start before the last step.
 
 If your project folder has uncommitted files, Assieme shows the task page after step 4. Agents that get a new copy start
 with these files, except files that look private. To choose the files, click **Show files**. To start without them,
-click **Leave them out**. Then click **Continue**, or **Continue without a task**. These files are separate from the
-changes in your workspaces, which stay where they are.
+clear the box **Include 5 unsaved files** (the box shows your own number). Then click **Continue**, or **Continue
+without a task**. These files are separate from the changes in your workspaces, which stay where they are.
 
 ## What each workspace becomes
 
@@ -71,7 +72,7 @@ do not want it to run.
 ## Bring over a herdr team
 
 A herdr team works differently, because it can be read only from a saved workspace or a launch script. To use a script,
-click **a launch script** at the bottom of the list.
+click **Choose a folder or launch script…** below the list, then **Choose a launch script…**.
 
 - **Each agent gets a new copy and a new branch,** made from the branch that is open in your project folder. Merge the
   work you need into that branch first. Work that is only on an agent's old branch stays there.

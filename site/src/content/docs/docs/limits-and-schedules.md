@@ -10,25 +10,25 @@ slowing your Mac at the same time. A schedule starts a team at a set time, for e
 
 ## Set a daily limit
 
-1. Open the team's overview and click today's tokens at the top, for example **1.2M tokens today ›**. The **Daily
-   limits** panel opens.
-2. Under **The whole team**, type a number in millions of tokens. `3` means 3 million a day.
-3. To limit one agent, type a number in its row. It cannot be higher than the team's limit.
-4. Choose what happens **When a limit is reached**:
+1. Click the team's name in the top bar and choose **Daily limits…**. The **Daily limits** panel opens.
+2. Beside **Limit**, choose a limit for the whole team. `10M` means 10 million tokens a day. For another number, choose
+   **Other…** and type it in millions.
+3. To limit one agent, choose a limit in its row. It cannot be higher than the team's limit.
+4. Choose what happens **At a limit**:
    - **Pause and ask me** is the default.
    - **Keep going and tell me** only sends you a notification. **When you are needed** must be on in **Settings ›
      Notifications**.
 5. Click **Save**.
 
-Leave a field empty for no limit. A limit below today's use takes effect as soon as you save it.
+Choose **None** for no limit. A limit below today's use takes effect as soon as you save it.
 
-For an earlier warning, type a percentage in **Tell me at**, from 1 to 100. Assieme sends you a notification once a day
-when the team, or an agent with its own limit, reaches that share. It does the same for a Claude or Codex plan that the
-team's agents use, even if you set no daily limit.
+For an earlier warning, choose a percentage beside **Warn me at**, or **Other…** to type one from 1 to 100. Assieme
+sends you a notification once a day when the team, or an agent with its own limit, reaches that share. It does the same
+for a Claude or Codex plan that the team's agents use, even if you set no daily limit.
 
-To give each team you start in the app a limit, open **Settings › General** and choose a **Daily limit**. A new schedule
-for one agent also starts with this limit, and you can change it there. It does not apply to teams started with `assieme
-team start`.
+To give each team you start in the app a limit, open **Settings › General** and choose a **Daily limit for each new
+team**. A new schedule for one agent also starts with this limit, and you can change it there. It does not apply to
+teams started with `assieme team start`.
 
 ### What is counted
 
@@ -47,8 +47,8 @@ other agents wait until the paused agents continue. On the card, click one of th
 
 - **Allow 1M more** lets them continue today. The amount is about a fifth of the limit, and at least 1 million unless
   the limit is smaller.
-- **Keep paused** leaves them paused until the count starts again at midnight. For one agent, the button is **Keep it
-  paused until midnight**, and the agent then moves to **Paused**.
+- **Wait until midnight** leaves them paused until the count starts again. An agent that reached its own limit then
+  moves to **Paused**.
 
 After midnight, Assieme tells the agents with unfinished work to continue and delivers the messages that waited. An
 agent that had no work left and no waiting messages gets no message, so it uses no tokens. An agent that is asking you a
@@ -87,8 +87,8 @@ it starts. To run it at once, beside the other job, click **Start it now**.
 A command that has waited 9 minutes starts anyway. Short commands do not wait, such as a test of one file, a type check
 or a watcher.
 
-To change the number of jobs that run at once, open **Settings › Team rules** and set **Full tests and builds on this
-Mac** to **One at a time**, **Two** or **No limit**. **One at a time** is the default.
+To change the number of jobs that run at once, open **Settings › Team rules** and set **Full tests and builds**
+to **One at a time**, **Two** or **No limit**. **One at a time** is the default.
 
 The queue has these limits:
 
@@ -139,9 +139,10 @@ You get a notification if **When work finishes** is on in **Settings › Notific
 If a run could not start, you get a notification if **When you are needed** is on, and the schedule's row shows the
 reason. Click **Try again now**, or leave it until the next start time.
 
-To stop future runs, click **Pause schedule**. Click **Resume schedule** to start them again. To delete a schedule,
-click **Edit**, then **Delete schedule…**, and confirm with **Delete schedule**. The work from earlier runs stays in
-Review. Neither stops a run in progress: click **Stop run…** for that.
+To stop future runs, open the schedule's **•••** menu and choose **Pause schedule**. Click **Resume** to start them
+again. To delete a schedule, choose **Edit…** in the same menu, then **Delete schedule…**, and confirm with **Delete
+schedule**. The work from earlier runs stays in Review. Neither stops a run in progress: choose **Stop run…** in the
+menu for that.
 
 ## Next step
 

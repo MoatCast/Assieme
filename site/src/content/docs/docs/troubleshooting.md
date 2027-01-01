@@ -21,7 +21,7 @@ Assieme cannot start a team without this service.
 Your agents keep running, but Assieme does not send fixes or notifications. Click **Start the background service**. If
 no team is open, the message says "Assieme's service isn't running".
 
-You can check it at any time in **Settings › General**, under **Background service**. The button there is **Start it**.
+When the service is stopped, **Settings › General** says so at the top. The button there is **Start it**.
 
 ### Assieme does not quit
 
@@ -40,14 +40,14 @@ release](https://github.com/MoatCast/assieme/releases/latest) and replace the ap
 
 ## A coding agent is missing or signed out
 
-To check every coding agent again, open **Settings › General** and click **Run ready check**.
+To check every coding agent again, open **Settings › General** and click **Check again** beside **Ready check**.
 
 | What you see | What to do |
 |---|---|
 | The installer could not reach a website | Check your internet connection, then click **Try again** |
 | The coding agent installs with npm | Install [Node.js](https://nodejs.org), then try again. Gemini CLI and OpenCode need it |
-| No browser window opens for the sign-in | Click **Copy link**, if it is shown, and open the link in your browser. If not, click **Open the sign-in page again** |
-| **No sign-in after 5 min** | Click **Open the sign-in page again** or **Try again**, and finish in the browser within 5 minutes |
+| No browser window opens for the sign-in | Click **Copy link**, if it is shown, and open the link in your browser. If not, click **Open page again**, or **Open the sign-in page again** on an agent's card |
+| **No sign-in after 5 minutes** | Click **Open page again** or **Try again**, and finish in the browser within 5 minutes |
 | This account's plan does not include the coding agent | Sign in with another account, or choose another coding agent |
 
 If you installed a coding agent yourself, Assieme finds it without further setup.
@@ -81,9 +81,9 @@ Select the agent to see the reason. The rest of the team keeps working.
 | The folder is very large | Choose the folder of one project, not your home folder |
 | The folder has no saved version yet | Let Assieme save the first version. Agents work from a saved version of the project |
 | A git merge is in progress | Finish or cancel the merge in your terminal, then choose the folder again in Assieme |
-| Assieme needs Apple's developer tools | Click **Install developer tools**, and finish in the window that macOS opens |
-| The project has unsaved files | Click **Continue** to include them. Assieme saves them on a separate branch. To leave out some of them, click **Show files** and clear their boxes. To leave out all of them, click **Leave them out** |
-| A file "is left out because it looks private" | If the agents need it, click **Include it**. For several files, click **Show files** and select them. If the team then does not start because git does not ignore the file, add it to `.gitignore` or leave it out |
+| Assieme needs Apple's developer tools | Click **Install**, or **Install developer tools** in a schedule, and finish in the window that macOS opens |
+| The project has unsaved files | Click **Continue** to include them. Assieme saves them on a separate branch. To leave out some of them, click **Show files** and clear their boxes. To leave out all of them, clear the box **Include 5 unsaved files** (with your own number) |
+| A file "looks private" | It is left out. If the agents need it, tick its box. For several files, click **Show files** and tick the ones they need. If the team then does not start because git does not ignore the file, add it to `.gitignore` or leave it out |
 | The project already has a running team | Add an agent to that team, or stop it first |
 
 ## A team stopped
@@ -195,8 +195,8 @@ The card shows the reason and the last output.
 
 1. In Assieme, open **Settings › Notifications** and check which ones are on.
 2. In macOS, open **System Settings › Notifications › Assieme** and allow them.
-3. Check that a Focus is not on, and that you did not choose **Pause notifications for 1 hour** in Assieme's menu bar
-   menu.
+3. Check that a Focus is not on, and that you did not click the bell (**Pause notifications for 1 hour**) in Assieme's
+   menu bar menu.
 
 Assieme does not notify you about routine progress or about fixes that worked.
 
@@ -205,8 +205,9 @@ Assieme does not notify you about routine progress or about fixes that worked.
 1. If the background service does not start, click **Copy diagnostics** on that screen. The text holds your Assieme and
    macOS versions and the end of the service's log. Assieme replaces your home folder and email addresses in it, but
    read it before you share it.
-2. Click **Report a problem** in **Settings › General**, or open the [form on
-   GitHub](https://github.com/MoatCast/assieme/issues/new/choose). Say what you did, what you expected and what happened.
+2. In **Settings › General**, open the **•••** menu beside the Assieme version and choose **Report a problem**, or open
+   the [form on GitHub](https://github.com/MoatCast/assieme/issues/new/choose). Say what you did, what you expected and
+   what happened.
 
 The log is in `~/.local/state/assieme/service.log`.
 

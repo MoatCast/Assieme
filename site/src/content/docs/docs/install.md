@@ -84,17 +84,17 @@ machines](./other-machines.md) keep running.
 
 ## Add the command line tools
 
-The app does not need them. To use Assieme in scripts, open **Settings › General**, find **Command line tools** and
-click **Install**. This adds the `assieme` command to your terminal. If `~/.local/bin` is not on your PATH, Assieme
+The app does not need them. To use Assieme in scripts, open **Settings › General**, find **`assieme` in Terminal**
+and click **Install**. This adds the `assieme` command to your terminal. If `~/.local/bin` is not on your PATH, Assieme
 installs the command in `/usr/local/bin`, and macOS asks for your Mac password. [Commands](./commands.md) lists what it
 can do.
 
 ## Uninstall
 
 1. Review or merge any work you want to keep.
-2. In **Settings › General**, click **Remove** for the command line tools and for each app under **Use Assieme from
-   other apps**, if you installed them. For the Claude app, remove it in that app instead: **Settings › Extensions ›
-   Assieme**.
+2. In **Settings › General**, open the **•••** menu beside **`assieme` in Terminal** and choose **Remove**. Do the same
+   for each app under **Use Assieme from other apps**, if you installed them. For the Claude app, remove it in that app
+   instead: **Settings › Extensions › Assieme**.
 3. If you connected other machines, [remove each one](./other-machines.md#remove-a-machine). Otherwise, its agents and
    Assieme's background service keep running there.
 4. Choose **Quit Assieme…** from the menu bar icon. This also stops the background service.

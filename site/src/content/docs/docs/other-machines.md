@@ -22,26 +22,26 @@ Assieme connects over SSH. It opens no port to the internet.
 1. Click the team name in the top bar (**No team running** if you have no team) and choose **Connect a machine…**.
    During the first setup, click **Cancel** to reach the top bar.
 2. Choose the machine:
-   - **From your SSH config** lists the hosts in `~/.ssh/config`.
-   - **Tailscale** lists the machines on your private network.
-   - **Enter a host by hand** takes an address such as `user@192.168.1.20`, and a port if it is not 22.
+   - The list starts with the hosts in `~/.ssh/config`.
+   - **On Tailscale** lists the machines on your private network.
+   - **Another machine** takes an address such as `user@192.168.1.20`, and a port if it is not 22.
 3. Click **Install and connect**.
 4. If this is the first connection, compare the fingerprint on the sheet with the one on the machine. The sheet shows
    the command to run there. If they match, click **Trust and connect**.
 
 Assieme then installs its background service in `~/.local/bin` on that machine. It does not need an administrator
 password. You can close the sheet while it installs. To see the result, choose **Connect a machine…** again, open
-**Connected machines** and click **Check** beside the machine.
+the **•••** menu beside the machine and choose **Check the connection**.
 
 At the end, Assieme checks for a coding agent that is installed and signed in. If it finds none, click **Set up a coding
 agent**. To sign in, click **Copy link** and open the link in the browser on your Mac. If the agent then asks for a
 code, click **Show details** and paste the code in the terminal.
 
-To cancel, click **Stop and remove the install**. A step that is already running finishes first.
+To cancel, click **Stop and remove**. A step that is already running finishes first.
 
 ## Start a team there
 
-1. Click **Start a team there** when the machine is connected. Later, open a new team, click **on This Mac** in the task
+1. Click **Start a team there** when the machine is connected. Later, open a new team, click **This Mac** in the task
    field and choose the machine.
 2. Type the path of the project on that machine, or choose one of the git repositories that Assieme suggests.
 3. Continue as you do for [a team on your Mac](./your-first-team.md).
@@ -63,7 +63,7 @@ few details:
 | A model on your Mac or your Claude plan lists [an agent's claims](./how-it-checks-claims.md) | A model on that machine or the Claude plan signed in there lists them. You choose once for each machine |
 | You can [schedule a run](./limits-and-schedules.md#schedule-a-run) | Schedules start teams only on your Mac |
 | **Settings › Fixes**, **Notifications** and the daily limit for new teams apply | **Settings › Fixes** and the daily limit for new teams apply there too. Your choices in **Notifications** do not: you get all notifications from that machine |
-| **Open in editor**, file links in a terminal and dropping files into a terminal work | They do not work from your Mac, because the files are on that machine |
+| Opening a file in your editor, file links in a terminal and dropping files into a terminal work | They do not work from your Mac, because the files are on that machine |
 
 ## When the connection is lost
 
@@ -92,7 +92,7 @@ sudo loginctl enable-linger -- "$USER"
 | Message | What to do |
 |---|---|
 | It asks for a password | The machine has no key of yours, or refused it. Run `ssh-copy-id user@192.168.1.20` in Terminal with your own address, then click **Try again** |
-| Its host key changed | Assieme did not connect and sent no data. If you reinstalled the machine, click **Copy command**, run the command in Terminal to remove the old key, then connect again. If you did not, find out why before you continue |
+| Its host key changed | Assieme did not connect and sent no data. If you reinstalled the machine, click **Copy**, run the command in Terminal to remove the old key, then connect again. If you did not, find out why before you continue |
 | It could not be reached | Check that the machine is on, and check the address |
 
 ## Update Assieme there
@@ -100,7 +100,7 @@ sudo loginctl enable-linger -- "$USER"
 After you update Assieme on your Mac, update it on each machine:
 
 1. Click the team name in the top bar and choose **Connect a machine…**.
-2. Open **Connected machines** and click **Check** beside the machine.
+2. Open the **•••** menu beside the machine and choose **Check the connection**.
 3. If Assieme there is older, click **Update it**.
 
 The agents keep running during the update.
@@ -109,7 +109,7 @@ The agents keep running during the update.
 
 1. Stop the machine's teams first, if you do not want them to continue.
 2. Click the team name in the top bar and choose **Connect a machine…**.
-3. Open **Connected machines** and click **Remove** beside the machine, then confirm.
+3. Open the **•••** menu beside the machine and choose **Remove…**, then confirm.
 
 Your Mac stops showing the machine and its teams. The projects, the agents' branches and Assieme's own files stay on the
 machine, and agents that are running there continue.
