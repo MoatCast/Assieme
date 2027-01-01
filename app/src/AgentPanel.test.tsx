@@ -33,7 +33,7 @@ const DETAIL = (over: Partial<AgentDetail> = {}): AgentDetail => ({
 });
 
 const show = async (p: Pane, over: Partial<Parameters<typeof AgentPanel>[0]> = {}) => {
-  const props = { team: "shop", pane: p, fixes: [], waiters: [], failed: null, review: null, delivery: { deliver: vi.fn(), busy: false, done: null }, onReview: vi.fn(), onChanged: vi.fn(), onFullSize: vi.fn(), ...over };
+  const props = { team: "shop", pane: p, fixes: [], failed: null, review: null, delivery: { deliver: vi.fn(), busy: false, done: null }, onReview: vi.fn(), onChanged: vi.fn(), onFullSize: vi.fn(), ...over };
   const r = render(<AgentPanel {...props} />);
   await flush();
   return { ...r, props };
@@ -113,8 +113,7 @@ test("an agent that waits for its turn says who runs and until when, and starts 
 });
 
 test("a question: since when it asks, the question, its answers and a reply link", async () => {
-  await show(pane("planner", { state: "asking", since_s: 720, fix: Q("Ship the retry change behind a flag, or straight to main?") }),
-    { waiters: ["builder-1", "reviewer"] });
+  await show(pane("planner", { state: "asking", since_s: 720, fix: Q("Ship the retry change behind a flag, or straight to main?") }));
   const card = screen.getByTestId("card");
   expect(label()).toBe("Asking you"); // no names of the agents that wait
   expect(within(card).getByText(/^Waiting for you since \d\d:\d\d$/).closest("[role=tooltip]")).not.toBeNull();
@@ -989,7 +988,7 @@ test("the sent Notice: it waits while pointed at, and Escape closes it without b
   }
 });
 
-test("at 750 the history folds to one line under the terminal; its links open the details and Activity, and keys wrap", async () => {
+test("in a narrow window the history takes the terminal's place, and keys wrap", async () => {
   const style = document.createElement("style");
   style.textContent = uiCss + panelCss;
   document.head.append(style);
@@ -997,19 +996,30 @@ test("at 750 the history folds to one line under the terminal; its links open th
   win.className = "window";
   win.setAttribute("data-narrow", "");
   try {
-    b.agentDetail.mockResolvedValue(DETAIL({ recent: [{ at: "14:19", text: "Asked you: flag or main" }] }));
-    const onActivity = vi.fn();
-    const props = { team: "shop", pane: pane("planner", { state: "asking", fix: Q("Go?") }), fixes: [fixRow("planner", "fixed", "14:02")], waiters: [],
-      failed: null, review: null, delivery: { deliver: vi.fn(), busy: false, done: null }, onReview: vi.fn(), onChanged: vi.fn(), onFullSize: vi.fn(), onActivity };
-    render(<AgentPanel {...props} />, { container: win });
+    const props = { team: "shop", pane: pane("planner", { state: "asking", fix: Q("Go?") }), fixes: [fixRow("planner", "fixed", "14:02")], narrow: true,
+      failed: null, review: null, delivery: { deliver: vi.fn(), busy: false, done: null }, onReview: vi.fn(), onChanged: vi.fn(), onFullSize: vi.fn() };
+    const { rerender } = render(<AgentPanel {...props} />, { container: win });
     await flush();
-    const fold = document.querySelector(".panel-fold")!;
-    expect(getComputedStyle(fold).display).toBe("flex");
-    expect(getComputedStyle(document.querySelector(".panel-side")!).display).toBe("none");
-    expect(fold.querySelector(".last")!.textContent).toBe("14:19 Asked you: flag or main");
-    fireEvent.click(within(fold as HTMLElement).getByRole("button", { name: "Assieme: 1 ›" }));
-    expect(onActivity).toHaveBeenCalled();
-    fireEvent.click(within(fold as HTMLElement).getByRole("button", { name: "What planner did ›" }));
+    const terminal = screen.getByTestId("xterm");
+    const place = document.querySelector<HTMLElement>(".panel-term")!;
+    const inPlace = () => [getComputedStyle(place).display !== "none", !!screen.queryByRole("region", { name: "What planner and Assieme did" })];
+    const openHistory = () => fireEvent.click(screen.getByRole("button", { name: "Show history" }));
+    expect(inPlace()).toEqual([true, false]); // opens at its terminal, whatever was chosen in a wide window
+    openHistory();
+    expect(inPlace()).toEqual([false, true]);
+    expect(screen.getByTestId("xterm")).toBe(terminal); // still the same one
+    fireEvent.click(screen.getByRole("button", { name: "Hide history" }));
+    expect(inPlace()).toEqual([true, false]);
+    openHistory();
+    fireEvent.click(screen.getByRole("button", { name: "Write a reply" })); // answered in the terminal
+    expect(inPlace()).toEqual([true, false]);
+    expect(document.activeElement).toBe(place);
+    openHistory();
+    rerender(<AgentPanel {...props} pane={pane("planner")} focusTell={1} />);
+    expect(inPlace()).toEqual([true, false]);
+    expect(document.activeElement).toBe(place);
+    expect(localStorage.getItem("assieme.history")).toBe("1"); // the wide window's choice stays
+    rerender(<AgentPanel {...props} />);
     expect(getComputedStyle(document.querySelector(".ui-card-actions")!).flexWrap).toBe("wrap");
     expect(getComputedStyle(document.querySelector(".ui-card-actions > .card-buttons")!).display).toBe("contents"); // its keys wrap in that row
   } finally {

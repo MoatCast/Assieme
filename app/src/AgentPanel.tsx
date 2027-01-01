@@ -197,7 +197,7 @@ const sentOf = (a: Answer, p: Pane) => ({ label: a.label!, at: a.held?.at ?? clo
 const HISTORY_KEY = "assieme.history";
 const ASKS = ".agent-panel > .ui-card.needs, .agent-panel > .ui-card.note";
 
-export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, cut, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, onAnswered, focusTell, delivery, queue, mark, onActivity, onMerged, onNotice }: {
+export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fixes, failed, waitsFor, cut, review, watchOnly = false, full = false, alone = false, done = false, onFindings, onReview, onChanged, onFullSize, answered = null, onAnswered, focusTell, delivery, queue, mark, narrow = false, onMerged, onNotice }: {
   team: string;
   pane: Pane;
   /** The team's agents: others stopped by the same cause share one card, and the usage warning names those on its plan. */
@@ -206,8 +206,6 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   limits?: Record<string, Limit>;
   /** Assieme's fix rows for this agent, newest first. */
   fixes: ActivityRow[];
-  /** Not shown: the card names the task that waits, not the agents. WindowPanel still passes it. */
-  waiters?: string[];
   /** Its start failed: why, and when ("14:30"). */
   failed: { reason: string; at: string | null } | null;
   /** It hasn't started: what it waits for before it starts by itself. */
@@ -240,8 +238,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   queue?: ReviewQueue;
   /** The person's follow-up mark on this agent. */
   mark?: { on: boolean; toggle: () => void };
-  /** The narrow window's "Assieme: 1 ›": Activity, where Assieme's work on it is listed. */
-  onActivity?: () => void;
+  /** The window has no room for the history beside the terminal: it takes the terminal's place. */
+  narrow?: boolean;
   /** A merge from the finished card (its claim check answered). */
   onMerged?: (m: MergeResult) => void;
   /** What stays to be said once this panel has gone. */
@@ -264,6 +262,8 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
   const [elsewhere, setElsewhere] = useState(false); // the terminal shows in another window (Paper "More windows 4")
   const [now, setNow] = useState(Date.now());
   const [history, setHistory] = useState(() => localStorage.getItem(HISTORY_KEY) === "1");
+  const [over, setOver] = useState(false); // in a narrow window: the history is open in the terminal's place, not remembered
+  const [toTerm, setToTerm] = useState(0);
   const term = useRef<HTMLDivElement>(null);
   const [typing, setTyping] = useState(false); // typing goes to the terminal
   // a terminal that leaves the page with the focus in it says no blur: another agent's, or one taken by another window
@@ -312,16 +312,22 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answered]);
 
+  const reply = () => {
+    setOver(false);
+    setToTerm((n) => n + 1);
+  };
+  useEffect(() => { if (toTerm) term.current?.focus(); }, [toTerm]); // once it is drawn again
   // "New instruction" opens this agent with typing in its terminal; one that needs the person opens at that card.
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!focusTell) return;
     const card = panel.current?.querySelector<HTMLElement>(ASKS);
-    if (card) card.tabIndex = -1;
-    (card ?? term.current)?.focus();
+    if (!card) return reply();
+    setOver(false);
+    card.tabIndex = -1;
+    card.focus();
   }, [focusTell]);
 
-  const reply = () => term.current?.focus();
   const replyHere: Reply | undefined = pane.reachable === false ? undefined
     : { draft, setDraft, restored, last: replied, sent: (s) => { setDraft(null); setReplied(s); onChanged(); } };
   const act = async (call: () => Promise<{ ok: boolean; detail: string }>) => {
@@ -424,7 +430,9 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
     <IconButton icon="flag" on={mark.on} aria-label={`Mark ${role} for follow-up`} tip={mark.on ? "Remove the mark" : "Mark for follow-up"}
       keys={alone ? undefined : "⌘⇧L"} onClick={mark.toggle} />
   );
-  const beside = !full && !watchOnly && !alone; // its history has room beside the terminal
+  const beside = !full && !watchOnly && !alone; // its history can be shown
+  const open = beside && (narrow ? over : history);
+  const covered = narrow && open;
   const showHistory = (open: boolean) => {
     setHistory(open);
     try { localStorage.setItem(HISTORY_KEY, open ? "1" : ""); } catch { /* not remembered */ }
@@ -447,9 +455,9 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
         </div>
       ) : (
         // its line is kept while it loads, so the card's keys never move
-        <PanelHeader name={role} mono line={subtitle || "\u00a0"} hint={typing && !watchOnly && here && "⌘L to leave the terminal"} end={<>
+        <PanelHeader name={role} mono line={subtitle || "\u00a0"} hint={typing && !watchOnly && here && !covered && "⌘L to leave the terminal"} end={<>
           {flag}
-          {beside && <IconButton icon="history" on={history} aria-expanded={history} onClick={() => showHistory(!history)} />}
+          {beside && <IconButton icon="history" on={open} aria-expanded={open} onClick={() => (narrow ? setOver(!over) : showHistory(!history))} />}
           {here && <IconButton icon={full ? "shrink" : "expand"} onClick={() => onFullSize?.(!full)} />}
           {menu}
         </>} />
@@ -466,7 +474,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
         </Notice>
       )}
       <div className="panel-lower">
-        <div className="panel-term" ref={term} data-terminal tabIndex={-1}
+        <div className="panel-term" ref={term} data-terminal tabIndex={-1} hidden={covered}
           onFocus={(e) => {
             if (e.target === e.currentTarget) e.currentTarget.querySelector<HTMLElement>("textarea")?.focus();
             else if (e.target.matches("textarea")) setTyping(true); // the terminal's own; the find bar is an input
@@ -478,14 +486,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
             <TerminalFrame focused={typing} foot={<MessageWaiting key={role} pane={pane} delivery={delivery} />}>{terminal}</TerminalFrame>
           )}
         </div>
-        {beside && (
-          <div className="panel-fold">
-            <span className="last">{d?.recent[0] && <><time>{d.recent[0].at}</time> {d.recent[0].text}</>}</span>
-            <TextAction size="sm" onClick={() => setDetails(true)}>What <code>{role}</code> did ›</TextAction>
-            {fixes.length > 0 && <button type="button" className="assieme" onClick={onActivity}>Assieme: {fixes.length} ›</button>}
-          </div>
-        )}
-        {beside && history && <AgentHistory team={team} pane={pane} recent={d?.recent} fixes={fixes} onChanged={onChanged} />}
+        {open && <AgentHistory team={team} pane={pane} recent={d?.recent} fixes={fixes} onChanged={onChanged} />}
       </div>
       {details && <AgentDetail team={team} role={role} alone={alone} onClose={() => setDetails(false)} onChanged={onChanged} />}
       {removing && (

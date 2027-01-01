@@ -79,7 +79,6 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           waitsFor={waitsFor} panes={map.panes} limits={map.limits ?? {}} full={full} onFullSize={setFull}
           watchOnly={map.found && !map.run_by_assieme}
           fixes={map.done.filter((r) => (r.agent === selectedPane.role || heldFor(r, selectedPane.role) === selectedPane.role) && r.day === dayKey())}
-          waiters={map.waits.filter((x) => x.to === selectedPane.role).map((x) => x.from)}
           failed={failedStart(starting, team, selectedPane.role, map.panes)}
           review={waiting.find((x) => x.team === team && x.role === selectedPane.role) ?? null}
           done={agentFinished(model, selectedPane.role)}
@@ -88,7 +87,7 @@ export default function WindowPanel({ team, map, model, sel, waiting, starting, 
           onChanged={refresh} onReview={onReview} answered={answers[`${team}/${selectedPane.role}`]} onAnswered={(a) => onAnswer(selectedPane.role, a)} focusTell={focusTell} delivery={delivery}
           queue={{ order: model.order, past, onSelect: onSelectAgent, onPass }}
           mark={{ on: marks.on.includes(selectedPane.role), toggle: () => marks.toggle(selectedPane.role) }}
-          onActivity={() => onSelect({ kind: "view", view: "activity" })} onMerged={onMerged} onNotice={onRemoved} />
+          narrow={narrow} onMerged={onMerged} onNotice={onRemoved} />
       )}
       {!review && sel?.kind === "findings" && (findings ? (
         <Findings key={team} team={team} data={findings} panes={map.panes} waiting={waiting} open={sel.finding} narrow={narrow}
