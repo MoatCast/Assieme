@@ -36,7 +36,7 @@ function RoleLines({ kind, team, lines, onSave, onClose }: { kind: string; team:
     <Instructions title={`Instructions for new ${kind}s`} subtitle={`Running ${kind}s get a change at their next task.`}
       icon={<Musician instrument={guessSeat(kind).musician} state="working" role={kind} noDot />}
       links={ownLines(mine) && <TextAction size="sm" align="start" onClick={() => setMine(null)}>Put back Assieme’s text</TextAction>}
-      who={writtenFor(team.find((r) => r.name === kind)!, team)} lines={mine} onLines={setMine} asked={asked} name={kind} onClose={() => setClosing(true)} />
+      who={writtenFor(team.find((r) => r.name === kind)!)} lines={mine} onLines={setMine} asked={asked} name={kind} onClose={() => setClosing(true)} />
   );
 }
 

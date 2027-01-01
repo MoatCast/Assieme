@@ -340,7 +340,7 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
       {open === "brief" && (
         <Instructions title={<>Instructions for <code>{role}</code></>}
           icon={playing ? <Musician instrument={playing} state="idle" role={role} noDot /> : undefined}
-          who={writtenFor({ ...asRole, kind: tools?.role_kind ?? guessKind(role) }, people)}
+          who={writtenFor({ ...asRole, kind: tools?.role_kind ?? guessKind(role) })}
           brief={brief} onBrief={(text) => { setBefore(null); form.set({ brief: text }); }} lines={lines} onLines={(l) => form.set({ lines: l })}
           asked={asked} name={role} onClose={() => setOpen(null)} />
       )}

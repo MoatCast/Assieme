@@ -545,7 +545,9 @@ test("a line written for one agent starts with it; Settings' lines for its role 
   const panel = within(screen.getByRole("dialog", { name: "Instructions for builder" }));
   fireEvent.click(panel.getByRole("button", { name: "Add a line" }));
   fireEvent.change(panel.getByLabelText("Your line"), { target: { value: "Write in English." } });
-  fireEvent.click(panel.getByRole("button", { name: "Save as default for new builders" }));
+  fireEvent.click(panel.getByRole("button", { name: "Also use for" }));
+  fireEvent.click(panel.getByRole("menuitemradio", { name: /^New builders/ }));
+  expect(panel.getByRole("menuitemradio", { name: /^New builders/ })).toHaveAttribute("aria-checked", "true");
   expect(b.setSetting).toHaveBeenCalledWith("lines.builder", { changed: {}, added: ["Write in English."] });
   fireEvent.click(panel.getByRole("button", { name: "Done" }));
   fireEvent.click(button("Start 2 agents"));

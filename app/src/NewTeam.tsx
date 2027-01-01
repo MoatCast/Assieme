@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import ConnectSheet from "./ConnectSheet";
 import { GET_DOCKER } from "./container";
-import Instructions, { forLines, GiveLines, useRulesLines, writtenFor } from "./Instructions";
+import Instructions, { forLines, useRulesLines, writtenFor } from "./Instructions";
 import Musician from "./Musician";
 import RoleMoreSheet from "./RoleMoreSheet";
 import { assignMusicians } from "./band";
@@ -796,16 +796,15 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
           onEdit={(c) => edit(moreOf, c)} onBrief={() => setBriefOf(moreOf)} onInstructions={() => setInstructionsOf(moreOf)} onClose={() => setMoreOf(null)} />
       )}
       {reading && (
-        <Instructions key={reading.name} title={<>Instructions for <code>{reading.name}</code></>} subtitle="It reads this text before it starts. Edit, add or delete any line."
-          icon={<Musician instrument={seats[instructionsOf!].musician} state="idle" role={reading.name} noDot />} who={writtenFor({ ...reading, kind: kindOf(reading) }, roles)}
+        <Instructions key={reading.name} title={<>Instructions for <code>{reading.name}</code></>}
+          icon={<Musician instrument={seats[instructionsOf!].musician} state="idle" role={reading.name} noDot />} who={writtenFor({ ...reading, kind: kindOf(reading) })}
           brief={reading.brief} onBrief={(brief) => edit(instructionsOf!, { brief })} lines={linesOf(reading)} onLines={(l) => edit(instructionsOf!, { lines: l })}
-          asked={asked} name={reading.name} onClose={() => setInstructionsOf(null)} links={<>
-            {alike.length > 0 && <GiveLines lines={linesOf(reading)} theirs={linesOf(alike.find((r) => !sameLines(linesOf(r), linesOf(reading))) ?? alike[0])}
-              label={`Use for ${andList(alike.map((r) => r.name))} too`} given={`${andList(alike.map((r) => r.name))} ${alike.length === 1 ? "has" : "have"} the same lines.`}
-              onGive={() => { setRoles(roles.map((r) => (alike.includes(r) ? { ...r, lines: linesOf(reading) ?? {} } : r))); touched(); }} />}
-            {kindOf(reading) && <GiveLines lines={linesOf(reading)} theirs={lines[kindOf(reading)!]} label={`Save as default for new ${kindOf(reading)}s`}
-              given={`Default for new ${kindOf(reading)}s.`} onGive={() => saveLines(kindOf(reading)!, linesOf(reading) ?? {})} />}
-          </>} />
+          asked={asked} name={reading.name} onClose={() => setInstructionsOf(null)} also={[
+            ...alike.map((r) => ({ label: r.name, mono: true, same: sameLines(linesOf(r), linesOf(reading)),
+              onUse: () => { setRoles(roles.map((x) => (x === r ? { ...x, lines: linesOf(reading) ?? {} } : x))); touched(); } })),
+            ...(kindOf(reading) ? [{ label: `New ${kindOf(reading)}s`, detail: "In every team you start from now on",
+              same: sameLines(linesOf(reading), lines[kindOf(reading)!]), onUse: () => saveLines(kindOf(reading)!, linesOf(reading) ?? {}) }] : []),
+          ]} />
       )}
       {briefOf !== null && roles[briefOf] && perms && (
         <BriefEditor role={roles[briefOf]} roles={roles} project={project} installed={installed} kinds={kinds} table={perms} asker={asker}

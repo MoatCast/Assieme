@@ -1,35 +1,32 @@
-/* Paper "Instructions": the text an agent reads before it starts, a row for each line. */
-.ui-side:has(.instr) { width: 640px; }
+/* Paper "Instructions": the text an agent reads before it starts, then a title for each line, which opens to its words. */
 .instr { display: flex; flex-direction: column; gap: var(--spacing-5); }
 .instr-part { display: flex; flex-direction: column; gap: var(--spacing-2); }
-.instr-part[data-row="brief"] { gap: var(--spacing-1); }
+.instr-head { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-2); min-height: var(--size-hit); }
+.instr-head .ui-icon-button { margin-right: calc(var(--spacing-1) * -1); } /* the pencil's drawing on the edge */
 .instr-label { color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
 .instr-soft { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.instr-box { display: flex; flex-direction: column; overflow: clip; border-radius: var(--radius-card); background: var(--color-surface);
-  box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
-.instr-line { display: flex; flex-direction: column; gap: var(--spacing-1); margin: 0 1px; padding: var(--spacing-2) calc(var(--spacing-4) - 1px); }
-.instr-line + .instr-line { border-top: 1px solid var(--color-border); }
-.instr-line:not(.add, .deleted):hover { background: var(--color-raised); }
-.instr-line.on, .instr-line.on:hover { background: var(--color-key-secondary); }
-.instr-line.add { padding-block: var(--spacing-1); }
-.instr-line.add .ui-text-action { align-self: flex-start; }
-/* An added line keeps its note at the end of the row until it is edited. */
-.instr-line.added:not(.on) { flex-direction: row; align-items: center; gap: var(--spacing-2); padding-block: var(--spacing-1); }
-.instr-line.added:not(.on) > .instr-text { flex: 1; min-width: 0; }
-.instr-line.added:not(.on) > .instr-yours { flex-shrink: 0; gap: var(--spacing-2); }
-.instr-text, .instr-field { box-sizing: border-box; padding: 0; border: 0; background: none; color: var(--color-text);
-  font: var(--text-sm)/var(--leading-body) var(--font-ui); text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
-button.instr-text { width: 100%; min-height: var(--size-hit); border-radius: var(--radius-xs); cursor: text; }
-button.instr-text:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.instr-text code { font-family: var(--font-code); }
-.instr-line.deleted > .instr-text { color: var(--color-text-mute); text-decoration: line-through; }
+.instr-brief, .instr-row, .instr-field, .instr-old { box-sizing: border-box; margin: 0; padding: 0; border: 0; background: none; color: var(--color-text);
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); text-align: left; overflow-wrap: anywhere; }
+.instr-brief, .instr-field, .instr-old { white-space: pre-wrap; }
+.instr :is(.instr-brief, .instr-row, .instr-field, .instr-old) code { font-family: var(--font-code); }
+.instr-brief { width: 100%; min-height: var(--size-hit); border-radius: var(--radius-xs); cursor: text; }
+.instr-line { border-top: 1px solid var(--color-border); }
+.instr-row { display: flex; align-items: center; gap: var(--spacing-2); width: 100%; padding-block: var(--spacing-3); border-radius: var(--radius-xs); cursor: pointer; }
+.instr-row[aria-expanded="true"] { padding-bottom: var(--spacing-2); } /* its field follows closely */
+.instr-row .title { flex: 1; min-width: 0; }
+.instr-row .state { flex-shrink: 0; color: var(--color-text-soft); }
+.instr-row svg { flex-shrink: 0; color: var(--color-text-soft); }
+.instr-brief:focus-visible, .instr-row:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.instr-row[aria-expanded="true"]:not(.own) + .ui-tip { display: none; } /* the words are on screen */
+.instr-line.deleted .title { color: var(--color-text-mute); text-decoration: line-through; }
+.instr-open { display: flex; flex-direction: column; gap: var(--spacing-2); padding-bottom: var(--spacing-3); }
+.instr-old { color: var(--color-text-soft); }
+.instr-acts { display: flex; align-items: center; gap: var(--spacing-2); }
+.instr-acts .ui-icon-button { margin-left: auto; margin-right: calc(var(--spacing-1) * -1); }
 /* The hidden copy of the text gives the field its height. */
-.instr-field { display: grid; }
+.instr-field { display: grid; padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-row); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
 .instr-field::after { content: attr(data-text) " "; visibility: hidden; }
 .instr-field::after, .instr-field > textarea { grid-area: 1 / 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .instr-field > textarea { margin: 0; padding: 0; border: 0; outline: none; resize: none; overflow: hidden; background: none; color: inherit; font: inherit; }
-[data-row="brief"] > .instr-field { padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-key); background: var(--color-surface);
-  box-shadow: var(--color-focus) 0 0 0 2px inset; }
-.instr-line:has(textarea:focus-visible) { box-shadow: var(--color-focus) 0 0 0 2px inset; }
-.instr-yours { display: flex; align-items: center; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.instr-field:has(textarea:focus-visible) { box-shadow: var(--color-focus) 0 0 0 2px inset; }
 .instr-links { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-3); margin-right: auto; }
