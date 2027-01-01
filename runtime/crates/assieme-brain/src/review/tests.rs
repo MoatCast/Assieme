@@ -729,6 +729,9 @@ fn a_board_card_says_when_its_result_no_longer_holds() {
     calls();
     assert_eq!(card(), holds);
     assert_eq!(calls(), untested, "the row's judgement is the card's: no git call more");
+    set("passed", json!(2));
+    set("failed", json!(0));
+    assert_eq!(card(), json!({"state": "ok", "text": "Tests pass, 9 of 9", "passed": 2, "failed": 0}));
     sh(&w.project, &["merge", "-q", "--ff-only", "assieme/t1/dev"]);
     assert_eq!(card(), json!({"state": "none", "text": "Tests passed earlier"}));
     calls();
@@ -773,6 +776,7 @@ fn a_teams_chosen_test_command_runs_in_place_of_none() {
     assert_eq!(w.review.test_command("t1").unwrap()["set"]["argv"], json!(["true"]));
     let first = w.review.tests_check("t1", &project, &dev, &tip, None, &["a.txt".into()], false, true);
     assert_eq!(first["state"], "running", "the stored could-not-run result went with the new command");
+    assert!(first.get("at").is_none(), "a run that goes on has not ended: {first}");
     let at = std::time::Instant::now();
     while w.review.stored_tests(&project, &tip).is_some_and(|t| t["state"] == "running") {
         assert!(at.elapsed() < Duration::from_secs(30), "the run never ended");
@@ -780,6 +784,9 @@ fn a_teams_chosen_test_command_runs_in_place_of_none() {
     }
     let done = w.review.stored_tests(&project, &tip).unwrap();
     assert_eq!((&done["state"], &done["command"]), (&json!("ok"), &json!("true")));
+    let shown = w.review.get("t1", "dev", false, false).unwrap()["checks"][0].clone();
+    let at = shown["at"].as_str().unwrap_or_default().as_bytes();
+    assert!(at.len() == 5 && at[2] == b':', "when the run ended, as HH:MM: {shown}");
     let refused = w.review.run_agent_tests("t1", "dev", "", "", &["rm".into(), "-rf".into(), "x".into()]);
     assert!(refused.is_err(), "Run the tests now runs only a test command");
 }
@@ -864,9 +871,13 @@ fn a_narrower_pass_does_not_hide_a_failed_run() {
     assert_eq!(checks(false)[0]["state"], "running");
     assert_eq!(finished(&w, &project, &tip)["state"], "bad");
 
+    let key = (project.clone(), tip.clone());
+    lock(&w.review.state).tests.get_mut(&key).unwrap()["at"] = json!("00:61"); // no run ends then
     w.review.run_agent_tests("narrow", "dev", "cd sub && just check", "", &[]).unwrap();
     finished(&w, &project, &tip);
     let shown = checks(false);
+    assert_eq!(shown[0]["at"], "00:61", "the kept run keeps its own time: {shown}");
+    assert!(shown[1]["at"].as_str().is_some_and(|at| at != "00:61"), "and the other has its own: {shown}");
     assert_eq!((&shown[0]["id"], &shown[0]["state"]), (&json!("tests"), &json!("bad")), "{shown}");
     assert_eq!(shown[0]["detail"].as_str().unwrap().lines().next(), Some("broken"), "{shown}");
     assert_eq!((&shown[1]["state"], &shown[1]["text"]), (&json!("ok"), &json!("cd sub && just check: Tests pass")));
@@ -2045,6 +2056,8 @@ fn work_that_conflicts_with_main_was_tested_alone() {
     commit(&w.project, "a.txt", "main\n");
     w.tested("dev", "ok");
     let (project, tip) = (w.project.display().to_string(), w.tip());
+    let key = (project.clone(), tip.clone());
+    lock(&w.review.state).tests.get_mut(&key).unwrap()["passed"] = json!(2);
     let stored = w.review.stored_tests(&project, &tip).unwrap();
     assert_eq!(w.review.tested_state("t1", "dev", &tip, &stored), Some("conflict"));
     let card = w.review.card("t1", "dev").unwrap()["tests"].clone();

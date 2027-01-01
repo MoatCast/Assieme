@@ -649,7 +649,13 @@ impl Review {
                 }
                 // a pass is one only of the work as it merges now; the words are those of the team's card
                 match self.tested_again(&project, refs.as_deref(), &branch, tip, &t) {
-                    Some("together") => json!({"state": "ok", "text": t["text"]}),
+                    Some("together") => {
+                        let mut v = json!({"state": "ok", "text": t["text"]});
+                        for k in ["passed", "failed"].into_iter().filter(|k| t.get(*k).is_some()) {
+                            v[k] = t[k].clone();
+                        }
+                        v
+                    }
                     Some("earlier") => json!({"state": "none", "text": "Tests passed earlier"}),
                     _ => json!({"state": "none", "text": "Tested on its own branch only"}),
                 }

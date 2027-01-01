@@ -381,10 +381,11 @@ pub(super) fn tested_on_top(project: &str, onto: &str, tip: &str, stored: &Value
     conflicts(project, onto, tip).filter(|files| !files.is_empty()).map(|_| "conflict")
 }
 
-/// Stores how a run of `tip` ended. `kept`: what stands instead when another command ran, with that run as its `extra`:
+/// Stores how a run of `tip` ended, and when (`at`). `kept`: what stands instead when another command ran, with that run as its `extra`:
 /// a failure whatever the other command says, any other result only beside a pass.
 fn store(state: &Mutex<State>, project: &str, tip: &str, kept: Option<Value>, mut result: Value) {
     let (key, mut st) = ((project.to_string(), tip.to_string()), lock(state));
+    result["at"] = crate::activity::hhmm(Some(crate::status::now_utc()));
     if let Some(mut main) = kept.filter(|k| k["state"] == "bad" || result["state"] == "ok") {
         main["extra"] = result;
         result = main;

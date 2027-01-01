@@ -220,7 +220,7 @@ fn ended(e: &Value, entries: &[Value], undone: &BTreeSet<String>, now: Timestamp
     })
 }
 
-fn hhmm(t: Option<Timestamp>) -> Value {
+pub(crate) fn hhmm(t: Option<Timestamp>) -> Value {
     t.map_or(Value::Null, |t| json!(t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%H:%M").to_string()))
 }
 

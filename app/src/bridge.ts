@@ -781,6 +781,8 @@ export type ReviewCheck = { id: string; state: "ok" | "bad" | "warn" | "running"
   none_failed?: boolean;
   /** The first failing test. */
   named?: string;
+  /** When the run ended on this Mac ("14:31"). */
+  at?: string;
   /** The branch it merges into, when that has commits the agent's copy lacks: the tests ran on the two together. */
   with?: string };
 export type ReviewNote = { id: string; author: string; file: string; line: number; text: string };
@@ -1034,7 +1036,7 @@ export type BoardCard = {
   /** Doing: what its agent is up to right now. */
   agent?: Pick<Pane, "role" | "state" | "since_s" | "detail" | "fix" | "reachable"> & Partial<Pick<Pane, "key" | "asks_permission">> | null;
   /** Review: what the brain knows about its agent's branch; null when there is none. */
-  branch?: { ahead: number; files: number; add: number; del: number; tests: Pick<ReviewCheck, "state" | "text"> | null; notes: string[] } | null;
+  branch?: { ahead: number; files: number; add: number; del: number; tests: Pick<ReviewCheck, "state" | "text" | "passed" | "failed"> | null; notes: string[] } | null;
 };
 export type BoardData = { team: string; title: string; cards: BoardCard[]; spend: TeamMap["spend"]; spend_ready?: boolean };
 /** A Review card reads its branch from git, which can be slow on a large repository. */
