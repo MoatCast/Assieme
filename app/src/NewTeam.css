@@ -50,18 +50,15 @@
 .composer-input:focus-visible { outline: none; }
 .composer-controls { display: flex; align-items: center; gap: var(--spacing-3); }
 .composer-chips { display: flex; align-items: center; gap: var(--spacing-2); margin-right: auto; }
-/* "in checkout-service": the project and the machine, each an inline dropdown after its quiet word. */
+/* The project and the machine, each an inline dropdown. */
 .field-chip { display: inline-flex; align-items: center; gap: var(--spacing-1); min-height: var(--size-hit); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .field-chip code, .field-chip.remote input { font: var(--text-sm)/var(--leading-body) var(--font-code); }
-.field-chip .mute { color: var(--color-text-mute); }
 .field-chip.remote input { width: 240px; padding: var(--spacing-0_5) var(--spacing-2); border: 0; outline: none; border-radius: var(--radius-sm); background: none;
   box-shadow: var(--color-border-strong) 0 -1px 0 0 inset; color: var(--color-text); }
 .field-chip.remote input:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.starters { display: flex; flex-shrink: 0; flex-direction: column; gap: var(--spacing-3); width: 640px; box-sizing: border-box; padding: var(--spacing-3) var(--spacing-4);
-  border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset; }
-.starters-label { color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.starters-row { display: flex; flex-wrap: wrap; gap: var(--spacing-2); }
-.starters-row .ui-chip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* a long Board title stays in the card */
+/* The suggestions stand --spacing-5 under the field; the page's gap is wider. */
+.starters { display: flex; flex-shrink: 0; flex-wrap: wrap; gap: var(--spacing-2); width: 640px; margin-top: calc(var(--spacing-5) - var(--spacing-6)); }
+.starters .ui-chip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* a long Board title keeps to one line */
 
 /* 4b: one folder note under the field: InlineNotes, and a card for a first version and for unsaved files. */
 .folder-state { width: 640px; max-width: 100%; }

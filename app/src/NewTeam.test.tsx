@@ -78,7 +78,7 @@ test("Task opens on the last project, and Continue waits for a task and a usable
   await open();
   screen.getByRole("heading", { name: "What should the team work on?" });
   expect(b.checkProject).toHaveBeenCalledWith("/Users/me/shop");
-  expect(button("Continue")).toBeDisabled();
+  button("Continue without a task");
   fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
   expect(button("Continue")).toBeEnabled();
 });
@@ -105,10 +105,9 @@ test("once the running team is stopped, the folder is checked again and Continue
   expect(button("Continue")).toBeEnabled();
 });
 
-test("a first team gets the first-team heading and starters, even with recent projects", async () => {
+test("a first team gets the starters, even with recent projects", async () => {
   await open(); // no earlier team, one recent project
-  screen.getByRole("heading", { name: "What should your first team work on?" });
-  screen.getByText("One line is enough.");
+  screen.getByRole("heading", { name: "What should the team work on?" });
   button("Continue without a task");
   fireEvent.click(button("Add missing tests"));
   expect(screen.getByLabelText("Task")).toHaveValue("Add missing tests");
@@ -892,7 +891,7 @@ test("a launch script chosen on the task page shows what it becomes first", asyn
   b.bringOverFind.mockResolvedValue({ projects: [], unreadable: [], problems: [], looked_for: [] });
   b.herdrImport.mockResolvedValue({ id: "d1", project: "/p", task: "", practices: {}, why: "", from: "herdr", roles: [], left_out: [{ name: "scout", why: "Gemini CLI can’t be brought over." }] });
   await open();
-  fireEvent.click(screen.getByRole("button", { name: /Choose a project folder|shop/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Choose a project|shop/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Choose a launch script…" }));
   await flush();
   expect(b.herdrImport).toHaveBeenCalledWith("script:/p/start.sh");
@@ -904,7 +903,7 @@ test("a launch script that can't be read says why", async () => {
   b.bringOverFind.mockResolvedValue({ projects: [], unreadable: [], problems: [], looked_for: [] });
   b.herdrImport.mockRejectedValue(new Error("That launch script couldn't be read."));
   await open();
-  fireEvent.click(screen.getByRole("button", { name: /Choose a project folder|shop/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Choose a project|shop/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Choose a launch script…" }));
   await flush();
   screen.getByText("That launch script couldn't be read.");

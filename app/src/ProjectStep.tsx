@@ -38,7 +38,7 @@ export default function ProjectStep({ machines, machine, project, recent, onMach
     }
   };
   const machineChip = machines.length > 0 && (
-    <span className="field-chip"><span className="mute">on</span><span className="ui-dropdown inline">
+    <span className="field-chip"><span className="ui-dropdown inline">
     <MenuButton className="ui-dropdown-field" width={240} ariaLabel={`Machine: ${machine ?? "This Mac"}`} label={<DropdownLabel>{machine ?? "This Mac"}</DropdownLabel>}>
       <MenuItem checked={machine === null} onSelect={() => onMachine(null)}>This Mac</MenuItem>
       {machines.map((m) => <MenuItem key={m} checked={machine === m} onSelect={() => onMachine(m)}>{m}</MenuItem>)}
@@ -48,7 +48,6 @@ export default function ProjectStep({ machines, machine, project, recent, onMach
     <>
       {machineChip}
       <span className="field-chip remote">
-        <span className="mute">in</span>
         <RemoteProject machine={machine} value={typed} onChange={setTyped} onDone={onUse} />
       </span>
     </>
@@ -56,9 +55,9 @@ export default function ProjectStep({ machines, machine, project, recent, onMach
   return (
     <>
       {machineChip}
-      <span className="field-chip">{project && <span className="mute">in</span>}<span className="ui-dropdown inline">
-      <MenuButton className="ui-dropdown-field" width={350} ariaLabel={project ? `Project: ${base(project)}` : "Choose a project folder…"}
-        label={<DropdownLabel>{project ? <code>{base(project)}</code> : "Choose a project folder…"}</DropdownLabel>}>
+      <span className="field-chip"><span className="ui-dropdown inline">
+      <MenuButton className="ui-dropdown-field" width={350} ariaLabel={project ? `Project: ${base(project)}` : "Choose a project…"}
+        label={<DropdownLabel>{project ? <code>{base(project)}</code> : "Choose a project…"}</DropdownLabel>}>
         {entries.length > 0 && <>
           <MenuHeading>Recent projects</MenuHeading>
           {entries.map((e) => (

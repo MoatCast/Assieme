@@ -61,7 +61,7 @@ test("with a remote machine set up the machine chip shows; on it the project is 
   expect(c.onUse).toHaveBeenCalledWith("~/shop");
 });
 
-test("the menu lists projects.list with when each was last used; no project reads Choose a project folder… (Paper 4c, 4e)", async () => {
+test("the menu lists projects.list with when each was last used; no project reads Choose a project… (Paper 4c, 4e)", async () => {
   const day = 86_400_000;
   b.projectsList.mockResolvedValue({ projects: [
     { path: "/Users/me/shop", name: "shop", git: true, last_used: new Date().toISOString() },
@@ -69,7 +69,7 @@ test("the menu lists projects.list with when each was last used; no project read
     { path: "/Users/me/blog", name: "blog", git: true, last_used: null }] });
   const c = show({ project: "" });
   await flush();
-  fireEvent.click(screen.getByRole("button", { name: "Choose a project folder…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose a project…" }));
   expect(screen.getByRole("menuitemradio", { name: /shop/ }).textContent).toContain("today");
   expect(screen.getByRole("menuitemradio", { name: /api/ }).textContent).toContain("yesterday");
   fireEvent.click(screen.getByRole("menuitemradio", { name: /blog/ }));

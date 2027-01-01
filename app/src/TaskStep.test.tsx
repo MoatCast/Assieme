@@ -18,8 +18,9 @@ test("a later team is offered its project's Board cards, and can start without a
   const c = show();
   await flush();
   expect(b.projectBoard).toHaveBeenCalledWith("/p/shop");
-  screen.getByText("From this project’s Board");
-  fireEvent.click(screen.getByRole("button", { name: "Retry backoff for payments" }));
+  const card = screen.getByRole("button", { name: "Retry backoff for payments" });
+  expect(document.getElementById(card.getAttribute("aria-describedby")!)!.textContent).toBe("From this project’s Board");
+  fireEvent.click(card);
   expect(c.onTask).toHaveBeenCalledWith("Retry backoff for payments");
   fireEvent.click(screen.getByRole("button", { name: "Continue without a task" }));
   expect(c.onSkip).toHaveBeenCalled();
@@ -51,12 +52,13 @@ test("a Board with no cards falls back to the starters", async () => {
   b.projectBoard.mockResolvedValue({ cards: [] });
   show();
   await flush();
-  screen.getByText("Or start with one of these");
+  expect(screen.getByRole("button", { name: "Fix the failing tests" })).not.toHaveAttribute("aria-describedby");
 });
 
 test("Continue and Return wait for words and a usable folder", () => {
   let c = show({ task: "Fix login", canContinue: false });
   expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Continue" })).not.toHaveAttribute("aria-describedby"); // the folder note says why
   fireEvent.keyDown(screen.getByLabelText("Task"), { key: "Enter" });
   expect(c.onContinue).not.toHaveBeenCalled();
   cleanup();
@@ -90,9 +92,9 @@ test("the bar covers the page's text once it scrolls (row 86)", () => {
   expect(bar).toHaveClass("over");
 });
 
-test("Continue without a task sits beside Continue while the field is empty (Paper 4, 4d)", () => {
+test("the same key says Continue without a task while the field is empty (Paper 4, 4d)", () => {
   const c = show();
-  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Continue without a task" }));
   expect(c.onSkip).toHaveBeenCalled();
   cleanup();
@@ -104,13 +106,17 @@ test("Continue without a task sits beside Continue while the field is empty (Pap
   expect(screen.queryByRole("button", { name: "Continue without a task" })).toBeNull();
 });
 
-test("with no project, Continue is off with and without a task (Paper 4e)", () => {
-  const c = show({ project: "", canContinue: false, task: "Fix login" });
-  expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
-  expect(screen.getByLabelText("Task")).toHaveAttribute("placeholder", "Describe the task in one line, for example “Fix the failing tests”");
-  fireEvent.keyDown(screen.getByLabelText("Task"), { key: "Enter" });
-  expect(c.onContinue).not.toHaveBeenCalled();
-  cleanup();
-  show({ project: "", canContinue: false });
-  expect(screen.getByRole("button", { name: "Continue without a task" })).toBeDisabled();
+test("with no project, the key is an off Continue that says to choose one (Paper 4e)", () => {
+  for (const task of ["Fix login", ""]) {
+    const c = show({ project: "", canContinue: false, task });
+    const key = screen.getByRole("button", { name: "Continue" });
+    expect(key).toHaveAttribute("aria-disabled", "true");
+    expect(document.getElementById(key.getAttribute("aria-describedby")!)!.textContent).toBe("Choose a project first");
+    expect(screen.queryByRole("button", { name: "Continue without a task" })).toBeNull();
+    expect(screen.getByLabelText("Task")).toHaveAttribute("placeholder", "Describe the task in one line");
+    fireEvent.click(key);
+    fireEvent.keyDown(screen.getByLabelText("Task"), { key: "Enter" });
+    expect(c.onContinue).not.toHaveBeenCalled();
+    cleanup();
+  }
 });
