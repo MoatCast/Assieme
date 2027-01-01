@@ -103,14 +103,15 @@
 }
 .team-main.changed { gap: var(--spacing-3); }
 /* "What Assieme does for this team" (5): a card beside the team, top aligned with it. */
-.team-side { display: flex; flex-direction: column; gap: var(--spacing-3); align-self: flex-start; flex-shrink: 0; width: 340px; box-sizing: border-box;
-  padding: var(--spacing-4); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset;
+.team-side { display: flex; flex-direction: column; align-self: flex-start; flex-shrink: 0; width: 340px; box-sizing: border-box;
+  border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset;
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.team-side-title { color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.team-side-part { display: flex; flex-direction: column; gap: var(--spacing-1); }
-.team-side-part b { color: var(--color-text); font-weight: 600; }
-.team-side .ui-text-action { display: inline; min-height: 0;
-  padding: 0; font-size: inherit; line-height: inherit; text-decoration: underline 1px; }
+.team-side-title { padding: var(--spacing-4) var(--spacing-4) var(--spacing-2); color: var(--color-text-mute); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.team-side-part { display: grid; grid-template-columns: 1fr auto; column-gap: var(--spacing-2); padding: var(--spacing-3) var(--spacing-4); }
+.team-side-part + .team-side-part { border-top: 1px solid var(--color-border); }
+.team-side-part .title { color: var(--color-text); }
+.team-side-part .text { grid-column: 1 / -1; }
+.team-side-part .ui-text-action { margin-block: calc(-1 * var(--spacing-1)); } /* its hit area, without a taller row */
 .team-head { display: flex; flex-direction: column; gap: var(--spacing-2); }
 .team-title { display: flex; align-items: center; gap: var(--spacing-2); padding-right: var(--spacing-2); /* in line with the blocks' actions */ }
 .team-title h1 { min-width: 0; }
@@ -258,6 +259,5 @@
   .team-main { flex: none; }
   .team-body.fit { min-height: auto; }
   .fit .agent-groups { max-height: none; overflow: visible; } /* the page scrolls, not the list inside it */
-  .team-side { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: var(--spacing-5); width: auto; align-self: stretch; }
-  .team-side-title { grid-column: 1 / -1; }
+  .team-side { width: auto; align-self: stretch; }
 }

@@ -26,32 +26,30 @@ export function levelLine(roles: RoleDraft[]): string {
   return `The agents have different permissions.${all}`;
 }
 
-export type SidePart = { title: string; text: string };
-/** `jobs`: Settings' limit on full tests and builds at once (0: none); null: another machine, which has its own. */
+export type SidePart = { title: string; text?: string };
+/** What Assieme does for the team, one row each; the first is the instructions.
+ *  `jobs`: Settings' limit on full tests and builds at once (0: none); null: another machine, which has its own. */
 export function sideParts(roles: RoleDraft[], jobs: 0 | 1 | 2 | null): SidePart[] {
   const one = roles.length === 1, all = teamLevel(roles) === "full";
   const full = roles.filter((r) => levelOf(r) === "full"), top = mergers(roles), open = full.filter((r) => r.secrets);
   const blind = roles.filter((r) => !isFullKind(r.agent)), kinds = [...new Set(blind.map((r) => kindName(r.agent)))];
-  const stalled = blind.length
-    ? `Assieme gets a stalled agent going again, except ${named(blind)}: it can’t tell when ${andList(kinds)} ${kinds.length === 1 ? "is" : "are"} stuck.`
-    : "Assieme gets a stalled agent going again.";
-  const queue = jobs === 1 ? " Full tests and builds run one at a time on this Mac." : jobs === 2 ? " At most two full tests or builds run at once on this Mac." : "";
   const reviewers = roles.filter((r) => (r.kind ?? guessKind(r.name)) === "reviewer" && top.some((t) => t.name === r.parent));
+  const parts: SidePart[] = [all
+    ? { title: one ? "Tells the agent to decide by itself" : "Tells each agent to decide by itself", text: "And to record why. Decisions are in Activity." }
+    : { title: one ? "Gives the agent its own instructions" : "Gives each role its own instructions" }];
+  if (!all) parts.push({ title: one ? "Gets a stalled agent going again" : "Gets stalled agents going again",
+    ...(blind.length && { text: `Except ${named(blind)}: it can’t tell when ${andList(kinds)} ${kinds.length === 1 ? "is" : "are"} stuck.` }) });
   // the approval is an instruction to the agent; only the tests are Assieme's own check
-  const merging = reviewers.length
-    ? `${top.length === 1 ? "is" : "are"} told to merge it into your branch once ${named(reviewers)} ${reviewers.length === 1 ? "approves" : "approve"}, and to push it.`
-    : top.length === 1 ? "merges it into your branch and pushes it." : "merge it into your branch and push it.";
-  const done = top.length ? `${named(top)} ${merging} Assieme runs the full tests before each merge, if the project has any. You can undo a merge for 24 hours, unless it is pushed or the branch gets another commit first.`
-    : full.length ? `${named(full)} can push ${full.length === 1 ? "its own branch" : "their own branches"}. You read and merge the rest${full.length < roles.length ? ", and the other agents can’t push" : ""}.`
-    : `You read it and merge it. The ${one ? "agent" : "agents"} can’t push.`;
-  const closed = !all && !open.length || open.length === full.length ? "" : `Folders with passwords and keys${open.length ? `, except for ${named(open)}` : ""}.`;
-  return [
-    { title: one ? "Before it starts" : "Before they start", text: all ? `${one ? "The" : "Each"} agent is told to decide by itself and to record why.`
-      : `${one ? "The" : "Each"} agent gets instructions written for its role, its coding agent and what it may do. You can change every line.` },
-    { title: one ? "While it works" : "While they work", text: all ? `${one ? "It doesn’t" : "They don’t"} stop to ask you.${queue} Decisions are in Activity.` : `${stalled}${queue} Each step is in Activity.` },
-    { title: "When work is done", text: done },
-    ...(closed ? [{ title: "Still closed", text: closed }] : []),
-  ];
+  if (top.length) parts.push({ title: `Tells ${named(top)} to merge and push`,
+    text: `Into your branch${reviewers.length ? `, once ${named(reviewers)} ${reviewers.length === 1 ? "approves" : "approve"}` : ""}. The full tests run before each merge, if the project has any.` });
+  if (jobs) parts.push({ title: jobs === 1 ? "Runs full tests and builds one at a time" : "Runs at most two full tests or builds at once" });
+  if (top.length) parts.push({ title: "Lets you undo a merge for 24 hours", text: "Unless it is pushed or the branch gets another commit first." });
+  else if (full.length) parts.push({ title: "Leaves the other merges to you",
+    text: `You read the work first. ${named(full)} can push ${full.length === 1 ? "its own branch" : "their own branches"}.${full.length < roles.length ? " The other agents can’t push." : ""}` });
+  else parts.push({ title: "Leaves the merge to you", text: `You read the work first. The ${one ? "agent" : "agents"} can’t push.` });
+  if ((all || open.length) && open.length !== full.length) parts.push({ title: "Keeps folders with passwords and keys closed",
+    ...(open.length && { text: `Except for ${named(open)}.` }) });
+  return parts;
 }
 
 /** How many agents the presets for bigger teams add when the team starts (the service's `preset::bigger`). */

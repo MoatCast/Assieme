@@ -7,7 +7,8 @@ const r = (name: string, extra: Partial<RoleDraft> = {}): RoleDraft =>
 const team = (planner: Level, one: Level, two: Level) => [r("planner", { checkout: "read-only", parent: null, level: planner }),
   r("builder-1", { level: one }), r("builder-2", { level: two }), r("reviewer", { checkout: "read-only" })];
 const SAFE = team("read-only", "safe", "safe"), FULL = team("full", "full", "full"), MIXED = team("read-only", "full", "safe");
-const parts = (roles: RoleDraft[], jobs: 0 | 1 | 2 | null = 1) => Object.fromEntries(sideParts(roles, jobs).map((p) => [p.title, p.text]));
+const parts = (roles: RoleDraft[], jobs: 0 | 1 | 2 | null = 1) => sideParts(roles, jobs);
+const titles = (roles: RoleDraft[], jobs: 0 | 1 | 2 | null = 1) => sideParts(roles, jobs).map((p) => p.title);
 
 test("the sentence beside the level says what the team may do", () => {
   expect(levelLine(SAFE)).toBe("Edit, test and commit in their own copies. They ask you when a decision is needed.");
@@ -19,37 +20,55 @@ test("the sentence beside the level says what the team may do", () => {
   expect(levelLine([r("builder", { parent: null, level: "read-only" })])).toBe("Reads the project and can’t edit it.");
 });
 
+const QUEUE = { title: "Runs full tests and builds one at a time" };
+const UNDO = { title: "Lets you undo a merge for 24 hours", text: "Unless it is pushed or the branch gets another commit first." };
+const CLOSED = "Keeps folders with passwords and keys closed";
+
 test("at Safe the person merges", () => {
-  expect(parts(SAFE)).toEqual({
-    "Before they start": "Each agent gets instructions written for its role, its coding agent and what it may do. You can change every line.",
-    "While they work": "Assieme gets a stalled agent going again. Full tests and builds run one at a time on this Mac. Each step is in Activity.",
-    "When work is done": "You read it and merge it. The agents can’t push.",
-  });
+  expect(parts(SAFE)).toEqual([
+    { title: "Gives each role its own instructions" },
+    { title: "Gets stalled agents going again" },
+    QUEUE,
+    { title: "Leaves the merge to you", text: "You read the work first. The agents can’t push." },
+  ]);
+  expect(parts([r("builder", { parent: null })])).toEqual([
+    { title: "Gives the agent its own instructions" },
+    { title: "Gets a stalled agent going again" },
+    QUEUE,
+    { title: "Leaves the merge to you", text: "You read the work first. The agent can’t push." },
+  ]);
 });
 
 test("at Full control the lead merges, and what stays closed is named", () => {
-  expect(parts(FULL)).toEqual({
-    "Before they start": "Each agent is told to decide by itself and to record why.",
-    "While they work": "They don’t stop to ask you. Full tests and builds run one at a time on this Mac. Decisions are in Activity.",
-    "When work is done": "`planner` is told to merge it into your branch once `reviewer` approves, and to push it. Assieme runs the full tests before each merge, if the project has any. You can undo a merge for 24 hours, unless it is pushed or the branch gets another commit first.",
-    "Still closed": "Folders with passwords and keys.",
-  });
-  expect(parts([r("builder", { parent: null, level: "full", secrets: true })])).toMatchObject({
-    "When work is done": "`builder` merges it into your branch and pushes it. Assieme runs the full tests before each merge, if the project has any. You can undo a merge for 24 hours, unless it is pushed or the branch gets another commit first." });
-  expect(parts([r("builder", { parent: null, level: "full", secrets: true })])["Still closed"]).toBeUndefined();
-  expect(parts(FULL.map((x) => (x.name === "builder-1" ? { ...x, secrets: true } : x)))["Still closed"]).toBe("Folders with passwords and keys, except for `builder-1`.");
+  expect(parts(FULL)).toEqual([
+    { title: "Tells each agent to decide by itself", text: "And to record why. Decisions are in Activity." },
+    { title: "Tells `planner` to merge and push", text: "Into your branch, once `reviewer` approves. The full tests run before each merge, if the project has any." },
+    QUEUE,
+    UNDO,
+    { title: CLOSED },
+  ]);
+  const alone = [r("builder", { parent: null, level: "full", secrets: true })];
+  expect(parts(alone)).toEqual([
+    { title: "Tells the agent to decide by itself", text: "And to record why. Decisions are in Activity." },
+    { title: "Tells `builder` to merge and push", text: "Into your branch. The full tests run before each merge, if the project has any." },
+    QUEUE,
+    UNDO,
+  ]);
+  expect(parts(FULL.map((x) => (x.name === "builder-1" ? { ...x, secrets: true } : x))).slice(-1)[0]).toEqual({ title: CLOSED, text: "Except for `builder-1`." });
 });
 
 test("an agent with Full control below a lead without it can push, and the person merges", () => {
-  expect(parts(MIXED)["When work is done"]).toBe("`builder-1` can push its own branch. You read and merge the rest, and the other agents can’t push.");
+  expect(parts(MIXED).find((p) => p.title === "Leaves the other merges to you")!.text)
+    .toBe("You read the work first. `builder-1` can push its own branch. The other agents can’t push.");
+  expect(titles(MIXED)).not.toContain(CLOSED);
 });
 
 test("the queue follows its setting, and an agent Assieme can't watch is named", () => {
-  expect(parts(SAFE, 2)["While they work"]).toContain("At most two full tests or builds run at once on this Mac.");
-  expect(parts(SAFE, 0)["While they work"]).not.toContain("builds");
-  expect(parts(SAFE, null)["While they work"]).not.toContain("builds"); // another machine has its own setting
-  expect(parts(SAFE.map((x) => (x.name === "builder-2" ? { ...x, agent: "antigravity" as const } : x)))["While they work"])
-    .toContain("Assieme gets a stalled agent going again, except `builder-2`: it can’t tell when Antigravity is stuck.");
+  expect(titles(SAFE, 2)).toContain("Runs at most two full tests or builds at once");
+  expect(titles(SAFE, 0).join()).not.toContain("builds");
+  expect(titles(SAFE, null).join()).not.toContain("builds"); // another machine has its own setting
+  expect(parts(SAFE.map((x) => (x.name === "builder-2" ? { ...x, agent: "antigravity" as const } : x)))[1])
+    .toEqual({ title: "Gets stalled agents going again", text: "Except `builder-2`: it can’t tell when Antigravity is stuck." });
 });
 
 test("the agents the presets for bigger teams add count too", () => {

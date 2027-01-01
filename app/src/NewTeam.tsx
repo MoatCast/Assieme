@@ -612,8 +612,15 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       <aside className="team-side" aria-label="What Assieme does for this team">
         <div className="team-side-title">What Assieme does for this team</div>
         {parts.map((p, i) => (
-          <div key={p.title} className="team-side-part"><b>{p.title}</b><span>{withCode(p.text)}
-            {i === 0 && <>{" "}<TextAction size="sm" onClick={() => setInstructionsOf(Math.max(0, roles.findIndex((r) => !r.parent)))}>Read the instructions</TextAction></>}</span></div>
+          <div key={p.title} className="team-side-part">
+            <span className="title">{withCode(p.title)}</span>
+            {i === 0 && (
+              <Tooltip text="Written for each role, coding agent and permission. You can change every line">
+                <TextAction size="sm" align="end" aria-label="Read the instructions" onClick={() => setInstructionsOf(Math.max(0, roles.findIndex((r) => !r.parent)))}>Read</TextAction>
+              </Tooltip>
+            )}
+            {p.text && <span className="text">{withCode(p.text)}</span>}
+          </div>
         ))}
       </aside>
     );

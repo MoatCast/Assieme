@@ -494,7 +494,8 @@ test("what the whole team may do is one choice, and an agent can differ from it"
   expect(level("Safe")).toBeChecked();
   fireEvent.click(level("Full control"));
   screen.getByText("Do the whole job: install, push, merge and release. They decide without asking.");
-  expect(sideText()).toContain("builder is told to merge it into your branch once reviewer approves, and to push it.");
+  expect(sideText()).toContain("Tells builder to merge and push");
+  expect(sideText()).toContain("Into your branch, once reviewer approves.");
   screen.getByRole("button", { name: /^Permissions for builder: Full control/ });
   screen.getByRole("button", { name: /^Permissions for reviewer: Read only/ });
   fireEvent.click(level("Trusted"));
@@ -850,16 +851,16 @@ test("Rename team names the team the service starts; focus starts on Start, and 
 });
 
 test.each([
-  ["you", undefined, undefined, "You read it and merge it. The agents can’t push."],
-  ["you, while an agent under the lead pushes", undefined, "full", "builder can push its own branch. You read and merge the rest, and the other agents can’t push."],
-  ["the lead with Full control", "full", "full", "planner merges it into your branch and pushes it. Assieme runs the full tests before each merge, if the project has any. You can undo a merge for 24 hours, unless it is pushed or the branch gets another commit first."],
+  ["you", undefined, undefined, "Leaves the merge to youYou read the work first. The agents can’t push."],
+  ["you, while an agent under the lead pushes", undefined, "full", "Leaves the other merges to youYou read the work first. builder can push its own branch. The other agents can’t push."],
+  ["the lead with Full control", "full", "full", "Tells planner to merge and pushInto your branch. The full tests run before each merge, if the project has any.(Runs [^.]*?(a time|at once))?Lets you undo a merge for 24 hoursUnless it is pushed or the branch gets another commit first."],
 ] as const)("the side panel says who merges: %s", async (_, top, below, text) => {
   b.teamPresets.mockResolvedValue({ presets: [{ id: "builder-reviewer", label: "B",
     roles: [{ ...r("planner", { kind: "planner" }), checkout: "read-only", level: top }, { ...r("builder", { kind: "builder" }), parent: "planner", level: below }] }],
     practices: PRACTICES, last: null, models: MODELS, kinds: KINDS, permissions: TABLE, recent: [PROJECT] });
   await open();
   await toTeam();
-  expect(sideText()).toMatch(new RegExp(`${text}(Still closed.*)?$`));
+  expect(sideText()).toMatch(new RegExp(`${text}(Keeps folders.*)?$`));
 });
 
 test("an Antigravity agent without team tools still starts; its row offers Connect, and Not now puts the note away (Paper 5d)", async () => {
@@ -873,7 +874,7 @@ test("an Antigravity agent without team tools still starts; its row offers Conne
   await toTeam();
   expect(rowOf("builder-2")).toContain("Connect Antigravity to give builder-2 access to Assieme’s team tools.");
   expect(footText()).toContain("Until Antigravity is connected, builder-2 runs without team tools.");
-  expect(sideText()).toContain("Assieme gets a stalled agent going again, except builder-2: it can’t tell when Antigravity is stuck.");
+  expect(sideText()).toContain("Except builder-2: it can’t tell when Antigravity is stuck.");
   button("Start 2 agents");
   fireEvent.click(button("Not now"));
   expect(rowOf("builder-2")).not.toContain("Connect Antigravity to give");
@@ -1270,7 +1271,7 @@ test("several agents of kinds Assieme can't watch are named together", async () 
   crew([r("builder", { kind: "builder", agent: "antigravity" }), r("reviewer", { kind: "reviewer", agent: "gemini" }), r("tester", { kind: "tester" })]);
   await open({ clis: { claude: true, antigravity: true, gemini: true } });
   await toTeam();
-  expect(sideText()).toContain("except builder and reviewer: it can’t tell when Antigravity and Gemini CLI are stuck.");
+  expect(sideText()).toContain("Except builder and reviewer: it can’t tell when Antigravity and Gemini CLI are stuck.");
 });
 
 test("⌘Return starts the team from any field, with the name being typed", async () => {
