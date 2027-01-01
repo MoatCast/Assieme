@@ -1,5 +1,5 @@
 //! Merging, undoing and discarding a branch, archiving its copy, and opening a pull request.
-use super::agent::{ByAgent, MOVED, merge_result};
+use super::agent::{ByAgent, MOVED, merge_result, passed};
 use super::*;
 use crate::activity::{self, GONE, Removal};
 use crate::newteam::Starter;
@@ -706,8 +706,10 @@ impl Review {
             .do_merge(&project, &base, &branch, expected, role)
             .map_err(|e| uncommit(onto.as_ref(), before.as_ref(), e))?;
         let (made, old) = own.unzip();
-        let old = old.or(before).unwrap_or(at);
+        let (was, old) = (at.clone(), old.or(before).unwrap_or(at));
         let took_in = onto.filter(|_| !saved.is_empty());
+        let files = git(&project, &["diff", "--name-only", "-z", "-M", &was, &new]).out;
+        let files = files.split('\0').filter(|f| !f.is_empty()).count();
         // the merge stands: old notes showing again is the lesser problem
         let _ = Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect());
         let previewed = by.is_none() && (lock(&self.on_archive))(team, role)["stopped"] == true;
@@ -739,7 +741,13 @@ impl Review {
             _ => format!("{whose} edits in {} were committed first. ", util::and_list(files, 3)),
         };
         let first = first("Your saved", if took_in.is_some() { &saved } else { &[] }) + &first("Your", &committed);
-        let work = tasks::in_hand(team, role).map_or("work".into(), |t| format!("“{t}”"));
+        let task = tasks::in_hand(team, role);
+        let work = task.as_ref().map_or("work".into(), |t| format!("“{t}”"));
+        let untested = match by {
+            Some(a) => Some(a.tests.to_string()),
+            None => stored.as_ref().and_then(|t| passed(t, &base, true).ok()),
+        };
+        let untested = untested.filter(|t| t.starts_with("No tests ran")).map(|t| format!("{t}."));
         let (who, whose, reason) = match by {
             None => ("You", format!("{role}'s"), problem.as_deref().unwrap_or("Its copy was cleaned up.").to_string()),
             Some(a) if a.name == role => (a.name, "its".into(), format!("{}.", a.tests)),
@@ -747,7 +755,8 @@ impl Review {
         };
         self.write_log(json!({"id": uid, "team": team, "agent": role, "action": "merge", "undo": true,
                               "by": by.map(|_| "agent"), "title": format!("{who} merged {whose} {work} into {base}"),
-                              "reason": first + &reason, "restore": undo}));
+                              "reason": first + &reason, "restore": undo, "task": task, "files": files, "base": base,
+                              "actor": by.map(|a| a.name), "no_tests": untested}));
         lock(&self.state).undos.insert(uid.clone(), undo);
         Ok(
             json!({"role": role, "base": base, "problem": problem, "undo": uid, "preview_stopped": previewed, "tests": tests,
@@ -960,6 +969,14 @@ impl Review {
         Ok(out)
     }
 
+    /// Every file the work changed, also what its copy has not committed.
+    fn all_files(&self, project: &str, from: &str, branch: &str, copy: &str) -> BTreeSet<String> {
+        let args = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"];
+        let unsaved = if Path::new(copy).is_dir() { git(copy, &args).out } else { String::new() };
+        let unsaved = unsaved.split('\0').filter_map(|e| e.get(3..)).filter(|f| !f.starts_with(".assieme/"));
+        self.files(project, from, branch).iter().map(|f| text_of(&f["path"])).chain(unsaved.map(String::from)).collect()
+    }
+
     pub(super) fn discarded(&self, team: &str, role: &str, expected: &str) -> Result<Value, ReviewError> {
         let _op = lock(&self.lock);
         let (project, _, branch, path) = self.worktree(team, role)?;
@@ -974,6 +991,12 @@ impl Review {
         Self::set_ignored(&project, &Self::ignored(&project).union(&notes).cloned().collect())
             .map_err(|e| err(e.to_string()))?;
         (lock(&self.on_archive))(team, role);
+        let task = tasks::in_hand(team, role);
+        let from = match &made {
+            Some(made) if base.is_empty() => made.clone(),
+            _ => own_from(&project, &base, &branch),
+        };
+        let changed = self.all_files(&project, &from, &branch, &path);
         let keep = format!("refs/assieme/unsaved/{team}/{role}/{}", uuid::Uuid::new_v4().simple());
         let born = crate::reviewer::turn::branch_born(&project, &branch).map(|t| t.as_second());
         let problem = self.archive(team, role, [&project, &branch, &path], expected, Some(&keep));
@@ -1000,7 +1023,9 @@ impl Review {
         };
         let uid = uuid::Uuid::new_v4().simple().to_string();
         let mut row = json!({"id": uid, "team": team, "agent": role, "action": "discard", "tip": expected, "undo": undoable,
-                             "title": format!("You discarded {role}'s work"), "reason": reason});
+                             "title": format!("You discarded {role}'s work"), "reason": reason, "task": task,
+                             "files": (!changed.is_empty()).then_some(changed.len()),
+                             "file": changed.first().filter(|_| changed.len() == 1)});
         if undoable {
             row["restore"] = json!(restore);
         }

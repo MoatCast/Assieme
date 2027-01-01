@@ -692,7 +692,7 @@ export const briefAnswer = (team: string, id: string, answer: string) => call<Te
 // ---- Activity
 /** Activity rows gain `kind`; a "finished" row's summary comes from `agentWork` (the log keeps no agent words). */
 /** B1 adds "merge" and "discard": their rows carry Undo until `undo_until`. */
-export type ActivityKind = "fix" | "answer" | "finished" | "merge" | "discard" | "push" | "decision";
+export type ActivityKind = "fix" | "answer" | "finished" | "merge" | "discard" | "push" | "decision" | "finding";
 export type ActivityRow = {
   id: string | null;
   at: string;
@@ -738,6 +738,25 @@ export type ActivityRow = {
   /** B2: why Undo has ended, the words after "Undo has ended: " ("builder-1 read it at 11:41.", "2 later merges change
    *  the same files."); null while Undo is open or the row never had one. */
   undo_ended?: string | null;
+  /** The task a merge, discard or finished row is about. */
+  task?: string;
+  /** How many files a merge or discard changed. */
+  files?: number;
+  /** The file, when it was one. */
+  file?: string;
+  /** The branch of a merge or push. */
+  base?: string;
+  /** The agent that merged or decided, when it was not the person. */
+  actor?: string;
+  /** A push: "GitHub" when origin is on github.com, else "origin". */
+  host?: string;
+  /** A merge without tests: why. */
+  no_tests?: string;
+  /** The person's answer. */
+  said?: string;
+  /** What was decided, from the team brief. */
+  decision?: string;
+  finding?: { title: string; priority: Priority; file: string; line: number; result: "confirmed" | "not_reproduced" | "fixed" | "not_fixed" };
 };
 /** "agent": rows by agents (By agents); `agent` narrows to one agent ("Show activity for"), null for all agents (B2). */
 export type ActivityFilter = "all" | "you" | "auto" | "agent";

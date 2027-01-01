@@ -163,7 +163,7 @@ pub fn check(team: &str, by: &str, p: &Value, now: Option<Timestamp>) -> Result<
     let evidence = said(TOOL, p, "evidence")?;
     fits("evidence", evidence, MAX_EVIDENCE)?;
     let at = now.unwrap_or_else(Timestamp::now).as_millisecond();
-    edit(team, |t| {
+    let f = edit(team, |t| {
         let f = one(t, id)?;
         // no fix yet, by a task or an earlier check of one: the problem is there, which confirms it
         let untouched =
@@ -179,7 +179,19 @@ pub fn check(team: &str, by: &str, p: &Value, now: Option<Timestamp>) -> Result<
         let c = json!({"by": by, "result": result, "evidence": evidence, "at_ms": at});
         f["checks"].as_array_mut().into_iter().for_each(|all| all.push(c.clone()));
         Ok(f.clone())
-    })
+    })?;
+    // the log keeps no agent words: Activity reads the finding's own from here
+    let result = f["checks"].as_array().and_then(|c| c.last()).map(|c| &c["result"]);
+    crate::live::record(crate::live::Record {
+        action: "finding",
+        agent: by,
+        team: Some(team),
+        by: "agent",
+        now,
+        extra: crate::fixes::obj(json!({"finding": id, "result": result})),
+        ..Default::default()
+    });
+    Ok(f)
 }
 
 /// A check of the fix, not of the finding.
@@ -716,6 +728,28 @@ mod tests {
         report("crew", "builder", &[&c[1]], &found("auth/login.py", 1), None).unwrap();
         let e = say("reviewer", 9, "confirmed").unwrap_err().message;
         assert!(e.contains('9') && e.contains("1 and 2"), "{e}");
+    }
+
+    /// The log says who checked which finding, not what the agent saw.
+    #[test]
+    fn a_check_is_one_row_in_activity_without_its_evidence() {
+        let s = scratch("findings-row");
+        let c = copies(&s);
+        let rows = || crate::live::recent_actions(None, 0);
+        report("crew", "builder", &[&c[1]], &found("auth/login.py", 42), None).unwrap();
+        let p = |result: &str| json!({"finding": 1, "result": result, "evidence": "500 wrong passwords"});
+        check("crew", "builder", &p("confirmed"), None).unwrap_err();
+        assert!(rows().is_empty(), "a refused check: {:?}", rows());
+        // without a fix yet it confirms the finding
+        check("crew", "reviewer", &p("not_fixed"), None).unwrap();
+        let logged = rows();
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        let r = &logged[0];
+        assert_eq!((&r["action"], &r["agent"], &r["by"]), (&json!("finding"), &json!("reviewer"), &json!("agent")));
+        assert_eq!((&r["finding"], &r["result"], &r["team"]), (&json!(1), &json!("confirmed"), &json!("crew")));
+        assert!(!r.to_string().contains("passwords"), "{r}");
+        let shown = crate::activity::list_rows(Some("crew"), "all", None, None)["rows"][0].clone();
+        assert_eq!(shown["finding"]["title"], listed("crew")[0]["title"], "{shown}");
     }
 
     #[test]

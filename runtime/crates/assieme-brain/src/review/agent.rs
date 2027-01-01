@@ -53,6 +53,12 @@ pub(super) fn passed(check: &Value, base: &str, alone: bool) -> Result<String, R
     }
 }
 
+/// Where a push to this address goes, in Activity's words.
+pub(super) fn host(url: &str) -> &'static str {
+    let github = Regex::new(r"^(?:\w+://)?(?:[^/@]+@)?github\.com[:/]").expect("a pattern");
+    if github.is_match(url.trim()) { "GitHub" } else { "origin" }
+}
+
 /// Takes the merge of an agent's work off the list of those under way, also when it stops on a fault.
 struct UnderWay<'a>(&'a Mutex<State>, (String, String));
 
@@ -229,7 +235,8 @@ impl Review {
         let of = |r: &preset::Role| self.worktree(team, &r.name).and_then(|(p, _, b, _)| self.goes_to(&p, &b)).ok();
         let base = saved.roles.iter().find_map(of).map_or_else(|| self.main_branch(&project), Ok)?;
         let base = own_branch(&project, &base);
-        if !git(&project, &["remote", "get-url", "origin"]).ok() {
+        let origin = git(&project, &["remote", "get-url", "origin"]);
+        if !origin.ok() {
             return Err(err("This project has no remote called origin, so the work stays on this Mac."));
         }
         let (tip, there) = (tip(&project, &base), format!("refs/remotes/origin/{base}"));
@@ -275,7 +282,7 @@ impl Review {
         self.write_log(
             json!({"id": uuid::Uuid::new_v4().simple().to_string(), "team": team, "agent": by, "by": "agent",
                               "action": "push", "undo": false, "title": format!("{by} pushed {base} to origin"),
-                              "reason": count}),
+                              "reason": count, "base": base, "host": host(&origin.out)}),
         );
         Ok(json!({"pushed": true, "base": base, "detail": format!("Pushed `{base}` to origin: {count}")}))
     }

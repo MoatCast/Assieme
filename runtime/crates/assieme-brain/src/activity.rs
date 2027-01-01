@@ -13,7 +13,10 @@ pub const KEEP_DAYS: i64 = 30;
 const NO_WORDS: [&str; 2] = ["menu", "answer"]; // older rows of these held the agent's question: it stays out of what is shown
 const NEVER_WORDS: [&str; 1] = ["ask-changes"]; // older rows of this held a request, or a reviewer's note
 const EVERY_TEAM: [&str; 4] = ["fix_mode", "practice", "lines", "undo"]; // settings apply to all teams
-const TITLES: [(&str, &str); 18] = [
+/// What an entry keeps of its own besides its title, for Activity's row.
+const FACTS: [&str; 8] = ["task", "files", "file", "base", "actor", "host", "no_tests", "said"];
+const TITLES: [(&str, &str); 19] = [
+    ("finding", "{} checked a finding"),
     ("interrupt", "Interrupted {}"),
     ("keys", "Pressed keys for {}"),
     ("quiet", "Started holding notes from {}"),
@@ -143,7 +146,7 @@ fn undo_kind(action: &str) -> Option<(&'static str, Option<f64>)> {
 fn confirm(e: &Value) -> Option<String> {
     let agent = e["agent"].as_str().unwrap_or("?");
     match text(e, "action") {
-        "add_agent" => Some(format!("This ends {agent} and anything it's doing right now. Its branch and files stay.")),
+        "add_agent" => Some(format!("This ends `{agent}` and its current work. Its branch and files stay.")),
         "bringover" => Some("Stop this team's agents and forget the team? Branches and folders stay.".into()),
         _ => None, // never kill without asking
     }
@@ -163,7 +166,7 @@ fn told(title: String, by: &str) -> String {
 /// The title of an answer to an agent's question: the person's own words, never the question.
 pub fn answered(role: &str, words: &str) -> Map<String, Value> {
     let said = crate::reports::short(crate::ladder::window::scrub_secrets(words).trim());
-    crate::fixes::obj(json!({"title": format!("You answered {role}: “{said}”")}))
+    crate::fixes::obj(json!({"title": format!("You answered {role}: “{said}”"), "said": said}))
 }
 
 /// Why this entry can't be undone now, or None if it can.
@@ -241,6 +244,15 @@ fn delivered(held: &Value, later: &[Value]) -> Option<Timestamp> {
         .and_then(|e| status::parse_ts(&e["at"]))
 }
 
+/// The finding a check's entry is about, as it is now, with that check's result; None once it is gone. A finding made
+/// after the check is another one: a new team counts them from 1 again.
+fn checked(e: &Value, findings: &[Value]) -> Option<Value> {
+    let at = status::parse_ts(&e["at"])?.as_second();
+    let f = findings.iter().find(|f| f["id"] == e["finding"] && f["at_ms"].as_i64().unwrap_or(0) / 1000 <= at)?;
+    Some(json!({"title": f["title"], "priority": f["priority"], "file": f["file"], "line": f["line"],
+                "result": e["result"]}))
+}
+
 /// The action log as rows, newest first. `filter` is "all", "you", "auto" or "agent".
 pub fn list_rows(team: Option<&str>, filter: &str, path: Option<&Path>, now: Option<Timestamp>) -> Value {
     list_rows_of(team, filter, None, path, now)
@@ -251,7 +263,7 @@ pub(crate) fn is_of(e: &Value, team: &str) -> bool {
     e["team"] == team || (e["team"].is_null() && EVERY_TEAM.contains(&text(e, "action")))
 }
 
-/// `list_rows` for one agent ("Show activity for"), or every agent for None.
+/// `list_rows` for one agent ("About one agent"), also the messages held from and for it, or every agent for None.
 pub fn list_rows_of(
     team: Option<&str>,
     filter: &str,
@@ -265,6 +277,7 @@ pub fn list_rows_of(
     let outcomes: BTreeMap<&str, &Value> =
         entries.iter().filter(|e| e["action"] == "outcome").filter_map(|e| Some((e["of"].as_str()?, e))).collect();
     let waiting = std::cell::LazyCell::new(quiet::held);
+    let (mut findings, mut decisions) = (BTreeMap::new(), BTreeMap::new()); // each team's, read once
     let mut rows = vec![];
     for (i, e) in entries.iter().enumerate().rev().filter(|(_, e)| e["action"] != "outcome") {
         let by = match e["by"].as_str().unwrap_or("you") {
@@ -275,7 +288,16 @@ pub fn list_rows_of(
         if (filter != "all" && by != filter) || team.is_some_and(|t| !t.is_empty() && !is_of(e, t)) {
             continue;
         }
-        if agent.is_some_and(|a| e["agent"].as_str() != Some(a)) {
+        let held = e["pair"][2].as_str().filter(|_| action == "quiet");
+        let names = held.and_then(held_names);
+        let (from, held_for) = (names.map(|n| n.0), names.map(|n| n.1).or(held));
+        if agent.is_some_and(|a| ![e["agent"].as_str(), from, held_for].contains(&Some(a))) {
+            continue;
+        }
+        let of = text(e, "team");
+        let finding =
+            (action == "finding").then(|| checked(e, findings.entry(of).or_insert_with(|| crate::findings::all(of))));
+        if finding == Some(None) {
             continue;
         }
         let at = status::parse_ts(&e["at"]).map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()));
@@ -314,8 +336,6 @@ pub fn list_rows_of(
             }
             u
         });
-        let held = e["pair"][2].as_str().filter(|_| action == "quiet");
-        let names = held.and_then(held_names);
         let mut row = json!({
             "id": e["id"], "at": at.as_ref().map_or(String::new(), |t| t.strftime("%H:%M").to_string()),
             "day": at.as_ref().map_or(String::new(), |t| t.strftime("%Y-%m-%d").to_string()),
@@ -325,15 +345,27 @@ pub fn list_rows_of(
             "undo_until": undo_until, "undo_ended": ended(e, &entries, &undone, now),
             "team": e["team"],
             // a held-notes row: who sent them, who they are held for, when they were delivered, and whether any wait now
-            "from": names.map(|n| n.0), "held_for": names.map(|n| n.1).or(held),
+            "from": from, "held_for": held_for,
             "held_until": held.map_or(Value::Null, |_| hhmm(delivered(e, &entries[i + 1..]))),
             "waiting": held.map(|_| e["pair"][1].as_str().is_some_and(|to| quiet::waits_for(&waiting, to))),
             "count": e["count"],
-            "kind": match action { "not_merged" => "merge", "finished" | "merge" | "discard" | "push" | "decision" => action, "menu" | "answer" => "answer", _ => "fix" },
+            "kind": match action { "not_merged" => "merge", "finished" | "merge" | "discard" | "push" | "decision" | "finding" => action, "menu" | "answer" => "answer", _ => "fix" },
         });
         for k in ["from", "count", "waiting"] {
             if row[k].is_null() {
                 row.as_object_mut().unwrap().remove(k); // the app's type has them present or absent, never null
+            }
+        }
+        for k in FACTS.into_iter().filter(|k| !e[*k].is_null()) {
+            row[k] = e[k].clone();
+        }
+        if let Some(f) = finding.flatten() {
+            row["finding"] = f;
+        }
+        if let Some(id) = e["decision"].as_str() {
+            let all = decisions.entry(of).or_insert_with(|| crate::brief::load(of)["decisions"].clone());
+            if let Some(d) = all.as_array().into_iter().flatten().find(|d| d["id"] == id) {
+                row["decision"] = d["a"].clone();
             }
         }
         rows.push(row);
@@ -886,6 +918,94 @@ mod tests {
         let mut draft = note("/w/planner");
         draft["why"] = json!("draft");
         assert_eq!(waiting(json!([draft])), false, "it waits for the person's own text, with its own bar");
+    }
+
+    /// What the log entries of a merge, an answer and the like say of themselves reaches the row, and a row written
+    /// before they did lists as it was.
+    #[test]
+    fn a_row_has_the_facts_its_entry_kept() {
+        let tmp = Temp::new();
+        let log = tmp.0.join("actions.jsonl");
+        let merge = |id: &str| {
+            json!({"id": id, "at": "2026-12-21T11:00:00Z", "action": "merge", "agent": "dev", "team": "t",
+                   "title": "You merged dev's “Retry” into main"})
+        };
+        let facts = json!({"task": "Retry", "files": 2, "file": "a.ts", "base": "main", "actor": "planner",
+                           "host": "GitHub", "no_tests": "No tests ran: none were found.", "said": "Postgres"});
+        let mut full = merge("new");
+        full.as_object_mut().unwrap().extend(facts.as_object().unwrap().clone());
+        write(&log, &[merge("old"), full]);
+        let rows = list_rows(Some("t"), "all", Some(&log), Some(ts("2026-12-21T12:00:00Z")))["rows"].clone();
+        for (k, v) in facts.as_object().unwrap() {
+            assert_eq!(&rows[0][k], v, "{k}");
+            assert!(rows[1].get(k).is_none(), "{k}: {}", rows[1]);
+        }
+        assert_eq!(rows[1]["title"], "You merged dev's “Retry” into main");
+    }
+
+    /// The log keeps only which finding and which decision: their words come from the findings and the team brief, and
+    /// go with them.
+    #[test]
+    fn a_check_and_a_decision_take_their_words_from_where_they_are_kept() {
+        let _env = lock(&ENV);
+        let tmp = Temp::new();
+        tmp.set_env();
+        let log = tmp.0.join("actions.jsonl");
+        let found = json!({"title": "Retries never stop", "priority": "medium", "file": "retry.py", "line": 41,
+                           "explanation": "They go on."});
+        std::fs::write(tmp.0.join("retry.py"), "x\n").unwrap();
+        let before = ts("2026-12-21T10:00:00Z");
+        crate::findings::report("t", "builder", &[&tmp.0.to_string_lossy()], &found, Some(before)).unwrap();
+        let brief = crate::brief::add("t", "planner", "Where?", "In one file", &[], "agent", None).unwrap().unwrap();
+        let check = |id: &str, finding: i64, at: &str| {
+            json!({"id": id, "at": at, "action": "finding", "agent": "reviewer", "team": "t", "by": "agent",
+                   "finding": finding, "result": "confirmed"})
+        };
+        let decided = |id: &str, decision: &Value| {
+            json!({"id": id, "at": "2026-12-21T11:00:00Z", "action": "decision", "agent": "planner", "team": "t",
+                   "by": "agent", "title": "planner decided without asking you", "decision": decision})
+        };
+        write(
+            &log,
+            &[
+                check("earlier", 1, "2026-12-21T09:00:00Z"), // another finding 1, of the team that had this name before
+                check("gone", 7, "2026-12-21T11:00:00Z"),
+                decided("lost", &json!("no-such-decision")),
+                decided("kept", &brief["decisions"][0]["id"]),
+                check("f", 1, "2026-12-21T11:00:00Z"),
+            ],
+        );
+        let rows = list_rows(Some("t"), "all", Some(&log), Some(ts("2026-12-21T12:00:00Z")))["rows"].clone();
+        let ids: Vec<_> = rows.as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["f", "kept", "lost"], "{rows}");
+        assert_eq!((&rows[0]["kind"], &rows[0]["agent"]), (&json!("finding"), &json!("reviewer")));
+        let shown = json!({"title": "Retries never stop", "priority": "medium", "file": "retry.py", "line": 41,
+                           "result": "confirmed"});
+        assert_eq!(rows[0]["finding"], shown);
+        assert_eq!(rows[1]["decision"], "In one file");
+        assert!(rows[2].get("decision").is_none(), "{rows}");
+    }
+
+    /// "About one agent" has the messages it sent and those held for it, which name both agents.
+    #[test]
+    fn an_agents_rows_include_the_messages_held_from_and_for_it() {
+        let tmp = Temp::new();
+        let log = tmp.0.join("actions.jsonl");
+        let label = "reviewer to planner";
+        let held = json!({"id": "q", "at": "2026-12-21T11:00:00Z", "action": "quiet", "agent": label, "team": "t",
+                          "by": "auto", "pair": ["/w/reviewer", "/w/planner", label]});
+        write(&log, &[held]);
+        let of = |agent: &str| {
+            let now = Some(ts("2026-12-21T12:00:00Z"));
+            list_rows_of(Some("t"), "all", Some(agent), Some(&log), now)["rows"].as_array().unwrap().len()
+        };
+        assert_eq!((of("reviewer"), of("planner"), of("tester")), (1, 1, 0));
+    }
+
+    #[test]
+    fn stop_on_an_added_agent_says_what_it_ends() {
+        let asked = confirm(&json!({"action": "add_agent", "agent": "builder-4"}));
+        assert_eq!(asked.unwrap(), "This ends `builder-4` and its current work. Its branch and files stay.");
     }
 
     /// A start's rows keep how many agents or rules they are about.

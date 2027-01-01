@@ -2200,6 +2200,42 @@ fn discard_keeps_the_tip_and_stops_the_preview() {
     assert_eq!(w.core.calls("terminal.kill").len(), 1);
     let logged = std::fs::read_to_string(w.review.log.as_ref().unwrap()).unwrap();
     assert!(logged.contains(&format!("\"tip\":\"{tip}\"")), "the discard row names the tip: {logged}");
+    assert_eq!((&last_row(&w)["files"], &last_row(&w)["file"]), (&json!(2), &Value::Null), "the unsaved one too");
+}
+
+/// The row of a merge or discard keeps the task, the files and the branch for itself, not only in its sentence.
+#[test]
+fn a_merge_and_a_discard_say_what_they_were_about() {
+    let _env = lock(&testkit::ENV);
+    let w = world("facts", false);
+    w._tmp.set_env();
+    let card = |title: &str| {
+        let id = text_of(&tasks::add(&w.team, title, Some("dev"), "you", None).unwrap()["id"]);
+        tasks::r#move(&w.team, &id, "doing", None, false, None).unwrap();
+    };
+    card("Retry limit");
+    commit(&w.dev, "a", "a\n");
+    commit(&w.dev, "b", "b\n");
+    w.merge().unwrap();
+    let row = last_row(&w);
+    assert_eq!((&row["task"], &row["files"], &row["base"]), (&json!("Retry limit"), &json!(2), &json!("main")));
+    assert!(row["actor"].is_null() && row["file"].is_null(), "{row}");
+
+    let w = world("one", false);
+    commit(&w.dev, "checkout.ts", "a\n");
+    w.review.discarded(&w.team, "dev", &w.tip()).unwrap();
+    assert_eq!((&last_row(&w)["files"], &last_row(&w)["file"]), (&json!(1), &json!("checkout.ts")));
+}
+
+/// Merged by the person too, a project without a test command says that no tests ran.
+#[test]
+fn a_persons_merge_without_a_test_command_says_so() {
+    let w = world("untested", false);
+    commit(&w.dev, "a", "a\n");
+    let none = json!({"state": "none", "text": "No tests ran", "ask": true});
+    lock(&w.review.state).tests.insert((w.project.display().to_string(), w.tip()), none);
+    w.review.merged(&w.team, "dev", &w.tip(), true, &[]).unwrap();
+    assert_eq!(last_row(&w)["no_tests"], "No tests ran: this project has no test command.");
 }
 
 /// Row 91: what a discarded copy had not committed stays in git, without the files Assieme hides from it.
@@ -5539,6 +5575,8 @@ fn a_lead_with_full_control_merges_tested_work_and_the_agent_goes_on() {
     let row = last_row(&w);
     assert_eq!((&row["by"], &row["agent"], &row["undo"]), (&json!("agent"), &json!("dev"), &json!(true)));
     assert_eq!((&row["title"], &row["reason"]), (&json!("planner merged dev's work into main"), &json!("Tests pass.")));
+    assert_eq!((&row["files"], &row["base"], &row["actor"]), (&json!(1), &json!("main"), &json!("planner")));
+    assert!(row["no_tests"].is_null() && row["task"].is_null(), "{row}");
     let again = w.review.agent_merged("t1", "planner", "dev", &tip).unwrap_err().message;
     assert_eq!(again, "dev has no new work to merge.");
     commit(&w.dev, "b.txt", "b\n");
@@ -5601,7 +5639,9 @@ fn a_project_without_tests_merges_and_the_row_says_so() {
     commit(&w.dev, "a.txt", "a\n");
     let out = w.review.agent_merged("t1", "planner", "dev", &w.tip()).unwrap();
     assert_eq!(out["tests"], "No tests ran: this project has no test command");
-    assert_eq!(last_row(&w)["reason"], "No tests ran: this project has no test command.");
+    let row = last_row(&w);
+    assert_eq!(row["reason"], "No tests ran: this project has no test command.");
+    assert_eq!(row["no_tests"], row["reason"]);
 }
 
 #[test]
@@ -5675,6 +5715,15 @@ fn the_top_agent_pushes_the_branch_its_team_works_into_and_never_a_file_git_igno
     let row = last_row(&w);
     assert_eq!((&row["title"], &row["reason"]), (&json!("planner pushed main to origin"), &json!("1 commit.")));
     assert_eq!((&row["by"], &row["agent"]), (&json!("agent"), &json!("planner")));
+    assert_eq!((&row["base"], &row["host"]), (&json!("main"), &json!("origin")));
+    for (url, host) in [
+        ("git@github.com:a/b.git", "GitHub"),
+        ("https://x@github.com/a/b", "GitHub"),
+        ("https://git.example.com/github.com/b", "origin"),
+        ("https://notgithub.com/a/b", "origin"),
+    ] {
+        assert_eq!(agent::host(url), host, "{url}");
+    }
 
     std::fs::write(w.project.join(".gitignore"), "*.key\n").unwrap();
     std::fs::write(w.project.join("my.key"), "k\n").unwrap();

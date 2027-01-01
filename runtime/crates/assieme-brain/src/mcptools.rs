@@ -270,7 +270,8 @@ impl Tools {
         if state == "done" {
             reports::finish(&name, &me, note, None, reports::running_turn(&info));
             // a finished row in Activity; the summary itself is shown from `finished`, as the log keeps no agent words
-            let title = match crate::tasks::finishing(&name, &me, None) {
+            let task = crate::tasks::finishing(&name, &me, None);
+            let title = match &task {
                 Some(task) => format!("{me} finished “{task}”"),
                 None => format!("{me} finished"),
             };
@@ -279,7 +280,7 @@ impl Tools {
                 agent: &me,
                 team: Some(&name),
                 by: "agent",
-                extra: crate::fixes::obj(json!({"title": title})),
+                extra: crate::fixes::obj(json!({"title": title, "task": task})),
                 ..Default::default()
             });
         }
@@ -322,14 +323,15 @@ impl Tools {
     fn record_decision(&self, address: &str, question: &str, answer: &str) -> R {
         let (name, me, _) = self.me(address)?;
         let saved = brief::add(&name, &me, question, answer, &[], "agent", None)?;
-        if saved.is_some() && self.decides(&name, &me) {
-            // the log keeps no agent words: the app opens the team brief for them
+        if let Some(b) = saved.as_ref().filter(|_| self.decides(&name, &me)) {
+            // the log keeps no agent words: Activity reads them from the team brief
+            let id = b["decisions"].as_array().and_then(|d| d.last()).map(|d| &d["id"]);
             live::record(live::Record {
                 action: "decision",
                 agent: &me,
                 team: Some(&name),
                 by: "agent",
-                extra: crate::fixes::obj(json!({"title": format!("{me} decided without asking you")})),
+                extra: crate::fixes::obj(json!({"title": format!("{me} decided without asking you"), "decision": id})),
                 ..Default::default()
             });
         }
@@ -1494,7 +1496,7 @@ pub(crate) mod tests {
         let q = tools.question("crew", "b").unwrap();
         assert_eq!(tools.answer("crew", "b", "Postgres", q["question"].as_str(), false).unwrap()["ok"], true);
         let row = last();
-        assert_eq!(row["title"], "You answered b: “Postgres”", "{row}");
+        assert_eq!((&row["title"], &row["said"]), (&json!("You answered b: “Postgres”"), &json!("Postgres")), "{row}");
         assert!(!row.to_string().contains("Which database"), "{row}");
 
         let (tools, _core, _tmp) = asking();
@@ -1697,6 +1699,8 @@ pub(crate) mod tests {
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!((&rows[0]["title"], &rows[0]["by"]), (&json!("b decided without asking you"), &json!("agent")));
         assert!(!rows[0].to_string().contains("Two seconds"), "{rows:?}");
+        let shown = || crate::activity::list_rows(Some("crew"), "all", None, None)["rows"][0].clone();
+        assert_eq!((&shown()["decision"], &shown()["agent"]), (&json!("Two seconds"), &json!("b")));
     }
 
     #[test]
