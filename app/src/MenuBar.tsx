@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   activityList, answerUndo, notificationSettingsOpen, menuFit, menuState, notificationsOff, notificationsPause, notificationsResume, onMenuOpened, onMenuState, onQuitAsk,
   listTeams, menuHide, paneAct, quitApp, quitCheck, quitSheet, serviceInstall, teamsByMachine, windowOpen,
@@ -135,6 +135,9 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const [ending, setEnding] = useState<{ team: string; agents: number; asking: string[]; others: string[] } | null>(null); // Stop team asks
   const [endingAll, setEndingAll] = useState<TeamListing[] | null>(null); // Stop all teams asks
   const asking = !!ending || !!endingAll;
+  const [row, setRow] = useState<number | null>(null); // the middle of the row that asked; null: asked from outside the panel
+  const chosen = useRef(0); // the middle of the last menu row pressed, read before its menu closes
+  const ask = useRef<HTMLDivElement>(null);
   const [openings, setOpenings] = useState(0); // a new one each time the panel opens, so no menu is left open
   const panel = useRef<HTMLDivElement>(null);
   const rows = useRef<HTMLDivElement>(null);
@@ -160,14 +163,6 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   useLayoutEffect(() => {
     if (panel.current && !quitting && !asking) void menuFit(windowHeight(panel.current.scrollHeight, here.length)).catch(() => {});
   });
-  useEffect(() => {
-    const press = (e: MouseEvent) => { // on the window's see-through part: outside the panel, as far as the person sees
-      const t = e.target as HTMLElement;
-      if (t === document.documentElement || t === document.body || t.id === "root") void menuHide().catch(() => {});
-    };
-    document.addEventListener("mousedown", press);
-    return () => document.removeEventListener("mousedown", press);
-  }, []);
 
   const press: Press = async (team, item, b) => {
     if (b.kind === "reply" || !item.fix) return windowOpen({ team, role: item.role, view: "terminals" });
@@ -212,8 +207,13 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
     setStarting(false);
   };
 
+  /** Opens the window for a question: beside the panel when the panel asked, else on its own. */
+  const room = async (fromPanel: boolean) => {
+    await (fromPanel ? quitSheet(true, true) : quitSheet(true));
+    setRow(fromPanel ? chosen.current : null);
+  };
   /** Quit Assieme…: asks first while agents run on this Mac, because quitting then stops them. */
-  const quit = async () => {
+  const quit = async (fromPanel: boolean) => {
     setNote("");
     setUnsure("");
     setQuitError("");
@@ -228,7 +228,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       return setUnsure(errorText(e));
     }
     try {
-      await quitSheet(true);
+      await room(fromPanel);
       setQuitting(agents);
     } catch (e) {
       setNote(errorText(e));
@@ -240,7 +240,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const quitRef = useRef(quit);
   quitRef.current = quit;
   useEffect(() => {
-    const off = onQuitAsk(() => void quitRef.current());
+    const off = onQuitAsk(() => void quitRef.current(false));
     return () => { void off.then((f) => f()); };
   }, []);
   const keepRunning = () => { setQuitting(null); void quitSheet(false); };
@@ -257,7 +257,7 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
       const here = (await listTeams()).teams.filter((t) => !(t as { machine?: string }).machine);
       const t = here.find((x) => x.name === team && x.kind === "assieme");
       if (!t) return refresh(); // it stopped meanwhile
-      await quitSheet(true);
+      await room(true);
       setEnding({ team, agents: t.agents, asking: t.asking ?? [], others: here.filter((x) => x.name !== team).map((x) => x.name) });
     } catch (e) {
       setNote(errorText(e));
@@ -268,30 +268,33 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
     try {
       const { teams } = await listTeams();
       if (!assiemeTeams(teams).here.length) return refresh(); // they stopped meanwhile
-      await quitSheet(true);
+      await room(true);
       setEndingAll(teams);
     } catch (e) {
       setNote(errorText(e));
     }
   };
   const closeStop = useCallback(() => { setEnding(null); setEndingAll(null); void quitSheet(false); }, []);
-  // Escape closes the panel, like any menu; with a sheet open it closes the sheet first.
+  /** Whether the question can still be answered: not while it is stopping agents. */
+  const answerable = () => !!ask.current?.querySelector('button:not(:disabled, [aria-disabled="true"])');
+  /** Escape, or a press outside: a question first, with its safe answer; else the panel hides, like any menu. */
+  const dismiss = () => {
+    if (!quitting && !asking) return void menuHide().catch(() => {});
+    if (!answerable()) return;
+    if (quitting) keepRunning(); else closeStop();
+  };
+  const dismissRef = useRef(dismiss);
+  dismissRef.current = dismiss;
   useEffect(() => {
-    if (quitting) return;
-    const onKey = (e: KeyboardEvent) => { 
-      if (e.key !== "Escape") return;
-      if (!asking) void menuHide().catch(() => {});
-      else if (panel.current?.querySelector("button:not(:disabled)")) closeStop(); // not while teams are being stopped
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") dismissRef.current(); };
+    const press = (e: MouseEvent) => { // on the window's see-through part: outside the panel and the question, as far as the person sees
+      const t = e.target as HTMLElement;
+      if (t === document.documentElement || t === document.body || t.id === "root" || t.classList.contains("ui-scrim")) dismissRef.current();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [quitting, asking, closeStop]);
-  useEffect(() => {
-    if (!quitting) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !stopping) keepRunning(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [quitting, stopping]);
+    document.addEventListener("mousedown", press);
+    return () => { window.removeEventListener("keydown", onKey); document.removeEventListener("mousedown", press); };
+  }, []);
 
   // The team rows are one menu: the arrow keys, Home and End move between them, and one of them is the Tab stop (a roving
   // tabindex that follows focus).
@@ -331,28 +334,23 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const noBell = !m || off || muted; // nothing would be notified, so there is no pause to start or end
   const busy = !!m && (m.teams.length > 0 || elsewhere.length > 0);
 
-  if (quitting)
-    return (
-      <div ref={panel}>
-        <Sheet title="Stop agents and quit?" onClose={keepRunning}
-          actions={<><Key disabled={stopping} onClick={() => void stopAndQuit()}>Stop agents and quit</Key><Key kind="primary" disabled={stopping} onClick={keepRunning}>Don’t quit</Key></>}>
-          <div className="mb-quit"><QuitText agents={quitting} teams={m?.teams ?? []} /></div>
-          {quitError && <p className="error" role="alert">{quitError}</p>}
-        </Sheet>
-      </div>
-    );
-
-  if (ending)
-    return <div ref={panel}><StopTeamSheet {...ending} onClose={closeStop} /></div>;
-  if (endingAll) return <div ref={panel}><StopAllSheet teams={endingAll} onClose={closeStop} /></div>;
+  const question = quitting ? (
+    <Sheet title="Stop agents and quit?" onClose={keepRunning}
+      actions={<><Key disabled={stopping} onClick={() => void stopAndQuit()}>Stop agents and quit</Key><Key kind="primary" disabled={stopping} onClick={keepRunning}>Don’t quit</Key></>}>
+      <div className="mb-quit"><QuitText agents={quitting} teams={m?.teams ?? []} /></div>
+      {quitError && <p className="error" role="alert">{quitError}</p>}
+    </Sheet>
+  ) : ending ? <StopTeamSheet {...ending} onClose={closeStop} /> : endingAll ? <StopAllSheet teams={endingAll} onClose={closeStop} /> : null;
+  const beside = !!question && row !== null;
 
   const needy = (m?.teams ?? []).filter((t) => t.need);
   const quiet = (m?.teams ?? []).filter((t) => !t.need);
   const agentsOf = (name: string) => here.find((t) => t.name === name)?.agents;
   const topGroup = needy.length > 0 || checking.length > 0;
   const teamsGroup = quiet.length > 0 || elsewhere.length > 0 || (m && !busy);
-  return (
-    <div className="mb-panel" ref={panel}>
+  const list = (
+    <div className="mb-panel" ref={panel} inert={!!question}
+      onClickCapture={(e) => { const r = (e.target as HTMLElement).closest('[role="menuitem"]')?.getBoundingClientRect(); if (r) chosen.current = r.top + r.height / 2; }}>
       {update?.state === "ready" && update.version && (
         <>
           <div className="mb-update">
@@ -434,9 +432,20 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
             : <MenuItem keepOpen hint={asked && update?.state === "latest" ? `${update.current} is the latest` : asked && update?.state === "failed" ? "Couldn’t reach GitHub" : undefined}
               onSelect={checkUpdates}>Check for updates…</MenuItem>}
           <MenuDivider />
-          <MenuItem onSelect={() => void quit()}>Quit Assieme…</MenuItem>
+          <MenuItem onSelect={() => void quit(true)}>Quit Assieme…</MenuItem>
         </MoreMenu>
       </div>
     </div>
+  );
+  return (
+    <>
+      {(!question || beside) && list}
+      {question && (
+        <div className={`mb-ask${beside ? " beside" : ""}`} ref={ask} style={{ "--mb-top": `${Math.max(0, (row ?? 0) - 36)}px` } as CSSProperties}
+          onKeyDownCapture={(e) => { if (e.key === "Escape" && !answerable()) e.stopPropagation(); }}>
+          {question}
+        </div>
+      )}
+    </>
   );
 }

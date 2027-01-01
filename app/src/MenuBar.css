@@ -27,8 +27,15 @@ html.menu-window, html.menu-window body { background: transparent; overflow: hid
 .mb-none { padding: var(--spacing-2) var(--spacing-3); color: var(--color-text-soft); }
 .mb-note { color: var(--color-needs-you-text); }
 .mb-service { color: var(--color-note-text); }
-/* The quit sheet is drawn in the panel's own window, which Rust has made as big as the sheet and centred; no scrim over a see-through window. */
+/* A question is drawn in the panel's own window, which Rust has made big enough; no scrim over a see-through window. The
+   panel keeps to the right edge, where it was. */
+html.menu-window #root { display: flex; justify-content: flex-end; align-items: flex-start; }
 .menu-window .ui-scrim { background: transparent; }
+/* Beside the panel: the question at the window's left edge, level with the row that asked. A longer answer keeps that top
+   and moves up only when it would leave the window. */
+.mb-ask.beside .ui-scrim { flex-direction: column; justify-content: flex-start; align-items: flex-start; }
+.mb-ask.beside .ui-scrim::before { content: ""; flex: 0 1 var(--mb-top); }
+.mb-ask.beside .ui-sheet { flex-shrink: 0; }
 .mb-quit { display: flex; flex-direction: column; gap: var(--spacing-3); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .mb-quit p { margin: 0; }
 .mb-update { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2) var(--spacing-3); }

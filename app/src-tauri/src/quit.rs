@@ -52,8 +52,8 @@ pub async fn quit_check() -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub async fn quit_sheet(app: tauri::AppHandle, open: bool) -> Result<(), String> {
-    menubar::quit_sheet(&app, open)
+pub async fn quit_sheet(app: tauri::AppHandle, open: bool, beside: bool) -> Result<(), String> {
+    menubar::quit_sheet(&app, open, beside)
 }
 
 /// A complete quit stops the service and removes its login start, so no part of Assieme runs until the app opens again.

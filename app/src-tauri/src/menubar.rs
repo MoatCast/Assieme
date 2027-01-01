@@ -18,7 +18,8 @@ use tauri::{
 const POLL: Duration = Duration::from_secs(10);
 const CLICK_THAT_CLOSED: Duration = Duration::from_millis(300);
 const PANEL_WIDTH: f64 = 360.0;
-/// The panel's window while it holds the quit sheet (the sheet is 440 wide, with room around it for its shadow).
+/// The panel's window while it holds a question on its own (the sheet is 440 wide, with room around it for its shadow).
+/// Beside the panel, the window is this much wider than the panel.
 const SHEET_WINDOW: (f64, f64) = (480.0, 420.0);
 /// True while the quit sheet is up: a click away must not hide the question.
 static SHEET_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -438,20 +439,54 @@ pub fn fit_panel<R: Runtime>(app: &AppHandle<R>, height: f64) -> Result<(), Stri
         .map_err(|e| e.to_string())
 }
 
-/// The quit sheet is drawn inside the panel's window: open makes it the sheet's size, centred on its screen, and keeps it
+/// Where a question beside the panel puts the window: `x` moved left by the question's width, never past the screen's
+/// `left` edge, and high enough for the sheet.
+fn beside(x: f64, height: f64, left: f64) -> (f64, f64) {
+    ((x - SHEET_WINDOW.0).max(left), height.max(SHEET_WINDOW.1))
+}
+
+/// A question is drawn inside the panel's window. From the panel, the window widens to the left, so the panel stays where
+/// it is with the question beside it; from outside, it is the sheet's size, centred on its screen. Either way it is kept
 /// from closing when focus moves; closed hides the panel, which the next click on the icon fits again.
-pub fn quit_sheet<R: Runtime>(app: &AppHandle<R>, open: bool) -> Result<(), String> {
+pub fn quit_sheet<R: Runtime>(
+    app: &AppHandle<R>,
+    open: bool,
+    from_panel: bool,
+) -> Result<(), String> {
     let w = app.get_webview_window("menu").ok_or("no panel")?;
     if !open {
         hide_panel(app);
         return Ok(());
     }
-    w.set_size(tauri::LogicalSize::new(SHEET_WINDOW.0, SHEET_WINDOW.1))
-        .map_err(|e| e.to_string())?;
+    let text = |e: tauri::Error| e.to_string();
+    let to = if from_panel {
+        let scale = w.scale_factor().map_err(text)?;
+        let at = w.outer_position().map_err(text)?.to_logical::<f64>(scale);
+        let height = w.outer_size().map_err(text)?.height as f64 / scale;
+        let left = w
+            .current_monitor()
+            .map_err(text)?
+            .map_or(f64::MIN, |m| m.position().x as f64 / m.scale_factor());
+        let (x, height) = beside(at.x, height, left);
+        w.set_size(tauri::LogicalSize::new(
+            SHEET_WINDOW.0 + PANEL_WIDTH,
+            height,
+        ))
+        .map_err(text)?;
+        Some(tauri::LogicalPosition::new(x, at.y))
+    } else {
+        w.set_size(tauri::LogicalSize::new(SHEET_WINDOW.0, SHEET_WINDOW.1))
+            .map_err(text)?;
+        None
+    };
     // only once it has resized: a failed open must not leave the panel unable to close
     SHEET_OPEN.store(true, std::sync::atomic::Ordering::SeqCst);
-    w.center().map_err(|e| e.to_string())?;
-    w.set_focus().map_err(|e| e.to_string())
+    match to {
+        Some(to) => w.set_position(to),
+        None => w.center(),
+    }
+    .map_err(text)?;
+    w.set_focus().map_err(text)
 }
 
 /// Ask macOS for notifications (it shows its question once; later calls return at once). True if banners can show.
@@ -492,6 +527,12 @@ mod tests {
         assert_eq!(fitted(900.0, 2000.0), PANEL_MAX_HEIGHT);
         assert_eq!(fitted(900.0, 600.0), 600.0);
         assert_eq!(fitted(10.0, 2000.0), 60.0);
+    }
+
+    #[test]
+    fn a_question_opens_beside_the_panel() {
+        assert_eq!(beside(900.0, 300.0, 0.0), (420.0, 420.0));
+        assert_eq!(beside(200.0, 600.0, 0.0), (0.0, 600.0)); // never past the screen's left edge
     }
 
     #[test]

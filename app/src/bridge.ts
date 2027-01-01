@@ -1348,7 +1348,7 @@ export const notificationSettingsOpen = () => invoke<void>("notification_setting
 export const loginItemsOpen = () => invoke<void>("login_items_open");
 
 /** The quit question is drawn in the panel's own window: `open` makes the window sheet-sized, false hides the panel. */
-export const quitSheet = (open: boolean) => invoke<void>("quit_sheet", { open });
+export const quitSheet = (open: boolean, beside = false) => invoke<void>("quit_sheet", { open, beside });
 /** The team of each agent running on this Mac. */
 export const quitCheck = () => invoke<string[]>("quit_check");
 /** Quit the app; `stop` also stops the agents on this Mac and Assieme's background service. */

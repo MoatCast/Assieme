@@ -215,6 +215,7 @@ test("a quit from the Dock while agents run asks the same question, and stops no
   await act(async () => { pushed.quit(); });
   await flush();
   expect(b.quitSheet).toHaveBeenCalledWith(true);
+  expect(document.querySelector(".mb-panel")).toBeNull(); // only the question: no one had the panel open
   expect(screen.getByText("Stop agents and quit?")).toBeInTheDocument();
   expect(b.quitApp).not.toHaveBeenCalled();
 });
@@ -225,7 +226,8 @@ test("quitting while agents run asks on a drawn sheet; Don't quit leaves them ru
   await flush();
   pick("Quit Assieme…");
   await flush();
-  expect(b.quitSheet).toHaveBeenCalledWith(true);
+  expect(b.quitSheet).toHaveBeenCalledWith(true, true);
+  expect(document.querySelector(".mb-panel")).toHaveAttribute("inert"); // the panel stays, beside the question
   expect(screen.getByText("Stop agents and quit?")).toBeInTheDocument();
   expect(b.quitApp).not.toHaveBeenCalled();
   expect(document.activeElement?.textContent).toBe("Don’t quit"); // the safe key has focus, so a slip never stops them
@@ -269,7 +271,7 @@ test("a quit that fails keeps the question open and says why, and the keys wait 
   await act(async () => fail(new Error("The service didn’t stop.")));
   expect(screen.getByRole("dialog", { name: "Stop agents and quit?" })).toBeInTheDocument();
   expect(screen.getByRole("alert").textContent).toBe("The service didn’t stop.");
-  expect(b.quitSheet).toHaveBeenLastCalledWith(true); // closing the sheet hides the panel, and the reason with it
+  expect(b.quitSheet).toHaveBeenLastCalledWith(true, true); // closing the sheet hides the panel, and the reason with it
   fireEvent.click(screen.getByRole("button", { name: "Don’t quit" }));
   expect(b.quitSheet).toHaveBeenLastCalledWith(false);
   pick("Quit Assieme…");
@@ -373,7 +375,8 @@ test("Stop team asks with the window's own question, and only its Stop team key 
   expect(screen.getAllByRole("menuitem", { name: /^(checkout-service|docs-site)$/ }).map((x) => x.textContent)).toEqual(["checkout-service", "docs-site"]);
   fireEvent.click(screen.getByRole("menuitem", { name: "checkout-service" }));
   await flush();
-  expect(b.quitSheet).toHaveBeenCalledWith(true);
+  expect(b.quitSheet).toHaveBeenCalledWith(true, true);
+  expect(document.querySelector(".mb-panel")).toHaveAttribute("inert");
   expect(screen.getByRole("dialog", { name: "Stop checkout-service?" }).textContent).toContain(
     "2 agents stop. Their work stays in their own copies, ready to review, and planner’s question waits for you. docs-site keeps running on this Mac.");
   expect(document.activeElement?.textContent).toBe("Keep them running");
@@ -423,7 +426,8 @@ test("Stop all teams shows with two teams on this Mac, and stops both without qu
   await flush();
   pick("Stop all teams…");
   await flush();
-  expect(b.quitSheet).toHaveBeenLastCalledWith(true);
+  expect(b.quitSheet).toHaveBeenLastCalledWith(true, true);
+  expect(document.querySelector(".mb-panel")).toHaveAttribute("inert");
   expect(screen.getByRole("dialog", { name: "Stop all teams on this Mac?" }).textContent).toContain("3 agents in checkout-service and docs-site stop. Their work and planner’s question are kept.");
   expect(screen.getByRole("dialog", { name: "Stop all teams on this Mac?" }).textContent).toContain("ml-pipeline keeps running on gpu-box.");
   fireEvent.click(screen.getByRole("button", { name: "Stop all teams" }));
@@ -665,4 +669,29 @@ test("a press on the window’s see-through part closes the panel; one on a team
   expect(b.menuHide).not.toHaveBeenCalled();
   fireEvent.mouseDown(document.documentElement);
   expect(b.menuHide).toHaveBeenCalled();
+});
+
+test("a press outside the question closes it; while a stop is pending neither that nor Escape does", async () => {
+  b.teamsByMachine.mockResolvedValue({ machines: [HERE] });
+  b.listTeams.mockResolvedValue(LISTED);
+  b.stopTeam.mockReturnValue(new Promise(() => {}));
+  render(<MenuBar />);
+  await flush();
+  const ask = async () => { pick("Stop team"); fireEvent.click(screen.getByRole("menuitem", { name: "checkout-service" })); await flush(); };
+  const outside = () => fireEvent.mouseDown(document.querySelector(".ui-scrim")!);
+  await ask();
+  outside();
+  expect(b.quitSheet).toHaveBeenLastCalledWith(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.querySelector(".mb-panel")).not.toHaveAttribute("inert");
+  await ask();
+  vi.mocked(b.quitSheet).mockClear();
+  fireEvent.click(button("Stop team"));
+  outside();
+  fireEvent.mouseDown(document.documentElement);
+  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }); // nor from inside the question
+  screen.getByRole("dialog");
+  expect(b.quitSheet).not.toHaveBeenCalled();
+  expect(b.menuHide).not.toHaveBeenCalled();
 });
