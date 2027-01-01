@@ -52,7 +52,12 @@
 .settings .set-error, .modal .set-error, .ui-sheet .set-error { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-needs-you-text); }
 .set-mute { color: var(--color-text-mute); }
 .set-form { display: flex; flex-direction: column; gap: var(--spacing-4); }
-.set-off { display: flex; align-items: center; gap: var(--spacing-3); margin-top: var(--spacing-2); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text); }
+/* Notifications: the card while macOS has them off, and a picture for each moment. */
+.set-row.set-off { padding-block: var(--spacing-3); font-size: var(--text-sm); line-height: var(--leading-body); }
+.set-off > .set-needs { flex: 1; }
+.set-scene { display: flex; align-items: flex-end; justify-content: center; gap: var(--spacing-2); flex-shrink: 0; width: 88px; height: 76px; box-sizing: border-box; padding-bottom: var(--spacing-1);
+  background: var(--color-ground); border-radius: var(--radius-row); }
+.set-row.marked:has(> .set-scene) { gap: var(--spacing-5); }
 .set-empty { margin: 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 .set-block { display: flex; flex-direction: column; gap: var(--spacing-1); padding-top: var(--spacing-3); }
 .set-block.flush { padding-top: 0; }

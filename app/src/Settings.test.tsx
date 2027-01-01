@@ -265,10 +265,14 @@ test("Improve this team says so when no team started outside Assieme is running"
 });
 
 test("notifications: what each switch covers", async () => {
+  b.getSettings.mockResolvedValue({ ...VALUES, thresholds: { quiet_minutes: 15, memory_full: 0.75 } });
   await open("Notifications");
-  screen.getByText("A Mac notification when you are needed, when a team stalls or when work finishes. Routine progress and fixes that worked never notify.");
+  screen.getByText("Routine progress and fixes that worked never notify.");
   screen.getByRole("switch", { name: "When you are needed" });
-  screen.getByText("Agents are waiting on each other and no agent is moving.");
+  const needed = screen.getByText("Questions, permissions, plans, stopped agents and runs that didn’t start.");
+  expect(needed.tabIndex).toBe(0);
+  expect(needed).toHaveAccessibleDescription("Also no progress for 15 minutes, unless Assieme fixes that on its own.");
+  screen.getByText("Agents wait on each other and none is moving.");
   screen.getByText("An agent’s work is ready to review.");
   expect(screen.queryByText("Mac notifications are off for Assieme.")).toBeNull();
 });
@@ -820,7 +824,7 @@ test("Fixes: no progress waits 10 minutes unless the settings say otherwise", as
   cleanup();
   b.getSettings.mockResolvedValue({ ...VALUES, thresholds: { quiet_minutes: 25, memory_full: 0.75 } });
   await open("Notifications");
-  screen.getByText(/Also no progress for 25 min, unless Assieme fixes that on its own \(Settings › Fixes\)\./);
+  screen.getByText("Also no progress for 25 minutes, unless Assieme fixes that on its own.");
 });
 
 test("Team rules: a Waiting line counts the agents that have not got the latest change", async () => {
