@@ -1,5 +1,6 @@
-import type { HTMLAttributes, ReactNode } from "react";
-import { IconButton } from "../ui";
+import { useState, type HTMLAttributes, type ReactNode } from "react";
+import { errorText } from "../format";
+import { IconButton, Key, Sheet } from "../ui";
 
 /** The pieces every Settings page is built from (Paper page "Settings"): its head, a section, a card and a row. */
 
@@ -55,5 +56,29 @@ export function Row({ title, sub, icon, picture, help, name, children }:
       </div>
       {children && <div className="set-end">{children}</div>}
     </div>
+  );
+}
+
+/** Lucide "app-window": an app whose own icon is not on this Mac, and other apps. */
+export const WINDOW_ICON = "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM14 4v4M18 4v4M2 8h20";
+
+/** A question before something is removed for good: a plain sheet, and the key that keeps it is the default. */
+export function Ask({ title, action, keep, run, onClose, children }:
+  { title: string; action: string; keep: string; run: () => Promise<unknown>; onClose: () => void; children: ReactNode }) {
+  const [error, setError] = useState("");
+  const confirm = async () => {
+    try {
+      await run();
+      onClose();
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+  return (
+    <Sheet title={title} size="sm" onClose={onClose}
+      actions={<><Key onClick={confirm}>{action}</Key><Key kind="primary" onClick={onClose}>{keep}</Key></>}>
+      {children}
+      {error && <p className="set-error">{error}</p>}
+    </Sheet>
   );
 }

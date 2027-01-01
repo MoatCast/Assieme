@@ -4,28 +4,7 @@ import { activityClear, activityList, getSettings, logsClear, reviewerChoose, re
 import { sourceText } from "../EvidenceNote";
 import { errorText } from "../format";
 import { Dropdown, InlineNote, Key, Sheet, TextAction, TextField, Toggle } from "../ui";
-import { Head, Row } from "./parts";
-
-/** A question before something is removed for good: a plain sheet, and the key that keeps it is the default. */
-function Ask({ title, action, keep, run, onClose, children }:
-  { title: string; action: string; keep: string; run: () => Promise<unknown>; onClose: () => void; children: React.ReactNode }) {
-  const [error, setError] = useState("");
-  const confirm = async () => {
-    try {
-      await run();
-      onClose();
-    } catch (e) {
-      setError(errorText(e));
-    }
-  };
-  return (
-    <Sheet title={title} size="sm" onClose={onClose}
-      actions={<><Key onClick={confirm}>{action}</Key><Key kind="primary" onClick={onClose}>{keep}</Key></>}>
-      {children}
-      {error && <p className="set-error">{error}</p>}
-    </Sheet>
-  );
-}
+import { Ask, Head, Row } from "./parts";
 
 /** Clearing keeps what can still be undone, so the sheet says how many entries stay. */
 function ClearActivity({ onClose }: { onClose: () => void }) {

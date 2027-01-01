@@ -1263,6 +1263,16 @@ export const assistantsInstall = (app: AssistantApp["app"]) =>
   call<Assistants>("assistants.install", { app }, 180);
 export const assistantsRemove = (app: AssistantApp["app"]) =>
   call<Assistants>("assistants.remove", { app }, 120);
+const icons = new Map<string, Promise<string | null>>();
+/** The installed app's own icon, as an object URL; null when the app is not on this Mac. Asked once for each app. */
+export const appIcon = (app: AssistantApp["app"]) => {
+  const known = icons.get(app);
+  if (known) return known;
+  const asked = invoke<ArrayBuffer>("app_icon", { app })
+    .then((png) => (png.byteLength ? URL.createObjectURL(new Blob([png], { type: "image/png" })) : null), () => null);
+  icons.set(app, asked);
+  return asked;
+};
 /** Command line tools: the `assieme` launcher on PATH. "moved": installed for an app that has since moved. */
 export type CliStatus = { state: "missing" | "installed" | "moved"; path: string | null };
 export const cliStatus = () => invoke<CliStatus>("cli_status");

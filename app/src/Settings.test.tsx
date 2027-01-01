@@ -6,7 +6,7 @@ vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import ChangeGroups from "./ChangeGroups";
 import Settings from "./Settings";
-import { Row } from "./settings/parts";
+import { Row, WINDOW_ICON } from "./settings/parts";
 import { flush } from "./test/helpers";
 
 const VALUES = {
@@ -78,14 +78,15 @@ test("Back and Escape close", async () => {
 
 test("General: running, then stopped with Start it", async () => {
   await open();
-  expect(screen.getByText("Running")).toBeInTheDocument();
+  expect(screen.queryByText("Background service")).toBeNull(); // no row while it runs
+  expect(screen.queryByText("Running")).toBeNull();
   expect(screen.queryByRole("button", { name: "Start it" })).toBeNull();
   expect(screen.queryByText("First run")).toBeNull(); // the row is gone from Settings
   cleanup();
   b.serviceRunning.mockResolvedValue(false);
   b.serviceInstall.mockResolvedValue(undefined);
   await open();
-  expect(screen.getByText("Stopped")).toBeInTheDocument();
+  expect(screen.getByText("The background service is stopped.")).toBeInTheDocument();
   expect(screen.getByText(/no fixes or notifications reach you/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Start it" }));
   await flush();
@@ -96,11 +97,12 @@ test("General: Command line tools Install, then Installed with Remove", async ()
   b.cliInstall.mockResolvedValue({ state: "installed", path: "/Users/me/.local/bin/assieme" });
   b.cliRemove.mockResolvedValue({ state: "missing", path: null });
   await open();
-  expect(screen.getByText(/for scripts and one-off commands. Installing adds it to your PATH/)).toBeInTheDocument();
+  expect(screen.getByText("For scripts and one-off commands.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Install" }));
   await flush();
   expect(screen.getByText("Installed")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Remove the command line tools" }));
+  fireEvent.click(screen.getByRole("button", { name: "More for the command line tools" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
   await flush();
   expect(b.cliRemove).toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Install" })).toBeInTheDocument();
@@ -135,11 +137,12 @@ test("General: Daily limit saves with the other defaults for new teams kept", as
   b.getSettings.mockResolvedValue({ ...(await b.getSettings()), defaults });
   b.setTeamDefaults.mockImplementation(async (d) => ({ ...(await b.getSettings()), defaults: d }));
   await open();
-  fireEvent.click(screen.getByRole("button", { name: /^Daily limit/ }));
-  fireEvent.click(screen.getByRole("menuitemradio", { name: "2M tokens" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Daily limit for each new team/ }));
+  expect(screen.getByRole("menuitemradio", { name: "3,000,000 tokens" })).toBeInTheDocument(); // a saved amount stays in the list
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "25M tokens" }));
   await flush();
-  expect(b.setTeamDefaults).toHaveBeenLastCalledWith({ ...defaults, daily_limit: 2_000_000 });
-  fireEvent.click(screen.getByRole("button", { name: /^Daily limit/ }));
+  expect(b.setTeamDefaults).toHaveBeenLastCalledWith({ ...defaults, daily_limit: 25_000_000 });
+  fireEvent.click(screen.getByRole("button", { name: /^Daily limit for each new team/ }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "No limit" }));
   await flush();
   expect(b.setTeamDefaults).toHaveBeenLastCalledWith({ ...defaults, daily_limit: null });
@@ -149,7 +152,7 @@ test("General: Run ready check lists what it found", async () => {
   b.setupStatus.mockResolvedValue({ git: true, agents: { codex: { installed: true, signed_in: false } } });
   b.teamPresets.mockResolvedValue({ presets: [], recent: [] });
   await open();
-  fireEvent.click(screen.getByRole("button", { name: "Run ready check" }));
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
   await flush();
   screen.getByText("Apple’s developer tools installed");
   screen.getByText("Sign in to Codex");
@@ -539,16 +542,16 @@ test("Use Assieme from other apps lists each app", async () => {
   b.assistantsStatus.mockResolvedValue(APPS({ code: true, app: true }));
   await open();
   screen.getByText("Use Assieme from other apps");
-  screen.getByText("Assieme in the apps you already use: they see your teams, design new ones and run them. Steering needs no approval. Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.");
+  screen.getByText("Spending, merging and permanent changes ask you first, unless Claude Code is in auto mode.");
   screen.getByText("Claude Code");
   screen.getByText("The Claude app");
   screen.getByText("Codex in the ChatGPT app");
-  expect(screen.getAllByText("plugin")).toHaveLength(2);
-  screen.getByText("connector");
+  expect(screen.getAllByText("Plugin")).toHaveLength(2);
+  screen.getByText("Connector");
   expect(screen.getAllByText("Installed")).toHaveLength(2);
-  expect(screen.getAllByRole("button", { name: /^Remove/ })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: /^More for (Claude Code|The Claude app)$/ })).toHaveLength(2);
   screen.getByRole("button", { name: "Install Assieme in Codex in the ChatGPT app" });
-  screen.getByText("Use your session from your phone, while this Mac is awake and online.");
+  screen.getByText("Continue a session while this Mac is awake and online.");
 });
 
 test("Install and Remove act on one app", async () => {
@@ -560,7 +563,16 @@ test("Install and Remove act on one app", async () => {
   await flush();
   expect(b.assistantsInstall).toHaveBeenCalledWith("codex");
   screen.getByText("Installed");
-  fireEvent.click(screen.getByRole("button", { name: "Remove Assieme from Codex in the ChatGPT app" }));
+  const remove = () => {
+    fireEvent.click(screen.getByRole("button", { name: "More for Codex in the ChatGPT app" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Remove…/ }));
+    screen.getByRole("dialog", { name: "Remove Assieme from Codex in the ChatGPT app?" });
+  };
+  remove();
+  fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+  expect(b.assistantsRemove).not.toHaveBeenCalled();
+  remove();
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
   await flush();
   expect(b.assistantsRemove).toHaveBeenCalledWith("codex");
   expect(screen.queryByText("Installed")).toBeNull();
@@ -573,18 +585,29 @@ test("an older version offers Install again", async () => {
   b.assistantsInstall.mockResolvedValue(APPS({ code: true }));
   await open();
   screen.getByText("Installed");
-  screen.getByRole("button", { name: "Remove Assieme from Claude Code" });
+  screen.getByRole("button", { name: "More for Claude Code" });
   fireEvent.click(screen.getByRole("button", { name: "Install Assieme in Claude Code again" }));
   await flush();
   expect(b.assistantsInstall).toHaveBeenCalledWith("claude-code");
   expect(screen.queryByRole("button", { name: "Install Assieme in Claude Code again" })).toBeNull();
 });
 
+test("The Claude and ChatGPT apps show their own icon, and a plain window without it", async () => {
+  b.assistantsStatus.mockResolvedValue(APPS({ code: true }));
+  b.appIcon.mockImplementation(async (app) => (app === "claude-app" ? "blob:claude" : null));
+  await open();
+  const row = (name: string) => screen.getByText(name).closest(".set-row")!;
+  expect(row("The Claude app").querySelector("img")!.getAttribute("src")).toBe("blob:claude");
+  expect(row("Codex in the ChatGPT app").querySelector("img")).toBeNull();
+  expect(row("Codex in the ChatGPT app").querySelector(".set-icon path")!.getAttribute("d")).toBe(WINDOW_ICON);
+  expect(b.appIcon).not.toHaveBeenCalledWith("claude-code");
+});
+
 test("A problem shows under its app; the others are unaffected", async () => {
   b.assistantsStatus.mockResolvedValue(APPS({ code: true }, { "claude-app": "Finish in the Claude app’s install window." }));
   await open();
   screen.getByText("Finish in the Claude app’s install window.");
-  screen.getByRole("button", { name: "Remove Assieme from Claude Code" });
+  screen.getByRole("button", { name: "More for Claude Code" });
 });
 
 test("An app that isn't on this Mac has no button", async () => {
@@ -737,20 +760,24 @@ test("Fixes: freeing memory says what it can lose, and there is no Troubleshooti
   expect(screen.queryByRole("radiogroup", { name: "Suggestions" })).toBeNull();
 });
 
-test("General: the Appearance row sets the musician mode, and Light is not offered yet", async () => {
+test("General: the musicians are three pictures that set the mode, with no Look row", async () => {
   const { savedMusicianMode, setMusicianMode } = await import("./musicianMode");
   setMusicianMode("animated");
   await open();
-  screen.getByText("Dark is the only look for now. Light comes in a later release.");
-  expect(screen.getByRole("radio", { name: "Light" })).toBeDisabled();
-  expect(screen.getByRole("radio", { name: "Dark" }).getAttribute("aria-checked")).toBe("true");
+  expect(screen.queryByText("Look")).toBeNull();
+  expect(screen.queryByRole("radio", { name: "Dark" })).toBeNull();
   const musicians = screen.getByRole("radiogroup", { name: "Musicians" });
-  expect(within(musicians).getByRole("radio", { name: "Animated" }).getAttribute("aria-checked")).toBe("true");
-  fireEvent.click(within(musicians).getByRole("radio", { name: "Still" }));
+  const radio = (name: string) => within(musicians).getByRole("radio", { name });
+  expect(radio("Animated").getAttribute("aria-checked")).toBe("true");
+  expect([radio("Animated").tabIndex, radio("Still").tabIndex]).toEqual([0, -1]); // one Tab stop
+  fireEvent.click(radio("Still"));
   expect(savedMusicianMode()).toBe("still");
-  expect(within(musicians).getByRole("radio", { name: "Still" }).getAttribute("aria-checked")).toBe("true");
-  fireEvent.click(within(musicians).getByRole("radio", { name: "Off" }));
+  expect(radio("Still").getAttribute("aria-checked")).toBe("true");
+  fireEvent.keyDown(radio("Still"), { key: "ArrowRight" });
   expect(savedMusicianMode()).toBe("off");
+  expect(document.activeElement).toBe(radio("Off"));
+  expect(radio("Off").querySelector(".musician")).toBeNull();
+  expect(radio("Still").querySelectorAll(".musician")).toHaveLength(2);
   setMusicianMode("animated");
 });
 
@@ -760,18 +787,20 @@ test("General: the version row says when it checked, asks for a check, and opens
   b.updateCheck.mockResolvedValue({ state: "checking", version: null, current: "0.4.0", checked_at: null });
   await open();
   screen.getByText("Assieme 0.4.0");
-  screen.getByText(/^Updates download by themselves\. Checked at \d\d:\d\d\.$/);
+  screen.getByText(/^Checked at \d\d:\d\d\. Updates download by themselves\.$/);
   expect(screen.queryByRole("button", { name: "Restart to update" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
   expect(b.updateCheck).toHaveBeenCalledOnce();
-  fireEvent.click(screen.getByRole("button", { name: "What’s new" }));
+  fireEvent.click(screen.getByRole("button", { name: "More for Assieme" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "What’s new" }));
   expect(opened).toHaveBeenCalledOnce();
   window.removeEventListener("assieme-whats-new-open", opened);
 });
 
 test("General: Report a problem in the version row opens a new issue on GitHub", async () => {
   await open();
-  fireEvent.click(screen.getByRole("button", { name: "Report a problem" }));
+  fireEvent.click(screen.getByRole("button", { name: "More for Assieme" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Report a problem" }));
   expect(b.openLink).toHaveBeenCalledWith("https://github.com/MoatCast/assieme/issues/new/choose");
 });
 

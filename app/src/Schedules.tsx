@@ -19,10 +19,12 @@ const FIELD = /^(name|project|preset|task|every|run): ([\s\S]*)$/;
 
 /** The inline team's choices (Paper "New schedule": One agent, Uses, Permissions, Daily limit). */
 const LEVELS: { value: Level; label: string }[] = [{ value: "safe", label: "Safe" }, { value: "read-only", label: "Read only" }, { value: "trusted", label: "Trusted" }, { value: "full", label: "Full control" }];
-const LIMITS: [string, string][] = [["", "No limit"], ["500000", "500k tokens"], ["1000000", "1M tokens"], ["2000000", "2M tokens"], ["5000000", "5M tokens"], ["10000000", "10M tokens"]];
-/** The daily limits to choose from, with a saved one that is not on the list. "" is no limit. */
-export const limitOptions = (limit: string) =>
-  (LIMITS.some(([v]) => v === limit) ? LIMITS : [...LIMITS, [limit, `${Number(limit).toLocaleString()} tokens`]]).map(([value, label]) => ({ value, label }));
+/** The daily limits to choose from, in millions, with a saved one that is not on the list. "" is no limit. */
+export const limitOptions = (limit: string, millions = [0.5, 1, 2, 5, 10]) => {
+  const rows = [["", "No limit"], ...millions.map((m) => [String(m * 1e6), `${m < 1 ? `${m * 1000}k` : `${m}M`} tokens`])];
+  if (!rows.some(([v]) => v === limit)) rows.push([limit, `${Number(limit).toLocaleString()} tokens`]);
+  return rows.map(([value, label]) => ({ value, label }));
+};
 const AGENT_NAMES: Partial<Record<AgentKind, string>> = { claude: "Claude Code", codex: "Codex" };
 const usesKey = (agent: AgentKind, model: string | null) => `${agent}:${model ?? ""}`;
 
