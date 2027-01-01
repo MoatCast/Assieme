@@ -30,7 +30,10 @@ test("AnswerKeys: every answer is brown with equal weight; digits answer unless 
   render(<><AnswerKeys answers={["Behind a flag", "To main"]} onAnswer={onAnswer} /><textarea aria-label="reply" /></>);
   const keys = screen.getAllByRole("button");
   expect(keys.map((k) => k.className.includes("ui-key-secondary"))).toEqual([true, true]);
+  expect(keys.map((k) => k.textContent)).toEqual(["Behind a flag", "To main"]);
   expect(keys.map((k) => k.getAttribute("aria-keyshortcuts"))).toEqual(["1", "2"]);
+  focus(keys[0]);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("Send this answer 1");
   fireEvent.keyDown(window, { key: "2" });
   expect(onAnswer).toHaveBeenLastCalledWith(1);
   fireEvent.keyDown(window, { key: "3" }); // no third answer
@@ -48,7 +51,7 @@ test("AnswerKeys: the recommended answer is the one ivory key", () => {
   expect(main.className).toContain("ui-key-primary");
 });
 
-test("AnswerKeys: only an agent's ordinary question answers to digits or shows numbers", () => {
+test("AnswerKeys: only an agent's ordinary question answers to digits or names one", () => {
   for (const ask of ["permission", "sandbox", "assieme"] as const) {
     const onAnswer = vi.fn();
     const { unmount } = render(<AnswerKeys ask={ask} answers={["Allow once", "Don't allow"]} recommended={ask === "assieme" ? 0 : undefined} onAnswer={onAnswer} />);
@@ -58,6 +61,8 @@ test("AnswerKeys: only an agent's ordinary question answers to digits or shows n
     const keys = screen.getAllByRole("button");
     expect(keys.map((k) => k.textContent), ask).toEqual(["Allow once", "Don't allow"]);
     expect(keys.some((k) => k.hasAttribute("aria-keyshortcuts")), ask).toBe(false);
+    focus(keys[0]);
+    expect(screen.queryByRole("tooltip"), ask).toBeNull();
     fireEvent.click(keys[1]);
     expect(onAnswer, ask).toHaveBeenCalledWith(1);
     unmount();
@@ -610,15 +615,6 @@ test("the leave hint shows only while typing goes to the terminal", () => {
   expect(screen.getByText("⌘L to leave").closest(".ui-terminal")).toHaveClass("focused");
   rerender(<TerminalFrame aside="Read at 14:20">x</TerminalFrame>); // another note, on a frame that says nothing of focus
   expect(screen.getByText("Read at 14:20").closest(".ui-terminal")).not.toHaveClass("focused");
-});
-
-test("AnswerKeys: faded dims only the numbers, and a click still answers", () => {
-  const onAnswer = vi.fn();
-  withCss(<AnswerKeys faded answers={["Behind a flag"]} onAnswer={onAnswer} />);
-  const key = screen.getByRole("button", { name: "Behind a flag" });
-  expect([key, screen.getByText("1")].map(opacity)).toEqual(["1", "0.4"]);
-  fireEvent.click(key);
-  expect(onAnswer).toHaveBeenCalledWith(0);
 });
 
 test("AnswerKeys: a chosen radio elsewhere types nothing, so the digits still answer", () => {

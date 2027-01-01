@@ -99,7 +99,9 @@ test("each button kind calls paneAct, disabled while pending", async () => {
   const flag = screen.getByRole("button", { name: "Behind a flag" }) as HTMLButtonElement;
   fireEvent.click(flag);
   expect(b.paneAct).toHaveBeenCalledWith({ team: "shop", role: "planner", fix: "f1", button: "b1" });
-  expect(flag).toBeDisabled();
+  expect(flag).toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(flag); // a second press sends nothing
+  expect(b.paneAct).toHaveBeenCalledTimes(1);
   done({ ok: true, detail: "sent" });
   await flush();
   fireEvent.click(screen.getByRole("button", { name: /Yes/ }));

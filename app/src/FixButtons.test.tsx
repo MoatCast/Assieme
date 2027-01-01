@@ -46,7 +46,9 @@ test("a question that replaces another one takes no answer for a moment: the key
   rerender(draw(ask("q3+", "Which port?")));
   const late = screen.getByRole("button", { name: /Yes, rerun it/ });
   expect(write.compareDocumentPosition(late) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(late).toBeDisabled();
+  expect(late).toHaveAttribute("aria-disabled", "true");
+  await act(async () => { fireEvent.click(late); });
+  expect(b.paneAct).toHaveBeenCalledTimes(1);
 });
 
 test("Don’t allow takes the digits off a card, also when the kind of question isn't known", async () => {
@@ -67,7 +69,7 @@ test("an answer that never arrived says why, and can be given again", async () =
   const asks = fixWith([...answers, reply]);
   const { rerender } = render(draw(asks));
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Yes, rerun it/ })); });
-  expect(screen.getByRole("button", { name: /Yes, rerun it/ })).toBeDisabled();
+  expect(screen.getByRole("button", { name: /Yes, rerun it/ })).toHaveAttribute("aria-disabled", "true");
   rerender(draw({ ...asks, fix: { ...asks.fix!, failed: "Your answer didn’t reach builder." } }));
   expect(screen.getByRole("alert")).toHaveTextContent("Your answer didn’t reach builder.");
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: /No, keep it/ })); });
@@ -84,7 +86,7 @@ test("a nudge behind unsent text says it is held, once", async () => {
   await act(async () => { fireEvent.click(button); });
   expect(screen.getByRole("status").textContent).toBe(HELD);
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(button).toBeDisabled();
+  expect(button).toHaveAttribute("aria-disabled", "true");
   rerender(draw({ ...fixWith([nudge, reply]), fix: { id: "q2", text: "Another", buttons: [nudge, reply] } }));
   expect(screen.queryByText(HELD)).toBeNull(); // another problem: the line was about the last one
 });

@@ -404,7 +404,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
       return review?.ahead ? <>{stopped}{finished()}</> : stopped;
     }
     if (pane.fix || (pane.state === "stuck" && fixes.some((r) => r.outcome === "checking")))
-      return <NeedsCard team={team} pane={pane} panes={panes} doing={work?.doing ? work.task : null} fixes={fixes} place="agent" reply={replyHere} faded={typing}
+      return <NeedsCard team={team} pane={pane} panes={panes} doing={work?.doing ? work.task : null} fixes={fixes} place="agent" reply={replyHere}
         onTerminal={reply} onChanged={onChanged} onHinted={setHinted} onNote={setNote}
         onSent={(label, held) => {
           const a = { role, label, held: held ?? null, nonce: Date.now(), key: asked(pane) };

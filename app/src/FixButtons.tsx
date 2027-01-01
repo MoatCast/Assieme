@@ -1,5 +1,5 @@
 // One fix's buttons, on the panel's card, in agent details and on the Board (Paper "agent selected (A)", "paused after a
-// fix that didn't work", "action results (states)"). Answers are numbered keys, 1 and 2 answer directly; a reply is a
+// fix that didn't work", "action results (states)"). 1 and 2 answer directly; a reply is a
 // text action; "Give it a hint" opens a field that sends the hint and resumes the agent. A button works once.
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { agentHint, needsDismiss, paneAct, type Done, type HeldAnswer, type Pane, type PaneButton } from "./bridge";
@@ -65,7 +65,7 @@ export const takesDigits = (fix: Pane["fix"]) =>
 /** A permission or sandbox request: its answers weigh the same, and no digit gives one (Paper, 23 Dec). */
 export const equalKeys = (fix: Pane["fix"]) => fix?.ask === "permission" || fix?.ask === "sandbox";
 
-export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onActed, onHinted, replyHere, keys = true, faded, disabled = false }: {
+export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more, onSent, onActed, onHinted, replyHere, keys = true, disabled = false }: {
   team: string;
   pane: Faced & Pick<Pane, "reachable">;
   /** Write a reply opens a field here (a stuck agent: no question on screen to answer in its terminal). */
@@ -82,8 +82,6 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
   onHinted?: (s: Sent) => void;
   /** Digits 1, 2… answer; false where another question on screen owns them. */
   keys?: boolean;
-  /** Typing goes to the terminal, which gets the digits: the numbers are dimmed. */
-  faded?: boolean;
   /** No answer goes yet: the card has just taken another one's place. */
   disabled?: boolean;
 }) {
@@ -135,7 +133,7 @@ export default function FixButtons({ team, pane, onChanged, onOpenTerminal, more
 
   const rec = equalKeys(fix) ? -1 : answers.findIndex((b) => b.recommended || b.id === "hint"); // the agent's, or the next step Assieme recommends: the one ivory key
   const keysEl = answers.length > 0 && (
-    <AnswerKeys answers={answers.map((b) => (b.id === "hint" ? "Give it a hint" : b.label))} keys={keys && !deny.length} faded={faded}
+    <AnswerKeys answers={answers.map((b) => (b.id === "hint" ? "Give it a hint" : b.label))} keys={keys && !deny.length}
       ask={fix?.ask ?? "question"} recommended={rec >= 0 ? rec : undefined}
       disabled={pending || done || settling} onAnswer={(i) => void press(answers[i])} />
   );

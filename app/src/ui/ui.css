@@ -18,8 +18,6 @@
 .ui-key-md:is(.ui-key-primary, .ui-key-secondary):active:not(:disabled, [aria-disabled="true"]) { padding-top: var(--spacing-2_5); padding-bottom: var(--spacing-1_5); }
 .ui-key:is(:disabled, [aria-disabled="true"]) { opacity: 0.5; cursor: default; }
 .ui-key:is(.ui-key-primary, .ui-key-secondary):is(:disabled, [aria-disabled="true"]) { box-shadow: none; }
-.ui-key-number { font-family: var(--font-code); font-weight: 500; color: var(--color-text-soft); } /* 5.2:1 on the brown key */
-.ui-key-primary .ui-key-number { color: color-mix(in srgb, var(--color-key-text) 60%, transparent); }
 
 /* Paper TextAction: 14/20 underlined text; md has a 36 px hit area, sm 28. */
 .ui-text-action { display: inline-block; flex-shrink: 0; box-sizing: border-box; padding: var(--spacing-2); border: 0; border-radius: var(--radius-row);
@@ -32,7 +30,6 @@
 .ui-text-action:is(:disabled, [aria-disabled="true"]) { opacity: 0.5; cursor: default; }
 
 .ui-answers-keys { display: contents; }
-.ui-answers-keys.faded .ui-key-number { opacity: 0.4; }
 
 /* Paper IconButton: a 24 px hit area. */
 .ui-icon-button { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: var(--size-hit); height: var(--size-hit);

@@ -108,7 +108,7 @@ test("an agent that waits for its turn says who runs and until when, and starts 
   expect(screen.queryByTestId("queued")).toBeNull();
 });
 
-test("a question: how long it asks, the question, numbered answers and a reply link", async () => {
+test("a question: how long it asks, the question, its answers and a reply link", async () => {
   await show(pane("planner", { state: "asking", since_s: 720, fix: Q("Ship the retry change behind a flag, or straight to main?") }),
     { waiters: ["builder-1", "reviewer"] });
   const card = screen.getByTestId("card");
@@ -118,7 +118,7 @@ test("a question: how long it asks, the question, numbered answers and a reply l
   expect(one.className).toContain("secondary"); // Paper: no answer is ivory unless the agent recommended it
   expect(two.className).toContain("secondary");
   expect(within(card).queryByText(/Recommended by the agent/)).toBeNull();
-  expect(one.textContent).toBe("1Behind a flag");
+  expect(one.textContent).toBe("Behind a flag");
   expect(within(card).getByRole("button", { name: "Write a reply" }).className).toContain("ui-icon-button");
 });
 
@@ -844,27 +844,26 @@ test("the header's flag marks the agent for follow-up, and shows its key", async
   expect(within(flag.parentElement!).getByText("Remove the mark")).toBeInTheDocument();
 });
 
-test("while typing goes to the terminal its frame has the ring and the way out, and the answers' numbers are dimmed", async () => {
+test("while typing goes to the terminal its frame has the ring and the way out, and the digits", async () => {
   term.inputs = true;
   const { props, rerender } = await show(pane("planner", { state: "asking", fix: Q("Go?") }));
-  const said = () => [document.querySelector(".ui-terminal")!.classList.contains("focused"), !!screen.queryByText("⌘L to leave"),
-    document.querySelector(".ui-answers-keys")!.classList.contains("faded")];
-  expect(said()).toEqual([false, false, false]);
+  const said = () => [document.querySelector(".ui-terminal")!.classList.contains("focused"), !!screen.queryByText("⌘L to leave")];
+  expect(said()).toEqual([false, false]);
   const input = () => screen.getByLabelText("Terminal input");
   act(() => input().focus());
-  expect(said()).toEqual([true, true, true]);
+  expect(said()).toEqual([true, true]);
   fireEvent.keyDown(input(), { key: "1" });
   expect(b.paneAct).not.toHaveBeenCalled(); // the digit is the terminal's
   act(() => screen.getByLabelText("Find in the terminal").focus());
-  expect(said()).toEqual([false, false, false]);
+  expect(said()).toEqual([false, false]);
   act(() => input().focus());
   act(() => input().blur());
-  expect(said()).toEqual([false, false, false]);
+  expect(said()).toEqual([false, false]);
   act(() => input().focus());
   term.inputs = false; // the terminal goes with the focus in it: no blur is heard
   rerender(<AgentPanel {...props} pane={pane("tester", { state: "asking", fix: Q("Go?") })} />);
   await flush();
-  expect(said()).toEqual([false, false, false]);
+  expect(said()).toEqual([false, false]);
 });
 
 test("no full size for a terminal in another window", async () => {

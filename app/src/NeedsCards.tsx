@@ -17,7 +17,7 @@ const mins = (s: number | null) => (s === null || s < 60 ? "" : `${Math.round(s 
 /** The card of an agent that needs the person, or that Assieme is helping: a question, a limit, a pause, a stuck agent
  *  or several stopped by one cause. `place`: in the agent's own panel, or on Team overview, where the label names it.
  *  null when it needs no card. */
-export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, onTerminal, onChanged, onSent, onActed, onHinted, onNote, keys, faded }: {
+export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, onTerminal, onChanged, onSent, onActed, onHinted, onNote, keys }: {
   team: string; pane: Pane; panes: Pane[];
   /** The task it works on, for a question no Board card waits for. */
   doing?: string | null;
@@ -34,8 +34,6 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
   onActed?: (b: PaneButton) => void;
   /** Digits answer; false while another question owns them. */
   keys?: boolean;
-  /** Typing goes to the terminal: the answers' numbers are dimmed. */
-  faded?: boolean;
 }): ReactNode {
   const { role, state, fix } = pane;
   const settling = useSettling(faced(pane)); // here, as a card for a group or another agent starts afresh
@@ -44,13 +42,13 @@ export function NeedsCard({ team, pane, panes, doing, fixes, place, end, reply, 
     return <AssiemeCard key={`${team}/${role}`} team={team} role={role} row={checking} end={end} replyHere={reply} onTerminal={onTerminal} onChanged={onChanged} />;
   if (!fix) return null;
   const group = checking ? [] : groupOf(panes, pane);
-  if (group.length) return <GroupCard key={`${team}/${pane.cause}`} team={team} group={group} end={end} keys={keys} faded={faded} disabled={settling} onChanged={onChanged} />;
+  if (group.length) return <GroupCard key={`${team}/${pane.cause}`} team={team} group={group} end={end} keys={keys} disabled={settling} onChanged={onChanged} />;
 
   const pause = fix.pause;
   const budget = !pause && fix.budget;
   const buttons = (more?: ReactNode) => (
     // another agent, or another kind of card, never takes over what was pressed or said on this one
-    <FixButtons key={`${team}/${role}/${pause ? "pause" : budget ? "limit" : ""}`} team={team} pane={pane} keys={keys} faded={faded} disabled={settling} onChanged={onChanged} onOpenTerminal={onTerminal}
+    <FixButtons key={`${team}/${role}/${pause ? "pause" : budget ? "limit" : ""}`} team={team} pane={pane} keys={keys} disabled={settling} onChanged={onChanged} onOpenTerminal={onTerminal}
       replyHere={state === "stuck" && !pause ? reply : undefined} onSent={(label, held) => onSent(label, held ?? undefined)} onActed={onActed} onHinted={onHinted} more={more} />
   );
   if (pause)
@@ -238,7 +236,7 @@ export function NotAProblem({ team, panes, onChanged, onNote }: {
 }
 
 /** Paper "4 agents stopped for one reason": one answer and one reply go to every agent in the group. */
-export function GroupCard({ team, group, end, keys = true, faded, disabled = false, onChanged }: { team: string; group: Pane[]; end?: ReactNode; keys?: boolean; faded?: boolean; disabled?: boolean; onChanged: () => void }) {
+export function GroupCard({ team, group, end, keys = true, disabled = false, onChanged }: { team: string; group: Pane[]; end?: ReactNode; keys?: boolean; disabled?: boolean; onChanged: () => void }) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<(Pick<Sent, "waiting"> & { label: string }) | null>(null);
@@ -285,7 +283,7 @@ export function GroupCard({ team, group, end, keys = true, faded, disabled = fal
   return (
     <QuestionCard testId="card" tone="needs" label={`${n} agents stopped for one reason${since}`} end={end} question={sentence(`${n} ${kind}agents ${first.cause}`)}
       actions={draft === null && <>
-        {!done && answers.length > 0 && <AnswerKeys answers={answers.map((b) => b.label)} disabled={busy || disabled} ask={first.fix!.ask ?? "question"} keys={keys && !deny} faded={faded}
+        {!done && answers.length > 0 && <AnswerKeys answers={answers.map((b) => b.label)} disabled={busy || disabled} ask={first.fix!.ask ?? "question"} keys={keys && !deny}
           recommended={shared?.recommended && !equalKeys(first.fix) ? 0 : undefined} onAnswer={(i) => void press(answers[i])} />}
         <TextAction className="reply" onClick={() => setDraft("")}>Write one reply to {all}</TextAction>
         {!deny && <span className="card-end"><NotAProblem team={team} panes={group} onChanged={onChanged} onNote={setNote} /></span>}

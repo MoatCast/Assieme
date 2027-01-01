@@ -59,7 +59,7 @@ actions and icon buttons hover with `key-secondary`.
 | Token | Why | Where |
 |---|---|---|
 | `--font-ui` (Instrument Sans) | Calm, slightly theatrical sans | All interface text |
-| `--font-code` (IBM Plex Mono) | Things the person typed or the machine names | Agent names, team and branch names, paths, terminal text, answer numbers |
+| `--font-code` (IBM Plex Mono) | Things the person typed or the machine names | Agent names, team and branch names, paths, terminal text |
 | `--text-xs` 12 | Labels and small print | Group labels, menu headings, terminal header |
 | `--text-sm` 14 | Default | Rows, menus, body text, keys, text actions, menu notes, field messages |
 | `--text-lg` 18 | Titles | Sheet and panel titles |

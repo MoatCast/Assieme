@@ -138,14 +138,13 @@ test("Next stands on every card that asks", () => {
   next();
 });
 
-test("a group takes no digit where another question owns them, dims them while the terminal has them, and is new for another cause", async () => {
+test("a group takes no digit where another question owns them, and is new for another cause", async () => {
   b.paneAct.mockResolvedValue({ ok: true, detail: "" });
   const two = (cause: string) => { const g = ["a", "b"].map((r) => ({ ...stuck(r), cause })); return { pane: g[0], panes: g }; };
   const { rerender } = card({ ...two("no network"), keys: false });
   await digit("1");
   expect(b.paneAct).not.toHaveBeenCalled();
-  rerender({ ...two("no network"), faded: true });
-  expect(document.querySelector(".ui-answers-keys")).toHaveClass("faded");
+  rerender(two("no network"));
   await digit("1");
   expect(b.paneAct).toHaveBeenCalledTimes(2);
   expect(screen.getByText(/^Sent “/)).toBeInTheDocument();
@@ -229,7 +228,7 @@ test("a permission request recommends no answer, and a pause that needs you isn'
 test("a question can be dismissed, a permission request can't; Not a problem is on a stuck agent's card", async () => {
   b.needsDismiss.mockResolvedValue({ ok: true, detail: "" });
   const { rerender } = card({ pane: asking({}) });
-  expect(buttons()).toEqual(["1Behind a flag", "2To main", "Write a reply", "Dismiss"]);
+  expect(buttons()).toEqual(["Behind a flag", "To main", "Write a reply", "Dismiss"]);
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Dismiss" })); });
   expect(b.needsDismiss).toHaveBeenCalledWith("shop", "planner", "k-planner", true);
   expect(b.paneAct).not.toHaveBeenCalled();
@@ -238,7 +237,7 @@ test("a question can be dismissed, a permission request can't; Not a problem is 
   rerender({ pane: asking({ asks_permission: true }) }); // new hooks to review, or a menu that Assieme can't place
   expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
   rerender({ pane: { ...stuck("builder-2"), cause: null, key: "k" } });
-  expect(buttons()).toEqual(["Ask it to try another way", "Write a reply", "Not a problem"].map((t, i) => (i ? t : `1${t}`)));
+  expect(buttons()).toEqual(["Ask it to try another way", "Write a reply", "Not a problem"]);
 });
 
 test("a pause asks for a hint first, then offers to resume without one", () => {
