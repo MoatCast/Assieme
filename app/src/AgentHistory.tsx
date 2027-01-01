@@ -39,6 +39,7 @@ function ofRow(r: ActivityRow): Pick<Step, "text" | "state"> {
     if (r.action === "nudge") return { text: `No progress${m?.minutes ? ` for ${m.minutes} min` : ""}, so Assieme asked it to try another way`, state };
     if (r.action === "compact") return { text: `Memory was ${m?.memory_pct ? `${m.memory_pct}% ` : ""}full, so Assieme freed it`, state: state === "fixed" ? "none" : state };
     const from = r.from ?? r.agent;
+    if (r.action === "quiet" && from && r.waiting === false && !r.held_until) return { text: r.title, state: "none" }; // none held yet, or Stop ended it
     if (r.action === "quiet" && from)
       return { text: `\`${from}\`’s message had no new work, so Assieme ${r.held_until ? `held it until ${r.held_until}` : "is holding it"}`, state: "none" };
     if (r.action === "tell" && r.reason) return { text: r.reason, state };

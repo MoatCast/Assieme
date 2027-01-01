@@ -25,10 +25,11 @@ export function didText(row: ActivityRow) {
   return lowerFirst(t);
 }
 
-/** The agent whose routine messages Assieme holds: named in the row as "sender -> receiver", else the agent whose panel
- *  shows a row it did not send. Null when it can't be told. */
+/** The agent whose routine messages Assieme holds: `held_for`, else named in the row as "sender -> receiver", else the agent
+ *  whose panel shows a row it did not send. Null when it can't be told. */
 export function heldFor(row: ActivityRow, panel?: string): string | null {
   if (row.action !== "quiet") return null;
+  if (row.held_for) return row.held_for;
   const m = /(\S+) -> (\S+)/.exec(`${row.reason} ${row.title}`);
   if (m) return m[2];
   return panel && row.agent !== panel ? panel : null;

@@ -61,6 +61,7 @@ test.each<[string, ActivityRow, string, string]>([
   ["a full memory, not freed yet", fix({ action: "compact", measured: null }, "checking"), "Memory was full, so Assieme freed it", "checking"],
   ["a message that was held", held({ held_until: "13:58" }), "`reviewer`’s message had no new work, so Assieme held it until 13:58", "none"],
   ["a message still held", held({ from: undefined, held_until: null }), "`reviewer`’s message had no new work, so Assieme is holding it", "none"],
+  ["a hold with no message waiting", held({ held_until: null, waiting: false }), "Held reviewer's routine notes until builder-3 was free", "none"],
   ["a warning", fix({ action: "tell", reason: "Two agents ran the full tests" }, "stopped"), "Two agents ran the full tests", "stopped"],
   ["a warning without a reason", fix({ action: "tell", title: "Asked builder-3 to wait" }), "Asked `builder-3` to wait", "none"],
   ["another action", fix({ action: "split", title: "Asked planner to split builder-3's task" }), "Asked planner to split `builder-3`'s task", "none"],

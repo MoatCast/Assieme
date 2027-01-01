@@ -228,6 +228,9 @@ test("a poll while the panel is open keeps the draft", async () => {
 
 test("another coding agent says before Save that it starts a new conversation, and takes no model or tools along", async () => {
   await open(D());
+  await click(/^Tools /);
+  await click("gsap-timeline", "menuitemcheckbox");
+  await click(/^Tools /);
   await click("Agent: Claude Code");
   await click(/^Codex/, "menuitemradio");
   expect(screen.getByText(/starts a new conversation with Codex/)).toHaveTextContent(
