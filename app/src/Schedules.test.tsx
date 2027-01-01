@@ -324,8 +324,11 @@ test("without any saved team, Saved team is disabled and says why", async () => 
   render(<Schedules onOpen={vi.fn()} />);
   await flush();
   await click("New schedule");
-  expect(screen.getByRole("radio", { name: "Saved team" })).toBeDisabled();
-  expect(screen.getByTitle("You have no saved team yet")).toHaveTextContent("Saved team");
+  const saved = screen.getByRole("radio", { name: "Saved team" });
+  expect(saved).toHaveAttribute("aria-disabled", "true"); // it takes focus to say why
+  expect(document.getElementById(saved.getAttribute("aria-describedby")!)!.textContent).toBe("You have no saved team yet");
+  fireEvent.click(saved);
+  expect(saved).toHaveAttribute("aria-checked", "false");
 });
 
 test("before the teams have loaded, Saved team doesn’t say there is none", async () => {
@@ -333,7 +336,7 @@ test("before the teams have loaded, Saved team doesn’t say there is none", asy
   render(<Schedules onOpen={vi.fn()} />);
   await flush();
   await click("New schedule");
-  expect(screen.queryByTitle("You have no saved team yet")).toBeNull();
+  expect(screen.queryByText("You have no saved team yet")).toBeNull();
 });
 
 test("opening the page marks the runs that didn't start as seen, once", async () => {

@@ -12,6 +12,7 @@ import "./Settings.css";
 import { Dropdown, Key, MenuDivider, MenuItem, Segmented, Sheet, SidePanel, TextAction, TextField, Tooltip } from "./ui";
 import { errorText } from "./format";
 import { canContain } from "./kinds";
+import useChanges from "./useChanges";
 import { useKept } from "./useKept";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -64,53 +65,46 @@ export function about(s: Schedule, now = new Date()): string[] {
 }
 
 function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | null; teams: ScheduleTeam[]; onClose: () => void; onSaved: (rows: Schedule[]) => void }) {
-  const [name, setName] = useState(edit?.name ?? "");
-  const [project, setProject] = useState(edit?.project ?? "");
-  const [task, setTask] = useState(edit?.task ?? "");
-  // A schedule runs either one agent set up here (preset "" and `inline`) or a team the person saved or Assieme offers.
-  const [saved, setSaved] = useState(edit && edit.preset && edit.preset !== "one-agent" ? edit.preset : "");
-  const [teamKind, setTeamKind] = useState<"one" | "saved">(saved ? "saved" : "one"); // each keeps its choices while the other shows
   const role = edit?.inline?.role ?? "builder";
-  const [uses, setUses] = useState(usesKey(edit?.inline?.agent ?? "claude", edit?.inline?.model ?? null));
-  const [level, setLevel] = useState<Level>(edit?.inline?.level ?? "safe");
+  const first = edit?.every;
+  // What the form opened with. A schedule runs either one agent set up here (preset "" and `inline`) or a team the person
+  // saved or Assieme offers; each keeps its choices while the other shows.
+  const [was, setWas] = useState(() => {
+    const saved = edit && edit.preset && edit.preset !== "one-agent" ? edit.preset : "";
+    return {
+      name: edit?.name ?? "", project: edit?.project ?? "", task: edit?.task ?? "", saved, teamKind: (saved ? "saved" : "one") as "one" | "saved",
+      uses: usesKey(edit?.inline?.agent ?? "claude", edit?.inline?.model ?? null), level: (edit?.inline?.level ?? "safe") as Level,
+      limit: String(edit?.inline?.daily_limit || ""), kind: (first?.kind ?? "day") as Every["kind"], at: first && "at" in first ? first.at : "02:00",
+      day: first?.kind === "week" ? first.day : 0, n: first && "n" in first ? String(first.n) : "6",
+    };
+  });
+  const form = useChanges(was);
+  const { name, project, task, saved, teamKind, uses, level, limit, kind, at, day, n } = form.value;
   // The older one-agent preset: its runs have no daily limit, and it stays as saved until its agent is changed here.
   const older = edit?.preset === "one-agent";
-  const [limit, setLimit] = useState(String(edit?.inline?.daily_limit || ""));
-  const [container, setContainer] = useState(!!edit?.inline?.container);
   const agentForm = JSON.stringify([uses, level, limit]);
-  const [openedAgent, setOpenedAgent] = useState(agentForm);
+  const openedAgent = JSON.stringify([was.uses, was.level, was.limit]);
+  const [container, setContainer] = useState(!!edit?.inline?.container);
   const [models, setModels] = useState<{ value: string; label: string }[]>([]);
-  const first = edit?.every;
-  const [kind, setKind] = useState<Every["kind"]>(first?.kind ?? "day");
-  const [at, setAt] = useState(first && "at" in first ? first.at : "02:00");
-  const [day, setDay] = useState(first?.kind === "week" ? first.day : 0);
   const interval = first?.kind === "minutes" ? "minutes" : "hours"; // minutes only for a schedule saved with them
-  const [n, setN] = useState(first && "n" in first ? String(first.n) : "6");
   const [check, setCheck] = useState<ProjectCheck | null>(null);
   const [setup, setSetup] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const latest = useRef(0);
-  const form = JSON.stringify([name, project, task, teamKind, saved, uses, level, limit, kind, at, day, n]);
-  const [opened, setOpened] = useState(form);
-  const formNow = useRef(form);
-  formNow.current = form;
+  const touched = useRef(false);
+  touched.current = form.changed;
 
   // A new schedule's agent starts from the defaults for new teams (Settings › Teams), unless the person was quicker.
   useEffect(() => {
     if (edit) return;
     void Promise.resolve(getSettings()).then((s) => {
       const d = s?.defaults;
-      if (!d || formNow.current !== opened) return;
+      if (!d || touched.current) return;
       const agent = d.agent ?? "claude";
-      const to = { uses: usesKey(agent, d.model), level: d.level ?? "safe", limit: String(d.daily_limit || "") };
-      setUses(to.uses);
-      setLevel(to.level);
-      setLimit(to.limit);
+      setWas((w) => ({ ...w, uses: usesKey(agent, d.model), level: d.level ?? "safe", limit: String(d.daily_limit || "") }));
       setContainer(d.container && canContain(agent));
-      setOpenedAgent(JSON.stringify([to.uses, to.level, to.limit]));
-      setOpened(JSON.stringify([name, project, task, teamKind, saved, to.uses, to.level, to.limit, kind, at, day, n]));
     }).catch(() => {}); // the built-in defaults stay
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -127,7 +121,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
   const choose = async () => {
     const p = await pickFolder();
     if (!p) return;
-    setProject(p);
+    form.set({ project: p });
     setCheck(null);
     setErrors((x) => ({ ...x, project: "" }));
     void verify(p);
@@ -189,7 +183,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
   const whenLine = kind === interval ? (
     <div className="inline">
       <span>every</span>
-      <TextField mono className="hours" aria-label={interval === "minutes" ? "Minutes" : "Hours"} inputMode="numeric" value={n} onChange={setN} error={errors.every} />
+      <TextField mono className="hours" aria-label={interval === "minutes" ? "Minutes" : "Hours"} inputMode="numeric" value={n} onChange={(n) => form.set({ n })} error={errors.every} />
       <span>{interval}{next ? ` · Next run: ${dayWords(next)}` : ""}</span>
     </div>
   ) : (
@@ -197,19 +191,19 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
       {kind === "week" && (
         <>
           <span>on</span>
-          <Dropdown size="inline" label="Day" value={String(day)} onChange={(v) => setDay(Number(v))}
+          <Dropdown size="inline" label="Day" value={String(day)} onChange={(v) => form.set({ day: Number(v) })}
             options={DAYS.map((d, i) => ({ value: String(i), label: d }))} />
         </>
       )}
       <span>at</span>
-      <TextField mono className="time" aria-label="Time" value={at} placeholder="03:00" onChange={setAt} error={errors.every} />
+      <TextField mono className="time" aria-label="Time" value={at} placeholder="03:00" onChange={(at) => form.set({ at })} error={errors.every} />
       {next && <span className="mute">Next run: {dayWords(next)}</span>}
     </div>
   );
 
   return (
     <>
-      <SidePanel title={edit ? "Edit schedule" : "New schedule"} changed={form !== opened} onClose={onClose}
+      <SidePanel title={edit ? "Edit schedule" : "New schedule"} changed={form.changed} onClose={onClose}
         subtitle={edit ? "Changes apply from the next run. A run already going carries on." : "A small team starts on its own, does the task below and stops when it says it is done."}
         footer={(
           <>
@@ -220,7 +214,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
           </>
         )}>
         <div className="sched-form">
-          {field("Name", <TextField aria-label="Name" value={name} placeholder="Name this schedule" onChange={setName} error={errors.name} />, true)}
+          {field("Name", <TextField aria-label="Name" value={name} placeholder="Name this schedule" onChange={(name) => form.set({ name })} error={errors.name} />, true)}
           {field("Project folder", (
             <>
               <div className="inline">
@@ -235,25 +229,25 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
               )}
             </>
           ), true)}
-          {field("What to do", <TextField lines={3} aria-label="What to do" value={task} placeholder="Describe the task for each run" onChange={setTask} error={errors.task} />, true)}
+          {field("What to do", <TextField lines={3} aria-label="What to do" value={task} placeholder="Describe the task for each run" onChange={(task) => form.set({ task })} error={errors.task} />, true)}
           {field("Team", (
             <>
-              <Segmented<"one" | "saved"> label="One agent or a saved team" value={teamKind} onChange={setTeamKind}
+              <Segmented<"one" | "saved"> label="One agent or a saved team" value={teamKind} onChange={(teamKind) => form.set({ teamKind })}
                 options={[{ value: "one", label: "One agent" },
-                  { value: "saved", disabled: noSaved, label: noSaved && teams.length ? <span title="You have no saved team yet">Saved team</span> : "Saved team" }]} />
+                  { value: "saved", disabled: noSaved, tip: noSaved && teams.length ? "You have no saved team yet" : undefined, label: "Saved team" }]} />
               {teamKind === "one" ? (
                 <>
                   <div className="team-agent"><Musician instrument={guessSeat(role).musician} state="idle" role={role} noDot /><code>{role}</code></div>
                   <div className="team-settings">
-                    {setting("Uses", <Dropdown size="inline" label="Uses" value={uses} onChange={setUses} options={usesOptions} />)}
-                    {setting("Permissions", <Dropdown size="inline" label="Permissions" value={level} onChange={setLevel} options={LEVELS} />)}
-                    {setting("Daily limit", <Dropdown size="inline" label="Daily limit" value={limit} onChange={setLimit} options={limitOptions(limit)} />)}
+                    {setting("Uses", <Dropdown size="inline" label="Uses" value={uses} onChange={(uses) => form.set({ uses })} options={usesOptions} />)}
+                    {setting("Permissions", <Dropdown size="inline" label="Permissions" value={level} onChange={(level) => form.set({ level })} options={LEVELS} />)}
+                    {setting("Daily limit", <Dropdown size="inline" label="Daily limit" value={limit} onChange={(limit) => form.set({ limit })} options={limitOptions(limit)} />)}
                   </div>
                   {container && canContain(uses.split(":")[0] as AgentKind) && <p className="hint">It runs in a container, as new teams do (Settings › Teams).</p>}
                 </>
               ) : (
                 <div className="saved-team">
-                  <Dropdown size="inline" wide mono label="Saved team" value={saved} onChange={setSaved} error={errors.preset}
+                  <Dropdown size="inline" wide mono label="Saved team" value={saved} onChange={(saved) => form.set({ saved })} error={errors.preset}
                     options={[...(saved ? [] : [{ value: "", label: "Choose…" }]), ...savedOptions]} />
                   <p className="hint">Its agents, models, permissions and daily limits apply to every run.</p>
                 </div>
@@ -262,7 +256,7 @@ function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | nul
           ))}
           {field("When", (
             <>
-              <Segmented<Every["kind"]> label="When" value={kind} onChange={setKind}
+              <Segmented<Every["kind"]> label="When" value={kind} onChange={(kind) => form.set({ kind })}
                 options={[{ value: "day", label: "Daily" }, { value: "week", label: "Weekly" }, { value: interval, label: `Every few ${interval}` }]} />
               {whenLine}
             </>
