@@ -6,6 +6,7 @@ vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 
 import ChangeGroups from "./ChangeGroups";
 import Settings from "./Settings";
+import { choicesWith } from "./settings/Fixes";
 import { Row, WINDOW_ICON } from "./settings/parts";
 import { flush } from "./test/helpers";
 
@@ -159,7 +160,7 @@ test("General: Run ready check lists what it found", async () => {
 });
 
 const pick = async (title: string, mode: string) => {
-  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${title} `) }));
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${title} (Automatic|Ask first|Off)$`) }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: new RegExp(`^${mode}`) }));
   await flush();
 };
@@ -180,10 +181,10 @@ test("Fixes lists three fixes, and the menu says what each one does", async () =
   expect(screen.getAllByRole("button", { name: /Automatic$/ }).length).toBe(2);
   expect(screen.getByRole("button", { name: "Memory full Off" })).toBeInTheDocument();
   for (const t of ["No progress", "Memory full", "Messages with no new work"]) expect(screen.getAllByText(t).length).toBeGreaterThan(0);
-  fireEvent.click(screen.getByRole("button", { name: /^No progress / }));
+  fireEvent.click(screen.getByRole("button", { name: /^No progress (Automatic|Ask first|Off)$/ }));
   screen.getByText("Assieme asks you before it acts");
   screen.getByText("Assieme does not act; it lists the problem in Activity");
-  expect(screen.getByText("Assieme fixes these problems on its own and lists what it did. If a fix doesn’t work, it pauses the agent and asks you.")).toBeInTheDocument();
+  expect(screen.getByText("Assieme fixes these on its own. If a fix doesn’t work, it pauses the agent and asks you.")).toBeInTheDocument();
 });
 
 test("pairs: Remove, and Add a pair from this team's agents", async () => {
@@ -193,8 +194,8 @@ test("pairs: Remove, and Add a pair from this team's agents", async () => {
   expect(screen.getByText("a")).toBeInTheDocument();
   expect(screen.getByText("b")).toBeInTheDocument();
   expect(screen.getByText("docs")).toBeInTheDocument(); // "In docs": the pair's own team, not the window's
-  expect(screen.getByText("saved about 4% today")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(screen.getByText("Saved about 4% today")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Remove a to b" }));
   await flush();
   expect(b.quietSet).toHaveBeenCalledWith({ from_cwd: "/w/a", to_cwd: "/w/b", label: "a to b", on: false });
   fireEvent.click(screen.getByRole("button", { name: "Add a pair…" }));
@@ -672,48 +673,35 @@ test("Scheduled runs opens a run's team from Settings", async () => {
   expect(onOpenTeam).toHaveBeenCalledWith("nightly", null);
 });
 
-test("Fixes: the threshold fields save on blur and Return", async () => {
-  b.getSettings.mockResolvedValue({ ...VALUES, thresholds: { quiet_minutes: 15, memory_full: 0.75 } });
-  b.setSetting.mockImplementation(async (k: string, v: number) =>
-    ({ ...VALUES, thresholds: { quiet_minutes: 15, memory_full: 0.75, [k.split(".")[1]]: v } }));
+test("Fixes: when a fix starts is chosen from a menu", async () => {
   await open("Fixes");
-  const quiet = screen.getByRole("textbox", { name: "Minutes of quiet" }) as HTMLInputElement;
-  expect(quiet.closest(".threshold-line")!.textContent).toBe("Ask the agent to try another way when it has no saved edit or passing test for  min.");
-  expect(quiet.value).toBe("15");
-  fireEvent.change(quiet, { target: { value: "20" } });
-  fireEvent.blur(quiet);
+  fireEvent.click(screen.getByRole("button", { name: /^No progress after / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "After 15 min" }));
   await flush();
-  expect(b.setSetting).toHaveBeenLastCalledWith("thresholds.quiet_minutes", 20);
-  expect(quiet.value).toBe("20");
-  const memory = screen.getByRole("textbox", { name: "Memory full, in percent" }) as HTMLInputElement;
-  expect(memory.value).toBe("75%");
-  fireEvent.change(memory, { target: { value: "80" } });
-  fireEvent.keyDown(memory, { key: "Enter" });
+  expect(b.setSetting).toHaveBeenCalledWith("thresholds.quiet_minutes", 15);
+  fireEvent.click(screen.getByRole("button", { name: /^Memory full at / }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "At 80%" }));
   await flush();
   expect(b.setSetting).toHaveBeenLastCalledWith("thresholds.memory_full", 0.8);
-  expect(memory.value).toBe("80%");
 });
 
-test("Fixes: a threshold out of range or as text is refused with the bounds, and the saved value stays", async () => {
-  b.getSettings.mockResolvedValue({ ...VALUES, thresholds: { quiet_minutes: 15, memory_full: 0.75 } });
-  b.setSetting.mockRejectedValue("Enter a number of minutes from 5 to 120.");
+test("Fixes: a saved value that is not listed stays in its menu", () => {
+  expect(choicesWith([5, 10, 15], 12)).toEqual([5, 10, 12, 15]);
+  expect(choicesWith([5, 10, 15], 10)).toEqual([5, 10, 15]);
+});
+
+test("Fixes: Memory full that is off shows no percentage", async () => {
+  b.getSettings.mockResolvedValue({ ...VALUES, fixes: { ...VALUES.fixes, compact: "off" } });
   await open("Fixes");
-  const quiet = screen.getByRole("textbox", { name: "Minutes of quiet" }) as HTMLInputElement;
-  for (const typed of ["200", "soon"]) {
-    fireEvent.change(quiet, { target: { value: typed } });
-    fireEvent.blur(quiet);
-    await flush();
-    expect(screen.getByText("Enter a number of minutes from 5 to 120.")).toBeInTheDocument();
-    expect(quiet.value).toBe("15");
-  }
-  expect(b.setSetting.mock.calls).toEqual([["thresholds.quiet_minutes", 200], ["thresholds.quiet_minutes", "soon"]]);
+  expect(screen.queryByRole("button", { name: /^Memory full at / })).toBeNull();
+  expect(screen.getByRole("button", { name: /^No progress after / })).toBeInTheDocument();
 });
 
 test("a failed pair change shows why", async () => {
   b.quietPairs.mockResolvedValue({ pairs: [{ from_cwd: "/w/a", to_cwd: "/w/b", label: "a to b", saved: null }], agents: [], held: 0 });
   b.quietSet.mockRejectedValue("Could not save the pair.");
   await open("Fixes");
-  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove a to b" }));
   await flush();
   expect(screen.getByText("Could not save the pair.")).toBeInTheDocument();
 });
@@ -755,7 +743,7 @@ test("Teams: agents started outside Assieme are hidden until the switch is on, a
 
 test("Fixes: freeing memory says what it can lose, and there is no Troubleshooting", async () => {
   await open("Fixes");
-  screen.getByText("The agent sums up its conversation so far to make room. Small details can be lost.");
+  screen.getByText("Sums up an idle agent’s conversation. Small details can be lost.");
   expect(screen.queryByRole("button", { name: /Troubleshooting/ })).toBeNull();
   expect(screen.queryByRole("radiogroup", { name: "Suggestions" })).toBeNull();
 });
@@ -828,7 +816,7 @@ test("General: no other check while an update is coming down", async () => {
 
 test("Fixes: no progress waits 10 minutes unless the settings say otherwise", async () => {
   await open("Fixes");
-  expect((screen.getByRole("textbox", { name: "Minutes of quiet" }) as HTMLInputElement).value).toBe("10");
+  expect(screen.getByRole("button", { name: "No progress after After 10 min" })).toBeInTheDocument();
   cleanup();
   b.getSettings.mockResolvedValue({ ...VALUES, thresholds: { quiet_minutes: 25, memory_full: 0.75 } });
   await open("Notifications");

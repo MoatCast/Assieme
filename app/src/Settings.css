@@ -68,17 +68,14 @@
 .set-choice .set-text > :first-child { color: var(--color-text); }
 .set-choice .ui-seg.sm button { min-width: 80px; }
 
-/* Fixes: a mode menu per fix, numbers in fields inside the sentence, and the pairs whose notes can wait. */
-.threshold-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--spacing-2); }
-.threshold-field { flex-shrink: 0; width: 56px; }
-.threshold-field.wide { width: 64px; }
-.pairs { display: flex; flex-direction: column; margin-top: var(--spacing-2); border-top: 1px solid var(--color-border); }
-.pair { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-3) 0; font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
-.pairs > * + * { border-top: 1px solid var(--color-border); }
-.pair .where { width: 180px; flex-shrink: 0; }
+/* Fixes: a mode menu per fix, and the pairs whose notes can wait. */
+.set-group.roomy .set-row.marked { padding-block: var(--spacing-4); }
+.set-row.pair { gap: var(--spacing-4); padding-block: var(--spacing-3); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
 .pair code { font-family: var(--font-code); color: var(--color-text); }
-.pair .arrow { color: var(--color-text-mute); }
-.pair .saved { font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-mute); }
+.pair .where { flex: 1; min-width: 0; }
+.pair .where code { color: var(--color-text-soft); }
+.pair .arrow { color: var(--color-text-soft); }
+.pair .saved { color: var(--color-working); }
 
 /* Team rules: what new teams start with, a row per role, and beside it what every level has in common. */
 .settings-rules-layout { display: flex; align-items: flex-start; gap: var(--spacing-6); }

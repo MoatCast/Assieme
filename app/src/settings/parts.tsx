@@ -36,8 +36,8 @@ export function Section({ title, sub, help, children, ...rest }:
 }
 
 /** A raised card of rows. `needs`: it waits for the person. */
-export function Group({ children, tone }: { children: ReactNode; tone?: "needs" }) {
-  return <div className={tone ? `set-group ${tone}` : "set-group"}>{children}</div>;
+export function Group({ children, tone, className }: { children: ReactNode; tone?: "needs"; className?: string }) {
+  return <div className={["set-group", tone, className].filter(Boolean).join(" ")}>{children}</div>;
 }
 
 /** `icon` is an SVG path on a 24 px grid; `picture` stands in its place. `name` names the question mark when `title` is not text. */
@@ -61,6 +61,8 @@ export function Row({ title, sub, icon, picture, help, name, children }:
 
 /** Lucide "app-window": an app whose own icon is not on this Mac, and other apps. */
 export const WINDOW_ICON = "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM14 4v4M18 4v4M2 8h20";
+
+export const MESSAGE_ICON = "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z";
 
 /** A question before something is removed for good: a plain sheet, and the key that keeps it is the default. */
 export function Ask({ title, action, keep, run, onClose, children }:

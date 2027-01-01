@@ -1,52 +1,47 @@
 import { useEffect, useState } from "react";
 import { quietPairs, quietSet, type FixMode, type QuietPair, type Settings as Values } from "../bridge";
+import { guessSeat, useBand } from "../band";
 import { errorText } from "../format";
-import { Dropdown, Key, TextAction, TextField } from "../ui";
-import { Head, Row } from "./parts";
+import Musician from "../Musician";
+import { Dropdown, IconButton, Key, TextAction } from "../ui";
+import { Group, Head, MESSAGE_ICON, Row } from "./parts";
 
-const FIXES = [
-  ["nudge", "No progress", "Ask the agent to try another way when it has no saved edit or passing test for {quiet_minutes} min."],
-  ["compact", "Memory full", "Free up an agent’s memory when it is idle and its memory is over {memory_full} full."],
-] as const;
-const QUIET = ["quiet", "Messages with no new work", "Hold routine messages until the other agent is working, for up to 20 minutes. Questions always go straight through."] as const;
+const TITLES = { nudge: "No progress", compact: "Memory full", quiet: "Messages with no new work" };
+const CLOCK_ICON = "M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z";
+const BRAIN_ICON = "M12 18V5M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4M17.707 6.294A3 3 0 1 0 12 5a3 3 0 1 0-5.707 1.294M17.996 5.125a4 4 0 0 1 2.526 5.77M18 18a4 4 0 0 0 2-7.465M19.967 17.482a4 4 0 1 1-7.967.517 4 4 0 1 1-7.967-.517M6 18a4 4 0 0 1-2-7.465M6.004 5.125a4 4 0 0 0-2.526 5.77";
 const MODES: { mode: FixMode; label: string; says: string }[] = [
   { mode: "auto", label: "Automatic", says: "Assieme fixes it and lists it in Activity" },
   { mode: "ask", label: "Ask first", says: "Assieme asks you before it acts" },
   { mode: "off", label: "Off", says: "Assieme does not act; it lists the problem in Activity" },
 ];
+const MINUTES = [5, 10, 15, 20, 30, 60, 120];
+const PERCENT = [50, 60, 70, 75, 80, 90, 95];
 
-type Threshold = "quiet_minutes" | "memory_full";
-const THRESHOLD_DEFAULTS = { quiet_minutes: 10, memory_full: 0.75 };
+/** The menu's values, with a saved one that is not among them. */
+export const choicesWith = (values: number[], saved: number): number[] =>
+  (values.includes(saved) ? values : [...values, saved].sort((a, b) => a - b));
 
-/** Paper "Settings: fixes": the number inside a fix's description, saved on blur and Return. The brain checks the
- * bounds, so text or a number out of range is refused with them and the saved value stays. */
-function ThresholdField({ name, saved, set }: { name: Threshold; saved: number; set: (k: string, v: unknown) => void }) {
-  const percent = name === "memory_full";
-  const shown = percent ? `${Math.round(saved * 100)}%` : String(saved);
-  const [draft, setDraft] = useState<string | null>(null);
-  const save = () => {
-    if (draft === null) return;
-    const text = draft.trim().replace(/%$/, "");
-    const n = text && /^\d+(\.\d+)?$/.test(text) ? Number(text) : NaN;
-    setDraft(null);
-    if (draft.trim() === shown) return;
-    set(`thresholds.${name}`, Number.isNaN(n) ? draft : percent ? n / 100 : n);
-  };
-  return (
-    <TextField className={`threshold-field${percent ? " wide" : ""}`} inputMode="numeric"
-      aria-label={percent ? "Memory full, in percent" : "Minutes of quiet"} value={draft ?? shown}
-      onChange={setDraft} onBlur={save}
-      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }} />
+/** A pair whose notes can wait, each as its musician. */
+function Pair({ p, onRemove }: { p: QuietPair; onRemove: () => void }) {
+  const [a, b] = p.label.split(/ (?:to|->) /);
+  const band = useBand(p.team);
+  const player = (role: string) => (
+    <>
+      <Musician instrument={(band[role] ?? guessSeat(role)).musician} state="idle" role={role} noDot />
+      <code>{role}</code>
+    </>
   );
-}
-
-/** A fix's description with its threshold as a field. */
-function withField(sub: string, values: Values, set: (k: string, v: unknown) => void) {
-  const m = sub.match(/^(.*?) \{(\w+)\} (.*)$/);
-  if (!m) return sub;
-  const name = m[2] as Threshold;
   return (
-    <span className="threshold-line">{m[1]} <ThresholdField name={name} saved={values.thresholds?.[name] ?? THRESHOLD_DEFAULTS[name]} set={set} /> {m[3]}</span>
+    <div className="set-row pair">
+      {player(a)}
+      <svg className="arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" role="img" aria-label="to">
+        <path d="M3 8h10M9.5 4.5L13 8l-3.5 3.5" />
+      </svg>
+      {player(b)}
+      <span className="where">{p.team && <>in <code>{p.team}</code></>}</span>
+      {!!p.saved && <span className="saved">Saved about {Math.round(p.saved * 100)}% today</span>}
+      <IconButton icon="remove" aria-label={`Remove ${a} to ${b}`} onClick={onRemove} />
+    </div>
   );
 }
 
@@ -82,58 +77,50 @@ export function Fixes({ values, set, team }: { values: Values; set: (k: string, 
     setTo("");
     void load();
   };
-  const mode = (id: (typeof FIXES)[number][0] | "quiet") => (
-    <Dropdown size="inline" label={id === "quiet" ? QUIET[1] : FIXES.find((f) => f[0] === id)![1]} value={values.fixes[id] ?? "ask"}
+  const mode = (id: keyof typeof TITLES) => (
+    <Dropdown size="inline" align="end" label={TITLES[id]} value={values.fixes[id] ?? "ask"}
       onChange={(m) => set(`fixes.${id}`, m)} options={MODES.map((m) => ({ value: m.mode, label: m.label, detail: m.says }))} />
+  );
+  const minutes = values.thresholds?.quiet_minutes ?? 10;
+  const percent = Math.round((values.thresholds?.memory_full ?? 0.75) * 100);
+  const threshold = (label: string, saved: number, listed: number[], words: (n: number) => string, onChange: (n: number) => void) => (
+    <Dropdown size="inline" align="end" label={label} value={String(saved)} onChange={(v) => onChange(Number(v))}
+      options={choicesWith(listed, saved).map((n) => ({ value: String(n), label: words(n) }))} />
   );
   return (
     <>
-      <Head title="Fixes">Assieme fixes these problems on its own and lists what it did. If a fix doesn’t work, it pauses the agent and asks you.</Head>
-      <div className="set-list">
-        {FIXES.map(([id, title, sub]) => (
-          <Row key={id} title={title} sub={<>
-            {withField(sub, values, set)}
-            {id === "compact" && <div className="set-mute">The agent sums up its conversation so far to make room. Small details can be lost.</div>}
-          </>}>{mode(id)}</Row>
-        ))}
-        <div className="set-row start">
-          <div className="set-text">
-            <b>{QUIET[1]}</b>
-            <div>{QUIET[2]}</div>
-            <div className="pairs">
-              {pairs.map((p) => {
-                const [a, b] = p.label.split(/ (?:to|->) /);
-                return (
-                  <div className="pair" key={`${p.from_cwd}>${p.to_cwd}`}>
-                    {p.team && <span className="where">In <code>{p.team}</code></span>}
-                    <code>{a}</code><span className="arrow" aria-hidden="true">→</span><code>{b}</code>
-                    <span className="grow saved">{p.saved ? `saved about ${Math.round(p.saved * 100)}% today` : ""}</span>
-                    <TextAction size="sm" onClick={() => remove(p)}>Remove</TextAction>
-                  </div>
-                );
-              })}
-              {adding ? (
-                <div className="pair">
-                  <Dropdown size="inline" label="From" value={from} onChange={setFrom} options={[{ value: "", label: "From…" }, ...choices.map((c) => ({ value: c.cwd, label: c.role }))]} />
-                  <span className="arrow" aria-hidden="true">→</span>
-                  <Dropdown size="inline" label="To" value={to} onChange={setTo}
-                    options={[{ value: "", label: "To…" }, ...choices.filter((c) => c.cwd !== from).map((c) => ({ value: c.cwd, label: c.role }))]} />
-                  <span className="grow" />
-                  <TextAction size="sm" onClick={() => setAdding(false)}>Cancel</TextAction>
-                  <Key size="sm" disabled={!from || !to} onClick={add}>Add</Key>
-                </div>
-              ) : (
-                <div className="pair">
-                  {choices.length ? <TextAction size="sm" onClick={() => setAdding(true)}>Add a pair…</TextAction>
-                    : <span>Start a team in Assieme to add a pair</span>}
-                </div>
-              )}
-            </div>
-          </div>
+      <Head title="Fixes">Assieme fixes these on its own. If a fix doesn’t work, it pauses the agent and asks you.</Head>
+      <Group className="roomy">
+        <Row title={TITLES.nudge} icon={CLOCK_ICON} help={["No progress means no saved edit and no passing test."]} sub="Asks the agent to try another way.">
+          {threshold("No progress after", minutes, MINUTES, (n) => `After ${n} min`, (n) => set("thresholds.quiet_minutes", n))}
+          {mode("nudge")}
+        </Row>
+        <Row title={TITLES.compact} icon={BRAIN_ICON} sub="Sums up an idle agent’s conversation. Small details can be lost.">
+          {values.fixes.compact !== "off" && threshold("Memory full at", percent, PERCENT, (n) => `At ${n}%`, (n) => set("thresholds.memory_full", n / 100))}
+          {mode("compact")}
+        </Row>
+      </Group>
+      <Group className="roomy">
+        <Row title={TITLES.quiet} icon={MESSAGE_ICON} sub="Wait up to 20 minutes for the other agent. Questions go straight through.">
           {mode("quiet")}
+        </Row>
+        {pairs.map((p) => <Pair key={`${p.from_cwd}>${p.to_cwd}`} p={p} onRemove={() => remove(p)} />)}
+        <div className="set-row pair">
+          {adding ? (
+            <>
+              <Dropdown size="inline" label="From" value={from} onChange={setFrom} options={[{ value: "", label: "From…" }, ...choices.map((c) => ({ value: c.cwd, label: c.role }))]} />
+              <span className="arrow" aria-hidden="true">→</span>
+              <Dropdown size="inline" label="To" value={to} onChange={setTo}
+                options={[{ value: "", label: "To…" }, ...choices.filter((c) => c.cwd !== from).map((c) => ({ value: c.cwd, label: c.role }))]} />
+              <span className="where" />
+              <TextAction size="sm" onClick={() => setAdding(false)}>Cancel</TextAction>
+              <Key size="sm" disabled={!from || !to} onClick={add}>Add</Key>
+            </>
+          ) : choices.length ? <TextAction size="sm" align="start" onClick={() => setAdding(true)}>Add a pair…</TextAction>
+            : <span>Start a team in Assieme to add a pair</span>}
         </div>
         {pairError && <p className="set-error">{pairError}</p>}
-      </div>
+      </Group>
     </>
   );
 }
