@@ -3,7 +3,7 @@ import { agentDetail, agentSetRole, agentTools, improveBrief, onWindowClose, set
   type AgentKind, type AgentTools, type Level, type Lines, type MapNode, type RoleChange, type RoleDraft, type SetupStatus,
   type ToolChoice } from "./bridge";
 import { linesLine, sameLines } from "./agentLines";
-import AgentKindPicker from "./AgentKindPicker";
+import AgentKindPicker, { type AgentChoice } from "./AgentKindPicker";
 import { AGENT_KINDS, kindName } from "./kinds";
 import { guessKind } from "./BriefEditor";
 import InstallSheet from "./InstallSheet";
@@ -33,7 +33,6 @@ export { Recent };
 
 type Presets = Awaited<ReturnType<typeof teamPresets>>;
 
-const EFFORT: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra" };
 const LEVELS: { value: string; label: string }[] = [{ value: "read-only", label: "Read only" }, { value: "safe", label: "Safe" },
   { value: "trusted", label: "Trusted" }, { value: "full", label: "Full control" }];
 const PLAYS: [Instrument, string][] = [["piano", "Piano"], ["reviewer", "Score"], ["violin", "Violin"], ["cello", "Cello"],
@@ -154,12 +153,11 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
     if (k === agent) return;
     setDraft(({ agent: _a, model: _m, effort: _e, tools_off: _o, tools_new: _n, ...rest }) => (k === savedAgent ? rest : { ...rest, agent: k }));
   };
-  const pickModel = (m: string | null) => {
-    if (m === model) return;
-    set("model", m, m === base.model);
-    // the effort stays when the new model offers it; one dropped for a model that lacks it returns with the saved model
-    const offered = cli?.models.find((x) => x.id === m)?.efforts ?? cli?.efforts ?? [];
-    const next = effort && !offered.includes(effort) ? null : effort ?? (m === base.model ? base.effort : null);
+  const pickCoding = (c: AgentChoice) => {
+    if (c.agent !== agent) return pickAgent(c.agent);
+    set("model", c.model, c.model === base.model);
+    // an effort dropped for a model that lacks it returns with the saved model
+    const next = c.effort ?? (c.model !== model && effort === null && c.model === base.model ? base.effort : null);
     set("effort", next, next === base.effort);
   };
 
@@ -168,10 +166,6 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
     ? Object.fromEntries(AGENT_KINDS.map((k) => [k.id, !!status[k.id]?.installed])) as Record<AgentKind, boolean>
     : { [agent]: true };
   const asker = status && !status.claude?.installed && status.codex?.installed ? "Codex" : "Claude Code";
-  const cli = presets?.models?.[agent];
-  const chosen = cli?.models.find((m) => m.id === model);
-  const efforts = chosen?.efforts ?? cli?.efforts ?? [];
-  const codingAgent = [kindName(agent), chosen?.label ?? model, effort && (EFFORT[effort] ?? effort)].filter(Boolean).join(", ");
   const toolsValue: ToolChoice | null = tools && {
     tools_off: draft.tools_off ?? tools.value.tools_off, tools_new: draft.tools_new ?? tools.value.tools_new,
   };
@@ -316,26 +310,7 @@ export default function AgentDetail({ team, role, alone = false, pollMs = 5000, 
                 </div>
                 <div className="ad-row">
                   <span aria-hidden="true">Coding agent</span>
-                  <AgentKindPicker value={agent} installed={installed} label={codingAgent}
-                    onChange={pickAgent} onInstall={setInstalling}>
-                    {cli && (
-                      <>
-                        <MenuHeading>{kindName(agent)} settings</MenuHeading>
-                        <MenuItem keepOpen hint={chosen?.label ?? model ?? "Default"} submenu={<>
-                          <MenuItem checked={!model} onSelect={() => pickModel(null)}>Default</MenuItem>
-                          {cli.models.map((m) => <MenuItem key={m.id} checked={m.id === model} onSelect={() => pickModel(m.id)}>{m.label}</MenuItem>)}
-                        </>}>Model</MenuItem>
-                        {efforts.length > 0 && (
-                          <MenuItem keepOpen hint={effort ? EFFORT[effort] ?? effort : "Default"} submenu={<>
-                            <MenuItem checked={!effort} onSelect={() => set("effort", null, base.effort === null)}>Default</MenuItem>
-                            {efforts.map((e) => (
-                              <MenuItem key={e} checked={e === effort} onSelect={() => set("effort", e, e === base.effort)}>{EFFORT[e] ?? e}</MenuItem>
-                            ))}
-                          </>}>Effort</MenuItem>
-                        )}
-                      </>
-                    )}
-                  </AgentKindPicker>
+                  <AgentKindPicker value={{ agent, model, effort }} installed={installed} models={presets?.models ?? null} onChange={pickCoding} onInstall={setInstalling} />
                 </div>
                 {other && <p><code>{role}</code> starts a new conversation with {kindName(agent)}. Its copy and changes stay.</p>}
               </section>

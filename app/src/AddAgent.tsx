@@ -11,16 +11,10 @@ import { ROLES } from "./EditAgents";
 import { useSetupStatus } from "./useSetupStatus";
 import { forgetBand, guessSeat, useBand } from "./band";
 import Musician from "./Musician";
-import { Dropdown, Key, MenuItem, MenuHeading, SidePanel, TextAction, TextField, Toggle } from "./ui";
+import { Dropdown, Key, SidePanel, TextAction, TextField, Toggle } from "./ui";
 import "./Sheets.css";
 import { andList } from "./format";
 import { NO_BRANCH } from "./PermissionsEditor";
-
-const EFFORT: Record<string, string> = {
-  low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra",
-};
-/** A thinking effort as the menus name it; Model and Effort sit in the coding agent's menu (Paper "Add agent"). */
-const effortLabel = (e: string) => EFFORT[e] ?? e;
 
 const KINDS = [["builder", "Builder"], ["reviewer", "Reviewer"], ["tester", "Tester"], ["planner", "Planner"]] as const;
 type Kind = (typeof KINDS)[number][0];
@@ -132,8 +126,6 @@ export default function AddAgent({ team, roles, clis, onClose }: {
     return () => { live = false; };
   }, [agent, kind]);
 
-  const cli = models?.[agent];
-  const efforts = cli?.models.find((m) => m.id === model)?.efforts ?? cli?.efforts ?? [];
   const checkout = kinds[kind]?.checkout ?? (kind === "builder" || kind === "tester" ? "branch" : "read-only");
   const noBranch = checkout === "read-only"; // the brain keeps it from editing, so there is one level to offer
   const levelNow: Level = noBranch ? "read-only" : level ?? "safe";
@@ -150,8 +142,6 @@ export default function AddAgent({ team, roles, clis, onClose }: {
     setModel(""); // each CLI has its own models and efforts
     setEffort("");
   };
-  const modelLabel = cli?.models.find((m) => m.id === model)?.label;
-  const codingAgent = [kindName(agent), modelLabel, effort && effortLabel(effort)].filter(Boolean).join(", ");
   const names = many ? nextNames(kind, taken, count) : [name.trim()];
   const addLabel = many ? `Add ${count} agents` : "Add agent";
   const add = async () => {
@@ -224,23 +214,8 @@ export default function AddAgent({ team, roles, clis, onClose }: {
           <div className="sp-row top">
             <span className="sp-label">Coding agent</span>
             <div className="sp-grow">
-            <AgentKindPicker value={agent} installed={clis ?? {}} label={codingAgent} onChange={switchCli} onInstall={setInstalling}>
-              {cli && (
-                <>
-                  <MenuHeading>{kindName(agent)} settings</MenuHeading>
-                  <MenuItem keepOpen hint={modelLabel ?? "Default"} submenu={<>
-                    <MenuItem checked={!model} onSelect={() => { setModel(""); setEffort(""); }}>Default</MenuItem>
-                    {cli.models.map((m) => <MenuItem key={m.id} checked={m.id === model} onSelect={() => { setModel(m.id); setEffort(""); }}>{m.label}</MenuItem>)}
-                  </>}>Model</MenuItem>
-                  {efforts.length > 0 && (
-                    <MenuItem keepOpen hint={effort ? effortLabel(effort) : "Default"} submenu={<>
-                      <MenuItem checked={!effort} onSelect={() => setEffort("")}>Default</MenuItem>
-                      {efforts.map((e) => <MenuItem key={e} checked={e === effort} onSelect={() => setEffort(e)}>{effortLabel(e)}</MenuItem>)}
-                    </>}>Effort</MenuItem>
-                  )}
-                </>
-              )}
-            </AgentKindPicker>
+            <AgentKindPicker value={{ agent, model: model || null, effort: effort || null }} installed={clis ?? {}} models={models} onInstall={setInstalling}
+              onChange={(c) => { if (c.agent !== agent) switchCli(c.agent); else { setModel(c.model ?? ""); setEffort(c.effort ?? ""); } }} />
             {!isFullKind(agent) && <p className="sp-hint">Assieme can’t tell when {kindName(agent)} is stuck.</p>}
             </div>
           </div>

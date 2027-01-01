@@ -1,13 +1,13 @@
 import type { AgentKind } from "./bridge";
 
-/** Every kind, in menu order, with the name people know it by and who makes it. */
+/** Every kind, in menu order, with the name people know it by, who makes it and the plan it needs. */
 export const AGENT_KINDS: { id: AgentKind; name: string; maker: string }[] = [
-  { id: "claude", name: "Claude Code", maker: "Anthropic: Claude plan" },
-  { id: "codex", name: "Codex", maker: "OpenAI" },
-  { id: "antigravity", name: "Antigravity", maker: "Google" },
-  { id: "gemini", name: "Gemini CLI", maker: "Google · paid key only" },  // personal accounts were cut off in June 2026
-  { id: "opencode", name: "OpenCode", maker: "open source" },
-  { id: "cursor", name: "Grok Build", maker: "SpaceX · formerly Cursor" },
+  { id: "claude", name: "Claude Code", maker: "Anthropic, Claude plan" },
+  { id: "codex", name: "Codex", maker: "OpenAI, limited on ChatGPT’s free plan" },
+  { id: "antigravity", name: "Antigravity", maker: "Google, free plan" },
+  { id: "gemini", name: "Gemini CLI", maker: "Google, paid key only" },  // personal accounts were cut off in June 2026
+  { id: "opencode", name: "OpenCode", maker: "Open source" },
+  { id: "cursor", name: "Grok Build", maker: "SpaceX, formerly Cursor" },
 ];
 export const kindName = (k: AgentKind) => AGENT_KINDS.find((x) => x.id === k)?.name ?? k;
 /** Antigravity isn't in the container recipe (runtime/crates/assieme-brain/assets/container/Dockerfile). */

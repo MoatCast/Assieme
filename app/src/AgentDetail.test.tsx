@@ -404,12 +404,14 @@ const two = async () => {
   b.teamPresets.mockResolvedValue({ ...presets, models: { ...presets.models,
     claude: { models: [{ id: "opus", label: "Opus", efforts: ["high"] }, { id: "sonnet", label: "Sonnet", efforts: ["high"] }], efforts: ["high"] } } });
 };
-const pickModel = async (label: string) => {
-  await click("Agent: Claude Code");
-  fireEvent.click(screen.getByRole("menuitem", { name: /^Model/ }));
+/** A model or a thinking effort, in the coding agent's menu, which stays open: closed again after the choice. */
+const inMenu = async (agent: string, group: string, label: string) => {
+  await click(`Agent: ${agent}`);
+  fireEvent.click(within(screen.getByRole("group", { name: group })).getByRole("menuitemradio", { name: label }));
   await flush();
-  await click(label, "menuitemradio");
+  await click(`Agent: ${agent}`);
 };
+const pickModel = (label: string) => inMenu("Claude Code", "Model", label);
 
 test("a model that offers the same thinking effort keeps it", async () => {
   await two();
@@ -471,12 +473,7 @@ const efforts = async () => {
       { id: "haiku", label: "Haiku", efforts: [] }], efforts: ["low", "high"] },
     codex: { models: [{ id: "gpt", label: "GPT", efforts: ["high"] }], efforts: ["high"] } } });
 };
-const pickEffort = async (agent: string, label: string) => {
-  await click(`Agent: ${agent}`);
-  fireEvent.click(screen.getByRole("menuitem", { name: /^Effort/ }));
-  await flush();
-  await click(label, "menuitemradio");
-};
+const pickEffort = (agent: string, label: string) => inMenu(agent, "Thinking effort", label);
 const asked = async () => {
   await click("Cancel");
   const line = question()?.querySelector("p")?.textContent ?? null;
@@ -508,10 +505,8 @@ test("another coding agent stands for the model and effort picked for it", async
   await open(D());
   await click("Agent: Claude Code");
   await click(/^Codex/, "menuitemradio");
-  await click("Agent: Codex");
-  fireEvent.click(screen.getByRole("menuitem", { name: /^Model/ }));
-  await flush();
-  await click("GPT", "menuitemradio");
+  await click("Agent: Codex"); // closes the menu, which stayed open
+  await inMenu("Codex", "Model", "GPT");
   await pickEffort("Codex", "High");
   expect(await asked()).toBe("You changed its coding agent and haven’t saved it.");
 });

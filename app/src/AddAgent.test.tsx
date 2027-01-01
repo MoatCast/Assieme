@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { b } from "./test/bridgeMock";
 
@@ -8,11 +8,11 @@ import AddAgent, { nextName } from "./AddAgent";
 import { forgetBand } from "./band";
 
 const MODELS = { claude: { models: [{ id: "opus", label: "Opus", efforts: ["high"] }], efforts: ["low"] }, codex: { models: [], efforts: [] } };
-/** Model or Effort, from the coding agent's menu: open the menu, then the row's submenu, then choose. */
-const chooseSetting = (row: "Model" | "Effort", option: string) => {
+/** A model or a thinking effort, in the coding agent's menu, which stays open: closed again after the choice. */
+const chooseSetting = (row: "Model" | "Thinking effort", option: string) => {
   fireEvent.click(screen.getByRole("button", { name: /Agent: / }));
-  fireEvent.click(screen.getByRole("menuitem", { name: new RegExp(`^${row}`) }));
-  fireEvent.click(screen.getByRole("menuitemradio", { name: option }));
+  fireEvent.click(within(screen.getByRole("group", { name: row })).getByRole("menuitemradio", { name: option }));
+  fireEvent.click(screen.getByRole("button", { name: /Agent: / }));
 };
 const open = async (clis: Record<string, boolean> = { claude: true, codex: true }) => {
   const close = vi.fn();
@@ -110,7 +110,7 @@ test("reports-to lists this team, and Add sends the choices then closes", async 
   fireEvent.click(screen.getByRole("button", { name: "Reports to planner" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "builder-2" }));
   chooseSetting("Model", "Opus");
-  chooseSetting("Effort", "High");
+  chooseSetting("Thinking effort", "High");
   fireEvent.change(screen.getByLabelText("First task"), { target: { value: " Add retry metrics " } });
   fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
   await act(async () => {});
@@ -186,7 +186,7 @@ test("the suggested name skips the team's stopped agents too, not only the runni
 test("the next Add agent in this team offers the last coding agent, model, thinking and Reports to", async () => { // bug 9
   await open();
   chooseSetting("Model", "Opus");
-  chooseSetting("Effort", "High");
+  chooseSetting("Thinking effort", "High");
   fireEvent.click(screen.getByRole("button", { name: "Reports to planner" }));
   fireEvent.click(screen.getByRole("menuitemradio", { name: "Nobody" }));
   fireEvent.click(screen.getByRole("button", { name: "Add agent" }));

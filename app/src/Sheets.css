@@ -117,3 +117,18 @@
 .sp-bottom { display: flex; flex-direction: column; gap: var(--spacing-2); margin-top: auto; }
 .sp-row .sans { font-family: var(--font-ui); }
 .sp-field, .sp-head, .sp-decision { font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+
+/* Rich menus: the coding agent, permissions and tools menus (Paper "Add agent: five agents, menus and states"). */
+.rich-menu { display: flex; flex-direction: column; gap: var(--spacing-1); }
+.rich-menu > * { flex-shrink: 0; }
+.rich-menu .ui-menu-heading { padding-top: var(--spacing-3); color: var(--color-text-soft); }
+.rich-menu .ui-menu-divider { background: var(--color-border-strong); }
+.rich-box { border-radius: var(--radius-row); background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset; }
+.rich-face { display: block; flex-shrink: 0; width: 40px; height: 40px; border-radius: var(--radius-row); background: var(--color-ground); image-rendering: pixelated; }
+.rich-settings { display: flex; flex-direction: column; gap: var(--spacing-3); padding: var(--spacing-1) var(--spacing-1_5) var(--spacing-3); }
+.rich-settings .ui-menu-row > .ui-menu-item { padding-inline: var(--spacing-1_5); }
+.rich-settings .ui-menu-row > .ui-menu-item > .label { color: var(--color-text-soft); }
+.rich-effort { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--spacing-4); padding-inline: var(--spacing-1_5);
+  color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.rich-effort > span { display: flex; flex-direction: column; }
+.rich-effort strong { color: var(--color-text); font-weight: 600; }
