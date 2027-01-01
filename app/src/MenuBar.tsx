@@ -90,6 +90,13 @@ export function teamHint({ review, working, agents, where }: { review?: number; 
 const TeamRow = ({ name, ...team }: { name: string } & Parameters<typeof teamHint>[0]) =>
   <MenuItem mono hint={withCode(teamHint(team))} onSelect={() => void windowOpen({ team: name })}>{name}</MenuItem>;
 
+/** The window's height for a panel this high with `teams` running here: as high as the panel, and room for the three dots'
+ *  menu and Stop team's list, which a short panel can't hold. What is past the panel is see-through. */
+export function windowHeight(panel: number, teams: number) {
+  const p = Math.min(panel, 640);
+  return Math.max(p + (p >= 224 ? 48 : 192), 36 * teams + 24);
+}
+
 /** What Quit Assieme… asks while agents run (Paper "Menu bar: quitting while agents run"). `agents`: each one's team. */
 export function QuitText({ agents, teams }: { agents: string[]; teams: MenuTeam[] }) {
   const n = agents.length;
@@ -149,9 +156,18 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
     return () => { clearInterval(t); void stop.then((f) => f()); void pushed.then((f) => f()); };
   }, [pollMs, refresh]);
 
+  const here = machines.filter((x) => x.machine === null).flatMap((x) => x.teams.filter((t) => t.running));
   useLayoutEffect(() => {
-    if (panel.current && !quitting && !asking) void menuFit(panel.current.scrollHeight).catch(() => {});
+    if (panel.current && !quitting && !asking) void menuFit(windowHeight(panel.current.scrollHeight, here.length)).catch(() => {});
   });
+  useEffect(() => {
+    const press = (e: MouseEvent) => { // on the window's see-through part: outside the panel, as far as the person sees
+      const t = e.target as HTMLElement;
+      if (t === document.documentElement || t === document.body || t.id === "root") void menuHide().catch(() => {});
+    };
+    document.addEventListener("mousedown", press);
+    return () => document.removeEventListener("mousedown", press);
+  }, []);
 
   const press: Press = async (team, item, b) => {
     if (b.kind === "reply" || !item.fix) return windowOpen({ team, role: item.role, view: "terminals" });
@@ -309,7 +325,6 @@ export default function MenuBar({ pollMs = 5000 }: { pollMs?: number }) {
   const checking = fixes.filter((r) => r.outcome === "checking" && r.agent && !needing.has(`${r.team}|${r.agent}`));
   const known = new Set((m?.teams ?? []).map((t) => t.name));
   const elsewhere = machines.filter((x) => x.machine !== null && x.reachable).flatMap((x) => x.teams.filter((t) => t.running && !known.has(t.name)).map((t) => ({ ...t, label: x.label })));
-  const here = machines.filter((x) => x.machine === null).flatMap((x) => x.teams.filter((t) => t.running));
   const spent = !m || off ? "" : m.paused_until ? `Paused until ${m.paused_until}`
     : m.spend_tokens === null ? "" : m.spend_tokens ? `${tokens(m.spend_tokens)} tokens today` : "No tokens used today";
   const fixedToday = fixed && !m?.paused_until ? `Assieme fixed ${fixed} problem${fixed === 1 ? "" : "s"} today` : "";

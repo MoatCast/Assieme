@@ -7,7 +7,7 @@ const core = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (...a: unknown[]) => core.invoke(...a) })); // update_whats_new
 
-import MenuBar, { QuitText, teamHint } from "./MenuBar";
+import MenuBar, { QuitText, teamHint, windowHeight } from "./MenuBar";
 import { kept } from "./StopTeamSheet";
 import type { MenuTeam } from "./bridge";
 import { flush } from "./test/helpers";
@@ -652,4 +652,17 @@ test("an agent paused after a failed fix says what still fails above Give it a h
   expect(card.textContent).toContain("test_retry_backoff still fails.Give it a hint");
   expect(card.textContent).not.toContain("›");
   expect(screen.getByText("gpu-box")).toBeInTheDocument();
+});
+
+test("the window leaves the menus room above the three dots", () => {
+  expect([windowHeight(100, 1), windowHeight(224, 1), windowHeight(900, 2), windowHeight(100, 12)]).toEqual([292, 272, 688, 456]);
+});
+
+test("a press on the window’s see-through part closes the panel; one on a team row does not", async () => {
+  render(<MenuBar />);
+  await flush();
+  fireEvent.mouseDown(screen.getByRole("menuitem", { name: /^docs-site/ }));
+  expect(b.menuHide).not.toHaveBeenCalled();
+  fireEvent.mouseDown(document.documentElement);
+  expect(b.menuHide).toHaveBeenCalled();
 });

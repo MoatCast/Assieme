@@ -1,6 +1,6 @@
 /* The panel's window is see-through, so the panel's own rounded corners show (Paper "Menu bar and notifications"). */
 html.menu-window, html.menu-window body { background: transparent; overflow: hidden; }
-.mb-panel { box-sizing: border-box; width: 360px; max-height: 640px; overflow-y: auto; padding: var(--spacing-1); display: flex; flex-direction: column;
+.mb-panel { box-sizing: border-box; width: 360px; max-height: min(640px, 100vh); overflow-y: auto; padding: var(--spacing-1); display: flex; flex-direction: column;
   background: var(--color-raised); border-radius: var(--radius-card); box-shadow: inset 0 0 0 1px var(--color-border-strong);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); color: var(--color-text); cursor: default; user-select: none; -webkit-user-select: none; }
 .mb-panel > * { flex-shrink: 0; }
