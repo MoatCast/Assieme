@@ -1,33 +1,47 @@
-/* Activity in the panel (Paper "Activity", "Activity: remove a merge, agent filter open"). The window's panel draws the surface. */
+/* Activity in the panel (Paper "Activity", "Activity: row states, filter, remove a merge"). The window's panel draws the surface. */
 .activity { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
-.activity-head { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-4); padding: var(--spacing-6) var(--spacing-8) var(--spacing-5);
-  border-bottom: 1px solid var(--color-border); }
-.activity-head > div:first-child { min-width: 0; display: flex; flex-direction: column; gap: var(--spacing-1); }
-.activity-head h1 { margin: 0; font: 500 var(--text-xl)/var(--leading-heading) var(--font-ui); color: var(--color-text); }
-.activity-head p { margin: 0; font: var(--text-sm)/var(--leading-body) var(--font-ui); color: var(--color-text-soft); }
-.activity-filters { display: flex; align-items: center; flex-shrink: 0; gap: var(--spacing-4); }
-.activity-body { display: flex; flex-direction: column; padding: var(--spacing-5) var(--spacing-8) var(--spacing-6); }
-.activity-empty, .activity-error { margin: 0; font: var(--text-sm)/var(--leading-body) var(--font-ui); color: var(--color-text-soft); }
+.activity-body { display: flex; flex-direction: column; padding: var(--spacing-1) var(--spacing-4) var(--spacing-5); }
+.activity-empty, .activity-error { margin: 0; padding-inline: var(--spacing-3); font: var(--text-sm)/var(--leading-body) var(--font-ui); color: var(--color-text-soft); }
 .activity-error { color: var(--color-needs-you-text); }
-.activity-day-name { padding: var(--spacing-5) 0 var(--spacing-2); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); color: var(--color-text-mute); }
-.activity-day-name:first-child { padding-top: 0; }
-.activity-row { display: flex; align-items: flex-start; gap: var(--spacing-2); padding-block: var(--spacing-3); border-top: 1px solid var(--color-border); }
-.activity-at { width: 40px; flex-shrink: 0; font: var(--text-sm)/var(--leading-body) var(--font-ui); color: var(--color-text-mute); }
-.activity-mark { width: 16px; height: var(--leading-body); flex-shrink: 0; display: flex; align-items: center; }
-.activity-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--spacing-1); overflow-wrap: anywhere; }
-.activity-title { font: 500 var(--text-sm)/var(--leading-body) var(--font-ui); color: var(--color-text); }
-.activity-title code, .activity-sub code { font-family: var(--font-code); font-weight: 400; }
-.activity-sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-2); font: var(--text-sm)/var(--leading-body) var(--font-ui); color: var(--color-text-soft); }
-.activity-note { align-items: flex-start; color: var(--color-note-text); }
-.activity-note .ui-mark { height: var(--leading-body); align-items: center; }
-.activity-removing { flex-wrap: nowrap; align-items: flex-start; }
-.activity-removing .ui-mark { height: var(--leading-body); align-items: center; }
-.activity-tag { display: inline-flex; align-items: center; gap: var(--spacing-2); }
-.activity-tag.checking { color: var(--color-assieme); }
-.activity-tag.fixed { color: var(--color-working); }
-.activity-tag.still_stuck { color: var(--color-needs-you-text); }
-.activity-tag.stopped { color: var(--color-text-mute); }
-/* The 28 px text action sits in the 20 px line, as Paper draws it. */
-.activity-actions { min-width: 96px; flex-shrink: 0; display: flex; justify-content: flex-end; margin-block: calc(var(--spacing-1) * -1); }
-.activity-actions > * + * { margin-left: var(--spacing-2); }
+.activity-day h3 { margin: 0; padding: 0 var(--spacing-3) var(--spacing-1); font: 600 var(--text-xs)/var(--leading-xs) var(--font-ui); color: var(--color-text-mute); }
+.activity-day + .activity-day h3 { padding-top: var(--spacing-5); }
+
+.activity-row { position: relative; display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-1_5) var(--spacing-3); border-radius: var(--radius-row);
+  font: var(--text-sm)/var(--leading-body) var(--font-ui); color: var(--color-text-soft); }
+.activity-row:has(.activity-sub) { padding-bottom: var(--spacing-2); }
+.activity-row.opens { cursor: pointer; }
+.activity-row.opens:hover, .activity-row.open { background: var(--color-raised); }
+/* The line between two rows, not beside a lit one. */
+.activity-row:not(:last-child)::after { content: ""; position: absolute; inset: auto var(--spacing-3) 0; height: 1px; background: var(--color-border); }
+.activity-row.opens:hover::after, .activity-row.open::after, .activity-row:has(+ .activity-row.opens:hover)::after, .activity-row:has(+ .activity-row.open)::after { display: none; }
+.activity-row code { font-family: var(--font-code); }
+
+.activity-who { flex-shrink: 0; width: 88px; padding-block: var(--spacing-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-who:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; border-radius: var(--radius-sm); }
+.activity-text { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.activity-first { display: flex; align-items: flex-start; gap: var(--spacing-3); }
+.activity-words { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: var(--spacing-3); padding: var(--spacing-1) 0; border: 0; border-radius: var(--radius-sm);
+  background: none; color: inherit; font: inherit; text-align: start; }
+button.activity-words { cursor: pointer; }
+button.activity-words:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 0; }
+.activity-words .line { min-width: 0; }
+.activity-words .what { color: var(--color-text); font-weight: 500; }
+.activity-words .how { margin-left: var(--spacing-2); color: var(--color-text-mute); }
+/* Cut to one line while closed. A row that can't be opened shows its words whole. */
+.activity-row.opens:not(.open) .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-words .chevron { flex-shrink: 0; height: var(--leading-body); visibility: hidden; }
+.activity-row:hover .chevron, .activity-words:focus-visible .chevron, .activity-row.open .chevron { visibility: visible; }
+.activity-row.open .chevron { transform: rotate(180deg); }
+
+.activity-end { flex-shrink: 0; display: flex; align-items: center; gap: var(--spacing-3); }
+.activity-end:empty { display: none; }
+.activity-end .ui-text-action { margin-right: calc(-1 * var(--spacing-2)); } /* its words, not its hit area, on the edge */
+.activity-outcome { display: inline-flex; align-items: center; gap: var(--spacing-1_5); padding-block: var(--spacing-1); white-space: nowrap; }
+.activity-outcome.checking { color: var(--color-assieme); }
+.activity-outcome.still_stuck { color: var(--color-needs-you-text); }
+.activity-at { flex-shrink: 0; width: 44px; padding-block: var(--spacing-1); text-align: end; color: var(--color-text-mute); }
+
+.activity-sub { display: flex; align-items: flex-start; gap: var(--spacing-1_5); }
+span.activity-sub.soft { display: block; }
+.activity-sub.note { color: var(--color-note-text); }
 .undo-ask { display: flex; flex-direction: column; align-items: flex-end; max-width: 240px; font: var(--text-xs)/var(--leading-xs) var(--font-ui); color: var(--color-text-soft); text-align: right; }
