@@ -6,7 +6,7 @@ import {
 import "react-diff-view/style/index.css";
 import { type ReviewData, type ReviewNote, type ReviewerStep, type ReviewView } from "./bridge";
 import { plural } from "./format";
-import { Breadcrumb, StatusMark, TextAction } from "./ui";
+import { Breadcrumb, IconButton, InlineNote, TextAction, Tooltip } from "./ui";
 import "./Review.css";
 
 /** The diff viewer of Review: one agent's change file by file, a check's view, and a step opened from the evidence note. */
@@ -18,25 +18,21 @@ function NoteCard({ note, role, away, busy, onAct }: {
   busy: boolean;
   onAct: (id: string, action: "fix" | "ignore") => void;
 }) {
-  // Paper "Review: a note for a line no longer in the diff": the mark, "commented on", and Hide in place of Ignore.
+  const close = (name: string) => <IconButton icon="close" aria-label={name} disabled={busy} onClick={() => onAct(note.id, "ignore")} />;
+  // Paper "Review: a note for a line no longer in the diff": the mark, "commented on", and Hide on its ×.
   if (away)
     return (
       <div className="line-note away">
-        <div className="note-head"><StatusMark state="note" /><span><code>{note.author}</code> commented on {away === "file" && <><code>{note.file}</code>, </>}line {note.line}, which this change {away === "file" ? "doesn’t touch" : "no longer includes"}:</span></div>
-        <div className="note-text">{note.text}</div>
-        <div className="note-actions">
-          <TextAction size="sm" disabled={busy} onClick={() => onAct(note.id, "fix")}>Ask {role} to fix it</TextAction>
-          <TextAction size="sm" disabled={busy} onClick={() => onAct(note.id, "ignore")}>Hide</TextAction>
-        </div>
+        <InlineNote tone="note" mark="note" text={note.text}
+          title={<><code>{note.author}</code> commented on {away === "file" && <><code>{note.file}</code>, </>}line {note.line}, which this change {away === "file" ? "doesn’t touch" : "no longer includes"}:</>}
+          actions={<TextAction size="sm" align="start" disabled={busy} onClick={() => onAct(note.id, "fix")}>Ask {role} to fix it</TextAction>} />
+        {close("Hide")}
       </div>
     );
   return (
     <div className="line-note">
-      <div className="note-head"><span><code>{note.author}</code> on line {note.line}</span></div>
-      <div className="note-text">{note.text}</div>
-      <div className="note-actions">
-        <TextAction size="sm" disabled={busy} onClick={() => onAct(note.id, "ignore")}>Ignore</TextAction>
-      </div>
+      <InlineNote tone="note" title={<code>{note.author}</code>} text={note.text} />
+      {close("Ignore this comment")}
     </div>
   );
 }
@@ -71,8 +67,7 @@ function DiffTable({ file, hunks, widgets, selected = [] }: {
             return [
               ...(hidden > 0 ? [
                 <Decoration key={`gap-${h.content}`} className="unchanged">
-                  {/* one child: a second one puts the words in the number column, letter under letter */}
-                  <span><span className="unchanged-mark">⋯</span>{plural(hidden, "unchanged line")}</span>
+                  <span><Tooltip text={plural(hidden, "unchanged line")}><span className="unchanged-mark" tabIndex={0}>⋯</span></Tooltip></span>
                 </Decoration>,
               ] : []),
               <Hunk key={h.content} hunk={h} />,

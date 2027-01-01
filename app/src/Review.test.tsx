@@ -447,7 +447,8 @@ test("a file two agents changed is said once, with its comparison", async () => 
 test("draws the first file's diff with the unchanged lines between hunks", async () => {
   await open();
   expect(screen.getByText("def backoff():")).toBeInTheDocument();
-  expect(screen.getByText("15 unchanged lines")).toBeInTheDocument();
+  expect(screen.getByText("⋯")).toHaveAccessibleDescription("15 unchanged lines");
+  expect(screen.getByText("⋯")).toHaveAttribute("tabindex", "0");
   expect(screen.queryByText("a = 2")).toBeNull();
 });
 
@@ -461,14 +462,16 @@ test("choosing a file shows its diff", async () => {
 test("a note sits under its line; one whose line has gone sits at the top", async () => {
   await open();
   const row = screen.getByText("def backoff():").closest("tr")!;
-  expect(within(row.nextElementSibling as HTMLElement).getByText("cap at 6s?")).toBeInTheDocument();
+  const under = within(row.nextElementSibling as HTMLElement);
+  expect(under.getByText("cap at 6s?")).toBeInTheDocument();
+  expect(under.getByText("reviewer").closest(".title")!.textContent).toBe("reviewer");
   expect(screen.getByText(/which this change no longer includes/)).toBeInTheDocument();
   expect(screen.getByText("logs nothing").closest(".line-note")!.parentElement).toHaveClass("diff-area");
 });
 
-test("Ignore on a note under its line, and Hide on one whose line has gone, call the brain", async () => {
+test("the × on a note under its line, and the one named Hide where its line has gone, call the brain", async () => {
   await open();
-  fireEvent.click(screen.getByRole("button", { name: "Ignore" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ignore this comment" }));
   await flush();
   expect(b.reviewNote).toHaveBeenCalledWith("shop", "builder-1", "n1", "ignore");
   fireEvent.click(screen.getByRole("button", { name: "Hide" }));

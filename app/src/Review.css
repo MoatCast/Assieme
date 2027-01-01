@@ -80,6 +80,7 @@
 .review .file-head { display: flex; align-items: center; gap: var(--spacing-3); padding: var(--spacing-2) var(--spacing-6) var(--spacing-2) var(--spacing-5);
   border-bottom: 1px solid var(--color-border); font-size: var(--text-sm); line-height: var(--leading-body); }
 .review .file-name { font-family: var(--font-code); font-weight: 500; }
+.review .wrong-row { flex-shrink: 0; display: flex; justify-content: flex-end; padding: var(--spacing-3) var(--spacing-6) 0 var(--spacing-5); }
 .review .file-warning { flex-shrink: 0; padding: var(--spacing-3) var(--spacing-6) 0 var(--spacing-5); }
 .review .diff-area { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: var(--spacing-2) 0; }
 .review .diff-message { margin: 0; padding: var(--spacing-5); font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
@@ -126,7 +127,7 @@
 .review-diff td.diff-code-delete { background: var(--color-diff-del); color: var(--color-diff-del-text); }
 .review-diff td.diff-code-delete::before { content: "- "; }
 .review-diff .unchanged { background: var(--color-raised); color: var(--color-text-mute); }
-.review-diff .unchanged td { padding: 0; font: var(--text-xs)/var(--leading-lg) var(--font-ui); }
+.review-diff .unchanged td { padding: var(--spacing-1) 0; font: var(--text-xs)/var(--leading-lg) var(--font-ui); }
 /* the line a note's citation opened */
 .review-diff td.diff-code-selected, .review-diff td.diff-gutter-selected { background: var(--color-note-tint); }
 .review .unchanged-mark { display: inline-block; box-sizing: border-box; width: 52px; padding-right: var(--spacing-4); text-align: right; }
@@ -151,25 +152,11 @@
 /* Why a note comes from git only. */
 .review .evidence-problem { margin: 0; color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
-/* A reviewer's comment under its line. */
-.review .line-note { display: flex; flex-direction: column; gap: var(--spacing-2); margin: var(--spacing-2) var(--spacing-6) var(--spacing-2) 52px; padding: var(--spacing-3) var(--spacing-4);
-  border-radius: var(--radius-card); background: var(--color-note-tint); box-shadow: inset 0 0 0 1px var(--color-note-border); }
-.review .line-note.away { margin-left: var(--spacing-5); }
-/* on the text lane after the mark; an action's own side padding puts its words there */
-.review .line-note.away .note-text { margin-left: calc(16px + var(--spacing-2)); }
-.review .line-note.away .note-actions { margin-left: 16px; }
-.review .note-head { display: flex; gap: var(--spacing-2); color: var(--color-note-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.review .note-head .ui-mark { margin-top: 3px; }
-.review .note-head code { font-weight: 600; }
-.review .note-text { color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.review .note-actions { display: flex; align-items: center; gap: var(--spacing-4); margin-left: calc(-1 * var(--spacing-2)); }
-.review .note-actions .ui-text-action { color: var(--color-text-soft); }
-.review .line-note.away .note-actions .ui-text-action:first-child { color: var(--color-text); }
-/* A comment on a line of the change, from Paper "Main window: review in the panel". */
-.review .line-note:not(.away) { gap: var(--spacing-1); }
-.review .line-note:not(.away) .note-head { font-weight: 600; }
-.review .line-note:not(.away) .note-actions { padding-top: var(--spacing-1); }
-.review .line-note:not(.away) .note-actions .ui-text-action { color: var(--color-text); }
+/* A reviewer's comment under its line, or over the changes when its line is gone. Its × stands in the note's corner. */
+.review .line-note { position: relative; padding: var(--spacing-2) var(--spacing-6) var(--spacing-2) 52px; }
+.review .line-note.away { padding-left: var(--spacing-5); }
+.review .line-note .ui-note > .text { padding-right: 28px; }
+.review .line-note > .ui-icon-button { position: absolute; top: calc(2 * var(--spacing-2)); right: calc(var(--spacing-6) + var(--spacing-2)); }
 
 /* A step a note's citation opened, from Paper "a step opened from the evidence note (row D, 8 Dec)". */
 /* Also over a view a check links to: conflicts, a comparison, uncommitted edits. */

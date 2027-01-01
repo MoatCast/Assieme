@@ -10,7 +10,7 @@ import { discardLine, unmergedFixes } from "./findingText";
 import { HELD } from "./MessageWaiting";
 import { fileIn, firstLine, FileDiff, StepPane, ViewPane, type OpenStep } from "./ReviewDiff";
 import { PreviewGroup, usePreviews } from "./Preview";
-import { anyPassed, arrange, CheckLines, ChecksPane, Counts, FileList, MarkedWrong, NOT_RUN_KEY, notedFiles, pageKey, PASSED, rich } from "./ReviewChecks";
+import { anyPassed, arrange, CheckLines, ChecksPane, FileList, MarkedWrong, NOT_RUN_KEY, notedFiles, pageKey, PASSED, rich } from "./ReviewChecks";
 import { covered, ranTogether, toFix } from "./ReviewTests";
 import { Breadcrumb, IconButton, InlineNote, Key, MenuButton, MenuItem, Notice, Sheet, Spinner, TextAction, TextField, Tooltip } from "./ui";
 import "./Review.css";
@@ -396,12 +396,7 @@ export default function Review({ team, role, pollMs = 5000, from = role, onBack,
               {data.unread && <p className="diff-message">Assieme couldn’t read the changes. Open Review again to try again.</p>}
               {file && (
                 <>
-                  <div className="file-head">
-                    <span className="file-name">{file.path}</span>
-                    <Counts {...file} />
-                    <div className="grow" />
-                    {wrongKey}
-                  </div>
+                  {wrongKey && <div className="wrong-row">{wrongKey}</div>}
                   {outside && (
                     <div className="file-warning">
                       {outside.wrong
