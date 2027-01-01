@@ -26,15 +26,15 @@ export function Radio({ checked, onChange, name, disabled, children, "aria-label
 }
 
 /** Paper PanelHeader: whose panel this is, one line under it, and its buttons at the `end` (the flag and •••). `mono` for
- *  an agent's name. */
-export function PanelHeader({ name, mono, line, end }: { name: ReactNode; mono?: boolean; line?: ReactNode; end?: ReactNode }) {
+ *  an agent's name. `hint`: quiet words before the buttons, such as "⌘L to leave the terminal". */
+export function PanelHeader({ name, mono, line, hint, end }: { name: ReactNode; mono?: boolean; line?: ReactNode; hint?: ReactNode; end?: ReactNode }) {
   return (
     <div className="ui-panel-header">
       <div className="who">
         <h2 className={mono ? "mono" : undefined}>{name}</h2>
         {line && <p>{coded(line)}</p>}
       </div>
-      {end && <div className="end">{end}</div>}
+      {(hint || end) && <div className="end">{hint && <span className="hint">{hint}</span>}{end}</div>}
     </div>
   );
 }

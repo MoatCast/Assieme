@@ -1,14 +1,15 @@
 import type { ReactNode } from "react";
 import { StatusMark, coded } from "./Status";
+import { Tooltip } from "./Tooltip";
 import "./ui.css";
 
 export type CardTone = "needs" | "note" | "assieme" | "neutral";
 
 /** Paper QuestionCard: a question or a message with what the person can do about it. `label` says whose it is (in the
- *  tone's colour, with a square; `neutral` has none), `badge` stands before it and `end` at the end of its row.
+ *  tone's colour, with a square; `neutral` has none), `labelTip` is its hover text, `badge` stands before it and `end` at the end of its row.
  *  `children` is the detail between the question and `actions`; `more` stands under the actions. */
-export function QuestionCard({ tone, label, badge, end, question, children, actions, more, testId }: {
-  tone: CardTone; label: ReactNode; badge?: ReactNode; end?: ReactNode; question?: ReactNode;
+export function QuestionCard({ tone, label, labelTip, badge, end, question, children, actions, more, testId }: {
+  tone: CardTone; label: ReactNode; /** On the label: "Waiting for you since 14:19". */ labelTip?: ReactNode; badge?: ReactNode; end?: ReactNode; question?: ReactNode;
   children?: ReactNode; actions?: ReactNode; more?: ReactNode; testId?: string;
 }) {
   return (
@@ -18,7 +19,7 @@ export function QuestionCard({ tone, label, badge, end, question, children, acti
           <div className="ui-card-label">
             {tone !== "neutral" && <span className="square" aria-hidden="true" />}
             {badge && <span className="badge">{badge}</span>}
-            <span className="label">{coded(label)}</span>
+            {labelTip ? <Tooltip text={labelTip}><span className="label" tabIndex={0}>{coded(label)}</span></Tooltip> : <span className="label">{coded(label)}</span>}
           </div>
           {end}
         </div>

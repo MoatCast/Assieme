@@ -475,7 +475,7 @@ export default function AgentPanel({ team, pane, panes = [pane], limits = {}, fi
           {watchOnly ? (
             <TerminalFrame title="Last screen, read only" action={alone ? undefined : fullSize} aside={<span className="term-aside">Read at {readAt}</span>}>{terminal}</TerminalFrame>
           ) : (
-            <TerminalFrame focused={typing} aside={alone || (elsewhere && !full) ? undefined : "⌘L to leave"}
+            <TerminalFrame title="Terminal" focused={typing} aside={alone || (elsewhere && !full) ? undefined : "⌘L to leave"}
               action={<>{historyAction}{!alone && (!elsewhere || full) && fullSize}</>}
               foot={<MessageWaiting key={role} pane={pane} delivery={delivery} />}>
               {terminal}

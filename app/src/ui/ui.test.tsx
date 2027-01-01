@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
-import { AnswerKeys, CheckRow, Dropdown, IconButton, Key, MenuButton, MenuChoices, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuSwitch, Radio, Segmented, Sheet, SidePanel, StatusMark, TerminalFrame, TextAction, Toggle } from ".";
+import { AnswerKeys, CheckRow, Dropdown, IconButton, Key, MenuButton, MenuChoices, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuSwitch, PanelHeader, QuestionCard, Radio, Segmented, Sheet, SidePanel, StatusMark, TerminalFrame, TextAction, Toggle } from ".";
 import uiCss from "./ui.css?raw";
 
 /** Draws with the parts' own CSS, so a test can read what is dimmed. */
@@ -759,4 +759,26 @@ test("Sheet with a picture: a key at the end of the title's row", () => {
 test("SidePanel: no footer without one, also with a picture", () => {
   const { container } = render(<SidePanel title="Team brief" picture={{ src: "/a.png" }} onClose={() => {}}>Goal</SidePanel>);
   expect(container.querySelector(".ui-side-foot")).toBeNull();
+});
+
+test("QuestionCard: labelTip shows on focus of the label, which is a Tab stop only then", () => {
+  const { rerender } = render(<QuestionCard tone="needs" label="Waiting for you for 12 min" question="Go?" />);
+  expect(screen.getByText("Waiting for you for 12 min")).not.toHaveAttribute("tabindex");
+  rerender(<QuestionCard tone="needs" label="Waiting for you for 12 min" labelTip="Waiting for you since 14:19" question="Go?" />);
+  const label = screen.getByText("Waiting for you for 12 min");
+  expect(label).toHaveAttribute("tabindex", "0");
+  focus(label);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("Waiting for you since 14:19");
+});
+
+test("PanelHeader: the hint stands before the buttons", () => {
+  render(<PanelHeader name="planner" hint="⌘L to leave the terminal" end={<IconButton icon="more" />} />);
+  const hint = screen.getByText("⌘L to leave the terminal");
+  expect(hint.compareDocumentPosition(screen.getByRole("button")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("TerminalFrame: with only a terminal in it, it has no bar and is the region Terminal", () => {
+  const { container } = render(<TerminalFrame>x</TerminalFrame>);
+  expect(container.querySelector("header")).toBeNull();
+  expect(screen.getByRole("region", { name: "Terminal" })).toHaveTextContent("x");
 });

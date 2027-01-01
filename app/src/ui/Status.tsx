@@ -112,12 +112,13 @@ export function Notice({ children, onDone, action, actionBelow, state = "done", 
 
 /** The dark frame around a terminal: a header (title, `aside` such as "⌘L to leave", then `action`, a TextAction sm),
  *  the body, and `foot` under it. `focused`: typing goes to the terminal, so the frame has the focus ring; false also
- *  hides `aside`, the hint for leaving it. Leave it out where `aside` is another note, such as "Read at 14:20". */
-export function TerminalFrame({ title = "Terminal", aside, action, foot, focused, children }:
+ *  hides `aside`, the hint for leaving it. Leave it out where `aside` is another note, such as "Read at 14:20".
+ *  Without `title`, `aside` and `action` there is no header, and the frame is the region "Terminal". */
+export function TerminalFrame({ title, aside, action, foot, focused, children }:
   { title?: ReactNode; aside?: ReactNode; action?: ReactNode; foot?: ReactNode; focused?: boolean; children: ReactNode }) {
   return (
-    <section className={`ui-terminal${focused ? " focused" : ""}`}>
-      <header className="ui-terminal-head"><span className="title">{title}</span>{aside && focused !== false && <span className="aside">{aside}</span>}{action}</header>
+    <section className={`ui-terminal${focused ? " focused" : ""}`} aria-label={title ? undefined : "Terminal"}>
+      {(title || aside || action) && <header className="ui-terminal-head"><span className="title">{title}</span>{aside && focused !== false && <span className="aside">{aside}</span>}{action}</header>}
       <div className="ui-terminal-body">{children}</div>
       {foot}
     </section>
