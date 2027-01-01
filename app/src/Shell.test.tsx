@@ -416,9 +416,13 @@ test("Daily limits stays open, with what was typed, when the window moves to ano
   fireEvent.click(screen.getByRole("menuitem", { name: /^Daily limits…/ }));
   await flush();
   expect(screen.getByText("window for alpha").closest(".shell-page")).toHaveAttribute("inert");
+  fireEvent.click(screen.getByRole("button", { name: "The whole team 8M" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Other…" }));
   fireEvent.change(screen.getByRole("textbox", { name: /^The whole team/ }), { target: { value: "12" } });
   act(() => snap.report!(SNAP([row("beta", "b"), row("gamma", "c")]))); // alpha stopped
   expect(screen.queryByText("window for alpha")).toBeNull();
+  fireEvent.click(screen.getByText("read a budget without a limit")); // the other team's, which warns at no share
+  expect(screen.getByRole("button", { name: "Warn me at 80%" })).toBeInTheDocument(); // still the first team's numbers
   expect(screen.getByRole("textbox", { name: /^The whole team/ })).toHaveValue("12");
   expect(screen.getByText("read again 0")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
