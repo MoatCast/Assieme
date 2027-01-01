@@ -50,9 +50,10 @@ export function Tooltip({ text, keys, said, click, children }: {
     const since = performance.now();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      turn(false);
+      if ((e.target as HTMLElement).closest?.(".ui-terminal")) return; // it is the agent's: Escape interrupts it
       e.preventDefault();
       e.stopPropagation();
-      turn(false);
     };
     const onScroll = (e: Event) => {
       if (!(e.target as Node).contains(control.current)) return; // a terminal that prints

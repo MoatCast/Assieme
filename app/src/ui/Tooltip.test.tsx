@@ -84,6 +84,17 @@ test("Escape closes only the hover text; the next one reaches the page", () => {
   expect(onKeyDown).toHaveBeenCalledOnce();
 });
 
+test("Escape typed in an agent's terminal still reaches the agent, and closes the hover text", () => {
+  const onKeyDown = vi.fn();
+  render(<><Tooltip text="Mark for follow-up"><button>Flag</button></Tooltip><div className="ui-terminal"><input onKeyDown={onKeyDown} /></div></>);
+  fireEvent.pointerEnter(screen.getByRole("button"));
+  wait(300);
+  expect(tip()).toBeVisible();
+  expect(fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" })).toBe(true);
+  expect(onKeyDown).toHaveBeenCalledOnce();
+  expect(tip()).toBeNull();
+});
+
 test("describes its control also while closed, beside a description it has; with `said` it doesn't", () => {
   const { rerender } = render(<Tooltip text="Send this answer"><button>To main</button></Tooltip>);
   expect(screen.getByRole("button")).toHaveAccessibleDescription("Send this answer");

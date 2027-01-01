@@ -20,6 +20,8 @@ test("each level says what it can do, and the chosen one is checked", () => {
   expect(screen.getAllByRole("menuitemradio").map((i) => i.getAttribute("aria-label"))).toEqual([
     "Read only: can’t edit, can’t go online, can’t push", "Safe: can edit, can’t go online, can’t push",
     "Trusted: can edit, can go online, can’t push", "Full control: can edit, can go online, can push"]);
+  const tick = "path[d='M2.5 7.5l3 3 6-7']";
+  expect(screen.getAllByRole("menuitemradio").map((i) => i.querySelectorAll(`.can ${tick}`).length)).toEqual([0, 1, 2, 3]); // the marks say the same
   expect(row(/^Safe/)).toBeChecked();
   expect(screen.getAllByRole("menuitemradio", { checked: true })).toHaveLength(1);
   expect(screen.getByText("builder-4").tagName).toBe("CODE");
