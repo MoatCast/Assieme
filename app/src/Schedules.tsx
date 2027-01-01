@@ -6,9 +6,10 @@ import {
 import Musician from "./Musician";
 import { guessSeat } from "./band";
 import FolderSheet from "./FolderSheet";
-import { Head } from "./settings/parts";
+import { MoreMenu } from "./AgentPanelMenu";
+import { Group, Head } from "./settings/parts";
 import "./Settings.css";
-import { Dropdown, IconButton, Key, Segmented, Sheet, SidePanel, TextAction, TextField } from "./ui";
+import { Dropdown, Key, MenuDivider, MenuItem, Segmented, Sheet, SidePanel, TextAction, TextField, Tooltip } from "./ui";
 import { errorText } from "./format";
 import { canContain } from "./kinds";
 import { useKept } from "./useKept";
@@ -43,6 +44,23 @@ export function dayWords(t: Date, now = new Date()): string {
   const days = Math.round((new Date(t).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400e3);
   const day = days === 0 ? "today" : days === 1 ? "tomorrow" : days < 7 ? DAYS[(t.getDay() + 6) % 7] : t.toLocaleDateString(undefined, { day: "numeric", month: "short" });
   return `${day} at ${t.toTimeString().slice(0, 5)}`;
+}
+
+/** The tile of a row: when it repeats in large, and how under it. */
+export function tile(every: Every): { big: string; small: string } {
+  if (every.kind === "day") return { big: every.at, small: "Every day" };
+  if (every.kind === "week") return { big: every.at, small: `${DAYS[every.day]}s` };
+  const unit = every.kind === "minutes" ? "min" : every.n === 1 ? "hour" : "hours";
+  return { big: `${every.n} ${unit}`, small: "Every" };
+}
+
+/** What a row says on pointing: who runs it, when next, and a run it skipped. */
+export function about(s: Schedule, now = new Date()): string[] {
+  const saved = /^(.*) \(saved\)$/.exec(s.preset_label);
+  const out = [`${saved ? `Saved team \`${saved[1]}\`` : s.preset_label}: ${s.who}.`];
+  if (!s.paused) out.push(`Next run ${dayWords(new Date(s.next), now)}.${s.state === "running" ? " This run ends when its agents say they are done." : ""}`);
+  if (s.note) out.push(s.note);
+  return out;
 }
 
 function ScheduleSheet({ edit, teams, onClose, onSaved }: { edit: Schedule | null; teams: ScheduleTeam[]; onClose: () => void; onSaved: (rows: Schedule[]) => void }) {
@@ -294,46 +312,50 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
     }
   };
 
-  const buttons = (s: Schedule) => {
-    const out: React.ReactNode[] = [];
-    const link = (key: string, label: string, onClick: () => void) => <TextAction key={key} size="sm" onClick={onClick}>{label}</TextAction>;
-    if (s.state === "running") {
-      out.push(<Key key="open" size="sm" onClick={() => onOpen(s.team, null)}>Open</Key>);
-      out.push(link("stop", "Stop run…", () => setStopping(s)));
-    } else if (!s.paused && s.result === "failed") {
-      out.push(<Key key="again" size="sm" onClick={() => act(() => scheduleRunNow(s.id))}>Try again now</Key>);
-    } else if (!s.paused && s.review_role && (s.result === "finished" || s.result === "ended" || s.result === "stopped")) {
-      out.push(<Key key="review" size="sm" onClick={() => onOpen(s.team, s.review_role)}>Review</Key>);
-    }
-    if (s.paused) out.push(<Key key="pause" size="sm" onClick={() => act(() => schedulePause(s.id, false))}>Resume schedule</Key>);
-    else out.push(link("pause", "Pause schedule", () => void act(() => schedulePause(s.id, true))));
-    out.push(<IconButton key="edit" icon="edit" onClick={() => openSheet(s)} />);
-    return out;
+  const key = (s: Schedule) => {
+    const press = (label: string, onClick: () => void) => <Key size="sm" onClick={onClick}>{label}</Key>;
+    if (s.state === "running") return press("Open", () => onOpen(s.team, null));
+    if (s.paused) return press("Resume", () => void act(() => schedulePause(s.id, false)));
+    if (s.result === "failed") return press("Try again now", () => void act(() => scheduleRunNow(s.id)));
+    if (s.review_role && (s.result === "finished" || s.result === "ended" || s.result === "stopped")) return press("Review", () => onOpen(s.team, s.review_role));
+    return null;
   };
-  const tone = (s: Schedule) => (s.state === "running" ? "running" : s.paused ? "paused" : s.result === "failed" ? "bad" : s.result === "ended" ? "warn" : "");
-  /** "team deps-bot (saved)" with the name in code, or the built-in team's own words ("one agent"). */
-  const teamWords = (s: Schedule) => {
-    const saved = /^(.*) \(saved\)$/.exec(s.preset_label);
-    return saved ? <>team <span className="set-code">{saved[1]}</span> (saved)</> : s.preset_label.replace(/^./, (c) => c.toLowerCase());
-  };
+  const tone = (s: Schedule) =>
+    s.state === "running" ? (s.limit ? "warn" : "running") : s.paused ? "paused" : s.result === "failed" ? "bad" : s.result === "ended" ? "warn" : "";
 
   return (
     <>
-      <Head title="Scheduled runs">Teams that start on their own, such as nightly tests. Each run works in its own copy and waits in Review. With Full control, it merges and pushes its own work without asking you.</Head>
+      <Head title="Scheduled runs" action={<Key kind="primary" size="sm" onClick={() => openSheet("new")}>New schedule</Key>}
+        help={["Runs start while Assieme is open, also when only its menu bar item shows. They stop only when you quit Assieme.",
+          "A run missed while Assieme was closed or the Mac slept starts once when it is back.",
+          "With Full control, a run merges and pushes its own work without asking you."]}>
+        Each run works in its own copy and waits in Review.
+      </Head>
       {rows && (rows.length ? (
-        <div className="set-list">
-          {rows.map((s) => (
-            <div className="set-row" key={s.id}>
-              <div className="set-text">
-                <b>{s.name}</b>
-                <div><span className="set-code">{s.project_name}</span>, {s.when.replace(/^Every /, "every ")}, {teamWords(s)}: {s.who}</div>
-                <div className={`sched-line ${tone(s)}`}>{s.line}</div>
-                {s.note && <div>{s.note}</div>}
+        <Group className="sched-card">
+          {rows.map((s) => {
+            const when = tile(s.every);
+            return (
+              <div className="set-row sched-row" key={s.id}>
+                <span className={`sched-tile${s.paused ? " paused" : ""}`}><b>{when.big}</b><span>{when.small}</span></span>
+                <Tooltip text={about(s)}>
+                  <div className="set-text" tabIndex={0}>
+                    <span><b>{s.name}</b> in <code>{s.project_name}</code></span>
+                    <span className={`sched-line ${tone(s)}`}>{s.line}</span>
+                  </div>
+                </Tooltip>
+                <div className="set-end">
+                  {key(s)}
+                  <MoreMenu label={`More for ${s.name}`}>
+                    <MenuItem onSelect={() => openSheet(s)}>Edit…</MenuItem>
+                    {!s.paused && <MenuItem detail="No run starts until you resume it." onSelect={() => void act(() => schedulePause(s.id, true))}>Pause schedule</MenuItem>}
+                    {s.state === "running" && <><MenuDivider /><MenuItem onSelect={() => setStopping(s)}>Stop run…</MenuItem></>}
+                  </MoreMenu>
+                </div>
               </div>
-              <div className="sched-buttons">{buttons(s)}</div>
-            </div>
-          ))}
-        </div>
+            );
+          })}
+        </Group>
       ) : (
         <div className="sched-empty">
           <b>No schedules yet</b>
@@ -341,10 +363,6 @@ export default function Schedules({ onOpen }: { onOpen: (team: string, role: str
         </div>
       ))}
       {!rows && !unread && <p className="set-empty">Loading the schedules…</p>}
-      <div className="set-foot">
-        <span className="grow">Runs start while Assieme is open, also when only its menu bar item shows, and stop only when you quit Assieme. A run missed while Assieme was closed or the Mac slept starts once when it is back.</span>
-        <Key kind="primary" onClick={() => openSheet("new")}>New schedule</Key>
-      </div>
       {(error || unread) && <p className="set-error">{error || unread}</p>}
       {stopping && (
         <Sheet title={`Stop the run of ${stopping.name}?`} onClose={() => setStopping(null)}

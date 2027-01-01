@@ -110,9 +110,14 @@
 .set-team .ui-icon-button:hover:not(:disabled, [aria-disabled="true"]) { background: var(--color-ground); }
 .team-need { color: var(--color-needs-you-text); }
 /* Scheduled runs: each run's lines, and its keys at the end. */
-.sched-buttons { display: flex; align-items: center; gap: var(--spacing-4); flex-shrink: 0; }
-.sched-line { display: flex; align-items: center; gap: var(--spacing-2); }
-.sched-line.running { color: var(--color-text); }
+.sched-card.set-group { padding-left: var(--spacing-3); }
+.sched-row { gap: var(--spacing-5); padding-block: var(--spacing-3); }
+.sched-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; flex-shrink: 0; width: 88px; height: 60px; background: var(--color-ground);
+  border-radius: var(--radius-row); font-size: var(--text-xs); line-height: var(--leading-xs); color: var(--color-text-soft); }
+.sched-tile b { font-size: var(--text-lg); font-weight: 500; line-height: var(--leading-lg); color: var(--color-text); }
+.sched-tile.paused, .sched-tile.paused b { color: var(--color-text-mute); }
+.sched-row .set-text code { color: var(--color-text-soft); }
+.sched-line.running { color: var(--color-working); }
 .sched-line.bad { color: var(--color-needs-you-text); }
 .sched-line.warn { color: var(--color-note-text); }
 .sched-line.paused { color: var(--color-text-mute); }
