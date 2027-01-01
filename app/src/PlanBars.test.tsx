@@ -54,6 +54,18 @@ test("a Tokens bar shows today's tokens against the daily limit", () => {
   expect(screen.getByText("8.2M of 10M today")).toBeInTheDocument();
 });
 
+test("the Tokens bar shows from the person's own warning, and at the latest from 80%", () => {
+  const day = (used: number, warnAt: number | null) => <PlanBars limits={{}} tokens={{ used, limit: 10_000_000, warnAt }} />;
+  const { container, rerender } = render(day(5_000_000, 50));
+  expect(screen.getByText("5M of 10M today")).toBeInTheDocument();
+  rerender(day(4_900_000, 50));
+  expect(container.innerHTML).toBe("");
+  rerender(day(8_000_000, 90));
+  expect(screen.getByText("8M of 10M today")).toBeInTheDocument();
+  rerender(day(7_900_000, null));
+  expect(container.innerHTML).toBe("");
+});
+
 test("no daily limit, no Tokens bar", () => {
   const { container } = render(<PlanBars limits={{}} tokens={{ used: 4_200_000, limit: null }} />);
   expect(container.innerHTML).toBe("");

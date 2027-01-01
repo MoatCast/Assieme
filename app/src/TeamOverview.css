@@ -10,20 +10,16 @@
 .overview-notice .ui-text-action { margin-block: calc(-1 * var(--spacing-1)); margin-left: var(--spacing-1); } /* keeps the line 20 px high */
 /* the key goes under the text where there is no room beside it */
 .overview-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-3) var(--spacing-6); flex-shrink: 0;
-  padding: var(--spacing-5) var(--spacing-7) var(--spacing-4); border-bottom: 1px solid var(--color-border); }
-/* no rule between the task and its card or result */
-.overview-head:has(+ :is(.result, .overview-card)) { border-bottom: 0; }
-.overview-card { flex-shrink: 0; padding: 0 var(--spacing-7) var(--spacing-3); border-bottom: 1px solid var(--color-border); overflow-wrap: anywhere; }
+  padding: var(--spacing-5) var(--spacing-7) var(--spacing-4); }
+.overview-card { flex-shrink: 0; padding: 0 var(--spacing-7) var(--spacing-3); overflow-wrap: anywhere; }
 .overview-next { flex-shrink: 0; min-height: var(--size-hit); padding: 0; border: 0; border-radius: var(--radius-xs); background: none; color: var(--color-text);
   font: var(--text-sm)/var(--leading-body) var(--font-ui); cursor: pointer; }
-.overview-next:hover, .overview-title p button:hover { text-decoration: underline; }
-:is(.overview-next, .overview-title p button):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.overview-next:hover { text-decoration: underline; }
+.overview-next:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .overview-title { display: flex; flex: 1 1 320px; flex-direction: column; gap: var(--spacing-1); overflow-wrap: anywhere; }
-/* the task's first sentence, two lines at most; the whole task is in its tooltip */
+/* the task's first sentence, two lines at most; pointing at it says the whole task */
 .overview-title h2 { display: -webkit-box; margin: 0; overflow: hidden; color: var(--color-text); font-size: var(--text-xl); font-weight: 500;
   line-height: var(--leading-heading); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .overview-title p { margin: 0; color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
-.overview-title p button { padding: 2px 0; border: 0; border-radius: var(--radius-xs); background: none; color: inherit; font: inherit; cursor: pointer; }
-.overview-place { flex-shrink: 0; box-sizing: border-box; min-height: 44px; margin: 0; padding: calc(var(--spacing-3) - 1px) var(--spacing-7) var(--spacing-3); border-bottom: 1px solid var(--color-border); color: var(--color-text-soft); font-size: var(--text-sm); line-height: var(--leading-body); }
 .overview-view { display: grid; flex-shrink: 0; }
 .overview-view > div { grid-area: 1 / 1; min-width: 0; }

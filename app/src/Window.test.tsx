@@ -20,7 +20,7 @@ vi.mock("./Review", () => ({ default: ({ team, role, from, onBack, onMerged, onD
     <button type="button" onClick={onBack}>back</button>
     <button type="button" onClick={() => onMerged({ role, base: "main", problem: null, undo: "u1" })}>merge</button>
     <button type="button" onClick={() => onDiscarded("Discarded.")}>discard</button></div>) }));
-vi.mock("./TeamOverview", async (actual) => { const Real = (await actual<typeof import("./TeamOverview")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <div data-testid="panel-overview" /> }; });
+vi.mock("./TeamOverview", async (actual) => { const all = await actual<typeof import("./TeamOverview")>(), Real = all.default; return { ...all, default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <div data-testid="panel-overview" /> }; });
 vi.mock("./Terminals", () => ({ default: () => <div data-testid="panel-terminals" /> }));
 vi.mock("./Board", async (actual) => { const Real = (await actual<typeof import("./Board")>()).default; return { default: (p: Parameters<typeof Real>[0]) => real.on ? <Real {...p} /> : <div data-testid="panel-board" /> }; });
 vi.mock("./Activity", () => ({ default: () => <div data-testid="panel-activity" /> }));
@@ -961,7 +961,7 @@ test("a whole team that didn't start: the card says why, Choose the folder… se
   expect(screen.getByRole("list", { name: "What Assieme did" }).querySelectorAll(".ui-mark")).toHaveLength(3);
   expect(screen.getByRole("heading", { level: 2, name: "Find security problems in the sign-in code" })).toBeInTheDocument();
   expect(screen.getByText("2 agents, not started")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "+ New instruction" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "New instruction" })).toBeDisabled();
   expect(screen.getByRole("heading", { name: "What Assieme did" })).toBeInTheDocument();
   expect([...screen.getByRole("list", { name: "What Assieme did" }).querySelectorAll("time")].map((t) => t.textContent)).toEqual(["14:30", "14:30", "14:30"]);
   expect(within(card).getByRole("button", { name: "Choose the folder…" }).className).toContain("primary");
@@ -1059,7 +1059,7 @@ const openMenu = async () => {
   await show(TEAM);
   fireEvent.click(screen.getByRole("button", { name: /^Team overview/ }));
   await flush();
-  fireEvent.click(screen.getByRole("button", { name: "+ New instruction" }));
+  fireEvent.click(screen.getByRole("button", { name: "New instruction" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /^Message an agent/ }));
 };
 

@@ -1,4 +1,4 @@
-// "+ New instruction" (Paper "Main window", the "new instruction" frames): names each way to reach the team and when
+// "New instruction" (Paper "Main window", the "new instruction" frames): names each way to reach the team and when
 // to use it. Every item opens a place that exists; nothing is sent from the menu.
 import type { Pane, TeamMap } from "./bridge";
 import { isGroup, type ListModel, type Row } from "./listModel";
@@ -35,7 +35,7 @@ export default function NewInstruction({ map, model, onMessage, onNewTask, onOth
   const gone = (p: Pane) => cannotTell(p) && p.state !== "asking";
   return (
     <span className="new-instruction">
-      <MenuButton className="ui-key ui-key-secondary ui-key-sm" label="+ New instruction" buttonProps={{ disabled: off }} align="end" width={360}>
+      <MenuButton className="ui-key ui-key-secondary ui-key-sm" label="New instruction" buttonProps={{ disabled: off }} align="end" width={360}>
         {planner && (
           <MenuItem strong disabled={gone(planner)} needs={needs(planner)} onSelect={() => onMessage(planner.role)}
             detail={planner.state === "asking" ? `${planner.role} is waiting for your answer. This opens its question.`

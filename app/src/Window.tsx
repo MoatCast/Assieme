@@ -341,7 +341,7 @@ export default function Window({ team, opening = null, bar = null, starting, ope
   );
   const watchOnly = map.found && !map.run_by_assieme;
   const openFindings = findings?.findings.filter(isOpen).length ?? 0;
-  const tokensToday = map.spend && (map.budget?.allowed ?? map.budget?.limit) ? { used: map.spend.tokens, limit: map.budget!.allowed ?? map.budget!.limit } : null;
+  const tokensToday = map.spend && (map.budget?.allowed ?? map.budget?.limit) ? { used: map.spend.tokens, limit: map.budget!.allowed ?? map.budget!.limit, warnAt: map.budget!.warn_at } : null;
 
   return (
     <div className="window" data-narrow={narrow}>

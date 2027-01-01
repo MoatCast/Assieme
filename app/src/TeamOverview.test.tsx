@@ -7,7 +7,6 @@ import { MAP, Q, fixRow, pane, starting, waitingFor } from "./test/fixtures/wind
 import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
-vi.mock("./DailyLimits", async (actual) => ({ ...(await actual<typeof import("./DailyLimits")>()), default: () => <div data-testid="limits-sheet" /> }));
 
 import { listModel } from "./listModel";
 import type { Answer } from "./answers";
@@ -43,37 +42,34 @@ beforeEach(() => {
 
 const line = () => document.querySelector(".overview-head p")?.textContent;
 const at = (h: number, m: number) => new Date(2026, 11, 23, h, m).getTime();
-const clockAt = (h: number, m: number) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(at(h, m)); };
 afterEach(() => { vi.useRealTimers(); });
 const BUDGET = { limit: 10_000_000, allowed: null, used: 4_200_000, at_limit: "pause" as const, agents: [] };
 
-test("the header: the task, how far it is, since when it runs and today's tokens, which open the daily limits", async () => {
-  clockAt(14, 31);
+test("the header: the task, and how far it is", async () => {
   await show(MAP({ panes: [pane("a"), pane("b")], tasks: { done: 1, review: 2, total: 6 }, started_ms: at(11, 20), running_min: 191, budget: { ...BUDGET, warn_at: 40 } }));
   expect(screen.getByRole("heading", { level: 2, name: "Add retry with backoff" })).toBeInTheDocument();
-  expect(line()).toBe("1 of 6 tasks done, 2 in review · Running since 11:20 · 4.2M of 10M tokens today ›");
-  const used = button("4.2M of 10M tokens today ›");
-  expect(used).toHaveAttribute("title", "shop has used 4.2M of its 10M tokens today.");
-  fireEvent.click(used);
-  expect(screen.getByTestId("limits-sheet")).toBeInTheDocument();
+  expect(line()).toBe("1 of 6 tasks done");
 });
 
-test("the header while the team starts, once it has finished, and without tasks or a limit", async () => {
-  clockAt(14, 40);
-  const early = MAP({ nodes: ["a", "b"].map(node), budget: { ...BUDGET, used: 0 } });
+test("the header while the team starts, once it has finished, and without tasks", async () => {
+  const early = MAP({ nodes: ["a", "b"].map(node), tasks: { done: 0, review: 0, total: 3 }, budget: { ...BUDGET, used: 0 } });
   await show(early, { starting: true, model: listModel(early, [], [starting([{ role: "a", state: "starting" }, { role: "b", state: "starting" }])], {}) });
-  expect(line()).toBe("2 agents are starting · 0 of 10M tokens today ›");
+  expect(line()).toBe("2 agents are starting");
   cleanup();
-  b.teamTimeline.mockResolvedValue({ roles: [{ role: "a", step: 1, spans: [{ from: new Date(at(14, 10)).toISOString(), to: new Date(at(14, 31)).toISOString(), state: "busy" }] }], handovers: [] });
-  await show(MAP({ panes: [pane("a", { state: "idle", since_s: 540 })], tasks: { done: 1, review: 0, total: 1 }, started_ms: at(14, 10), running_min: 30, budget: { ...BUDGET, limit: 2_000_000, used: 400_000 } }));
-  expect(line()).toBe("1 of 1 task done · Ran from 14:10 to 14:31 · 400K of 2M tokens today ›");
+  await show(MAP({ panes: [pane("a", { state: "idle", since_s: 540 })], tasks: { done: 1, review: 0, total: 1 }, started_ms: at(14, 10), running_min: 30 }));
+  expect(line()).toBe("1 of 1 task done");
   cleanup();
-  // brought back at 14:35, after its work
-  await show(MAP({ panes: [pane("a", { state: "idle", since_s: 300 })], started_ms: at(14, 35), running_min: 5, budget: { ...BUDGET, limit: null } }));
-  expect(line()).toBe("Ran from 14:10 to 14:31 · 4.2M tokens today ›");
+  await show(MAP({ panes: [pane("a")], started_ms: at(14, 10), running_min: 30, budget: BUDGET }));
+  expect(line()).toBeUndefined();
+});
+
+test("pointing at a title that shows less than the whole task says the task", async () => {
+  await show(MAP({ panes: [pane("a")] }));
+  expect(document.querySelector(".overview-title [role=tooltip]")).toBeNull();
   cleanup();
-  await show(MAP({ panes: [pane("a")], started_ms: at(14, 10), running_min: 30, budget: { ...BUDGET, limit: null } }));
-  expect(line()).toBe("Running since 14:10 · 4.2M tokens today ›");
+  b.teamTask.mockResolvedValue({ task: "Add retry with backoff. Keep the old limit." });
+  await show(MAP({ panes: [pane("a")] }));
+  expect(screen.getByRole("heading", { level: 2, name: "Add retry with backoff" })).toHaveAccessibleDescription("Add retry with backoff. Keep the old limit.");
 });
 
 test("a task that ends with a full stop gets no second one (bug 52)", async () => {
@@ -86,16 +82,6 @@ test("a team with no brief has its own name as the title", async () => {
   b.teamTask.mockResolvedValue({ task: null });
   await show(MAP({ panes: [pane("a")] }));
   expect(screen.getByRole("heading", { level: 2, name: "shop" })).toBeInTheDocument();
-});
-
-test("running since: the brain's start time, not now minus whole minutes", async () => {
-  const started = new Date(2026, 10, 29, 15, 46, 50).getTime();
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(2026, 10, 29, 15, 48, 10)); // 1 min 20 s later: now minus 1 whole minute reads 15:47
-  try {
-    await show(MAP({ panes: [pane("a")], running_min: 1, started_ms: started }));
-    expect(screen.getByRole("heading", { level: 2 }).nextElementSibling!.textContent).toBe("Running since 15:46");
-  } finally { vi.useRealTimers(); }
 });
 
 test("what Assieme did stands under the view, once: at most three notes, the link to all, and the fixes' settings", async () => {
@@ -116,17 +102,15 @@ test("what Assieme did stands under the view, once: at most three notes, the lin
 
 const chosen = () => within(document.querySelector<HTMLElement>(".overview-view > :not([inert])")!);
 
-test("a starting team shows every agent, in the team's order, and says when their lines begin", async () => {
+test("a starting team shows every agent, in the team's order", async () => {
   const early = MAP({ panes: [pane("b")], nodes: [node("a"), node("b")] });
   await show(early, { starting: true, model: listModel(early, [], [starting([{ role: "a", state: "starting" }, { role: "b", state: "starting" }])], {}) });
-  expect(screen.getByText("Each agent’s line begins when it starts work.")).toBeInTheDocument();
   expect([...document.querySelectorAll("button.score-row")].map((x) => x.getAttribute("aria-label"))).toEqual(["a, starting…", "b, starting…"]);
 });
 
-test("a team without findings says where they appear; no problems is claimed only while no agent waits or is stuck", async () => {
+test("no problems is claimed only while no agent waits or is stuck", async () => {
   const NONE = { findings: [], files_changed: false };
   await show(MAP({ panes: [pane("a"), pane("b")] }), { findings: NONE, answeredAt: new Date(2026, 11, 23, 14, 31).getTime() });
-  expect(screen.getByText("Questions and findings from your agents appear here")).toBeInTheDocument();
   expect(chosen().getByText("No problems, checked at 14:31")).toBeInTheDocument();
   for (const p of [pane("b", { state: "asking" }), pane("b", { state: "stuck" }), pane("b", { state: "idle", paused_by_fix: true }), pane("b", { state: "at-limit" })]) {
     cleanup();
@@ -203,8 +187,8 @@ test("Score is the default; Flow stays chosen after a remount and for another te
   const seg = (name: string) => screen.getByRole("radio", { name });
   expect(seg("Score")).toBeChecked();
   expect(screen.getByText("Today, agent by agent")).toBeInTheDocument();
-  expect(within(seg("Score")).getByTitle("Each agent over time")).toBeInTheDocument();
-  expect(within(seg("Flow")).getByTitle("How work moves between agents")).toBeInTheDocument();
+  expect(seg("Score")).toHaveAccessibleDescription("Each agent over time");
+  expect(seg("Flow")).toHaveAccessibleDescription("How work moves between agents");
   fireEvent.click(seg("Flow"));
   expect(screen.getByText("How work moves through the team")).toBeInTheDocument();
   expect(localStorage.getItem("assieme.overviewView")).toBe("flow");
@@ -239,18 +223,18 @@ test("the view keeps focus on its control when it changes", async () => {
   expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Flow" }));
 });
 
-test("+ New instruction is in the header, can't be used until an agent runs, and never on a team Assieme only watches", async () => {
+test("New instruction is in the header, can't be used until an agent runs, and never on a team Assieme only watches", async () => {
   const props = await show(MAP({ panes: [pane("a")] }));
-  expect(button("+ New instruction").closest(".overview-head")).not.toBeNull();
-  fireEvent.click(button("+ New instruction"));
+  expect(button("New instruction").closest(".overview-head")).not.toBeNull();
+  fireEvent.click(button("New instruction"));
   fireEvent.click(screen.getByRole("menuitem", { name: /^Add a Board task…/ }));
   expect(props.onNewTask).toHaveBeenCalled();
   cleanup();
   await show(MAP({ nodes: [node("a")] }), { starting: true });
-  expect(button("+ New instruction")).toBeDisabled();
+  expect(button("New instruction")).toBeDisabled();
   cleanup();
   await show(MAP({ found: true, run_by_assieme: false, panes: [pane("a")] }));
-  expect(screen.queryByRole("button", { name: "+ New instruction" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "New instruction" })).toBeNull();
 });
 
 // ---- the one card

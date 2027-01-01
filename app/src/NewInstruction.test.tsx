@@ -11,7 +11,7 @@ const show = (over: Partial<TeamMap>, starts: ReturnType<typeof starting>[] = []
   render(<NewInstruction map={map} model={listModel(map, [], starts, {})} {...calls} />);
   return calls;
 };
-const open = () => fireEvent.click(screen.getByRole("button", { name: "+ New instruction" }));
+const open = () => fireEvent.click(screen.getByRole("button", { name: "New instruction" }));
 const item = (name: RegExp) => screen.getByRole("menuitem", { name }) as HTMLButtonElement;
 const rows = () => screen.getAllByRole("menuitem").map((x) => x.textContent!.replace(/\s+/g, " "));
 const planner = (over = {}) => pane("planner", { kind: "planner", ...over });
@@ -85,15 +85,15 @@ test.each([
   ["still starting", { panes: [] }],
 ] as [string, Partial<TeamMap>][])("the key can't be used while a team is %s", (_, over) => {
   show(over);
-  expect(screen.getByRole("button", { name: "+ New instruction" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "New instruction" })).toBeDisabled();
 });
 
 test("a found team has the key once Assieme runs it", () => {
   show({ found: true, run_by_assieme: true, panes: [pane("builder")] });
-  expect(screen.getByRole("button", { name: "+ New instruction" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "New instruction" })).toBeEnabled();
   document.body.innerHTML = "";
   show({ found: true, panes: [pane("builder")] });
-  expect(screen.queryByRole("button", { name: "+ New instruction" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "New instruction" })).toBeNull();
 });
 
 test("an agent with changes to review says so", () => {
