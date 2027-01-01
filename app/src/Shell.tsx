@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { activityUndo, agentStartFresh, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, recentTeams, teamBringBack, teamLeaveStopped, teamStartAgain, teamSwitchBack, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type Clash, type CutOffTeam, type MergeResult, type FolderEntry, type RecentTeam, type ReviewWaiting, type Snapshot, type Stays, type TaskDraft, type TeamDraft, type TeamListing, type UndoEdits } from "./bridge";
+import { activityUndo, agentStartFresh, getSettings, listTeams, notificationSettingsOpen, notificationsAsk, onNewTeam, onOpen, onOpenSettings, onPalette, pageReady, onStopAll, onStopTeam, reviewUndo, setSetting, recentTeams, teamBringBack, teamLeaveStopped, teamStartAgain, teamSwitchBack, stopMenu, takeDraft, windowIsCurrent, windowNew, windowShows, type Budget, type Clash, type CutOffTeam, type MergeResult, type FolderEntry, type RecentTeam, type ReviewWaiting, type Snapshot, type Stays, type TaskDraft, type TeamDraft, type TeamListing, type UndoEdits } from "./bridge";
 import { arrange, deleteFolder, dropAt, foldersOn, moveTo, nameError, newFolder, renameFolder, step, toggleFolder, trimName, type Ref, type Row, type TeamRow } from "./folders";
 import { useMenuReorder } from "./useMenuReorder";
 import { installedOf } from "./kinds";
 import AddAgent from "./AddAgent";
 import { leaveDetails } from "./AgentDetail";
 import ConnectMachine from "./ConnectMachine";
-import { Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote, Notice, StatusMark, TextAction, withCode } from "./ui";
+import DailyLimits from "./DailyLimits";
+import { IconButton, Key, MenuButton, MenuDivider, MenuFolder, MenuHeading, MenuItem, MenuNameField, MenuNote, Notice, StatusMark, TextAction, Tooltip, withCode } from "./ui";
 import { UpdateNotice, UpdatedNotice } from "./UpdateNotice";
 import { reason } from "./CutOff";
 import { onLateRefusal, UndoClashSheet, undoneText } from "./useMerge";
@@ -25,7 +26,7 @@ import Window from "./Window";
 import { tickStep } from "./GettingStarted";
 import type { OpenLink, Undone } from "./useWindowSelection";
 import "./Shell.css";
-import { agentsCount, andList, clock, errorText, plural } from "./format";
+import { andList, clock, errorText, plural, tokens } from "./format";
 import { usePoll } from "./usePoll";
 import { startOf } from "./start";
 
@@ -116,6 +117,10 @@ export default function Shell() {
   const [creating, setCreating] = useState(false);
   const [adding, setAdding] = useState(false);
   const [briefing, setBriefing] = useState(false);
+  const [budget, setBudget] = useState<Budget | null>(null); // the shown team's, as the window reads it
+  // Daily limits is open, for the team and with the numbers it was opened with: the window may move to another team behind it.
+  const [limits, setLimits] = useState<{ team: string; budget: Budget } | null>(null);
+  const [readKey, setReadKey] = useState(0);
   // The New task panel: the findings it is filled in from, none for an empty one, null while it is closed. `picked`: the agent
   // just added for them; `away`: Add agent is open for them, and they come back after it; `unseen`: only if one was added.
   const [cards, setCards] = useState<{ drafts: TaskDraft[] | Draft[]; picked?: string; away?: boolean; unseen?: boolean } | null>(null);
@@ -334,12 +339,9 @@ export default function Shell() {
   };
 
   const brief = () => { setBriefing(true); void tickStep("rules"); };
-  const settingsButton = (
-    <button type="button" className="bar-action" onClick={() => openSettings()}>Settings</button>
-  );
 
   // A sheet or Settings covers the window: what's behind can't be reached by keyboard or VoiceOver either
-  const covered = creating || adding || briefing || !!tasking || settings || stopping || !!stoppingAll || connecting;
+  const covered = creating || adding || briefing || !!limits || !!tasking || settings || stopping || !!stoppingAll || connecting;
   const agentsHere = (snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").length;
   // Paper "stop the team (sheet)": whose question waits, and which teams on this Mac keep running.
   const asking = (team ? listed[team]?.asking : undefined) ?? (snap?.teams ?? []).filter((t) => t.team === team && t.status === "blocked" && t.role).map((t) => t.role!);
@@ -421,8 +423,8 @@ export default function Shell() {
     return (
       <MenuItem key={`team:${t.name}`} mono indent={!!inFolder} checked={t.name === team} onSelect={() => setPicked(t.name)}
         second={{ label: "Open in new window", spoken: `Open ${t.name} in new window`, onSelect: () => openWindow(t.name) }}
-        hint={!t.agents ? (t.found ? "Outside Assieme" : "Stopped") : t.needs ? agentsCount(t.agents) : t.review ? `${plural(t.review, "change")} to review`
-          : t.found ? `${agentsCount(t.agents)} outside Assieme` : agentsCount(t.agents)} needs={t.agents ? needsYou(t.needs) : undefined}
+        hint={t.needs ? undefined : t.review ? `${plural(t.review, "change")} to review` : t.found ? "Outside Assieme" : t.agents ? undefined : "Stopped"}
+        needs={needsYou(t.needs)}
         rowMenu={<>
           <MenuHeading>{t.name}</MenuHeading>
           <MenuItem onSelect={() => openWindow(t.name)}>Open in new window</MenuItem>
@@ -468,6 +470,8 @@ export default function Shell() {
     setOpen({ team: t, role, view: "review", nonce: Date.now() });
     setTab("window");
   });
+  const ours = started && !away;
+  const cap = budget?.allowed ?? budget?.limit;
   // The This Mac menu, opened by the team switcher.
   const thisMac = <>
             <div {...reorder} onKeyDown={altArrow}>
@@ -499,10 +503,17 @@ export default function Shell() {
               {names.length > 0 && <MenuDivider />}
               {failedRuns.map((f) => <MenuItem key={f.id} detail="See why in Scheduled runs" onSelect={() => openSettings("schedules")}>{f.name} didn’t start</MenuItem>)}
             </>}
+            {team && (ours || budget) && <>
+              <MenuDivider />
+              <MenuHeading>{team}</MenuHeading>
+              {ours && <MenuItem onSelect={brief}>Team brief…</MenuItem>}
+              {ours && <MenuItem onSelect={() => setAdding(true)}>Add agent…</MenuItem>}
+              {budget && <MenuItem hint={`${tokens(budget.used)}${cap ? ` of ${tokens(cap)}` : ""} tokens`} onSelect={() => setLimits({ team, budget })}>Daily limits…</MenuItem>}
+              {ours && <MenuItem onSelect={() => setStopping(true)}>Stop <code>{team}</code>…</MenuItem>}
+            </>}
             {names.length + failedRuns.length > 0 && <MenuDivider />}
             <MenuItem hint="⌘N" onSelect={() => setCreating(true)}>New team…</MenuItem>
             <MenuItem onSelect={() => setConnecting(true)}>Connect a machine…</MenuItem>
-            {started && !away && <><MenuDivider /><MenuItem onSelect={() => setStopping(true)}>Stop <code>{team}</code>…</MenuItem></>}
   </>;
   return (
     <div className="shell">
@@ -516,7 +527,7 @@ export default function Shell() {
               <span className="team-name">{shownTeam ?? "No team running"}</span>
               {row?.machine && <span className="where">{row.machine}</span>}
               {news && <span className={`news ${news.kind}`}>{news.kind === "needs" && <StatusMark state="needs" />}<span>{news.text}</span></span>}
-              {toReview && <span className="dot" title={toReview} />}
+              {toReview && <Tooltip text={toReview} said><span className="dot" /></Tooltip>}
               {CHEVRON}
             </>}>
             {thisMac}
@@ -524,14 +535,15 @@ export default function Shell() {
           {update?.state === "ready" && update.version ? <UpdateNotice /> : update?.updated && <UpdatedNotice />}
           <div className="shell-grow" data-tauri-drag-region />
           <div className="shell-actions">
-            {started && <button type="button" className="bar-action" disabled={away} onClick={brief}>Team brief</button>}
-            {started && <Key size="sm" disabled={away} onClick={() => setAdding(true)}>+ Add agent</Key>}
+            {started && <button type="button" className="bar-action" disabled={away} onClick={() => setAdding(true)}>Add agent</button>}
             {!shownTeam && cutOff.length > 0 && <Key size="sm" onClick={() => setCreating(true)}>New team</Key>}
-            {settingsButton}
+            <IconButton icon="settings" aria-label="Settings" keys="⌘," onClick={() => openSettings()} />
           </div>
         </div>
       )}
-      {shown === "first-run" && !firstRunCovered && <div className="window-strip" data-tauri-drag-region inert={covered}>{settingsButton}</div>}
+      {shown === "first-run" && !firstRunCovered && <div className="window-strip" data-tauri-drag-region inert={covered}>
+        <button type="button" className="bar-action" onClick={() => openSettings()}>Settings</button>
+      </div>}
       {/* First run stays mounted so its snapshot poll keeps the team list fresh. */}
       <div className="shell-page" hidden={shown !== "first-run"} inert={covered}>
         <FirstRun pollMs={5000} justStarted={justStarted} onSnapshot={onSnapshot} onOpenTeam={openTeam} onLeave={() => setTab("window")} shown={shown === "first-run"} onCovering={setFirstRunCovered}
@@ -550,7 +562,7 @@ export default function Shell() {
             onAddAgent={started && !away ? () => setAdding(true) : undefined}
             onStopTeam={canStop ? () => setStopping(true) : undefined}
             onTeamBrief={started && !away ? brief : undefined}
-            onWaiting={setToReviewAll}
+            onWaiting={setToReviewAll} onBudget={setBudget} readKey={readKey}
             onFolders={() => document.querySelector<HTMLElement>(".team-switch")?.click()} />
         </div>
       )}
@@ -602,6 +614,7 @@ export default function Shell() {
         <AddAgent team={team} roles={(snap?.teams ?? []).filter((t) => t.team === team && t.state === "live").map((t) => t.role ?? t.address)}
           clis={installedOf(snap?.clis)} onClose={([picked]) => { setAdding(false); setCards((c) => (c && (picked || !c.unseen) ? { drafts: c.drafts, picked } : null)); }} />
       )}
+      {limits && <DailyLimits team={limits.team} budget={limits.budget} onClose={() => { setLimits(null); setReadKey((k) => k + 1); }} />}
       {briefing && team && <TeamBrief team={team} onClose={() => setBriefing(false)} />}
       {tasking && team && (
         <NewTask team={team} drafts={tasking.drafts} picked={tasking.picked} onAddAgent={(drafts) => { setCards({ drafts, away: true }); setAdding(true); }}

@@ -731,6 +731,23 @@ test("a stopped team's review, chosen in the team menu, opens over the team show
   expect(screen.getByRole("button", { name: /builder-1, working/ })).toBeInTheDocument();
 });
 
+test("the team menu hears the team's daily limits, and a change there reads the team again at once", async () => {
+  const budget = { limit: 10e6, allowed: 10e6, used: 4e6, at_limit: "pause" as const, agents: [] };
+  const onBudget = vi.fn();
+  const { rerender, props } = await show({ ...QUIET, budget });
+  b.teamMap.mockResolvedValue({ ...QUIET, budget }); // the service's next answer
+  rerender(<Window {...props} onBudget={onBudget} pollMs={100001} />);
+  await flush();
+  expect(onBudget).toHaveBeenLastCalledWith(budget);
+  const reads = b.teamMap.mock.calls.length;
+  rerender(<Window {...props} onBudget={onBudget} readKey={1} pollMs={100001} />);
+  await flush();
+  expect(b.teamMap).toHaveBeenCalledTimes(reads + 1);
+  rerender(<Window {...props} team={null} onBudget={onBudget} readKey={1} pollMs={100001} />);
+  await flush();
+  expect(onBudget).toHaveBeenLastCalledWith(null);
+});
+
 test("an unreachable machine keeps the rows, hollow, and says when it went", async () => {
   const away = { name: "Mac mini", target: "mini", state: "unreachable" as const, since_ms: new Date(2026, 10, 20, 14, 2).getTime() };
   await show(MAP({ unreachable: away, panes: [pane("a"), pane("b", { state: "idle" })] }));
