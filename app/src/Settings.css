@@ -109,6 +109,62 @@
 .set-team-foot { display: flex; align-items: center; gap: var(--spacing-2); padding: var(--spacing-3) var(--spacing-2) var(--spacing-2) var(--spacing-3); }
 .set-team .ui-icon-button:hover:not(:disabled, [aria-disabled="true"]) { background: var(--color-ground); }
 .team-need { color: var(--color-needs-you-text); }
+/* Scheduled runs: each run's lines, and its keys at the end. */
+.sched-buttons { display: flex; align-items: center; gap: var(--spacing-4); flex-shrink: 0; }
+.sched-line { display: flex; align-items: center; gap: var(--spacing-2); }
+.sched-line.running { color: var(--color-text); }
+.sched-line.bad { color: var(--color-needs-you-text); }
+.sched-line.warn { color: var(--color-note-text); }
+.sched-line.paused { color: var(--color-text-mute); }
+.sched-empty { display: flex; flex-direction: column; gap: var(--spacing-1); padding: var(--spacing-7) var(--spacing-6); border-top: 1px solid var(--color-border); border-bottom: 1px solid var(--color-border);
+  font-size: var(--text-sm); line-height: var(--leading-body); color: var(--color-text-soft); }
+.sched-empty b { font-weight: 600; color: var(--color-text); }
+
+/* New schedule, in the side panel: an 88 px label column and the field. */
+.sched-form { display: flex; flex-direction: column; }
+.sched-field { display: flex; align-items: flex-start; gap: var(--spacing-4); padding: var(--spacing-3) 0; font-size: var(--text-sm); line-height: var(--leading-body); }
+.sched-field + .sched-field { border-top: 1px solid var(--color-border); }
+.sched-field > .label { width: 88px; flex-shrink: 0; padding-top: var(--spacing-1); color: var(--color-text-mute); }
+.sched-field.field > .label { padding-top: var(--spacing-2); }
+.sched-field > .control { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--spacing-2); color: var(--color-text-soft); }
+.sched-field .inline { display: flex; align-items: center; gap: var(--spacing-2); }
+.sched-field .inline > .ui-text-field { flex: 1; }
+.sched-field .time { width: 80px; flex: none; }
+.sched-field .inline > .hours { width: 64px; flex: none; } /* four digits: up to 1440 minutes */
+.sched-field .mute { color: var(--color-text-mute); }
+.sched-field .hint { margin: 0; color: var(--color-text-mute); }
+/* New team shares this class at its own width; here it fills the field, the button below the text when both do not fit. */
+.sched-field .folder-note { flex-wrap: wrap; width: auto; gap: var(--spacing-3); }
+.sched-field .folder-note > span { flex: 1 1 200px; }
+.sched-field .team-agent { display: flex; align-items: center; gap: var(--spacing-2); }
+.sched-field .team-agent code { font-family: var(--font-code); color: var(--color-text); }
+.sched-field .team-settings { display: flex; flex-direction: column; gap: var(--spacing-1); }
+.sched-field .team-settings > div { display: flex; align-items: center; gap: var(--spacing-2); }
+.sched-field .team-settings span.name { width: 88px; flex-shrink: 0; color: var(--color-text-soft); }
+.sched-field .saved-team { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-1); }
+.sched-field .saved-team .ui-menu-anchor { max-width: 100%; } /* a long team name is shortened, never cut off by the sheet */
+.sched-delete { margin-right: auto; }
+.sched-foot-note { flex: 1; color: var(--color-text-mute); font-size: var(--text-sm); line-height: var(--leading-body); }
+
+/* General: the musicians as three pictures, and the ready check's rows under their row. */
+.set-pictures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--spacing-3); }
+.set-picture { display: flex; flex-direction: column; gap: var(--spacing-2); min-width: 0; padding: 0; background: none; border: 0; color: var(--color-text-soft);
+  font-size: var(--text-sm); line-height: var(--leading-body); text-align: left; }
+.set-preview { display: flex; flex-direction: column; justify-content: center; gap: var(--spacing-2); height: 144px; box-sizing: border-box; padding: 0 var(--spacing-3) 0 var(--spacing-5);
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-card); background: var(--color-ground); }
+.set-picture[aria-checked="true"] .set-preview { border-color: var(--color-text); outline: 1px solid var(--color-text); }
+.set-picture:focus-visible { outline: none; }
+.set-picture:focus-visible .set-preview { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.set-player { display: flex; align-items: center; gap: var(--spacing-3); }
+.set-player > span:last-child { display: flex; flex-direction: column; }
+.set-player code { font-family: var(--font-code); color: var(--color-text); }
+.set-picture-name { text-align: center; }
+.set-picture[aria-checked="true"] .set-picture-name { font-weight: 600; color: var(--color-text); }
+.ready-rows { padding-bottom: var(--spacing-3); display: flex; flex-direction: column; gap: var(--spacing-1_5); }
+#set-apps:focus { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-row); }
+
+.group-list { min-height: 0; overflow: auto; display: flex; flex-direction: column; border: 1px solid var(--color-border); border-radius: var(--radius-card); }
+.group-row { display: flex; align-items: center; gap: 12px; padding: 8px 14px; flex-shrink: 0; }
 .group-row + .group-row { border-top: 1px solid var(--color-border); }
 .group-row > span { flex: 1; min-width: 0; font-family: var(--font-code); font-size: var(--text-sm); line-height: 16px; color: var(--color-text); overflow-wrap: anywhere; }
 .group-row input { width: 190px; flex-shrink: 0; box-sizing: border-box; padding: 5px 10px; border: 1px solid var(--color-control-edge); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-sm); line-height: 18px; }
