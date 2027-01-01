@@ -144,3 +144,18 @@
 .rich-details > div { display: flex; grid-area: 1 / 1; flex-direction: column; gap: var(--spacing-1); }
 .rich-details strong { font-weight: 600; }
 .rich-details > div > span { display: flex; gap: var(--spacing-2); }
+.rich-menu.tight, .rich-menu [role="group"]:not(.ui-menu-choices) { display: flex; flex-direction: column; gap: var(--spacing-0_5); }
+.rich-search { display: flex; align-items: center; gap: var(--spacing-2); height: 36px; box-sizing: border-box; padding-inline: var(--spacing-3); border-radius: var(--radius-row); background: var(--color-ground); }
+.rich-search:focus-within { box-shadow: var(--color-focus) 0 0 0 2px inset; }
+.rich-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: none; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.rich-search input::placeholder { color: var(--color-text-soft); opacity: 1; }
+.rich-row { display: flex; align-items: center; gap: var(--spacing-3); min-height: 40px; box-sizing: border-box; padding-inline: var(--spacing-3); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.rich-row > :first-child { flex: 1; min-width: 0; font-weight: 600; }
+.rich-row > span:first-child { padding-block: var(--spacing-2); font-weight: 400; overflow-wrap: anywhere; }
+.rich-row .ui-text-action:is(:hover, :focus) { background: var(--color-border-strong); } /* on the menu's own raised fill */
+.rich-later { padding-block: var(--spacing-1) var(--spacing-3); color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.rich-later p { margin: calc(-1 * var(--spacing-1)) 0 0; padding-inline: var(--spacing-3); }
+/* In the setup colours a menu stands on the surface, so its boxes are raised and its search field has an edge. */
+.evening .rich-box { background: var(--color-raised); }
+.evening .rich-search { background: var(--color-surface); }
+.evening .rich-search:not(:focus-within) { box-shadow: var(--color-control-edge) 0 0 0 1px inset; }

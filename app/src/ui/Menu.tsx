@@ -313,11 +313,11 @@ export function MenuItem({ children, onSelect, checked, hint, needs, detail, all
 }
 
 /** A setting in a menu, on or off: the whole row switches it and the menu stays open. `detail`: a second line; a disabled
- *  row's `detail` says why and stays readable. `mono` for names. */
-export function MenuSwitch({ children, checked, onChange, detail, mono, disabled }: {
-  children: ReactNode; checked: boolean; onChange: (on: boolean) => void; detail?: ReactNode; mono?: boolean; disabled?: boolean;
+ *  row's `detail` says why and stays readable. `mono` for names. `tip`: hover text. */
+export function MenuSwitch({ children, checked, onChange, detail, mono, disabled, tip }: {
+  children: ReactNode; checked: boolean; onChange: (on: boolean) => void; detail?: ReactNode; mono?: boolean; disabled?: boolean; tip?: ReactNode;
 }) {
-  return (
+  const row = (
     <button type="button" role="menuitemcheckbox" aria-checked={checked} tabIndex={-1} data-keep-open disabled={disabled}
       className={`ui-menu-item ui-menu-switch${disabled && detail ? " says-why" : ""}`} onClick={() => onChange(!checked)}>
       <span className="text">
@@ -327,6 +327,7 @@ export function MenuSwitch({ children, checked, onChange, detail, mono, disabled
       <span className="ui-toggle" aria-hidden="true"><span className="track"><span className="knob" /></span></span>
     </button>
   );
+  return tip ? <Tooltip text={tip}>{row}</Tooltip> : row;
 }
 
 /** One of a few choices on one row of a menu, which stays open: `segments` are words, `steps` bars that rise and are filled
