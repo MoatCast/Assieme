@@ -434,12 +434,16 @@ test("Cancel offers to keep the draft; Discard clears it, Keep as draft keeps it
   await flush();
   fireEvent.click(button("Cancel"));
   screen.getByRole("dialog", { name: "Keep this team as a draft?" });
+  screen.getByText("Your project’s files stay as they are."); // the same project: no draft is replaced
+  expect(document.getElementById(button("Discard").getAttribute("aria-describedby")!)!.textContent).toBe("Removes your answers for shop");
   fireEvent.click(button("Keep as draft"));
   expect(onClose).toHaveBeenCalled();
   expect(JSON.parse(localStorage.getItem("assieme.newteam.draft")!).task).toBe("Fix login");
   cleanup();
   const again = await open();
-  screen.getByRole("dialog", { name: /Continue setting up/ });
+  screen.getByRole("dialog", { name: "Continue today’s draft?" });
+  screen.getByText("Fix login");
+  expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
   fireEvent.click(button("Discard and start over"));
   expect(localStorage.getItem("assieme.newteam.draft")).toBeNull();
   expect(again.onClose).not.toHaveBeenCalled();
@@ -449,8 +453,8 @@ test("Continue on a kept draft opens where it was closed, with its answers", asy
   localStorage.setItem("assieme.newteam.draft", JSON.stringify({ machine: null, project: "/Users/me/shop", task: "Add receipts",
     roles: [r("builder", { kind: "builder" })], chosen: "", practices: {}, at: "team", savedAt: Date.now() }));
   await open();
-  const dialog = screen.getByRole("dialog", { name: /Continue setting up/ });
-  screen.getByText("You began setting up this team today. Your task and team are kept: “Add receipts”.");
+  const dialog = screen.getByRole("dialog", { name: /^Continue .*draft.*\?$/ });
+  screen.getByText("Add receipts");
   fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
   await flush();
   screen.getByRole("heading", { name: "Builder" });
@@ -465,7 +469,7 @@ test("Continue on a draft for another machine checks its folder there", async ()
     roles: [r("builder", { kind: "builder" })], chosen: "", practices: {}, at: "team", savedAt: Date.now() }));
   await open();
   b.checkProject.mockClear();
-  fireEvent.click(within(screen.getByRole("dialog", { name: /Continue setting up/ })).getByRole("button", { name: "Continue" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: /^Continue .*draft.*\?$/ })).getByRole("button", { name: "Continue" }));
   await flush();
   expect(rm.checkProjectOn).toHaveBeenCalledWith("~/shop", "gpu-box");
   expect(b.checkProject).not.toHaveBeenCalled();
@@ -658,7 +662,7 @@ test("a new agent from own words starts from Settings defaults; the agents alrea
 test("Escape keeps the stored draft and New team saves nothing over it", async () => {
   keep();
   await open();
-  screen.getByRole("dialog", { name: /Continue setting up/ });
+  screen.getByRole("dialog", { name: /^Continue .*draft.*\?$/ });
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.change(screen.getByLabelText("Task"), { target: { value: "New work" } });
@@ -710,12 +714,23 @@ test("the last project chosen for the person is no draft: Cancel closes without 
   expect(onClose).toHaveBeenCalled();
 });
 
-test("the leave-draft sheet's choices: Keep setting up stays, Discard clears the draft and closes", async () => {
+test("the draft question says when it was kept, and names the project when there is no task", async () => {
+  for (const [savedAt, title] of [[Date.now() - 86_400_000, "Continue yesterday’s draft?"], [new Date(2026, 10, 12).getTime(), "Continue the draft from 12 November?"],
+    [undefined, "Continue the earlier draft?"]] as const) {
+    keep({ task: "", savedAt });
+    await open();
+    screen.getByRole("dialog", { name: title });
+    expect(screen.getByRole("dialog").textContent).toContain("No task yet, in old.");
+    cleanup();
+  }
+});
+
+test("the leave-draft sheet's choices: × stays, Discard clears the draft and closes", async () => {
   const { onClose } = await open();
   fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
   await flush();
   fireEvent.click(button("Cancel"));
-  fireEvent.click(button("Keep setting up"));
+  fireEvent.click(button("Close"));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(onClose).not.toHaveBeenCalled();
   fireEvent.click(button("Cancel"));
@@ -1019,7 +1034,7 @@ test("a kept draft brings back the team's name", async () => {
   fireEvent.keyDown(field, { key: "Enter" });
   cleanup();
   await open();
-  fireEvent.click(within(screen.getByRole("dialog", { name: /Continue setting up/ })).getByRole("button", { name: "Continue" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: /^Continue .*draft.*\?$/ })).getByRole("button", { name: "Continue" }));
   await flush();
   screen.getByRole("heading", { name: "rate-limits" });
 });

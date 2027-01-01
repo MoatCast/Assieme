@@ -33,7 +33,7 @@ import type { Clis } from "./newTeamSteps";
 import TaskStep, { SetupPage } from "./TaskStep";
 import { addedAgents, jobNow, levelLine, sideParts } from "./teamMay";
 import ToolPicker from "./ToolPicker";
-import { PLAIN_TEXT, Dropdown, InlineNote, Key, Segmented, Sheet, TextAction, TextField, withCode } from "./ui";
+import { PLAIN_TEXT, Dropdown, InlineNote, Key, Segmented, Sheet, TextAction, TextField, withCode, Tooltip } from "./ui";
 import Details, { splitDetail } from "./Details";
 import { useSetupStatus } from "./useSetupStatus";
 import "./NewTeam.css";
@@ -755,14 +755,14 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
       {body}
       {kept && asking && loaded && (
         <div className="evening" data-colours={step}>{/* the evening at once: the page behind it still comes in brown */}
-        <Sheet title={<>Continue setting up <code>{base(kept.project)}</code>?</>} onClose={() => setAsking(false)}
+        <Sheet title={draftTitle(keptWhen(kept.savedAt))} onClose={() => setAsking(false)}
           actions={<><Key onClick={discardKept}>Discard and start over</Key><Key kind="primary" onClick={resume}>Continue</Key></>}>
-          <p>{`You began setting up this team ${keptWhen(kept.savedAt)}. Your task and team are kept${kept.task ? `: “${kept.task}”` : ""}.`}</p>
+          <p>{kept.task || <>No task yet, in <code>{base(kept.project)}</code>.</>}</p>
         </Sheet>
         </div>
       )}
       {leaving && <KeepDraft name={name} onDiscard={() => { if (!kept) clearDraft(); leave(); }} onStay={() => setLeaving(false)}
-        replaces={kept ? base(kept.project) : null}
+        replaces={kept && (kept.project !== project || (kept.machine ?? null) !== (machine ?? null)) ? base(kept.project) : null}
         onKeep={() => { saveDraft(snapshot()); leave(); }} />}
       {moreOf !== null && roles[moreOf] && (
         <RoleMoreSheet role={roles[moreOf]} roles={roles} musician={seats[moreOf].musician} project={project}
@@ -830,15 +830,18 @@ function ChangeList({ by, changes, busy, onUndo }: { by: string; changes: TeamCh
   );
 }
 
+/** 8a's question, from `keptWhen`: "today", "yesterday", "on 12 November" or "earlier". */
+const draftTitle = (when: string) => when === "today" || when === "yesterday" ? `Continue ${when}’s draft?`
+  : when === "earlier" ? "Continue the earlier draft?" : `Continue the draft from ${when.slice("on ".length)}?`;
+
 /** 8b: leaving with Cancel or Escape keeps the answers as a draft unless the person discards them. A centred 440 sheet;
- *  Escape keeps setting up. */
+ *  × and Escape keep setting up. */
 function KeepDraft({ name, replaces, onDiscard, onStay, onKeep }: { name: string; replaces: string | null; onDiscard: () => void; onStay: () => void; onKeep: () => void }) {
   return (
-    <Sheet title="Keep this team as a draft?" onClose={onStay}
-      actions={<><Key onClick={onDiscard}>Discard</Key>
-        <TextAction onClick={onStay}>Keep setting up</TextAction><Key kind="primary" onClick={onKeep}>Keep as draft</Key></>}>
-      <p>Assieme keeps your answers for <code>{name}</code>, so you can continue the next time you open it.
-        {replaces && <> It replaces the draft kept for <code>{replaces}</code>.</>} Discard removes these answers. In both cases your project’s files stay as they are.</p>
+    <Sheet title="Keep this team as a draft?" close onClose={onStay}
+      actions={<><Tooltip text={`Removes your answers for \`${name}\``}><Key onClick={onDiscard}>Discard</Key></Tooltip>
+        <Key kind="primary" onClick={onKeep}>Keep as draft</Key></>}>
+      <p>Your project’s files stay as they are.{replaces && <> It replaces the draft kept for <code>{replaces}</code>.</>}</p>
     </Sheet>
   );
 }
