@@ -555,6 +555,28 @@ test("a line written for one agent starts with it; Settings' lines for its role 
   expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => x.lines)).toEqual([{ changed: {}, added: ["Write in English."] }, saved]);
 });
 
+test("lines go only to the agent chosen under Also use for", async () => {
+  b.teamPresets.mockResolvedValue({ presets: [{ id: "builder-reviewer", label: "B", roles: ["builder-1", "builder-2", "builder-3"].map((n) => r(n, { kind: "builder" })) }],
+    practices: PRACTICES, last: null, models: MODELS, kinds: KINDS, permissions: TABLE, recent: ["/Users/me/shop"] });
+  b.rulesLines.mockResolvedValue({ "builder-1": { lines: [], words: [] } });
+  await open();
+  await toTeam();
+  fireEvent.click(button("Read the instructions"));
+  await flush();
+  const panel = within(screen.getByRole("dialog", { name: "Instructions for builder-1" }));
+  fireEvent.click(panel.getByRole("button", { name: "Add a line" }));
+  fireEvent.change(panel.getByLabelText("Your line"), { target: { value: "Write in English." } });
+  fireEvent.click(panel.getByRole("button", { name: "Also use for" }));
+  fireEvent.click(panel.getByRole("menuitemradio", { name: "builder-2" }));
+  expect(panel.getByRole("menuitemradio", { name: "builder-2" })).toHaveAttribute("aria-checked", "true");
+  expect(panel.getByRole("menuitemradio", { name: "builder-3" })).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(panel.getByRole("button", { name: "Done" }));
+  fireEvent.click(button("Start 3 agents"));
+  await flush();
+  const own = { changed: {}, added: ["Write in English."] };
+  expect(b.startTeam.mock.calls[0][0].roles.map((x: RoleDraft) => x.lines)).toEqual([own, own, {}]);
+});
+
 test("a remote machine's project is typed for it, checked there and started there", async () => {
   rm.remoteMachines.mockResolvedValue([{ name: "gpu-box", target: "gpu-box", state: "connected" }]);
   rm.remoteCheck.mockResolvedValue({ ready: true, agents: { claude: { installed: true, signed_in: true } } });

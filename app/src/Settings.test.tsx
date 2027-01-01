@@ -248,6 +248,7 @@ test("team rules: a role's own line is saved once, as its panel closes, and Assi
   const tile = screen.getByRole("button", { name: "Instructions for new builders" });
   fireEvent.click(tile);
   await flush();
+  screen.getByText("Running builders get a change at their next task.");
   expect(screen.queryByRole("button", { name: /^Put back Assieme’s text/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add a line" }));
   fireEvent.change(screen.getByLabelText("Your line"), { target: { value: "Write in English. " } });

@@ -90,6 +90,13 @@ test("an added line is kept, Return ends it with the focus on its row, and one l
   expect(now.lines?.added).toEqual([]);
 });
 
+test("editing the second added line leaves the first as it is", () => {
+  const now = show({ added: ["One", "Two"] });
+  line(/^Two/);
+  type("Your line", "Three");
+  expect(now.lines?.added).toEqual(["One", "Three"]);
+});
+
 test("choosing the line below an added line that was left empty edits that line", () => {
   const now = show({ added: ["One", "Two"] });
   line(/^One/);
