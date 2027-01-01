@@ -42,6 +42,24 @@ pub fn board(team: &str) -> Value {
     of(&all(), team)
 }
 
+/// Today's cards that `role` gave to teammates, newest first; those of one minute together, as (time, [(teammate,
+/// title)]). A cleared card counts too: giving it out took place.
+pub fn given_out(team: &str, role: &str, now: Timestamp) -> Vec<(Timestamp, Vec<(String, String)>)> {
+    let day = |t: Timestamp| t.to_zoned_datetime(jiff::tz::TimeZone::system()).date();
+    let mut by_minute: BTreeMap<i64, (Timestamp, Vec<(String, String)>)> = BTreeMap::new();
+    for c in board(team)["cards"].as_array().into_iter().flatten() {
+        let to = s_of(c, "role");
+        let Some(at) = c["ms"].as_i64().and_then(|ms| Timestamp::from_millisecond(ms).ok()) else { continue };
+        if c["by"] != role || to.is_empty() || to == role || day(at) != day(now) {
+            continue;
+        }
+        let step = by_minute.entry(at.as_second() / 60).or_insert((at, vec![]));
+        step.0 = step.0.max(at);
+        step.1.push((to.into(), s_of(c, "title").into()));
+    }
+    by_minute.into_values().rev().collect()
+}
+
 /// Change one team's board. Nothing is written when the change fails, or changes nothing.
 fn edit<T>(team: &str, change: impl FnOnce(&mut Value) -> Result<T, BrainError>) -> Result<T, BrainError> {
     let _one = lock(&WRITE);

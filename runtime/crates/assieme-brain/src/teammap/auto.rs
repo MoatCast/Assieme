@@ -172,7 +172,7 @@ pub(super) fn detail_of(
     json!({"role": role, "cli": p["agent"], "job": roster.get(role).map_or("", |r| text(r, "job")), "state": p["state"],
            "since_s": p["since_s"], "detail": p["detail"], "fix": p["fix"], "address": p["address"],
            "reachable": p["reachable"], "session": p["session"], "command": p["command"], "memory": memory,
-           "recent": recent.iter().map(|(ts, t)| json!({"at": local(*ts).strftime("%H:%M").to_string(), "text": named(t, &alias)})).collect::<Vec<_>>(),
+           "recent": recent.iter().map(|(ts, t)| json!({"at": local(*ts).strftime("%H:%M").to_string(), "ms": ts.as_millisecond(), "text": named(t, &alias)})).collect::<Vec<_>>(),
            "wakers": a.map_or(vec![], |a| wakers(a, &alias, now)), "empty_wakes": empty_wakes})
 }
 

@@ -621,7 +621,11 @@ export type AgentDetail = {
   reachable: boolean;
   command: string | null;
   memory: { pct: number; amber: boolean } | null;
-  recent: { at: string; text: string }[];
+  recent: { at: string; text: string;
+    /** When it was. An older brain sends none. */
+    ms?: number;
+    /** The tasks it gave out in this step. */
+    parts?: { role: string; text: string }[] }[];
   wakers: { role: string; count: number }[];
   empty_wakes: number;
   /** The settings the person can change, as they are now. */
