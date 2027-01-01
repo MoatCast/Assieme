@@ -138,12 +138,14 @@ test("each limit shows its own error and holds Save back; Return in a field move
 test("a service without the new limits says so plainly instead of failing", async () => {
   b.budgetSet.mockResolvedValue({});
   b.budgetWarnAt.mockRejectedValue(new Error("This action isn't available yet. Update Assieme to use it."));
-  render(<DailyLimits team="shop" budget={BUDGET} onClose={vi.fn()} />);
+  const onClose = vi.fn();
+  render(<DailyLimits team="shop" budget={BUDGET} onClose={onClose} />);
   await act(async () => {});
   pick("Warn me at", "80%");
   fireEvent.click(save());
   await act(async () => {});
   screen.getByText(/The limits were saved\. “Warn me at” was not: This action isn't available yet/);
+  expect(onClose).not.toHaveBeenCalled(); // or the reason is gone with the sheet
 });
 
 test("why a number can't be a limit", () => {
