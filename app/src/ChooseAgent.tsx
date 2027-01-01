@@ -84,7 +84,7 @@ export default function ChooseAgent({ initial = "claude", status, onSignIn, onIn
   return (
     <Sheet size="md" title="Choose a coding agent" close onClose={onClose}
       actions={<>
-        {chosen && !signedOut && <TextAction align="start" className="choose-show" aria-expanded={shown} onClick={() => setShown((s) => !s)}>
+        {chosen && !signedOut && <TextAction align="start" className="setup-left" aria-expanded={shown} onClick={() => setShown((s) => !s)}>
           {shown ? "Hide command" : "Show command"}
         </TextAction>}
         {key}

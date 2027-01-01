@@ -86,28 +86,17 @@
 .ready-aside { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); border-radius: var(--radius-xs); }
 .ready-error { margin: 0; color: var(--color-needs-you-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 
-/* The sheets of 2a, 2b, 2c are ui Sheets (md, 560 wide). What goes inside: a checklist, one card for the step. */
-.setup-sheet-content { display: flex; flex-direction: column; gap: var(--spacing-4); }
-.setup-sheet-list { display: flex; flex-direction: column; gap: var(--spacing-2); }
-.setup-card { display: flex; flex-direction: column; gap: var(--spacing-3); padding: var(--spacing-3) 0 var(--spacing-1); border-top: 1px solid var(--color-border); }
-.setup-card .head { display: flex; align-items: baseline; justify-content: space-between; }
-.setup-card .head b { color: var(--color-text); font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.setup-card .head span { color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.setup-card p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.setup-card code { font-family: var(--font-code); color: var(--color-text); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
-.setup-card .links { display: flex; align-items: center; gap: var(--spacing-3); margin-left: calc(var(--spacing-2) * -1); }
-.setup-card .state { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-4); }
-.setup-card .state .say { display: flex; align-items: center; gap: var(--spacing-2); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.setup-card .state .say.bad { color: var(--color-needs-you-text); }
-.setup-card .command { display: flex; flex-direction: column; gap: var(--spacing-1); }
-.setup-card .command small { display: flex; align-items: center; justify-content: space-between; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.setup-card .command pre { margin: 0; padding: var(--spacing-2) var(--spacing-3); background: var(--color-terminal); border-radius: var(--radius-row); color: var(--color-terminal-text);
-  font: var(--text-xs)/var(--leading-xs) var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.setup-card .where { display: flex; justify-content: flex-end; }
-.setup-card .download { display: flex; flex-direction: column; gap: var(--spacing-2); color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.setup-card .download span { color: var(--color-text-soft); }
-.setup-bar-track { height: 4px; box-sizing: border-box; border-radius: 2px; background: var(--color-raised); box-shadow: var(--color-border) 0 0 0 1px inset; overflow: clip; }
-.setup-bar-track i { display: block; height: 4px; border-radius: 2px; background: var(--color-text-soft); }
+/* 2b: the three steps of installing and signing in; what the current one needs stands under its words. */
+.setup-steps { display: flex; flex-direction: column; gap: var(--spacing-4); }
+.setup-step { display: flex; flex-direction: column; gap: var(--spacing-1); }
+.setup-step .ui-check { font-weight: 600; }
+.setup-step .under { display: flex; flex-direction: column; gap: var(--spacing-1); margin-left: calc(14px + var(--spacing-2)); }
+.setup-step [role="status"] { display: flex; flex-direction: column; gap: var(--spacing-1); }
+.ui-sheet-body .setup-step p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); overflow-wrap: anywhere; }
+.setup-step .links { display: flex; align-items: center; gap: var(--spacing-3); flex-wrap: wrap; }
+.setup-step .links:empty { display: none; }
+.setup-bar-track { height: 4px; border-radius: var(--radius-xs); background: var(--color-border-strong); overflow: clip; }
+.setup-bar-track i { display: block; height: 4px; background: var(--color-text); }
 .setup-terminal { display: flex; flex-direction: column; height: 340px; min-height: 0; }
 .setup-terminal.off { position: absolute; left: -9999px; top: 0; width: 520px; height: 300px; visibility: hidden; }
 
@@ -124,7 +113,7 @@
 .choose-command { margin: var(--spacing-3) 0 0; padding: var(--spacing-2) var(--spacing-3); background: var(--color-terminal); border-radius: var(--radius-row); color: var(--color-terminal-text);
   font: var(--text-xs)/var(--leading-code) var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .ui-sheet-body .choose-note { margin-top: var(--spacing-2); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.ui-sheet .choose-show { margin-right: auto; }
+.ui-sheet .setup-left { margin-right: auto; } /* a footer action that stands at the left */
 
 .setup.standalone { height: 100vh; flex: none; }
 .setup-foot .ui-text-action { display: inline; padding: 0; min-height: 0; font-size: inherit; line-height: inherit; color: inherit; }
