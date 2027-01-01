@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- The two pictures of What's new in 0.10.0, each 248 × 128, taken at 2x. How to take them: art/README.md. -->
+<link rel="stylesheet" href="../../../app/src/tokens.css">
+<style>
+  body { margin: 0; background: var(--color-ground); font: var(--text-xs)/16px var(--font-ui); color: var(--color-text); }
+  .picture { position: relative; width: 248px; height: 128px; overflow: hidden; background: var(--color-ground); }
+  .window { position: absolute; box-sizing: border-box; border: 1px solid var(--color-border-strong); border-radius: 8px; background: var(--color-surface); overflow: hidden; }
+  img { position: absolute; image-rendering: pixelated; }
+  svg { display: block; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--color-raised); font: 500 var(--text-xs)/16px var(--font-code); }
+  .bar span { flex: 1; }
+  .bar svg { color: var(--color-text-soft); }
+  .bar .on { color: var(--color-text); }
+  .tip { position: absolute; padding: 3px 8px; border: 1px solid var(--color-border-strong); border-radius: 6px; background: var(--color-raised); }
+  .levels { display: grid; grid-template-columns: 1fr 32px 58px 34px; align-items: center; justify-items: center; padding: 4px 8px; row-gap: 0; }
+  .levels > * { height: 21px; display: flex; align-items: center; }
+  .levels .name { justify-self: stretch; padding-left: 4px; }
+  .levels .head { color: var(--color-text-soft); }
+  .yes { color: var(--color-working); stroke-width: 2; } .no { color: var(--color-text-mute); stroke-width: 1.5; }
+</style>
+<div class="picture">
+  <div class="window" style="left:24px;top:18px;width:200px;height:92px">
+    <div class="bar"><span>builder-1</span>
+      <svg width="14" height="14" viewBox="0 0 16 16" stroke-width="1.5"><path d="M4 2v12M4 2.5h9l-2.2 3 2.2 3H4"/></svg>
+      <svg class="on" width="14" height="14" viewBox="0 0 24 24" stroke-width="2.25"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2"/></svg>
+      <svg width="14" height="14" viewBox="0 0 24 24" stroke-width="2.25"><path d="M15 3h6v6M21 3l-7 7M3 21l7-7M9 21H3v-6"/></svg>
+      <svg width="14" height="14" viewBox="0 0 16 16"><g fill="currentColor" stroke="none"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></g></svg>
+    </div>
+    <img src="../../../app/src/assets/musicians/violin/playing-0.png" alt="" style="left:36px;bottom:4px">
+  </div>
+  <div class="tip" style="left:120px;top:54px">Show history</div>
+</div>
+<div class="picture">
+  <div class="window levels" style="left:14px;top:6px;width:220px;height:116px">
+    <span class="name head"></span><span class="head">Edit</span><span class="head">Go online</span><span class="head">Push</span>
+  </div>
+</div>
+<script>
+  const mark = (yes) => `<span><svg class="${yes ? 'yes' : 'no'}" width="12" height="12" viewBox="0 0 14 14"><path d="${yes ? 'M2.5 7.5l3 3 6-7' : 'M3.5 3.5l7 7M10.5 3.5l-7 7'}"/></svg></span>`;
+  document.querySelector('.levels').insertAdjacentHTML('beforeend', ['Read only', 'Safe', 'Trusted', 'Full control']
+    .map((name, can) => `<span class="name">${name}</span>` + [0, 1, 2].map((i) => mark(i < can)).join('')).join(''));
+</script>

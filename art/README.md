@@ -20,6 +20,9 @@ kept.
 - `sheets/`: the pictures on top of Add agent, Team brief, Improve this team and What’s new. `scenes.py` writes
   `app/src/assets/sheets/`. Its mountains and village are in `stage-view/art/scene/`. Run it again when a file in
   `app/src/assets/evening/` changes.
+- `releases/<version>/`: the two feature pictures of What's new, 496 × 256, which the app loads from GitHub.
+  `pictures.html` draws both from the app's tokens, fonts and sprites. Take it in headless Chrome at
+  `--window-size=248,256 --force-device-scale-factor=2` and cut it into two.
 
 The team stage art in `app/src/assets/stage/` (backdrop, conductor) was edited in PixelLab's editor after export
 and has no build script; the app copies are the source.
