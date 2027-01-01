@@ -15,7 +15,7 @@
     { "name": "VISIT_LIMIT", "namespace_id": "1002", "simple": { "limit": 60, "period": 60 } }
   ],
   // How pages are read; visits.sql reads it
-  "analytics_engine_datasets": [{ "binding": "VISITS", "dataset": "assieme_visits" }],
+  "analytics_engine_datasets": [{ "binding": "VISITS", "dataset": "assieme_reading" }],
   "assets": {
     "directory": "dist",
     "binding": "ASSETS",

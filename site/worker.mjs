@@ -1,5 +1,7 @@
 // Runs for messages from the contact page, for the counts of visits and for the clips; wrangler.jsonc names their addresses.
 const TOPICS = ['Problem', 'Idea', 'Question', 'Other']; // as in src/pages/contact.astro
+const PARTS = ['opening', 'try', 'see', 'demo', 'task', 'watch', 'check', 'also', 'rust', 'questions', 'ending']; // of the start page. A change moves the columns: give wrangler.jsonc a new dataset name and change visits.sql
+const CLICKS = ['download', 'homebrew', 'send', 'demo', 'clip']; // as in src/scripts/visit.ts
 const ADDRESS = /^[^\s@<>"(),:;[\]\\]+@[^\s@<>"(),:;[\]\\]+\.[^\s@<>"(),:;[\]\\]+$/;
 
 /** Emails a message from the contact page. Answers with the HTTP status. */
@@ -35,15 +37,17 @@ async function visit(request, env) {
   const text = await request.text();
   let v;
   try { v = text.length < 2_000 && JSON.parse(text); } catch { /* refused below */ }
-  const name = (x) => typeof x === 'string' && /^[a-z]{1,12}$/.test(x), number = (x, most) => Number.isInteger(x) && x >= 0 && x <= most;
-  if (!v || !/^[0-9a-f-]{36}$/.test(v.view) || !/^\/[\w./-]{0,120}$/.test(v.path) || !number(v.seconds, 86_400) || !number(v.depth, 100) || !(v.left === '' || name(v.left))) return 400;
-  const parts = Object.entries(v.parts ?? {}), clicks = v.clicks;
-  if (parts.length > 15 || !parts.every(([part, seconds]) => name(part) && number(seconds, 86_400))) return 400;
-  if (!Array.isArray(clicks) || clicks.length > 10 || !clicks.every(name)) return 400;
-  const write = (kind, what, ...doubles) => env.VISITS.writeDataPoint({ indexes: [v.view], blobs: [v.path, kind, what, v.phone ? 'phone' : 'computer'], doubles }); // the columns: visits.sql
-  write('page', v.left, v.seconds, v.depth);
-  for (const [part, seconds] of parts) write('part', part, seconds);
-  for (const click of clicks) write('click', click);
+  const number = (x, most) => Number.isInteger(x) && x >= 0 && x <= most;
+  if (!v || !/^[0-9a-f-]{36}$/.test(v.view) || !/^\/[\w./-]{0,120}$/.test(v.path) || !number(v.seconds, 86_400) || !number(v.depth, 100) || !['', ...PARTS].includes(v.left)) return 400;
+  const parts = Object.entries(v.parts ?? {});
+  if (!parts.every(([part, seconds]) => PARTS.includes(part) && number(seconds, 86_400))) return 400;
+  if (!Array.isArray(v.clicks) || !v.clicks.every((click) => CLICKS.includes(click))) return 400;
+  // One row with a key of its own: of several rows with the same key, Cloudflare keeps only some. The columns: visits.sql
+  env.VISITS.writeDataPoint({
+    indexes: [crypto.randomUUID()],
+    blobs: [v.path, v.phone ? 'phone' : 'computer', v.left, v.view],
+    doubles: [v.seconds, v.depth, ...PARTS.map((part) => v.parts?.[part] ?? -1), ...CLICKS.map((click) => Number(v.clicks.includes(click)))],
+  });
   return 204;
 }
 

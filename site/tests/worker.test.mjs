@@ -69,13 +69,9 @@ test('a count of a visit is stored, and one that is not right is refused', async
       { VISIT_LIMIT: { limit: async () => ({ success }) }, VISITS: { writeDataPoint: (p) => points.push(p) } });
     return [status, points];
   };
-  const indexes = [good.view];
-  assert.deepEqual(await count(good), [204, [
-    { indexes, blobs: ['/', 'page', 'task', 'computer'], doubles: [42, 60] },
-    { indexes, blobs: ['/', 'part', 'opening', 'computer'], doubles: [30] },
-    { indexes, blobs: ['/', 'part', 'task', 'computer'], doubles: [12] },
-    { indexes, blobs: ['/', 'click', 'download', 'computer'], doubles: [] },
-  ]]);
+  const [status, [{ indexes, ...row }, ...more]] = await count(good);
+  assert.deepEqual([status, more, row], [204, [], { blobs: ['/', 'computer', 'task', good.view], doubles: [42, 60, 30, -1, -1, -1, 12, -1, -1, -1, -1, -1, -1, 1, 0, 0, 0, 0] }]);
+  assert.notEqual(indexes[0], (await count(good))[1][0].indexes[0], 'a key of its own, or Cloudflare drops rows');
   for (const wrong of ['', 'null', '{', { ...good, view: 'me' }, { ...good, path: 'https://example.com' }, { ...good, seconds: -1 }, { ...good, seconds: '9' }, { ...good, depth: 101 }, { ...good, left: 'A b' },
     { ...good, parts: { 'A b': 1 } }, { ...good, parts: { task: null } }, { ...good, clicks: 'download' }, { ...good, clicks: [1] }, { ...good, more: 'x'.repeat(2_000) }]) {
     assert.deepEqual(await count(wrong), [400, []], JSON.stringify(wrong).slice(0, 90));

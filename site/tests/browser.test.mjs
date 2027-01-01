@@ -218,7 +218,8 @@ test('visitors from Europe are counted only after Allow, others unless they decl
 
 test('how a page is read is counted: time, depth, parts and clicks, and only when it may be', { skip }, async () => {
   const hide = (to) => `Object.defineProperty(document, 'visibilityState', { value: '${to}', configurable: true }); document.dispatchEvent(new Event('visibilitychange'))`;
-  const row = (kind, what) => points.findLast(({ blobs }) => blobs[1] === kind && (!what || blobs[2] === what));
+  const PARTS = ['opening', 'try', 'see', 'demo', 'task', 'watch', 'check', 'also', 'rust', 'questions', 'ending'];
+  const row = () => { const { blobs: [path, device, left, view], doubles: [seconds, depth, ...rest] } = points.at(-1); return { path, device, left, view, seconds, depth, parts: Object.fromEntries(PARTS.map((p, i) => [p, rest[i]]).filter(([, s]) => s >= 0)), clicks: rest.slice(11) }; };
   const arrived = async (n) => { for (let i = 0; i < 50 && points.length < n; i++) await sleep(50); };
   points = [];
   let page = await open(); // in Portugal, without an answer
@@ -235,21 +236,20 @@ test('how a page is read is counted: time, depth, parts and clicks, and only whe
     await page.until(`document.querySelector('script[data-cf-beacon]')`);
     await sleep(2300);
     await page.js(`document.querySelector('[data-copy]').click(); ${hide('hidden')}`);
-    await arrived(3);
-    const first = row('page');
-    assert.deepEqual(first.blobs, ['/', 'page', 'opening', width < 768 ? 'phone' : 'computer']);
-    assert.ok(first.doubles[0] >= 1 && first.doubles[0] <= 4 && first.doubles[1] < 40, String(first.doubles));
-    assert.equal(row('part', 'opening').doubles[0], first.doubles[0]);
-    assert.ok(row('click', 'homebrew') && !row('part', 'ending') && !row('click', 'download'));
+    await arrived(1);
+    const first = row();
+    assert.deepEqual([first.path, first.device, first.left, first.clicks], ['/', width < 768 ? 'phone' : 'computer', 'opening', [0, 1, 0, 0, 0]]);
+    assert.ok(first.seconds >= 1 && first.seconds <= 4 && first.depth < 40, JSON.stringify(first));
+    assert.equal(first.parts.opening, first.seconds);
+    assert.ok(!('ending' in first.parts));
     await page.js(`${hide('visible')}; scrollTo({ top: 1e6, behavior: 'instant' })`);
     await sleep(300);
     points = [];
     await page.js(hide('hidden'));
-    await arrived(parts.length + 2);
-    assert.deepEqual(row('page').blobs.slice(0, 3), ['/', 'page', 'ending']);
-    assert.equal(row('page').doubles[1], 100);
-    assert.deepEqual(row('page').indexes, first.indexes, 'the same view');
-    assert.deepEqual(points.filter(({ blobs }) => blobs[1] === 'part').map(({ blobs }) => blobs[2]), parts);
+    await arrived(1);
+    const last = row();
+    assert.deepEqual([last.left, last.depth, last.view], ['ending', 100, first.view]);
+    assert.deepEqual(Object.keys(last.parts), parts);
     await page.js(`navigator.sendBeacon = () => true`); // closing sends the count again, into the next page's
     await page.close();
   }
@@ -259,7 +259,7 @@ test('how a page is read is counted: time, depth, parts and clicks, and only whe
   await page.until(`document.querySelector('script[data-cf-beacon]')`);
   await page.js(hide('hidden'));
   await arrived(1);
-  assert.deepEqual(points.map(({ blobs }) => blobs), [['/docs/install/', 'page', '', 'computer']]);
+  assert.deepEqual([points.length, row().path, row().left, row().parts], [1, '/docs/install/', '', {}]);
   await page.close();
   country = 'PT';
 });
