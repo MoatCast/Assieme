@@ -564,7 +564,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
         }}
         onUse={takeFolder} onError={setFolderNote} onBringOver={() => { setScript(null); setPage("bring"); }}
         onScript={() => void pickScript().then((p) => { if (p) { setScript(p); setPage("bring"); } }, (e) => setFolderNote(errorText(e)))} />}
-      folder={project || folderNote || machineError ? { name, check, error: folderNote || machineError || checkError, setup: folder,
+      folder={project || folderNote || machineError ? { check, error: folderNote || machineError || checkError, setup: folder,
         onChoose: otherFolder, onInstallTools: () => void installTools().catch((e) => setFolderNote(errorText(e))),
         onSaved: (goOn) => void verify(project, true).then((c) => goOn && task.trim() && folderUsable(c) && setPage("team")), files, onFiles: setFiles, onAddAgent } : null}
       onContinue={() => setPage("team")} onSkip={() => { setTask(""); setPage("team"); touched(); }}

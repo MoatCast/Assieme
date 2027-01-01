@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { projectBoard } from "./bridge";
-import FolderNote, { type FolderNoteProps } from "./FolderSetup";
+import FolderNote, { folderHasKey, type FolderNoteProps } from "./FolderSetup";
 import SetupPage from "./SetupPage";
 import { playNotes } from "./eveningShow";
 import { Chip, PLAIN_TEXT, Key, Tooltip } from "./ui";
@@ -35,6 +35,7 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
   const board = !first && !!cards?.length;
   const starters = board ? [...new Set(cards)].slice(0, 3) : STARTERS;
   const blank = !task.trim();
+  const kind = folder && folderHasKey(folder) ? "secondary" : "primary"; // one ivory key: the folder's line has it
   const go = () => canContinue && task.trim() && onContinue();
 
   return (
@@ -52,7 +53,7 @@ export default function TaskStep({ first, task, onTask, chips, folder, canContin
             <div className="composer-chips">{chips}</div>
             {blank && canContinue ? <Key onClick={onSkip}>Continue without a task</Key>
               : !project ? <Tooltip text="Choose a project first"><Key kind="primary" disabled onClick={go}>Continue</Key></Tooltip>
-              : <Key kind="primary" disabled={!canContinue || blank} onClick={go}>Continue</Key>}
+              : <Key kind={kind} disabled={!canContinue || blank} onClick={go}>Continue</Key>}
           </div>
         </div>
         {folder && <FolderNote {...folder} />}

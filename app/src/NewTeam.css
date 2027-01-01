@@ -60,33 +60,31 @@
 .starters { display: flex; flex-shrink: 0; flex-wrap: wrap; gap: var(--spacing-2); width: 640px; margin-top: calc(var(--spacing-5) - var(--spacing-6)); }
 .starters .ui-chip { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* a long Board title keeps to one line */
 
-/* 4b: one folder note under the field: InlineNotes, and a card for a first version and for unsaved files. */
-.folder-state { width: 640px; max-width: 100%; }
+/* 4b: one line about the folder under the task field; what it unfolds stays inside it. */
+.folder-line { display: flex; flex-direction: column; justify-content: center; gap: var(--spacing-3); width: 640px; max-width: 100%; min-height: 52px; box-sizing: border-box;
+  padding: 0 var(--spacing-4); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border) 0 0 0 1px inset;
+  color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
+.folder-line.open { padding: var(--spacing-4); }
+.folder-line-row { display: flex; align-items: center; gap: var(--spacing-3); }
+.folder-line-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.folder-line code { font-family: var(--font-code); overflow-wrap: anywhere; }
+.folder-line .folder-files { margin: 0; padding: var(--spacing-0_5) 0 var(--spacing-0_5) var(--spacing-6); border: 0; }
+.folder-line .folder-box { white-space: pre-wrap; overflow-wrap: anywhere; }
+.folder-foot { margin: 0; color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); overflow-wrap: anywhere; }
 .folder-checking { margin: 0; color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 /* The task field and its folder note. "Checking this folder…" sits in the gap under the field and takes no room, so the
    starters don't jump up when the check ends with nothing to say. */
 .composer-slot { position: relative; display: flex; flex-direction: column; gap: var(--spacing-6); }
 .composer-slot > .folder-checking { position: absolute; top: calc(100% + var(--spacing-1)); left: 0; }
+/* The launch note of Scheduled runs (Schedules.tsx). */
 .folder-note { display: flex; align-items: center; gap: var(--spacing-4); width: 640px; box-sizing: border-box; padding: var(--spacing-3) var(--spacing-4);
   border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--color-border-strong) 0 0 0 1px inset;
   color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .folder-note strong { font-weight: 600; color: var(--color-text); }
-.folder-note.first { flex-direction: column; align-items: stretch; gap: var(--spacing-2_5); }
-.folder-note.unsaved { flex-direction: column; align-items: stretch; gap: var(--spacing-3); }
-.folder-note code { font-family: var(--font-code); color: var(--color-text); }
-.folder-note-row > [role="status"] { flex: 1; min-width: 0; }
-.folder-note-links { display: flex; flex-shrink: 0; gap: var(--spacing-2); }
+.folder-note code { font-family: var(--font-code); color: var(--color-text); overflow-wrap: anywhere; }
 .folder-files { display: flex; flex-direction: column; align-items: flex-start; gap: var(--spacing-2); max-height: 280px; overflow-y: auto; margin-left: calc(-1 * var(--spacing-1));
   padding: var(--spacing-3) 0 var(--spacing-1) var(--spacing-1); /* room for a checkbox's hit area and focus ring */
   border-top: 1px solid var(--color-border); }
-.folder-note code { overflow-wrap: anywhere; }
-.folder-private { display: flex; align-items: center; gap: var(--spacing-3); color: var(--color-note-text); }
-.folder-note-row { display: flex; align-items: center; gap: var(--spacing-4); }
-.folder-note-text { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
-.folder-note-title { font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.folder-note-title code { font-weight: 500; }
-.folder-note-files .ui-text-action { display: inline; min-height: 0; padding: 0; font: inherit; }
-.folder-note-files { display: flex; flex-direction: column; gap: var(--spacing-1); }
 .folder-box { max-height: 160px; overflow: auto; white-space: pre; padding: var(--spacing-2) var(--spacing-3); border-radius: var(--radius-row);
   background: var(--color-ground); color: var(--color-text-soft); font: var(--text-xs)/var(--leading-xs) var(--font-code); }
 

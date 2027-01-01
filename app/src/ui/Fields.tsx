@@ -1,4 +1,4 @@
-import { useId, type InputHTMLAttributes, type ReactNode } from "react";
+import { useId, type HTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import { PLAIN_TEXT } from "./Controls";
 import { MenuButton, MenuDivider, MenuItem } from "./Menu";
 import { coded, StatusMark } from "./Status";
@@ -88,19 +88,20 @@ export function TextField({ value, onChange, label, error, mono, lines = 1, clas
 /** Paper Checkbox: for choosing items in a list. Checked and mixed (some of a group chosen) are ivory with a dark tick
  *  or bar; unchecked an empty box with the control edge. The 16 px box sits in a 24 px hit area. Space toggles; mixed
  *  becomes checked. Without `children`, pass `aria-label`. */
-export function Checkbox({ checked, mixed, onChange, disabled, children, "aria-label": ariaLabel }: {
+export function Checkbox({ checked, mixed, onChange, disabled, children, "aria-label": ariaLabel, onPointerEnter, onPointerLeave, onPointerDown, ...rest }: {
   checked: boolean;
   mixed?: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
   children?: ReactNode;
   "aria-label"?: string;
-}) {
+} & Pick<HTMLAttributes<HTMLElement>, "aria-describedby" | "onFocus" | "onBlur" | "onClick" | "onPointerEnter" | "onPointerLeave" | "onPointerDown">) {
+  // A Tooltip around it: pointing at the words counts, and the box carries the description and the focus.
   const flip = () => onChange(mixed ? true : !checked);
   return (
-    <label className={`ui-checkbox${disabled ? " disabled" : ""}`}>
-      <button type="button" role="checkbox" aria-checked={mixed ? "mixed" : checked} aria-label={ariaLabel} disabled={disabled}
-        className="box" onClick={flip}
+    <label className={`ui-checkbox${disabled ? " disabled" : ""}`} onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave} onPointerDown={onPointerDown}>
+      <button {...rest} type="button" role="checkbox" aria-checked={mixed ? "mixed" : checked} aria-label={ariaLabel} disabled={disabled}
+        className="box" onClick={(e) => { rest.onClick?.(e); flip(); }}
         onKeyDown={(e) => {
           // A checkbox answers Space only, on key down; the button would also answer Enter, and Space on key up.
           if (e.key !== " " && e.key !== "Enter") return;

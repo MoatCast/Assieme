@@ -120,3 +120,14 @@ test("with no project, the key is an off Continue that says to choose one (Paper
     cleanup();
   }
 });
+
+test("the folder's key is the page's one ivory key (Paper 4b)", () => {
+  const setup = { preview: null, error: "", busy: false, save: vi.fn(), retry: vi.fn() };
+  for (const check of [{ ok: false, too_large: true }, { ok: false, tools: true }, { ok: true, running_team: "shop" }, { ok: false, reason: "No." }]) {
+    show({ task: "Fix login", canContinue: !!check.ok, folder: { check, error: "", setup, onChoose: vi.fn(), onInstallTools: vi.fn(), onSaved: vi.fn(),
+      files: { include: true, without: [], private: [] }, onFiles: vi.fn() } });
+    expect(document.querySelectorAll(".ui-key-primary")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Continue" })).not.toHaveClass("ui-key-primary");
+    cleanup();
+  }
+});

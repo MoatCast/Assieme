@@ -87,8 +87,7 @@ test("a project with a running team says so on the first screen and offers Add a
   b.checkProject.mockResolvedValue({ ok: true, running_team: "agent-wakegraph" });
   const onAddAgent = vi.fn();
   await open({ onAddAgent });
-  expect(screen.getByRole("alert").textContent).toBe(
-    "This project already has a running team: agent-wakegraphAdd an agent to it, or stop it first from the team menu.Add an agent");
+  expect(screen.getByRole("alert").textContent).toBe("A team already runs in this project");
   fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
   expect(button("Continue")).toBeDisabled();
   fireEvent.click(button("Add an agent"));
@@ -129,6 +128,9 @@ test("the first pages say where they are; an import and a later team carry no nu
   expect(document.querySelector(".setup-position")).toBeNull();
 });
 
+/** The box that includes the unsaved files or leaves them out. */
+const unsavedBox = () => screen.getByRole("checkbox", { name: /^Include .*unsaved files?$/ });
+
 const UNSAVED = { files: 3, sample: ["a.py", "b.py", "c.py"], left_out: [".env"], private: [".env"], empty: false, first: false };
 
 test("a folder with unsaved files does not hold up Continue, and Start saves them first", async () => {
@@ -158,7 +160,7 @@ test("unsaved files left out stay out, until another project is chosen", async (
   b.folderPreview.mockResolvedValue(UNSAVED);
   b.folderSave.mockResolvedValue({ ok: true });
   await open();
-  fireEvent.click(button("Leave them out"));
+  fireEvent.click(unsavedBox());
   await toTeam();
   fireEvent.click(button("Start 2 agents"));
   await flush();
@@ -169,7 +171,7 @@ test("unsaved files left out stay out, until another project is chosen", async (
   fireEvent.click(screen.getByRole("button", { name: /shop/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: /Choose a folder/ }));
   await flush(); await flush();
-  screen.getByText("3 unsaved files are included,");
+  expect(unsavedBox()).toHaveAttribute("aria-checked", "true");
 });
 
 test("a private file the person ticks goes with the team, and never into the save on git", async () => {
@@ -178,14 +180,14 @@ test("a private file the person ticks goes with the team, and never into the sav
   b.folderSave.mockResolvedValue({ ok: true });
   await open();
   fireEvent.click(button("Show files"));
-  fireEvent.click(screen.getByRole("checkbox", { name: ".env" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: ".env (looks private)" }));
   await toTeam();
   fireEvent.click(button("Start 2 agents"));
   await flush();
   expect(b.startTeam.mock.calls[0][0].private_files).toEqual([".env"]);
   expect(JSON.stringify(b.folderSave.mock.calls)).not.toContain(".env");
   fireEvent.click(button("Edit task")); // left out together: the private file stays behind too
-  fireEvent.click(button("Leave them out"));
+  fireEvent.click(unsavedBox());
   await toTeam();
   fireEvent.click(button("Start 2 agents"));
   await flush();
@@ -196,7 +198,7 @@ test("a private file that is the only unsaved one can go with the team, and git 
   b.checkProject.mockResolvedValue({ ok: true, private: 1 });
   b.folderPreview.mockResolvedValue({ ...UNSAVED, files: 0, sample: [], empty: true });
   await open();
-  fireEvent.click(button("Include it"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Include .env (looks private)" }));
   await toTeam();
   fireEvent.click(button("Start 2 agents"));
   await flush();
@@ -209,7 +211,7 @@ test("a draft or an import whose folder has unsaved files opens on Task, where t
   b.folderPreview.mockResolvedValue(UNSAVED);
   for (const from of [undefined, "herdr"] as const) {
     await open({ draft: { id: "d1", project: "/p", task: "Fix login", practices: {}, why: "", roles: PRESETS[0].roles, from } });
-    screen.getByText("3 unsaved files are included,");
+    expect(unsavedBox()).toHaveAttribute("aria-checked", "true");
     expect(button("Continue")).toBeEnabled();
     cleanup();
     localStorage.clear();
@@ -1352,7 +1354,8 @@ test("another machine's unsaved files are saved, or left out, there", async () =
   await flush();
   expect(rm.folderSaveOn).toHaveBeenLastCalledWith("~/shop", "gpu-box", { without: ["a.py"] });
   fireEvent.click(button("Edit task"));
-  fireEvent.click(button("Leave them out"));
+  fireEvent.click(unsavedBox()); // mixed, with a.py left out: one press includes all, the next leaves all out
+  fireEvent.click(unsavedBox());
   await toTeam();
   rm.startTeamOn.mockRejectedValueOnce(new Error("builder's copy has changes that aren't saved yet. Save or remove them, then start again.\n\nDetails:\n/there/shop-builder"));
   fireEvent.click(button(/^Start/));
