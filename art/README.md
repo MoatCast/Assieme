@@ -17,6 +17,9 @@ kept.
 - `setup-stage/`: the Setup stage cast, props and backdrops. `app_export.py` writes `app/src/assets/setup-stage/` and
   `app/src/setupScene.gen.json`. `fetch_anims.py` downloads the animations listed in `anims.tsv` from
   PixelLab. Tests: `uv run --with pytest --with pillow python -m pytest -q test_check.py`.
+- `sheets/`: the pictures on top of Add agent, Team brief, Improve this team and What’s new. `scenes.py` writes
+  `app/src/assets/sheets/`. Its mountains and village are in `stage-view/art/scene/`. Run it again when a file in
+  `app/src/assets/evening/` changes.
 
 The team stage art in `app/src/assets/stage/` (backdrop, conductor) was edited in PixelLab's editor after export
 and has no build script; the app copies are the source.
