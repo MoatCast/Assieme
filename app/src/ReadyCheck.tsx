@@ -1,6 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { installTools, projectsList, setupStatus, teamPresets, type AgentKind, type SetupStatus } from "./bridge";
-import ChooseAgent from "./ChooseAgent";
 import InstallSheet from "./InstallSheet";
 import { AGENT_KINDS, kindName } from "./kinds";
 import SetupPage from "./SetupPage";
@@ -11,7 +10,7 @@ import type { ToolState } from "./setupScene";
 import { motionOn } from "./motion";
 import { andList, errorText } from "./format";
 
-type Sheet = { kind: "choose"; initial: AgentKind } | { kind: "flow"; agent: AgentKind; start: "install" | "signin"; confirmed?: boolean } | null;
+type Open = { agent: AgentKind; start: "install" | "signin" } | null;
 
 /** Ready check: Apple's developer tools, coding agents, projects. Settings › General runs it too. */
 export type ReadyRow = { id: "tools" | "agents" | "projects"; state: "ok" | "bad" | "warn"; text: string; detail: string;
@@ -63,8 +62,8 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
   first?: boolean; onContinue: () => void; onBack: () => void; onCancel?: () => void; active?: boolean }) {
   const { status, error } = useSetupStatus(active);
   const [projects, setProjects] = useState<string[] | null>(null);
-  const [sheet, setSheet] = useState<Sheet>(null);
-  const [signing, setSigning] = useState<ToolState>("signing-in"); // how the open sheet's sign-in stands
+  const [sheet, setSheet] = useState<Open>(null);
+  const [staged, setStaged] = useState<{ kind: AgentKind; state: ToolState } | null>(null); // how the open sheet's agent stands
   const checked = useChecked(!!status, first);
   const [asked, setAsked] = useState(false); // Apple's installer was opened
   const [toolsError, setToolsError] = useState("");
@@ -86,9 +85,9 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
     installTools().catch((e) => setToolsError(errorText(e)));
   };
   const git = status?.git;
-  const choose = () => setSheet({ kind: "choose", initial: "claude" });
+  const choose = () => setSheet({ agent: "claude", start: "install" });
   const sign = (a: AgentKind, ivory: boolean) => (
-    <Key size="sm" kind={ivory ? "primary" : "secondary"} onClick={() => setSheet({ kind: "flow", agent: a, start: "signin" })}>Sign in</Key>
+    <Key size="sm" kind={ivory ? "primary" : "secondary"} onClick={() => setSheet({ agent: a, start: "signin" })}>Sign in</Key>
   );
   const toolsKey = <Key kind="primary" size="sm" onClick={openTools}>{asked ? "Open window again" : "Install"}</Key>;
   const lines: Line[] = !status ? [] : [
@@ -121,7 +120,7 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
 
   return (
     <>
-      <SetupPage step="mac" stage={{ step: "ready", tools: stageTools(status), signin: sheet?.kind === "flow" ? { kind: sheet.agent, state: signing } : null }} onBack={onBack} onCancel={onCancel}
+      <SetupPage step="mac" stage={{ step: "ready", tools: stageTools(status), signin: sheet ? staged : null }} onBack={onBack} onCancel={onCancel}
         position="2 of 4 · This Mac" bodyClass="setup-body" inert={!!sheet} refocus={status ? (!git ? "tools" : none ? "choose" : signedOut ? "signin" : "continue") + done : "loading"}>
         <h1 className="setup-title" role={done ? undefined : "status"}>{title}</h1>
         {error && !status && <p className="ready-error" role="alert">Couldn’t check this Mac: {error}</p>}
@@ -146,14 +145,9 @@ export default function ReadyCheck({ onContinue, onBack, onCancel, active = true
         {toolsError && <p className="ready-error" role="alert">{toolsError}</p>}
         {none ? <Tooltip text="Choose a coding agent first">{go}</Tooltip> : go}
       </SetupPage>
-      {sheet?.kind === "choose" && (
-        <ChooseAgent initial={sheet.initial} onClose={() => setSheet(null)} signin={(k) => installed(k) && !ready(k)}
-          onSignIn={(agent) => setSheet({ kind: "flow", agent, start: "signin" })}
-          onInstall={(agent) => setSheet({ kind: "flow", agent, start: "install", confirmed: true })} />
-      )}
-      {sheet?.kind === "flow" && (
-        <InstallSheet key={`${sheet.agent}-${sheet.start}`} agent={sheet.agent} start={sheet.start} confirmed={sheet.confirmed} status={status} onStage={setSigning}
-          onClose={() => setSheet(null)} onChoose={() => setSheet({ kind: "choose", initial: sheet.agent === "claude" ? "codex" : "claude" })} />
+      {sheet && (
+        <InstallSheet agent={sheet.agent} start={sheet.start} status={status} onStage={(state, kind) => setStaged(state && { kind, state })}
+          onClose={() => { setSheet(null); setStaged(null); }} />
       )}
     </>
   );

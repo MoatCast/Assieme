@@ -5,10 +5,10 @@ import { b } from "./test/bridgeMock";
 
 vi.mock("./bridge", async () => (await import("./test/bridgeMock")).bridgeMock);
 vi.mock("./InstallSheet", () => ({
-  default: ({ agent, start, confirmed, onChoose, onClose }: { agent: string; start: string; confirmed?: boolean; onChoose?: () => void; onClose: () => void }) => (
+  default: ({ agent, start, onClose }: { agent: string; start: string; onClose: () => void }) => (
     <div role="dialog" aria-label="install sheet">
-      {`sheet ${agent} at ${start}${confirmed ? " confirmed" : ""}`}
-      <button type="button" onClick={onChoose}>choose another</button><button type="button" onClick={onClose}>close sheet</button>
+      {`sheet ${agent} at ${start}`}
+      <button type="button" onClick={onClose}>close sheet</button>
     </div>
   ),
 }));
@@ -34,7 +34,6 @@ beforeEach(() => {
   ] });
   b.teamPresets.mockResolvedValue({ recent: [] });
   b.installTools.mockResolvedValue({ ok: true });
-  b.setupCommands.mockResolvedValue({ claude: { name: "Claude Code", install: "curl -fsSL https://claude.ai/install.sh | bash", signin: "", status: "" } });
 });
 
 const show = async (status: SetupStatus, props: Partial<Parameters<typeof ReadyCheck>[0]> = {}) => {
@@ -109,8 +108,8 @@ test("with no coding agent: one Coding agent row, Continue off and why, and the 
   expect(document.querySelectorAll(".ui-key-primary")).toHaveLength(1);
   expect(button("Choose…")).toHaveFocus();
   fireEvent.click(button("Choose…"));
-  screen.getByRole("heading", { name: "Which coding agent should your team use?" });
-  fireEvent.click(button("Not now"));
+  screen.getByText("sheet claude at install");
+  fireEvent.click(button("close sheet"));
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -130,16 +129,6 @@ test("two installed agents, both signed out: only the first Sign in is ivory", a
   await show(st(true, { claude: { installed: true, signed_in: false }, codex: { installed: true, signed_in: false } }));
   expect(within(row("claude")).getByRole("button")).toHaveClass("ui-key-primary");
   expect(within(row("codex")).getByRole("button")).not.toHaveClass("ui-key-primary");
-});
-
-test("choosing Install in the sheet starts the install already confirmed", async () => {
-  await show(st(true, { claude: NOT, codex: NOT }));
-  fireEvent.click(button("Choose…"));
-  await flush();
-  fireEvent.click(button("Install Claude Code"));
-  screen.getByText("sheet claude at install confirmed");
-  fireEvent.click(button("choose another"));
-  screen.getByRole("heading", { name: "Which coding agent should your team use?" });
 });
 
 test("Apple's developer tools missing: Install opens Apple's installer and says it is waiting", async () => {

@@ -111,24 +111,20 @@
 .setup-terminal { display: flex; flex-direction: column; height: 340px; min-height: 0; }
 .setup-terminal.off { position: absolute; left: -9999px; top: 0; width: 520px; height: 300px; visibility: hidden; }
 
-/* 2a: the list of coding agents; the chosen one is a card, the others one line each. */
-.choose-list { display: flex; flex-direction: column; border-bottom: 1px solid var(--color-border); }
-.choose-item + .choose-item { border-top: 1px solid var(--color-border); }
-.choose-item.open { border-top: 0; }
-.choose-pick { display: flex; align-items: baseline; justify-content: space-between; gap: var(--spacing-3); width: 100%; box-sizing: border-box; min-height: var(--size-hit);
-  padding: var(--spacing-3) 0; border: 0; background: none; cursor: pointer; text-align: left; color: var(--color-text); font-family: inherit; }
+/* 2a: the list of coding agents, one line each; the chosen one is raised. */
+.choose-list, .choose-list [role="radiogroup"] { display: flex; flex-direction: column; gap: var(--spacing-1); }
+.choose-pick { display: flex; align-items: center; gap: var(--spacing-2); width: 100%; box-sizing: border-box; height: 44px; padding: 0 var(--spacing-3); border: 0;
+  border-radius: var(--radius-row); background: none; cursor: pointer; text-align: left; color: var(--color-text); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
 .choose-pick:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-.choose-pick b { font: 600 var(--text-sm)/var(--leading-body) var(--font-ui); }
-.choose-pick span { color: var(--color-text-mute); font: var(--text-sm)/var(--leading-body) var(--font-ui); text-align: right; }
-.choose-item.open .choose-card { display: flex; flex-direction: column; gap: var(--spacing-3); padding: var(--spacing-4); background: var(--color-raised);
-  border-radius: var(--radius-card); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
-.choose-card .choose-pick { padding: 0; min-height: 0; cursor: default; }
-.choose-card p { margin: 0; color: var(--color-text-soft); font: var(--text-sm)/var(--leading-body) var(--font-ui); }
-.choose-card .command { display: flex; flex-direction: column; gap: var(--spacing-1); }
-.choose-card .command small { color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
-.choose-card .command pre { margin: 0; padding: var(--spacing-2) var(--spacing-3); background: var(--color-terminal); border-radius: var(--radius-row); color: var(--color-terminal-text);
-  font: var(--text-xs)/var(--leading-xs) var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.choose-card .where { display: flex; justify-content: flex-end; }
+.choose-pick[aria-checked="true"] { background: var(--color-raised); box-shadow: var(--color-control-edge) 0 0 0 1px inset; }
+.choose-pick b { font-weight: 600; }
+.choose-pick em { color: var(--color-assieme); font-style: normal; }
+.choose-pick span { margin-left: auto; color: var(--color-text-mute); text-align: right; }
+.choose-pick.more { color: var(--color-text-soft); }
+.choose-command { margin: var(--spacing-3) 0 0; padding: var(--spacing-2) var(--spacing-3); background: var(--color-terminal); border-radius: var(--radius-row); color: var(--color-terminal-text);
+  font: var(--text-xs)/var(--leading-code) var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.ui-sheet-body .choose-note { margin-top: var(--spacing-2); color: var(--color-text-mute); font: var(--text-xs)/var(--leading-xs) var(--font-ui); }
+.ui-sheet .choose-show { margin-right: auto; }
 
 .setup.standalone { height: 100vh; flex: none; }
 .setup-foot .ui-text-action { display: inline; padding: 0; min-height: 0; font-size: inherit; line-height: inherit; color: inherit; }

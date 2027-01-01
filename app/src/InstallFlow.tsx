@@ -12,41 +12,7 @@ import { CheckRow, Key, Sheet, Spinner, TextAction } from "./ui";
 import { errorText } from "./format";
 import { usePoll } from "./usePoll";
 
-type Step = "confirm" | "tools" | "installing" | "failed" | "signin";
-
-// Words and links for the confirmation, from Paper "v2 — Install agent: confirm" and the spec (section 3).
-export const CONFIRM: Record<AgentKind, { body: string; guide: string; guideName: string }> = {
-  claude: {
-    body: "This downloads Anthropic’s installer from claude.ai and runs it. Claude Code goes in your home folder. You’ll need a paid Claude plan (Pro or above).",
-    guide: "https://docs.claude.com/en/docs/claude-code/setup",
-    guideName: "Anthropic’s install guide",
-  },
-  codex: {
-    body: "This downloads OpenAI’s installer from chatgpt.com and runs it. Codex works with ChatGPT, with limits on the free plan.",
-    guide: "https://developers.openai.com/codex/cli",
-    guideName: "OpenAI’s install guide",
-  },
-  gemini: {
-    body: "This installs Google’s Gemini CLI with npm, which comes with Node.js. Since June 2026 it needs a paid Gemini API key or a company Code Assist licence: a personal Google account can’t sign in to it.",
-    guide: "https://github.com/google-gemini/gemini-cli",
-    guideName: "Google’s install guide",
-  },
-  opencode: {
-    body: "This installs OpenCode with npm, which comes with Node.js. It works with the model providers you sign in to.",
-    guide: "https://opencode.ai/docs",
-    guideName: "OpenCode’s install guide",
-  },
-  antigravity: {
-    body: "This downloads Google’s installer from antigravity.google and runs it. Antigravity works with a Google account, including the free plan.",
-    guide: "https://antigravity.google/product/antigravity-cli",
-    guideName: "Google’s install guide",
-  },
-  cursor: {
-    body: "This downloads Grok Build’s installer from x.ai and runs it. It works with a SpaceXSI or Cursor account, with limits on the free plan. If you have the older Cursor CLI, it stays available as cursor-agent, and the agent command opens Grok Build instead.",
-    guide: "https://docs.grok.com/build/overview",
-    guideName: "Grok Build’s install guide",
-  },
-};
+type Step = "tools" | "installing" | "failed" | "signin";
 
 // Escape sequences: colours, cursor moves, titles and links. What's left is the text the person sees.
 const ESCAPES = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-B]|\x1b[=>78]/g;
@@ -72,7 +38,7 @@ const SILENT_MS = 4000;
 /** Installing an agent, then signing in to it, in a terminal the person can see. It sits in InstallSheet, which draws
  *  the sheet (Paper 2b "Setting up this Mac": one sheet for every step). status: a poll that tells when Apple's tools
  *  are there and when the sign-in worked. */
-export default function InstallFlow({ agent, start, status, onDone, onSkip, pollMs = 2000, machine, confirmed = false, onChoose, onStage }: {
+export default function InstallFlow({ agent, start, status, onDone, onSkip, pollMs = 2000, machine, onChoose, onStage }: {
   agent: AgentKind;
   start: "install" | "signin";
   status: SetupStatus | null;
@@ -81,10 +47,8 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
   pollMs?: number;
   /** Another machine (step 15): it installs there, in a terminal on that machine. */
   machine?: string;
-  /** The person already agreed to the install (Setup 2a): it begins at once and the sheet starts at "Installing". */
-  confirmed?: boolean;
   /** "Choose another coding agent", offered when an install or a sign-in stopped. */
-  onChoose?: () => void;
+  onChoose: () => void;
   /** How it stands, for the player on the stage behind the sheet. */
   onStage?: (state: ToolState) => void;
 }) {
@@ -92,7 +56,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
   const signin = machine ? (a: AgentKind) => signinAgentOn(a, machine) : signinAgent;
   const statusNow = machine ? () => setupStatusOn(machine) : setupStatus;
   const [there, setThere] = useState<SetupStatus | null>(null); // a machine's own sign-in check: nobody else polls it
-  const [step, setStep] = useState<Step>(start === "signin" ? "signin" : confirmed ? "installing" : "confirm");
+  const [step, setStep] = useState<Step>(start === "signin" ? "signin" : "installing");
   const [address, setAddress] = useState<string | null>(null);
   const [commands, setCommands] = useState<SetupCommands | null>(null);
   const [error, setError] = useState("");
@@ -148,7 +112,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
   };
   const began = useRef(false); // React.StrictMode mounts effects twice in development
   useEffect(() => {
-    if (!began.current && (start === "signin" || (start === "install" && confirmed))) {
+    if (!began.current) {
       began.current = true;
       void begin(start);
     }
@@ -261,7 +225,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
   );
   const stopped = () => void stopThen(onSkip);
   const notNow = <TextAction key="not-now" align="end" data-escape onClick={stopped}>Not now</TextAction>;
-  const another = onChoose && <TextAction key="another" onClick={() => void stopThen(onChoose)}>Choose another coding agent</TextAction>;
+  const another = <TextAction key="another" onClick={() => void stopThen(onChoose)}>Choose another coding agent</TextAction>;
 
   // The sheet holds one frame for every step. While a step runs it has no × and Escape does nothing: the footer's
   // Stop key ends it. Once a step stops, × and Escape do what Not now does.
@@ -273,30 +237,9 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
   // Focus goes to the safe key of each step: the footer's last action.
   useEffect(() => {
     const root = dialog.current?.closest<HTMLElement>('[role="dialog"]');
-    if (step === "confirm") return void root?.querySelector<HTMLElement>(`.sheet-actions .ui-key-primary${USABLE}`)?.focus(); // Install, once its command has loaded
     const keys = root?.querySelectorAll<HTMLElement>(`.sheet-actions button${USABLE}`);
     keys?.[keys.length - 1]?.focus();
-  }, [phase, !!commands]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  if (step === "confirm") {
-    const c = CONFIRM[agent];
-    return (
-      <Sheet size="md" title={`Install ${name}?`} close onClose={onSkip}
-        actions={<>{notNow}<Key kind="primary" disabled={busy || !commands} onClick={() => void begin("install")}>Install {name}</Key></>}>
-        <div ref={dialog} className="setup-sheet-content">
-          <p>{c.body}</p>
-          <div className="setup-card">
-            <div className="command">
-              <small>The exact command, if you want to check it</small>
-              <pre>{commands?.[agent]?.install}</pre>
-            </div>
-            <p><TextAction size="sm" onClick={() => openLink(c.guide)}>{c.guideName}</TextAction>. Prefer another way? Install it yourself and Assieme will find it.</p>
-          </div>
-          {error && <p className="ready-error" role="alert">{error}</p>}
-        </div>
-      </Sheet>
-    );
-  }
+  }, [phase]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const failedInstall = step === "failed";
   const here = machine ?? "this Mac";

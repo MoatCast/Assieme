@@ -25,6 +25,7 @@ const status = (installed: boolean, signed_in: boolean): SetupStatus => ({
   git: true, agents: { claude: { installed, signed_in }, codex: { installed: false, signed_in: false } },
 });
 const outcome = (state: SigninOutcome["state"], extra: Partial<SigninOutcome> = {}): SigninOutcome => ({ state, email: null, detail: "", ...extra });
+const chooser = () => screen.queryByRole("heading", { name: "Choose a coding agent" });
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
 beforeEach(() => {
@@ -43,27 +44,24 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const open = async (start: "install" | "signin" = "install", st: SetupStatus | null = status(false, false), onClose = vi.fn(),
-  more: { confirmed?: boolean; onChoose?: () => void } = {}) => {
-  render(<InstallSheet agent="claude" start={start} status={st} onClose={onClose} pollMs={1000} {...more} />);
+const open = async (start: "install" | "signin" = "install", st: SetupStatus | null = status(false, false), onClose = vi.fn()) => {
+  render(<InstallSheet agent="claude" start={start} status={st} onClose={onClose} pollMs={1000} />);
   await flush();
   return onClose;
 };
 
-test("Install shows the command from the brain, not a copy", async () => {
+test("Install shows the command from the brain, not a copy, and nothing runs until it is pressed", async () => {
   await open();
-  screen.getByText("Install Claude Code?");
-  screen.getByText(/This downloads Anthropic’s installer from claude\.ai and runs it\. Claude Code goes in your home folder\. You’ll need a paid Claude plan \(Pro or above\)\./);
-  screen.getByText("The exact command, if you want to check it");
+  expect(chooser()).not.toBeNull();
+  expect(screen.queryByText(COMMANDS.claude.install)).toBeNull();
+  fireEvent.click(button("Show command"));
   expect(screen.getByText(COMMANDS.claude.install)).toBeInTheDocument();
-  screen.getByText(/Prefer another way\? Install it yourself and Assieme will find it\./);
-  fireEvent.click(button("Anthropic’s install guide"));
-  expect(b.openLink).toHaveBeenCalledWith(expect.stringContaining("https://"));
+  expect(b.installAgent).not.toHaveBeenCalled();
 });
 
-test("Not now starts nothing", async () => {
+test("× at the choice starts nothing", async () => {
   const close = await open();
-  fireEvent.click(button("Not now"));
+  fireEvent.click(button("Close"));
   await flush();
   expect(close).toHaveBeenCalled();
   expect(b.installAgent).not.toHaveBeenCalled();
@@ -89,14 +87,6 @@ test("Install starts the installer behind Show details, and Not now stops it", a
   expect(b.installStop).toHaveBeenCalledWith("t7");
   expect(close).toHaveBeenCalled();
   style.remove();
-});
-
-test("already agreed to in Choose a coding agent, the install begins at once", async () => {
-  await open("install", status(false, false), vi.fn(), { confirmed: true });
-  expect(b.installAgent).toHaveBeenCalledTimes(1);
-  screen.getByRole("heading", { name: "Setting up this Mac" });
-  screen.getByText("Installing Claude Code", { selector: ".say" });
-  expect(screen.queryByText("The exact command, if you want to check it")).toBeNull();
 });
 
 test("a failed Install call shows why and can be retried", async () => {
@@ -138,8 +128,7 @@ test("a terminal that ends is not enough: the agent must be found", async () => 
 });
 
 test("install failed names the agent, shows the installer's last line, and offers another agent", async () => {
-  const choose = vi.fn();
-  const close = await open("install", status(false, false), vi.fn(), { onChoose: choose });
+  const close = await open();
   fireEvent.click(button("Install Claude Code"));
   await flush();
   act(() => printed.say("\x1b[1mcurl: (6) Could not resolve host: claude.ai\x1b[0m\r\n"));
@@ -156,7 +145,9 @@ test("install failed names the agent, shows the installer's last line, and offer
   await tick(1000);
   fireEvent.click(button("Choose another coding agent"));
   await flush();
-  expect(choose).toHaveBeenCalledTimes(1);
+  expect(chooser()).not.toBeNull();
+  expect(screen.getByRole("radio", { name: /^Codex/ })).toBeChecked();
+  expect(b.installAgent).toHaveBeenCalledTimes(2); // choosing again installs only on its own press
   expect(close).not.toHaveBeenCalled();
 });
 
@@ -189,7 +180,7 @@ test("a terminal that can't be checked says so", async () => {
 test("Sign in opens the sheet at sign-in, with the link repeated as plain text", async () => {
   await open("signin", status(true, false));
   expect(b.signinAgent).toHaveBeenCalledWith("claude");
-  expect(screen.queryByText("Install Claude Code?")).toBeNull();
+  expect(chooser()).toBeNull();
   screen.getByText("Claude Code installed");
   screen.getByText("Signing in to Claude Code");
   act(() => printed.say("Open https://claude.ai/oauth/authorize?code=true&client_id=1 to sign in\n"));
@@ -241,14 +232,13 @@ test("the status poll also ends a sign-in, for a machine or an older service", a
 
 test("a sign-in that stopped offers another coding agent and Not now", async () => {
   for (const state of ["cancelled", "timed_out", "failed"] as const) {
-    const choose = vi.fn();
-    await open("signin", status(true, false), vi.fn(), { onChoose: choose });
+    await open("signin", status(true, false));
     b.signinOutcome.mockResolvedValue(outcome(state));
     await tick(1000);
     button("Not now");
     fireEvent.click(button("Choose another coding agent"));
     await flush();
-    expect(choose).toHaveBeenCalledTimes(1);
+    expect(chooser()).not.toBeNull();
     cleanup();
   }
 });
@@ -276,8 +266,7 @@ test("sign-in timed out offers the page again", async () => {
 });
 
 test("a plan without the agent names the account and offers another account or another agent", async () => {
-  const choose = vi.fn();
-  await open("signin", status(true, false), vi.fn(), { onChoose: choose });
+  await open("signin", status(true, false));
   b.signinOutcome.mockResolvedValue(outcome("no_plan", { email: "dana@larkstudio.com" }));
   await tick(1000);
   screen.getByText("You signed in as dana@larkstudio.com. This account’s plan doesn’t include Claude Code.");
@@ -285,7 +274,7 @@ test("a plan without the agent names the account and offers another account or a
   button("Sign in with another account");
   fireEvent.click(button("Choose another coding agent"));
   await flush();
-  expect(choose).toHaveBeenCalledTimes(1);
+  expect(chooser()).not.toBeNull();
 });
 
 test("without an email the plan line still reads whole", async () => {
@@ -330,6 +319,7 @@ test("it is a modal dialog, with focus on the primary action at the confirmation
 
 test("Escape and × close the confirmation, but do nothing while a step runs", async () => {
   const close = await open();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }); // puts Install's hover text away
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
   await flush();
   expect(close).toHaveBeenCalledTimes(1);
