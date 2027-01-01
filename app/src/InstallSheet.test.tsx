@@ -395,6 +395,8 @@ test("with a link shown, or nothing said, Show details stays closed", async () =
   act(() => printed.say("Open https://claude.ai/oauth/authorize?x=1 to sign in\n"));
   await tick(4000);
   expect(document.querySelector(".setup-terminal")!.className).toContain("off");
+  fireEvent.click(button("Show details")); // the page can show a code to paste there
+  expect(document.querySelector(".setup-terminal")!.className).not.toContain("off");
   cleanup();
   await open("signin", status(true, false));
   await tick(4000);

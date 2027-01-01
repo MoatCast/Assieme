@@ -194,6 +194,7 @@ test("permissions: Full control, and its folders with passwords and keys only af
   open(/Permissions for builder/);
   item(/^Safe/);
   expect(opened.onEdit).toHaveBeenCalledWith(0, { level: "safe", secrets: undefined });
+  expect(Object.keys(opened.onEdit.mock.calls[0][1])).toContain("secrets"); // else the folders stay open
 });
 
 test("permissions: an agent without a branch is offered Full control only when it leads others", () => {

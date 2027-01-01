@@ -21,7 +21,7 @@ import { AGENT_KINDS, canContain, kindName } from "./kinds";
 import { ownLines, sameLines } from "./agentLines";
 import { clearDraft, loadDraft, saveDraft, type Saved } from "./newTeamDraft";
 import { useContainers, useDraftEdit, useNewTeamOptions, useProjectCheck } from "./newTeamHooks";
-import { type Describe, type Later, type TeamChange, code, folderMovesOn, folderUsable, keptWhen, laterLine, planLine, removeRole, restoreRole, type Removed, sizeLine, teamTitle, withDefaults } from "./newTeamSteps";
+import { type Describe, type Later, type TeamChange, code, editReport, folderMovesOn, folderUsable, keptWhen, laterLine, planLine, removeRole, restoreRole, type Removed, sizeLine, teamTitle, withDefaults } from "./newTeamSteps";
 import Offline from "./Offline";
 import PermissionsEditor, { defaultLevel, leads, levelAt, teamLevel } from "./PermissionsEditor";
 import ProjectStep, { base } from "./ProjectStep";
@@ -424,6 +424,11 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
   const edits = useDraftEdit({ team: { roles, why, chosen }, form, installed, fit, defaults, describe, touched,
     replace: (to) => { setRoles(to.roles); setWhy(to.why); setChosen(to.chosen); setRemoved(null); } });
   const { words, setWords, changing, changeError, report, changeTeam, editors, editor } = edits;
+  /** An added agent's suggested tools arrive after the change, so its row is written from the agent as it is now. */
+  const asNow = (c: TeamChange) => {
+    const r = c.tag === "Added" && roles.find((x) => x.name === c.name);
+    return r ? editReport([], [r], describe).changes[0] : c;
+  };
 
   // Who can't start yet, and why: a coding agent not signed in waits at its sign-in; one that runs in a container
   // can't start without Docker Desktop, so it is left out of this start.
@@ -745,7 +750,7 @@ export default function NewTeam({ clis, draft, on = null, onBack, retryMs = 3000
             </div>
             {details && leftOut.length > 0 && <div ref={intoView} className="team-notes"><Notes notes={leftOut} /></div>}
             {changeError && <p ref={intoView} className="row-error" role="alert">{changeError}</p>}
-            {report && <ChangeList by={report.by} changes={report.changes} busy={changing} onUndo={edits.undoChange} />}
+            {report && <ChangeList by={report.by} changes={report.changes.map(asNow)} busy={changing} onUndo={edits.undoChange} />}
             {removed && (
               <div className="change-list"><div className="change-head">
                 <b role="status">You removed <code>{removed.role.name}</code></b>

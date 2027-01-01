@@ -236,7 +236,7 @@ test("a team already running offers Add agent, and says the other way on pointin
   const add = vi.fn();
   await show({ ok: true, running_team: "shop" }, "", add);
   expect(screen.getByRole("alert").textContent).toContain("A team already runs in this project");
-  expect(tipOf(button("Add an agent"))).toBe("Or stop the running team first, from the team menu");
+  expect(tipOf(button("Add an agent"))).toBe("Or stop shop first, from the team menu");
   fireEvent.click(button("Add an agent"));
   expect(add).toHaveBeenCalledWith("shop");
   cleanup();

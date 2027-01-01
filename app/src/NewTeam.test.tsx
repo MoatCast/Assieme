@@ -379,6 +379,21 @@ test("own words change the team, report it with Undo, and Undo puts the agents b
   expect(screen.queryByRole("region", { name: "What changed" })).toBeNull();
 });
 
+test("an added agent's row counts its tools once the suggested ones are known", async () => {
+  const tool = (id: string) => ({ id, type: "server" as const, name: id, description: "", locked: false, why: "" });
+  b.toolsFind.mockResolvedValue({ items: [tool("server:a"), tool("server:b"), tool("server:c")] });
+  b.toolsSuggest.mockImplementation(async (kind: string) => (kind === "tester" ? ["server:b"] : []));
+  b.draftEdit.mockResolvedValue({ roles: [r("builder", { kind: "builder" }), r("tester", { kind: "tester" })], why: "", questions: [] });
+  await open();
+  await toTeam();
+  const words = screen.getByLabelText("Change the team in your own words");
+  fireEvent.change(words, { target: { value: "add a tester" } });
+  fireEvent.keyDown(words, { key: "Enter" });
+  await flush();
+  await flush();
+  expect(screen.getByRole("region", { name: "What changed" }).textContent).toContain("Safe permissions · 2 tools");
+});
+
 test("a change that fails says so right under the field, above the last change's list, and scrolls into view (row 84)", async () => {
   const into = vi.fn();
   Element.prototype.scrollIntoView = into;
@@ -903,6 +918,38 @@ test("switching an agent to Antigravity takes it out of its container, and no si
   fireEvent.click(button("Start 1 agent"));
   await flush();
   expect(b.startTeam.mock.calls[0][0].roles[0]).toMatchObject({ agent: "antigravity", container: false, share_signin: false });
+});
+
+test("Antigravity is chosen at once, without a question to connect it on this Mac", async () => {
+  b.setupStatus.mockResolvedValue({ git: true, agents: { claude: { installed: true, signed_in: true }, antigravity: { installed: true, signed_in: true, connected: false } } });
+  await open({ clis: { claude: true, antigravity: true } });
+  await toTeam();
+  fireEvent.click(button("More settings for builder, on this team only"));
+  fireEvent.click(screen.getByRole("button", { name: /^Coding agent for builder/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Antigravity/ }));
+  await flush();
+  expect(screen.queryByRole("dialog", { name: /^Connect Assieme/ })).toBeNull();
+  button(/^Coding agent for builder: Antigravity/);
+});
+
+test("keeping a draft says when it replaces the draft of another project", async () => {
+  await open();
+  fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Fix login" } });
+  await flush();
+  fireEvent.click(button("Cancel"));
+  fireEvent.click(button("Keep as draft"));
+  cleanup();
+  const draft = JSON.parse(localStorage.getItem("assieme.newteam.draft")!);
+  localStorage.setItem("assieme.newteam.draft", JSON.stringify({ ...draft, project: "/Users/me/docs-site" }));
+  await open();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" }); // neither continued nor discarded
+  await flush();
+  fireEvent.change(screen.getByLabelText("Task"), { target: { value: "Add dark mode" } });
+  fireEvent.click(button(/^Choose a project/));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^shop/ }));
+  await flush();
+  fireEvent.click(button("Cancel"));
+  expect(screen.getByRole("dialog", { name: "Keep this team as a draft?" }).textContent).toContain("It replaces the draft kept for docs-site.");
 });
 
 test("a launch script chosen on the task page shows what it becomes first", async () => {

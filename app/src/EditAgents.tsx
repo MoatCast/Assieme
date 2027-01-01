@@ -91,7 +91,7 @@ function RoleMenu({ i, p }: { i: number; p: RowProps }) {
 export function AgentMenu({ i, p }: { i: number; p: MenuProps }) {
   const { r, ring } = agentOf(i, p);
   return (
-    <AgentKindPicker value={{ agent: r.agent, model: r.model ?? null, effort: r.effort ?? null }} installed={p.installed} models={p.models}
+    <AgentKindPicker value={{ agent: r.agent, model: r.model ?? null, effort: r.effort ?? null }} installed={p.installed} models={p.models} connects={false}
       field={{ name: `Coding agent for ${r.name}`, className: ring("agent") ? "changed" : "" }} onInstall={p.onInstall}
       // another coding agent brings its own model and effort: the team's form resets them
       onChange={(c) => p.onEdit(i, c.agent !== r.agent ? { agent: c.agent } : { model: c.model, effort: c.effort })}

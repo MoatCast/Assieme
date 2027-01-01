@@ -320,7 +320,7 @@ function Herdr({ h, busy, error, onChange, onBack, onCancel, onCheck, onContinue
           {!!d.notes?.length && <TextAction size="sm" aria-expanded={details} onClick={() => setDetails(!details)}>{details ? "Hide details" : "Show details"}</TextAction>}
         </span>
         <Tooltip text={d.running ? "Stop the team in herdr first" : n ? "Agents start from Team and start. You can undo this from Activity." : "Choose at least one agent"}>
-          <Key kind="primary" disabled={!!d.running || !n} onClick={onContinue}>Continue</Key>
+          <Key kind={d.running ? "secondary" : "primary"} disabled={!!d.running || !n} onClick={onContinue}>Continue</Key>
         </Tooltip>
       </>}>
       <div className="setup-body becomes herdr">

@@ -185,7 +185,7 @@ export default function FolderNote({ check, error, setup, onChoose, onInstallToo
       const team = check!.running_team!;
       return (
         <Line mark="note" role="alert" action={onAddAgent
-          ? <Tooltip text="Or stop the running team first, from the team menu">{key("Add an agent", () => onAddAgent(team))}</Tooltip>
+          ? <Tooltip text={`Or stop \`${team}\` first, from the team menu`}>{key("Add an agent", () => onAddAgent(team))}</Tooltip>
           : another}>
           A team already runs in this project
         </Line>

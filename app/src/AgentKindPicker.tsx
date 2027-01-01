@@ -16,7 +16,7 @@ export type AgentChoice = { agent: AgentKind; model: string | null; effort: stri
 
 /** Paper "Coding agent menu": the kinds on this Mac, the chosen one in a box with its model and thinking effort, then the
  *  ones to install. Another kind starts at Default; a model keeps the effort when it offers it. */
-export default function AgentKindPicker({ value, installed, models, onChange, onInstall, label, tip, more, field }: {
+export default function AgentKindPicker({ value, installed, models, onChange, onInstall, label, tip, more, field, connects = true }: {
   value: AgentChoice;
   installed: Partial<Record<AgentKind, boolean>>;
   models: ModelOptions | null;
@@ -29,6 +29,8 @@ export default function AgentKindPicker({ value, installed, models, onChange, on
   more?: ReactNode;
   /** For New team: the button is named `${name}: ${label}`; `className` goes on its `.ui-dropdown`. */
   field?: { name: string; className?: string };
+  /** false: Antigravity is chosen without asking to connect it. New team offers that itself, and its team can run on another machine. */
+  connects?: boolean;
 }) {
   const here = AGENT_KINDS.filter((k) => installed[k.id]);
   const missing = AGENT_KINDS.filter((k) => !installed[k.id]);
@@ -38,7 +40,7 @@ export default function AgentKindPicker({ value, installed, models, onChange, on
   // Antigravity's team tools come from Assieme's plugin: until it's in, picking it asks to connect first.
   const choose = async (agent: AgentKind) => {
     if (agent === value.agent) return;
-    if (agent !== "antigravity") return start(agent);
+    if (agent !== "antigravity" || !connects) return start(agent);
     const agy = await setupStatus().then((s) => s.agents.antigravity, () => undefined);
     if (agy?.connected) start(agent);
     else setConnecting({ command: agy?.connect_command });

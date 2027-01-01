@@ -278,7 +278,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
     warn = !!error;
     detail = error || (!machine ? "Finish in your browser."
       : url ? "Copy the link into your browser. If the page shows a code, paste it under Show details." : "The link shows here in a moment.");
-    offersDetails = !!machine;
+    offersDetails = true; // the page can show a code to paste in the terminal
     links = <>{!machine && link("Open page again", () => void begin("signin"), busy)}{copy}</>;
     foot = stop("Cancel sign-in", stopped);
   }
@@ -289,7 +289,7 @@ export default function InstallFlow({ agent, start, status, onDone, onSkip, poll
     <Sheet size={details ? "md" : "sm"} title={`Setting up ${machine ?? "this Mac"}`} close={running ? null : true} onClose={running ? () => {} : stopped} actions={foot}>
       <div ref={dialog} className="setup-steps">
         {steps.map((label, i) => label && (i !== current ? (
-          <CheckRow key={i} state={i < current && (i > 0 || hasTools !== false) ? "done" : "pending"}>{label}</CheckRow>
+          <CheckRow key={i} state={i < current && (i > 0 || hasTools) ? "done" : "pending"}>{label}</CheckRow>
         ) : (
           <div key={i} className="setup-step">
             <CheckRow state={warn ? "warn" : "running"}>{label}</CheckRow>
